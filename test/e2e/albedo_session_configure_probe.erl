@@ -13,4 +13,5 @@ optional(Value) -> {some, Value}.
 answer({ok, Value}) ->
     Json = 'gleam@json':to_string(Value),
     json:encode(#{ok => json:decode(Json)});
-answer({error, Error}) -> json:encode(#{error => Error}).
+answer({error, Error}) ->
+    json:encode(#{error => Error}).

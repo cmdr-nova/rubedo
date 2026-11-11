@@ -5,10 +5,11 @@ description: Design, implement, refactor, and review idiomatic Gleam code using 
 
 # Gleam Design
 
-Prefer ordinary values and functions. Introduce processes for a real concurrency,
-ordering, resource-lifetime, or failure boundary. Introduce shared mutable storage
-for a demonstrated access pattern with an explicit consistency contract.
-Do not treat "Gleam runs on the BEAM" as a reason to actorify every module.
+Prefer ordinary values and functions. Introduce processes for a real
+concurrency, ordering, resource-lifetime, or failure boundary. Introduce shared
+mutable storage for a demonstrated access pattern with an explicit consistency
+contract. Do not treat "Gleam runs on the BEAM" as a reason to actorify every
+module.
 
 ## 1. Inspect before designing
 
@@ -16,8 +17,8 @@ Load only the supporting references relevant to the task, not the entire corpus.
 
 Read the project's `gleam.toml`, `manifest.toml`, entrypoint, relevant modules,
 FFI, and tests. Establish the compiler/library versions, supported targets, and
-existing public contracts. Follow coherent local conventions rather than imposing
-a new architecture because a reference repository uses it.
+existing public contracts. Follow coherent local conventions rather than
+imposing a new architecture because a reference repository uses it.
 
 Trace one representative path end to end: input decoding, domain operation,
 state access, effects, response, and recovery. Read the actual dependency API
@@ -40,16 +41,16 @@ resource | authority/owner | readers/writers | consistency | restart/close
 
 ## 2. Choose the smallest mechanism
 
-| Need | Default choice | Check before escalating |
-| --- | --- | --- |
-| Local transformation or immutable config | Function arguments and returned values | Is any independent lifecycle needed? |
-| Evolving data used by one execution flow | A record/Dict threaded through functions | Is there actually a second writer? |
-| A safely shareable dependency | Explicit handle or captured context | Does this particular handle permit concurrent use? |
-| Ordered decisions or asynchronous lifecycle | One actor owning the relevant state | What invariant or resource does it own? |
-| Many readers of an occasionally replaced value | Published snapshot, possibly ETS-backed | Publication atomicity, writer discipline, readiness, lifetime |
-| Concurrent independent updates | Documented atomic store operation | Does the guarantee cover the whole operation? |
-| Durable or multi-record invariants | Suitable database transaction/authority | Which connection and isolation boundary apply? |
-| Very rarely changed VM-wide data | Consider `persistent_term` only deliberately | Are its replacement and GC costs acceptable? |
+| Need                                           | Default choice                               | Check before escalating                                       |
+| ---------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------- |
+| Local transformation or immutable config       | Function arguments and returned values       | Is any independent lifecycle needed?                          |
+| Evolving data used by one execution flow       | A record/Dict threaded through functions     | Is there actually a second writer?                            |
+| A safely shareable dependency                  | Explicit handle or captured context          | Does this particular handle permit concurrent use?            |
+| Ordered decisions or asynchronous lifecycle    | One actor owning the relevant state          | What invariant or resource does it own?                       |
+| Many readers of an occasionally replaced value | Published snapshot, possibly ETS-backed      | Publication atomicity, writer discipline, readiness, lifetime |
+| Concurrent independent updates                 | Documented atomic store operation            | Does the guarantee cover the whole operation?                 |
+| Durable or multi-record invariants             | Suitable database transaction/authority      | Which connection and isolation boundary apply?                |
+| Very rarely changed VM-wide data               | Consider `persistent_term` only deliberately | Are its replacement and GC costs acceptable?                  |
 
 Distinguish **sharing a value**, **sharing a resource handle**, and **sharing
 mutable storage**. A record containing a cell or socket does not make the
@@ -72,9 +73,10 @@ optional fields. Keep independent dimensions independent; do not build a giant
 sum type merely to avoid every optional field.
 
 Use public records when callers should assemble data. Use opaque types when a
-constructor must enforce an invariant, callers must not depend on representation,
-or a handle should expose only selected operations. State the invariant rather
-than adding wrappers by habit. A type alias is not a distinct nominal type.
+constructor must enforce an invariant, callers must not depend on
+representation, or a handle should expose only selected operations. State the
+invariant rather than adding wrappers by habit. A type alias is not a distinct
+nominal type.
 
 Preserve relationships through type parameters: request/body, query/decoded row,
 runtime/message, or snapshot/status. Use phantom states only when they eliminate
@@ -85,19 +87,21 @@ Keep `Dynamic`, unsafe casts, and wire-specific shapes out of ordinary domain
 logic. Preserve one canonical native model; do not invent JSON mirrors just to
 move typed data between modules or local processes.
 
-Keep expected failures in `Result` with useful error variants. Reserve assertions
-for programmer invariants or intentionally fatal startup conditions. Distinguish
-bad input, dependency failure, transport failure, and corrupted internal state.
+Keep expected failures in `Result` with useful error variants. Reserve
+assertions for programmer invariants or intentionally fatal startup conditions.
+Distinguish bad input, dependency failure, transport failure, and corrupted
+internal state.
 
-Read [types and modules](references/types-and-modules.md) for examples from HTTP,
-Pog, Squirrel, Birdie, and the standard library.
+Read [types and modules](references/types-and-modules.md) for examples from
+HTTP, Pog, Squirrel, Birdie, and the standard library.
 
 ## 4. Separate module boundaries from process boundaries
 
 Keep related types and operations in the module that owns their meaning. Extract
 an `internal` module, adapter, or protocol module when there is a real boundary.
-Avoid a catch-all `types.gleam`, duplicate model definitions, and one-module-per-
-function fragmentation. Do not impose arbitrary file-size limits.
+Avoid a catch-all `types.gleam`, duplicate model definitions, and
+one-module-per- function fragmentation. Do not impose arbitrary file-size
+limits.
 
 Compose dependencies at startup or the request boundary. Capture an immutable
 context in a handler closure when appropriate; give lower-level functions the
@@ -109,17 +113,18 @@ its executor. Keep business transitions, protocol decoding, worker supervision,
 and persistence distinguishable. Do not require an effect framework for a simple
 handler that can directly call a few functions.
 
-Use pipelines for transformations, `case` for meaningful alternatives, and
-`use` when callback composition improves readability. Inspect the called
-function: `use` is callback syntax, not automatic async execution or `finally`.
-A function-valued field can still do IO.
+Use pipelines for transformations, `case` for meaningful alternatives, and `use`
+when callback composition improves readability. Inspect the called function:
+`use` is callback syntax, not automatic async execution or `finally`. A
+function-valued field can still do IO.
 
 ## 5. Design the process protocol, not just its messages
 
 Keep private runtime state separate from the handle or startup data returned to
 callers. Bind individual fields before constructing a callback that crosses a
-process or ETS boundary; referencing `state.field` inside it captures `state`. Hide message constructors behind ordinary functions unless callers
-legitimately need the protocol for integration.
+process or ETS boundary; referencing `state.field` inside it captures `state`.
+Hide message constructors behind ordinary functions unless callers legitimately
+need the protocol for integration.
 
 Send operations that protect whole invariants. Prefer `Reserve(amount, reply)`
 to a client-side `Get` followed by `Set` when interleaving would be incorrect.
@@ -131,17 +136,17 @@ monitor notifications, and shutdown. Do not forge user messages for internal
 wakes merely because an external API has a narrower message format.
 
 Keep the owner responsive to the events it must service. Offload long jobs when
-necessary, with bounded admission and appropriate supervision/monitoring.
-Return compact work results and correlate them with run/request identity.
-An `Effect` value does not itself mean work runs in another process.
+necessary, with bounded admission and appropriate supervision/monitoring. Return
+compact work results and correlate them with run/request identity. An `Effect`
+value does not itself mean work runs in another process.
 
 Treat a reply containing `Result` separately from a fallible call transport. In
 the inspected `gleam_erlang` API, `process.call` can panic rather than return a
 timeout error. Verify the installed version and choose its supported failure
 boundary; do not invent a `try_call` function.
 
-Define what an acknowledgment means: accepted, applied, published, or durable.
-A timeout does not prove work stopped. Cancellation needs a real protocol, and
+Define what an acknowledgment means: accepted, applied, published, or durable. A
+timeout does not prove work stopped. Cancellation needs a real protocol, and
 late results need identity/generation checks. Include an owner-incarnation token
 when identity could be reused after restart. Add idempotency or reconciliation
 where retrying external effects could duplicate them.
@@ -172,10 +177,10 @@ transaction's work on the supplied connection. Do not leak it beyond its scope
 or assume queries through the original pool join the transaction. A failed row
 decoder does not imply the SQL write did not happen.
 
-Create resources in their intended owner. Passing an ETS ID to an actor does
-not transfer table ownership. A parent-owned table may be correct when the
-parent's lifetime is intentional; an actor-owned table belongs in its initializer
-or a deliberate ownership-transfer protocol.
+Create resources in their intended owner. Passing an ETS ID to an actor does not
+transfer table ownership. A parent-owned table may be correct when the parent's
+lifetime is intentional; an actor-owned table belongs in its initializer or a
+deliberate ownership-transfer protocol.
 
 Design recovery for **handles as well as processes**. A stale PID subject or ETS
 ID does not become valid when a child restarts. Choose refresh/lookup, grouped
@@ -186,11 +191,13 @@ Allocate a finite set of process names at application composition time, not per
 request or inside repeatedly restarted initialization. Avoid unbounded atom
 creation. Use direct subjects or a suitable dynamic registry where required.
 
-For a pool of single-use resources (spares, tickets, waiter callbacks), read the "Pooled single-use resources" section of [state and concurrency](references/state-and-concurrency.md).
+For a pool of single-use resources (spares, tickets, waiter callbacks), read the
+"Pooled single-use resources" section of
+[state and concurrency](references/state-and-concurrency.md).
 
-Keep these BEAM-specific rules out of JavaScript-only designs. Encapsulated local
-mutation in a foreign implementation can preserve an immutable API; it does not
-justify exposing shared mutable objects to arbitrary callers.
+Keep these BEAM-specific rules out of JavaScript-only designs. Encapsulated
+local mutation in a foreign implementation can preserve an immutable API; it
+does not justify exposing shared mutable objects to arbitrary callers.
 
 ## 7. Verify the behavior that matters
 
@@ -209,9 +216,9 @@ CLI for version-specific options. Report missing tools or unrun checks honestly.
 Test pure transitions and boundary decoders without infrastructure first. Then
 exercise the applicable concurrency cases: initialization failure, owner death,
 which children restart, stale handles, duplicate/late results, cancellation that
-has not completed, timeout after an effect may have occurred, concurrent writers,
-snapshot readiness, and overload. Use acknowledgments or monitors to control
-ordering rather than treating a sleep as proof of synchronization.
+has not completed, timeout after an effect may have occurred, concurrent
+writers, snapshot readiness, and overload. Use acknowledgments or monitors to
+control ordering rather than treating a sleep as proof of synchronization.
 
 Review FFI contracts and cleanup explicitly. Supervision, a typed signature, a
 callback, and passing unit tests are not interchangeable guarantees.

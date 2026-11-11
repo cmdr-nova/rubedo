@@ -14,13 +14,13 @@
     ui-sans-serif,
     system-ui,
     -apple-system,
-    "Segoe UI",
+    'Segoe UI',
     sans-serif
   );
   --mono: var(
     --albedo-mono,
     ui-monospace,
-    "SF Mono",
+    'SF Mono',
     Menlo,
     Consolas,
     monospace
@@ -88,7 +88,7 @@ a {
   color: var(--good);
   background: color-mix(in srgb, var(--good) 14%, transparent);
 }
-.chip[data-state="fail"] {
+.chip[data-state='fail'] {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
@@ -162,13 +162,13 @@ section {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    "name delta"
-    "value value"
-    "meaning meaning"
-    "secondary secondary"
-    "bar bar"
-    "barlabel barlabel"
-    "spark spark";
+    'name delta'
+    'value value'
+    'meaning meaning'
+    'secondary secondary'
+    'bar bar'
+    'barlabel barlabel'
+    'spark spark';
   align-content: start;
   gap: 4px 8px;
   padding: 14px 16px 12px;
@@ -230,11 +230,11 @@ section {
   block-size: 9px;
   fill: currentColor;
 }
-.delta[data-dir="worse"] {
+.delta[data-dir='worse'] {
   color: var(--danger);
   font-weight: 600;
 }
-.delta[data-dir="moved"] {
+.delta[data-dir='moved'] {
   color: var(--text);
 }
 .budget {
@@ -427,7 +427,7 @@ table.files td:last-child {
   flex-wrap: wrap;
   gap: 2px;
 }
-.tabs button[aria-selected="true"] {
+.tabs button[aria-selected='true'] {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
@@ -528,10 +528,10 @@ footer a {
   }
   .tile {
     grid-template-areas:
-      "name value"
-      "meaning delta"
-      "secondary secondary"
-      "bar bar";
+      'name value'
+      'meaning delta'
+      'secondary secondary'
+      'bar bar';
     align-items: baseline;
     padding: 10px 14px;
     gap: 2px 12px;

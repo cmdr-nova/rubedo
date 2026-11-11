@@ -1,4 +1,10 @@
-import { ApiError, listJobs, readJobOutput, type Job, type JobPage } from './api';
+import {
+  ApiError,
+  listJobs,
+  readJobOutput,
+  type Job,
+  type JobPage,
+} from './api';
 
 // What a terminal window shows: one job's output, read a page at a time from
 // where the last page ended. A window opens on the end of the output, which
@@ -28,12 +34,17 @@ export function outcome(job: Job): string {
   if (job.state === 'running') return 'running';
   if (job.timed_out) return 'timed out';
   if (job.exit_code === null) return 'ended';
-  return job.exit_code < 0 ? `stopped (signal ${-job.exit_code})` : `exit ${job.exit_code}`;
+  return job.exit_code < 0
+    ? `stopped (signal ${-job.exit_code})`
+    : `exit ${job.exit_code}`;
 }
 
 /** The first line of a command, with the folder of its program left off, for a title or a list row. */
 export function headline(command: string): string {
-  return command.split('\n', 1)[0].trim().replace(/^\S*\//, '');
+  return command
+    .split('\n', 1)[0]
+    .trim()
+    .replace(/^\S*\//, '');
 }
 
 export class Tail {
@@ -71,10 +82,16 @@ export class Tail {
     if (document.hidden) return this.#later(RUNNING_MS);
     const abort = (this.#abort = new AbortController());
     try {
-      const page = await readJobOutput(this.sessionId, this.jobId, this.#next, abort.signal);
+      const page = await readJobOutput(
+        this.sessionId,
+        this.jobId,
+        this.#next,
+        abort.signal,
+      );
       this.problem = null;
       this.#take(page);
-      const finished = page.job.state === 'exited' && page.next_offset === page.offset;
+      const finished =
+        page.job.state === 'exited' && page.next_offset === page.offset;
       if (finished) this.done = true;
       else this.#later(page.text.length >= FULL ? 0 : RUNNING_MS);
     } catch (error) {
@@ -111,7 +128,10 @@ export class Tail {
 }
 
 /** Polls the session's job list while something shows it; `on` gets each answer. */
-export function watchJobs(sessionId: string, on: (jobs: Job[]) => void): () => void {
+export function watchJobs(
+  sessionId: string,
+  on: (jobs: Job[]) => void,
+): () => void {
   let timer: ReturnType<typeof setTimeout>;
   const abort = new AbortController();
   const tick = async () => {

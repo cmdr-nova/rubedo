@@ -6,13 +6,18 @@
 
 import { rank } from './format';
 
-export type FolderQuery = { kind: 'recent' | 'hosts' | 'listing'; dir: string; segment: string };
+export type FolderQuery = {
+  kind: 'recent' | 'hosts' | 'listing';
+  dir: string;
+  segment: string;
+};
 
 /** The host before the first colon and what follows it; text starting with / or ~, or with a slash before the colon, is local. */
 export function splitHost(text: string): [string | null, string] {
   if (!text || text[0] === '/' || text[0] === '~') return [null, text];
   const bracket = text.indexOf(']:');
-  if (text[0] === '[' && bracket > 0) return [text.slice(0, bracket + 1), text.slice(bracket + 2)];
+  if (text[0] === '[' && bracket > 0)
+    return [text.slice(0, bracket + 1), text.slice(bracket + 2)];
   const colon = text.indexOf(':');
   const host = text.slice(0, colon);
   if (colon < 0 || !host || host.includes('/')) return [null, text];
@@ -29,11 +34,25 @@ export function parseQuery(q: string): FolderQuery {
   const [host, rest] = splitHost(q);
   if (host) {
     const slash = rest.lastIndexOf('/');
-    if (slash >= 0) return { kind: 'listing', dir: `${host}:${rest.slice(0, slash + 1)}`, segment: rest.slice(slash + 1) };
-    return { kind: 'listing', dir: `${host}:~`, segment: rest === '~' ? '' : rest };
+    if (slash >= 0)
+      return {
+        kind: 'listing',
+        dir: `${host}:${rest.slice(0, slash + 1)}`,
+        segment: rest.slice(slash + 1),
+      };
+    return {
+      kind: 'listing',
+      dir: `${host}:~`,
+      segment: rest === '~' ? '' : rest,
+    };
   }
   const slash = q.lastIndexOf('/');
-  if (slash >= 0) return { kind: 'listing', dir: q.slice(0, slash + 1), segment: q.slice(slash + 1) };
+  if (slash >= 0)
+    return {
+      kind: 'listing',
+      dir: q.slice(0, slash + 1),
+      segment: q.slice(slash + 1),
+    };
   return { kind: q.includes('@') ? 'hosts' : 'recent', dir: '', segment: q };
 }
 
@@ -53,7 +72,8 @@ export function folderRequest(typed: string): string {
 export function cdTarget(workspace: string, typed: string): string {
   if (splitHost(typed)[0]) return folderRequest(typed);
   const path = typed === '/' ? typed : typed.replace(/\/$/, '');
-  if (path.startsWith('/') || path === '~' || path.startsWith('~/')) return path;
+  if (path.startsWith('/') || path === '~' || path.startsWith('~/'))
+    return path;
   const [host, dir] = splitHost(workspace);
   const joined = joinPath(dir, path);
   return host ? `${host}:${joined}` : joined;
@@ -64,7 +84,8 @@ function joinPath(dir: string, name: string): string {
   const parts: string[] = [];
   for (const part of `${dir}/${name}`.split('/')) {
     if (part === '..' && parts.length && parts.at(-1) !== '..') parts.pop();
-    else if (part && part !== '.' && !(part === '..' && dir.startsWith('/'))) parts.push(part);
+    else if (part && part !== '.' && !(part === '..' && dir.startsWith('/')))
+      parts.push(part);
   }
   return (dir.startsWith('/') ? '/' : '') + parts.join('/') || '.';
 }
@@ -86,8 +107,12 @@ export function hostRows(query: FolderQuery, known: string[]): string[] {
   if (query.kind === 'hosts') {
     const user = query.segment.slice(0, at + 1);
     const named = rank(known, query.segment.slice(at + 1), bareHost);
-    return named.map((host) => (user.length > 1 ? user + bareHost(host) : host));
+    return named.map((host) =>
+      user.length > 1 ? user + bareHost(host) : host,
+    );
   }
   const word = query.segment.toLowerCase();
-  return word ? known.filter((host) => bareHost(host).toLowerCase().startsWith(word)) : [];
+  return word
+    ? known.filter((host) => bareHost(host).toLowerCase().startsWith(word))
+    : [];
 }

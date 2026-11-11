@@ -6,13 +6,21 @@
 
 ![the web client tiled: three windows side by side](docs/web-tiling.png)
 
-Albedo is a coding agent daemon written in Gleam on BEAM, with a Go terminal client, a Svelte web client, and a Python execution kernel. Clients connect to the daemon to create and control sessions. The kernel gives agents a persistent Python workspace for running tools and working with data.
+Albedo is a coding agent daemon written in Gleam on BEAM, with a Go terminal
+client, a Svelte web client, and a Python execution kernel. Clients connect to
+the daemon to create and control sessions. The kernel gives agents a persistent
+Python workspace for running tools and working with data.
 
-The Python REPL design is based on [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent/).
+The Python REPL design is based on
+[prime-agent](https://github.com/PrimeIntellect-ai/prime-agent/).
 
 ## Contributing
 
-Read the [repository instructions](AGENTS.md) and [Change Albedo](robot-docs/contributing.md) before making a change. Use the [robot documentation index](robot-docs/README.md) to find subsystem owners, contracts, and contribution guidance. The [documentation index](docs/readme.md) links API contracts and operator guides.
+Read the [repository instructions](AGENTS.md) and
+[Change Albedo](robot-docs/contributing.md) before making a change. Use the
+[robot documentation index](robot-docs/README.md) to find subsystem owners,
+contracts, and contribution guidance. The [documentation index](docs/readme.md)
+links API contracts and operator guides.
 
 ## Build and install
 
@@ -28,16 +36,22 @@ go -C cli install ./cmd/albedo
 albedo
 ```
 
-When installed globally outside the checkout, set `ALBEDO_ROOT` to the absolute repo path if the daemon needs to be started:
+When installed globally outside the checkout, set `ALBEDO_ROOT` to the absolute
+repo path if the daemon needs to be started:
+
 ```sh
 ALBEDO_ROOT=/path/to/albedo albedo
 ```
+
 or embed the root at install time:
+
 ```sh
 go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo
 ```
 
-The default Nix package includes the client, compiled server, Python runtime, and Chrome Headless Shell for browser automation. The development shell also includes the browser:
+The default Nix package includes the client, compiled server, Python runtime,
+and Chrome Headless Shell for browser automation. The development shell also
+includes the browser:
 
 ```sh
 nix build .#albedo
@@ -57,8 +71,9 @@ ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
 To install the client and declare a login user service with home-manager, import
-`albedo.homeModules.default`. See [Manage albedo with home-manager](docs/home-manager.md)
-for configuration and migration steps.
+`albedo.homeModules.default`. See
+[Manage albedo with home-manager](docs/home-manager.md) for configuration and
+migration steps.
 
 optional: `view`, which lets the model see its changes and code as highlighted
 images for a final review pass. needs cargo.
@@ -86,30 +101,35 @@ Session IDs can be shortened to any unique prefix. Run `albedo --help` or
 To inspect disk usage without starting the daemon, run `albedo storage --json`
 or `albedo storage --sessions`. Offline database inspection and cleanup use the
 local daemon executable without starting its server. Set `ALBEDO_DAEMON` to a
-packaged executable or `ALBEDO_ROOT` to a source checkout. These storage commands
-do not require Python. To clean up local files, stop the daemon first:
+packaged executable or `ALBEDO_ROOT` to a source checkout. These storage
+commands do not require Python. To clean up local files, stop the daemon first:
 
 ```sh
 albedo daemon --stop
 albedo storage prune --backups
 ```
 
-Cleanup shows a preview and asks for confirmation. To permanently delete sessions,
-use `albedo storage prune --session SESSION_ID`, repeating `--session` for each
-full ID. Add `--yes` to skip confirmation in scripts.
+Cleanup shows a preview and asks for confirmation. To permanently delete
+sessions, use `albedo storage prune --session SESSION_ID`, repeating `--session`
+for each full ID. Add `--yes` to skip confirmation in scripts.
 
 ## Editor usage
 
-Configure your ACP editor to run `albedo acp`. Use an absolute executable path if `albedo` is not on the editor's `PATH`.
+Configure your ACP editor to run `albedo acp`. Use an absolute executable path
+if `albedo` is not on the editor's `PATH`.
 
-The editor uses your existing provider configuration. Run `albedo login` in a terminal if no provider is configured. Execution requires a local daemon and workspace. File tools use saved files, and closing the editor leaves accepted work running.
+The editor uses your existing provider configuration. Run `albedo login` in a
+terminal if no provider is configured. Execution requires a local daemon and
+workspace. File tools use saved files, and closing the editor leaves accepted
+work running.
 
-The [ACP reference](robot-docs/acp.md) covers model selection, sessions, cancellation, and editor MCP servers.
+The [ACP reference](robot-docs/acp.md) covers model selection, sessions,
+cancellation, and editor MCP servers.
 
 ## Web usage
 
-The web client is a canvas of chat windows on a desktop and one chat at a
-time on a phone. It lives in `web/` (Svelte). The Nix package includes it, so
+The web client is a canvas of chat windows on a desktop and one chat at a time
+on a phone. It lives in `web/` (Svelte). The Nix package includes it, so
 `albedo web` works straight away:
 
 ```sh
@@ -135,16 +155,15 @@ albedo web --allow 192.168.1.0/24 --save         # remember it for next time
 albedo web --save                                # forget the saved networks
 ```
 
-A network is CIDR, or an address whose trailing zeros stand for any
-(`10.0.0.0` is `10.0.0.0/8`). It then also listens on this machine's addresses
-in those networks, prints a sign-in link for each, and refuses devices from
-anywhere else. Set `ALBEDO_WEB_DIST` to serve a client built somewhere else.
+A network is CIDR, or an address whose trailing zeros stand for any (`10.0.0.0`
+is `10.0.0.0/8`). It then also listens on this machine's addresses in those
+networks, prints a sign-in link for each, and refuses devices from anywhere
+else. Set `ALBEDO_WEB_DIST` to serve a client built somewhere else.
 
 What it does: new sessions (pick a folder, provider, model and effort), live
-chats with images, `/` commands and a model picker in the composer, reviews of
-a turn's changes on highlighted diffs, and notes you can tie to a message, a
-window or diff lines and send back as one message. Press ⌘K for everything
-else.
+chats with images, `/` commands and a model picker in the composer, reviews of a
+turn's changes on highlighted diffs, and notes you can tie to a message, a
+window or diff lines and send back as one message. Press ⌘K for everything else.
 
 To work on the client, run the Vite dev server against the running daemon:
 
@@ -153,8 +172,8 @@ npm --prefix web run dev   # http://localhost:5173, restart it after the daemon 
 npm --prefix web run check # svelte-check
 ```
 
-The dev server listens on the local network with no sign-in, so other devices
-at home can open it, and anyone who reaches it gets full control of the daemon.
+The dev server listens on the local network with no sign-in, so other devices at
+home can open it, and anyone who reaches it gets full control of the daemon.
 Only run it on a network you trust. `robot-docs/web.md` describes how the client
 is put together.
 
@@ -184,13 +203,16 @@ go -C cli vet ./...     # native go cli vet
 gleam test              # gleam suite
 ```
 
-`test/manual` holds opt-in checks that need a packaged binary or real credentials.
+`test/manual` holds opt-in checks that need a packaged binary or real
+credentials.
 
 todo
+
 - [] flesh out plugin system more
 - [] sdk and -p, command to print out most recent assistant message from session
 - [✓] compaction strategy plugins LCM and snapcompact
-- [] compaction evaluations: old-fact recall, corrected instructions, tool pairing, images, restarts, and token/cost comparisons
+- [] compaction evaluations: old-fact recall, corrected instructions, tool
+  pairing, images, restarts, and token/cost comparisons
 - [✓] subagents plugin
 - [] social plugins like discord
 - [✓] plugins like heartbeat and skills
@@ -199,8 +221,15 @@ todo
 - [] improve verbose mode on tui
 - [ish] webui: canvas on desktop, single chat on phones
 - [] connect to other albedos on tui/webui and manage sessions
-- [ish we have remote but model opts into it, not yet able to have the model natively act in a different machine] ability to offload tools like python/bash onto other machines/containers
+- [ish we have remote but model opts into it, not yet able to have the model
+  natively act in a different machine] ability to offload tools like python/bash
+  onto other machines/containers
 
 ## license
 
-albedo is Copyright © 2026 okami.mom, ptr.pet and aly.codes, and the other contributors in its git history, under the [GNU Affero General Public License v3.0 only](LICENSE) with the Classpath exception, so independent modules combined with albedo may carry their own licenses. See [AUTHORS.md](AUTHORS.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+albedo is Copyright © 2026 okami.mom, ptr.pet and aly.codes, and the other
+contributors in its git history, under the
+[GNU Affero General Public License v3.0 only](LICENSE) with the Classpath
+exception, so independent modules combined with albedo may carry their own
+licenses. See [AUTHORS.md](AUTHORS.md) and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

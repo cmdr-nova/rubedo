@@ -66,14 +66,38 @@
         aria-controls={ariaControls}
         aria-activedescendant={ariaActivedescendant}
       />
-      <svg class="prompt" viewBox="0 0 16 16" width="13.5" height="13.5" aria-hidden="true">
-        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-        <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      <svg
+        class="prompt"
+        viewBox="0 0 16 16"
+        width="13.5"
+        height="13.5"
+        aria-hidden="true"
+      >
+        <circle
+          cx="7"
+          cy="7"
+          r="4.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        />
+        <path
+          d="M10.5 10.5L14 14"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        />
       </svg>
     </label>
   {/if}
 
-  <div class="list nowheel holds-wheel" id={ariaControls} role="listbox" aria-label={ariaLabel || placeholder} bind:this={list}>
+  <div
+    class="list nowheel holds-wheel"
+    id={ariaControls}
+    role="listbox"
+    aria-label={ariaLabel || placeholder}
+    bind:this={list}
+  >
     {@render children()}
   </div>
 
@@ -121,7 +145,8 @@
     border-radius: 9px;
   }
   .head:focus-within {
-    box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--surface) 45%, var(--accent) 55%);
+    box-shadow: inset 0 0 0 1.5px
+      color-mix(in oklab, var(--surface) 45%, var(--accent) 55%);
   }
   .prompt {
     flex: none;

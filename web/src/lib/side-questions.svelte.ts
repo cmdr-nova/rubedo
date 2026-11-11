@@ -1,4 +1,11 @@
-import { ApiError, askSideQuestion, cancelSideQuestion, continueSideQuestion, uuidv7, type SideQuestion } from './api';
+import {
+  ApiError,
+  askSideQuestion,
+  cancelSideQuestion,
+  continueSideQuestion,
+  uuidv7,
+  type SideQuestion,
+} from './api';
 
 export type { SideQuestion };
 
@@ -11,24 +18,41 @@ function sideQuestionOf(value: unknown): SideQuestion | null {
   if (!value || typeof value !== 'object') return null;
   const exchange = value as Record<string, unknown>;
   if (
-    typeof exchange.id !== 'string' || !exchange.id ||
-    typeof exchange.question !== 'string' || !exchange.question || exchange.question.includes('\0') ||
+    typeof exchange.id !== 'string' ||
+    !exchange.id ||
+    typeof exchange.question !== 'string' ||
+    !exchange.question ||
+    exchange.question.includes('\0') ||
     utf8.encode(exchange.question).length > MAX_QUESTION_BYTES ||
-    typeof exchange.asked_at !== 'number' || !Number.isSafeInteger(exchange.asked_at) || exchange.asked_at < 0 ||
+    typeof exchange.asked_at !== 'number' ||
+    !Number.isSafeInteger(exchange.asked_at) ||
+    exchange.asked_at < 0 ||
     (exchange.continuation_session_id !== null &&
-      (typeof exchange.continuation_session_id !== 'string' || !exchange.continuation_session_id || exchange.status !== 'answered'))
-  ) return null;
+      (typeof exchange.continuation_session_id !== 'string' ||
+        !exchange.continuation_session_id ||
+        exchange.status !== 'answered'))
+  )
+    return null;
   switch (exchange.status) {
     case 'running':
     case 'cancelled':
       if (exchange.answer !== null || exchange.error !== null) return null;
       break;
     case 'answered':
-      if (typeof exchange.answer !== 'string' ||
-        utf8.encode(exchange.answer).length > MAX_ANSWER_BYTES || exchange.error !== null) return null;
+      if (
+        typeof exchange.answer !== 'string' ||
+        utf8.encode(exchange.answer).length > MAX_ANSWER_BYTES ||
+        exchange.error !== null
+      )
+        return null;
       break;
     case 'failed':
-      if (exchange.answer !== null || typeof exchange.error !== 'string' || !exchange.error) return null;
+      if (
+        exchange.answer !== null ||
+        typeof exchange.error !== 'string' ||
+        !exchange.error
+      )
+        return null;
       break;
     default:
       return null;
@@ -73,7 +97,10 @@ export class SideQuestions {
     const changed = this.exchange?.id !== exchange?.id;
     this.exchange = exchange;
     if (!exchange) this.visible = false;
-    else if (changed) this.visible = !(this.#pendingAsk?.id === exchange.id && this.#pendingAsk.dismissed);
+    else if (changed)
+      this.visible = !(
+        this.#pendingAsk?.id === exchange.id && this.#pendingAsk.dismissed
+      );
   }
 
   /** Shows the latest exchange again; false when there is none. */
@@ -111,7 +138,8 @@ export class SideQuestions {
     const revision = this.#revision;
     try {
       const cancelled = await cancelSideQuestion(this.sessionId, exchange.id);
-      if (revision === this.#revision && this.exchange?.id === exchange.id) this.exchange = cancelled;
+      if (revision === this.#revision && this.exchange?.id === exchange.id)
+        this.exchange = cancelled;
     } catch {
       // The stream still carries the outcome; a failed cancel hides nothing else.
     }
@@ -125,7 +153,8 @@ export class SideQuestions {
   async continueInNewSession(open: (sessionId: string) => void): Promise<void> {
     const exchange = this.exchange;
     if (!exchange || exchange.status !== 'answered' || this.continuing) return;
-    if (exchange.continuation_session_id) return open(exchange.continuation_session_id);
+    if (exchange.continuation_session_id)
+      return open(exchange.continuation_session_id);
     if (this.#continuationFor !== exchange.id) {
       this.#continuationFor = exchange.id;
       this.#continuationId = uuidv7();
@@ -133,12 +162,24 @@ export class SideQuestions {
     this.continuing = true;
     this.continueError = null;
     try {
-      const created = await continueSideQuestion(this.sessionId, exchange.id, this.#continuationId!);
-      if (this.exchange?.id === exchange.id) this.exchange = { ...this.exchange, continuation_session_id: created.id };
+      const created = await continueSideQuestion(
+        this.sessionId,
+        exchange.id,
+        this.#continuationId!,
+      );
+      if (this.exchange?.id === exchange.id)
+        this.exchange = {
+          ...this.exchange,
+          continuation_session_id: created.id,
+        };
       open(created.id);
     } catch (error) {
       // Another press already continued it; the stream names that session.
-      if (error instanceof ApiError && error.code === 'side_question_continued' && this.exchange?.continuation_session_id) {
+      if (
+        error instanceof ApiError &&
+        error.code === 'side_question_continued' &&
+        this.exchange?.continuation_session_id
+      ) {
         open(this.exchange.continuation_session_id);
         return;
       }

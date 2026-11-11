@@ -13,12 +13,21 @@ export type Quote = { quote: string; prefix: string; suffix: string };
 /** The passage between two offsets of a text, with its context. */
 export function quoteAt(text: string, start: number, end: number): Quote {
   const stop = Math.min(end, start + LONGEST);
-  return { quote: text.slice(start, stop), prefix: text.slice(Math.max(0, start - CONTEXT), start), suffix: text.slice(stop, stop + CONTEXT) };
+  return {
+    quote: text.slice(start, stop),
+    prefix: text.slice(Math.max(0, start - CONTEXT), start),
+    suffix: text.slice(stop, stop + CONTEXT),
+  };
 }
 
 function sharedEnd(a: string, b: string): number {
   let n = 0;
-  while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+  while (
+    n < a.length &&
+    n < b.length &&
+    a[a.length - 1 - n] === b[b.length - 1 - n]
+  )
+    n++;
   return n;
 }
 
@@ -33,12 +42,24 @@ function sharedStart(a: string, b: string): number {
  * whose surroundings match the kept context best (the first on a tie), or
  * null when they appear nowhere.
  */
-export function locate(text: string, { quote, prefix, suffix }: Quote): { start: number; end: number } | null {
+export function locate(
+  text: string,
+  { quote, prefix, suffix }: Quote,
+): { start: number; end: number } | null {
   if (!quote) return null;
   let best = -1;
   let score = -1;
-  for (let at = text.indexOf(quote), seen = 0; at >= 0 && seen < 1000; at = text.indexOf(quote, at + 1), seen++) {
-    const around = sharedEnd(text.slice(Math.max(0, at - prefix.length), at), prefix) + sharedStart(text.slice(at + quote.length, at + quote.length + suffix.length), suffix);
+  for (
+    let at = text.indexOf(quote), seen = 0;
+    at >= 0 && seen < 1000;
+    at = text.indexOf(quote, at + 1), seen++
+  ) {
+    const around =
+      sharedEnd(text.slice(Math.max(0, at - prefix.length), at), prefix) +
+      sharedStart(
+        text.slice(at + quote.length, at + quote.length + suffix.length),
+        suffix,
+      );
     if (around > score) [best, score] = [at, around];
   }
   return best < 0 ? null : { start: best, end: best + quote.length };

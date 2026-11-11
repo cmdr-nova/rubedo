@@ -1,23 +1,45 @@
 -module(albedo_session).
--export([kill/1, discard/1, collect/0, collect_over/1, activity/2, quiet/2, decode_submission/1, new_generation/0, wake_run/1, open_run/2]).
-kill(Pid) -> exit(Pid,kill), nil.
+-export([
+    kill/1,
+    discard/1,
+    collect/0,
+    collect_over/1,
+    activity/2,
+    quiet/2,
+    decode_submission/1,
+    new_generation/0,
+    wake_run/1,
+    open_run/2
+]).
+kill(Pid) ->
+    exit(Pid, kill),
+    nil.
 %% Monotonic: idle time must not move when the wall clock does.
 %% The saved job book (`.jobs.json`, robot-docs/kernel.md) goes with its state.
-discard(Path) -> file:delete(Path), file:delete(<<Path/binary, ".jobs.json">>), nil.
-collect() -> erlang:garbage_collect(), nil.
+discard(Path) ->
+    file:delete(Path),
+    file:delete(<<Path/binary, ".jobs.json">>),
+    nil.
+collect() ->
+    erlang:garbage_collect(),
+    nil.
 %% Collects only when the heap has grown past Words, so a steady stream of small
 %% messages never pays for a collection.
 collect_over(Words) ->
     case erlang:process_info(self(), total_heap_size) of
-        {total_heap_size, Size} when Size > Words -> erlang:garbage_collect(), nil;
-        _ -> nil
+        {total_heap_size, Size} when Size > Words ->
+            erlang:garbage_collect(),
+            nil;
+        _ ->
+            nil
     end.
 
 %% One timer follows a burst; messages only mark it dirty, never add timers.
 activity(Subject, Message) ->
     put(albedo_session_dirty, true),
     case get(albedo_session_collecting) of
-        true -> nil;
+        true ->
+            nil;
         _ ->
             put(albedo_session_collecting, true),
             later(Subject, Message)
@@ -25,7 +47,8 @@ activity(Subject, Message) ->
 
 quiet(Subject, Message) ->
     case erase(albedo_session_dirty) of
-        true -> later(Subject, Message);
+        true ->
+            later(Subject, Message);
         _ ->
             erase(albedo_session_collecting),
             erlang:hibernate(),
@@ -40,7 +63,8 @@ decode_submission(Payload) ->
     case binary_to_term(Payload, [safe]) of
         Old when tuple_size(Old) =:= 8, element(1, Old) =:= submission ->
             erlang:append_element(Old, none);
-        Current -> Current
+        Current ->
+            Current
     end.
 
 new_generation() ->

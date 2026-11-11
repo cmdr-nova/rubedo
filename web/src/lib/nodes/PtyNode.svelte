@@ -16,15 +16,21 @@
   const shell = $derived(ready?.shell ?? 'sh');
   const running = $derived(ready ? ready.state === 'running' : true);
   const title = $derived(windowTitle({ type: 'pty', data }));
-
 </script>
 
 <WindowFrame {id} selected={!!selected} {title}>
   {#snippet meta()}
     {#if cwd}
-      <span class="place" title={cwd}><span class="place-text">{place(cwd)}</span></span>
+      <span class="place" title={cwd}
+        ><span class="place-text">{place(cwd)}</span></span
+      >
     {/if}
-    <span class="status-badge" class:running class:exited={!running} title={running ? `${shell} running` : `exited with code ${exitCode ?? 0}`}>
+    <span
+      class="status-badge"
+      class:running
+      class:exited={!running}
+      title={running ? `${shell} running` : `exited with code ${exitCode ?? 0}`}
+    >
       <span class="dot"></span>
       <span class="label">{running ? shell : `exit ${exitCode ?? 0}`}</span>
     </span>
@@ -37,7 +43,8 @@
     sessionId={data.sessionId}
     onready={(found) => {
       ready = found;
-      if (data.terminalId) shells.set(data.terminalId, { cwd: found.cwd, shell: found.shell });
+      if (data.terminalId)
+        shells.set(data.terminalId, { cwd: found.cwd, shell: found.shell });
     }}
     onexit={(code) => (exitCode = code)}
   />

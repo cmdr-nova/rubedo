@@ -7,7 +7,17 @@
   // icon, with how many, that lists them first loaded first with where each
   // came from. Read again when the session's work stops and when the list
   // opens. Nothing shows until there is one.
-  let { sessionId, busy = false, up = false, inline = false }: { sessionId: string; busy?: boolean; up?: boolean; inline?: boolean } = $props();
+  let {
+    sessionId,
+    busy = false,
+    up = false,
+    inline = false,
+  }: {
+    sessionId: string;
+    busy?: boolean;
+    up?: boolean;
+    inline?: boolean;
+  } = $props();
   let loaded = $state<SkillLoadSummary[]>([]);
   let listed = $state(false);
 
@@ -24,15 +34,31 @@
 </script>
 
 {#if loaded.length || inline}
-  <MenuButton label="skills this session loaded" count={loaded.length} {up} {inline} bind:open={listed}>
+  <MenuButton
+    label="skills this session loaded"
+    count={loaded.length}
+    {up}
+    {inline}
+    bind:open={listed}
+  >
     {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+        ><path
+          d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linejoin="round"
+        /></svg
+      >
     {/snippet}
     {#each loaded as skill (skill.name)}
       <li class="skill" title={skill.source}>
         <span class="name">{skill.name}</span>
         <span class="when">{skill.scope}</span>
-        <span class="when">{ago(new Date(skill.last_loaded_at * 1000).toISOString())}</span>
+        <span class="when"
+          >{ago(new Date(skill.last_loaded_at * 1000).toISOString())}</span
+        >
       </li>
     {/each}
   </MenuButton>

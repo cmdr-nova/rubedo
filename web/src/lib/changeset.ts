@@ -32,7 +32,12 @@ export function fromCheckout(changes: CheckoutChanges): ChangedFile[] {
     status: file.status,
     added: file.added,
     removed: file.removed,
-    parts: [{ diff: file.diff ?? '', reason: file.omitted ? omitted[file.omitted] : null }],
+    parts: [
+      {
+        diff: file.diff ?? '',
+        reason: file.omitted ? omitted[file.omitted] : null,
+      },
+    ],
   }));
 }
 
@@ -41,15 +46,24 @@ export function fromTurn(files: FileChanges[]): ChangedFile[] {
     const first = file.changes[0];
     const last = file.changes.at(-1)?.diff ?? '';
     // A change that made the file records no text before it.
-    const created = first?.old_text === null || /^(--- \/dev\/null|@@ -0,0 )/m.test(first?.diff ?? '');
-    const status: Status = created ? 'added' : /^\+\+\+ \/dev\/null$/m.test(last) ? 'deleted' : 'modified';
+    const created =
+      first?.old_text === null ||
+      /^(--- \/dev\/null|@@ -0,0 )/m.test(first?.diff ?? '');
+    const status: Status = created
+      ? 'added'
+      : /^\+\+\+ \/dev\/null$/m.test(last)
+        ? 'deleted'
+        : 'modified';
     return {
       path: file.path,
       oldPath: null,
       status,
       added: file.added,
       removed: file.removed,
-      parts: file.changes.map((change) => ({ diff: change.diff, reason: change.reason ?? null })),
+      parts: file.changes.map((change) => ({
+        diff: change.diff,
+        reason: change.reason ?? null,
+      })),
     };
   });
 }

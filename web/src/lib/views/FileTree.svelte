@@ -29,7 +29,8 @@
     listings.set(dir, []);
     browseFiles(dir).then(
       (read) => listings.set(dir, read.items as Item[]),
-      (failure) => listings.set(dir, { problem: String(failure?.message ?? failure) }),
+      (failure) =>
+        listings.set(dir, { problem: String(failure?.message ?? failure) }),
     );
   }
 
@@ -54,7 +55,11 @@
   const changedBelow = $derived.by(() => {
     const counts = new Map<string, number>();
     for (const path of marks.keys()) {
-      for (let slash = path.indexOf('/', 1); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+      for (
+        let slash = path.indexOf('/', 1);
+        slash !== -1;
+        slash = path.indexOf('/', slash + 1)
+      ) {
         const dir = path.slice(0, slash);
         counts.set(dir, (counts.get(dir) ?? 0) + 1);
       }
@@ -70,20 +75,38 @@
 {#snippet level(dir: string, depth: number)}
   {@const items = listings.get(dir)}
   {#if items && 'problem' in items}
-    <p class="quiet" style:padding-left="{10 + depth * 14}px">(｡•︿•｡) {items.problem}</p>
+    <p class="quiet" style:padding-left="{10 + depth * 14}px">
+      (｡•︿•｡) {items.problem}
+    </p>
   {:else if items}
     {#each items as item (item.location)}
       {#if item.kind !== 'file'}
         {@const count = changedUnder(item.location)}
-        <button class="row dir" class:dim={item.hidden || item.ignored} style:padding-left="{6 + depth * 14}px" aria-expanded={opened.has(item.location)} onclick={() => toggle(item.location)}>
+        <button
+          class="row dir"
+          class:dim={item.hidden || item.ignored}
+          style:padding-left="{6 + depth * 14}px"
+          aria-expanded={opened.has(item.location)}
+          onclick={() => toggle(item.location)}
+        >
           <span class="twisty" class:open={opened.has(item.location)}>▸</span>
           <span class="name">{item.name}</span>
           {#if count}<span class="count">{count}</span>{/if}
         </button>
-        {#if opened.has(item.location)}{@render level(item.location, depth + 1)}{/if}
+        {#if opened.has(item.location)}{@render level(
+            item.location,
+            depth + 1,
+          )}{/if}
       {:else}
         {@const mark = marks.get(item.location)}
-        <button class="row" class:dim={item.hidden || item.ignored} class:active={active === item.location} style:padding-left="{20 + depth * 14}px" onclick={() => onopen(item.location)} title={item.location}>
+        <button
+          class="row"
+          class:dim={item.hidden || item.ignored}
+          class:active={active === item.location}
+          style:padding-left="{20 + depth * 14}px"
+          onclick={() => onopen(item.location)}
+          title={item.location}
+        >
           <span class="name">{item.name}</span>
           {#if mark}<span class="mark mark-{mark}">{mark}</span>{/if}
         </button>

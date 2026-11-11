@@ -65,25 +65,38 @@ document.addEventListener('visibilitychange', () => {
   else {
     for (const follow of follows.values()) {
       if (!active(follow) && follow.subscribed) {
-        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ key: follow.key, type: 'stop' }));
+        if (socket?.readyState === WebSocket.OPEN)
+          socket.send(JSON.stringify({ key: follow.key, type: 'stop' }));
         disconnected(follow);
       }
     }
     ensureSocket();
-    for (const follow of follows.values()) if (active(follow)) sendFollow(follow);
+    for (const follow of follows.values())
+      if (active(follow)) sendFollow(follow);
   }
 });
 
 function startFallback(follow: Follow) {
   if (follow.fallback) return;
-  const path = follow.kind === 'list' ? '/sessions?scope=roots' : `/sessions/${follow.sessionId}?tail=0`;
-  follow.fallback = sseSubscribe(path, () => follow.after, (batch: any) => consume(follow, batch), follow.onState, follow.after, follow.background);
+  const path =
+    follow.kind === 'list'
+      ? '/sessions?scope=roots'
+      : `/sessions/${follow.sessionId}?tail=0`;
+  follow.fallback = sseSubscribe(
+    path,
+    () => follow.after,
+    (batch: any) => consume(follow, batch),
+    follow.onState,
+    follow.after,
+    follow.background,
+  );
 }
 
 function ensureSocket() {
   if (!hasActive()) return;
   if (websocketUnavailable) {
-    for (const follow of follows.values()) if (active(follow)) startFallback(follow);
+    for (const follow of follows.values())
+      if (active(follow)) startFallback(follow);
     return;
   }
   if (socket) return;
@@ -99,20 +112,27 @@ function ensureSocket() {
 
   ws.onopen = () => {
     clearTimeout(timeout);
-    if (socket !== ws || !hasActive()) { ws.close(); return; }
+    if (socket !== ws || !hasActive()) {
+      ws.close();
+      return;
+    }
     opened = true;
     socketDelay = RETRY.first;
     heartbeat = setInterval(() => {
       if (Date.now() - lastMessage > 45000) ws.close();
-      else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+      else if (ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: 'ping' }));
     }, 15000);
     for (const follow of follows.values()) sendFollow(follow);
   };
   ws.onmessage = (event) => {
     if (socket !== ws) return;
     lastMessage = Date.now();
-    try { receive(String(event.data)); }
-    catch { ws.close(); }
+    try {
+      receive(String(event.data));
+    } catch {
+      ws.close();
+    }
   };
   ws.onerror = () => ws.close();
   ws.onclose = () => {
@@ -133,12 +153,25 @@ function ensureSocket() {
 }
 
 function sendFollow(follow: Follow) {
-  if (!active(follow) || follow.subscribed || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if (
+    !active(follow) ||
+    follow.subscribed ||
+    !socket ||
+    socket.readyState !== WebSocket.OPEN
+  )
+    return;
   clearTimeout(follow.retry);
   follow.retry = undefined;
-  const value = follow.kind === 'list'
-    ? { key: follow.key, type: 'sessions', scope: 'roots' }
-    : { key: follow.key, type: 'session', session_id: follow.sessionId, tail: 0, ...follow.after };
+  const value =
+    follow.kind === 'list'
+      ? { key: follow.key, type: 'sessions', scope: 'roots' }
+      : {
+          key: follow.key,
+          type: 'session',
+          session_id: follow.sessionId,
+          tail: 0,
+          ...follow.after,
+        };
   socket.send(JSON.stringify(value));
   follow.subscribed = true;
 }
@@ -147,7 +180,10 @@ function consume(follow: Follow, batch: any) {
   if (!Array.isArray(batch.events)) return;
   follow.onBatch(batch);
   if (follow.kind === 'session' && batch.generation) {
-    follow.after = { after_generation: batch.generation, after_seq: String(batch.cursor) };
+    follow.after = {
+      after_generation: batch.generation,
+      after_seq: String(batch.cursor),
+    };
   }
   follow.delay = RETRY.first;
   follow.onState(true);
@@ -155,8 +191,13 @@ function consume(follow: Follow, batch: any) {
 
 function receive(raw: string) {
   let value: any;
-  try { value = JSON.parse(raw); } catch { return; }
-  const follow = typeof value?.key === 'string' ? follows.get(value.key) : undefined;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const follow =
+    typeof value?.key === 'string' ? follows.get(value.key) : undefined;
   if (!follow) return;
   if (value.batch && typeof value.batch === 'object') {
     consume(follow, value.batch);
@@ -174,9 +215,25 @@ function receive(raw: string) {
   }
 }
 
-function subscribe(kind: Follow['kind'], sessionId: string | undefined, onBatch: (batch: any) => void, onState: (connected: boolean) => void, background = false): () => void {
+function subscribe(
+  kind: Follow['kind'],
+  sessionId: string | undefined,
+  onBatch: (batch: any) => void,
+  onState: (connected: boolean) => void,
+  background = false,
+): () => void {
   const key = `tab-${++nextKey}`;
-  const follow: Follow = { key, kind, background, sessionId, onBatch, onState, after: {}, subscribed: false, delay: RETRY.first };
+  const follow: Follow = {
+    key,
+    kind,
+    background,
+    sessionId,
+    onBatch,
+    onState,
+    after: {},
+    subscribed: false,
+    delay: RETRY.first,
+  };
   follows.set(key, follow);
   ensureSocket();
   // onopen handles pending follows; an already-open socket needs this one now.
@@ -192,12 +249,26 @@ function subscribe(kind: Follow['kind'], sessionId: string | undefined, onBatch:
   };
 }
 
-export function follow(sessionId: string, onBatch: (batch: Batch) => void, onState: (connected: boolean) => void): () => void {
+export function follow(
+  sessionId: string,
+  onBatch: (batch: Batch) => void,
+  onState: (connected: boolean) => void,
+): () => void {
   return subscribe('session', sessionId, onBatch, onState);
 }
 
-export function followSessions(onEvents: (events: StreamEvent[]) => void, onState: (connected: boolean) => void, background = false): () => void {
-  return subscribe('list', undefined, (batch) => onEvents(batch.events), onState, background);
+export function followSessions(
+  onEvents: (events: StreamEvent[]) => void,
+  onState: (connected: boolean) => void,
+  background = false,
+): () => void {
+  return subscribe(
+    'list',
+    undefined,
+    (batch) => onEvents(batch.events),
+    onState,
+    background,
+  );
 }
 
 /**
@@ -247,7 +318,14 @@ function release() {
  * Chat streams pause while hidden. The root-list follow can stay live
  * for background completion alerts.
  */
-function sseSubscribe<T>(path: string, resume: (batch: T) => Record<string, string> | null, onBatch: (batch: T) => void, onState: (connected: boolean) => void, initial: Record<string, string> = {}, background = false): () => void {
+function sseSubscribe<T>(
+  path: string,
+  resume: (batch: T) => Record<string, string> | null,
+  onBatch: (batch: T) => void,
+  onState: (connected: boolean) => void,
+  initial: Record<string, string> = {},
+  background = false,
+): () => void {
   const controller = new AbortController();
   let after: Record<string, string> | null = initial;
   let delay = RETRY.first;
@@ -260,14 +338,19 @@ function sseSubscribe<T>(path: string, resume: (batch: T) => Record<string, stri
       }
       const [base, given = ''] = path.split('?');
       const query = new URLSearchParams(given);
-      for (const [key, value] of Object.entries(after ?? {})) query.set(key, value);
+      for (const [key, value] of Object.entries(after ?? {}))
+        query.set(key, value);
       if (!(await take(controller.signal))) return;
       const pause = new AbortController();
       const hide = () => document.hidden && !background && pause.abort();
       document.addEventListener('visibilitychange', hide);
       try {
-        const response = await fetch(`/api${base}?${query}`, { headers: { accept: 'text/event-stream' }, signal: AbortSignal.any([controller.signal, pause.signal]) });
-        if (!response.ok || !response.body) throw new Error(`stream answered ${response.status}`);
+        const response = await fetch(`/api${base}?${query}`, {
+          headers: { accept: 'text/event-stream' },
+          signal: AbortSignal.any([controller.signal, pause.signal]),
+        });
+        if (!response.ok || !response.body)
+          throw new Error(`stream answered ${response.status}`);
         onState(true);
         delay = RETRY.first;
         for await (const data of frames(response.body)) {
@@ -308,7 +391,9 @@ function shown(signal: AbortSignal): Promise<void> {
 }
 
 /** The data of each server-sent event in a body: lines after `data:`, joined, up to a blank line. */
-async function* frames(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+async function* frames(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
@@ -324,7 +409,8 @@ async function* frames(body: ReadableStream<Uint8Array>): AsyncGenerator<string>
       if (line === '') {
         if (data.length) yield data.join('\n');
         data = [];
-      } else if (line.startsWith('data:')) data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
+      } else if (line.startsWith('data:'))
+        data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
     }
   }
 }

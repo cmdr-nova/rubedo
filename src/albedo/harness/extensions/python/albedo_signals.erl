@@ -27,7 +27,8 @@ request(Request, Wait, Retries) ->
                 retry -> {error, <<"termination helper exited">>};
                 Answer -> Answer
             end;
-        error -> unavailable
+        error ->
+            unavailable
     end.
 
 ensure() ->
@@ -37,21 +38,32 @@ ensure() ->
     end.
 
 start() ->
-    Parent = self(), Ref = make_ref(),
+    Parent = self(),
+    Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() -> init(Parent, Ref) end),
     receive
-        {Ref, started} -> demonitor(Mon, [flush]), {ok, Pid};
-        {Ref, taken} -> demonitor(Mon, [flush]), ensure();
-        {Ref, failed} -> demonitor(Mon, [flush]), error;
-        {'DOWN', Mon, process, Pid, _} -> error
-    after ?STARTUP_MS -> exit(Pid, kill), error
+        {Ref, started} ->
+            demonitor(Mon, [flush]),
+            {ok, Pid};
+        {Ref, taken} ->
+            demonitor(Mon, [flush]),
+            ensure();
+        {Ref, failed} ->
+            demonitor(Mon, [flush]),
+            error;
+        {'DOWN', Mon, process, Pid, _} ->
+            error
+    after ?STARTUP_MS ->
+        exit(Pid, kill),
+        error
     end.
 
 init(Parent, Ref) ->
     process_flag(trap_exit, true),
     try register(?MODULE, self()) of
         true -> open(Parent, Ref)
-    catch error:badarg -> Parent ! {Ref, taken}
+    catch
+        error:badarg -> Parent ! {Ref, taken}
     end.
 
 open(Parent, Ref) ->
@@ -59,25 +71,48 @@ open(Parent, Ref) ->
         {ok, {Python, Script}} ->
             Helper = filename:join(filename:dirname(Script), <<"albedo_signal.py">>),
             Executable = albedo_process_name:python(Python, "signal"),
-            try open_port({spawn_executable, binary_to_list(Executable)},
-                          [binary, exit_status, use_stdio, {line, 1048576},
-                           {args, ["-u", binary_to_list(Helper), "--serve"]},
-                           {env, albedo_python:clean_environment()}]) of
-                Port -> Parent ! {Ref, started}, loop(Port, false, 0, #{}, <<>>)
-            catch _:_ -> Parent ! {Ref, failed}
+            try
+                open_port(
+                    {spawn_executable, binary_to_list(Executable)},
+                    [
+                        binary,
+                        exit_status,
+                        use_stdio,
+                        {line, 1048576},
+                        {args, ["-u", binary_to_list(Helper), "--serve"]},
+                        {env, albedo_python:clean_environment()}
+                    ]
+                )
+            of
+                Port ->
+                    Parent ! {Ref, started},
+                    loop(Port, false, 0, #{}, <<>>)
+            catch
+                _:_ -> Parent ! {Ref, failed}
             end;
-        _ -> Parent ! {Ref, failed}
+        _ ->
+            Parent ! {Ref, failed}
     end.
 
 %% Ready is true once the helper printed its ready line; requests written
 %% earlier wait in its stdin. Pending maps a request id to its caller.
 loop(Port, Ready, Next, Pending, Partial) ->
-    Idle = case map_size(Pending) of 0 -> ?IDLE_MS; _ -> infinity end,
+    Idle =
+        case map_size(Pending) of
+            0 -> ?IDLE_MS;
+            _ -> infinity
+        end,
     receive
         {request, From, Ref, Request} ->
             Id = Next + 1,
-            port_command(Port, [<<"{\"id\":">>, integer_to_binary(Id),
-                                <<",\"request\":">>, Request, $}, $\n]),
+            port_command(Port, [
+                <<"{\"id\":">>,
+                integer_to_binary(Id),
+                <<",\"request\":">>,
+                Request,
+                $},
+                $\n
+            ]),
             Ready andalso (From ! {Ref, accepted}),
             loop(Port, Ready, Id, Pending#{Id => {From, Ref}}, Partial);
         {expired, Ref} ->
@@ -92,9 +127,12 @@ loop(Port, Ready, Next, Pending, Partial) ->
             loop(Port, Ready, Next, Pending, <<Partial/binary, Part/binary>>);
         {Port, {data, {eol, Line}}} ->
             handle(Port, Ready, Next, Pending, <<Partial/binary, Line/binary>>);
-        {Port, {exit_status, _}} -> fail(Pending);
-        {'EXIT', Port, _} -> fail(Pending);
-        _ -> loop(Port, Ready, Next, Pending, Partial)
+        {Port, {exit_status, _}} ->
+            fail(Pending);
+        {'EXIT', Port, _} ->
+            fail(Pending);
+        _ ->
+            loop(Port, Ready, Next, Pending, Partial)
     after Idle -> stop(Port)
     end.
 
@@ -108,10 +146,13 @@ handle(Port, Ready, Next, Pending, Line) ->
                 {{From, Ref}, Rest} ->
                     From ! {Ref, {answer, Answer}},
                     loop(Port, Ready, Next, Rest, <<>>);
-                error -> loop(Port, Ready, Next, Pending, <<>>)
+                error ->
+                    loop(Port, Ready, Next, Pending, <<>>)
             end;
-        _ -> loop(Port, Ready, Next, Pending, <<>>)
-    catch _:_ -> loop(Port, Ready, Next, Pending, <<>>)
+        _ ->
+            loop(Port, Ready, Next, Pending, <<>>)
+    catch
+        _:_ -> loop(Port, Ready, Next, Pending, <<>>)
     end.
 
 %% The helper ended: every caller still waiting hears that, and the next
@@ -121,21 +162,28 @@ fail(Pending) ->
     ok.
 
 stop(Port) ->
-    Os = case erlang:port_info(Port, os_pid) of {os_pid, N} -> N; _ -> undefined end,
+    Os =
+        case erlang:port_info(Port, os_pid) of
+            {os_pid, N} -> N;
+            _ -> undefined
+        end,
     catch port_close(Port),
     _ = Os =:= undefined orelse os:cmd("kill -9 " ++ integer_to_list(Os)),
     ok.
 
 call(Server, Request, Wait) ->
-    Ref = make_ref(), Mon = monitor(process, Server),
+    Ref = make_ref(),
+    Mon = monitor(process, Server),
     Server ! {request, self(), Ref, Request},
-    Result = receive
-        {Ref, accepted} -> answered(Server, Ref, Mon, Wait);
-        {Ref, Reply} -> reply(Reply);
-        {'DOWN', Mon, process, Server, _} -> retry
-    after ?STARTUP_MS ->
-        Server ! {expired, Ref}, {error, <<"termination helper did not start">>}
-    end,
+    Result =
+        receive
+            {Ref, accepted} -> answered(Server, Ref, Mon, Wait);
+            {Ref, Reply} -> reply(Reply);
+            {'DOWN', Mon, process, Server, _} -> retry
+        after ?STARTUP_MS ->
+            Server ! {expired, Ref},
+            {error, <<"termination helper did not start">>}
+        end,
     demonitor(Mon, [flush]),
     Result.
 
@@ -144,7 +192,8 @@ answered(Server, Ref, Mon, Wait) ->
         {Ref, Reply} -> reply(Reply);
         {'DOWN', Mon, process, Server, _} -> {error, <<"termination helper exited">>}
     after Wait ->
-        Server ! {expired, Ref}, {error, <<"termination helper timed out">>}
+        Server ! {expired, Ref},
+        {error, <<"termination helper timed out">>}
     end.
 
 reply({answer, Answer}) -> Answer;

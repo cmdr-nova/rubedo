@@ -14,8 +14,14 @@ class Layout {
   focus = $state<string | null>(null);
 
   constructor() {
-    matchMedia(NARROW).addEventListener('change', (event) => (this.#narrow = event.matches));
-    addEventListener('popstate', (event) => (this.session = event.state?.session ?? null));
+    matchMedia(NARROW).addEventListener(
+      'change',
+      (event) => (this.#narrow = event.matches),
+    );
+    addEventListener(
+      'popstate',
+      (event) => (this.session = event.state?.session ?? null),
+    );
   }
 
   open(sessionId: string) {

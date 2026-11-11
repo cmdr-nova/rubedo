@@ -90,10 +90,7 @@
       "id": "openai-5.6",
       "match": {
         "host": "api.openai.com",
-        "model": [
-          "gpt-5.6*",
-          "gpt-6*"
-        ]
+        "model": ["gpt-5.6*", "gpt-6*"]
       },
       "policy": "refresh",
       "tiers": [
@@ -285,10 +282,7 @@
     {
       "id": "zai",
       "match": {
-        "host": [
-          "api.z.ai",
-          "open.bigmodel.cn"
-        ]
+        "host": ["api.z.ai", "open.bigmodel.cn"]
       },
       "policy": "unknown",
       "survival": {
@@ -318,10 +312,7 @@
     {
       "id": "kimi-api",
       "match": {
-        "host": [
-          "api.moonshot.ai",
-          "api.moonshot.cn"
-        ]
+        "host": ["api.moonshot.ai", "api.moonshot.cn"]
       },
       "policy": "refresh",
       "tiers": [

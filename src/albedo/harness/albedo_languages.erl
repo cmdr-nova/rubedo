@@ -19,8 +19,10 @@ detect(FileName) ->
 named(Name) -> maps:get(Name, element(1, table()), none).
 
 by_extension(Lower, Names, Extensions) ->
-    Suffixes = [binary:part(Lower, Start, byte_size(Lower) - Start)
-                || {Start, _} <- binary:matches(Lower, <<".">>)],
+    Suffixes = [
+        binary:part(Lower, Start, byte_size(Lower) - Start)
+     || {Start, _} <- binary:matches(Lower, <<".">>)
+    ],
     case [Name || Suffix <- Suffixes, {ok, Name} <- [maps:find(Suffix, Extensions)]] of
         [Name | _] -> maps:get(Name, Names, none);
         [] -> none
@@ -30,13 +32,15 @@ table() ->
     case persistent_term:get(?KEY, undefined) of
         undefined ->
             %% A table that will not load is not retried for every file.
-            Table = case load() of
-                {ok, Loaded} -> Loaded;
-                error -> {#{}, #{}, #{}}
-            end,
+            Table =
+                case load() of
+                    {ok, Loaded} -> Loaded;
+                    error -> {#{}, #{}, #{}}
+                end,
             persistent_term:put(?KEY, Table),
             Table;
-        Table -> Table
+        Table ->
+            Table
     end.
 
 %% Several languages can claim one extension (`.h` is C, C++ and
@@ -48,23 +52,33 @@ table() ->
 %% extensions, then file order.
 load() ->
     _ = application:ensure_all_started(yamerl),
-    Dir = case albedo_code:priv_dir() of
-        {error, _} -> "";
-        Priv -> filename:join(Priv, "linguist")
-    end,
+    Dir =
+        case albedo_code:priv_dir() of
+            {error, _} -> "";
+            Priv -> filename:join(Priv, "linguist")
+        end,
     Options = [{schema, failsafe}, {node_mods, []}],
-    try {yamerl_constr:file(filename:join(Dir, "languages.yml"), Options),
-         yamerl_constr:file(filename:join(Dir, "popular.yml"), Options)} of
+    try
+        {
+            yamerl_constr:file(filename:join(Dir, "languages.yml"), Options),
+            yamerl_constr:file(filename:join(Dir, "popular.yml"), Options)
+        }
+    of
         {[Document], [Popular0]} when is_list(Document), is_list(Popular0) ->
             Popular = [text(Name) || Name <- Popular0],
             Languages = [language(Name, Fields) || {Name, Fields} <- Document, is_list(Fields)],
             Names = maps:from_list([{element(2, L), {some, L}} || {L, _, _} <- Languages]),
             Filenames = claim([{F, element(2, L)} || {L, Fs, _} <- Languages, F <- Fs]),
             Candidates = lists:sort(
-                [{E, rank(element(2, L), E, E =:= hd(Es), Popular, length(Es), Index), element(2, L)}
-                 || {Index, {L, _, Es}} <- lists:enumerate(Languages), E <- Es]),
+                [
+                    {E, rank(element(2, L), E, E =:= hd(Es), Popular, length(Es), Index),
+                        element(2, L)}
+                 || {Index, {L, _, Es}} <- lists:enumerate(Languages), E <- Es
+                ]
+            ),
             {ok, {Names, Filenames, claim([{E, Name} || {E, _, Name} <- Candidates])}};
-        _ -> error
+        _ ->
+            error
     catch
         _:_ -> error
     end.
@@ -81,12 +95,13 @@ claim(Pairs) -> maps:from_list(lists:reverse(Pairs)).
 %% The gleam Language record, with its filenames and lowercased extensions.
 language(Name0, Fields) ->
     Name = text(Name0),
-    Kind = case proplists:get_value("type", Fields) of
-        "programming" -> programming;
-        "markup" -> markup;
-        "prose" -> prose;
-        _ -> data
-    end,
+    Kind =
+        case proplists:get_value("type", Fields) of
+            "programming" -> programming;
+            "markup" -> markup;
+            "prose" -> prose;
+            _ -> data
+        end,
     Language = {language, Name, Kind, optional(Fields, "color"), optional(Fields, "group")},
     Filenames = [text(F) || F <- proplists:get_value("filenames", Fields, [])],
     Extensions = [string:lowercase(text(E)) || E <- proplists:get_value("extensions", Fields, [])],

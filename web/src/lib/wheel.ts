@@ -12,5 +12,7 @@ export function pixels(event: WheelEvent, delta: number): number {
 /** What a wheel event multiplies the zoom by. */
 export function zoomFactor(event: WheelEvent): number {
   const moved = pixels(event, event.deltaY);
-  return Math.abs(moved) >= 50 ? NOTCH ** -Math.sign(moved) : Math.exp(-moved * 0.01);
+  return Math.abs(moved) >= 50
+    ? NOTCH ** -Math.sign(moved)
+    : Math.exp(-moved * 0.01);
 }

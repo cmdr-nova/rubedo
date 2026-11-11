@@ -3,7 +3,8 @@
 
 allow_anonymous() -> os:getenv("ALBEDO_PROXY_ALLOW_ANONYMOUS") =:= "1".
 
-log_unknown_fields([]) -> nil;
+log_unknown_fields([]) ->
+    nil;
 log_unknown_fields(Names) ->
     logger:debug("proxy ignored request fields: ~p", [Names]),
     nil.
@@ -12,8 +13,8 @@ log_unknown_fields(Names) ->
 
 %% Names one client conversation for upstream identity without storing it.
 conversation(Seed) ->
-    <<"proxy-", (binary:encode_hex(binary:part(crypto:hash(sha256, Seed), 0, 12), lowercase))/binary>>.
-
+    <<"proxy-",
+        (binary:encode_hex(binary:part(crypto:hash(sha256, Seed), 0, 12), lowercase))/binary>>.
 
 unique() -> erlang:unique_integer([positive]).
 
@@ -34,7 +35,8 @@ unpack(Text) ->
         after
             zlib:close(Z)
         end
-    catch _:_ -> {error, nil}
+    catch
+        _:_ -> {error, nil}
     end.
 
 %% Refuses state that inflates past the bound instead of allocating it.

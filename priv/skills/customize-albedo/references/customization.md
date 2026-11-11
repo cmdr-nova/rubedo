@@ -20,13 +20,13 @@ Read the selected release's merged changes and tags before drafting.
   hyphens, matching the directory. Write it explicitly. Albedo accepts a missing
   name by using the directory name.
 - `description` is required and has at most 1024 characters.
-- `license`, `compatibility`, and `metadata` are optional. `allowed-tools` grants
-  neither tools nor permissions.
+- `license`, `compatibility`, and `metadata` are optional. `allowed-tools`
+  grants neither tools nor permissions.
 
-Put decisions, inputs, constraints, and completion criteria first. State required
-tools or accounts early. Keep occasional detail in linked supporting files:
-`references/` for longer guidance, `scripts/` for helpers, and `assets/` for
-templates. Add only resources the workflow needs and say when to use them.
+Put decisions, inputs, constraints, and completion criteria first. State
+required tools or accounts early. Keep occasional detail in linked supporting
+files: `references/` for longer guidance, `scripts/` for helpers, and `assets/`
+for templates. Add only resources the workflow needs and say when to use them.
 Loading a skill runs no scripts or imports and fetches no links. Execute helpers
 only within the authorized task.
 
@@ -52,7 +52,7 @@ extension context, ahead of ordinary instruction files.
 Extension context and instruction files still follow it. Prefer appending unless
 the user wants to replace built-in guidance.
 
-Reload can retain the cached prompt and communicate changed text as a note.
-The revised prompt takes over after compaction or in a new session. Tool-set
-changes can invalidate the cache instead. A retained cache does not imply a
-failed reload.
+Reload can retain the cached prompt and communicate changed text as a note. The
+revised prompt takes over after compaction or in a new session. Tool-set changes
+can invalidate the cache instead. A retained cache does not imply a failed
+reload.

@@ -8,10 +8,12 @@
   });
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="usage-sheet-title" onclose={onclose}>
+<dialog bind:this={dialog} aria-labelledby="usage-sheet-title" {onclose}>
   <header>
     <h2 id="usage-sheet-title">usage &amp; limits</h2>
-    <button aria-label="close usage details" onclick={() => dialog.close()}>×</button>
+    <button aria-label="close usage details" onclick={() => dialog.close()}
+      >×</button
+    >
   </header>
   <UsageView />
 </dialog>
@@ -67,7 +69,8 @@
     font-size: calc(24px * var(--ui-scale));
     cursor: pointer;
   }
-  button:hover, button:focus-visible {
+  button:hover,
+  button:focus-visible {
     background: var(--hover);
   }
 </style>

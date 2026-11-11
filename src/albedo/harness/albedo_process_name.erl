@@ -8,10 +8,11 @@
 python(Python0, Role) ->
     Python = unicode:characters_to_binary(interpreter(Python0)),
     Home = albedo_extension_settings:home(),
-    Name = case {Role, os:type()} of
-        {"spare", {unix, darwin}} -> "albedo-kernel";
-        _ -> "albedo-" ++ Role
-    end,
+    Name =
+        case {Role, os:type()} of
+            {"spare", {unix, darwin}} -> "albedo-kernel";
+            _ -> "albedo-" ++ Role
+        end,
     Path = unicode:characters_to_binary(filename:absname(filename:join([Home, "bin", Name]))),
     case file:read_link(Path) of
         {ok, Python} -> Path;
@@ -23,15 +24,17 @@ python(Python0, Role) ->
 %% instead. A venv keeps its stub, which tells the interpreter where it is.
 interpreter(Python) ->
     Bin = filename:dirname(Python),
-    Venv = filelib:is_regular(filename:join(Bin, "pyvenv.cfg"))
-        orelse filelib:is_regular(filename:join(filename:dirname(Bin), "pyvenv.cfg")),
+    Venv =
+        filelib:is_regular(filename:join(Bin, "pyvenv.cfg")) orelse
+            filelib:is_regular(filename:join(filename:dirname(Bin), "pyvenv.cfg")),
     App = filename:join(filename:dirname(filename:dirname(target(Python, 40))), ?FRAMEWORK_APP),
     case os:type() =:= {unix, darwin} andalso not Venv andalso filelib:is_regular(App) of
         true -> App;
         false -> Python
     end.
 
-target(Path, 0) -> Path;
+target(Path, 0) ->
+    Path;
 target(Path, Hops) ->
     case file:read_link(Path) of
         {ok, Link} -> target(filename:absname(Link, filename:dirname(Path)), Hops - 1);
@@ -39,13 +42,16 @@ target(Path, Hops) ->
     end.
 
 refresh(Python, Path) ->
-    Temp = <<Path/binary, ".", (list_to_binary(os:getpid()))/binary, ".",
-             (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
+    Temp =
+        <<Path/binary, ".", (list_to_binary(os:getpid()))/binary, ".",
+            (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
     try
         ok = filelib:ensure_dir(Path),
         ok = file:make_symlink(Python, Temp),
         ok = file:rename(Temp, Path),
         Path
-    catch _:_ -> Python
-    after file:delete(Temp)
+    catch
+        _:_ -> Python
+    after
+        file:delete(Temp)
     end.

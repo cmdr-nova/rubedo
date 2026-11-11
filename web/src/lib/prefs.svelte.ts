@@ -24,20 +24,67 @@ export interface Palette {
 // The colours are madoromi's (https://madoromi.moonwit.ch/, MPL-2.0, by
 // samhain): Pilot iroshizuku inks on paper. Each season is a ground (kami),
 // an ink (sumi) and wisteria (fuji) for its accent, by day and by night.
-export const SEASONS: { id: string; kanji: string; label: string; light: Pick<Palette, 'accent' | 'background' | 'foreground'>; dark: Pick<Palette, 'accent' | 'background' | 'foreground'> }[] = [
-  { id: 'haru', kanji: '春', label: 'spring', light: { accent: '#6928bd', background: '#f6eff8', foreground: '#584a5c' }, dark: { accent: '#ddb3ff', background: '#241c26', foreground: '#e1d1e7' } },
-  { id: 'natsu', kanji: '夏', label: 'summer', light: { accent: '#6526b9', background: '#e9f4f8', foreground: '#3b545e' }, dark: { accent: '#aea8ff', background: '#132227', foreground: '#c0dde8' } },
-  { id: 'aki', kanji: '秋', label: 'autumn', light: { accent: '#581ca7', background: '#f8f0e9', foreground: '#5d4c3c' }, dark: { accent: '#d3a1ff', background: '#271d14', foreground: '#e8d3c1' } },
-  { id: 'fuyu', kanji: '冬', label: 'winter', light: { accent: '#5e21b0', background: '#f0f1f8', foreground: '#4a4e63' }, dark: { accent: '#bbb8ff', background: '#1c1e2a', foreground: '#d2d6eb' } },
+export const SEASONS: {
+  id: string;
+  kanji: string;
+  label: string;
+  light: Pick<Palette, 'accent' | 'background' | 'foreground'>;
+  dark: Pick<Palette, 'accent' | 'background' | 'foreground'>;
+}[] = [
+  {
+    id: 'haru',
+    kanji: '春',
+    label: 'spring',
+    light: { accent: '#6928bd', background: '#f6eff8', foreground: '#584a5c' },
+    dark: { accent: '#ddb3ff', background: '#241c26', foreground: '#e1d1e7' },
+  },
+  {
+    id: 'natsu',
+    kanji: '夏',
+    label: 'summer',
+    light: { accent: '#6526b9', background: '#e9f4f8', foreground: '#3b545e' },
+    dark: { accent: '#aea8ff', background: '#132227', foreground: '#c0dde8' },
+  },
+  {
+    id: 'aki',
+    kanji: '秋',
+    label: 'autumn',
+    light: { accent: '#581ca7', background: '#f8f0e9', foreground: '#5d4c3c' },
+    dark: { accent: '#d3a1ff', background: '#271d14', foreground: '#e8d3c1' },
+  },
+  {
+    id: 'fuyu',
+    kanji: '冬',
+    label: 'winter',
+    light: { accent: '#5e21b0', background: '#f0f1f8', foreground: '#4a4e63' },
+    dark: { accent: '#bbb8ff', background: '#1c1e2a', foreground: '#d2d6eb' },
+  },
 ];
 
 export const DEFAULTS: Record<Mode, Palette> = {
-  light: { ...SEASONS[0].light, added: '#5e8933', danger: '#ce2700', you: null, contrast: 45 },
-  dark: { ...SEASONS[0].dark, added: '#c1dd4a', danger: '#ff8b79', you: null, contrast: 50 },
+  light: {
+    ...SEASONS[0].light,
+    added: '#5e8933',
+    danger: '#ce2700',
+    you: null,
+    contrast: 45,
+  },
+  dark: {
+    ...SEASONS[0].dark,
+    added: '#c1dd4a',
+    danger: '#ff8b79',
+    you: null,
+    contrast: 50,
+  },
 };
 
 /** Quick picks for the accent: madoromi's spring inks, by day and by night. */
-export const ACCENTS: { id: string; label: string; light: string; dark: string }[] = [
+export const ACCENTS: {
+  id: string;
+  label: string;
+  light: string;
+  dark: string;
+}[] = [
   { id: 'fuji', label: 'fuji 藤', light: '#6928bd', dark: '#ddb3ff' },
   { id: 'sakura', label: 'sakura 桜', light: '#aa6e89', dark: '#ffc5da' },
   { id: 'botan', label: 'botan 牡丹', light: '#b25d9d', dark: '#fe8dc0' },
@@ -82,7 +129,20 @@ interface Saved {
   text: Text;
 }
 
-const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji']);
+const GENERIC = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'system-ui',
+  'ui-serif',
+  'ui-sans-serif',
+  'ui-monospace',
+  'ui-rounded',
+  'math',
+  'emoji',
+]);
 
 /** A typed family list as CSS: each name quoted unless it is a generic family; nothing that could end the value. */
 export function fontStack(typed: string, fallback: string): string | null {
@@ -93,38 +153,95 @@ export function fontStack(typed: string, fallback: string): string | null {
     .map((name) => name.trim().replace(/^["']|["']$/g, ''))
     .filter(Boolean);
   if (!names.length) return null;
-  return [...names.map((name) => (GENERIC.has(name.toLowerCase()) ? name : `"${name.replace(/"/g, '')}"`)), fallback].join(', ');
+  return [
+    ...names.map((name) =>
+      GENERIC.has(name.toLowerCase()) ? name : `"${name.replace(/"/g, '')}"`,
+    ),
+    fallback,
+  ].join(', ');
 }
 
-export const FONT_FALLBACK = { ui: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif", code: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace" };
+export const FONT_FALLBACK = {
+  ui: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+  code: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
+};
 
 function readFonts(value: unknown): Fonts {
-  const given = (value && typeof value === 'object' ? value : {}) as Partial<Fonts>;
-  const text = (key: keyof Fonts) => (typeof given[key] === 'string' ? given[key].slice(0, 200) : '');
+  const given = (
+    value && typeof value === 'object' ? value : {}
+  ) as Partial<Fonts>;
+  const text = (key: keyof Fonts) =>
+    typeof given[key] === 'string' ? given[key].slice(0, 200) : '';
   return { ui: text('ui'), code: text('code') };
 }
 
 function readCookie(): unknown {
-  const found = document.cookie.split('; ').find((part) => part.startsWith(`${COOKIE}=`));
-  return found ? JSON.parse(decodeURIComponent(found.slice(COOKIE.length + 1))) : null;
+  const found = document.cookie
+    .split('; ')
+    .find((part) => part.startsWith(`${COOKIE}=`));
+  return found
+    ? JSON.parse(decodeURIComponent(found.slice(COOKIE.length + 1)))
+    : null;
 }
 
 /** A palette from untrusted JSON: known fields with valid values, the rest from the defaults. */
 export function readPalette(value: unknown, mode: Mode): Palette {
-  const given = (value && typeof value === 'object' ? value : {}) as Partial<Palette>;
-  const color = (key: 'accent' | 'background' | 'foreground' | 'added' | 'danger') => (typeof given[key] === 'string' && HEX.test(given[key]) ? given[key].toLowerCase() : DEFAULTS[mode][key]);
-  const contrast = typeof given.contrast === 'number' && given.contrast >= 0 && given.contrast <= 100 ? Math.round(given.contrast) : DEFAULTS[mode].contrast;
-  const you = typeof given.you === 'string' && HEX.test(given.you) ? given.you.toLowerCase() : null;
-  return { accent: color('accent'), background: color('background'), foreground: color('foreground'), added: color('added'), danger: color('danger'), you, contrast };
+  const given = (
+    value && typeof value === 'object' ? value : {}
+  ) as Partial<Palette>;
+  const color = (
+    key: 'accent' | 'background' | 'foreground' | 'added' | 'danger',
+  ) =>
+    typeof given[key] === 'string' && HEX.test(given[key])
+      ? given[key].toLowerCase()
+      : DEFAULTS[mode][key];
+  const contrast =
+    typeof given.contrast === 'number' &&
+    given.contrast >= 0 &&
+    given.contrast <= 100
+      ? Math.round(given.contrast)
+      : DEFAULTS[mode].contrast;
+  const you =
+    typeof given.you === 'string' && HEX.test(given.you)
+      ? given.you.toLowerCase()
+      : null;
+  return {
+    accent: color('accent'),
+    background: color('background'),
+    foreground: color('foreground'),
+    added: color('added'),
+    danger: color('danger'),
+    you,
+    contrast,
+  };
 }
 
 function load(): Saved {
-  const fallback: Saved = { theme: 'system', dots: true, canvasOnPhone: false, sidebarRight: false, deskLeft: false, compactBars: false, closeNotes: false, wrapCode: false, collapseTraces: false, palettes: { ...DEFAULTS }, fonts: { ui: '', code: '' }, text: { ...TEXT_DEFAULTS } };
+  const fallback: Saved = {
+    theme: 'system',
+    dots: true,
+    canvasOnPhone: false,
+    sidebarRight: false,
+    deskLeft: false,
+    compactBars: false,
+    closeNotes: false,
+    wrapCode: false,
+    collapseTraces: false,
+    palettes: { ...DEFAULTS },
+    fonts: { ui: '', code: '' },
+    text: { ...TEXT_DEFAULTS },
+  };
   try {
-    const saved = (readCookie() ?? JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')) as Record<string, any> | null;
+    const saved = (readCookie() ??
+      JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')) as Record<
+      string,
+      any
+    > | null;
     if (saved) {
       return {
-        theme: ['system', 'light', 'dark'].includes(saved.theme) ? saved.theme : 'system',
+        theme: ['system', 'light', 'dark'].includes(saved.theme)
+          ? saved.theme
+          : 'system',
         dots: saved.dots !== false,
         canvasOnPhone: saved.canvasOnPhone === true,
         sidebarRight: saved.sidebarRight === true,
@@ -133,7 +250,10 @@ function load(): Saved {
         closeNotes: saved.closeNotes === true,
         wrapCode: saved.wrapCode === true,
         collapseTraces: saved.collapseTraces === true,
-        palettes: { light: readPalette(saved.palettes?.light, 'light'), dark: readPalette(saved.palettes?.dark, 'dark') },
+        palettes: {
+          light: readPalette(saved.palettes?.light, 'light'),
+          dark: readPalette(saved.palettes?.dark, 'dark'),
+        },
         fonts: readFonts(saved.fonts),
         text: readText(saved.text),
       };
@@ -142,7 +262,12 @@ function load(): Saved {
     for (const key of EARLIER_KEYS) {
       const earlier = JSON.parse(localStorage.getItem(key) ?? 'null');
       localStorage.removeItem(key);
-      if (earlier) return { ...fallback, theme: earlier.theme ?? 'system', dots: earlier.dots !== false };
+      if (earlier)
+        return {
+          ...fallback,
+          theme: earlier.theme ?? 'system',
+          dots: earlier.dots !== false,
+        };
     }
   } catch {}
   return fallback;
@@ -176,26 +301,54 @@ class Prefs {
   fonts = $state<Fonts>(this.#saved.fonts);
   text = $state<Text>(this.#saved.text);
   #systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches);
-  resolved = $derived<Mode>(this.theme === 'system' ? (this.#systemDark ? 'dark' : 'light') : this.theme);
+  resolved = $derived<Mode>(
+    this.theme === 'system'
+      ? this.#systemDark
+        ? 'dark'
+        : 'light'
+      : this.theme,
+  );
 
   constructor() {
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => (this.#systemDark = event.matches));
+    matchMedia('(prefers-color-scheme: dark)').addEventListener(
+      'change',
+      (event) => (this.#systemDark = event.matches),
+    );
     $effect.root(() => {
       $effect(() => {
         const root = document.documentElement;
         root.dataset.theme = this.resolved;
         root.dataset.sidebar = this.sidebarRight ? 'right' : 'left';
-        for (const [name, value] of Object.entries(seedVariables(this.palettes[this.resolved]))) {
+        for (const [name, value] of Object.entries(
+          seedVariables(this.palettes[this.resolved]),
+        )) {
           if (value) root.style.setProperty(name, value);
           else root.style.removeProperty(name);
         }
-        for (const [name, typed, fallback] of [['--sans', this.fonts.ui, FONT_FALLBACK.ui], ['--mono', this.fonts.code, FONT_FALLBACK.code]] as const) {
+        for (const [name, typed, fallback] of [
+          ['--sans', this.fonts.ui, FONT_FALLBACK.ui],
+          ['--mono', this.fonts.code, FONT_FALLBACK.code],
+        ] as const) {
           const stack = fontStack(typed, fallback);
           if (stack) root.style.setProperty(name, stack);
           else root.style.removeProperty(name);
         }
-        for (const [name, value] of Object.entries(textScales(this.text))) root.style.setProperty(name, value);
-        const saved = JSON.stringify({ theme: this.theme, dots: this.dots, canvasOnPhone: this.canvasOnPhone, sidebarRight: this.sidebarRight, deskLeft: this.deskLeft, compactBars: this.compactBars, closeNotes: this.closeNotes, wrapCode: this.wrapCode, collapseTraces: this.collapseTraces, palettes: this.palettes, fonts: this.fonts, text: this.text });
+        for (const [name, value] of Object.entries(textScales(this.text)))
+          root.style.setProperty(name, value);
+        const saved = JSON.stringify({
+          theme: this.theme,
+          dots: this.dots,
+          canvasOnPhone: this.canvasOnPhone,
+          sidebarRight: this.sidebarRight,
+          deskLeft: this.deskLeft,
+          compactBars: this.compactBars,
+          closeNotes: this.closeNotes,
+          wrapCode: this.wrapCode,
+          collapseTraces: this.collapseTraces,
+          palettes: this.palettes,
+          fonts: this.fonts,
+          text: this.text,
+        });
         localStorage.setItem(STORAGE_KEY, saved);
         document.cookie = `${COOKIE}=${encodeURIComponent(saved)}; path=/; max-age=31536000; samesite=strict`;
       });
@@ -210,7 +363,10 @@ class Prefs {
   season(id: string) {
     const season = SEASONS.find((candidate) => candidate.id === id);
     if (!season) return;
-    this.palettes = { light: { ...this.palettes.light, ...season.light }, dark: { ...this.palettes.dark, ...season.dark } };
+    this.palettes = {
+      light: { ...this.palettes.light, ...season.light },
+      dark: { ...this.palettes.dark, ...season.dark },
+    };
   }
 }
 

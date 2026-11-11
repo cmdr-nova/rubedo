@@ -1,5 +1,12 @@
 import { uuidv7 } from './api';
-import { boardOf, everyBoard, tileElement, type Board, type Pane, type Window } from './board.svelte';
+import {
+  boardOf,
+  everyBoard,
+  tileElement,
+  type Board,
+  type Pane,
+  type Window,
+} from './board.svelte';
 import { boards } from './boards.svelte';
 import { layout } from './layout.svelte';
 import { readPalette, prefs } from './prefs.svelte';
@@ -37,11 +44,24 @@ export const popup = ((): { board: string; id: string; pane: Pane } | null => {
   const board = params.get('pop');
   try {
     const window = params.get('window') && JSON.parse(params.get('window')!);
-    if (window) return board && window.id && window.type ? { board, id: window.id, pane: { tile: leaf(window.id), windows: { [window.id]: window } } } : null;
+    if (window)
+      return board && window.id && window.type
+        ? {
+            board,
+            id: window.id,
+            pane: { tile: leaf(window.id), windows: { [window.id]: window } },
+          }
+        : null;
     const id = params.get('pane');
     const tile = params.get('tile') ?? '';
-    const pane = JSON.parse(tile.startsWith('@') ? (sessionStorage.getItem(`albedo.pop:${tile.slice(1)}`) ?? '') : tile);
-    return board && id && pane?.tile?.kind && pane.windows ? { board, id, pane } : null;
+    const pane = JSON.parse(
+      tile.startsWith('@')
+        ? (sessionStorage.getItem(`albedo.pop:${tile.slice(1)}`) ?? '')
+        : tile,
+    );
+    return board && id && pane?.tile?.kind && pane.windows
+      ? { board, id, pane }
+      : null;
   } catch {
     return null;
   }
@@ -62,17 +82,32 @@ export function popOut(id: string) {
   const board = boards.board;
   const window = board?.windows[id];
   const pane = board?.pane(id);
-  if (!board || !pane || Object.values(pane.windows).some((window) => window.type === 'settings') || window?.type === 'note' || layout.phone || (!window && pane.tile === board.root)) return;
+  if (
+    !board ||
+    !pane ||
+    Object.values(pane.windows).some((window) => window.type === 'settings') ||
+    window?.type === 'note' ||
+    layout.phone ||
+    (!window && pane.tile === board.root)
+  )
+    return;
   const rect = tileElement(id)?.getBoundingClientRect();
   const size = `width=${Math.round(Math.max(rect?.width ?? 0, 480))},height=${Math.round(Math.max(rect?.height ?? 0, 480))}`;
-  let query: Record<string, string> = { pop: board.id, window: JSON.stringify(window) };
+  let query: Record<string, string> = {
+    pop: board.id,
+    window: JSON.stringify(window),
+  };
   if (!window) {
     const record = JSON.stringify(pane);
     const stored = record.length > LONG ? uuidv7() : null;
     if (stored) sessionStorage.setItem(`albedo.pop:${stored}`, record);
     query = { pop: board.id, pane: id, tile: stored ? `@${stored}` : record };
   }
-  const page = open(`${location.pathname}?${new URLSearchParams(query)}`, `albedo:${board.id}:${id}`, `popup,${size}`);
+  const page = open(
+    `${location.pathname}?${new URLSearchParams(query)}`,
+    `albedo:${board.id}:${id}`,
+    `popup,${size}`,
+  );
   if (!page) return;
   board.popOut(id);
   watch(board.id, id, page);
@@ -84,7 +119,14 @@ export function popOut(id: string) {
 const CHECK = 50;
 
 /** Panes whose page went away, waiting out GRACE in case it comes back; and the handles of pages this one opened. */
-const leaving = new Map<string, { timer: ReturnType<typeof setTimeout>; check?: ReturnType<typeof setInterval>; pane?: Pane }>();
+const leaving = new Map<
+  string,
+  {
+    timer: ReturnType<typeof setTimeout>;
+    check?: ReturnType<typeof setInterval>;
+    pane?: Pane;
+  }
+>();
 const opened = new Map<string, Page>();
 let polling: ReturnType<typeof setInterval> | undefined;
 
@@ -112,7 +154,9 @@ function gone(at: string, pane?: Pane) {
     boardOf(board)?.bringBack(id, last);
   };
   if (page?.closed) return back();
-  const check = page ? setInterval(() => page.closed && back(), CHECK) : undefined;
+  const check = page
+    ? setInterval(() => page.closed && back(), CHECK)
+    : undefined;
   leaving.set(at, { timer: setTimeout(back, GRACE), check, pane: last });
 }
 
@@ -132,7 +176,8 @@ export function start() {
       const at = key(data.board, data.id);
       heard.add(at);
       stay(at);
-    } else if (data.kind === 'closed') gone(key(data.board, data.id), data.pane);
+    } else if (data.kind === 'closed')
+      gone(key(data.board, data.id), data.pane);
     else if (data.kind === 'open' && data.window.type !== 'note') {
       const board = boardOf(data.board);
       if (!board) return;
@@ -142,29 +187,48 @@ export function start() {
   };
   post({ kind: 'who' });
   setTimeout(() => {
-    for (const board of everyBoard()) for (const id of Object.keys(board.away)) if (!heard.has(key(board.id, id)) && !leaving.has(key(board.id, id))) board.bringBack(id);
+    for (const board of everyBoard())
+      for (const id of Object.keys(board.away))
+        if (!heard.has(key(board.id, id)) && !leaving.has(key(board.id, id)))
+          board.bringBack(id);
   }, GRACE);
 }
 
 // The popped-out page's side.
 
 /** Starts a popped-out page: it answers for its pane, says when it goes (with the pane as it is then), and follows the board's prefs. */
-export function startPopup(board: Board, { board: from, id, pane }: NonNullable<typeof popup>) {
+export function startPopup(
+  board: Board,
+  { board: from, id, pane }: NonNullable<typeof popup>,
+) {
   board.showPane(id, pane);
-  board.openElsewhere = (opened) => post({ kind: 'open', board: from, window: opened });
+  board.openElsewhere = (opened) =>
+    post({ kind: 'open', board: from, window: opened });
   const out = () => post({ kind: 'out', board: from, id });
-  channel.onmessage = ({ data }: MessageEvent<Message>) => data.kind === 'who' && out();
+  channel.onmessage = ({ data }: MessageEvent<Message>) =>
+    data.kind === 'who' && out();
   out();
-  addEventListener('pagehide', () => post({ kind: 'closed', board: from, id, pane: board.pane(board.root.id) ?? pane }));
+  addEventListener('pagehide', () =>
+    post({
+      kind: 'closed',
+      board: from,
+      id,
+      pane: board.pane(board.root.id) ?? pane,
+    }),
+  );
   addEventListener('storage', (event) => {
     if (event.key !== 'albedo.prefs.v4' || !event.newValue) return;
     try {
       const saved = JSON.parse(event.newValue);
-      if (['system', 'light', 'dark'].includes(saved.theme)) prefs.theme = saved.theme;
+      if (['system', 'light', 'dark'].includes(saved.theme))
+        prefs.theme = saved.theme;
       prefs.compactBars = saved.compactBars === true;
       prefs.closeNotes = saved.closeNotes === true;
       prefs.dots = saved.dots !== false;
-      prefs.palettes = { light: readPalette(saved.palettes?.light, 'light'), dark: readPalette(saved.palettes?.dark, 'dark') };
+      prefs.palettes = {
+        light: readPalette(saved.palettes?.light, 'light'),
+        dark: readPalette(saved.palettes?.dark, 'dark'),
+      };
       if (saved.fonts) prefs.fonts = saved.fonts;
       prefs.text = readText(saved.text);
     } catch {}

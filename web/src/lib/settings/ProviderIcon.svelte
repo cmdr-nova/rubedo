@@ -4,36 +4,75 @@
   // Brand marks from Lobe Icons (MIT; icons/SOURCES.md), monochrome in
   // currentColor so they follow the theme. Bundled at build time and still
   // sanitised: a file is markup, and markup only reaches the page clean.
-  const files = import.meta.glob('./icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  const files = import.meta.glob('./icons/*.svg', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>;
   const icons = new Map(
     Object.entries(files).map(([path, svg]) => [
       path.replace(/^\.\/icons\/|\.svg$/g, ''),
-      DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true }, FORBID_TAGS: ['style', 'foreignObject'], FORBID_ATTR: ['style'], RETURN_DOM_FRAGMENT: true }),
+      DOMPurify.sanitize(svg, {
+        USE_PROFILES: { svg: true },
+        FORBID_TAGS: ['style', 'foreignObject'],
+        FORBID_ATTR: ['style'],
+        RETURN_DOM_FRAGMENT: true,
+      }),
     ]),
   );
 
   /** Puts a copy of a cleaned mark in the element: nodes, never an HTML string. */
   function mark(node: HTMLElement, fragment: DocumentFragment) {
     node.replaceChildren(fragment.cloneNode(true));
-    return { update: (next: DocumentFragment) => node.replaceChildren(next.cloneNode(true)) };
+    return {
+      update: (next: DocumentFragment) =>
+        node.replaceChildren(next.cloneNode(true)),
+    };
   }
 
   // Which mark an extension, connect option or endpoint gets. The generic
   // OpenAI-compatible extension takes its mark from where it sends.
-  const byExtension: Record<string, string> = { 'opencode-go': 'opencode', 'opencode-zen': 'opencode', openai: 'compatible' };
-  const byOption: Record<string, string> = { anthropic: 'claude', 'opencode-go-key': 'opencode', 'opencode-zen': 'opencode', 'mistral-key': 'mistral', openai: 'compatible' };
-  const byHost: [RegExp, string][] = [[/openrouter\.ai$/, 'openrouter'], [/ollama\.com$/, 'ollama'], [/aliyuncs\.com$/, 'alibaba'], [/(^|\.)openai\.com$/, 'codex'], [/mistral\.ai$/, 'mistral'], [/perplexity\.ai$/, 'perplexity']];
+  const byExtension: Record<string, string> = {
+    'opencode-go': 'opencode',
+    'opencode-zen': 'opencode',
+    openai: 'compatible',
+  };
+  const byOption: Record<string, string> = {
+    anthropic: 'claude',
+    'opencode-go-key': 'opencode',
+    'opencode-zen': 'opencode',
+    'mistral-key': 'mistral',
+    openai: 'compatible',
+  };
+  const byHost: [RegExp, string][] = [
+    [/openrouter\.ai$/, 'openrouter'],
+    [/ollama\.com$/, 'ollama'],
+    [/aliyuncs\.com$/, 'alibaba'],
+    [/(^|\.)openai\.com$/, 'codex'],
+    [/mistral\.ai$/, 'mistral'],
+    [/perplexity\.ai$/, 'perplexity'],
+  ];
 
-  export function iconFor(key: { extension?: string; option?: string; endpoint?: string | null }): string {
-    if (key.option !== undefined && key.option in byOption) return byOption[key.option];
-    if (key.option?.startsWith('login:')) { const id = key.option.slice(6); return byExtension[id] ?? id; }
+  export function iconFor(key: {
+    extension?: string;
+    option?: string;
+    endpoint?: string | null;
+  }): string {
+    if (key.option !== undefined && key.option in byOption)
+      return byOption[key.option];
+    if (key.option?.startsWith('login:')) {
+      const id = key.option.slice(6);
+      return byExtension[id] ?? id;
+    }
     if (key.option && icons.has(key.option)) return key.option;
     if (key.endpoint) {
       try {
         const host = new URL(key.endpoint).host;
         const found = byHost.find(([pattern]) => pattern.test(host));
         if (found) return found[1];
-      } catch { /* not a URL: fall through */ }
+      } catch {
+        /* not a URL: fall through */
+      }
     }
     if (key.extension) return byExtension[key.extension] ?? key.extension;
     return '';
@@ -41,16 +80,42 @@
 </script>
 
 <script lang="ts">
-  let { name, label, size = 20 }: { name: string; label: string; size?: number } = $props();
+  let {
+    name,
+    label,
+    size = 20,
+  }: { name: string; label: string; size?: number } = $props();
   const svg = $derived(icons.get(name));
 </script>
 
 <span class="icon" style:--size={`${size}px`} aria-hidden="true">
-  {#if svg}<span class="mark" use:mark={svg}></span>{:else}<span class="initial">{label.trim().charAt(0).toUpperCase()}</span>{/if}
+  {#if svg}<span class="mark" use:mark={svg}></span>{:else}<span class="initial"
+      >{label.trim().charAt(0).toUpperCase()}</span
+    >{/if}
 </span>
 
 <style>
-  .icon { flex: none; display: inline-grid; place-items: center; width: calc(var(--size) + 10px); height: calc(var(--size) + 10px); border-radius: 8px; background: var(--field); color: var(--text); }
-  .mark { display: contents; } .icon :global(svg) { width: var(--size); height: var(--size); display: block; }
-  .initial { font-weight: 600; font-size: calc(var(--size) * .65); color: var(--muted); }
+  .icon {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: calc(var(--size) + 10px);
+    height: calc(var(--size) + 10px);
+    border-radius: 8px;
+    background: var(--field);
+    color: var(--text);
+  }
+  .mark {
+    display: contents;
+  }
+  .icon :global(svg) {
+    width: var(--size);
+    height: var(--size);
+    display: block;
+  }
+  .initial {
+    font-weight: 600;
+    font-size: calc(var(--size) * 0.65);
+    color: var(--muted);
+  }
 </style>

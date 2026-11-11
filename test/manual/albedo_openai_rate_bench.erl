@@ -12,7 +12,8 @@ env(Name, Default) ->
     end.
 
 %% Trusts the CA in File for this run, for a mock serving https.
-trust(<<>>) -> nil;
+trust(<<>>) ->
+    nil;
 trust(File) ->
     ok = public_key:cacerts_load(File),
     nil.
@@ -34,25 +35,36 @@ measure(Origin, Runs) ->
     msacc:start(),
     msacc:reset(),
     Start = erlang:monotonic_time(microsecond),
-    Workers = [{Id, spawn_monitor(fun() ->
-        put(arrivals, []),
-        Result = Run(),
-        {reductions, Reductions} = process_info(self(), reductions),
-        {memory, Memory} = process_info(self(), memory),
-        Owner ! {self(), done, Result, Reductions, Memory, get(arrivals)}
-    end)} || {Id, Run} <- Runs],
-    Done = [receive
-        {Pid, done, Result, Reductions, Memory, Arrivals} ->
-            demonitor(Ref, [flush]),
-            {Id, Result, Reductions, Memory, lists:reverse(Arrivals)};
-        {'DOWN', Ref, process, Pid, Reason} -> error({benchmark_worker_crashed, Reason})
-    end || {Id, {Pid, Ref}} <- Workers],
+    Workers = [
+        {Id,
+            spawn_monitor(fun() ->
+                put(arrivals, []),
+                Result = Run(),
+                {reductions, Reductions} = process_info(self(), reductions),
+                {memory, Memory} = process_info(self(), memory),
+                Owner ! {self(), done, Result, Reductions, Memory, get(arrivals)}
+            end)}
+     || {Id, Run} <- Runs
+    ],
+    Done = [
+        receive
+            {Pid, done, Result, Reductions, Memory, Arrivals} ->
+                demonitor(Ref, [flush]),
+                {Id, Result, Reductions, Memory, lists:reverse(Arrivals)};
+            {'DOWN', Ref, process, Pid, Reason} ->
+                error({benchmark_worker_crashed, Reason})
+        end
+     || {Id, {Pid, Ref}} <- Workers
+    ],
     Elapsed = erlang:monotonic_time(microsecond) - Start,
     Stats = msacc:stats(),
     Runtime = msacc:stats(system_runtime, Stats),
     msacc:stop(),
     {Runtime1, _} = statistics(runtime),
-    case os:getenv("ALBEDO_BENCH_MSACC") of false -> ok; _ -> msacc:print(Stats) end,
+    case os:getenv("ALBEDO_BENCH_MSACC") of
+        false -> ok;
+        _ -> msacc:print(Stats)
+    end,
     {Reductions1, _} = statistics(reductions),
     Received = lists:sum([length(Arrivals) || {_, _, _, _, Arrivals} <- Done]),
     Latency = latency([{timings(Origin, Id), Arrivals} || {Id, _, _, _, Arrivals} <- Done]),
@@ -74,14 +86,24 @@ measure(Origin, Runs) ->
 %% Send-to-callback latency per token, from each stream's send times.
 latency(Streams) ->
     case lists:all(fun({Sent, Arrivals}) -> length(Sent) =:= length(Arrivals) end, Streams) of
-        false -> [{<<"latency_mismatch">>, 1}];
+        false ->
+            [{<<"latency_mismatch">>, 1}];
         true ->
-            case lists:sort([(A - S) / 1000 || {Sent, Arrivals} <- Streams,
-                                                {S, A} <- lists:zip(Sent, Arrivals)]) of
-                [] -> [];
+            case
+                lists:sort([
+                    (A - S) / 1000
+                 || {Sent, Arrivals} <- Streams,
+                    {S, A} <- lists:zip(Sent, Arrivals)
+                ])
+            of
+                [] ->
+                    [];
                 Sorted ->
-                    [{<<"lat_p50_us">>, pct(Sorted, 0.50)}, {<<"lat_p99_us">>, pct(Sorted, 0.99)},
-                     {<<"lat_max_us">>, lists:last(Sorted)}]
+                    [
+                        {<<"lat_p50_us">>, pct(Sorted, 0.50)},
+                        {<<"lat_p99_us">>, pct(Sorted, 0.99)},
+                        {<<"lat_max_us">>, lists:last(Sorted)}
+                    ]
             end
     end.
 
@@ -90,10 +112,13 @@ pct(Sorted, P) -> lists:nth(max(1, round(P * length(Sorted))), Sorted).
 timings(Origin, Id) ->
     #{scheme := Scheme, host := Host, port := Port} = uri_string:parse(Origin),
     Options = [binary, {active, false}],
-    {Module, {ok, Socket}} = case Scheme of
-        <<"https">> -> {ssl, ssl:connect(binary_to_list(Host), Port, [{verify, verify_none} | Options])};
-        <<"http">> -> {gen_tcp, gen_tcp:connect(binary_to_list(Host), Port, Options)}
-    end,
+    {Module, {ok, Socket}} =
+        case Scheme of
+            <<"https">> ->
+                {ssl, ssl:connect(binary_to_list(Host), Port, [{verify, verify_none} | Options])};
+            <<"http">> ->
+                {gen_tcp, gen_tcp:connect(binary_to_list(Host), Port, Options)}
+        end,
     ok = Module:send(Socket, [<<"GET /timings/">>, Id, <<" HTTP/1.1\r\nhost: mock\r\n\r\n">>]),
     Body = response_body(Module, Socket, <<>>),
     Module:close(Socket),
@@ -104,11 +129,15 @@ response_body(Module, Socket, Read) ->
     Response = <<Read/binary, Bytes/binary>>,
     case binary:split(Response, <<"\r\n\r\n">>) of
         [Head, Body] ->
-            {match, [Length]} = re:run(Head, <<"content-length: (\\d+)">>,
-                                       [caseless, {capture, all_but_first, binary}]),
+            {match, [Length]} = re:run(
+                Head,
+                <<"content-length: (\\d+)">>,
+                [caseless, {capture, all_but_first, binary}]
+            ),
             case byte_size(Body) >= binary_to_integer(Length) of
                 true -> Body;
                 false -> response_body(Module, Socket, Response)
             end;
-        [_] -> response_body(Module, Socket, Response)
+        [_] ->
+            response_body(Module, Socket, Response)
     end.

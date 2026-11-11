@@ -1,8 +1,18 @@
 %% Inspect real stream owners while publishers fill an unread TCP connection.
 -module(albedo_stream_pressure_probe).
--export([pressure_json/1, subscriptions_json/0, removed_json/0,
-    progress_json/1, session_pressure_json/1, session_removed_json/1, burst_json/3,
-    suspend_session_json/1, resume_session_json/1, worker_exit_json/3, maintenance_json/1]).
+-export([
+    pressure_json/1,
+    subscriptions_json/0,
+    removed_json/0,
+    progress_json/1,
+    session_pressure_json/1,
+    session_removed_json/1,
+    burst_json/3,
+    suspend_session_json/1,
+    resume_session_json/1,
+    worker_exit_json/3,
+    maintenance_json/1
+]).
 
 rows(Table) ->
     case ets:whereis(Table) of
@@ -19,51 +29,98 @@ bytes(_) -> 0.
 blocked(Owner) ->
     case process_info(Owner, current_stacktrace) of
         {current_stacktrace, Frames} ->
-            case lists:any(fun({_, Function, _, _}) ->
-                lists:member(Function, [send, send_event, port_command])
-            end, Frames) of true -> 1; false -> 0 end;
-        undefined -> 0
+            case
+                lists:any(
+                    fun({_, Function, _, _}) ->
+                        lists:member(Function, [send, send_event, port_command])
+                    end,
+                    Frames
+                )
+            of
+                true -> 1;
+                false -> 0
+            end;
+        undefined ->
+            0
     end.
 
 sample({Ref, {Owner, _, Control, _}}) ->
-    {Count, Bytes} = case ets:lookup(albedo_bus_queues, Ref) of
-        [{_, {_, C, B, _}}] -> {C, B};
-        [] -> {0, 0}
-    end,
+    {Count, Bytes} =
+        case ets:lookup(albedo_bus_queues, Ref) of
+            [{_, {_, C, B, _}}] -> {C, B};
+            [] -> {0, 0}
+        end,
     case process_info(Owner, [messages, message_queue_len]) of
-        undefined -> #{count => Count, bytes => Bytes, mailbox => 0,
-            mailbox_bytes => 0, blocked => 0, overflow => atomics:get(Control, 1)};
-        Info -> #{count => Count, bytes => Bytes,
-            mailbox => proplists:get_value(message_queue_len, Info),
-            mailbox_bytes => bytes(proplists:get_value(messages, Info)),
-            blocked => blocked(Owner), overflow => atomics:get(Control, 1)}
+        undefined ->
+            #{
+                count => Count,
+                bytes => Bytes,
+                mailbox => 0,
+                mailbox_bytes => 0,
+                blocked => 0,
+                overflow => atomics:get(Control, 1)
+            };
+        Info ->
+            #{
+                count => Count,
+                bytes => Bytes,
+                mailbox => proplists:get_value(message_queue_len, Info),
+                mailbox_bytes => bytes(proplists:get_value(messages, Info)),
+                blocked => blocked(Owner),
+                overflow => atomics:get(Control, 1)
+            }
     end.
 
 measure() ->
-    lists:foldl(fun(Row, Peak) ->
-        maps:merge_with(fun(_, A, B) -> max(A, B) end, Peak, sample(Row))
-    end, #{count => 0, bytes => 0, mailbox => 0, mailbox_bytes => 0, blocked => 0, overflow => 0}, rows(albedo_bus)).
+    lists:foldl(
+        fun(Row, Peak) ->
+            maps:merge_with(fun(_, A, B) -> max(A, B) end, Peak, sample(Row))
+        end,
+        #{count => 0, bytes => 0, mailbox => 0, mailbox_bytes => 0, blocked => 0, overflow => 0},
+        rows(albedo_bus)
+    ).
 
 activity_event(Id, Index, Size) ->
     Prefix = iolist_to_binary([<<"pressure:">>, Id, <<":">>, integer_to_binary(Index), <<":">>]),
     Remaining = max(0, min(256 - byte_size(Prefix), Size)),
-    Scalar = case Size > 4096 of true -> <<240, 159, 152, 128>>; false -> <<"x">> end,
+    Scalar =
+        case Size > 4096 of
+            true -> <<240, 159, 152, 128>>;
+            false -> <<"x">>
+        end,
     Text = <<Prefix/binary, (binary:copy(Scalar, Remaining))/binary>>,
     Line = #{kind => <<"assistant">>, text => Text},
-    json:encode(#{type => <<"activity">>, data => #{session_id => Id,
-        cursor => #{generation => <<"AAAAAAAAAAAAAAAAAAAAAA">>, sequence => Index},
-        status => #{phase => <<"idle">>, run_id => null,
-            interrupt_requested => false, blocking_reason => null},
-        current_progress => [], activity => #{lines => lists:duplicate(12, Line),
-            output_scalars => Index, output_utf8_bytes => Index,
-            observed_at => <<"2026-10-03T00:00:00Z">>,
-            latest_input => null, latest_answer => null}}}).
+    json:encode(#{
+        type => <<"activity">>,
+        data => #{
+            session_id => Id,
+            cursor => #{generation => <<"AAAAAAAAAAAAAAAAAAAAAA">>, sequence => Index},
+            status => #{
+                phase => <<"idle">>,
+                run_id => null,
+                interrupt_requested => false,
+                blocking_reason => null
+            },
+            current_progress => [],
+            activity => #{
+                lines => lists:duplicate(12, Line),
+                output_scalars => Index,
+                output_utf8_bytes => Index,
+                observed_at => <<"2026-10-03T00:00:00Z">>,
+                latest_input => null,
+                latest_answer => null
+            }
+        }
+    }).
 
 publish(Ids, Start, Count, Size) ->
-    lists:foreach(fun(Index) ->
-        Id = lists:nth(1 + ((Index - 1) rem length(Ids)), Ids),
-        albedo_bus:publish(iolist_to_binary(activity_event(Id, Index, Size)))
-    end, lists:seq(Start, Start + Count - 1)),
+    lists:foreach(
+        fun(Index) ->
+            Id = lists:nth(1 + ((Index - 1) rem length(Ids)), Ids),
+            albedo_bus:publish(iolist_to_binary(activity_event(Id, Index, Size)))
+        end,
+        lists:seq(Start, Start + Count - 1)
+    ),
     nil.
 
 burst_event(_Id, Size) when Size > 1048576 ->
@@ -71,21 +128,34 @@ burst_event(_Id, Size) when Size > 1048576 ->
     %% a valid public event and must never reach a socket.
     json:encode(#{type => <<"invalidate">>, data => #{padding => binary:copy(<<"x">>, Size)}});
 burst_event(Id, Size) when Size =< 16 ->
-    json:encode(#{type => <<"invalidate">>, data => #{session_ids => [Id],
-        urls => [<<"/sessions/", Id/binary>>], scope_dirty => false}});
-burst_event(Id, Size) -> activity_event(Id, 1, Size).
+    json:encode(#{
+        type => <<"invalidate">>,
+        data => #{
+            session_ids => [Id],
+            urls => [<<"/sessions/", Id/binary>>],
+            scope_dirty => false
+        }
+    });
+burst_event(Id, Size) ->
+    activity_event(Id, 1, Size).
 
 publish_batch(Ids, Published) ->
-    Workers = [spawn_monitor(fun() ->
-        publish([Id], Published div length(Ids) + 1, 12, 4096)
-    end) || Id <- Ids],
-    lists:foreach(fun({Worker, Monitor}) ->
-        receive
-            {'DOWN', Monitor, process, Worker, normal} -> ok;
-            {'DOWN', Monitor, process, Worker, Reason} -> error({publisher_failed, Reason})
-        after 10000 -> error(publisher_blocked)
-        end
-    end, Workers).
+    Workers = [
+        spawn_monitor(fun() ->
+            publish([Id], Published div length(Ids) + 1, 12, 4096)
+        end)
+     || Id <- Ids
+    ],
+    lists:foreach(
+        fun({Worker, Monitor}) ->
+            receive
+                {'DOWN', Monitor, process, Worker, normal} -> ok;
+                {'DOWN', Monitor, process, Worker, Reason} -> error({publisher_failed, Reason})
+            after 10000 -> error(publisher_blocked)
+            end
+        end,
+        Workers
+    ).
 
 pressure_json(Ids) ->
     io_lib:format("~s", [json:encode(pressure(Ids, 0, measure()))]).
@@ -95,37 +165,55 @@ pressure(Ids, Published, Peak) when Published < 10000 ->
     Current = measure(),
     Next = maps:merge_with(fun(_, A, B) -> max(A, B) end, Peak, Current),
     case maps:get(overflow, Current) > 0 andalso maps:get(blocked, Next) > 0 of
-        true -> Next#{published => Published + 96, pressure => true};
+        true ->
+            Next#{published => Published + 96, pressure => true};
         false ->
             %% Pace below a responsive subscriber's per-flush queue budget.
-            receive after 150 -> ok end,
+            receive
+            after 150 -> ok
+            end,
             pressure(Ids, Published + 96, Next)
     end;
-pressure(_, Published, Peak) -> Peak#{published => Published, pressure => false}.
+pressure(_, Published, Peak) ->
+    Peak#{published => Published, pressure => false}.
 
 burst_json(Ids, Count, Size) ->
     [{_, {Owner, _, _, _}}] = rows(albedo_bus),
     %% Hold the real stream handler at a barrier while testing each budget.
     ok = sys:suspend(Owner),
     try
-        Peak = lists:foldl(fun(_, Acc) ->
-            [Id | _] = Ids,
-            albedo_bus:publish(iolist_to_binary(burst_event(Id, Size))),
-            maps:merge_with(fun(_, A, B) -> max(A, B) end, Acc, measure())
-        end, measure(), lists:seq(1, Count)),
+        Peak = lists:foldl(
+            fun(_, Acc) ->
+                [Id | _] = Ids,
+                albedo_bus:publish(iolist_to_binary(burst_event(Id, Size))),
+                maps:merge_with(fun(_, A, B) -> max(A, B) end, Acc, measure())
+            end,
+            measure(),
+            lists:seq(1, Count)
+        ),
         json:encode(Peak)
-    after sys:resume(Owner)
+    after
+        sys:resume(Owner)
     end.
 
-subscriptions_json() -> json:encode(#{subscribers => length(rows(albedo_bus)),
-    queues => length(rows(albedo_bus_queues))}).
+subscriptions_json() ->
+    json:encode(#{
+        subscribers => length(rows(albedo_bus)),
+        queues => length(rows(albedo_bus_queues))
+    }).
 
 removed_json() -> removed(1000).
-removed(0) -> subscriptions_json();
+removed(0) ->
+    subscriptions_json();
 removed(Left) ->
     case {rows(albedo_bus), rows(albedo_bus_queues)} of
-        {[], []} -> subscriptions_json();
-        _ -> receive after 10 -> ok end, removed(Left - 1)
+        {[], []} ->
+            subscriptions_json();
+        _ ->
+            receive
+            after 10 -> ok
+            end,
+            removed(Left - 1)
     end.
 
 session_state(Id) ->
@@ -141,14 +229,24 @@ wakes(_) -> 0.
 session_sample(Id) ->
     State = session_state(Id),
     Watchers = 'albedo@daemon@session_diagnostics':watcher_owners(State),
-    Samples = [case process_info(Watcher, messages) of
-        undefined -> #{wakes => 0, blocked => 0};
-        {messages, Messages} -> #{wakes => wakes(Messages), blocked => blocked(Watcher)}
-    end || Watcher <- Watchers],
-    Peak = lists:foldl(fun(Sample, Acc) ->
-        maps:merge_with(fun(_, A, B) -> max(A, B) end, Acc, Sample)
-    end, #{wakes => 0, blocked => 0}, Samples),
-    Peak#{watchers => length(Watchers), sequence => 'albedo@daemon@session_diagnostics':sequence(State)}.
+    Samples = [
+        case process_info(Watcher, messages) of
+            undefined -> #{wakes => 0, blocked => 0};
+            {messages, Messages} -> #{wakes => wakes(Messages), blocked => blocked(Watcher)}
+        end
+     || Watcher <- Watchers
+    ],
+    Peak = lists:foldl(
+        fun(Sample, Acc) ->
+            maps:merge_with(fun(_, A, B) -> max(A, B) end, Acc, Sample)
+        end,
+        #{wakes => 0, blocked => 0},
+        Samples
+    ),
+    Peak#{
+        watchers => length(Watchers),
+        sequence => 'albedo@daemon@session_diagnostics':sequence(State)
+    }.
 
 session_pressure_json(Id) -> json:encode(session_pressure(Id, 1500, #{})).
 session_pressure(Id, Left, Peak) ->
@@ -156,16 +254,26 @@ session_pressure(Id, Left, Peak) ->
     Next = maps:merge_with(fun(_, A, B) -> max(A, B) end, Peak, Sample),
     Complete = maps:get(blocked, Next) > 0 andalso not 'albedo@daemon@bus':is_running(Id),
     case Complete orelse Left =:= 0 of
-        true -> Next;
-        false -> receive after 10 -> ok end, session_pressure(Id, Left - 1, Next)
+        true ->
+            Next;
+        false ->
+            receive
+            after 10 -> ok
+            end,
+            session_pressure(Id, Left - 1, Next)
     end.
 
 session_removed_json(Id) -> json:encode(session_removed(Id, 1000)).
 session_removed(Id, Left) ->
     Sample = session_sample(Id),
     case maps:get(watchers, Sample) =:= 0 orelse Left =:= 0 of
-        true -> Sample;
-        false -> receive after 10 -> ok end, session_removed(Id, Left - 1)
+        true ->
+            Sample;
+        false ->
+            receive
+            after 10 -> ok
+            end,
+            session_removed(Id, Left - 1)
     end.
 
 %% The actor owns one projection regardless of subscriber count. Inspect that
@@ -173,9 +281,11 @@ session_removed(Id, Left) ->
 progress_json(Id) ->
     State = session_state(Id),
     Projection = 'albedo@daemon@session_diagnostics':progress(State),
-    json:encode(#{projection_bytes => bytes(Projection),
+    json:encode(#{
+        projection_bytes => bytes(Projection),
         projection_size => erlang:external_size(Projection),
-        watchers => length('albedo@daemon@session_diagnostics':watcher_owners(State))}).
+        watchers => length('albedo@daemon@session_diagnostics':watcher_owners(State))
+    }).
 
 %% sys calls acknowledge suspension/resumption of the real session owner.
 suspend_session_json(Id) ->
@@ -199,11 +309,12 @@ worker_exit_json(Id, RunId, ReadyPath) ->
     ok = file:write_file(ReadyPath, <<"monitor_ready">>),
     receive
         {'DOWN', Monitor, process, Worker, Reason} ->
-            Classification = case Reason of
-                normal -> <<"normal">>;
-                killed -> <<"killed">>;
-                _ -> <<"other">>
-            end,
+            Classification =
+                case Reason of
+                    normal -> <<"normal">>;
+                    killed -> <<"killed">>;
+                    _ -> <<"other">>
+                end,
             json:encode(#{reason => Classification})
     after 30000 ->
         demonitor(Monitor, [flush]),
@@ -228,30 +339,39 @@ maintenance_json(Id) ->
     try
         await_run_slot(Module, erlang:monotonic_time(millisecond) + 15000),
         erlang:suspend_process(Owner),
-        First = receive
-            {trace, Pid, call, {Module, run, [_]}} -> Pid
-        after 3000 -> error(maintenance_not_started)
-        end,
+        First =
+            receive
+                {trace, Pid, call, {Module, run, [_]}} -> Pid
+            after 3000 -> error(maintenance_not_started)
+            end,
         Deadline = erlang:monotonic_time(millisecond) + 2000,
         {Workers, Admitted} = maintenance_calls(Module, Deadline, [First], 1),
         %% The worker still running is the one blocked on the held owner.
-        Blocked = case [W || W <- Workers, is_process_alive(W)] of
-            [] -> error(no_worker_blocked_on_the_owner);
-            Live -> [{monitor(process, W), W} || W <- Live]
-        end,
+        Blocked =
+            case [W || W <- Workers, is_process_alive(W)] of
+                [] -> error(no_worker_blocked_on_the_owner);
+                Live -> [{monitor(process, W), W} || W <- Live]
+            end,
         exit(Owner, kill),
-        lists:foreach(fun({Monitor, Worker}) ->
-            receive
-                {'DOWN', Monitor, process, Worker, normal} -> ok;
-                {'DOWN', Monitor, process, Worker, Reason} -> error({sweep_failed, Reason})
-            after 7000 -> error(maintenance_still_blocked)
-            end
-        end, Blocked),
+        lists:foreach(
+            fun({Monitor, Worker}) ->
+                receive
+                    {'DOWN', Monitor, process, Worker, normal} -> ok;
+                    {'DOWN', Monitor, process, Worker, Reason} -> error({sweep_failed, Reason})
+                after 7000 -> error(maintenance_still_blocked)
+                end
+            end,
+            Blocked
+        ),
         json:encode(#{admitted => Admitted, outcome => <<"completed">>})
     after
         erlang:trace(all, false, [call]),
         erlang:trace_pattern({Module, run, 1}, false, [local]),
-        try erlang:resume_process(Owner) catch _:_ -> ok end
+        try
+            erlang:resume_process(Owner)
+        catch
+            _:_ -> ok
+        end
     end.
 
 %% Admitted is the most workers inside run/1 at once. A worker whose call
@@ -274,12 +394,16 @@ maintenance_calls(Module, Deadline, Workers, Admitted) ->
 await_run_slot(Module, Deadline) ->
     drain_run_calls(Module),
     case run_slot_busy(Module) of
-        false -> ok;
+        false ->
+            ok;
         true ->
             case erlang:monotonic_time(millisecond) >= Deadline of
-                true -> error(maintenance_worker_stuck);
+                true ->
+                    error(maintenance_worker_stuck);
                 false ->
-                    receive after 50 -> ok end,
+                    receive
+                    after 50 -> ok
+                    end,
                     await_run_slot(Module, Deadline)
             end
     end.
@@ -296,7 +420,10 @@ run_slot_busy(Module) ->
 in_run(Pid, Module) ->
     case process_info(Pid, current_stacktrace) of
         {current_stacktrace, Frames} ->
-            lists:any(fun({M, F, A, _}) -> {M, F, A} =:= {Module, run, 1} end,
-                Frames);
-        undefined -> false
+            lists:any(
+                fun({M, F, A, _}) -> {M, F, A} =:= {Module, run, 1} end,
+                Frames
+            );
+        undefined ->
+            false
     end.

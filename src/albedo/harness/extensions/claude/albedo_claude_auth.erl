@@ -10,39 +10,81 @@
 -define(EXPIRY_MARGIN_MS, 300000).
 
 exchange(Code, State, Verifier, Redirect) ->
-    post_token_map(#{<<"grant_type">> => <<"authorization_code">>,
-                 <<"client_id">> => ?CLIENT_ID, <<"code">> => Code,
-                 <<"state">> => State, <<"redirect_uri">> => Redirect,
-                 <<"code_verifier">> => Verifier}, exchange).
+    post_token_map(
+        #{
+            <<"grant_type">> => <<"authorization_code">>,
+            <<"client_id">> => ?CLIENT_ID,
+            <<"code">> => Code,
+            <<"state">> => State,
+            <<"redirect_uri">> => Redirect,
+            <<"code_verifier">> => Verifier
+        },
+        exchange
+    ).
 
 post_token_map(Params, Kind) ->
-    case albedo_http:post(?TOKEN_URL, [{"accept", "application/json"}], "application/json", json:encode(Params), ?HTTP_TIMEOUT_MS, 10000) of
-        {ok, {200, _, Response}} -> token_map(Response);
+    case
+        albedo_http:post(
+            ?TOKEN_URL,
+            [{"accept", "application/json"}],
+            "application/json",
+            json:encode(Params),
+            ?HTTP_TIMEOUT_MS,
+            10000
+        )
+    of
+        {ok, {200, _, Response}} ->
+            token_map(Response);
         {ok, {Status, _, Response}} ->
             Detail = binary:part(Response, 0, min(byte_size(Response), 2048)),
-            {error, iolist_to_binary(io_lib:format("Anthropic ~s failed (~B): ~s",
-                [atom_to_list(Kind), Status, Detail]))};
-        _ -> {error, <<"Anthropic token request failed">>}
+            {error,
+                iolist_to_binary(
+                    io_lib:format(
+                        "Anthropic ~s failed (~B): ~s",
+                        [atom_to_list(Kind), Status, Detail]
+                    )
+                )};
+        _ ->
+            {error, <<"Anthropic token request failed">>}
     end.
 
 token_map(Response) ->
     try json:decode(Response) of
-        #{<<"access_token">> := Access, <<"refresh_token">> := Refresh,
-          <<"expires_in">> := In} when is_binary(Access), byte_size(Access) > 0,
-                                        is_binary(Refresh), byte_size(Refresh) > 0,
-                                        is_number(In), In > 0 ->
-            {ok, #{<<"type">> => <<"oauth">>, <<"access">> => Access,
-                   <<"refresh">> => Refresh,
-                   <<"expires">> => erlang:system_time(millisecond) + round(In * 1000) - ?EXPIRY_MARGIN_MS,
-                   <<"accountId">> => token_id(Refresh)}};
-        _ -> {error, <<"Anthropic token response is incomplete">>}
-    catch _:_ -> {error, <<"Anthropic token response is invalid">>} end.
+        #{
+            <<"access_token">> := Access,
+            <<"refresh_token">> := Refresh,
+            <<"expires_in">> := In
+        } when
+            is_binary(Access),
+            byte_size(Access) > 0,
+            is_binary(Refresh),
+            byte_size(Refresh) > 0,
+            is_number(In),
+            In > 0
+        ->
+            {ok, #{
+                <<"type">> => <<"oauth">>,
+                <<"access">> => Access,
+                <<"refresh">> => Refresh,
+                <<"expires">> => erlang:system_time(millisecond) + round(In * 1000) -
+                    ?EXPIRY_MARGIN_MS,
+                <<"accountId">> => token_id(Refresh)
+            }};
+        _ ->
+            {error, <<"Anthropic token response is incomplete">>}
+    catch
+        _:_ -> {error, <<"Anthropic token response is invalid">>}
+    end.
 
 %% The credential a token response buys, as the map stored in creds.json.
 token(Response) -> token_map(Response).
 
-identity(Credential) -> maps:get(<<"accountId">>, Credential,
-    maps:get(<<"email">>, Credential, token_id(maps:get(<<"refresh">>, Credential, <<>>)))).
+identity(Credential) ->
+    maps:get(
+        <<"accountId">>,
+        Credential,
+        maps:get(<<"email">>, Credential, token_id(maps:get(<<"refresh">>, Credential, <<>>)))
+    ).
 
 token_id(Token) ->
     binary:encode_hex(binary:part(crypto:hash(sha256, Token), 0, 8), lowercase).
@@ -55,26 +97,47 @@ access(Home0, Session0, Profile) ->
     case albedo_credentials:accounts(Path) of
         {ok, Data} ->
             case albedo_credentials:bound_values(Home0, Profile, credentials(Data)) of
-                {ok, Values} -> first_access(albedo_accounts:order(<<"claude">>, Values, Session, fun identity/1), Path, Session);
-                Error -> Error
+                {ok, Values} ->
+                    first_access(
+                        albedo_accounts:order(<<"claude">>, Values, Session, fun identity/1),
+                        Path,
+                        Session
+                    );
+                Error ->
+                    Error
             end;
-        _ -> {error, <<"Claude is not authenticated; run /login and add a Claude account">>}
+        _ ->
+            {error, <<"Claude is not authenticated; run /login and add a Claude account">>}
     end.
 
 %% A session-stable device and UUID must accompany the OAuth account identity.
 %% Resolve the account from the token, never from a claimed client header.
 profile(Access, Session) ->
-    Headers = [{"authorization", "Bearer " ++ unicode:characters_to_list(Access)},
-               {"accept", "application/json"}],
-    case albedo_http:get("https://api.anthropic.com/api/oauth/profile", Headers, ?HTTP_TIMEOUT_MS, 10000) of
+    Headers = [
+        {"authorization", "Bearer " ++ unicode:characters_to_list(Access)},
+        {"accept", "application/json"}
+    ],
+    case
+        albedo_http:get(
+            "https://api.anthropic.com/api/oauth/profile", Headers, ?HTTP_TIMEOUT_MS, 10000
+        )
+    of
         {ok, {200, _, Body}} ->
             try json:decode(Body) of
-                #{<<"account">> := #{<<"uuid">> := UUID}} when is_binary(UUID), byte_size(UUID) =:= 36 ->
-                    Device = binary:encode_hex(crypto:hash(sha256, <<"albedo:claude-device:", UUID/binary>>), lowercase),
+                #{<<"account">> := #{<<"uuid">> := UUID}} when
+                    is_binary(UUID), byte_size(UUID) =:= 36
+                ->
+                    Device = binary:encode_hex(
+                        crypto:hash(sha256, <<"albedo:claude-device:", UUID/binary>>), lowercase
+                    ),
                     {ok, {UUID, Device, session_uuid(Session)}};
-                _ -> {error, <<"Claude profile has no account UUID">>}
-            catch _:_ -> {error, <<"Claude profile response is invalid">>} end;
-        _ -> {error, <<"could not read Claude account profile">>}
+                _ ->
+                    {error, <<"Claude profile has no account UUID">>}
+            catch
+                _:_ -> {error, <<"Claude profile response is invalid">>}
+            end;
+        _ ->
+            {error, <<"could not read Claude account profile">>}
     end.
 
 session_uuid(Session) ->
@@ -95,21 +158,30 @@ accounts(Home0) ->
     case albedo_credentials:accounts(Path) of
         {ok, Data} ->
             [entry(refreshed(Path, V)) || V <- credentials(Data), identity(V) =/= <<>>];
-        _ -> []
+        _ ->
+            []
     end.
 
 refreshed(Path, Value) ->
     Expires = maps:get(<<"expires">>, Value, 0),
-    case is_integer(Expires) andalso
-         Expires > erlang:system_time(millisecond) + ?REFRESH_SKEW_MS of
-        true -> Value;
+    case
+        is_integer(Expires) andalso
+            Expires > erlang:system_time(millisecond) + ?REFRESH_SKEW_MS
+    of
+        true ->
+            Value;
         false ->
             case refreshable(Value) of
-                false -> Value;
+                false ->
+                    Value;
                 true ->
-                    case albedo_settings_lock:with_lock(filename:dirname(Path),
+                    case
+                        albedo_settings_lock:with_lock(
+                            filename:dirname(Path),
                             fun() -> refresh(Path, identity(Value)) end,
-                            fun() -> {error, busy} end) of
+                            fun() -> {error, busy} end
+                        )
+                    of
                         {ok, Updated} -> Updated;
                         _ -> Value
                     end
@@ -127,8 +199,10 @@ entry(Value) ->
     maps:merge(#{<<"label">> => identity(Value)}, fields(Value)).
 
 fields(Value) ->
-    maps:from_list([{K, field(Value, K)}
-                    || K <- [<<"access">>, <<"accountId">>, <<"email">>]]).
+    maps:from_list([
+        {K, field(Value, K)}
+     || K <- [<<"access">>, <<"accountId">>, <<"email">>]
+    ]).
 
 field(Value, Key) ->
     case maps:get(Key, Value, <<>>) of
@@ -136,22 +210,35 @@ field(Value, Key) ->
         _ -> <<>>
     end.
 
-first_access([], _, _) -> {error, <<"Claude is not authenticated; run /login and add a Claude account">>};
+first_access([], _, _) ->
+    {error, <<"Claude is not authenticated; run /login and add a Claude account">>};
 first_access([C | Rest], Path, Session) ->
     Now = erlang:system_time(millisecond),
     Access = maps:get(<<"access">>, C, <<>>),
     Refresh = maps:get(<<"refresh">>, C, <<>>),
     Expires = maps:get(<<"expires">>, C, 0),
-    case is_binary(Access) andalso Access =/= <<>> andalso is_binary(Refresh) andalso Refresh =/= <<>> of
-        false -> first_access(Rest, Path, Session);
+    case
+        is_binary(Access) andalso Access =/= <<>> andalso is_binary(Refresh) andalso
+            Refresh =/= <<>>
+    of
+        false ->
+            first_access(Rest, Path, Session);
         true when is_integer(Expires), Expires > Now + ?REFRESH_SKEW_MS ->
-            albedo_accounts:remember(<<"claude">>, Session, identity(C)), {ok, Access};
+            albedo_accounts:remember(<<"claude">>, Session, identity(C)),
+            {ok, Access};
         true ->
-            case albedo_settings_lock:with_lock(filename:dirname(Path), fun() -> refresh(Path, identity(C)) end,
-                    fun() -> {error, <<"credential store is busy">>} end) of
-                {ok, Updated} -> albedo_accounts:remember(<<"claude">>, Session, identity(Updated)),
-                                 {ok, maps:get(<<"access">>, Updated)};
-                _ -> first_access(Rest, Path, Session)
+            case
+                albedo_settings_lock:with_lock(
+                    filename:dirname(Path),
+                    fun() -> refresh(Path, identity(C)) end,
+                    fun() -> {error, <<"credential store is busy">>} end
+                )
+            of
+                {ok, Updated} ->
+                    albedo_accounts:remember(<<"claude">>, Session, identity(Updated)),
+                    {ok, maps:get(<<"access">>, Updated)};
+                _ ->
+                    first_access(Rest, Path, Session)
             end
     end.
 
@@ -161,13 +248,18 @@ refresh(Path, Id) ->
             Values = credentials(Data),
             case lists:partition(fun(C) -> identity(C) =:= Id end, Values) of
                 {[Current | _], _} ->
-                    case maps:get(<<"expires">>, Current, 0) > erlang:system_time(millisecond) + ?REFRESH_SKEW_MS of
+                    case
+                        maps:get(<<"expires">>, Current, 0) >
+                            erlang:system_time(millisecond) + ?REFRESH_SKEW_MS
+                    of
                         true -> {ok, Current};
                         false -> refresh_current(Path, Data, Current)
                     end;
-                _ -> {error, <<"Claude credential changed during refresh">>}
+                _ ->
+                    {error, <<"Claude credential changed during refresh">>}
             end;
-        _ -> {error, <<"Claude credentials are unreadable">>}
+        _ ->
+            {error, <<"Claude credentials are unreadable">>}
     end.
 
 refresh_current(Path, Data, Current) ->
@@ -176,21 +268,41 @@ refresh_current(Path, Data, Current) ->
         %% then never refreshable, which callers treat as a failed refresh.
         Refresh when is_binary(Refresh), Refresh =/= <<>> ->
             refresh_current(Path, Data, Current, Refresh);
-        _ -> {error, <<"stored Claude credential has no refresh token">>}
+        _ ->
+            {error, <<"stored Claude credential has no refresh token">>}
     end.
 
 refresh_current(Path, Data, Current, Refresh) ->
-    case post_token_map(#{<<"grant_type">> => <<"refresh_token">>, <<"client_id">> => ?CLIENT_ID,
-                          <<"refresh_token">> => Refresh}, refresh) of
+    case
+        post_token_map(
+            #{
+                <<"grant_type">> => <<"refresh_token">>,
+                <<"client_id">> => ?CLIENT_ID,
+                <<"refresh_token">> => Refresh
+            },
+            refresh
+        )
+    of
         {ok, Token} ->
             New = (maps:merge(Current, Token))#{<<"accountId">> => identity(Current)},
             Values = albedo_credentials:values(Data, ?KEY),
-            Updated = [case identity(V) =:= identity(Current) of true -> New; false -> V end || V <- Values],
-            case albedo_credentials:put_accounts(Path, albedo_credentials:put_values(Data, ?KEY, Updated)) of
+            Updated = [
+                case identity(V) =:= identity(Current) of
+                    true -> New;
+                    false -> V
+                end
+             || V <- Values
+            ],
+            case
+                albedo_credentials:put_accounts(
+                    Path, albedo_credentials:put_values(Data, ?KEY, Updated)
+                )
+            of
                 ok -> {ok, New};
                 _ -> {error, <<"could not save refreshed Claude credential">>}
             end;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 expire(Home0, Access) ->

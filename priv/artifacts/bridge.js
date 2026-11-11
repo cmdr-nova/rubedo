@@ -18,7 +18,7 @@
         body: body,
         // A body past 64 KiB cannot ride along with a closing page.
         keepalive: !!keepalive && body.length < 60000,
-        credentials: 'omit'
+        credentials: 'omit',
       }).catch(function () {});
     } catch (_) {
       return Promise.resolve();
@@ -53,22 +53,25 @@
       key: function (index) {
         var keys = Object.keys(items);
         return index >= 0 && index < keys.length ? keys[index] : null;
-      }
+      },
     };
     Object.defineProperty(storage, 'length', {
       get: function () {
         return Object.keys(items).length;
-      }
+      },
     });
     // storage.foo and storage.foo = 'x' work as they do on real storage.
     return typeof Proxy === 'function'
       ? new Proxy(storage, {
           get: function (target, key) {
             if (typeof key !== 'string' || key in target) return target[key];
-            return target.getItem(key) === null ? undefined : target.getItem(key);
+            return target.getItem(key) === null
+              ? undefined
+              : target.getItem(key);
           },
           set: function (target, key, value) {
-            if (typeof key === 'string' && !(key in target)) target.setItem(key, value);
+            if (typeof key === 'string' && !(key in target))
+              target.setItem(key, value);
             return true;
           },
           deleteProperty: function (target, key) {
@@ -79,8 +82,10 @@
             return Object.keys(items);
           },
           getOwnPropertyDescriptor: function (_, key) {
-            return key in items ? { value: items[key], enumerable: true, configurable: true } : undefined;
-          }
+            return key in items
+              ? { value: items[key], enumerable: true, configurable: true }
+              : undefined;
+          },
         })
       : storage;
   }
@@ -108,11 +113,18 @@
   });
   function stand(name, value) {
     try {
-      Object.defineProperty(window, name, { value: value, configurable: true, enumerable: true });
+      Object.defineProperty(window, name, {
+        value: value,
+        configurable: true,
+        enumerable: true,
+      });
     } catch (_) {}
   }
   stand('localStorage', local);
-  stand('sessionStorage', memory({}, function () {}));
+  stand(
+    'sessionStorage',
+    memory({}, function () {}),
+  );
   var cookies = Object.create(null);
   try {
     Object.defineProperty(document, 'cookie', {
@@ -130,9 +142,10 @@
         if (at < 1) return;
         var name = pair.slice(0, at).trim();
         var value = pair.slice(at + 1).trim();
-        if (/max-age=0|expires=thu, 01 jan 1970/i.test(text)) delete cookies[name];
+        if (/max-age=0|expires=thu, 01 jan 1970/i.test(text))
+          delete cookies[name];
         else cookies[name] = value;
-      }
+      },
     });
   } catch (_) {}
 
@@ -148,7 +161,7 @@
       '--albedo-accent': '#6928bd',
       '--albedo-border': '#e7dcea',
       '--albedo-added': '#5e8933',
-      '--albedo-danger': '#ce2700'
+      '--albedo-danger': '#ce2700',
     },
     dark: {
       '--albedo-bg': '#241c26',
@@ -159,17 +172,20 @@
       '--albedo-accent': '#ddb3ff',
       '--albedo-border': '#3d3241',
       '--albedo-added': '#c1dd4a',
-      '--albedo-danger': '#ff8b79'
-    }
+      '--albedo-danger': '#ff8b79',
+    },
   };
   var fonts = {
-    '--albedo-sans': "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
-    '--albedo-mono': "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+    '--albedo-sans':
+      "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+    '--albedo-mono': "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
   };
   var themeStyle = document.createElement('style');
   themeStyle.setAttribute('data-albedo', 'theme');
   (document.head || document.documentElement).appendChild(themeStyle);
-  var scheme = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  var scheme = window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
   var hosted = false;
   var listeners = [];
   var theme = 'light';
@@ -180,10 +196,12 @@
     for (key in palettes[theme]) values[key] = palettes[theme][key];
     for (key in fonts) values[key] = fonts[key];
     for (key in variables || {}) {
-      if (/^--albedo-[a-z-]+$/.test(key) && typeof variables[key] === 'string') values[key] = variables[key];
+      if (/^--albedo-[a-z-]+$/.test(key) && typeof variables[key] === 'string')
+        values[key] = variables[key];
     }
     var css = ':root{color-scheme:' + theme + ';';
-    for (key in values) css += key + ':' + String(values[key]).replace(/[;{}<]/g, '') + ';';
+    for (key in values)
+      css += key + ':' + String(values[key]).replace(/[;{}<]/g, '') + ';';
     themeStyle.textContent = css + '}';
     document.documentElement.setAttribute('data-albedo-theme', theme);
     listeners.forEach(function (listener) {
@@ -201,30 +219,49 @@
   function context(hostContext) {
     if (!hostContext) return;
     hosted = true;
-    apply(hostContext.theme, hostContext.styles && hostContext.styles.variables);
+    apply(
+      hostContext.theme,
+      hostContext.styles && hostContext.styles.variables,
+    );
   }
 
   // The window: JSON-RPC 2.0 over postMessage, as MCP Apps speaks it.
   var calls = Object.create(null);
   var counter = 0;
   function send(message) {
-    if (embedded) window.parent.postMessage(Object.assign({ jsonrpc: '2.0' }, message), '*');
+    if (embedded)
+      window.parent.postMessage(
+        Object.assign({ jsonrpc: '2.0' }, message),
+        '*',
+      );
   }
   function request(method, params) {
     return new Promise(function (resolve, reject) {
-      if (!embedded) return reject(new Error('this page is open on its own, outside albedo'));
+      if (!embedded)
+        return reject(
+          new Error('this page is open on its own, outside albedo'),
+        );
       var id = 'albedo-' + ++counter;
       calls[id] = { resolve: resolve, reject: reject };
       send({ id: id, method: method, params: params });
     });
   }
   window.addEventListener('message', function (event) {
-    if (event.source !== window.parent || !event.data || event.data.jsonrpc !== '2.0') return;
+    if (
+      event.source !== window.parent ||
+      !event.data ||
+      event.data.jsonrpc !== '2.0'
+    )
+      return;
     var data = event.data;
-    if (data.id in calls && (data.result !== undefined || data.error !== undefined)) {
+    if (
+      data.id in calls &&
+      (data.result !== undefined || data.error !== undefined)
+    ) {
       var call = calls[data.id];
       delete calls[data.id];
-      if (data.error) call.reject(new Error(data.error.message || 'the window refused'));
+      if (data.error)
+        call.reject(new Error(data.error.message || 'the window refused'));
       else call.resolve(data.result);
     } else if (data.method === 'ui/notifications/host-context-changed') {
       context(data.params);
@@ -240,22 +277,36 @@
   // asks what is under the pointer, and for every part and passage a note
   // is tied to, where it is now. Text the person selects is reported too,
   // so the window can offer a note on it. The page only says what and where.
-  var CONTROLS = 'button,a[href],input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=option]';
+  var CONTROLS =
+    'button,a[href],input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[role=option]';
   var PICTURES = /^(img|picture|svg|canvas|video|audio|iframe|object|embed)$/i;
   var CONTEXT = 32;
   var LONGEST = 2000;
   // Something covering most of the viewport is the page, not a part of it.
   function huge(rect) {
-    return rect.width * rect.height > 0.6 * window.innerWidth * window.innerHeight;
+    return (
+      rect.width * rect.height > 0.6 * window.innerWidth * window.innerHeight
+    );
   }
   function seen(color) {
-    return !!color && color !== 'transparent' && !/[,/]\s*0(\.0*)?\s*\)$/.test(color);
+    return (
+      !!color && color !== 'transparent' && !/[,/]\s*0(\.0*)?\s*\)$/.test(color)
+    );
   }
   // Whether a box paints anything of its own: a background, a border or a shadow.
   function paints(style) {
-    if (seen(style.backgroundColor) || style.backgroundImage !== 'none' || style.boxShadow !== 'none') return true;
+    if (
+      seen(style.backgroundColor) ||
+      style.backgroundImage !== 'none' ||
+      style.boxShadow !== 'none'
+    )
+      return true;
     return ['Top', 'Right', 'Bottom', 'Left'].some(function (side) {
-      return parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Style'] !== 'none' && seen(style['border' + side + 'Color']);
+      return (
+        parseFloat(style['border' + side + 'Width']) > 0 &&
+        style['border' + side + 'Style'] !== 'none' &&
+        seen(style['border' + side + 'Color'])
+      );
     });
   }
   function inline(style) {
@@ -264,7 +315,15 @@
   // Text of its own: words directly in it, or in inline elements directly in it.
   function worded(element) {
     for (var child = element.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType === 3 ? /\S/.test(child.data) : child.nodeType === 1 && !PICTURES.test(child.tagName) && inline(getComputedStyle(child)) && /\S/.test(child.textContent)) return true;
+      if (
+        child.nodeType === 3
+          ? /\S/.test(child.data)
+          : child.nodeType === 1 &&
+            !PICTURES.test(child.tagName) &&
+            inline(getComputedStyle(child)) &&
+            /\S/.test(child.textContent)
+      )
+        return true;
     }
     return false;
   }
@@ -283,22 +342,39 @@
   // pointer, else the smallest of them.
   function partAt(x, y) {
     var hit = document.elementFromPoint(x, y);
-    if (!hit || hit === document.body || hit === document.documentElement) return null;
+    if (!hit || hit === document.body || hit === document.documentElement)
+      return null;
     // An svg's shapes are one picture.
     while (hit.ownerSVGElement) hit = hit.ownerSVGElement;
     var control = hit.closest(CONTROLS);
-    if (control && !huge(control.getBoundingClientRect())) return { element: control };
+    if (control && !huge(control.getBoundingClientRect()))
+      return { element: control };
     var covering = null;
-    for (var node = hit; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+    for (
+      var node = hit;
+      node && node !== document.body && node !== document.documentElement;
+      node = node.parentElement
+    ) {
       var rect = node.getBoundingClientRect();
       if (rect.width < 2 || rect.height < 2 || !distinct(node)) continue;
       if (!huge(rect)) return { element: node };
       covering = covering || node;
     }
-    return sentenceAt(x, y) || (covering ? { element: covering } : huge(hit.getBoundingClientRect()) ? null : { element: hit });
+    return (
+      sentenceAt(x, y) ||
+      (covering
+        ? { element: covering }
+        : huge(hit.getBoundingClientRect())
+          ? null
+          : { element: hit })
+    );
   }
   function sentenceAt(x, y) {
-    var caret = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    var caret = document.caretPositionFromPoint
+      ? document.caretPositionFromPoint(x, y)
+      : document.caretRangeFromPoint
+        ? document.caretRangeFromPoint(x, y)
+        : null;
     var node = caret && (caret.offsetNode || caret.startContainer);
     if (!node || node.nodeType !== 3 || !node.parentElement) return null;
     var text = node.data;
@@ -306,7 +382,7 @@
     var start = 0;
     var end = text.length;
     var stop = /[.!?]\s/g;
-    for (var match; (match = stop.exec(text)); ) {
+    for (var match; (match = stop.exec(text));) {
       if (match.index < at) start = match.index + 1;
       else {
         end = match.index + 1;
@@ -318,22 +394,36 @@
     range.setStart(node, start);
     range.setEnd(node, end);
     var near = [].some.call(range.getClientRects(), function (line) {
-      return x >= line.left && x <= line.right && y >= line.top && y <= line.bottom;
+      return (
+        x >= line.left && x <= line.right && y >= line.top && y <= line.bottom
+      );
     });
     if (!near || !/\S/.test(range.toString())) return null;
     return { element: node.parentElement, range: range };
   }
   function selectorOf(element) {
     var steps = [];
-    for (var node = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-      if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) {
+    for (
+      var node = element;
+      node && node !== document.body && node !== document.documentElement;
+      node = node.parentElement
+    ) {
+      if (
+        node.id &&
+        document.querySelectorAll('#' + CSS.escape(node.id)).length === 1
+      ) {
         steps.unshift('#' + CSS.escape(node.id));
         return steps.join(' > ');
       }
       var tag = node.tagName.toLowerCase();
       var same = 0;
       var index = 0;
-      for (var sibling = node.parentElement && node.parentElement.firstElementChild; sibling; sibling = sibling.nextElementSibling) {
+      for (
+        var sibling =
+          node.parentElement && node.parentElement.firstElementChild;
+        sibling;
+        sibling = sibling.nextElementSibling
+      ) {
         if (sibling.tagName === node.tagName) same++;
         if (sibling === node) index = same;
       }
@@ -343,17 +433,30 @@
     return steps.join(' > ');
   }
   function tidy(text) {
-    return String(text).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+    return String(text)
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\s*\n\s*/g, '\n')
+      .trim();
   }
   function quoteOf(element) {
     var tag = element.tagName.toLowerCase();
-    var text = tag === 'img' ? element.alt || '' : tag === 'input' || tag === 'textarea' ? element.value || element.placeholder || '' : element.innerText || element.textContent || '';
+    var text =
+      tag === 'img'
+        ? element.alt || ''
+        : tag === 'input' || tag === 'textarea'
+          ? element.value || element.placeholder || ''
+          : element.innerText || element.textContent || '';
     text = tidy(text);
     if (!text) return 'a <' + tag + '>';
     return text.length > 600 ? text.slice(0, 600) + '…' : text;
   }
   function box(rect) {
-    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    return {
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
   }
   // A passage as the window keeps it (web/src/lib/quote.ts): its words, and
   // a little of the text either side, inside the element that holds it.
@@ -365,11 +468,20 @@
     var text = scope.textContent;
     var exact = range.toString().slice(0, LONGEST);
     var end = start + exact.length;
-    return { exact: exact, prefix: text.slice(Math.max(0, start - CONTEXT), start), suffix: text.slice(end, end + CONTEXT) };
+    return {
+      exact: exact,
+      prefix: text.slice(Math.max(0, start - CONTEXT), start),
+      suffix: text.slice(end, end + CONTEXT),
+    };
   }
   function shared(a, b, fromEnd) {
     var n = 0;
-    while (n < a.length && n < b.length && (fromEnd ? a[a.length - 1 - n] === b[b.length - 1 - n] : a[n] === b[n])) n++;
+    while (
+      n < a.length &&
+      n < b.length &&
+      (fromEnd ? a[a.length - 1 - n] === b[b.length - 1 - n] : a[n] === b[n])
+    )
+      n++;
     return n;
   }
   // Finds a passage again: of every place its words appear, the one whose
@@ -380,8 +492,25 @@
     var best = -1;
     var score = -1;
     if (!exact) return null;
-    for (var at = text.indexOf(exact), count = 0; at >= 0 && count < 1000; at = text.indexOf(exact, at + 1), count++) {
-      var around = shared(text.slice(Math.max(0, at - passage.prefix.length), at), passage.prefix, true) + shared(text.slice(at + exact.length, at + exact.length + passage.suffix.length), passage.suffix, false);
+    for (
+      var at = text.indexOf(exact), count = 0;
+      at >= 0 && count < 1000;
+      at = text.indexOf(exact, at + 1), count++
+    ) {
+      var around =
+        shared(
+          text.slice(Math.max(0, at - passage.prefix.length), at),
+          passage.prefix,
+          true,
+        ) +
+        shared(
+          text.slice(
+            at + exact.length,
+            at + exact.length + passage.suffix.length,
+          ),
+          passage.suffix,
+          false,
+        );
       if (around > score) {
         best = at;
         score = around;
@@ -408,24 +537,50 @@
   }
   // The lines of text a range covers; the boxes of elements it holds whole are left out.
   function lines(range) {
-    var all = [].filter.call(range.getClientRects(), function (rect) {
-      return rect.width > 0;
-    }).slice(0, 200);
-    return all.filter(function (rect) {
-      return !all.some(function (other) {
-        return other !== rect && other.top >= rect.top && other.bottom <= rect.bottom && other.left >= rect.left && other.right <= rect.right && (other.width < rect.width || other.height < rect.height);
-      });
-    }).slice(0, 64).map(box);
+    var all = [].filter
+      .call(range.getClientRects(), function (rect) {
+        return rect.width > 0;
+      })
+      .slice(0, 200);
+    return all
+      .filter(function (rect) {
+        return !all.some(function (other) {
+          return (
+            other !== rect &&
+            other.top >= rect.top &&
+            other.bottom <= rect.bottom &&
+            other.left >= rect.left &&
+            other.right <= rect.right &&
+            (other.width < rect.width || other.height < rect.height)
+          );
+        });
+      })
+      .slice(0, 64)
+      .map(box);
   }
   function point(params) {
-    if (!params || typeof params.x !== 'number' || typeof params.y !== 'number') return;
+    if (!params || typeof params.x !== 'number' || typeof params.y !== 'number')
+      return;
     var part = partAt(params.x, params.y);
     var answer = { x: params.x, y: params.y, selector: null };
     if (part && part.range) {
       var passage = passageOf(part.element, part.range);
-      answer = { x: params.x, y: params.y, selector: selectorOf(part.element), quote: tidy(passage.exact), rect: box(part.range.getBoundingClientRect()), passage: passage };
+      answer = {
+        x: params.x,
+        y: params.y,
+        selector: selectorOf(part.element),
+        quote: tidy(passage.exact),
+        rect: box(part.range.getBoundingClientRect()),
+        passage: passage,
+      };
     } else if (part) {
-      answer = { x: params.x, y: params.y, selector: selectorOf(part.element), quote: quoteOf(part.element), rect: box(part.element.getBoundingClientRect()) };
+      answer = {
+        x: params.x,
+        y: params.y,
+        selector: selectorOf(part.element),
+        quote: quoteOf(part.element),
+        rect: box(part.element.getBoundingClientRect()),
+      };
     }
     send({ method: 'albedo/pointed', params: answer });
   }
@@ -457,14 +612,23 @@
   var showing = false;
   function selected() {
     var chosen = document.getSelection();
-    var range = chosen && chosen.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null;
+    var range =
+      chosen && chosen.rangeCount && !chosen.isCollapsed
+        ? chosen.getRangeAt(0)
+        : null;
     var params = { text: '' };
     if (range && /\S/.test(range.toString())) {
       var scope = range.commonAncestorContainer;
       if (scope.nodeType !== 1) scope = scope.parentElement;
       if (!scope || scope === document.documentElement) scope = document.body;
       var passage = passageOf(scope, range);
-      params = { text: passage.exact, prefix: passage.prefix, suffix: passage.suffix, selector: selectorOf(scope), rects: lines(range) };
+      params = {
+        text: passage.exact,
+        prefix: passage.prefix,
+        suffix: passage.suffix,
+        selector: selectorOf(scope),
+        rects: lines(range),
+      };
     }
     var next = JSON.stringify(params);
     if (next === said) return;
@@ -489,7 +653,14 @@
       return typeof item === 'string';
     });
     passages = listed(params && params.passages).filter(function (item) {
-      return item && typeof item.key === 'string' && typeof item.selector === 'string' && typeof item.exact === 'string' && typeof item.prefix === 'string' && typeof item.suffix === 'string';
+      return (
+        item &&
+        typeof item.key === 'string' &&
+        typeof item.selector === 'string' &&
+        typeof item.exact === 'string' &&
+        typeof item.prefix === 'string' &&
+        typeof item.suffix === 'string'
+      );
     });
     soon();
   }
@@ -499,21 +670,35 @@
     document.addEventListener('selectionchange', function () {
       if (!pressed) soon();
     });
-    window.addEventListener('pointerdown', function () {
-      pressed = true;
-    }, true);
-    window.addEventListener('pointerup', function () {
-      pressed = false;
-      soon();
-    }, true);
+    window.addEventListener(
+      'pointerdown',
+      function () {
+        pressed = true;
+      },
+      true,
+    );
+    window.addEventListener(
+      'pointerup',
+      function () {
+        pressed = false;
+        soon();
+      },
+      true,
+    );
     if (typeof MutationObserver === 'function') {
       var changes = new MutationObserver(function () {
         if (watched.length || passages.length || showing) soon();
       });
       var observe = function () {
-        changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+        changes.observe(document.documentElement, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          characterData: true,
+        });
       };
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe);
+      if (document.readyState === 'loading')
+        document.addEventListener('DOMContentLoaded', observe);
       else observe();
     }
   }
@@ -528,25 +713,47 @@
       source: String(source || '').slice(0, 2000),
       line: line | 0,
       column: column | 0,
-      stack: String(stack || '').slice(0, 8000)
+      stack: String(stack || '').slice(0, 8000),
     };
     post('errors', JSON.stringify(failure), false);
     send({ method: 'albedo/error', params: failure });
   }
   // A ResizeObserver loop is the browser putting resize notes off a frame, not a fault in the page.
   var benign = /^ResizeObserver loop/;
-  window.addEventListener('error', function (event) {
-    if (benign.test(event.message)) return;
-    if (event.error || event.message) {
-      report(event.message, event.filename, event.lineno, event.colno, event.error && event.error.stack);
-    } else if (event.target && event.target !== window) {
-      var target = event.target;
-      report('could not load ' + (target.src || target.href || target.tagName), target.src || target.href, 0, 0, '');
-    }
-  }, true);
+  window.addEventListener(
+    'error',
+    function (event) {
+      if (benign.test(event.message)) return;
+      if (event.error || event.message) {
+        report(
+          event.message,
+          event.filename,
+          event.lineno,
+          event.colno,
+          event.error && event.error.stack,
+        );
+      } else if (event.target && event.target !== window) {
+        var target = event.target;
+        report(
+          'could not load ' + (target.src || target.href || target.tagName),
+          target.src || target.href,
+          0,
+          0,
+          '',
+        );
+      }
+    },
+    true,
+  );
   window.addEventListener('unhandledrejection', function (event) {
     var reason = event.reason;
-    report(reason && reason.message ? reason.message : String(reason), '', 0, 0, reason && reason.stack);
+    report(
+      reason && reason.message ? reason.message : String(reason),
+      '',
+      0,
+      0,
+      reason && reason.stack,
+    );
   });
 
   // Size, for the phone, which fits an artifact to its content.
@@ -555,10 +762,20 @@
   function measure() {
     frame = 0;
     // The content's own height: scrollHeight never reports less than the frame.
-    var next = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    var next = Math.ceil(
+      document.documentElement.getBoundingClientRect().height,
+    );
     if (next !== height) {
       height = next;
-      send({ method: 'ui/notifications/size-changed', params: { width: Math.ceil(document.documentElement.getBoundingClientRect().width), height: next } });
+      send({
+        method: 'ui/notifications/size-changed',
+        params: {
+          width: Math.ceil(
+            document.documentElement.getBoundingClientRect().width,
+          ),
+          height: next,
+        },
+      });
     }
   }
   if (embedded && typeof ResizeObserver === 'function') {
@@ -569,20 +786,31 @@
       observer.observe(document.documentElement);
       if (document.body) observer.observe(document.body);
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch);
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', watch);
     else watch();
   }
 
   // A pinch over the page zooms albedo's canvas, as it does anywhere else.
   if (embedded) {
-    window.addEventListener('wheel', function (event) {
-      if (!event.ctrlKey && !event.metaKey) return;
-      event.preventDefault();
-      send({
-        method: 'albedo/wheel',
-        params: { deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode, x: event.clientX, y: event.clientY }
-      });
-    }, { passive: false });
+    window.addEventListener(
+      'wheel',
+      function (event) {
+        if (!event.ctrlKey && !event.metaKey) return;
+        event.preventDefault();
+        send({
+          method: 'albedo/wheel',
+          params: {
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            deltaMode: event.deltaMode,
+            x: event.clientX,
+            y: event.clientY,
+          },
+        });
+      },
+      { passive: false },
+    );
     window.addEventListener('keydown', function (event) {
       if (!event.ctrlKey && !event.metaKey) return;
       var k = (event.key || '').toLowerCase();
@@ -590,7 +818,14 @@
         event.preventDefault();
         send({
           method: 'albedo/key',
-          params: { key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey }
+          params: {
+            key: event.key,
+            code: event.code,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+          },
         });
       }
     });
@@ -599,19 +834,29 @@
   if (embedded) {
     request('ui/initialize', {
       protocolVersion: '2026-01-26',
-      appInfo: { name: boot.title || 'artifact', version: String(boot.version || '') },
-      appCapabilities: {}
-    }).then(function (result) {
-      context(result && result.hostContext);
-      send({ method: 'ui/notifications/initialized' });
-    }, function () {});
+      appInfo: {
+        name: boot.title || 'artifact',
+        version: String(boot.version || ''),
+      },
+      appCapabilities: {},
+    }).then(
+      function (result) {
+        context(result && result.hostContext);
+        send({ method: 'ui/notifications/initialized' });
+      },
+      function () {},
+    );
   }
 
   var fresh = false;
   ['pointerdown', 'keydown'].forEach(function (type) {
-    window.addEventListener(type, function (event) {
-      if (event.isTrusted) fresh = true;
-    }, true);
+    window.addEventListener(
+      type,
+      function (event) {
+        if (event.isTrusted) fresh = true;
+      },
+      true,
+    );
   });
 
   // A message from a page in a tab of its own, through albedo web's frame
@@ -621,16 +866,21 @@
       method: 'POST',
       // A text/plain body keeps it a simple request, with no preflight.
       body: JSON.stringify({ text: text, gesture: gesture }),
-      credentials: 'omit'
+      credentials: 'omit',
     }).then(function (response) {
       if (response.ok) return;
       return response.json().then(
         function (problem) {
-          throw new Error((problem && problem.error && problem.error.detail) || 'albedo did not take the message');
+          throw new Error(
+            (problem && problem.error && problem.error.detail) ||
+              'albedo did not take the message',
+          );
         },
         function () {
-          throw new Error('this page cannot reach albedo web to send a message');
-        }
+          throw new Error(
+            'this page cannot reach albedo web to send a message',
+          );
+        },
       );
     });
   }
@@ -643,37 +893,48 @@
     var check = function () {
       if (checking || document.hidden) return;
       checking = true;
-      fetch(base + '.albedo/version?after=' + boot.version, { cache: 'no-store', credentials: 'omit' })
+      fetch(base + '.albedo/version?after=' + boot.version, {
+        cache: 'no-store',
+        credentials: 'omit',
+      })
         .then(function (response) {
           // Deleted: nothing will come.
           if (response.status === 404) return null;
           if (!response.ok) throw new Error('no answer');
           return response.json();
         })
-        .then(function (answer) {
-          if (!answer) return;
-          if (answer.version > boot.version) {
-            // The saved storage lands before the next version reads it.
-            flush(false).then(function () {
-              location.reload();
-            });
-            return;
-          }
-          checking = false;
-          check();
-        }, function () {
-          setTimeout(function () {
+        .then(
+          function (answer) {
+            if (!answer) return;
+            if (answer.version > boot.version) {
+              // The saved storage lands before the next version reads it.
+              flush(false).then(function () {
+                location.reload();
+              });
+              return;
+            }
             checking = false;
             check();
-          }, 5000);
-        });
+          },
+          function () {
+            setTimeout(function () {
+              checking = false;
+              check();
+            }, 5000);
+          },
+        );
     };
     document.addEventListener('visibilitychange', check);
     check();
   }
 
   window.albedo = Object.freeze({
-    artifact: Object.freeze({ id: boot.id, version: boot.version, latest: boot.latest, title: boot.title }),
+    artifact: Object.freeze({
+      id: boot.id,
+      version: boot.version,
+      latest: boot.latest,
+      title: boot.title,
+    }),
     get theme() {
       return theme;
     },
@@ -686,12 +947,18 @@
       // One click or key press vouches for one message: a timer started by
       // a click stays inside the browser's activation window, but is not
       // the person asking again.
-      var gesture = fresh && !!(navigator.userActivation ? navigator.userActivation.isActive : true);
+      var gesture =
+        fresh &&
+        !!(navigator.userActivation ? navigator.userActivation.isActive : true);
       fresh = false;
       text = String(text);
       // In a tab of its own there is no window: albedo web posts it instead.
       var posted = embedded
-        ? request('ui/message', { role: 'user', content: [{ type: 'text', text: text }], gesture: gesture })
+        ? request('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: text }],
+            gesture: gesture,
+          })
         : message(text, gesture);
       return posted.then(
         function () {
@@ -699,8 +966,8 @@
         },
         function (error) {
           return { sent: false, reason: error.message };
-        }
+        },
       );
-    }
+    },
   });
 })();

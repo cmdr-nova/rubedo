@@ -5,26 +5,52 @@
 
   // One tool call in a turn's steps: a line naming what ran, opening to the
   // code and what came back. Full content is fetched on opening.
-  let { entry, name, done, transcript }: { entry: HistoryEntry; name: string; done: boolean; transcript: Transcript } = $props();
+  let {
+    entry,
+    name,
+    done,
+    transcript,
+  }: {
+    entry: HistoryEntry;
+    name: string;
+    done: boolean;
+    transcript: Transcript;
+  } = $props();
 
   let open = $state(false);
   let loading = $state(false);
 
-  const args = $derived(jsonField(entry, 'arguments') as Record<string, unknown> | undefined);
+  const args = $derived(
+    jsonField(entry, 'arguments') as Record<string, unknown> | undefined,
+  );
   const result = $derived(parseResult(jsonField(entry, 'result')));
-  const summary = $derived(describe(entry.tool?.title, args) ?? (entry.content_complete ? '' : '…'));
+  const summary = $derived(
+    describe(entry.tool?.title, args) ?? (entry.content_complete ? '' : '…'),
+  );
 
-  function describe(title: string | null | undefined, input: Record<string, unknown> | undefined): string | null {
+  function describe(
+    title: string | null | undefined,
+    input: Record<string, unknown> | undefined,
+  ): string | null {
     if (title) return title;
     if (!input) return null;
-    const first = Object.values(input).find((value) => typeof value === 'string') as string | undefined;
+    const first = Object.values(input).find(
+      (value) => typeof value === 'string',
+    ) as string | undefined;
     const code = typeof input.code === 'string' ? input.code : first;
     if (!code) return null;
-    return code.split('\n').find((line) => line.trim())?.trim() ?? null;
+    return (
+      code
+        .split('\n')
+        .find((line) => line.trim())
+        ?.trim() ?? null
+    );
   }
 
   // The python tool answers with a JSON record; show its output and value.
-  function parseResult(value: unknown): { text: string; failed: boolean } | null {
+  function parseResult(
+    value: unknown,
+  ): { text: string; failed: boolean } | null {
     if (value === undefined) return null;
     let record = value;
     if (typeof value === 'string') {
@@ -35,10 +61,21 @@
       }
     }
     if (record && typeof record === 'object' && 'output' in record) {
-      const cell = record as { output?: string; value?: string; status?: string };
-      return { text: [cell.output, cell.value].filter(Boolean).join('\n').trim(), failed: cell.status === 'error' };
+      const cell = record as {
+        output?: string;
+        value?: string;
+        status?: string;
+      };
+      return {
+        text: [cell.output, cell.value].filter(Boolean).join('\n').trim(),
+        failed: cell.status === 'error',
+      };
     }
-    return { text: typeof record === 'string' ? record : JSON.stringify(record, null, 2), failed: false };
+    return {
+      text:
+        typeof record === 'string' ? record : JSON.stringify(record, null, 2),
+      failed: false,
+    };
   }
 
   async function toggle() {
@@ -58,7 +95,8 @@
   data-entry={entry.id}
   role="presentation"
   onpointerenter={() => (traceLink.entry = entry.id)}
-  onpointerleave={() => traceLink.entry === entry.id && (traceLink.entry = null)}
+  onpointerleave={() =>
+    traceLink.entry === entry.id && (traceLink.entry = null)}
 >
   <button class="line" onclick={toggle} aria-expanded={open}>
     {#if !done}<span class="spinner" aria-label="running"></span>{/if}
@@ -72,7 +110,9 @@
         <p class="muted">loading…</p>
       {:else}
         {#if args}
-          <pre class="code">{typeof args.code === 'string' ? args.code : JSON.stringify(args, null, 2)}</pre>
+          <pre class="code">{typeof args.code === 'string'
+              ? args.code
+              : JSON.stringify(args, null, 2)}</pre>
         {/if}
         {#if result?.text}
           <pre class="output">{result.text}</pre>
@@ -101,7 +141,9 @@
     border: 0;
     border-radius: 6px;
     cursor: pointer;
-    transition: background-color 100ms ease, color 100ms ease;
+    transition:
+      background-color 100ms ease,
+      color 100ms ease;
   }
   .line:hover,
   .lit .line {
@@ -123,7 +165,9 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin {
-    to { transform: rotate(360deg); }
+    to {
+      transform: rotate(360deg);
+    }
   }
   .name {
     flex: none;

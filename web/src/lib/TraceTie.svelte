@@ -8,7 +8,13 @@
   // move, so it is measured every frame it shows. A call scrolled out of the
   // chat's view pins the line to the chat's edge, pointing the way.
   let element = $state<SVGSVGElement>();
-  let line = $state<ReturnType<typeof connectorOcclusion> & { d: string; box: { x: number; y: number; width: number; height: number } | null } | null>(null);
+  let line = $state<
+    | (ReturnType<typeof connectorOcclusion> & {
+        d: string;
+        box: { x: number; y: number; width: number; height: number } | null;
+      })
+    | null
+  >(null);
 
   function visible(element: Element | null): element is HTMLElement {
     return element instanceof HTMLElement && element.offsetParent !== null;
@@ -25,7 +31,12 @@
     const draw = () => {
       const bar = document.querySelector(`.trace [data-call="${selector}"]`);
       // The call itself while its stretch is open, else the stretch's line.
-      const step = [...document.querySelectorAll(`.chat [data-entry="${selector}"]`), ...document.querySelectorAll(`.chat [data-tools~="${selector}"] > .head`)].find(visible);
+      const step = [
+        ...document.querySelectorAll(`.chat [data-entry="${selector}"]`),
+        ...document.querySelectorAll(
+          `.chat [data-tools~="${selector}"] > .head`,
+        ),
+      ].find(visible);
       const scroller = step?.closest('.scroller');
       if (!visible(bar) || !step || !scroller) line = null;
       else {
@@ -35,13 +46,29 @@
         const view = scroller.getBoundingClientRect();
         const top = Math.max(view.top, Math.min(view.bottom, to.top));
         const bottom = Math.max(view.top, Math.min(view.bottom, to.bottom));
-        const end = { x: from.left > to.right ? to.right : to.left, y: (top + bottom) / 2 };
-        const start = { x: from.left > to.right ? from.left : from.right, y: from.top + from.height / 2 };
-        const bend = Math.max(30, Math.abs(end.x - start.x) / 2) * (end.x >= start.x ? 1 : -1);
+        const end = {
+          x: from.left > to.right ? to.right : to.left,
+          y: (top + bottom) / 2,
+        };
+        const start = {
+          x: from.left > to.right ? from.left : from.right,
+          y: from.top + from.height / 2,
+        };
+        const bend =
+          Math.max(30, Math.abs(end.x - start.x) / 2) *
+          (end.x >= start.x ? 1 : -1);
         line = {
           ...connectorOcclusion(element!.parentElement!, origin),
           d: `M${start.x - origin.left} ${start.y - origin.top} C${start.x + bend - origin.left} ${start.y - origin.top} ${end.x - bend - origin.left} ${end.y - origin.top} ${end.x - origin.left} ${end.y - origin.top}`,
-          box: bottom > top ? { x: to.left - origin.left, y: top - origin.top, width: to.width, height: bottom - top } : null,
+          box:
+            bottom > top
+              ? {
+                  x: to.left - origin.left,
+                  y: top - origin.top,
+                  width: to.width,
+                  height: bottom - top,
+                }
+              : null,
         };
       }
       frame = requestAnimationFrame(draw);
@@ -53,8 +80,16 @@
 
 <svg class="tie" bind:this={element} aria-hidden="true">
   {#if line}
-    {#if line.box}<rect x={line.box.x - 2} y={line.box.y - 1} width={line.box.width + 4} height={line.box.height + 2} rx="5" />{/if}
-    <ConnectorClip holes={line.holes} lifted={line.lifted}><path d={line.d} /></ConnectorClip>
+    {#if line.box}<rect
+        x={line.box.x - 2}
+        y={line.box.y - 1}
+        width={line.box.width + 4}
+        height={line.box.height + 2}
+        rx="5"
+      />{/if}
+    <ConnectorClip holes={line.holes} lifted={line.lifted}
+      ><path d={line.d} /></ConnectorClip
+    >
   {/if}
 </svg>
 

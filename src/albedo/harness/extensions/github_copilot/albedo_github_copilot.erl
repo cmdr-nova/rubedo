@@ -15,8 +15,17 @@
 %% and the account pool that exchange serves. The Copilot API is an
 %% undocumented surface GitHub may change or restrict; see robot-docs/auth.md.
 
--export([device_start/0, access/3, expire/2, label/3, limited/4,
-         models/2, listing/2, serves/2, default_base_url/0]).
+-export([
+    device_start/0,
+    access/3,
+    expire/2,
+    label/3,
+    limited/4,
+    models/2,
+    listing/2,
+    serves/2,
+    default_base_url/0
+]).
 
 -define(STORE, <<"github-copilot">>).
 -define(DEFAULT_API, <<"https://api.githubcopilot.com">>).
@@ -78,8 +87,10 @@ device_start() ->
         token_path => <<"/login/oauth/access_token">>,
         encoding => form,
         code_form => [{<<"client_id">>, ?CLIENT_ID}, {<<"scope">>, ?SCOPE}],
-        token_form => [{<<"client_id">>, ?CLIENT_ID},
-                       {<<"grant_type">>, <<"urn:ietf:params:oauth:grant-type:device_code">>}],
+        token_form => [
+            {<<"client_id">>, ?CLIENT_ID},
+            {<<"grant_type">>, <<"urn:ietf:params:oauth:grant-type:device_code">>}
+        ],
         headers => [{"accept", "application/json"}, {"user-agent", ?EDITOR_VERSION}],
         progress => <<"Waiting for authorization in your browser…"/utf8>>,
         instructions => fun(Code, _Url) ->
@@ -104,25 +115,36 @@ credential(#{<<"access_token">> := Access}) ->
 entitlement_error(User) ->
     case maps:get(<<"can_signup_for_limited">>, User, false) of
         true ->
-            <<"This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at "
-              "https://github.com/features/copilot/plans and connect again.">>;
+            <<
+                "This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at "
+                "https://github.com/features/copilot/plans and connect again."
+            >>;
         _ ->
-            <<"This GitHub account has no GitHub Copilot access; it needs an active Copilot "
-              "subscription or a seat from an organization.">>
+            <<
+                "This GitHub account has no GitHub Copilot access; it needs an active Copilot "
+                "subscription or a seat from an organization."
+            >>
     end.
 
 oauth_credential(Access, User) ->
     Login = albedo_provider:optional_binary(maps:get(<<"login">>, User, <<>>)),
-    Id = case Login of
-        <<>> -> albedo_provider:fingerprint(Access);
-        _ -> Login
-    end,
-    Label = case Login of
-        <<>> -> <<"GitHub Copilot">>;
-        _ -> Login
-    end,
-    Base = #{<<"type">> => <<"oauth">>, <<"access">> => Access,
-             <<"accountId">> => Id, <<"login">> => Login, <<"label">> => Label},
+    Id =
+        case Login of
+            <<>> -> albedo_provider:fingerprint(Access);
+            _ -> Login
+        end,
+    Label =
+        case Login of
+            <<>> -> <<"GitHub Copilot">>;
+            _ -> Login
+        end,
+    Base = #{
+        <<"type">> => <<"oauth">>,
+        <<"access">> => Access,
+        <<"accountId">> => Id,
+        <<"login">> => Login,
+        <<"label">> => Label
+    },
     case api_endpoint(User) of
         <<>> -> Base;
         Api -> Base#{<<"endpointsApi">> => Api}
@@ -163,8 +185,10 @@ access(Home0, Profile0, Session0) ->
             albedo_accounts:remember(?STORE, Session, identity(First)),
             session_for(Home, Profile, First);
         {ok, []} ->
-            {error, <<"GitHub Copilot is not signed in; run /login to add a GitHub account, "
-                      "or set GITHUB_TOKEN">>};
+            {error, <<
+                "GitHub Copilot is not signed in; run /login to add a GitHub account, "
+                "or set GITHUB_TOKEN"
+            >>};
         Error ->
             Error
     end.
@@ -177,8 +201,12 @@ session_for(Home, Profile, Value) ->
             case copilot_token(Github) of
                 {ok, #{<<"token">> := Token, <<"api">> := Minted}} ->
                     Endpoint = endpoint(Home, Profile, Value, Minted),
-                    remember_served(Token, albedo_provider:fingerprint(Github),
-                                    identity(Value), account_label(Value)),
+                    remember_served(
+                        Token,
+                        albedo_provider:fingerprint(Github),
+                        identity(Value),
+                        account_label(Value)
+                    ),
                     {ok, {Endpoint, Token}};
                 {error, _} = Error ->
                     Error
@@ -195,27 +223,41 @@ account_label(_) -> <<"GitHub Copilot">>.
 
 candidates(Home, Profile) ->
     Settings = albedo_provider:profile_settings(Home, Profile),
-    Bound = maps:get(<<"apiKey">>, Settings, <<>>) =/= <<>>
-        orelse maps:get(<<"accountId">>, Settings, null) =/= null
-        orelse maps:get(<<"accountIds">>, Settings, null) =/= null,
+    Bound =
+        maps:get(<<"apiKey">>, Settings, <<>>) =/= <<>> orelse
+            maps:get(<<"accountId">>, Settings, null) =/= null orelse
+            maps:get(<<"accountIds">>, Settings, null) =/= null,
     case Bound of
         true ->
             case maps:get(<<"apiKey">>, Settings, <<>>) of
                 <<_, _/binary>> = Key ->
                     {ok, [#{<<"apiKey">> => Key, <<"label">> => Profile}]};
                 _ ->
-                    Values = albedo_provider:saved_values(Home, ?STORE)
-                        ++ albedo_provider:env_values(Home, ?STORE,
-                                                      maps:get(<<"baseUrl">>, Settings, <<>>)),
+                    Values =
+                        albedo_provider:saved_values(Home, ?STORE) ++
+                            albedo_provider:env_values(
+                                Home,
+                                ?STORE,
+                                maps:get(<<"baseUrl">>, Settings, <<>>)
+                            ),
                     albedo_credentials:bound_values(Home, Profile, Values)
             end;
         false ->
-            Values = albedo_provider:unlimited_first(
-                albedo_provider:selected(
-                    [Value || Value <- albedo_provider:saved_values(Home, ?STORE),
-                              github_token(Value) =/= <<>>]))
-                ++ albedo_provider:env_values(Home, ?STORE,
-                                              maps:get(<<"baseUrl">>, Settings, <<>>)),
+            Values =
+                albedo_provider:unlimited_first(
+                    albedo_provider:selected(
+                        [
+                            Value
+                         || Value <- albedo_provider:saved_values(Home, ?STORE),
+                            github_token(Value) =/= <<>>
+                        ]
+                    )
+                ) ++
+                    albedo_provider:env_values(
+                        Home,
+                        ?STORE,
+                        maps:get(<<"baseUrl">>, Settings, <<>>)
+                    ),
             {ok, lists:sublist(Values, 1)}
     end.
 
@@ -223,11 +265,14 @@ candidates(Home, Profile) ->
 %% token named, then GitHub's default.
 endpoint(Home, Profile, Value, Minted) ->
     Requested = albedo_provider:trimmed(
-        maps:get(<<"baseUrl">>, albedo_provider:profile_settings(Home, Profile), <<>>)),
-    albedo_provider:first_nonempty([Requested,
-                                    maps:get(<<"endpointsApi">>, Value, <<>>),
-                                    Minted,
-                                    ?DEFAULT_API]).
+        maps:get(<<"baseUrl">>, albedo_provider:profile_settings(Home, Profile), <<>>)
+    ),
+    albedo_provider:first_nonempty([
+        Requested,
+        maps:get(<<"endpointsApi">>, Value, <<>>),
+        Minted,
+        ?DEFAULT_API
+    ]).
 
 identity(#{<<"accountId">> := <<_, _/binary>> = Id}) -> Id;
 identity(#{<<"apiKey">> := <<_, _/binary>>} = Value) -> albedo_key_accounts:identity(Value);
@@ -262,12 +307,15 @@ limited(Home0, Profile0, Token0, Body0) ->
     Home = albedo_provider:text(Home0),
     Profile = albedo_provider:binary(Profile0),
     Body = albedo_provider:binary(Body0),
-    Lasting = 'albedo@harness@rotation':key_lasting(Body)
-        orelse binary:match(string:lowercase(Body), [<<"quota">>, <<"rate limit">>]) =/= nomatch,
-    Until = erlang:system_time(millisecond) + case Lasting of
-        true -> ?DEFAULT_LIMIT_MS;
-        false -> ?RATE_LIMIT_MS
-    end,
+    Lasting =
+        'albedo@harness@rotation':key_lasting(Body) orelse
+            binary:match(string:lowercase(Body), [<<"quota">>, <<"rate limit">>]) =/= nomatch,
+    Until =
+        erlang:system_time(millisecond) +
+            case Lasting of
+                true -> ?DEFAULT_LIMIT_MS;
+                false -> ?RATE_LIMIT_MS
+            end,
     case served_account(Home, Profile, albedo_provider:binary(Token0)) of
         {ok, Value} ->
             mark(Home, Value, Until),
@@ -297,17 +345,29 @@ mark(Home, Value, Until) ->
     Path = albedo_credentials:creds_path(Home),
     Id = identity(Value),
     case maps:get(<<"_albedo_account_id">>, Value, undefined) of
-        undefined -> albedo_accounts:note(?STORE, Id, Until);
-        _ -> albedo_accounts:mark(Path, ?STORE,
-                fun(Candidate) -> identity(Candidate) =:= Id end, Until)
+        undefined ->
+            albedo_accounts:note(?STORE, Id, Until);
+        _ ->
+            albedo_accounts:mark(
+                Path,
+                ?STORE,
+                fun(Candidate) -> identity(Candidate) =:= Id end,
+                Until
+            )
     end.
 
 next_account(Home, Profile, Used) ->
     Now = erlang:system_time(millisecond),
     case candidates(Home, Profile) of
         {ok, Values} ->
-            case [Value || Value <- Values, identity(Value) =/= Used,
-                            not albedo_accounts:limited(Value, Now)] of
+            case
+                [
+                    Value
+                 || Value <- Values,
+                    identity(Value) =/= Used,
+                    not albedo_accounts:limited(Value, Now)
+                ]
+            of
                 [Next | _] -> account_label(Next);
                 [] -> <<>>
             end;
@@ -347,12 +407,17 @@ asked(Home, Endpoint0) ->
                 Github ->
                     case copilot_token(Github) of
                         {ok, #{<<"token">> := Token, <<"api">> := Minted}} ->
-                            {ok, {albedo_provider:first_nonempty(
-                                      [Requested,
-                                       maps:get(<<"endpointsApi">>, Value, <<>>),
-                                       Minted,
-                                       ?DEFAULT_API]),
-                                  Token}};
+                            {ok, {
+                                albedo_provider:first_nonempty(
+                                    [
+                                        Requested,
+                                        maps:get(<<"endpointsApi">>, Value, <<>>),
+                                        Minted,
+                                        ?DEFAULT_API
+                                    ]
+                                ),
+                                Token
+                            }};
                         Error ->
                             Error
                     end
@@ -374,7 +439,8 @@ asked_account(Home, Endpoint0) ->
 fetch(Endpoint, Token) ->
     Url = <<Endpoint/binary, "/models">>,
     case albedo_http:get(Url, copilot_headers(Token), ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
+        {ok, {Status, _, Body}} ->
+            {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
@@ -384,19 +450,22 @@ fetch(Endpoint, Token) ->
 serves(Home0, Endpoint0) ->
     Endpoint = albedo_provider:trimmed(Endpoint0),
     case Endpoint of
-        ?DEFAULT_API -> true;
-        <<>> -> false;
-        _ -> copilot_host(Endpoint)
-             orelse albedo_provider:names_endpoint(albedo_provider:text(Home0), ?STORE, Endpoint)
+        ?DEFAULT_API ->
+            true;
+        <<>> ->
+            false;
+        _ ->
+            copilot_host(Endpoint) orelse
+                albedo_provider:names_endpoint(albedo_provider:text(Home0), ?STORE, Endpoint)
     end.
 
 copilot_host(Endpoint) ->
     case uri_string:parse(Endpoint) of
         #{host := Host} when is_binary(Host) ->
             Lower = string:lowercase(Host),
-            Lower =:= <<"api.githubcopilot.com">>
-                orelse binary:match(Lower, <<".githubcopilot.com">>) =/= nomatch
-                orelse binary:match(Lower, <<"copilot-api.">>) =/= nomatch;
+            Lower =:= <<"api.githubcopilot.com">> orelse
+                binary:match(Lower, <<".githubcopilot.com">>) =/= nomatch orelse
+                binary:match(Lower, <<"copilot-api.">>) =/= nomatch;
         _ ->
             false
     end.
@@ -421,10 +490,11 @@ mint(Github, Id) ->
         {ok, {200, _, Body}} ->
             case albedo_provider:decode(Body) of
                 #{<<"token">> := <<_, _/binary>> = Token} = Minted ->
-                    Api = case api_endpoint(Minted) of
-                        <<>> -> ?DEFAULT_API;
-                        Endpoint -> Endpoint
-                    end,
+                    Api =
+                        case api_endpoint(Minted) of
+                            <<>> -> ?DEFAULT_API;
+                            Endpoint -> Endpoint
+                        end,
                     Value = #{<<"token">> => Token, <<"api">> => Api},
                     remember(Id, Value, expiry(Minted)),
                     {ok, Value};
@@ -457,8 +527,7 @@ untraded(Github, Id) ->
 expiry(Minted) ->
     case to_int(maps:get(<<"refresh_in">>, Minted, 0)) of
         0 -> absolute_expiry(Minted);
-        Seconds ->
-            erlang:system_time(millisecond) + max(Seconds * 1000 - ?REFRESH_SKEW_MS, 1000)
+        Seconds -> erlang:system_time(millisecond) + max(Seconds * 1000 - ?REFRESH_SKEW_MS, 1000)
     end.
 
 absolute_expiry(#{<<"expires_at">> := At}) ->
@@ -479,8 +548,13 @@ default_expiry() ->
 to_int(Value) when is_integer(Value) -> Value;
 to_int(Value) when is_float(Value) -> round(Value);
 to_int(Value) when is_binary(Value) ->
-    try binary_to_integer(Value) catch _:_ -> 0 end;
-to_int(_) -> 0.
+    try
+        binary_to_integer(Value)
+    catch
+        _:_ -> 0
+    end;
+to_int(_) ->
+    0.
 
 cached(Id) ->
     Now = erlang:system_time(millisecond),
@@ -497,8 +571,11 @@ remember(Id, Value, Expires) ->
 %% minted from: the label a request reports, the account a 429 marks, and the
 %% mint `expire/2` drops all come from here.
 remember_served(Token, Github, Id, Label) ->
-    albedo_registry:register(?SERVED, albedo_provider:fingerprint(Token),
-                             {Github, Id, Label}),
+    albedo_registry:register(
+        ?SERVED,
+        albedo_provider:fingerprint(Token),
+        {Github, Id, Label}
+    ),
     ok.
 
 lookup_served(Token) ->
@@ -512,19 +589,23 @@ lookup_served(Token) ->
 %% Copilot's client headers. GitHub's model endpoint refuses a client it cannot
 %% identify, so the editor identity is sent on every call.
 copilot_headers(Token) ->
-    [{"authorization", "Bearer " ++ albedo_provider:text(Token)},
-     {"user-agent", ?USER_AGENT},
-     {"editor-version", ?EDITOR_VERSION},
-     {"editor-plugin-version", ?EDITOR_PLUGIN},
-     {"copilot-integration-id", ?INTEGRATION},
-     {"x-github-api-version", ?API_VERSION},
-     {"accept", "application/json"}].
+    [
+        {"authorization", "Bearer " ++ albedo_provider:text(Token)},
+        {"user-agent", ?USER_AGENT},
+        {"editor-version", ?EDITOR_VERSION},
+        {"editor-plugin-version", ?EDITOR_PLUGIN},
+        {"copilot-integration-id", ?INTEGRATION},
+        {"x-github-api-version", ?API_VERSION},
+        {"accept", "application/json"}
+    ].
 
 github_headers(Token) ->
-    [{"authorization", "token " ++ albedo_provider:text(Token)},
-     {"user-agent", ?USER_AGENT},
-     {"editor-version", ?EDITOR_VERSION},
-     {"editor-plugin-version", ?EDITOR_PLUGIN},
-     {"copilot-integration-id", ?INTEGRATION},
-     {"x-github-api-version", ?USER_API_VERSION},
-     {"accept", "application/json"}].
+    [
+        {"authorization", "token " ++ albedo_provider:text(Token)},
+        {"user-agent", ?USER_AGENT},
+        {"editor-version", ?EDITOR_VERSION},
+        {"editor-plugin-version", ?EDITOR_PLUGIN},
+        {"copilot-integration-id", ?INTEGRATION},
+        {"x-github-api-version", ?USER_API_VERSION},
+        {"accept", "application/json"}
+    ].

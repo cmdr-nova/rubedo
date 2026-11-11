@@ -10,7 +10,11 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
-const source = stripTypeScriptTypes((await readFile(new URL('../src/lib/usageWatch.ts', import.meta.url), 'utf8')).replace(/^import [\s\S]*?;$/gm, ''));
+const source = stripTypeScriptTypes(
+  (
+    await readFile(new URL('../src/lib/usageWatch.ts', import.meta.url), 'utf8')
+  ).replace(/^import [\s\S]*?;$/gm, ''),
+);
 let imports = 0;
 
 // The module's two neighbours are the daemon's own thin request helpers; they
@@ -60,7 +64,11 @@ async function browser(t) {
   };
   const install = (name, value) => {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      writable: true,
+      value,
+    });
   };
   t.after(() => {
     for (const [name, descriptor] of saved) {
@@ -78,7 +86,13 @@ async function browser(t) {
   });
   install('clearTimeout', (id) => timers.delete(id));
   install('fetch', (url, options = {}) => {
-    const request = { url, signal: options.signal, done: false, aborted: false, stubborn: false };
+    const request = {
+      url,
+      signal: options.signal,
+      done: false,
+      aborted: false,
+      stubborn: false,
+    };
     requests.push(request);
     return new Promise((resolve, reject) => {
       const abort = () => {
@@ -93,7 +107,11 @@ async function browser(t) {
       request.respond = (body, status = 200) => {
         if (request.done) return;
         request.done = true;
-        resolve({ ok: status < 300, status, json: () => Promise.resolve(body) });
+        resolve({
+          ok: status < 300,
+          status,
+          json: () => Promise.resolve(body),
+        });
       };
       request.fail = (status = 500) => {
         if (request.done) return;
@@ -103,10 +121,13 @@ async function browser(t) {
     });
   });
   globalThis.__usage = { reads, offset: 120 };
-  const module = await import(`data:text/javascript;base64,${Buffer.from(prelude + source).toString('base64')}#${++imports}`);
+  const module = await import(
+    `data:text/javascript;base64,${Buffer.from(prelude + source).toString('base64')}#${++imports}`
+  );
   /** Lets every read that has an answer run into the watcher. */
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  const at = (delay) => [...timers].filter(([, timer]) => timer.delay === delay);
+  const at = (delay) =>
+    [...timers].filter(([, timer]) => timer.delay === delay);
   return {
     ...module,
     requests,
@@ -117,11 +138,16 @@ async function browser(t) {
     timers,
     settle,
     /** The delays of the timers waiting right now, soonest first. */
-    delays: () => [...timers.values()].map((timer) => timer.delay).sort((a, b) => a - b),
+    delays: () =>
+      [...timers.values()].map((timer) => timer.delay).sort((a, b) => a - b),
     /** Runs the one timer waiting at `delay`, as the browser would. */
     fire(delay) {
       const matches = at(delay);
-      assert.equal(matches.length, 1, `expected one ${delay}ms timer, saw ${JSON.stringify([...timers.values()].map((timer) => timer.delay))}`);
+      assert.equal(
+        matches.length,
+        1,
+        `expected one ${delay}ms timer, saw ${JSON.stringify([...timers.values()].map((timer) => timer.delay))}`,
+      );
       const [id, timer] = matches[0];
       timers.delete(id);
       timer.callback();
@@ -129,7 +155,10 @@ async function browser(t) {
     /** Runs every timer waiting at `delay`, one source's or the clock's. */
     fireAll(delay) {
       const matches = at(delay);
-      assert.ok(matches.length > 0, `expected a ${delay}ms timer, saw ${JSON.stringify([...timers.values()].map((timer) => timer.delay))}`);
+      assert.ok(
+        matches.length > 0,
+        `expected a ${delay}ms timer, saw ${JSON.stringify([...timers.values()].map((timer) => timer.delay))}`,
+      );
       for (const [id, timer] of matches) {
         timers.delete(id);
         timer.callback();
@@ -145,13 +174,40 @@ async function browser(t) {
     },
     /** Every request of one kind that has no answer yet. */
     open(kind) {
-      return requests.filter((request) => request.url.includes(kind) && !request.done);
+      return requests.filter(
+        (request) => request.url.includes(kind) && !request.done,
+      );
     },
   };
 }
 
-const usage = (calls) => ({ days: [{ start: '2026-10-25', calls, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, reasoning_tokens: 0 }], lines: [], scopes: [], scopes_truncated: false, lines_truncated: false });
-const limit = (extra = {}) => ({ provider: 'anthropic', account_id: 'me@example.com', limit_id: 'five_hour', label: '5 hour', used_percent: 40, observed_at: '2026-10-25T17:55:00Z', resets_at: '2026-10-25T20:14:00Z', error: null, ...extra });
+const usage = (calls) => ({
+  days: [
+    {
+      start: '2026-10-25',
+      calls,
+      input_tokens: 0,
+      output_tokens: 0,
+      cached_input_tokens: 0,
+      reasoning_tokens: 0,
+    },
+  ],
+  lines: [],
+  scopes: [],
+  scopes_truncated: false,
+  lines_truncated: false,
+});
+const limit = (extra = {}) => ({
+  provider: 'anthropic',
+  account_id: 'me@example.com',
+  limit_id: 'five_hour',
+  label: '5 hour',
+  used_percent: 40,
+  observed_at: '2026-10-25T17:55:00Z',
+  resets_at: '2026-10-25T20:14:00Z',
+  error: null,
+  ...extra,
+});
 
 test('a watch says loading at once and reads its day and the limits once', async (t) => {
   const page = await browser(t);
@@ -159,20 +215,43 @@ test('a watch says loading at once and reads its day and the limits once', async
   page.watchUsage((reading) => seen.push(reading));
   // Nothing has been read yet, so the first thing said is that nothing is known.
   assert.equal(seen.length, 1);
-  assert.deepEqual(seen[0].usage, { data: null, state: 'loading', refreshedAt: null });
-  assert.deepEqual(seen[0].limits, { data: null, state: 'loading', refreshedAt: null });
+  assert.deepEqual(seen[0].usage, {
+    data: null,
+    state: 'loading',
+    refreshedAt: null,
+  });
+  assert.deepEqual(seen[0].limits, {
+    data: null,
+    state: 'loading',
+    refreshedAt: null,
+  });
   assert.equal(seen[0].now, page.clock.at);
   assert.equal(seen[0].offset, 120);
-  assert.deepEqual(page.requests.map((request) => request.url), ['/api/usage?days=1&utc_offset_minutes=120', '/api/server']);
+  assert.deepEqual(
+    page.requests.map((request) => request.url),
+    ['/api/usage?days=1&utc_offset_minutes=120', '/api/server'],
+  );
 
   page.requests[0].respond(usage(7));
   page.requests[1].respond({ quota: [limit()] });
   await page.settle();
   const ready = seen.at(-1);
-  assert.deepEqual(ready.usage, { data: usage(7), state: 'ready', refreshedAt: page.clock.at });
-  assert.deepEqual(ready.limits, { data: [limit()], state: 'ready', refreshedAt: page.clock.at });
+  assert.deepEqual(ready.usage, {
+    data: usage(7),
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
+  assert.deepEqual(ready.limits, {
+    data: [limit()],
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
   // Each source waits its half minute, and the page's clock ticks beside them.
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.shown, page.USAGE_MS.shown]);
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.shown,
+    page.USAGE_MS.shown,
+  ]);
 });
 
 test('every caller of one query shares its read, and a narrow query leaves the limits whole', async (t) => {
@@ -180,16 +259,32 @@ test('every caller of one query shares its read, and a narrow query leaves the l
   const first = [];
   const second = [];
   page.watchUsage((reading) => first.push(reading), { days: 1 });
-  page.watchUsage((reading) => second.push(reading), { days: 1, provider: 'anthropic', account: 'work' });
+  page.watchUsage((reading) => second.push(reading), {
+    days: 1,
+    provider: 'anthropic',
+    account: 'work',
+  });
   await page.settle();
   // One read per query and one set of limits for both, not one each.
-  assert.deepEqual(page.reads.map((read) => read.what), ['usage', 'limits', 'usage']);
-  assert.deepEqual(page.reads.map((read) => read.days ?? null), [1, null, 1]);
+  assert.deepEqual(
+    page.reads.map((read) => read.what),
+    ['usage', 'limits', 'usage'],
+  );
+  assert.deepEqual(
+    page.reads.map((read) => read.days ?? null),
+    [1, null, 1],
+  );
   assert.equal(page.reads[0].scope, undefined);
-  assert.deepEqual(page.reads[2].scope, { provider: 'anthropic', account: 'work' });
+  assert.deepEqual(page.reads[2].scope, {
+    provider: 'anthropic',
+    account: 'work',
+  });
   // The limits are account-wide: the usage filter never reaches them.
   assert.equal(page.reads[1].scope, undefined);
-  assert.equal(page.requests.filter((request) => request.url === '/api/server').length, 1);
+  assert.equal(
+    page.requests.filter((request) => request.url === '/api/server').length,
+    1,
+  );
 
   page.requests[0].respond(usage(3));
   page.requests[1].respond({ quota: [limit()] });
@@ -214,13 +309,20 @@ test('a caller arriving to a reading made a moment ago is shown it without anoth
   page.watchUsage((reading) => week.push(reading), { days: 7 });
   assert.equal(week.length, 1);
   assert.equal(week[0].limits.state, 'ready');
-  assert.deepEqual(page.requests.slice(2).map((request) => request.url), ['/api/usage?days=7&utc_offset_minutes=120']);
+  assert.deepEqual(
+    page.requests.slice(2).map((request) => request.url),
+    ['/api/usage?days=7&utc_offset_minutes=120'],
+  );
   assert.equal(page.reads.length, reads + 1);
 
   // A second caller of a query read a moment ago is told straight away, and reads nothing.
   const again = [];
   page.watchUsage((reading) => again.push(reading), { days: 1 });
-  assert.deepEqual(again[0].usage, { data: usage(4), state: 'ready', refreshedAt: page.clock.at });
+  assert.deepEqual(again[0].usage, {
+    data: usage(4),
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
   assert.equal(page.reads.length, reads + 1);
   assert.equal(page.requests.length, 3);
 });
@@ -233,7 +335,10 @@ test('an account that is empty is a filter of its own, not the unfiltered read',
   // Two reads, because "all accounts" and "the account with no label" are two questions.
   assert.equal(page.reads.filter((read) => read.what === 'usage').length, 2);
   assert.deepEqual(page.reads[0].scope, { provider: 'anthropic', account: '' });
-  assert.deepEqual(page.reads[2].scope, { provider: 'anthropic', account: undefined });
+  assert.deepEqual(page.reads[2].scope, {
+    provider: 'anthropic',
+    account: undefined,
+  });
 });
 
 test('a tick that changes nothing says nothing, and the clock alone moves now', async (t) => {
@@ -266,15 +371,35 @@ test('a failed usage read leaves the limits standing and comes back sooner', asy
   page.requests[0].fail(500);
   await page.settle();
   // Settled on its own, before the limits answered at all: one source failing is not the other's failure.
-  assert.deepEqual(seen.at(-1).usage, { data: null, state: 'error', refreshedAt: null });
-  assert.deepEqual(seen.at(-1).limits, { data: null, state: 'loading', refreshedAt: null });
+  assert.deepEqual(seen.at(-1).usage, {
+    data: null,
+    state: 'error',
+    refreshedAt: null,
+  });
+  assert.deepEqual(seen.at(-1).limits, {
+    data: null,
+    state: 'loading',
+    refreshedAt: null,
+  });
 
   page.requests[1].respond({ quota: [limit()] });
   await page.settle();
-  assert.deepEqual(seen.at(-1).limits, { data: [limit()], state: 'ready', refreshedAt: page.clock.at });
-  assert.deepEqual(seen.at(-1).usage, { data: null, state: 'error', refreshedAt: null });
+  assert.deepEqual(seen.at(-1).limits, {
+    data: [limit()],
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
+  assert.deepEqual(seen.at(-1).usage, {
+    data: null,
+    state: 'error',
+    refreshedAt: null,
+  });
   // The one that failed is retried in ten seconds, the one that answered in thirty.
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.retry, page.USAGE_MS.shown]);
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.retry,
+    page.USAGE_MS.shown,
+  ]);
 });
 
 test('a read that fails after a good one keeps the last numbers, marked stale', async (t) => {
@@ -317,9 +442,21 @@ test('a poke during a read is answered by that read and queues no second one', a
   await page.settle();
   // One batch for the watch and the pokes together: nothing trails the settling read.
   assert.equal(page.requests.length, opening);
-  assert.deepEqual(seen.at(-1).usage, { data: usage(1), state: 'ready', refreshedAt: page.clock.at });
-  assert.deepEqual(seen.at(-1).limits, { data: [], state: 'ready', refreshedAt: page.clock.at });
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.shown, page.USAGE_MS.shown]);
+  assert.deepEqual(seen.at(-1).usage, {
+    data: usage(1),
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
+  assert.deepEqual(seen.at(-1).limits, {
+    data: [],
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.shown,
+    page.USAGE_MS.shown,
+  ]);
 });
 
 test('a source that never answers is given up on without stopping the other', async (t) => {
@@ -335,7 +472,10 @@ test('a source that never answers is given up on without stopping the other', as
   page.clock.at += page.USAGE_MS.shown;
   page.fire(page.USAGE_MS.shown);
   assert.equal(page.open('usage').length, 1);
-  assert.equal(page.requests.filter((request) => request.url === '/api/server').length, 2);
+  assert.equal(
+    page.requests.filter((request) => request.url === '/api/server').length,
+    2,
+  );
   page.requests[2].respond({ quota: [limit({ used_percent: 55 })] });
   await page.settle();
   assert.equal(seen.at(-1).limits.data[0].used_percent, 55);
@@ -344,8 +484,16 @@ test('a source that never answers is given up on without stopping the other', as
   // The one that hangs is given up on, says so, and is retried in ten seconds.
   page.fire(page.USAGE_MS.timeout);
   assert.equal(page.requests[0].aborted, true);
-  assert.deepEqual(seen.at(-1).usage, { data: null, state: 'error', refreshedAt: null });
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.retry, page.USAGE_MS.shown]);
+  assert.deepEqual(seen.at(-1).usage, {
+    data: null,
+    state: 'error',
+    refreshedAt: null,
+  });
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.retry,
+    page.USAGE_MS.shown,
+  ]);
 });
 
 test('nothing is read or timed while the tab is hidden, even from the first watch', async (t) => {
@@ -363,7 +511,11 @@ test('nothing is read or timed while the tab is hidden, even from the first watc
   // Back: the clock starts, and both sources are read at once, each with its own giving-up timer.
   page.visibility(false);
   assert.equal(page.requests.length, 2);
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.timeout, page.USAGE_MS.timeout]);
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.timeout,
+    page.USAGE_MS.timeout,
+  ]);
 });
 
 test('a read that answers while the tab is away keeps what it found and arms nothing', async (t) => {
@@ -376,7 +528,11 @@ test('a read that answers while the tab is away keeps what it found and arms not
   page.requests[1].respond({ quota: [limit()] });
   await page.settle();
   // What they found is kept for the return, and no timer is left waiting over a hidden tab.
-  assert.deepEqual(seen.at(-1).usage, { data: usage(6), state: 'ready', refreshedAt: page.clock.at });
+  assert.deepEqual(seen.at(-1).usage, {
+    data: usage(6),
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
   assert.deepEqual(page.delays(), []);
   page.visibility(false);
   assert.equal(page.requests.length, 4);
@@ -432,24 +588,43 @@ test('an abandoned read that answers anyway cannot touch the watcher that replac
   assert.equal(seen[0].usage.state, 'loading');
   assert.equal(abandoned.length, 1);
   // Nothing the abandoned read would have scheduled: only the new reads' own giving-up timers and the clock.
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.timeout, page.USAGE_MS.timeout]);
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.timeout,
+    page.USAGE_MS.timeout,
+  ]);
 
   // Only the watcher that is still here is answered, and only by its own read.
   page.requests[2].respond(usage(9));
   page.requests[3].respond({ quota: [] });
   await page.settle();
-  assert.deepEqual(seen.at(-1).usage, { data: usage(9), state: 'ready', refreshedAt: page.clock.at });
-  assert.deepEqual(seen.at(-1).limits, { data: [], state: 'ready', refreshedAt: page.clock.at });
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.shown, page.USAGE_MS.shown]);
+  assert.deepEqual(seen.at(-1).usage, {
+    data: usage(9),
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
+  assert.deepEqual(seen.at(-1).limits, {
+    data: [],
+    state: 'ready',
+    refreshedAt: page.clock.at,
+  });
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.shown,
+    page.USAGE_MS.shown,
+  ]);
 });
 
 test('a caller that leaves from its own callback stops that source for good', async (t) => {
   const page = await browser(t);
   const leaveOther = page.watchUsage(() => {}, { days: 7 });
   let leave;
-  leave = page.watchUsage((reading) => {
-    if (reading.usage.state === 'ready') leave();
-  }, { days: 1 });
+  leave = page.watchUsage(
+    (reading) => {
+      if (reading.usage.state === 'ready') leave();
+    },
+    { days: 1 },
+  );
   page.requests[0].respond(usage(2));
   page.requests[1].respond({ quota: [] });
   await page.settle();
@@ -458,7 +633,11 @@ test('a caller that leaves from its own callback stops that source for good', as
   // The days=1 listener has gone and its slot was dropped, but the read it was told about settled into a
   // dead slot: the callback that dropped it ran before the next read was armed, and that read must not be
   // armed at all. Only the week and the limits keep their half minute, beside the clock.
-  assert.deepEqual(page.delays(), [page.USAGE_MS.clock, page.USAGE_MS.shown, page.USAGE_MS.shown]);
+  assert.deepEqual(page.delays(), [
+    page.USAGE_MS.clock,
+    page.USAGE_MS.shown,
+    page.USAGE_MS.shown,
+  ]);
   const asked = page.requests.length;
   page.fireAll(page.USAGE_MS.shown);
   assert.equal(page.requests.length, asked + 2);
@@ -467,7 +646,10 @@ test('a caller that leaves from its own callback stops that source for good', as
   // The last caller to leave stops everything: no timer outlives it, and no request it started outlives it.
   leaveOther();
   assert.deepEqual(page.delays(), []);
-  assert.deepEqual(page.requests.filter((request) => !request.done && !request.aborted), []);
+  assert.deepEqual(
+    page.requests.filter((request) => !request.done && !request.aborted),
+    [],
+  );
 });
 
 test('the last watcher to leave stops the clock and drops the caches', async (t) => {
@@ -484,7 +666,10 @@ test('the last watcher to leave stops the clock and drops the caches', async (t)
   // Coming back asks again rather than trusting what was dropped, and asks for what it now wants.
   page.watchUsage(() => {}, { days: 1 });
   await page.settle();
-  assert.deepEqual(page.requests.slice(2).map((request) => request.url), ['/api/usage?days=1&utc_offset_minutes=120', '/api/server']);
+  assert.deepEqual(
+    page.requests.slice(2).map((request) => request.url),
+    ['/api/usage?days=1&utc_offset_minutes=120', '/api/server'],
+  );
 });
 
 test('a page that travels reads at its new offset and keeps its cached days labelled the old way', async (t) => {
@@ -519,7 +704,9 @@ test('limits keep the provider own observation time beside the browser read time
   const seen = [];
   page.watchUsage((reading) => seen.push(reading));
   page.requests[0].respond(usage(1));
-  page.requests[1].respond({ quota: [limit({ observed_at: '2026-10-25T17:00:00Z' })] });
+  page.requests[1].respond({
+    quota: [limit({ observed_at: '2026-10-25T17:00:00Z' })],
+  });
   await page.settle();
   assert.equal(seen.at(-1).limits.data[0].observed_at, '2026-10-25T17:00:00Z');
   assert.equal(seen.at(-1).limits.refreshedAt, page.clock.at);

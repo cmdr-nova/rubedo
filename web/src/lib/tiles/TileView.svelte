@@ -18,28 +18,76 @@
   // it shows the name already (`headed`): a group on a canvas, a tab. The
   // frame is there, unseen, for every split and tabs, so naming one never
   // rebuilds the windows in it.
-  let { board, tile, headed = true, over = false }: { board: Board; tile: Tile; headed?: boolean; over?: boolean } = $props();
+  let {
+    board,
+    tile,
+    headed = true,
+    over = false,
+  }: { board: Board; tile: Tile; headed?: boolean; over?: boolean } = $props();
 
-  const framed = $derived(headed && tile.kind !== 'leaf' && tile.kind !== 'canvas' && !!tile.name);
+  const framed = $derived(
+    headed && tile.kind !== 'leaf' && tile.kind !== 'canvas' && !!tile.name,
+  );
   const outer = getContext<(() => number) | undefined>(DEPTH) ?? (() => 0);
   setContext(DEPTH, () => outer() + (framed ? 1 : 0));
   /** Filling the board where it is, over the rest (BoardView.svelte); one on a canvas is carried there instead (`away`). */
-  const expanded = $derived(board.expanded === (tile.kind === 'leaf' ? tile.window : tile.id) && !board.expandedOver);
-  const away = $derived(!over && board.expandedOver && board.expanded === tile.id);
+  const expanded = $derived(
+    board.expanded === (tile.kind === 'leaf' ? tile.window : tile.id) &&
+      !board.expandedOver,
+  );
+  const away = $derived(
+    !over && board.expandedOver && board.expanded === tile.id,
+  );
   /** A canvas sitting on a canvas is ringed by its node (nodes/SlotNode.svelte); a framed section here is ringed by its own tray. */
-  const onCanvas = $derived(tile.kind === 'canvas' && !!canvasOf(board.root, tile.id));
+  const onCanvas = $derived(
+    tile.kind === 'canvas' && !!canvasOf(board.root, tile.id),
+  );
   const selected = $derived(board.selected === tile.id && !onCanvas);
   const picked = $derived(board.picked.has(tile.id) && !onCanvas);
 </script>
 
 {#if tile.kind === 'leaf'}
-  <div class="leaf" class:expanded data-tile={tile.id}><WindowSlot {board} window={tile.window} /></div>
+  <div class="leaf" class:expanded data-tile={tile.id}>
+    <WindowSlot {board} window={tile.window} />
+  </div>
 {:else if tile.kind === 'canvas'}
-  <div class="canvas-tile" class:nested={tile.id !== board.root.id} class:expanded class:picked class:selected data-tile={tile.id}><Canvas {board} canvas={tile} /></div>
+  <div
+    class="canvas-tile"
+    class:nested={tile.id !== board.root.id}
+    class:expanded
+    class:picked
+    class:selected
+    data-tile={tile.id}
+  >
+    <Canvas {board} canvas={tile} />
+  </div>
 {:else}
-  <div class="section" class:framed class:tray={framed} class:nested={framed && outer() > 0} class:expanded={framed && expanded} class:picked={framed && picked} class:selected={framed && selected} data-section={framed ? tile.id : undefined} style:--depth={framed ? outer() : undefined}>
+  <div
+    class="section"
+    class:framed
+    class:tray={framed}
+    class:nested={framed && outer() > 0}
+    class:expanded={framed && expanded}
+    class:picked={framed && picked}
+    class:selected={framed && selected}
+    data-section={framed ? tile.id : undefined}
+    style:--depth={framed ? outer() : undefined}
+  >
     {#if framed}
-      <SectionHead pane={tile.id} name={tile.name ?? ''} placeholder="section" bind:renaming={() => board.naming === tile.id, (on) => (board.naming = on ? tile.id : null)} onrename={(name) => board.rename(tile.id, name)} onungroup={() => board.ungroup(tile.id)} expanded={board.expanded === tile.id} onexpand={() => board.toggleExpanded(tile.id)} data-dock-tile={tile.id} />
+      <SectionHead
+        pane={tile.id}
+        name={tile.name ?? ''}
+        placeholder="section"
+        bind:renaming={
+          () => board.naming === tile.id,
+          (on) => (board.naming = on ? tile.id : null)
+        }
+        onrename={(name) => board.rename(tile.id, name)}
+        onungroup={() => board.ungroup(tile.id)}
+        expanded={board.expanded === tile.id}
+        onexpand={() => board.toggleExpanded(tile.id)}
+        data-dock-tile={tile.id}
+      />
     {/if}
     {#if !away}
       {#if tile.kind === 'split'}

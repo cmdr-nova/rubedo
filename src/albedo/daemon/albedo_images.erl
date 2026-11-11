@@ -7,7 +7,25 @@
 %% that fetches the payload (see types.ImageData). A packed row stores
 %% {stored_data, Hash, Size} (no fun), or the legacy bare Base64 binary.
 -module(albedo_images).
--export([referenced/2, externalize/2, attach/2, pack/1, pack_image/1, load/2, canonical/1, legacy/1, results/1, hashes/1, migrate/2, ensure_dir/1, backup_exists/1, decode_base64/1, decode_legacy_base64/1, encode_base64/1, jpeg_ends/1]).
+-export([
+    referenced/2,
+    externalize/2,
+    attach/2,
+    pack/1,
+    pack_image/1,
+    load/2,
+    canonical/1,
+    legacy/1,
+    results/1,
+    hashes/1,
+    migrate/2,
+    ensure_dir/1,
+    backup_exists/1,
+    decode_base64/1,
+    decode_legacy_base64/1,
+    encode_base64/1,
+    jpeg_ends/1
+]).
 
 %% The same data-size limit the Gleam image owner guards with; a guard needs the macro.
 -define(MAX_DATA_BYTES, 6990508).
@@ -22,7 +40,8 @@ externalize({user_image, Text, Images}, Read) ->
 externalize({tool_output, Id, Text, Images}, Read) ->
     {Stored, Blobs} = store_all(Images, Read),
     {{tool_output, Id, Text, Stored}, Blobs};
-externalize(Input, _) -> {Input, []}.
+externalize(Input, _) ->
+    {Input, []}.
 
 store_all(Images, Read) ->
     Pairs = [store(Image, Read) || Image <- Images],
@@ -33,9 +52,11 @@ store({image, Mime, {inline_data, Data}, W, H, Bytes} = Image, Read) ->
         true ->
             Hash = hash(Data),
             {{image, Mime, stored(Hash, byte_size(Data), Read), W, H, Bytes}, [{Hash, Data}]};
-        false -> {Image, []}
+        false ->
+            {Image, []}
     end;
-store(Image, _) -> {Image, []}.
+store(Image, _) ->
+    {Image, []}.
 
 stored(Hash, Size, Read) -> {stored_data, Hash, Size, fun() -> Read(Hash) end}.
 
@@ -53,22 +74,33 @@ attach({tool_output, Id, Text, Images}, Read) ->
         {ok, Loaded} -> {ok, {tool_output, Id, Text, Loaded}};
         error -> error
     end;
-attach(Input, _) -> {ok, Input}.
+attach(Input, _) ->
+    {ok, Input}.
 
-load({image, Mime, {stored_data, Hash, Size}, W, H, Bytes}, Read)
-        when is_binary(Mime), is_binary(Hash), byte_size(Hash) =:= 64,
-             is_integer(Size), Size > 0, Size =< ?MAX_DATA_BYTES,
-             is_integer(W), is_integer(H), is_integer(Bytes), Bytes > 0,
-             Size =:= 4 * ((Bytes + 2) div 3) ->
+load({image, Mime, {stored_data, Hash, Size}, W, H, Bytes}, Read) when
+    is_binary(Mime),
+    is_binary(Hash),
+    byte_size(Hash) =:= 64,
+    is_integer(Size),
+    Size > 0,
+    Size =< ?MAX_DATA_BYTES,
+    is_integer(W),
+    is_integer(H),
+    is_integer(Bytes),
+    Bytes > 0,
+    Size =:= 4 * ((Bytes + 2) div 3)
+->
     %% A stored payload was validated as canonical base64 on insert.
     {ok, {image, Mime, stored(Hash, Size, Read), W, H, Bytes}};
-load({image, Mime, Data, W, H, Bytes}, _)
-    when is_binary(Mime), is_binary(Data), is_integer(W), is_integer(H), is_integer(Bytes) ->
+load({image, Mime, Data, W, H, Bytes}, _) when
+    is_binary(Mime), is_binary(Data), is_integer(W), is_integer(H), is_integer(Bytes)
+->
     case 'albedo@daemon@image':valid_payload(Mime, Data, W, H, Bytes) of
         true -> {ok, {image, Mime, {inline_data, Data}, W, H, Bytes}};
         false -> error
     end;
-load(_, _) -> error.
+load(_, _) ->
+    error.
 
 %% The row form of an input: readers dropped, inline payloads in the legacy
 %% bare-binary shape so rows that were never externalized read as before.
@@ -76,10 +108,12 @@ pack({user_image, Text, Images}) -> {user_image, Text, [pack_image(I) || I <- Im
 pack({tool_output, Id, Text, Images}) -> {tool_output, Id, Text, [pack_image(I) || I <- Images]};
 pack(Input) -> Input.
 
-pack_image({image, Mime, {inline_data, Data}, W, H, Bytes}) -> {image, Mime, Data, W, H, Bytes};
+pack_image({image, Mime, {inline_data, Data}, W, H, Bytes}) ->
+    {image, Mime, Data, W, H, Bytes};
 pack_image({image, Mime, {stored_data, Hash, Size, _}, W, H, Bytes}) ->
     {image, Mime, {stored_data, Hash, Size}, W, H, Bytes};
-pack_image(Image) -> Image.
+pack_image(Image) ->
+    Image.
 
 %% Any term with every image's payload replaced by its content hash, so equal
 %% content fingerprints equally whether it is inline or stored. Terms without
@@ -87,17 +121,20 @@ pack_image(Image) -> Image.
 canonical(Term) -> transform(Term, fun hash_payload/1).
 
 hash_payload({image, Mime, Payload, W, H, Bytes}) ->
-    Hash = case Payload of
-        {inline_data, Data} -> hash(Data);
-        {stored_data, Hsh, _, _} -> Hsh
-    end,
+    Hash =
+        case Payload of
+            {inline_data, Data} -> hash(Data);
+            {stored_data, Hsh, _, _} -> Hsh
+        end,
     {image, Mime, {sha256, Hash}, W, H, Bytes}.
 
 %% The term as it was before images were stored: payloads inline as bare
 %% binaries. Reads every stored payload; {error, nil} if one is missing.
 legacy(Term) ->
-    try {ok, transform(Term, fun inline_payload/1)}
-    catch throw:missing -> {error, nil}
+    try
+        {ok, transform(Term, fun inline_payload/1)}
+    catch
+        throw:missing -> {error, nil}
     end.
 
 inline_payload({image, Mime, {inline_data, Data}, W, H, Bytes}) ->
@@ -115,30 +152,51 @@ inline_payload({image, Mime, {stored_data, _, _, Read}, W, H, Bytes}) ->
 %% saved then still match.
 transform({user_image, Text, [Image]}, Replace) when is_binary(Text) ->
     {user_image, Text, transform(Image, Replace)};
-transform({image, Mime, {inline_data, _}, _, _, _} = Image, Replace) when is_binary(Mime) -> Replace(Image);
-transform({image, Mime, {stored_data, _, _, _}, _, _, _} = Image, Replace) when is_binary(Mime) -> Replace(Image);
+transform({image, Mime, {inline_data, _}, _, _, _} = Image, Replace) when is_binary(Mime) ->
+    Replace(Image);
+transform({image, Mime, {stored_data, _, _, _}, _, _, _} = Image, Replace) when is_binary(Mime) ->
+    Replace(Image);
 transform(T, Replace) when is_tuple(T) -> list_to_tuple(transform(tuple_to_list(T), Replace));
-transform([H | T], Replace) -> [transform(H, Replace) | transform(T, Replace)];
+transform([H | T], Replace) ->
+    [transform(H, Replace) | transform(T, Replace)];
 transform(M, Replace) when is_map(M) -> maps:from_list(transform(maps:to_list(M), Replace));
-transform(Other, _) -> Other.
+transform(Other, _) ->
+    Other.
 
 %% Every attempt's value, or error when one failed.
 results(Attempts) ->
-    case lists:all(fun({ok, _}) -> true; (_) -> false end, Attempts) of
+    case
+        lists:all(
+            fun
+                ({ok, _}) -> true;
+                (_) -> false
+            end,
+            Attempts
+        )
+    of
         true -> {ok, [Value || {ok, Value} <- Attempts]};
         false -> error
     end.
 
 %% The candidate hashes any payload holds verbatim, matching them all in one
 %% scan of each payload.
-referenced(_, []) -> [];
+referenced(_, []) ->
+    [];
 referenced(Payloads, Candidates) ->
     Pattern = binary:compile_pattern(Candidates),
-    Found = lists:foldl(fun(Payload, Seen) ->
-        lists:foldl(fun({Start, Length}, Acc) ->
-            Acc#{binary:part(Payload, Start, Length) => true}
-        end, Seen, binary:matches(Payload, Pattern))
-    end, #{}, Payloads),
+    Found = lists:foldl(
+        fun(Payload, Seen) ->
+            lists:foldl(
+                fun({Start, Length}, Acc) ->
+                    Acc#{binary:part(Payload, Start, Length) => true}
+                end,
+                Seen,
+                binary:matches(Payload, Pattern)
+            )
+        end,
+        #{},
+        Payloads
+    ),
     [Hash || Hash <- Candidates, maps:is_key(Hash, Found)].
 
 %% Hashes a packed row references, without attaching or validating.
@@ -149,7 +207,8 @@ hashes(Payload) ->
         {1, {tool_output, _, _, Images}} when is_list(Images) -> stored_hashes(Images);
         {1, {image_fit, _, _, {image, _, {stored_data, Hash, _}, _, _, _}}} -> [Hash];
         _ -> []
-    catch _:_ -> []
+    catch
+        _:_ -> []
     end.
 
 stored_hashes(Images) -> [Hash || {image, _, {stored_data, Hash, _}, _, _, _} <- Images].
@@ -169,7 +228,9 @@ migrate(Payload, Read) ->
 %% Canonical base64 needs no JSON escaping; anything else stays inline.
 clean(Value) -> 'albedo@daemon@image':safe_payload(Value).
 
-ensure_dir(Path) -> _ = filelib:ensure_dir(Path), nil.
+ensure_dir(Path) ->
+    _ = filelib:ensure_dir(Path),
+    nil.
 
 backup_exists(Path) -> filelib:is_regular(Path).
 
@@ -182,8 +243,10 @@ jpeg_ends(Bytes) -> binary:match(Bytes, <<16#FF, 16#D9>>) =/= nomatch.
 
 %% A damaged legacy row fails migration without discarding its original TEXT.
 decode_legacy_base64(Data) ->
-    try {ok, base64:decode(Data)}
-    catch error:_ -> {error, nil}
+    try
+        {ok, base64:decode(Data)}
+    catch
+        error:_ -> {error, nil}
     end.
 
 encode_base64(Data) -> base64:encode(Data).

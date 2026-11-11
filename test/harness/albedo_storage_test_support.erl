@@ -2,6 +2,8 @@
 -export([signal/2]).
 
 signal(Operation, <<>>) ->
-    io:format("{\"working\":\"~ts\"}~n", [Operation]), nil;
+    io:format("{\"working\":\"~ts\"}~n", [Operation]),
+    nil;
 signal(_, Path) ->
-    ok = file:write_file(Path, [os:getpid(), "\n"]), nil.
+    ok = file:write_file(Path, [os:getpid(), "\n"]),
+    nil.

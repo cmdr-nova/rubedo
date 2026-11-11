@@ -12,13 +12,16 @@
 
 -define(READY_MS, 60000).
 -define(FAILED_MS, 5000).
--define(HELPER_MS, 170000). %% the helper's own probe and staging deadlines, and some
+%% the helper's own probe and staging deadlines, and some
+-define(HELPER_MS, 170000).
 
 %% A fresh answer, or the one a probe started (or joined) now gives within
 %% WaitMs. {error, nil} means it is still warming.
 probe(Target, WaitMs) ->
-    try gen_server:call(ensure(), {probe, Target}, WaitMs)
-    catch exit:{timeout, _} -> {error, nil}
+    try
+        gen_server:call(ensure(), {probe, Target}, WaitMs)
+    catch
+        exit:{timeout, _} -> {error, nil}
     end.
 
 %% The cached answer, without waiting: a stale or missing one starts a probe
@@ -51,24 +54,43 @@ commands(Target, Home) ->
 %% its stdin: its stdout once it exits 0 within TimeoutMs, else why not.
 exec(Argv, Command, AuthSock, Input, TimeoutMs) ->
     [Ssh | Options] = Argv,
-    Env = case AuthSock of
-        {some, Sock} -> [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | albedo_python:clean_environment()];
-        none -> albedo_python:clean_environment()
-    end,
+    Env =
+        case AuthSock of
+            {some, Sock} ->
+                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | albedo_python:clean_environment()];
+            none ->
+                albedo_python:clean_environment()
+        end,
     case os:find_executable(binary_to_list(Ssh)) of
-        false -> {error, <<"ssh not found on PATH">>};
+        false ->
+            {error, <<"ssh not found on PATH">>};
         Exe ->
-            try open_port({spawn_executable, Exe},
-                          [binary, exit_status, use_stdio, hide,
-                           {args, [binary_to_list(A) || A <- Options ++ [Command]]},
-                           {env, Env}]) of
+            try
+                open_port(
+                    {spawn_executable, Exe},
+                    [
+                        binary,
+                        exit_status,
+                        use_stdio,
+                        hide,
+                        {args, [binary_to_list(A) || A <- Options ++ [Command]]},
+                        {env, Env}
+                    ]
+                )
+            of
                 Port ->
-                    _ = try port_command(Port, Input) catch _:_ -> ok end,
+                    _ =
+                        try
+                            port_command(Port, Input)
+                        catch
+                            _:_ -> ok
+                        end,
                     case collect(Port, [], erlang:monotonic_time(millisecond) + TimeoutMs) of
                         {ok, Out} -> {ok, Out};
                         {error, Why} -> {error, unicode:characters_to_binary(Why)}
                     end
-            catch _:Reason -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+            catch
+                _:Reason -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
             end
     end.
 
@@ -86,14 +108,16 @@ handle_call({probe, Target}, From, S) ->
         none -> {noreply, start(Target, From, S)}
     end;
 handle_call({observe, Target, Refresh}, _, S = #{hosts := Hosts}) ->
-    Observed = case Refresh of
-        true -> start(Target, none, S#{hosts => maps:remove(Target, Hosts)});
-        false -> S
-    end,
-    Reply = case fresh(Target, Observed) of
-        {ok, Json} -> {ok, Json};
-        none -> {error, maps:is_key(Target, maps:get(running, Observed))}
-    end,
+    Observed =
+        case Refresh of
+            true -> start(Target, none, S#{hosts => maps:remove(Target, Hosts)});
+            false -> S
+        end,
+    Reply =
+        case fresh(Target, Observed) of
+            {ok, Json} -> {ok, Json};
+            none -> {error, maps:is_key(Target, maps:get(running, Observed))}
+        end,
     {reply, Reply, Observed};
 handle_call({step, Target}, _, S = #{steps := Steps}) ->
     {reply, maps:get(Target, Steps, <<>>), S};
@@ -109,15 +133,18 @@ handle_info({probed, Target, Json}, S = #{hosts := Hosts, running := Running, st
     Waiters = maps:get(Target, Running, []),
     [gen_server:reply(From, {ok, Json}) || From <- Waiters],
     Now = erlang:monotonic_time(millisecond),
-    {noreply, S#{hosts => Hosts#{Target => {Json, Now + ttl(Json)}},
-                 running => maps:remove(Target, Running),
-                 steps => maps:remove(Target, Steps)}};
+    {noreply, S#{
+        hosts => Hosts#{Target => {Json, Now + ttl(Json)}},
+        running => maps:remove(Target, Running),
+        steps => maps:remove(Target, Steps)
+    }};
 handle_info({stepped, Target, Step}, S = #{running := Running, steps := Steps}) ->
     case maps:is_key(Target, Running) of
         true -> {noreply, S#{steps => Steps#{Target => Step}}};
         false -> {noreply, S}
     end;
-handle_info(_, S) -> {noreply, S}.
+handle_info(_, S) ->
+    {noreply, S}.
 
 fresh(Target, #{hosts := Hosts}) ->
     Now = erlang:monotonic_time(millisecond),
@@ -129,7 +156,8 @@ fresh(Target, #{hosts := Hosts}) ->
 start(Target, From, S = #{running := Running}) ->
     Waiters = [W || W <- [From], W =/= none],
     case maps:find(Target, Running) of
-        {ok, Earlier} -> S#{running => Running#{Target => Waiters ++ Earlier}};
+        {ok, Earlier} ->
+            S#{running => Running#{Target => Waiters ++ Earlier}};
         error ->
             Self = self(),
             spawn(fun() -> Self ! {probed, Target, run(Target, Self)} end),
@@ -143,7 +171,11 @@ ttl(Json) ->
     end.
 
 decode(Json) ->
-    try json:decode(Json) catch error:_ -> invalid end.
+    try
+        json:decode(Json)
+    catch
+        error:_ -> invalid
+    end.
 
 %% The probe's answer is its last line; a step line before it is passed on
 %% to the server as it arrives.
@@ -160,7 +192,8 @@ run(Target, Server) ->
                 [] -> failed("albedo_ssh.py answered nothing");
                 Lines -> lists:last(Lines)
             end;
-        {error, Why} -> failed(Why)
+        {error, Why} ->
+            failed(Why)
     end.
 
 %% One run of albedo_ssh.py: its stdout, or why there is none. Given an
@@ -172,14 +205,25 @@ helper(Args, Wait, OnLine) ->
         {ok, {Python, Kernel}} ->
             Helper = filename:join(filename:dirname(Kernel), <<"albedo_ssh.py">>),
             Executable = albedo_process_name:python(Python, "ssh"),
-            try open_port({spawn_executable, binary_to_list(Executable)},
-                          [binary, exit_status, use_stdio, hide,
-                           {args, ["-u", binary_to_list(Helper) | [binary_to_list(A) || A <- Args]]},
-                           {env, albedo_python:clean_environment()}]) of
+            try
+                open_port(
+                    {spawn_executable, binary_to_list(Executable)},
+                    [
+                        binary,
+                        exit_status,
+                        use_stdio,
+                        hide,
+                        {args, ["-u", binary_to_list(Helper) | [binary_to_list(A) || A <- Args]]},
+                        {env, albedo_python:clean_environment()}
+                    ]
+                )
+            of
                 Port -> collect(Port, [], erlang:monotonic_time(millisecond) + Wait, OnLine, <<>>)
-            catch _:Reason -> {error, io_lib:format("~p", [Reason])}
+            catch
+                _:Reason -> {error, io_lib:format("~p", [Reason])}
             end;
-        {error, {unavailable, Why}} -> {error, Why}
+        {error, {unavailable, Why}} ->
+            {error, Why}
     end.
 
 collect(Port, Acc, Deadline) -> collect(Port, Acc, Deadline, none, <<>>).
@@ -191,16 +235,29 @@ collect(Port, Acc, Deadline, OnLine, Partial) ->
         {Port, {data, Data}} when OnLine =:= none ->
             collect(Port, [Data | Acc], Deadline, none, Partial);
         {Port, {data, Data}} ->
-            [Rest | Lines] = lists:reverse(binary:split(<<Partial/binary, Data/binary>>, <<"\n">>, [global])),
+            [Rest | Lines] = lists:reverse(
+                binary:split(<<Partial/binary, Data/binary>>, <<"\n">>, [global])
+            ),
             lists:foreach(OnLine, lists:reverse(Lines)),
             collect(Port, [Data | Acc], Deadline, OnLine, Rest);
-        {Port, {exit_status, 0}} -> {ok, iolist_to_binary(lists:reverse(Acc))};
-        {Port, {exit_status, Status}} -> {error, io_lib:format("albedo_ssh.py exited ~p", [Status])}
+        {Port, {exit_status, 0}} ->
+            {ok, iolist_to_binary(lists:reverse(Acc))};
+        {Port, {exit_status, Status}} ->
+            {error, io_lib:format("albedo_ssh.py exited ~p", [Status])}
     after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
-        _ = try port_close(Port) catch _:_ -> ok end,
+        _ =
+            try
+                port_close(Port)
+            catch
+                _:_ -> ok
+            end,
         {error, "albedo_ssh.py timed out"}
     end.
 
 failed(Why) ->
-    iolist_to_binary(json:encode(#{state => <<"unreachable">>,
-                                   detail => unicode:characters_to_binary(Why)})).
+    iolist_to_binary(
+        json:encode(#{
+            state => <<"unreachable">>,
+            detail => unicode:characters_to_binary(Why)
+        })
+    ).

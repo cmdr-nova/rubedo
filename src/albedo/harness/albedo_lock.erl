@@ -12,16 +12,21 @@ trans(Key, Run, Timeout) ->
     Server ! {acquire, Key, self(), Ref},
     receive
         {Ref, granted} ->
-            try {ok, Run()}
+            try
+                {ok, Run()}
             after
                 Server ! {release, Key, Ref},
                 demonitor(Ref, [flush])
             end;
-        {'DOWN', Ref, process, _, _} -> busy
+        {'DOWN', Ref, process, _, _} ->
+            busy
     after Timeout ->
         Server ! {cancel, Key, Ref},
         demonitor(Ref, [flush]),
-        receive {Ref, granted} -> ok after 0 -> ok end,
+        receive
+            {Ref, granted} -> ok
+        after 0 -> ok
+        end,
         busy
     end.
 
@@ -33,15 +38,24 @@ server() ->
             Ready = make_ref(),
             {Owner, Monitor} = spawn_monitor(fun() -> owner(Parent, Ready) end),
             receive
-                {Ready, ready} -> demonitor(Monitor, [flush]), server();
-                {'DOWN', Monitor, process, Owner, Reason} -> error({lock_start_failed, Reason})
+                {Ready, ready} ->
+                    demonitor(Monitor, [flush]),
+                    server();
+                {'DOWN', Monitor, process, Owner, Reason} ->
+                    error({lock_start_failed, Reason})
             end;
-        Server -> Server
+        Server ->
+            Server
     end.
 
 %% A losing creator acknowledges the registered owner and exits.
 owner(Parent, Ready) ->
-    Won = try register(?MODULE, self()) catch error:badarg -> false end,
+    Won =
+        try
+            register(?MODULE, self())
+        catch
+            error:badarg -> false
+        end,
     Parent ! {Ready, ready},
     case Won of
         true -> loop(#{});
@@ -53,13 +67,20 @@ owner(Parent, Ready) ->
 loop(Locks) ->
     receive
         {acquire, Key, Pid, Ref} ->
-            loop(case Locks of
-                #{Key := {Holder, Waiting}} -> Locks#{Key := {Holder, queue:in({Pid, Ref}, Waiting)}};
-                _ -> grant(Key, {Pid, Ref}, queue:new(), Locks)
-            end);
-        {release, Key, Ref} -> loop(release(Key, Ref, Locks));
-        {cancel, Key, Ref} -> loop(cancel(Key, Ref, Locks));
-        {'DOWN', Monitor, process, _, _} -> loop(holder_down(Monitor, Locks))
+            loop(
+                case Locks of
+                    #{Key := {Holder, Waiting}} ->
+                        Locks#{Key := {Holder, queue:in({Pid, Ref}, Waiting)}};
+                    _ ->
+                        grant(Key, {Pid, Ref}, queue:new(), Locks)
+                end
+            );
+        {release, Key, Ref} ->
+            loop(release(Key, Ref, Locks));
+        {cancel, Key, Ref} ->
+            loop(cancel(Key, Ref, Locks));
+        {'DOWN', Monitor, process, _, _} ->
+            loop(holder_down(Monitor, Locks))
     end.
 
 grant(Key, {Pid, Ref}, Waiting, Locks) ->
@@ -71,7 +92,8 @@ release(Key, Ref, Locks) ->
         #{Key := {{Ref, Monitor}, Waiting}} ->
             demonitor(Monitor, [flush]),
             next(Key, Waiting, Locks);
-        _ -> Locks
+        _ ->
+            Locks
     end.
 
 next(Key, Waiting, Locks) ->
@@ -83,10 +105,12 @@ next(Key, Waiting, Locks) ->
 %% A waiter that gave up leaves the queue; one granted meanwhile releases.
 cancel(Key, Ref, Locks) ->
     case Locks of
-        #{Key := {{Ref, _}, _}} -> release(Key, Ref, Locks);
+        #{Key := {{Ref, _}, _}} ->
+            release(Key, Ref, Locks);
         #{Key := {Holder, Waiting}} ->
             Locks#{Key := {Holder, queue:filter(fun({_, Queued}) -> Queued =/= Ref end, Waiting)}};
-        _ -> Locks
+        _ ->
+            Locks
     end.
 
 %% A holder that exits releases its lock.

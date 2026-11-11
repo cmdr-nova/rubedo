@@ -30,9 +30,11 @@ table() ->
 
 rebuild(Resolved, Key) ->
     Entries = 'albedo@harness@cache_ttl':merge_layers(
-        [{Name, Entries} || {Name, _, _, _, _, Entries} <- Resolved]),
+        [{Name, Entries} || {Name, _, _, _, _, Entries} <- Resolved]
+    ),
     Table = 'albedo@harness@cache_ttl':decode_table(
-        Entries, [layer_report(L) || L <- Resolved]),
+        Entries, [layer_report(L) || L <- Resolved]
+    ),
     persistent_term:put({?MODULE, merged}, {Key, Table}),
     {ok, Table}.
 
@@ -42,10 +44,11 @@ rebuild(Resolved, Key) ->
 %% place ahead of general ones.
 specs() ->
     Home = albedo_extension_settings:home(),
-    Default = case albedo_code:priv_dir() of
-        {error, _} -> undefined;
-        Dir -> filename:join(Dir, <<"cache-ttl.json">>)
-    end,
+    Default =
+        case albedo_code:priv_dir() of
+            {error, _} -> undefined;
+            Dir -> filename:join(Dir, <<"cache-ttl.json">>)
+        end,
     [
         {<<"default">>, Default},
         {<<"remote">>, <<Home/binary, "/cache-ttl-remote.json">>},
@@ -63,20 +66,31 @@ resolve({Name, Path}) when Path =/= undefined ->
                     layer(Name, Path, Revision, true, undefined, Entries);
                 {Revision, {error, Reason}, Previous} ->
                     layer(Name, Path, Revision, false, Reason, Previous);
-                _ -> parse(Name, Path, Revision)
+                _ ->
+                    parse(Name, Path, Revision)
             end;
         {ok, #file_info{type = regular}} ->
             layer(Name, Path, missing, false, <<"cache-ttl table exceeds 1 MiB">>, previous(Path));
         {ok, _} ->
-            layer(Name, Path, missing, false, <<"cache-ttl table is not a regular file">>, previous(Path));
+            layer(
+                Name,
+                Path,
+                missing,
+                false,
+                <<"cache-ttl table is not a regular file">>,
+                previous(Path)
+            );
         {error, enoent} ->
-            Error = case Name of
-                <<"default">> -> <<"no shipped cache-ttl table">>;
-                _ -> undefined
-            end,
+            Error =
+                case Name of
+                    <<"default">> -> <<"no shipped cache-ttl table">>;
+                    _ -> undefined
+                end,
             layer(Name, Path, missing, false, Error, []);
         {error, _} ->
-            layer(Name, Path, missing, false, <<"cache-ttl table could not be read">>, previous(Path))
+            layer(
+                Name, Path, missing, false, <<"cache-ttl table could not be read">>, previous(Path)
+            )
     end;
 resolve({Name, undefined}) ->
     layer(Name, undefined, missing, false, <<"no shipped cache-ttl table">>, []).
@@ -86,14 +100,28 @@ resolve({Name, undefined}) ->
 parse(Name, Path, Revision) ->
     case albedo_credentials:read_json(Path) of
         {ok, Raw} ->
-            save_parse(Name, Path, Revision,
-                       'albedo@harness@cache_ttl':validate_layer(Raw));
+            save_parse(
+                Name,
+                Path,
+                Revision,
+                'albedo@harness@cache_ttl':validate_layer(Raw)
+            );
         {error, invalid} ->
-            save_parse(Name, Path, Revision,
-                       {error, <<"cache-ttl table is not valid JSON">>});
+            save_parse(
+                Name,
+                Path,
+                Revision,
+                {error, <<"cache-ttl table is not valid JSON">>}
+            );
         {error, _} ->
-            layer(Name, Path, Revision, false,
-                  <<"cache-ttl table could not be read">>, previous(Path))
+            layer(
+                Name,
+                Path,
+                Revision,
+                false,
+                <<"cache-ttl table could not be read">>,
+                previous(Path)
+            )
     end.
 
 save_parse(Name, Path, Revision, {ok, Entries}) ->
@@ -117,7 +145,11 @@ key({Name, Path, Revision, Loaded, Error, _}) ->
     {Name, Path, Revision, Loaded, Error}.
 
 layer_report({Name, Path, _, Loaded, Error, _}) ->
-    Optional = case Error of undefined -> none; _ -> {some, Error} end,
+    Optional =
+        case Error of
+            undefined -> none;
+            _ -> {some, Error}
+        end,
     {layer, Name, to_bin(Path), Loaded, Optional}.
 
 to_bin(undefined) -> <<>>;
@@ -129,8 +161,15 @@ to_bin(Path) -> unicode:characters_to_binary(Path).
 %% albedo_cached_fetch; only the table check and the merged-cache reset are
 %% this table's own.
 refresh(Cache, Url, MaxAgeMs) ->
-    albedo_cached_fetch:refresh(Cache, Url, MaxAgeMs, ?REFRESH_PROCESS,
-                                ?WHAT, fun accept/1, fun after_write/1).
+    albedo_cached_fetch:refresh(
+        Cache,
+        Url,
+        MaxAgeMs,
+        ?REFRESH_PROCESS,
+        ?WHAT,
+        fun accept/1,
+        fun after_write/1
+    ).
 
 reload(Cache, Url) ->
     albedo_cached_fetch:reload(Cache, Url, ?WHAT, fun accept/1, fun after_write/1).
@@ -144,7 +183,8 @@ accept(Body) when byte_size(Body) =< ?MAX_BYTES ->
                 {ok, _} -> {ok, Body};
                 {error, Reason} -> {error, Reason}
             end;
-        {error, invalid} -> {error, <<"cache-ttl table is not valid JSON">>}
+        {error, invalid} ->
+            {error, <<"cache-ttl table is not valid JSON">>}
     end;
 accept(_) ->
     {error, <<"cache-ttl response is too large">>}.
@@ -156,6 +196,8 @@ after_write(Cache) ->
     nil.
 
 json_bytes(Body) ->
-    try {ok, json:decode(Body)}
-    catch _:_ -> {error, invalid}
+    try
+        {ok, json:decode(Body)}
+    catch
+        _:_ -> {error, invalid}
     end.

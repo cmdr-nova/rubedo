@@ -31,7 +31,15 @@
       if (last?.kind === kind) last.lines.push(body);
       else found.push({ kind, lines: [body] });
     }
-    const split = found.map(({ kind, lines }) => ({ kind, text: kind === 'code' ? lines.join('\n') : lines.join('\n').replace(/^\n+|\s+$/g, '') })).filter((piece) => piece.text);
+    const split = found
+      .map(({ kind, lines }) => ({
+        kind,
+        text:
+          kind === 'code'
+            ? lines.join('\n')
+            : lines.join('\n').replace(/^\n+|\s+$/g, ''),
+      }))
+      .filter((piece) => piece.text);
     if (pieced.size >= 1000) pieced.clear();
     pieced.set(text, split);
     return split;
@@ -51,7 +59,20 @@
   import { busy, clock } from '../live.svelte';
   import { boards } from '../boards.svelte';
   import { popped } from '../board.svelte';
-  import { ApiError, browse, copyText, getShellCommand, interruptSession, moveWorkspace, readMove, sideQuestionsSupported, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
+  import {
+    ApiError,
+    browse,
+    copyText,
+    getShellCommand,
+    interruptSession,
+    moveWorkspace,
+    readMove,
+    sideQuestionsSupported,
+    submitShellCommand,
+    uuidv7,
+    type HistoryEntry,
+    type Session,
+  } from '../api';
   import type { Usage } from '../context';
   import { sessions } from '../sessions.svelte';
   import { compose, drafts, finishNotes } from '../notes';
@@ -76,7 +97,13 @@
   import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
-  import { btwCommand, catalogue, cdCommand, invoke, type Command } from '../commands';
+  import {
+    btwCommand,
+    catalogue,
+    cdCommand,
+    invoke,
+    type Command,
+  } from '../commands';
   import { SideQuestions } from '../side-questions.svelte';
   import { layout } from '../layout.svelte';
   import SideQuestion from './SideQuestion.svelte';
@@ -87,7 +114,9 @@
   const artifactView = lazy(() => import('../views/ArtifactView.svelte'));
   const diffClient = lazy(() => import('../views/DiffClient.svelte'));
   const terminalView = lazy(() => import('../views/TerminalView.svelte'));
-  const shellCommandView = lazy(() => import('../views/ShellCommandView.svelte'));
+  const shellCommandView = lazy(
+    () => import('../views/ShellCommandView.svelte'),
+  );
   const extensionsView = lazy(() => import('../views/ExtensionsView.svelte'));
   const cdDialog = lazy(() => import('./CdDialog.svelte'));
   import type { Panel } from './panel';
@@ -141,7 +170,13 @@
   }
 
   /** The phone's diff client, open as a sheet over the chat. */
-  let shown = $state<{ at: string; turnId: string; from: number; scope: Scope; jump?: { path: string; at: number } } | null>(null);
+  let shown = $state<{
+    at: string;
+    turnId: string;
+    from: number;
+    scope: Scope;
+    jump?: { path: string; at: number };
+  } | null>(null);
   /** A job's output opened inside the phone's chat, where there is no canvas to put a window on. */
   let terminal = $state<{ job: string; command: string } | null>(null);
   /** Human command output opened in the phone's dock; its process outlives the view. */
@@ -149,15 +184,22 @@
   function openShellCommand(commandId: string) {
     if (!inline) boards.board?.openShellCommand(sessionId, commandId, windowId);
     else if (onopen) onopen({ kind: 'command', commandId });
-    else { terminal = null; artifact = null; commandPanel = commandId; }
+    else {
+      terminal = null;
+      artifact = null;
+      commandPanel = commandId;
+    }
   }
   /** An artifact opened inside the phone's chat. */
   let artifact = $state<Made | null>(null);
 
   function openArtifact(made: Made) {
     if (onopen) onopen({ kind: 'artifact', ...made });
-    else if (inline) { commandPanel = null; artifact = made; }
-    else boards.board?.openArtifact(made.id, sessionId, made.version, windowId);
+    else if (inline) {
+      commandPanel = null;
+      artifact = made;
+    } else
+      boards.board?.openArtifact(made.id, sessionId, made.version, windowId);
   }
 
   /**
@@ -165,9 +207,11 @@
    * phone's chat, with `path` in view when a line of work asked about one file.
    */
   function review(at: string, turnId: string, from: number, path?: string) {
-    if (!inline) return boards.board?.openReview(sessionId, turnId, from, windowId, path);
+    if (!inline)
+      return boards.board?.openReview(sessionId, turnId, from, windowId, path);
     const jump = path ? { path, at: Date.now() } : undefined;
-    if (onopen) return onopen({ kind: 'review', turnId, from, scope: 'turn', jump });
+    if (onopen)
+      return onopen({ kind: 'review', turnId, from, scope: 'turn', jump });
     if (!shown) history.pushState({ ...history.state, sheet: 'changes' }, '');
     shown = { at, turnId, from, scope: 'turn', jump };
   }
@@ -191,9 +235,17 @@
   // svelte-ignore state_referenced_locally
   const sideQuestions = new SideQuestions(sessionId);
   // svelte-ignore state_referenced_locally
-  const transcript = new Transcript(sessionId, () => prefs.collapseTraces, sideQuestions);
+  const transcript = new Transcript(
+    sessionId,
+    () => prefs.collapseTraces,
+    sideQuestions,
+  );
   // The stream's phase is fresher than the session list's; the list answers until the stream does.
-  const view = $derived(session && transcript.phase ? { ...session, status: { ...session.status!, phase: transcript.phase } } : session);
+  const view = $derived(
+    session && transcript.phase
+      ? { ...session, status: { ...session.status!, phase: transcript.phase } }
+      : session,
+  );
   const running = $derived(busy(view));
   // Between the session going idle and its last text committing, the footer
   // keeps its place so the sign-off can take it without the thread jumping.
@@ -226,16 +278,35 @@
 
   function hover(event: PointerEvent) {
     let row = (event.target as Element).closest('.assistant, [data-end]');
-    while (row && !row.hasAttribute('data-end') && !row.classList.contains('user')) row = row.nextElementSibling;
+    while (
+      row &&
+      !row.hasAttribute('data-end') &&
+      !row.classList.contains('user')
+    )
+      row = row.nextElementSibling;
     hot = row?.getAttribute('data-end') ?? null;
   }
-  const last = $derived(transcript.groups.findLast((group) => group.kind !== 'user' || group.state === 'seen'));
-  const activity = $derived(session?.activity?.lines.findLast((line) => line.text.trim())?.text.trim() ?? '');
-  const compaction = $derived(session?.status?.phase === 'compacting' ? session.status.compaction ?? null : null);
+  const last = $derived(
+    transcript.groups.findLast(
+      (group) => group.kind !== 'user' || group.state === 'seen',
+    ),
+  );
+  const activity = $derived(
+    session?.activity?.lines
+      .findLast((line) => line.text.trim())
+      ?.text.trim() ?? '',
+  );
+  const compaction = $derived(
+    session?.status?.phase === 'compacting'
+      ? (session.status.compaction ?? null)
+      : null,
+  );
   const compactionElapsed = $derived.by(() => {
     clock.tick;
     const started = compaction ? Date.parse(compaction.started_at) : NaN;
-    return Number.isFinite(started) ? formatElapsed(Math.max(0, Date.now() - started)) : '';
+    return Number.isFinite(started)
+      ? formatElapsed(Math.max(0, Date.now() - started))
+      : '';
   });
   const compactionLabel = $derived.by(() => {
     if (!compaction) return '';
@@ -245,10 +316,14 @@
       merging: 'combining summaries',
       notes: 'rewriting notes',
     };
-    const hasBatchCount = compaction.total !== null && (compaction.stage === 'summarizing' || compaction.total > 1);
+    const hasBatchCount =
+      compaction.total !== null &&
+      (compaction.stage === 'summarizing' || compaction.total > 1);
     let count = '';
-    if (hasBatchCount) count = ` ${compaction.completed}/${compaction.total} completed`;
-    else if (compaction.stage === 'summarizing' && compaction.completed > 0) count = ` ${compaction.completed} completed`;
+    if (hasBatchCount)
+      count = ` ${compaction.completed}/${compaction.total} completed`;
+    else if (compaction.stage === 'summarizing' && compaction.completed > 0)
+      count = ` ${compaction.completed} completed`;
     const strategy = compaction.strategy ? ` · ${compaction.strategy}` : '';
     return `compacting${strategy} · ${stages[compaction.stage]}${count}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
   });
@@ -264,7 +339,9 @@
   // The end of the chat as it was when the reader scrolled up from it, so a
   // new message or more of a reply below can be told from older ones loading
   // above.
-  const end = $derived(`${transcript.groups.at(-1)?.key ?? ''}:${transcript.live.reduce((length, item) => length + item.text.length, 0)}`);
+  const end = $derived(
+    `${transcript.groups.at(-1)?.key ?? ''}:${transcript.live.reduce((length, item) => length + item.text.length, 0)}`,
+  );
   let leftAt = $state<string | null>(null);
   const unseen = $derived(!pinned && leftAt !== null && end !== leftAt);
   let settled = $state(false);
@@ -277,7 +354,8 @@
     const made = transcript.made;
     for (const item of made.slice(opened)) {
       if (inline) openArtifact(item);
-      else boards.board?.artifactMade(item.id, sessionId, item.version, windowId);
+      else
+        boards.board?.artifactMade(item.id, sessionId, item.version, windowId);
     }
     opened = made.length;
   });
@@ -291,7 +369,8 @@
     if (!end || end.kind !== 'end' || end.key === ended) return;
     const first = ended === null;
     ended = end.key;
-    if (!first && end.changed.files && end.turnId) untrack(() => review(end.key, end.turnId!, end.from));
+    if (!first && end.changed.files && end.turnId)
+      untrack(() => review(end.key, end.turnId!, end.from));
   });
 
   onMount(() => {
@@ -311,7 +390,10 @@
     if (!settled) return;
     places.delete(windowId);
     if (pinned || !reading) return;
-    places.set(windowId, { block: `[data-block="${CSS.escape(reading.block.getAttribute('data-block')!)}"]`, share: reading.share });
+    places.set(windowId, {
+      block: `[data-block="${CSS.escape(reading.block.getAttribute('data-block')!)}"]`,
+      share: reading.share,
+    });
     if (places.size > 64) places.delete(places.keys().next().value!);
   }
 
@@ -328,7 +410,8 @@
     }
     if (!block || !scroller) return toBottom();
     holdAt(block, place.share);
-    pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    pinned =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
     if (!pinned) {
       mark();
       leftAt = end;
@@ -338,10 +421,15 @@
   // The stream says when history grows. Polling is the fallback while it is
   // down, quick while the session works.
   $effect(() => {
-    const every = transcript.streaming ? 20_000 : running || transcript.pending.length ? 1200 : 5000;
+    const every = transcript.streaming
+      ? 20_000
+      : running || transcript.pending.length
+        ? 1200
+        : 5000;
     let timer: ReturnType<typeof setTimeout>;
     const tickOnce = async () => {
-      if (!document.hidden && !transcript.loading) await transcript.poll().catch(() => {});
+      if (!document.hidden && !transcript.loading)
+        await transcript.poll().catch(() => {});
       timer = setTimeout(tickOnce, every);
     };
     timer = setTimeout(tickOnce, every);
@@ -354,7 +442,8 @@
     if (!top || !scroller || !settled) return;
     const observer = new IntersectionObserver(
       async ([entry]) => {
-        if (!entry.isIntersecting || !transcript.more || older || !scroller) return;
+        if (!entry.isIntersecting || !transcript.more || older || !scroller)
+          return;
         older = true;
         const before = scroller.scrollHeight;
         try {
@@ -398,16 +487,26 @@
       else high = middle - 1;
     }
     let block: Element | null = blocks[low];
-    while (block && !block.hasAttribute('data-block')) block = block.nextElementSibling;
+    while (block && !block.hasAttribute('data-block'))
+      block = block.nextElementSibling;
     const rect = block?.getBoundingClientRect();
-    reading = block && rect?.height ? { block, share: (edge - rect.top) / rect.height } : null;
+    reading =
+      block && rect?.height
+        ? { block, share: (edge - rect.top) / rect.height }
+        : null;
   }
 
   /** Scrolls the thread so its top edge is `share` of the way through `block`. */
   function holdAt(block: Element, share: number) {
     if (!scroller) return;
     const rect = block.getBoundingClientRect();
-    scrollTo(scroller.scrollTop + (rect.top + share * rect.height - scroller.getBoundingClientRect().top) / zoom());
+    scrollTo(
+      scroller.scrollTop +
+        (rect.top +
+          share * rect.height -
+          scroller.getBoundingClientRect().top) /
+          zoom(),
+    );
   }
 
   // The thread is watched as well as the view: maths, diagrams and images
@@ -431,7 +530,9 @@
    * less than the scroller's would be over a long jump.
    */
   function zoom() {
-    return thread ? thread.getBoundingClientRect().height / thread.offsetHeight || 1 : 1;
+    return thread
+      ? thread.getBoundingClientRect().height / thread.offsetHeight || 1
+      : 1;
   }
 
   async function toBottom() {
@@ -464,7 +565,8 @@
   function scrolled() {
     if (!scroller || autoScrolling) return;
     const was = pinned;
-    pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    pinned =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
     if (!pinned) mark();
     if (was && !pinned) leftAt = end;
     else if (pinned) leftAt = null;
@@ -477,14 +579,23 @@
 
   // Notes tied to this chat or any window of its session go with the next
   // message, after what was typed, unless they are kept alone.
-  const going = $derived(!inline && boards.board ? drafts(boards.board, sessionId).filter((note) => !note.data.alone) : []);
+  const going = $derived(
+    !inline && boards.board
+      ? drafts(boards.board, sessionId).filter((note) => !note.data.alone)
+      : [],
+  );
 
   /** Moves the draft into a note beside the window, for writing at length. */
   function popout(text: string) {
     const board = boards.board;
     const frame = scroller?.closest('.window-slot')?.getBoundingClientRect();
     const spot = frame && board?.besideWindow(windowId, frame.bottom - 240);
-    board?.addNote(spot ? { x: spot.x, y: spot.y } : { x: 0, y: 0 }, { kind: 'window', window: windowId }, text, spot?.canvas);
+    board?.addNote(
+      spot ? { x: spot.x, y: spot.y } : { x: 0, y: 0 },
+      { kind: 'window', window: windowId },
+      text,
+      spot?.canvas,
+    );
   }
 
   /** Stops the turn; messages queued behind it were cancelled, so they come back to the composer. */
@@ -505,7 +616,9 @@
   // Slash commands: skills and command inputs join the transcript like a
   // message; reads and changes answer here, above the composer, until dismissed.
   let commands = $state<Command[]>([]);
-  let answer = $state<{ name: string; text: string; failed: boolean } | null>(null);
+  let answer = $state<{ name: string; text: string; failed: boolean } | null>(
+    null,
+  );
   let refreshCommands = $state<() => void>(() => {});
   const offered = $derived([...commands, cdCommand, btwCommand]);
   $effect(() => {
@@ -525,7 +638,12 @@
           if (answer?.name === 'commands') answer = null;
         })
         .catch((error) => {
-          if (!controller.signal.aborted) answer = { name: 'commands', text: String((error as Error).message ?? error), failed: true };
+          if (!controller.signal.aborted)
+            answer = {
+              name: 'commands',
+              text: String((error as Error).message ?? error),
+              failed: true,
+            };
         })
         .finally(() => (pending = false));
     };
@@ -536,22 +654,46 @@
 
   async function shell(commandText: string): Promise<boolean> {
     let attempt: ReturnType<typeof pendingShell>;
-    try { attempt = pendingShell(sessionId, commandText); }
-    catch (error) { answer = { name: '!', text: `couldn't save retry identity: ${(error as Error).message ?? error}`, failed: true }; return false; }
+    try {
+      attempt = pendingShell(sessionId, commandText);
+    } catch (error) {
+      answer = {
+        name: '!',
+        text: `couldn't save retry identity: ${(error as Error).message ?? error}`,
+        failed: true,
+      };
+      return false;
+    }
     try {
       let result;
-      try { result = await getShellCommand(sessionId, attempt.id); }
-      catch (error) {
+      try {
+        result = await getShellCommand(sessionId, attempt.id);
+      } catch (error) {
         if (!(error instanceof ApiError && error.status === 404)) throw error;
-        result = await submitShellCommand(sessionId, attempt.id, attempt.command);
+        result = await submitShellCommand(
+          sessionId,
+          attempt.id,
+          attempt.command,
+        );
       }
       pinned = true;
       transcript.trackShell(result);
-      try { resolveShell(attempt); }
-      catch (error) { answer = { name: '!', text: `command was recorded, but its retry marker could not be cleared: ${(error as Error).message ?? error}`, failed: true }; }
+      try {
+        resolveShell(attempt);
+      } catch (error) {
+        answer = {
+          name: '!',
+          text: `command was recorded, but its retry marker could not be cleared: ${(error as Error).message ?? error}`,
+          failed: true,
+        };
+      }
       return true;
     } catch (error) {
-      answer = { name: '!', text: String((error as Error).message ?? error), failed: true };
+      answer = {
+        name: '!',
+        text: String((error as Error).message ?? error),
+        failed: true,
+      };
       return false;
     }
   }
@@ -562,11 +704,21 @@
     if (chosen === cdCommand) return cd(rest);
     try {
       const outcome = await invoke(sessionId, chosen, rest, uuidv7());
-      if (outcome) answer = { name: chosen.slash_name, text: chosen.delivery === 'mutation' ? 'done' : describe(outcome.result), failed: false };
+      if (outcome)
+        answer = {
+          name: chosen.slash_name,
+          text:
+            chosen.delivery === 'mutation' ? 'done' : describe(outcome.result),
+          failed: false,
+        };
       else pinned = true;
       if (chosen.delivery === 'mutation') sessions.refresh();
     } catch (error) {
-      answer = { name: chosen.slash_name, text: String((error as Error).message ?? error), failed: true };
+      answer = {
+        name: chosen.slash_name,
+        text: String((error as Error).message ?? error),
+        failed: true,
+      };
     }
   }
 
@@ -574,17 +726,30 @@
   // resource and its card, never to the transcript or pending inputs.
   async function btw(rest: string) {
     if (!(await sideQuestionsSupported())) {
-      answer = { name: '/btw', text: 'this daemon is too old for side questions; update it and try again', failed: true };
+      answer = {
+        name: '/btw',
+        text: 'this daemon is too old for side questions; update it and try again',
+        failed: true,
+      };
       return;
     }
     if (!rest) {
-      if (!sideQuestions.reopen()) answer = { name: '/btw', text: 'no side question yet; ask one with /btw followed by your question', failed: false };
+      if (!sideQuestions.reopen())
+        answer = {
+          name: '/btw',
+          text: 'no side question yet; ask one with /btw followed by your question',
+          failed: false,
+        };
       return;
     }
     try {
       await sideQuestions.ask(rest);
     } catch (error) {
-      answer = { name: '/btw', text: String((error as Error).message ?? error), failed: true };
+      answer = {
+        name: '/btw',
+        text: String((error as Error).message ?? error),
+        failed: true,
+      };
     }
   }
 
@@ -611,7 +776,11 @@
     if (!session) return;
     if (session.move_pending) return reviewChecklist();
     if (!typed) {
-      answer = { name: '/cd', text: 'type a folder: /cd path, or /cd host:/path', failed: false };
+      answer = {
+        name: '/cd',
+        text: 'type a folder: /cd path, or /cd host:/path',
+        failed: false,
+      };
       return;
     }
     const target = cdTarget(session.workspace, typed);
@@ -627,23 +796,42 @@
   async function moveTo(target: string) {
     try {
       const [host, path] = splitHost(target);
-      await moveWorkspace(sessionId, host || path.startsWith('/') ? target : (await browse(target)).directory);
+      await moveWorkspace(
+        sessionId,
+        host || path.startsWith('/')
+          ? target
+          : (await browse(target)).directory,
+      );
       sessions.refresh();
     } catch (error) {
-      answer = { name: '/cd', text: String((error as Error).message ?? error), failed: true };
+      answer = {
+        name: '/cd',
+        text: String((error as Error).message ?? error),
+        failed: true,
+      };
     }
   }
 
   /** Opens the checklist of the move waiting on it again, after a later. */
   function reviewChecklist() {
     const pending = session?.move_pending;
-    if (question && (question.phase === 'checklist' || question.phase === 'finishing')) question.hidden = false;
+    if (
+      question &&
+      (question.phase === 'checklist' || question.phase === 'finishing')
+    )
+      question.hidden = false;
     else if (pending) {
       question?.close();
       question = new CdQuestion(sessionId, pending.host, pending.transfer_id);
     }
   }
-  const pendingHost = $derived(session?.moved ? '' : question?.phase === 'checklist' || question?.phase === 'finishing' ? question.host : (session?.move_pending?.host ?? ''));
+  const pendingHost = $derived(
+    session?.moved
+      ? ''
+      : question?.phase === 'checklist' || question?.phase === 'finishing'
+        ? question.host
+        : (session?.move_pending?.host ?? ''),
+  );
 
   function closeQuestion() {
     question?.close();
@@ -661,7 +849,8 @@
 
   // The list learns the session moved, or waits on its checklist, as soon as the move does.
   $effect(() => {
-    if (question?.phase === 'moved' || question?.phase === 'checklist') sessions.refresh();
+    if (question?.phase === 'moved' || question?.phase === 'checklist')
+      sessions.refresh();
   });
 
   // A moved session's daemon home there, read from its move once.
@@ -671,7 +860,9 @@
     movedHome = null;
     if (!transfer) return;
     const controller = new AbortController();
-    readMove(transfer, controller.signal).then((move) => (movedHome = move.target_home)).catch(() => {});
+    readMove(transfer, controller.signal)
+      .then((move) => (movedHome = move.target_home))
+      .catch(() => {});
     return () => controller.abort();
   });
 
@@ -679,7 +870,8 @@
   function describe(result: unknown): string {
     if (typeof result === 'string') return result;
     const record = result as Record<string, unknown> | null;
-    for (const key of ['text', 'message', 'summary']) if (typeof record?.[key] === 'string') return record[key] as string;
+    for (const key of ['text', 'message', 'summary'])
+      if (typeof record?.[key] === 'string') return record[key] as string;
     return JSON.stringify(result, null, 2);
   }
 </script>
@@ -687,36 +879,95 @@
 {#if extensionsOpen}
   <div class="extensions-page">
     <header>
-      <button bind:this={extensionsBack} onclick={closeExtensions} aria-label="back to chat">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m10 3-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>back
+      <button
+        bind:this={extensionsBack}
+        onclick={closeExtensions}
+        aria-label="back to chat"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+          ><path
+            d="m10 3-5 5 5 5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          /></svg
+        >back
       </button>
       <h1>extensions</h1>
     </header>
-    {#await extensionsView() then ExtensionsView}<ExtensionsView {sessionId} />{/await}
+    {#await extensionsView() then ExtensionsView}<ExtensionsView
+        {sessionId}
+      />{/await}
   </div>
 {/if}
 
-<div class="chat" inert={extensionsOpen} class:inline class:full style:--dock={inline ? `${dockHeight}px` : undefined}>
+<div
+  class="chat"
+  inert={extensionsOpen}
+  class:inline
+  class:full
+  style:--dock={inline ? `${dockHeight}px` : undefined}
+>
   {#if inline && !full}
     <header class="bar">
       {#if onback}
         <button class="back" aria-label="back to sessions" onclick={onback}>
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+            ><path
+              d="M10 3 5 8l5 5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /></svg
+          >
         </button>
       {/if}
       <h1>{session?.name || 'untitled session'}</h1>
       {#if session}
         <ModelPicker {session} down />
-        <ContextChip {session} usage={transcript.usage} entries={transcript.entries} down />
+        <ContextChip
+          {session}
+          usage={transcript.usage}
+          entries={transcript.entries}
+          down
+        />
       {/if}
       <MenuButton label="session menu" bind:open={sessionMenu}>
-        {#snippet icon()}<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="3" cy="8" r="1" fill="currentColor" /><circle cx="8" cy="8" r="1" fill="currentColor" /><circle cx="13" cy="8" r="1" fill="currentColor" /></svg>{/snippet}
+        {#snippet icon()}<svg
+            viewBox="0 0 16 16"
+            width="15"
+            height="15"
+            aria-hidden="true"
+            ><circle cx="3" cy="8" r="1" fill="currentColor" /><circle
+              cx="8"
+              cy="8"
+              r="1"
+              fill="currentColor"
+            /><circle cx="13" cy="8" r="1" fill="currentColor" /></svg
+          >{/snippet}
         <li><button onclick={openExtensions}>extensions</button></li>
       </MenuButton>
       <span class="top-tools">
-        <ArtifactsButton {sessionId} busy={running} onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
+        <ArtifactsButton
+          {sessionId}
+          busy={running}
+          onopen={(found) =>
+            openArtifact({
+              id: found.id,
+              version: found.version,
+              title: found.title,
+            })}
+        />
         <SkillsButton {sessionId} busy={running} />
-        <JobsButton {sessionId} onopen={(job) => { commandPanel = null; terminal = { job, command: '' }; }} />
+        <JobsButton
+          {sessionId}
+          onopen={(job) => {
+            commandPanel = null;
+            terminal = { job, command: '' };
+          }}
+        />
       </span>
     </header>
   {/if}
@@ -729,16 +980,28 @@
         <span class="bar work"></span>
         <span class="bubble-shape"></span>
         <span class="bar work"></span>
-        {#each [92, 100, 84, 96, 70, 88, 100, 60] as width, index (index)}<span class="bar line" style:width="{width}%"></span>{/each}
+        {#each [92, 100, 84, 96, 70, 88, 100, 60] as width, index (index)}<span
+            class="bar line"
+            style:width="{width}%"
+          ></span>{/each}
         <span class="bar end"></span>
       </div>
     {/if}
-    <div class="thread" class:waiting={!settled} bind:this={thread} onpointerover={hover} onpointerleave={() => (hot = null)} role="presentation">
+    <div
+      class="thread"
+      class:waiting={!settled}
+      bind:this={thread}
+      onpointerover={hover}
+      onpointerleave={() => (hot = null)}
+      role="presentation"
+    >
       <div bind:this={top}></div>
       {#if transcript.loading}
         <span></span>
       {:else if transcript.error}
-        <p class="quiet error">(｡•︿•｡) couldn't read the transcript: {transcript.error}</p>
+        <p class="quiet error">
+          (｡•︿•｡) couldn't read the transcript: {transcript.error}
+        </p>
       {:else if transcript.groups.length === 0}
         <p class="quiet">(˶ᵔ ᵕ ᵔ˶) nothing here yet. say hi below</p>
       {:else if transcript.more}
@@ -748,27 +1011,63 @@
       {#each transcript.groups as group (group.key)}
         {#if group.kind === 'user'}
           {@const unseen = group.state === 'sending' || group.state === 'sent'}
-          <div class="user" class:failed={group.state === 'failed'} data-entry={group.key} data-block={group.key}>
+          <div
+            class="user"
+            class:failed={group.state === 'failed'}
+            data-entry={group.key}
+            data-block={group.key}
+          >
             {#if group.from || group.gap}
-              <span class="plate"><span class:you={!group.from}>{group.from ?? 'you'}</span>{#if group.gap}<span class="meta">{' · '}{group.gap}</span>{/if}</span>
+              <span class="plate"
+                ><span class:you={!group.from}>{group.from ?? 'you'}</span
+                >{#if group.gap}<span class="meta">{' · '}{group.gap}</span
+                  >{/if}</span
+              >
             {/if}
             {#if group.images.length}
               <div class="pictures" class:unseen>
                 {#each group.images as picture, index (index)}
-                  <a href={picture.src} target="_blank" rel="noopener noreferrer" title="Image #{index + 1}">
-                    <img src={picture.src} alt="Image #{index + 1}" width={picture.width} height={picture.height} loading="lazy" />
+                  <a
+                    href={picture.src}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Image #{index + 1}"
+                  >
+                    <img
+                      src={picture.src}
+                      alt="Image #{index + 1}"
+                      width={picture.width}
+                      height={picture.height}
+                      loading="lazy"
+                    />
                   </a>
                 {/each}
               </div>
             {/if}
             {#if group.text.trim()}
-              <div class="bubble" class:unseen>{#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote>{piece.text}</blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p>{piece.text}</p>{/if}{/each}</div>
+              <div class="bubble" class:unseen>
+                {#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote
+                    >
+                      {piece.text}
+                    </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p
+                    >
+                      {piece.text}
+                    </p>{/if}{/each}
+              </div>
             {/if}
             {#if group.at || group.skill || (transcript.receipt === group.key && group.state !== 'failed')}
               <span class="user-foot">
-                {#if group.skill}<span class="skill" title="loaded the {group.skill} skill">skill · {group.skill}</span>{/if}
+                {#if group.skill}<span
+                    class="skill"
+                    title="loaded the {group.skill} skill"
+                    >skill · {group.skill}</span
+                  >{/if}
                 {#if group.at}
-                  <time class="stamp" datetime={new Date(group.at).toISOString()} title={fullStamp(group.at)}>{stamp(group.at)}</time>
+                  <time
+                    class="stamp"
+                    datetime={new Date(group.at).toISOString()}
+                    title={fullStamp(group.at)}>{stamp(group.at)}</time
+                  >
                 {/if}
                 {#if transcript.receipt === group.key && group.state !== 'failed'}
                   <Receipt state={group.state} />
@@ -778,8 +1077,16 @@
             {#if group.state === 'failed'}
               <span class="problem">
                 not sent: {group.error}
-                <button onclick={() => transcript.retry(group.key.slice('pending:'.length))}>retry</button>
-                <button onclick={() => transcript.discard(group.key.slice('pending:'.length))}>discard</button>
+                <button
+                  onclick={() =>
+                    transcript.retry(group.key.slice('pending:'.length))}
+                  >retry</button
+                >
+                <button
+                  onclick={() =>
+                    transcript.discard(group.key.slice('pending:'.length))}
+                  >discard</button
+                >
               </span>
             {/if}
           </div>
@@ -789,37 +1096,146 @@
             <Markdown text={group.text} />
           </div>
         {:else if group.kind === 'shell'}
-          <ShellCommand sessionId={sessionId} command={group.command} onopen={() => openShellCommand(group.command.id)} openLabel={inline ? 'Open command output' : 'Open command on canvas'} />
+          <ShellCommand
+            {sessionId}
+            command={group.command}
+            onopen={() => openShellCommand(group.command.id)}
+            openLabel={inline
+              ? 'Open command output'
+              : 'Open command on canvas'}
+          />
         {:else if group.kind === 'work'}
-          <WorkSteps block={group.key} steps={group.steps} live={running && (group === last || group.steps.some((step) => step.kind === 'progress' || step.key.startsWith('live:') || (step.kind === 'tool' && !step.done)))} {transcript} session={view} onreview={(turnId, from, path) => review(group.key, turnId, from, path)} onartifact={openArtifact} />
+          <WorkSteps
+            block={group.key}
+            steps={group.steps}
+            live={running &&
+              (group === last ||
+                group.steps.some(
+                  (step) =>
+                    step.kind === 'progress' ||
+                    step.key.startsWith('live:') ||
+                    (step.kind === 'tool' && !step.done),
+                ))}
+            {transcript}
+            session={view}
+            onreview={(turnId, from, path) =>
+              review(group.key, turnId, from, path)}
+            onartifact={openArtifact}
+          />
         {:else if group.kind === 'end'}
-          {@const metaText = [group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '', group.tools ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}` : ''].filter(Boolean).join(' · ')}
+          {@const metaText = [
+            group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '',
+            group.tools
+              ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           {@const hasReview = !!(group.changed.files && group.turnId)}
-          <p class="end" class:hot={hot === group.key} data-end={group.key} data-block={group.key}>
-            <span class="face kaomoji" title={group.mood}>{face(group.mood, group.seed)}</span>
+          <p
+            class="end"
+            class:hot={hot === group.key}
+            data-end={group.key}
+            data-block={group.key}
+          >
+            <span class="face kaomoji" title={group.mood}
+              >{face(group.mood, group.seed)}</span
+            >
             {#if metaText}
               <span class="meta">{metaText}</span>
             {/if}
             {#if hasReview}
-              <button class="review" title="review this turn's changes" aria-expanded={inline ? shown?.at === group.key : undefined} onclick={() => review(group.key, group.turnId!, group.from)}>
-                review {group.changed.files} {group.changed.files === 1 ? 'file' : 'files'}
-                {#if group.changed.added || group.changed.removed}<span class="added">+{group.changed.added}</span> <span class="removed">−{group.changed.removed}</span>{/if}
+              <button
+                class="review"
+                title="review this turn's changes"
+                aria-expanded={inline ? shown?.at === group.key : undefined}
+                onclick={() => review(group.key, group.turnId!, group.from)}
+              >
+                review {group.changed.files}
+                {group.changed.files === 1 ? 'file' : 'files'}
+                {#if group.changed.added || group.changed.removed}<span
+                    class="added">+{group.changed.added}</span
+                  > <span class="removed">−{group.changed.removed}</span>{/if}
               </button>
             {/if}
             {#if group.seed}
-              <time class="stamp" datetime={new Date(group.seed).toISOString()} title={fullStamp(group.seed)}>{metaText && !hasReview ? `· ${stamp(group.seed)}` : stamp(group.seed)}</time>
+              <time
+                class="stamp"
+                datetime={new Date(group.seed).toISOString()}
+                title={fullStamp(group.seed)}
+                >{metaText && !hasReview
+                  ? `· ${stamp(group.seed)}`
+                  : stamp(group.seed)}</time
+              >
             {/if}
             {#if group.turnId && group.tools && !inline}
-              <button class="act" title="trace this turn and its agents on a timeline" aria-label="trace" onclick={() => boards.board?.openTrace(sessionId, group.from, windowId)}>
-                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h6M5 8h8M3 12h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+              <button
+                class="act"
+                title="trace this turn and its agents on a timeline"
+                aria-label="trace"
+                onclick={() =>
+                  boards.board?.openTrace(sessionId, group.from, windowId)}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="14"
+                  height="14"
+                  aria-hidden="true"
+                  ><path
+                    d="M2 4h6M5 8h8M3 12h5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                  /></svg
+                >
               </button>
             {/if}
             {#if group.text}
-              <button class="act" title={copied === group.key ? 'copied' : 'copy this reply'} aria-label={copied === group.key ? 'copied' : 'copy'} onclick={() => copy(group.key, group.text)}>
+              <button
+                class="act"
+                title={copied === group.key ? 'copied' : 'copy this reply'}
+                aria-label={copied === group.key ? 'copied' : 'copy'}
+                onclick={() => copy(group.key, group.text)}
+              >
                 {#if copied === group.key}
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    aria-hidden="true"
+                    ><path
+                      d="M3.5 8.5l3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  >
                 {:else}
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M10.5 3.5v-.2a1.8 1.8 0 0 0-1.8-1.8H3.8A1.8 1.8 0 0 0 2 3.3v4.9a1.8 1.8 0 0 0 1.8 1.8h.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    aria-hidden="true"
+                    ><rect
+                      x="5.5"
+                      y="5.5"
+                      width="8"
+                      height="8"
+                      rx="2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    /><path
+                      d="M10.5 3.5v-.2a1.8 1.8 0 0 0-1.8-1.8H3.8A1.8 1.8 0 0 0 2 3.3v4.9a1.8 1.8 0 0 0 1.8 1.8h.2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                    /></svg
+                  >
                 {/if}
               </button>
             {/if}
@@ -836,17 +1252,42 @@
           {/if}
         {:else if group.kind === 'failure'}
           {@const open = unfolded === group.key}
-          <button class="failure" class:open data-block={group.key} aria-expanded={open} title={open ? undefined : group.detail} onclick={() => (unfolded = open ? null : group.key)}>
+          <button
+            class="failure"
+            class:open
+            data-block={group.key}
+            aria-expanded={open}
+            title={open ? undefined : group.detail}
+            onclick={() => (unfolded = open ? null : group.key)}
+          >
             <span class="kaomoji">(｡•︿•｡)</span>
-            <span class="why">this turn failed: {group.text}{#if open && group.detail !== group.text}<code>{group.detail}</code>{/if}</span>
+            <span class="why"
+              >this turn failed: {group.text}{#if open && group.detail !== group.text}<code
+                  >{group.detail}</code
+                >{/if}</span
+            >
           </button>
         {:else if group.kind === 'compaction'}
-          <p class="note" data-block={group.key}>{'(>_<)'} earlier context was compacted here</p>
+          <p class="note" data-block={group.key}>
+            {'(>_<)'} earlier context was compacted here
+          </p>
         {/if}
       {/each}
 
       {#if (running || answering) && (compaction || !(prefs.collapseTraces && last?.kind === 'work'))}
-        <p class="live" class:settling={!running} class:compacting={!!compactionLabel}><LiveFace session={view} label={!compactionLabel} />{#if compactionLabel}<span class="activity">{compactionLabel}</span>{:else if !transcript.streaming && activity}<span class="activity">{activity}</span>{/if}</p>
+        <p
+          class="live"
+          class:settling={!running}
+          class:compacting={!!compactionLabel}
+        >
+          <LiveFace
+            session={view}
+            label={!compactionLabel}
+          />{#if compactionLabel}<span class="activity">{compactionLabel}</span
+            >{:else if !transcript.streaming && activity}<span class="activity"
+              >{activity}</span
+            >{/if}
+        </p>
       {/if}
     </div>
   </div>
@@ -854,14 +1295,28 @@
   <div class="dock" bind:offsetHeight={dockHeight}>
     {#if settled && !pinned}
       <button class="latest" onclick={latest}>
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+          ><path
+            d="M8 3v10M3.5 8.5 8 13l4.5-4.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          /></svg
+        >
         {unseen ? 'see new messages' : 'back to latest'}
       </button>
     {/if}
     {@render handle?.()}
     {#if answer}
       <section class="answer" class:failed={answer.failed} aria-live="polite">
-        <header><span>{answer.name}</span><button aria-label="dismiss" onclick={() => (answer = null)}>×</button></header>
+        <header>
+          <span>{answer.name}</span><button
+            aria-label="dismiss"
+            onclick={() => (answer = null)}>×</button
+          >
+        </header>
         <pre class="nowheel holds-wheel">{answer.text}</pre>
       </section>
     {/if}
@@ -870,27 +1325,55 @@
         <section class="inline-artifact" aria-label="artifact">
           <header>
             <span title={artifact.title}>{artifact.title}</span>
-            <button onclick={() => (artifact = null)} aria-label="close the artifact">close</button>
+            <button
+              onclick={() => (artifact = null)}
+              aria-label="close the artifact">close</button
+            >
           </header>
           {#key artifact.id}
-            {#await artifactView() then ArtifactView}<ArtifactView artifactId={artifact.id} sessionId={sessionId} latest={artifact.version} inline />{/await}
+            {#await artifactView() then ArtifactView}<ArtifactView
+                artifactId={artifact.id}
+                {sessionId}
+                latest={artifact.version}
+                inline
+              />{/await}
           {/key}
         </section>
       {/if}
       {#if commandPanel}
         <section class="inline-terminal" aria-label="Shell command">
-          <header><span>shell command output</span><button onclick={() => (commandPanel = null)} aria-label="Close command output">close</button></header>
-          {#key commandPanel}{#await shellCommandView() then ShellCommandView}<ShellCommandView {sessionId} commandId={commandPanel} />{/await}{/key}
+          <header>
+            <span>shell command output</span><button
+              onclick={() => (commandPanel = null)}
+              aria-label="Close command output">close</button
+            >
+          </header>
+          {#key commandPanel}{#await shellCommandView() then ShellCommandView}<ShellCommandView
+                {sessionId}
+                commandId={commandPanel}
+              />{/await}{/key}
         </section>
       {/if}
       {#if terminal}
         <section class="inline-terminal" aria-label="terminal">
           <header>
-            <span title={terminal.command}>{terminal.command ? headline(terminal.command) : 'terminal'}</span>
-            <button onclick={() => (terminal = null)} aria-label="close the terminal">close</button>
+            <span title={terminal.command}
+              >{terminal.command
+                ? headline(terminal.command)
+                : 'terminal'}</span
+            >
+            <button
+              onclick={() => (terminal = null)}
+              aria-label="close the terminal">close</button
+            >
           </header>
           {#key terminal.job}
-            {#await terminalView() then TerminalView}<TerminalView {sessionId} jobId={terminal.job} onjob={(found) => terminal && (terminal.command = found.command)} />{/await}
+            {#await terminalView() then TerminalView}<TerminalView
+                {sessionId}
+                jobId={terminal.job}
+                onjob={(found) =>
+                  terminal && (terminal.command = found.command)}
+              />{/await}
           {/key}
         </section>
       {/if}
@@ -898,29 +1381,62 @@
     {#if session?.moved}
       {@const moved = session.moved}
       <section class="moved" aria-label="moved session">
-        <p><span class="arrow" aria-hidden="true">↗</span> moved to {moved.host} · <span class="where">{moved.workspace}</span></p>
-        <p class="faint">open it there: <code>albedo web</code> on {moved.host}{movedHome ? ` (albedo home ${movedHome})` : ''}</p>
+        <p>
+          <span class="arrow" aria-hidden="true">↗</span> moved to {moved.host} ·
+          <span class="where">{moved.workspace}</span>
+        </p>
+        <p class="faint">
+          open it there: <code>albedo web</code> on {moved.host}{movedHome
+            ? ` (albedo home ${movedHome})`
+            : ''}
+        </p>
       </section>
     {:else if pendingHost && (!question || question.hidden)}
       <section class="moving" role="status">
-        <span>moving to {pendingHost} · checklist pending <span class="faint">· this copy stays live here</span></span>
+        <span
+          >moving to {pendingHost} · checklist pending
+          <span class="faint">· this copy stays live here</span></span
+        >
         <button onclick={reviewChecklist}>review</button>
       </section>
     {:else if question?.hidden}
       <section class="moving" role="status">
         <span>moving to {question.host} · {question.progress}</span>
-        <button onclick={() => question && (question.hidden = false)}>show</button>
+        <button onclick={() => question && (question.hidden = false)}
+          >show</button
+        >
       </section>
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
-    <Composer tools={full ? tools : chips} draft={draftOf(sessionId)} onsend={send} busy={running} commands={offered} locked={session?.moved ? `this session moved to ${session.moved.host}; new messages go to it there` : ''} oncommands={refreshCommands} oncommand={command} onshell={shell} compact={inline} onpopout={inline || popped ? undefined : popout} onstop={stop} attached={going.length} placeholder={going.length ? 'add a message, or just send the notes…' : undefined} />
+    <Composer
+      tools={full ? tools : chips}
+      draft={draftOf(sessionId)}
+      onsend={send}
+      busy={running}
+      commands={offered}
+      locked={session?.moved
+        ? `this session moved to ${session.moved.host}; new messages go to it there`
+        : ''}
+      oncommands={refreshCommands}
+      oncommand={command}
+      onshell={shell}
+      compact={inline}
+      onpopout={inline || popped ? undefined : popout}
+      onstop={stop}
+      attached={going.length}
+      placeholder={going.length
+        ? 'add a message, or just send the notes…'
+        : undefined}
+    />
   </div>
   {#if inline && shown}
     {@const open = shown}
     <section class="review-sheet" aria-label="changes">
       <header>
         <span>changes</span>
-        <button onclick={closeSheet} aria-label="close the changes">close</button>
+        <button onclick={closeSheet} aria-label="close the changes"
+          >close</button
+        >
       </header>
       {#await diffClient() then DiffClient}
         <DiffClient
@@ -938,18 +1454,51 @@
 </div>
 
 {#if question}
-  {#await cdDialog() then CdDialog}<CdDialog {question} onclose={closeQuestion} onno={answerNo} />{/await}
+  {#await cdDialog() then CdDialog}<CdDialog
+      {question}
+      onclose={closeQuestion}
+      onno={answerNo}
+    />{/await}
 {/if}
 
 {#snippet tools()}
   {#if session}
     <ModelPicker {session} />
-    <ContextChip {session} usage={transcript.usage} entries={transcript.entries} />
+    <ContextChip
+      {session}
+      usage={transcript.usage}
+      entries={transcript.entries}
+    />
   {/if}
-  <ArtifactsButton {sessionId} busy={running} up onopen={(found) => openArtifact({ id: found.id, version: found.version, title: found.title })} />
+  <ArtifactsButton
+    {sessionId}
+    busy={running}
+    up
+    onopen={(found) =>
+      openArtifact({
+        id: found.id,
+        version: found.version,
+        title: found.title,
+      })}
+  />
   <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
-  <button type="button" class="shell" aria-label="open a terminal" title="open a terminal{session ? ` in ${session.workspace}` : ''}" onclick={() => onopen?.({ kind: 'terminal' })}>
-    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  <button
+    type="button"
+    class="shell"
+    aria-label="open a terminal"
+    title="open a terminal{session ? ` in ${session.workspace}` : ''}"
+    onclick={() => onopen?.({ kind: 'terminal' })}
+  >
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+      ><path
+        d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      /></svg
+    >
   </button>
 {/snippet}
 
@@ -1027,7 +1576,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .shell:hover {
     color: var(--text);
@@ -1299,7 +1850,10 @@
     border-radius: 5px;
     cursor: pointer;
     opacity: 0;
-    transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+    transition:
+      opacity 120ms ease,
+      color 120ms ease,
+      background-color 120ms ease;
   }
   .end.hot .act,
   .end:hover .act,
@@ -1324,7 +1878,8 @@
     z-index: 11;
     display: flex;
     flex-direction: column;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: var(--surface);
   }
   .review-sheet header {
@@ -1453,7 +2008,8 @@
     border-radius: 12px;
   }
   .failed .bubble {
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 50%, transparent);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--danger) 50%, transparent);
   }
   .problem {
     color: var(--danger);

@@ -4,11 +4,14 @@
 
 import DOMPurify from 'dompurify';
 
-let katex: Promise<typeof import('katex')['default']> | null = null;
+let katex: Promise<(typeof import('katex'))['default']> | null = null;
 let pele: Promise<typeof import('pele/lazy')> | null = null;
 
 function loadKatex() {
-  return (katex ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([module]) => module.default));
+  return (katex ??= Promise.all([
+    import('katex'),
+    import('katex/dist/katex.min.css'),
+  ]).then(([module]) => module.default));
 }
 
 function loadPele() {
@@ -21,7 +24,17 @@ function loadPele() {
 function clean(svg: string): SVGElement | null {
   const fragment = DOMPurify.sanitize(svg, {
     USE_PROFILES: { svg: true },
-    FORBID_TAGS: ['a', 'style', 'animate', 'animateMotion', 'animateTransform', 'set', 'image', 'use', 'foreignObject'],
+    FORBID_TAGS: [
+      'a',
+      'style',
+      'animate',
+      'animateMotion',
+      'animateTransform',
+      'set',
+      'image',
+      'use',
+      'foreignObject',
+    ],
     RETURN_DOM_FRAGMENT: true,
   });
   const drawn = fragment.firstElementChild;
@@ -35,14 +48,22 @@ function clean(svg: string): SVGElement | null {
 const KEPT_TAGS = new Set(['b', 'i', 'strong', 'em', 'br']);
 
 function escapeTags(source: string): string {
-  return source.replace(/(?<!<)<(\/?)([A-Za-z][\w-]*)([^<>\n]*)>(?!>)/g, (tag, close, name, rest) => (KEPT_TAGS.has(name.toLowerCase()) ? tag : `#lt;${close}${name}${rest}#gt;`));
+  return source.replace(
+    /(?<!<)<(\/?)([A-Za-z][\w-]*)([^<>\n]*)>(?!>)/g,
+    (tag, close, name, rest) =>
+      KEPT_TAGS.has(name.toLowerCase())
+        ? tag
+        : `#lt;${close}${name}${rest}#gt;`,
+  );
 }
 
 // The placeholders under root not drawn yet, each with its source, marked as
 // taken now: a later call could otherwise give a diagram's code block its
 // copy button, and that button's label, while this one waits for Pele.
 function claim(root: HTMLElement, selector: string): [HTMLElement, string][] {
-  return [...root.querySelectorAll<HTMLElement>(`${selector}:not([data-drawn])`)].map((element) => {
+  return [
+    ...root.querySelectorAll<HTMLElement>(`${selector}:not([data-drawn])`),
+  ].map((element) => {
     element.dataset.drawn = '1';
     return [element, element.textContent ?? ''];
   });
@@ -55,7 +76,12 @@ export async function enhance(root: HTMLElement) {
     const render = await loadKatex();
     for (const [element, tex] of maths) {
       try {
-        render.render(tex, element, { displayMode: element.dataset.display === '1', throwOnError: false, trust: false, output: 'htmlAndMathml' });
+        render.render(tex, element, {
+          displayMode: element.dataset.display === '1',
+          throwOnError: false,
+          trust: false,
+          output: 'htmlAndMathml',
+        });
       } catch {}
     }
   }
@@ -72,7 +98,9 @@ export async function enhance(root: HTMLElement) {
   // A copy button on every code block. The listener is real rather than
   // inline HTML from the renderer, and the block stays a plain `pre`, so
   // selecting it still works; the button reports and then falls asleep.
-  for (const pre of [...root.querySelectorAll<HTMLElement>('pre:not([data-copy])')]) {
+  for (const pre of [
+    ...root.querySelectorAll<HTMLElement>('pre:not([data-copy])'),
+  ]) {
     pre.dataset.copy = '1';
     const wrap = document.createElement('div');
     wrap.className = 'codeblock';

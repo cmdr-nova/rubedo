@@ -65,7 +65,11 @@
     else {
       tabs.push(next);
       // The oldest tab gives way, never the shell.
-      if (tabs.length > TABS) tabs.splice(tabs.findIndex((tab) => tab.kind !== 'terminal'), 1);
+      if (tabs.length > TABS)
+        tabs.splice(
+          tabs.findIndex((tab) => tab.kind !== 'terminal'),
+          1,
+        );
     }
     current = key;
     shown = true;
@@ -82,8 +86,12 @@
 
   function label(tab: Panel): string {
     if (tab.kind === 'artifact') return tab.title;
-    if (tab.kind === 'job') return commands[tab.job] ? headline(commands[tab.job]) : 'job output';
-    if (tab.kind === 'command') return commands[tab.commandId] ? headline(commands[tab.commandId]) : 'shell command';
+    if (tab.kind === 'job')
+      return commands[tab.job] ? headline(commands[tab.job]) : 'job output';
+    if (tab.kind === 'command')
+      return commands[tab.commandId]
+        ? headline(commands[tab.commandId])
+        : 'shell command';
     if (tab.kind === 'review') return 'changes';
     return session ? place(session.workspace) : 'shell';
   }
@@ -94,7 +102,11 @@
     handle.setPointerCapture(event.pointerId);
     dragging = true;
     const box = body.getBoundingClientRect();
-    const move = (moved: PointerEvent) => (share = clamp((right ? box.right - moved.clientX : moved.clientX - box.left) / box.width));
+    const move = (moved: PointerEvent) =>
+      (share = clamp(
+        (right ? box.right - moved.clientX : moved.clientX - box.left) /
+          box.width,
+      ));
     const done = () => {
       dragging = false;
       localStorage.setItem(SHARE_KEY, String(share));
@@ -127,7 +139,15 @@
       return;
     }
     // A field, an open menu and a pane over the chat keep their Escape.
-    if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
+    if (
+      event.key !== 'Escape' ||
+      event.defaultPrevented ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      typing(event)
+    )
+      return;
     if (root?.querySelector('.menu.open, [role="dialog"]')) return;
     event.preventDefault();
     if (panel && shown) shown = false;
@@ -140,29 +160,102 @@
 {#snippet glyph(kind: Panel['kind'])}
   <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
     {#if kind === 'artifact'}
-      <rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" />
+      <rect
+        x="2"
+        y="3"
+        width="12"
+        height="10"
+        rx="2"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+      /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" />
     {:else if kind === 'review'}
-      <path d="M5 3v10M3 5h4M11 9v4M9 11h4M9 4.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+      <path
+        d="M5 3v10M3 5h4M11 9v4M9 11h4M9 4.5h4"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+      />
     {:else if kind === 'job'}
-      <path d="M1.5 8.5h2.8l1.9-4.5 3.2 8 1.9-4.5h3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+      <path
+        d="M1.5 8.5h2.8l1.9-4.5 3.2 8 1.9-4.5h3.2"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     {:else}
-      <path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      <path
+        d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     {/if}
   </svg>
 {/snippet}
 
-<div class="focus" class:dragging class:right bind:this={root} role="dialog" aria-modal="true" aria-label={session?.name || 'session'}>
+<div
+  class="focus"
+  class:dragging
+  class:right
+  bind:this={root}
+  role="dialog"
+  aria-modal="true"
+  aria-label={session?.name || 'session'}
+>
   <header>
-    <button class="icon" aria-label="back to the board" title="back to the board (Esc)" onclick={() => layout.unfocus()}>
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <button
+      class="icon"
+      aria-label="back to the board"
+      title="back to the board (Esc)"
+      onclick={() => layout.unfocus()}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+        ><path
+          d="M10 3 5 8l5 5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        /></svg
+      >
     </button>
     <h1>{session?.name || 'untitled session'}</h1>
-    {#if session}<span class="where" title={homePath(session.workspace)}>{place(session.workspace)}</span>{/if}
+    {#if session}<span class="where" title={homePath(session.workspace)}
+        >{place(session.workspace)}</span
+      >{/if}
     <span class="spacer"></span>
-    {#if session && busy(session)}<span class="face" aria-label="working"><LiveFace {session} /></span>{/if}
+    {#if session && busy(session)}<span class="face" aria-label="working"
+        ><LiveFace {session} /></span
+      >{/if}
     {#if tabs.length}
-      <button class="icon desk-toggle" class:on={shown} aria-pressed={shown} aria-label={shown ? 'hide the desk' : 'show the desk'} title="{shown ? 'hide' : 'show'} the desk ({shortcut('\\')})" onclick={() => (shown = !shown)}>
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M7 3v10" stroke="currentColor" stroke-width="1.3" /></svg>
+      <button
+        class="icon desk-toggle"
+        class:on={shown}
+        aria-pressed={shown}
+        aria-label={shown ? 'hide the desk' : 'show the desk'}
+        title="{shown ? 'hide' : 'show'} the desk ({shortcut('\\')})"
+        onclick={() => (shown = !shown)}
+      >
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+          ><rect
+            x="2"
+            y="3"
+            width="12"
+            height="10"
+            rx="2.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          /><path d="M7 3v10" stroke="currentColor" stroke-width="1.3" /></svg
+        >
         <span class="count">{tabs.length}</span>
       </button>
     {/if}
@@ -170,30 +263,71 @@
 
   <div class="body" bind:this={body} style:--share={share}>
     {#if panel}
-      <aside class="desk" class:hidden={!shown} class:slim={prefs.compactBars} aria-label="desk">
+      <aside
+        class="desk"
+        class:hidden={!shown}
+        class:slim={prefs.compactBars}
+        aria-label="desk"
+      >
         <div class="tabs" role="tablist" aria-label="on the desk">
           {#each tabs as tab (keyOf(tab))}
             {@const key = keyOf(tab)}
             <span class="tab" class:active={key === current}>
-              <button role="tab" aria-selected={key === current} title={label(tab)} onclick={() => (current = key)}>
+              <button
+                role="tab"
+                aria-selected={key === current}
+                title={label(tab)}
+                onclick={() => (current = key)}
+              >
                 {@render glyph(tab.kind)}
-                <span class="name" class:mono={tab.kind === 'job'}>{label(tab)}</span>
+                <span class="name" class:mono={tab.kind === 'job'}
+                  >{label(tab)}</span
+                >
               </button>
-              <button class="drop" aria-label="close {label(tab)}" title="close" onclick={() => close(tab)}>
-                <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+              <button
+                class="drop"
+                aria-label="close {label(tab)}"
+                title="close"
+                onclick={() => close(tab)}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="10"
+                  height="10"
+                  aria-hidden="true"
+                  ><path
+                    d="m4.5 4.5 7 7M11.5 4.5l-7 7"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  /></svg
+                >
               </button>
             </span>
           {/each}
         </div>
         <div class="view">
           {#if panel.kind === 'artifact'}
-            {#key panel.id}<ArtifactView artifactId={panel.id} {sessionId} latest={panel.version} fill />{/key}
+            {#key panel.id}<ArtifactView
+                artifactId={panel.id}
+                {sessionId}
+                latest={panel.version}
+                fill
+              />{/key}
           {:else if panel.kind === 'job'}
             {@const job = panel.job}
-            {#key job}<TerminalView {sessionId} jobId={job} onjob={(found) => (commands[job] = found.command)} />{/key}
+            {#key job}<TerminalView
+                {sessionId}
+                jobId={job}
+                onjob={(found) => (commands[job] = found.command)}
+              />{/key}
           {:else if panel.kind === 'command'}
             {@const id = panel.commandId}
-            {#key id}<ShellCommandView {sessionId} commandId={id} oncommand={(found) => (commands[id] = found.command)} />{/key}
+            {#key id}<ShellCommandView
+                {sessionId}
+                commandId={id}
+                oncommand={(found) => (commands[id] = found.command)}
+              />{/key}
           {:else if panel.kind === 'review'}
             {@const review = panel}
             <div class="review">
@@ -210,7 +344,11 @@
           {/if}
           {#if shell}
             <div class="shell" class:hidden={panel.kind !== 'terminal'}>
-              <PtyView terminalId={shell} cwd={session?.workspace ?? ''} {sessionId} />
+              <PtyView
+                terminalId={shell}
+                cwd={session?.workspace ?? ''}
+                {sessionId}
+              />
             </div>
           {/if}
         </div>
@@ -228,13 +366,25 @@
           tabindex="0"
           onpointerdown={grab}
           onkeydown={nudge}
-          ondblclick={() => ((share = SHARE.start), localStorage.setItem(SHARE_KEY, String(share)))}
+          ondblclick={() => (
+            (share = SHARE.start),
+            localStorage.setItem(SHARE_KEY, String(share))
+          )}
         ></div>
       {/if}
     {/if}
     <main>
       {#if session}
-        <Chat {sessionId} {session} windowId="focus:{sessionId}" inline full onopen={open} onusage={(next, items) => sessions.recordReading(sessionId, next, items)} />
+        <Chat
+          {sessionId}
+          {session}
+          windowId="focus:{sessionId}"
+          inline
+          full
+          onopen={open}
+          onusage={(next, items) =>
+            sessions.recordReading(sessionId, next, items)}
+        />
       {:else}
         <p class="gone">(・_・;) this session is no longer on the daemon</p>
       {/if}
@@ -298,7 +448,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .icon:hover {
     color: var(--text);
@@ -394,7 +546,9 @@
     max-width: 220px;
     color: var(--muted);
     border-radius: 9px 9px 0 0;
-    transition: color 120ms ease, background-color 120ms ease;
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
   }
   .tab:hover {
     color: var(--text);

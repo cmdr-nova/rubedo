@@ -46,8 +46,11 @@ stale_refresh() ->
 %% Move an unseen member above the first page's cursor on the real store.
 %% Separate ranked snapshots omit it; whole-query membership must retain it.
 moving_membership() ->
-    [Name] = [Candidate || Candidate <- registered(),
-        lists:prefix("albedo_registry", atom_to_list(Candidate))],
+    [Name] = [
+        Candidate
+     || Candidate <- registered(),
+        lists:prefix("albedo_registry", atom_to_list(Candidate))
+    ],
     Registry = 'gleam@erlang@process':named_subject(Name),
     {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
@@ -59,19 +62,29 @@ moving_membership() ->
         >>)
     end),
     try
-        Filter = {filter, false, none, none, {some, <<"/membership">>}, none,
-            none, none, false, none, []},
-        {ok, {page, _, {some, Cursor}, _}} = 'albedo@daemon@session_collection':page(Ledger, Filter, none, 200),
+        Filter =
+            {filter, false, none, none, {some, <<"/membership">>}, none, none, none, false, none,
+                []},
+        {ok, {page, _, {some, Cursor}, _}} = 'albedo@daemon@session_collection':page(
+            Ledger, Filter, none, 200
+        ),
         {ok, nil} = 'albedo@daemon@store':query(Ledger, fun(Db) ->
-            'albedo@daemon@store':exec(Db, <<"UPDATE sessions SET activity_at=2000,opens=1 WHERE id='membership-205'">>)
+            'albedo@daemon@store':exec(
+                Db, <<"UPDATE sessions SET activity_at=2000,opens=1 WHERE id='membership-205'">>
+            )
         end),
-        {ok, {page, Tail, _, _}} = 'albedo@daemon@session_collection':page(Ledger, Filter, {some, Cursor}, 200),
+        {ok, {page, Tail, _, _}} = 'albedo@daemon@session_collection':page(
+            Ledger, Filter, {some, Cursor}, 200
+        ),
         {ok, Members} = 'albedo@daemon@session_collection':ids(Ledger, Filter),
         Frequent = setelement(9, Filter, true),
         {ok, FrequentMembers} = 'albedo@daemon@session_collection':ids(Ledger, Frequent),
-        json:encode(#{tail_count => length(Tail), count => length(Members),
+        json:encode(#{
+            tail_count => length(Tail),
+            count => length(Members),
             moved_present => lists:member(<<"membership-205">>, Members),
-            frequent_count => length(FrequentMembers)})
+            frequent_count => length(FrequentMembers)
+        })
     after
         {ok, nil} = 'albedo@daemon@store':query(Ledger, fun(Db) ->
             'albedo@daemon@store':exec(Db, <<"DELETE FROM sessions WHERE cwd='/membership'">>)

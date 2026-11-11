@@ -2,10 +2,16 @@
   import type { SideQuestions } from '../side-questions.svelte';
   import Markdown from './Markdown.svelte';
 
-  let { questions, onopen }: { questions: SideQuestions; onopen: (sessionId: string) => void } = $props();
+  let {
+    questions,
+    onopen,
+  }: { questions: SideQuestions; onopen: (sessionId: string) => void } =
+    $props();
 
   const exchange = $derived(questions.exchange);
-  const statusText = $derived(exchange?.status === 'running' ? 'asking' : exchange?.status);
+  const statusText = $derived(
+    exchange?.status === 'running' ? 'asking' : exchange?.status,
+  );
 
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
@@ -20,14 +26,24 @@
   <section class="side-question" aria-label="side question" onkeydown={keydown}>
     <header>
       <span class="label">side question</span>
-      <span class="status" class:failed={exchange.status === 'failed'}>{statusText}</span>
-      <button class="close" aria-label="dismiss side question" onclick={() => void questions.dismiss()}>×</button>
+      <span class="status" class:failed={exchange.status === 'failed'}
+        >{statusText}</span
+      >
+      <button
+        class="close"
+        aria-label="dismiss side question"
+        onclick={() => void questions.dismiss()}>×</button
+      >
     </header>
     <p class="question">{exchange.question}</p>
     {#if exchange.status === 'running'}
-      <p class="body muted" role="status">asking the model beside the main task…</p>
+      <p class="body muted" role="status">
+        asking the model beside the main task…
+      </p>
     {:else if exchange.status === 'answered' && exchange.answer}
-      <div class="body answer nowheel holds-wheel"><Markdown text={exchange.answer} /></div>
+      <div class="body answer nowheel holds-wheel">
+        <Markdown text={exchange.answer} />
+      </div>
     {:else if exchange.status === 'failed'}
       <p class="body error">{exchange.error ?? 'the side question failed'}</p>
     {:else if exchange.status === 'cancelled'}
@@ -38,8 +54,16 @@
     {/if}
     {#if exchange.status === 'answered'}
       <footer>
-        <button class="continue" disabled={questions.continuing} onclick={() => void questions.continueInNewSession(onopen)}>
-          {questions.continuing ? 'opening…' : exchange.continuation_session_id ? 'open continued session' : 'continue in new session'}
+        <button
+          class="continue"
+          disabled={questions.continuing}
+          onclick={() => void questions.continueInNewSession(onopen)}
+        >
+          {questions.continuing
+            ? 'opening…'
+            : exchange.continuation_session_id
+              ? 'open continued session'
+              : 'continue in new session'}
         </button>
       </footer>
     {/if}

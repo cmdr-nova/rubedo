@@ -40,10 +40,13 @@ monitor_count(Pid) ->
 %% This test unlinks the writer to observe its failure. Teardown must also
 %% stop it when the assertion that it died is the assertion that fails.
 with_store_cleanup(Writer, Path, Run) ->
-    try Run()
+    try
+        Run()
     after
         Monitor = monitor(process, Writer),
         exit(Writer, kill),
-        receive {'DOWN', Monitor, process, Writer, _} -> ok end,
+        receive
+            {'DOWN', Monitor, process, Writer, _} -> ok
+        end,
         albedo_runtime_test_support:cleanup(Path)
     end.

@@ -1,18 +1,26 @@
 # Robot documentation
 
-Implementation references for models and engineers working on Albedo. The pages link related topics and the code that owns each contract.
+Implementation references for models and engineers working on Albedo. The pages
+link related topics and the code that owns each contract.
 
-[Change Albedo](contributing.md) collects the project rules for ownership, runtime helpers, lifecycle, storage, providers, and testing. Topic pages add guidance specific to their interfaces.
+[Change Albedo](contributing.md) collects the project rules for ownership,
+runtime helpers, lifecycle, storage, providers, and testing. Topic pages add
+guidance specific to their interfaces.
 
-For documentation changes, follow the [wiki authoring instructions](AGENTS.md) and the [repository agent instructions](../AGENTS.md).
+For documentation changes, follow the [wiki authoring instructions](AGENTS.md)
+and the [repository agent instructions](../AGENTS.md).
 
 ## API and operator guides
 
-- [HTTP API behavior](../docs/http-api-design.md): shared rules and links to session, stream, and extension contracts.
+- [HTTP API behavior](../docs/http-api-design.md): shared rules and links to
+  session, stream, and extension contracts.
 - [OpenAPI](../docs/openapi.yaml): exact routes, variants, fields, and bounds.
-- [Change the HTTP API](../docs/contributing-api.md): contribution rules and validation.
-- [Daemon lifecycle](../docs/daemon-lifecycle.md): attachment, local startup, and native services.
-- [Home-manager](../docs/home-manager.md): declarative settings and service ownership.
+- [Change the HTTP API](../docs/contributing-api.md): contribution rules and
+  validation.
+- [Daemon lifecycle](../docs/daemon-lifecycle.md): attachment, local startup,
+  and native services.
+- [Home-manager](../docs/home-manager.md): declarative settings and service
+  ownership.
 - [Documentation index](../docs/readme.md): API, client, and operator guides.
 
 ## Runtime and sessions
@@ -32,7 +40,8 @@ For documentation changes, follow the [wiki authoring instructions](AGENTS.md) a
 - [Context](context.md): request inspection and accounting.
 - [Compaction](compaction.md): projections, strategies, and retained history.
 - [Files](files.md): reading, editing, and searching files.
-- [Artifacts](artifacts.md): versioned content, previews, and client communication.
+- [Artifacts](artifacts.md): versioned content, previews, and client
+  communication.
 - [Command shims](shims.md): Nix and Cargo wrappers on job `PATH`.
 - [Direnv](direnv.md): workspace environment updates.
 
@@ -51,7 +60,8 @@ For documentation changes, follow the [wiki authoring instructions](AGENTS.md) a
 
 - [Authentication](auth.md): provider credentials and sign-in.
 - [Models](models.md): catalogs, model selection, and limits.
-- [Provider requests](provider-requests.md): transport, recorded attempts, and usage.
+- [Provider requests](provider-requests.md): transport, recorded attempts, and
+  usage.
 - [Proxy](proxy.md): the OpenAI-compatible endpoint and request translation.
 - [Quota](quota.md): account readings and polling.
 - [Usage feed](usage-feed.md): the usage-core driver and consumers.
@@ -61,7 +71,8 @@ For documentation changes, follow the [wiki authoring instructions](AGENTS.md) a
 ## Clients and integrations
 
 - [TUI](tui.md): terminal client state, views, and rendering.
-- [Change a terminal screen](tui-contributing.md): shared components, keys, confirmations, and asynchronous requests.
+- [Change a terminal screen](tui-contributing.md): shared components, keys,
+  confirmations, and asynchronous requests.
 - [Web client](web.md): browser state and the local web server.
 - [ACP](acp.md): editor attachment, prompts, output, and MCP overlays.
 - [Webhooks](webhooks.md): signed intake and session delivery.

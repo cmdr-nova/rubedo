@@ -5,7 +5,10 @@ export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
  * and the BSDs (`X11` names those too). Android's agent says Linux as well, and
  * ChromeOS's says X11.
  */
-export const altSwitchesTabs = /Firefox\//.test(navigator.userAgent) && /X11|Linux/.test(navigator.userAgent) && !/Android|CrOS/.test(navigator.userAgent);
+export const altSwitchesTabs =
+  /Firefox\//.test(navigator.userAgent) &&
+  /X11|Linux/.test(navigator.userAgent) &&
+  !/Android|CrOS/.test(navigator.userAgent);
 
 /** How the platform's command key reads next to a letter: ⌘K or Ctrl K. */
 export function shortcut(key: string): string {
@@ -36,7 +39,11 @@ export const redo = mac ? '⇧⌘Z' : 'Ctrl Y';
  * bar (which shows only what nothing on screen does): `where` limits one to
  * the bar or to the pane.
  */
-export const canvasKeys: { keys: string[]; does: string; where?: 'bar' | 'pane' }[] = [
+export const canvasKeys: {
+  keys: string[];
+  does: string;
+  where?: 'bar' | 'pane';
+}[] = [
   { keys: ['spc', 'grab'], does: 'pan' },
   { keys: [option(), 'move'], does: 'move window' },
   { keys: [command, 'scroll'], does: 'zoom' },
@@ -55,5 +62,9 @@ export const canvasKeys: { keys: string[]; does: string; where?: 'bar' | 'pane' 
 /** Whether a key press belongs to a text field rather than to the app. */
 export function typing(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement | null;
-  return !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+  return (
+    !!target &&
+    (target.isContentEditable ||
+      /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  );
 }

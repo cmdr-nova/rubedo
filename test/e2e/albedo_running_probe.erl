@@ -3,10 +3,11 @@
 -export([state/1, close/1]).
 
 state(Id) ->
-    Records = case ets:whereis(albedo_running) of
-        undefined -> [];
-        _ -> ets:lookup(albedo_running, Id)
-    end,
+    Records =
+        case ets:whereis(albedo_running) of
+            undefined -> [];
+            _ -> ets:lookup(albedo_running, Id)
+        end,
     json:encode(#{running => albedo_bus:running(Id), records => length(Records)}).
 
 close(Id) ->

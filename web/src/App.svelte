@@ -8,7 +8,15 @@
   import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
   import { frameOf, paneTrail } from './lib/tiles/tree';
   import { ago, place, rank, sessionPlace } from './lib/format';
-  import { altSwitchesTabs, boardJumpKey, command, option, redo, shortcut, typing } from './lib/keys';
+  import {
+    altSwitchesTabs,
+    boardJumpKey,
+    command,
+    option,
+    redo,
+    shortcut,
+    typing,
+  } from './lib/keys';
   import Palette, { itemLabel, type Item } from './lib/Palette.svelte';
   import { prefs } from './lib/prefs.svelte';
   import { busy } from './lib/live.svelte';
@@ -77,7 +85,11 @@
 
   // The palette finds artifacts too, so the list is read whenever it opens.
   $effect(() => {
-    if (paletteOpen || gallery) listArtifacts().then((found) => (shelf = found), () => {});
+    if (paletteOpen || gallery)
+      listArtifacts().then(
+        (found) => (shelf = found),
+        () => {},
+      );
   });
 
   $effect(() => localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed'));
@@ -111,13 +123,18 @@
   function edge(event: PointerEvent) {
     if (railOpen || peek) return;
     const canvas = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const x = prefs.sidebarRight ? canvas.right - event.clientX : event.clientX - canvas.left;
+    const x = prefs.sidebarRight
+      ? canvas.right - event.clientX
+      : event.clientX - canvas.left;
     const dt = event.timeStamp - heading.t;
     const toward = dt > 0 && dt < 100 ? Math.max(0, (heading.x - x) / dt) : 0;
     heading.speed = heading.speed * 0.5 + toward * 0.5;
     heading.x = x;
     heading.t = event.timeStamp;
-    const reach = Math.min(PEEK_FLICK_EDGE, PEEK_EDGE + heading.speed * PEEK_PER_SPEED);
+    const reach = Math.min(
+      PEEK_FLICK_EDGE,
+      PEEK_EDGE + heading.speed * PEEK_PER_SPEED,
+    );
     if (x <= reach && !event.buttons) peek = true;
   }
 
@@ -127,7 +144,9 @@
       return;
     }
     const card = peekEl.getBoundingClientRect();
-    const beside = prefs.sidebarRight ? event.clientX >= card.left - PEEK_NEAR : event.clientX <= card.right + PEEK_NEAR;
+    const beside = prefs.sidebarRight
+      ? event.clientX >= card.left - PEEK_NEAR
+      : event.clientX <= card.right + PEEK_NEAR;
     pointerNear = beside && event.clientY <= card.bottom + PEEK_NEAR;
     if (pointerNear) clearTimeout(peekTimer);
     else unpeek();
@@ -152,67 +171,300 @@
   function openTerminal(cwd?: string, sessionId?: string) {
     const id = boards.board?.selected;
     const selected = id ? boards.board?.windows[id] : undefined;
-    const session = selected?.type === 'session' ? sessions.byId.get(selected.data.sessionId) : undefined;
+    const session =
+      selected?.type === 'session'
+        ? sessions.byId.get(selected.data.sessionId)
+        : undefined;
     const targetCwd = cwd ?? session?.workspace ?? undefined;
     const targetSessionId = sessionId ?? session?.id ?? undefined;
-    boards.board?.openPty({ cwd: targetCwd, sessionId: targetSessionId, parent: selected?.id });
+    boards.board?.openPty({
+      cwd: targetCwd,
+      sessionId: targetSessionId,
+      parent: selected?.id,
+    });
   }
 
-  const ARROWS: Record<Direction, string> = { left: '←', right: '→', up: '↑', down: '↓' };
-  const TOWARD: Record<string, Direction | undefined> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  const ARROWS: Record<Direction, string> = {
+    left: '←',
+    right: '→',
+    up: '↑',
+    down: '↓',
+  };
+  const TOWARD: Record<string, Direction | undefined> = {
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+  };
 
   /** `canvas`: only offered on a board with a canvas, which it works on. */
   const commands: (Omit<Item, 'kind' | 'key'> & { canvas?: boolean })[] = [
-    { category: 'session', label: 'new', hint: 'S', run: () => (newOpen = true) },
-    { category: 'terminal', label: 'new', hint: 'T', run: () => openTerminal() },
+    {
+      category: 'session',
+      label: 'new',
+      hint: 'S',
+      run: () => (newOpen = true),
+    },
+    {
+      category: 'terminal',
+      label: 'new',
+      hint: 'T',
+      run: () => openTerminal(),
+    },
     { category: 'board', label: 'new', hint: 'B', run: () => boards.create() },
-    { category: 'board', label: 'rename', hint: 'F2', run: () => (boards.renaming = boards.active) },
+    {
+      category: 'board',
+      label: 'rename',
+      hint: 'F2',
+      run: () => (boards.renaming = boards.active),
+    },
     { category: 'board', label: 'next', hint: '⇧]', run: () => boards.step(1) },
-    { category: 'board', label: 'previous', hint: '⇧[', run: () => boards.step(-1) },
-    { category: 'board', label: 'close tab', hint: '⇧W', run: () => boards.active && boards.close(boards.active) },
-    { category: 'board', label: 'delete', run: () => boards.active && boards.delete(boards.active) },
-    { category: 'note', label: 'new', hint: 'N', run: () => boards.board?.noteAt() },
-    { category: 'note', label: 'send all', detail: 'each chat gets its own as one message', run: () => boards.board && sendAllNotes(boards.board) },
-    { category: 'help', label: 'keyboard shortcuts', hint: '?', run: () => (help = 'keys') },
+    {
+      category: 'board',
+      label: 'previous',
+      hint: '⇧[',
+      run: () => boards.step(-1),
+    },
+    {
+      category: 'board',
+      label: 'close tab',
+      hint: '⇧W',
+      run: () => boards.active && boards.close(boards.active),
+    },
+    {
+      category: 'board',
+      label: 'delete',
+      run: () => boards.active && boards.delete(boards.active),
+    },
+    {
+      category: 'note',
+      label: 'new',
+      hint: 'N',
+      run: () => boards.board?.noteAt(),
+    },
+    {
+      category: 'note',
+      label: 'send all',
+      detail: 'each chat gets its own as one message',
+      run: () => boards.board && sendAllNotes(boards.board),
+    },
+    {
+      category: 'help',
+      label: 'keyboard shortcuts',
+      hint: '?',
+      run: () => (help = 'keys'),
+    },
     { category: 'help', label: 'about albedo', run: () => (help = 'about') },
-    { category: 'canvas', label: 'fit all windows', hint: '⇧1', canvas: true, run: () => boards.board?.fit() },
-    { category: 'canvas', label: 'zoom to 100%', hint: '⇧0', canvas: true, run: () => boards.board?.zoomTo(1) },
-    { category: 'window', label: 'zoom in', hint: option('+'), run: () => zoomSelectedWindow(1) },
-    { category: 'window', label: 'zoom out', hint: option('−'), run: () => zoomSelectedWindow(-1) },
-    { category: 'window', label: 'zoom to 100%', hint: option('0'), run: () => zoomSelectedWindow(0) },
-    ...(Object.entries(ARROWS) as [Direction, string][]).flatMap(([toward, arrow]) => [
-      { category: 'pane', label: `move ${toward}`, hint: option(`⇧${arrow}`), detail: 'past its neighbour, into tabs or a split, out at an edge', run: () => moveSelected(toward) },
-      { category: 'window', label: `swap ${toward}`, hint: option(`⌃${arrow}`), detail: 'with the window that way', run: () => swapWindow(toward) },
-    ]),
-    { category: 'window', label: 'pick by letter', hint: option('/'), detail: 'a letter swaps it with this one, ⇧ letter joins it as a tab', run: () => startPick() },
-    { category: 'layout', label: 'preselect where the next window goes', hint: option('P'), detail: 'then an arrow: that side of this pane', run: () => arm() },
-    { category: 'layout', label: 'clear the preselection', hint: 'Esc', run: () => boards.board && (boards.board.presel = null) },
-    { category: 'pane', label: 'focus', hint: option('F'), detail: 'it fills the board for now; the rest waits behind it', run: () => toggleExpanded() },
-    { category: 'pane', label: 'unfocus', hint: 'Esc', detail: 'back to the whole board', run: () => boards.board?.collapse() },
-    { category: 'layout', label: 'make section', hint: option('G'), detail: `of what is ${command}-clicked: title bars, section headers, a canvas`, run: () => makeSection() },
-    { category: 'layout', label: 'undo', hint: shortcut('Z'), run: () => boards.board?.undo() },
-    { category: 'layout', label: 'redo', hint: redo, run: () => boards.board?.redo() },
+    {
+      category: 'canvas',
+      label: 'fit all windows',
+      hint: '⇧1',
+      canvas: true,
+      run: () => boards.board?.fit(),
+    },
+    {
+      category: 'canvas',
+      label: 'zoom to 100%',
+      hint: '⇧0',
+      canvas: true,
+      run: () => boards.board?.zoomTo(1),
+    },
+    {
+      category: 'window',
+      label: 'zoom in',
+      hint: option('+'),
+      run: () => zoomSelectedWindow(1),
+    },
+    {
+      category: 'window',
+      label: 'zoom out',
+      hint: option('−'),
+      run: () => zoomSelectedWindow(-1),
+    },
+    {
+      category: 'window',
+      label: 'zoom to 100%',
+      hint: option('0'),
+      run: () => zoomSelectedWindow(0),
+    },
+    ...(Object.entries(ARROWS) as [Direction, string][]).flatMap(
+      ([toward, arrow]) => [
+        {
+          category: 'pane',
+          label: `move ${toward}`,
+          hint: option(`⇧${arrow}`),
+          detail: 'past its neighbour, into tabs or a split, out at an edge',
+          run: () => moveSelected(toward),
+        },
+        {
+          category: 'window',
+          label: `swap ${toward}`,
+          hint: option(`⌃${arrow}`),
+          detail: 'with the window that way',
+          run: () => swapWindow(toward),
+        },
+      ],
+    ),
+    {
+      category: 'window',
+      label: 'pick by letter',
+      hint: option('/'),
+      detail: 'a letter swaps it with this one, ⇧ letter joins it as a tab',
+      run: () => startPick(),
+    },
+    {
+      category: 'layout',
+      label: 'preselect where the next window goes',
+      hint: option('P'),
+      detail: 'then an arrow: that side of this pane',
+      run: () => arm(),
+    },
+    {
+      category: 'layout',
+      label: 'clear the preselection',
+      hint: 'Esc',
+      run: () => boards.board && (boards.board.presel = null),
+    },
+    {
+      category: 'pane',
+      label: 'focus',
+      hint: option('F'),
+      detail: 'it fills the board for now; the rest waits behind it',
+      run: () => toggleExpanded(),
+    },
+    {
+      category: 'pane',
+      label: 'unfocus',
+      hint: 'Esc',
+      detail: 'back to the whole board',
+      run: () => boards.board?.collapse(),
+    },
+    {
+      category: 'layout',
+      label: 'make section',
+      hint: option('G'),
+      detail: `of what is ${command}-clicked: title bars, section headers, a canvas`,
+      run: () => makeSection(),
+    },
+    {
+      category: 'layout',
+      label: 'undo',
+      hint: shortcut('Z'),
+      run: () => boards.board?.undo(),
+    },
+    {
+      category: 'layout',
+      label: 'redo',
+      hint: redo,
+      run: () => boards.board?.redo(),
+    },
     { category: 'window', label: 'next', run: () => boards.board?.step(1) },
-    { category: 'window', label: 'previous', run: () => boards.board?.step(-1) },
-    { category: 'layout', label: 'canvas', detail: 'windows anywhere on a plane', run: () => boards.board?.setRoot('canvas') },
-    { category: 'layout', label: 'tiles', detail: 'windows side by side, filling the board', run: () => boards.board?.setRoot('split') },
-    { category: 'layout', label: 'tabs', detail: 'one window at a time', run: () => boards.board?.setRoot('tabs') },
-    { category: 'canvas', label: 'new beside this window', run: () => canvasBeside() },
-    { category: 'canvas', label: 'new on this canvas', detail: 'panned and zoomed on its own; windows drag in and out', canvas: true, run: () => boards.board?.addCanvasOn() },
-    { category: 'pane', label: 'close', hint: 'W', detail: 'the selected window, section or canvas, with everything in it', run: () => closeSelected() },
-    { category: 'pane', label: 'move to a new board', detail: 'what is picked, else the selected pane, with everything in it', run: () => toNewBoard() },
-    { category: 'pane', label: 'pop out', detail: 'the selected window, section or canvas, into a browser window of its own; closing that puts it back', run: () => popOutSelected() },
-    { category: 'canvas', label: 'toggle overview map', hint: 'M', canvas: true, run: () => boards.board?.toggleMap() },
-    { category: 'session', label: 'toggle sidebar', hint: '[', run: () => (railOpen = !railOpen) },
-    { category: 'session', label: 'filter', hint: '/', run: () => focusFilter() },
+    {
+      category: 'window',
+      label: 'previous',
+      run: () => boards.board?.step(-1),
+    },
+    {
+      category: 'layout',
+      label: 'canvas',
+      detail: 'windows anywhere on a plane',
+      run: () => boards.board?.setRoot('canvas'),
+    },
+    {
+      category: 'layout',
+      label: 'tiles',
+      detail: 'windows side by side, filling the board',
+      run: () => boards.board?.setRoot('split'),
+    },
+    {
+      category: 'layout',
+      label: 'tabs',
+      detail: 'one window at a time',
+      run: () => boards.board?.setRoot('tabs'),
+    },
+    {
+      category: 'canvas',
+      label: 'new beside this window',
+      run: () => canvasBeside(),
+    },
+    {
+      category: 'canvas',
+      label: 'new on this canvas',
+      detail: 'panned and zoomed on its own; windows drag in and out',
+      canvas: true,
+      run: () => boards.board?.addCanvasOn(),
+    },
+    {
+      category: 'pane',
+      label: 'close',
+      hint: 'W',
+      detail: 'the selected window, section or canvas, with everything in it',
+      run: () => closeSelected(),
+    },
+    {
+      category: 'pane',
+      label: 'move to a new board',
+      detail: 'what is picked, else the selected pane, with everything in it',
+      run: () => toNewBoard(),
+    },
+    {
+      category: 'pane',
+      label: 'pop out',
+      detail:
+        'the selected window, section or canvas, into a browser window of its own; closing that puts it back',
+      run: () => popOutSelected(),
+    },
+    {
+      category: 'canvas',
+      label: 'toggle overview map',
+      hint: 'M',
+      canvas: true,
+      run: () => boards.board?.toggleMap(),
+    },
+    {
+      category: 'session',
+      label: 'toggle sidebar',
+      hint: '[',
+      run: () => (railOpen = !railOpen),
+    },
+    {
+      category: 'session',
+      label: 'filter',
+      hint: '/',
+      run: () => focusFilter(),
+    },
     { category: 'session', label: 'extensions', run: openExtensions },
-    { category: 'session', label: 'refresh', hint: 'R', run: () => sessions.refresh() },
-    { category: 'settings', label: 'open', hint: shortcut(','), run: openSettings },
-    { category: 'usage', label: 'open', detail: 'what the provider calls used, and what is left of each limit', run: openUsage },
-    { category: 'theme', label: 'follow the system', run: () => (prefs.theme = 'system') },
+    {
+      category: 'session',
+      label: 'refresh',
+      hint: 'R',
+      run: () => sessions.refresh(),
+    },
+    {
+      category: 'settings',
+      label: 'open',
+      hint: shortcut(','),
+      run: openSettings,
+    },
+    {
+      category: 'usage',
+      label: 'open',
+      detail: 'what the provider calls used, and what is left of each limit',
+      run: openUsage,
+    },
+    {
+      category: 'theme',
+      label: 'follow the system',
+      run: () => (prefs.theme = 'system'),
+    },
     { category: 'theme', label: 'light', run: () => (prefs.theme = 'light') },
     { category: 'theme', label: 'dark', run: () => (prefs.theme = 'dark') },
-    { category: 'artifact', label: 'open…', hint: 'A', run: () => (gallery = 'open') },
+    {
+      category: 'artifact',
+      label: 'open…',
+      hint: 'A',
+      run: () => (gallery = 'open'),
+    },
     { category: 'artifact', label: 'delete…', run: () => (gallery = 'delete') },
   ];
 
@@ -220,7 +472,12 @@
   function openArtifact(artifact: Artifact) {
     const chat = `session:${artifact.session_id}`;
     const parent = boards.board?.windows[chat] ? chat : undefined;
-    boards.board?.openArtifact(artifact.id, artifact.session_id, artifact.version, parent);
+    boards.board?.openArtifact(
+      artifact.id,
+      artifact.session_id,
+      artifact.version,
+      parent,
+    );
   }
 
   async function removeArtifact(artifact: Artifact) {
@@ -231,14 +488,25 @@
   }
 
   function artifactItems(query: string, deleting = false): Item[] {
-    return rank(shelf, query, (artifact) => [artifact.title, artifact.session_name ?? '', `artifact: ${artifact.title}`], true).map<Item>((artifact) => ({
+    return rank(
+      shelf,
+      query,
+      (artifact) => [
+        artifact.title,
+        artifact.session_name ?? '',
+        `artifact: ${artifact.title}`,
+      ],
+      true,
+    ).map<Item>((artifact) => ({
       key: `artifact:${artifact.id}`,
       kind: 'artifact',
       category: 'artifact',
       label: deleting ? `delete “${artifact.title}”` : artifact.title,
       detail: [
         artifact.versions > 1 ? `v${artifact.version}` : '',
-        artifact.session_deleted ? 'from a deleted session' : artifact.session_name || place(artifact.workspace),
+        artifact.session_deleted
+          ? 'from a deleted session'
+          : artifact.session_name || place(artifact.workspace),
         ago(new Date(artifact.updated_at).toISOString()),
       ]
         .filter(Boolean)
@@ -251,7 +519,11 @@
     const found = rank(
       sessions.list.filter((session) => !session.preferences.archived),
       query,
-      (session) => [session.name, place(session.workspace), `session: ${session.name}`],
+      (session) => [
+        session.name,
+        place(session.workspace),
+        `session: ${session.name}`,
+      ],
       true,
     )
       .slice(0, 60)
@@ -263,11 +535,35 @@
         detail: `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));
-    const jump = boards.tabs.map((entry, index) => ({ key: `board:${entry.id}`, category: 'board', label: `show ${entry.name}`, hint: index < 9 ? boardJumpKey(String(index + 1)) : undefined, run: () => boards.show(entry.id) }));
-    const reopen = boards.closed.map((entry) => ({ key: `board:${entry.id}`, category: 'board', label: `open ${entry.name}`, run: () => boards.show(entry.id) }));
-    const offered = boards.board?.canvas ? commands : commands.filter((command) => !command.canvas);
-    const actions = rank([...offered, ...jump, ...reopen], query, itemLabel, true).map<Item>((command) => ({ key: `command:${itemLabel(command)}`, kind: 'command', ...command }));
-    return query ? [...found, ...artifactItems(query).slice(0, 20), ...actions] : [...found, ...actions];
+    const jump = boards.tabs.map((entry, index) => ({
+      key: `board:${entry.id}`,
+      category: 'board',
+      label: `show ${entry.name}`,
+      hint: index < 9 ? boardJumpKey(String(index + 1)) : undefined,
+      run: () => boards.show(entry.id),
+    }));
+    const reopen = boards.closed.map((entry) => ({
+      key: `board:${entry.id}`,
+      category: 'board',
+      label: `open ${entry.name}`,
+      run: () => boards.show(entry.id),
+    }));
+    const offered = boards.board?.canvas
+      ? commands
+      : commands.filter((command) => !command.canvas);
+    const actions = rank(
+      [...offered, ...jump, ...reopen],
+      query,
+      itemLabel,
+      true,
+    ).map<Item>((command) => ({
+      key: `command:${itemLabel(command)}`,
+      kind: 'command',
+      ...command,
+    }));
+    return query
+      ? [...found, ...artifactItems(query).slice(0, 20), ...actions]
+      : [...found, ...actions];
   }
 
   function openExtensions() {
@@ -281,8 +577,10 @@
   /** The palette's search: everything, or after `>` only commands, after `@` only sessions, as in VS Code's quick open. */
   function searchPalette(query: string): Item[] {
     const [mark, rest] = [query[0], query.slice(1).trimStart()];
-    if (mark === '>') return searchEverything(rest).filter((item) => item.kind === 'command');
-    if (mark === '@') return searchEverything(rest).filter((item) => item.kind === 'session');
+    if (mark === '>')
+      return searchEverything(rest).filter((item) => item.kind === 'command');
+    if (mark === '@')
+      return searchEverything(rest).filter((item) => item.kind === 'session');
     return searchEverything(query);
   }
 
@@ -293,8 +591,10 @@
     if (board.selected) return board.selected;
     const hovered =
       document.querySelector<HTMLElement>('.window-slot:hover')?.dataset.id ??
-      document.querySelector<HTMLElement>('.section-head[data-pane]:hover')?.dataset.pane ??
-      document.querySelector<HTMLElement>('.canvas-tile.nested:hover')?.dataset.tile;
+      document.querySelector<HTMLElement>('.section-head[data-pane]:hover')
+        ?.dataset.pane ??
+      document.querySelector<HTMLElement>('.canvas-tile.nested:hover')?.dataset
+        .tile;
     if (hovered) return hovered;
     return board.list.length === 1 ? board.list[0].id : null;
   }
@@ -338,11 +638,17 @@
     const id = targetPane();
     if (!board || !id) return;
     const window = !!board.windows[id];
-    if (window && board.placeOf(id) === 'canvas') return say(`alone on a canvas: drag it, or ${option('⌃')} an arrow to swap`);
-    if (!window && paneTrail(board.root, id)?.at(-2)?.kind === 'canvas') return say('on a canvas: drag it by its header');
+    if (window && board.placeOf(id) === 'canvas')
+      return say(
+        `alone on a canvas: drag it, or ${option('⌃')} an arrow to swap`,
+      );
+    if (!window && paneTrail(board.root, id)?.at(-2)?.kind === 'canvas')
+      return say('on a canvas: drag it by its header');
     arrange((board) => {
       const move = moveToward(board.root, id, sideOf[toward]);
-      return move && board.move(id, move.target, move.where, { index: move.index });
+      return (
+        move && board.move(id, move.target, move.where, { index: move.index })
+      );
     }, 'already at the edge');
   }
 
@@ -352,7 +658,10 @@
     const window = board?.selected;
     if (!board || !window) return;
     if (!board.windows[window]) return say('only windows swap');
-    const other = nearest(board, toward, { skip: (id) => board.windows[id]?.type === 'note', beyond: true });
+    const other = nearest(board, toward, {
+      skip: (id) => board.windows[id]?.type === 'note',
+      beyond: true,
+    });
     if (!other) return say('no window that way');
     arrange((board) => board.swap(window, other), 'no window that way');
   }
@@ -383,15 +692,24 @@
     if (presel) {
       board.presel = null;
       const target = frameOf(board.root, presel.pane);
-      if (target && picked !== presel.pane) arrange((board) => board.move(picked, target.id, presel.side), 'it is already there');
+      if (target && picked !== presel.pane)
+        arrange(
+          (board) => board.move(picked, target.id, presel.side),
+          'it is already there',
+        );
       return;
     }
     if (!window || picked === window) return say('that is this window');
     if (!join && !board.windows[window]) return say('only windows swap');
-    if (!join) return arrange((board) => board.swap(window, picked), 'nothing to swap');
+    if (!join)
+      return arrange((board) => board.swap(window, picked), 'nothing to swap');
     const target = frameOf(board.root, picked);
-    if (!target || target === frameOf(board.root, window)) return say('already together');
-    arrange((board) => board.move(window, target.id, 'tab'), 'already together');
+    if (!target || target === frameOf(board.root, window))
+      return say('already together');
+    arrange(
+      (board) => board.move(window, target.id, 'tab'),
+      'already together',
+    );
   }
 
   /** A canvas's key: on the canvas it works on, or a word that there is none. */
@@ -406,7 +724,8 @@
     const board = boards.board;
     const id = board?.expanded ?? targetPane();
     if (!board || !id) return say('select a pane first');
-    if (!board.expandable(id)) return say('nothing else to fill the board over');
+    if (!board.expandable(id))
+      return say('nothing else to fill the board over');
     board.toggleExpanded(id);
   }
 
@@ -422,26 +741,36 @@
       if (picks) picks = null;
       else if (arming) arming = false;
       else if (boards.board?.picked.size) boards.board.unpick();
-      else if (boards.board?.presel) (boards.board.presel = null), say('preselection cleared');
+      else if (boards.board?.presel)
+        ((boards.board.presel = null), say('preselection cleared'));
       else if (boards.board?.expanded) boards.board.collapse();
       else return false;
       return true;
     }
-    if (picks && /^Key[A-Z]$/.test(event.code) && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    if (
+      picks &&
+      /^Key[A-Z]$/.test(event.code) &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
       pick(event.code.slice(3).toLowerCase(), event.shiftKey);
       return true;
     }
     if (arming && toward) {
       const board = boards.board;
       arming = false;
-      if (board?.selected) board.presel = { pane: board.selected, side: sideOf[toward] };
+      if (board?.selected)
+        board.presel = { pane: board.selected, side: sideOf[toward] };
       return true;
     }
     if (!event.altKey || event.metaKey) return false;
     if (event.code === 'Slash') startPick();
     else if (event.code === 'KeyP') arm();
-    else if (event.code === 'KeyG' && !event.shiftKey && !event.ctrlKey) makeSection();
-    else if (event.code === 'KeyF' && !event.shiftKey && !event.ctrlKey) toggleExpanded();
+    else if (event.code === 'KeyG' && !event.shiftKey && !event.ctrlKey)
+      makeSection();
+    else if (event.code === 'KeyF' && !event.shiftKey && !event.ctrlKey)
+      toggleExpanded();
     else if (toward && event.shiftKey && !event.ctrlKey) moveSelected(toward);
     else if (toward && event.ctrlKey && !event.shiftKey) swapWindow(toward);
     else return false;
@@ -451,7 +780,8 @@
   /** ⌘Z or Ctrl+Z undoes a layout change; ⇧⌘Z, Ctrl+⇧Z or Ctrl+Y redoes it. */
   function undoKey(event: KeyboardEvent): boolean {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
-    if (event.code === 'KeyZ') event.shiftKey ? boards.board?.redo() : boards.board?.undo();
+    if (event.code === 'KeyZ')
+      event.shiftKey ? boards.board?.redo() : boards.board?.undo();
     else if (event.code === 'KeyY' && event.ctrlKey) boards.board?.redo();
     else return false;
     return true;
@@ -476,7 +806,9 @@
     const board = boards.board;
     if (!board) return;
     const picked = [...board.picked];
-    const ids = picked.length ? picked : [targetPane()].filter((id): id is string => !!id);
+    const ids = picked.length
+      ? picked
+      : [targetPane()].filter((id): id is string => !!id);
     if (!ids.length) return say('select a pane first');
     board.unpick();
     if (!boards.popToBoard(ids)) say('that is the whole board already');
@@ -492,7 +824,9 @@
     const id = targetWindowId();
     if (!id) return false;
     const node = slotOf(id);
-    const field = node?.querySelector<HTMLElement>('.editor, textarea, input[type="search"], input[type="text"]');
+    const field = node?.querySelector<HTMLElement>(
+      '.editor, textarea, input[type="search"], input[type="text"]',
+    );
     if (!field) return false;
     field.focus();
     return true;
@@ -505,7 +839,11 @@
   function boardKey(event: KeyboardEvent) {
     if (event.metaKey || event.ctrlKey) {
       const k = event.key.toLowerCase();
-      if (!event.shiftKey && !event.altKey && (k === 'k' || event.code === 'KeyK')) {
+      if (
+        !event.shiftKey &&
+        !event.altKey &&
+        (k === 'k' || event.code === 'KeyK')
+      ) {
         event.preventDefault();
         event.stopPropagation();
         settingsOpen = false;
@@ -515,7 +853,11 @@
         paletteOpen = !paletteOpen;
         return;
       }
-      if (event.shiftKey && !event.altKey && (k === 'p' || event.code === 'KeyP')) {
+      if (
+        event.shiftKey &&
+        !event.altKey &&
+        (k === 'p' || event.code === 'KeyP')
+      ) {
         event.preventDefault();
         event.stopPropagation();
         settingsOpen = false;
@@ -534,10 +876,19 @@
         return;
       }
     }
-    const held = altSwitchesTabs ? event.ctrlKey && !event.altKey : event.altKey && !event.ctrlKey;
-    if (!held || event.metaKey || event.shiftKey || !/^(Digit|Numpad)[1-9]$/.test(event.code)) return;
+    const held = altSwitchesTabs
+      ? event.ctrlKey && !event.altKey
+      : event.altKey && !event.ctrlKey;
+    if (
+      !held ||
+      event.metaKey ||
+      event.shiftKey ||
+      !/^(Digit|Numpad)[1-9]$/.test(event.code)
+    )
+      return;
     if ((event.target as Element | null)?.closest('.pty-view')) return;
-    if (event.altKey && typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key)) return;
+    if (event.altKey && typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key))
+      return;
     event.preventDefault();
     event.stopPropagation();
     const tab = boards.tabs[Number(event.code.at(-1)) - 1];
@@ -546,15 +897,33 @@
 
   function keydown(event: KeyboardEvent) {
     if (settingsOpen) return;
-    if (paletteOpen || gallery || newOpen || layout.focus || typing(event)) return;
+    if (paletteOpen || gallery || newOpen || layout.focus || typing(event))
+      return;
     if (layoutKey(event) || undoKey(event)) return event.preventDefault();
     if (event.metaKey || event.ctrlKey) return;
     if (event.altKey) {
       const toward = TOWARD[event.key];
       if (toward) focusWindow(toward);
-      else if (event.code === 'Equal' || event.code === 'NumpadAdd' || event.key === '+' || event.key === '=') zoomSelectedWindow(1);
-      else if (event.code === 'Minus' || event.code === 'NumpadSubtract' || event.key === '-' || event.key === '_') zoomSelectedWindow(-1);
-      else if (event.code === 'Digit0' || event.code === 'Numpad0' || event.key === '0') zoomSelectedWindow(0);
+      else if (
+        event.code === 'Equal' ||
+        event.code === 'NumpadAdd' ||
+        event.key === '+' ||
+        event.key === '='
+      )
+        zoomSelectedWindow(1);
+      else if (
+        event.code === 'Minus' ||
+        event.code === 'NumpadSubtract' ||
+        event.key === '-' ||
+        event.key === '_'
+      )
+        zoomSelectedWindow(-1);
+      else if (
+        event.code === 'Digit0' ||
+        event.code === 'Numpad0' ||
+        event.key === '0'
+      )
+        zoomSelectedWindow(0);
       else return;
       return event.preventDefault();
     }
@@ -562,9 +931,12 @@
     else if (event.key === '{') boards.step(-1);
     else if (event.key === '}') boards.step(1);
     else if (event.key === 'F2') boards.renaming = boards.active;
-    else if (event.key === '!' && event.code === 'Digit1') onCanvas((board) => board.fit());
-    else if (event.key === ')' && event.code === 'Digit0') onCanvas((board) => board.zoomTo(1));
-    else if (event.key === 's' || event.key === 'c' || event.key === 'N') newOpen = true;
+    else if (event.key === '!' && event.code === 'Digit1')
+      onCanvas((board) => board.fit());
+    else if (event.key === ')' && event.code === 'Digit0')
+      onCanvas((board) => board.zoomTo(1));
+    else if (event.key === 's' || event.key === 'c' || event.key === 'N')
+      newOpen = true;
     else if (event.key === 't' || event.key === 'T') openTerminal();
     else if (event.key === 'b') boards.create();
     else if (event.key === 'w') closeSelected();
@@ -574,107 +946,245 @@
     else if (event.key === '?') help = help === 'keys' ? null : 'keys';
     else if (event.key === 'm') onCanvas((board) => board.toggleMap());
     else if (event.key === 'n') boards.board?.noteAt();
-    else if (event.key === '+' || event.key === '=') onCanvas((board) => board.stepZoom(1));
-    else if (event.key === '-' || event.key === '_') onCanvas((board) => board.stepZoom(-1));
+    else if (event.key === '+' || event.key === '=')
+      onCanvas((board) => board.stepZoom(1));
+    else if (event.key === '-' || event.key === '_')
+      onCanvas((board) => board.stepZoom(-1));
     else if (event.key === '/') focusFilter();
-    else if (event.key === 'Enter' && (event.target === document.body || (event.target as Element | null)?.closest('.svelte-flow'))) {
+    else if (
+      event.key === 'Enter' &&
+      (event.target === document.body ||
+        (event.target as Element | null)?.closest('.svelte-flow'))
+    ) {
       if (!focusSelectedWindow()) return;
     } else return;
     event.preventDefault();
   }
 
-  const linkLabel = { connecting: 'connecting', online: 'connected', offline: 'daemon unreachable', unauthorized: 'signed out: open the link albedo web printed' };
+  const linkLabel = {
+    connecting: 'connecting',
+    online: 'connected',
+    offline: 'daemon unreachable',
+    unauthorized: 'signed out: open the link albedo web printed',
+  };
 </script>
 
-<svelte:window onkeydowncapture={boardKey} onkeydown={keydown} onpointerdowncapture={() => ((picks = null), (arming = false))} onpointermove={near} onmouseout={(event) => peek && !event.relatedTarget && ((pointerNear = false), unpeek())} />
+<svelte:window
+  onkeydowncapture={boardKey}
+  onkeydown={keydown}
+  onpointerdowncapture={() => ((picks = null), (arming = false))}
+  onpointermove={near}
+  onmouseout={(event) =>
+    peek && !event.relatedTarget && ((pointerNear = false), unpeek())}
+/>
 
 {#if layout.phone}
-  <Phone onsettings={openSettings} onusage={() => (usageSheetOpen = true)} onnew={() => (newOpen = true)} usageOpen={usageSheetOpen} />
+  <Phone
+    onsettings={openSettings}
+    onusage={() => (usageSheetOpen = true)}
+    onnew={() => (newOpen = true)}
+    usageOpen={usageSheetOpen}
+  />
 {:else}
-<div class="shell" class:rail-closed={!railOpen} class:right={prefs.sidebarRight}>
-  <header class="topbar">
-    <div class="start">
-      <button class="icon rail-toggle" aria-label={railOpen ? 'Hide sessions' : 'Show sessions'} title="{railOpen ? 'Hide' : 'Show'} sessions ([)" onclick={() => (railOpen = !railOpen)}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M6.25 3v10" stroke="currentColor" stroke-width="1.3" /></svg>
-        <kbd>[</kbd>
-      </button>
-      <span class="brand"><span class="spark" aria-hidden="true">✦</span> <span class="brand-ink">albedo</span></span>
-    </div>
-    <Tabs />
-    {#if sessions.link !== 'online'}
-      <span class="link" role="status">{linkLabel[sessions.link]}</span>
-    {/if}
-    <div class="end">
-      <button class="icon" data-usage-toggle aria-label="usage and limits" aria-expanded={usageOpen} aria-haspopup="dialog" title="Usage and limits" onclick={() => (usageOpen = !usageOpen)}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-      </button>
-      <button class="command" onclick={() => (paletteOpen = true)}>
-        <span>search</span>
-        <kbd>{shortcut('K')}</kbd>
-      </button>
-      <button class="icon about" data-about-toggle aria-label="about albedo" aria-expanded={help === 'about'} title="about albedo" onclick={() => (help = help === 'about' ? null : 'about')}>
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M6.4 6.3a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" /></svg>
-      </button>
-      <button class="icon" class:on={!!boards.board?.windows.settings} data-settings-toggle aria-label="Settings" aria-pressed={boards.board?.selected === 'settings'} title="Settings ({shortcut(',')})" onclick={openSettings}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
-      </button>
-    </div>
-  </header>
-
-  {#if railOpen}<Rail bind:search onnew={() => (newOpen = true)} />{/if}
-
-  <main onpointermovecapture={edge}>
-    {#if peek}
-      <div
-        class="peek"
-        bind:this={peekEl}
-        onfocusout={(event) => !pointerNear && !peekEl?.contains(event.relatedTarget as Node) && unpeek()}
-      >
-        <Rail bind:search onnew={() => (newOpen = true)} />
+  <div
+    class="shell"
+    class:rail-closed={!railOpen}
+    class:right={prefs.sidebarRight}
+  >
+    <header class="topbar">
+      <div class="start">
+        <button
+          class="icon rail-toggle"
+          aria-label={railOpen ? 'Hide sessions' : 'Show sessions'}
+          title="{railOpen ? 'Hide' : 'Show'} sessions ([)"
+          onclick={() => (railOpen = !railOpen)}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+            ><rect
+              x="2"
+              y="3"
+              width="12"
+              height="10"
+              rx="2.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+            /><path
+              d="M6.25 3v10"
+              stroke="currentColor"
+              stroke-width="1.3"
+            /></svg
+          >
+          <kbd>[</kbd>
+        </button>
+        <span class="brand"
+          ><span class="spark" aria-hidden="true">✦</span>
+          <span class="brand-ink">albedo</span></span
+        >
       </div>
-    {/if}
-    {#if boards.board}
-      {#key boards.board}
-        <BoardView board={boards.board} onpalette={() => (paletteOpen = true)} onnew={() => (newOpen = true)} />
-        <Marks board={boards.board} picks={picks ?? []} {hint} />
-      {/key}
-    {/if}
-  </main>
-  {#if usageOpen}
-    {#await usageMenu() then UsageMenu}<UsageMenu onclose={() => (usageOpen = false)} onwindow={openUsage} />{/await}
-  {/if}
-</div>
+      <Tabs />
+      {#if sessions.link !== 'online'}
+        <span class="link" role="status">{linkLabel[sessions.link]}</span>
+      {/if}
+      <div class="end">
+        <button
+          class="icon"
+          data-usage-toggle
+          aria-label="usage and limits"
+          aria-expanded={usageOpen}
+          aria-haspopup="dialog"
+          title="Usage and limits"
+          onclick={() => (usageOpen = !usageOpen)}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+            ><path
+              d="M3 13V8.5M8 13V3.5M13 13V6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            /></svg
+          >
+        </button>
+        <button class="command" onclick={() => (paletteOpen = true)}>
+          <span>search</span>
+          <kbd>{shortcut('K')}</kbd>
+        </button>
+        <button
+          class="icon about"
+          data-about-toggle
+          aria-label="about albedo"
+          aria-expanded={help === 'about'}
+          title="about albedo"
+          onclick={() => (help = help === 'about' ? null : 'about')}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+            ><circle
+              cx="8"
+              cy="8"
+              r="6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+            /><path
+              d="M6.4 6.3a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linecap="round"
+            /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" /></svg
+          >
+        </button>
+        <button
+          class="icon"
+          class:on={!!boards.board?.windows.settings}
+          data-settings-toggle
+          aria-label="Settings"
+          aria-pressed={boards.board?.selected === 'settings'}
+          title="Settings ({shortcut(',')})"
+          onclick={openSettings}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+            ><path
+              d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            /><circle
+              cx="8"
+              cy="8"
+              r="2"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+            /></svg
+          >
+        </button>
+      </div>
+    </header>
 
+    {#if railOpen}<Rail bind:search onnew={() => (newOpen = true)} />{/if}
+
+    <main onpointermovecapture={edge}>
+      {#if peek}
+        <div
+          class="peek"
+          bind:this={peekEl}
+          onfocusout={(event) =>
+            !pointerNear &&
+            !peekEl?.contains(event.relatedTarget as Node) &&
+            unpeek()}
+        >
+          <Rail bind:search onnew={() => (newOpen = true)} />
+        </div>
+      {/if}
+      {#if boards.board}
+        {#key boards.board}
+          <BoardView
+            board={boards.board}
+            onpalette={() => (paletteOpen = true)}
+            onnew={() => (newOpen = true)}
+          />
+          <Marks board={boards.board} picks={picks ?? []} {hint} />
+        {/key}
+      {/if}
+    </main>
+    {#if usageOpen}
+      {#await usageMenu() then UsageMenu}<UsageMenu
+          onclose={() => (usageOpen = false)}
+          onwindow={openUsage}
+        />{/await}
+    {/if}
+  </div>
 {/if}
 
 {#if layout.focus && !layout.phone}
-  {#key layout.focus}{#await focusChat() then FocusChat}<FocusChat sessionId={layout.focus} />{/await}{/key}
+  {#key layout.focus}{#await focusChat() then FocusChat}<FocusChat
+        sessionId={layout.focus}
+      />{/await}{/key}
 {/if}
 
 {#if settingsOpen}
-  {#await settingsDialog() then SettingsDialog}<SettingsDialog onclose={() => (settingsOpen = false)} />{/await}
+  {#await settingsDialog() then SettingsDialog}<SettingsDialog
+      onclose={() => (settingsOpen = false)}
+    />{/await}
 {/if}
 
 {#if usageSheetOpen}
-  {#await usageSheet() then UsageSheet}<UsageSheet onclose={() => (usageSheetOpen = false)} />{/await}
+  {#await usageSheet() then UsageSheet}<UsageSheet
+      onclose={() => (usageSheetOpen = false)}
+    />{/await}
 {/if}
 
 {#if newOpen}
-  {#await newSession() then NewSession}<NewSession onclose={() => (newOpen = false)} />{/await}
+  {#await newSession() then NewSession}<NewSession
+      onclose={() => (newOpen = false)}
+    />{/await}
 {/if}
 
 {#if help}
-  <About bind:view={() => help ?? 'about', (view) => (help = view)} onclose={() => (help = null)} />
+  <About
+    bind:view={() => help ?? 'about', (view) => (help = view)}
+    onclose={() => (help = null)}
+  />
 {/if}
 
 {#if paletteOpen}
-  <Palette placeholder="open a session or run a command… (> commands, @ sessions)" search={searchPalette} start={paletteStart} onclose={() => ((paletteOpen = false), (paletteStart = ''))} />
+  <Palette
+    placeholder="open a session or run a command… (> commands, @ sessions)"
+    search={searchPalette}
+    start={paletteStart}
+    onclose={() => ((paletteOpen = false), (paletteStart = ''))}
+  />
 {/if}
 
 {#if gallery}
   {#key gallery}
     <Palette
-      placeholder={gallery === 'open' ? 'open an artifact…' : 'delete an artifact, for good…'}
+      placeholder={gallery === 'open'
+        ? 'open an artifact…'
+        : 'delete an artifact, for good…'}
       search={(query) => artifactItems(query, gallery === 'delete')}
       onclose={() => (gallery = null)}
     />
@@ -782,7 +1292,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: color 120ms ease, background-color 120ms ease;
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
   }
   .icon {
     display: grid;

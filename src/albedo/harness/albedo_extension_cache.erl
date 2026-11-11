@@ -10,17 +10,24 @@
 
 load() ->
     case code:lib_dir(albedo) of
-        {error, _} -> {error, nil};
+        {error, _} ->
+            {error, nil};
         AppDir ->
-            case {file:read_file(filename:join(AppDir, ?SEAL), [raw]),
-                  file:read_file(filename:join(AppDir, ?CACHE), [raw])} of
+            case
+                {
+                    file:read_file(filename:join(AppDir, ?SEAL), [raw]),
+                    file:read_file(filename:join(AppDir, ?CACHE), [raw])
+                }
+            of
                 {{ok, <<Digest:64/binary, $\n>>}, {ok, Cached}} ->
                     try binary_to_term(Cached) of
                         {Digest, Config} -> {ok, Config};
                         _ -> {error, nil}
-                    catch _:_ -> {error, nil}
+                    catch
+                        _:_ -> {error, nil}
                     end;
-                _ -> {error, nil}
+                _ ->
+                    {error, nil}
             end
     end.
 
@@ -33,13 +40,19 @@ write(AppDir, Digest) ->
         [os:putenv(Name, "/albedo-seal-" ++ Tag ++ "/" ++ Name) || Name <- Names],
         'albedo@harness@extensions':declared()
     end,
-    {First, Second} = try {Construct("a"), Construct("b")}
-        after [restore(Name, Value) || {Name, Value} <- Saved]
-    end,
+    {First, Second} =
+        try
+            {Construct("a"), Construct("b")}
+        after
+            [restore(Name, Value) || {Name, Value} <- Saved]
+        end,
     File = filename:join(AppDir, ?CACHE),
     case First =:= Second of
-        true -> file:write_file(File, term_to_binary({Digest, First}));
-        false -> _ = file:delete(File), {error, environment_dependent}
+        true ->
+            file:write_file(File, term_to_binary({Digest, First}));
+        false ->
+            _ = file:delete(File),
+            {error, environment_dependent}
     end.
 
 restore(Name, false) -> os:unsetenv(Name);

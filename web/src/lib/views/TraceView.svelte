@@ -8,7 +8,22 @@
   import { busy } from '../live.svelte';
   import { sessions } from '../sessions.svelte';
   import { commandName, oneLine, type Trace as CallTrace } from '../burst';
-  import { clockOf, count, details, readTrace, TraceCursor, span, spent, totals, turnBefore, type Details, type Lane, type Spent, type Step, type Trace } from '../trace';
+  import {
+    clockOf,
+    count,
+    details,
+    readTrace,
+    TraceCursor,
+    span,
+    spent,
+    totals,
+    turnBefore,
+    type Details,
+    type Lane,
+    type Spent,
+    type Step,
+    type Trace,
+  } from '../trace';
   import { traceLink } from '../tracelink.svelte';
 
   // A task as albedo ran it (robot-docs/web.md): one lane per agent, its
@@ -31,7 +46,12 @@
     onearlier?: (earlier: number) => void;
     onjob?: (sessionId: string, job: string) => void;
     /** Opens the review of a turn at one file, for an edit in a call's drawer. */
-    onreview?: (sessionId: string, turn: string, from: number, path: string) => void;
+    onreview?: (
+      sessionId: string,
+      turn: string,
+      from: number,
+      path: string,
+    ) => void;
   } = $props();
 
   const GUTTER = 176;
@@ -43,7 +63,9 @@
   const REPLAY_MS = 12_000;
   const POLL_MS = 3000;
   const RETRY_MS = 5000;
-  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced =
+    typeof matchMedia === 'function' &&
+    matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ease = (x: number) => 1 - (1 - x) ** 4;
 
   let trace = $state.raw<Trace | null>(null);
@@ -51,7 +73,8 @@
   const entering = new SvelteSet<string>();
   /** What a page only referenced of tool calls, read after the trace showed. */
   const fetched = new SvelteMap<string, Details>();
-  const detailOf = (step: Step) => fetched.get(step.id)?.input?.line ?? step.detail;
+  const detailOf = (step: Step) =>
+    fetched.get(step.id)?.input?.line ?? step.detail;
 
   let root = $state<HTMLElement>();
   let body = $state<HTMLElement>();
@@ -73,23 +96,31 @@
   let horizon = $state(0);
   $effect(() => {
     if (!trace) return;
-    const ahead = trace.live ? Math.max(30_000, (trace.end - trace.start) / 4) : 0;
+    const ahead = trace.live
+      ? Math.max(30_000, (trace.end - trace.start) / 4)
+      : 0;
     if (!trace.live) horizon = trace.end;
-    else if (trace.end > horizon || horizon - trace.end > ahead * 2) horizon = trace.end + ahead;
+    else if (trace.end > horizon || horizon - trace.end > ahead * 2)
+      horizon = trace.end + ahead;
   });
-  const clock = $derived(trace ? clockOf(trace, Math.max(horizon, trace.end)) : null);
+  const clock = $derived(
+    trace ? clockOf(trace, Math.max(horizon, trace.end)) : null,
+  );
   /** The axis's length in milliseconds of work, idle stretches folded. */
   const duration = $derived(clock?.total ?? 1);
   const fraction = (time: number) => clock?.at(time) ?? 0;
   const timeAt = (at: number) => clock?.time(at) ?? 0;
   const width = $derived(Math.max(1, (trackWidth - PAD * 2) * zoom));
   const maxLeft = $derived(Math.max(0, width + PAD * 2 - trackWidth));
-  const maxZoom = $derived(Math.max(1, duration / Math.max(1, (trackWidth - PAD * 2) * 4)));
+  const maxZoom = $derived(
+    Math.max(1, duration / Math.max(1, (trackWidth - PAD * 2) * 4)),
+  );
   const steps = $derived(trace?.lanes.flatMap((lane) => lane.steps) ?? []);
   const stepById = $derived(new Map(steps.map((step) => [step.id, step])));
   const chosen = $derived(selected ? (stepById.get(selected) ?? null) : null);
   /** The chat's entry for a tool call: its result once there is one, else the call. */
-  const linkOf = (step: Step) => (step.kind === 'tool' ? (step.result ?? step.call ?? null) : null);
+  const linkOf = (step: Step) =>
+    step.kind === 'tool' ? (step.result ?? step.call ?? null) : null;
 
   async function sessionOf(id: string, signal: AbortSignal): Promise<Session> {
     return sessions.byId.get(id) ?? getSession(id, signal);
@@ -116,18 +147,38 @@
       const start = await startOf(signal);
       // The first read shows the session's own lane while its agents are read.
       const first = !trace;
-      const next = await readTrace(await sessionOf(sessionId, signal), start, Math.min(earlier, starts.length - 1) + 1, follows, signal, (root) => {
-        if (first && !signal.aborted) trace = root;
-      }, cursor);
+      const next = await readTrace(
+        await sessionOf(sessionId, signal),
+        start,
+        Math.min(earlier, starts.length - 1) + 1,
+        follows,
+        signal,
+        (root) => {
+          if (first && !signal.aborted) trace = root;
+        },
+        cursor,
+      );
       if (signal.aborted) return;
       const known = new Set(steps.map((step) => step.id));
-      const fresh = next.lanes.flatMap((lane) => lane.steps.map((step) => step.id)).filter((id) => !known.has(id));
+      const fresh = next.lanes
+        .flatMap((lane) => lane.steps.map((step) => step.id))
+        .filter((id) => !known.has(id));
       if (!reduced) for (const id of fresh) entering.add(id);
       trace = next;
       failure = '';
-      if (next.lanes.some((lane) => lane.steps.some((step) => (step.entry || step.traced) && !fetched.has(step.id))))
-        details(next, signal, fetched).then((found) => found.forEach((detail, id) => fetched.set(id, detail)), () => {});
-      if (!reduced && fresh.length) setTimeout(() => fresh.forEach((id) => entering.delete(id)), 1100);
+      if (
+        next.lanes.some((lane) =>
+          lane.steps.some(
+            (step) => (step.entry || step.traced) && !fetched.has(step.id),
+          ),
+        )
+      )
+        details(next, signal, fetched).then(
+          (found) => found.forEach((detail, id) => fetched.set(id, detail)),
+          () => {},
+        );
+      if (!reduced && fresh.length)
+        setTimeout(() => fresh.forEach((id) => entering.delete(id)), 1100);
     } catch (error) {
       if (!signal.aborted) failure = String((error as Error).message ?? error);
     }
@@ -160,9 +211,13 @@
       }
       // A failed read (the daemon restarting, say) is tried again, more slowly.
       if (failure) timer = setTimeout(again, RETRY_MS);
-      else if (trace?.live || busy(sessions.byId.get(sessionId))) timer = setTimeout(again, POLL_MS);
+      else if (trace?.live || busy(sessions.byId.get(sessionId)))
+        timer = setTimeout(again, POLL_MS);
     };
-    const again = () => (document.hidden ? document.addEventListener('visibilitychange', again, { once: true }) : read());
+    const again = () =>
+      document.hidden
+        ? document.addEventListener('visibilitychange', again, { once: true })
+        : read();
     reread = read;
     untrack(read);
     return () => {
@@ -200,78 +255,186 @@
     { kind: 'you', label: 'waiting on you' },
     { kind: 'between', label: 'between steps' },
   ];
-  const parts = $derived(time ? PARTS.map((part) => ({ ...part, ms: time[part.kind] })) : []);
+  const parts = $derived(
+    time ? PARTS.map((part) => ({ ...part, ms: time[part.kind] })) : [],
+  );
   const whole = $derived(parts.reduce((total, part) => total + part.ms, 0));
   /** Parts too small to name still draw; "between steps" names itself only once it matters. */
-  const named = $derived(parts.filter((part) => part.ms > 0 && (part.kind !== 'between' || part.ms / whole > 0.08)));
+  const named = $derived(
+    parts.filter(
+      (part) =>
+        part.ms > 0 && (part.kind !== 'between' || part.ms / whole > 0.08),
+    ),
+  );
 
   // Each lane's context, as its last model call left it.
   function contextOf(lane: Lane) {
-    const last = lane.steps.findLast((step) => step.kind === 'model' && step.input !== undefined);
-    return last ? { last: last.input!, share: last.input ? (last.cached ?? 0) / last.input : 0 } : null;
+    const last = lane.steps.findLast(
+      (step) => step.kind === 'model' && step.input !== undefined,
+    );
+    return last
+      ? {
+          last: last.input!,
+          share: last.input ? (last.cached ?? 0) / last.input : 0,
+        }
+      : null;
   }
-  const contexts = $derived(new Map(trace?.lanes.map((lane) => [lane.id, contextOf(lane)]) ?? []));
+  const contexts = $derived(
+    new Map(trace?.lanes.map((lane) => [lane.id, contextOf(lane)]) ?? []),
+  );
 
   // What each tool call did, as chips along the row under its lane: searches,
   // web and MCP calls, commands, reads and edits from its trace, or the
   // first line of its code when it did none of those.
-  type Chip = { kind: string; verb: string; target: string; ms?: number; text: string; title: string; failed: boolean; path?: string };
+  type Chip = {
+    kind: string;
+    verb: string;
+    target: string;
+    ms?: number;
+    text: string;
+    title: string;
+    failed: boolean;
+    path?: string;
+  };
   /** A path's last part, which is what tells files apart in a chip; the title has the rest. */
-  const leaf = (path: string) => path.replace(/\/+$/, '').split('/').pop() + (path.endsWith('/') ? '/' : '');
-  const VERBS: Record<string, string> = { read: 'read', list: 'list', search: 'find', run: 'ran', web: 'web', display: 'showed', mcp: 'mcp', cua: 'computer', artifact: 'made', skill: 'loaded' };
+  const leaf = (path: string) =>
+    path.replace(/\/+$/, '').split('/').pop() + (path.endsWith('/') ? '/' : '');
+  const VERBS: Record<string, string> = {
+    read: 'read',
+    list: 'list',
+    search: 'find',
+    run: 'ran',
+    web: 'web',
+    display: 'showed',
+    mcp: 'mcp',
+    cua: 'computer',
+    artifact: 'made',
+    skill: 'loaded',
+  };
   // A step's chips are worked out again only when what they come from changes.
-  const chipCache = new WeakMap<Step, { did: CallTrace | undefined; detail: string; chips: Chip[] }>();
+  const chipCache = new WeakMap<
+    Step,
+    { did: CallTrace | undefined; detail: string; chips: Chip[] }
+  >();
   function chipsOf(step: Step): Chip[] {
     const did = step.did ?? fetched.get(step.id)?.did;
     const detail = detailOf(step);
     const known = chipCache.get(step);
-    if (known && known.did === did && known.detail === detail) return known.chips;
+    if (known && known.did === did && known.detail === detail)
+      return known.chips;
     const chips = chipsFrom(step, did, detail);
     chipCache.set(step, { did, detail, chips });
     return chips;
   }
-  function chipsFrom(step: Step, did: CallTrace | undefined, detail: string): Chip[] {
+  function chipsFrom(
+    step: Step,
+    did: CallTrace | undefined,
+    detail: string,
+  ): Chip[] {
     const chips: Chip[] = (did?.activities ?? []).map((activity) => {
-      const text = activity.kind === 'read' || activity.kind === 'list' ? leaf(activity.target) : activity.kind === 'run' ? commandName(activity.target) : oneLine(activity.target);
+      const text =
+        activity.kind === 'read' || activity.kind === 'list'
+          ? leaf(activity.target)
+          : activity.kind === 'run'
+            ? commandName(activity.target)
+            : oneLine(activity.target);
       const verb = VERBS[activity.kind] ?? activity.kind;
       const timing = activity.ms === undefined ? '' : ` · ${span(activity.ms)}`;
-      return { kind: activity.kind, verb, target: activity.target, ms: activity.ms, text: text.slice(0, 60), title: `${verb} ${activity.target}${timing}`, failed: activity.ok === false };
+      return {
+        kind: activity.kind,
+        verb,
+        target: activity.target,
+        ms: activity.ms,
+        text: text.slice(0, 60),
+        title: `${verb} ${activity.target}${timing}`,
+        failed: activity.ok === false,
+      };
     });
     for (const change of did?.changes ?? []) {
-      const counts = change.kind === 'diff' ? ` +${change.added} −${change.removed}` : '';
-      chips.push({ kind: 'edit', verb: 'edited', target: change.path + counts, text: leaf(change.path) + counts, title: `edited ${change.path}${counts}`, failed: false, path: change.path });
+      const counts =
+        change.kind === 'diff' ? ` +${change.added} −${change.removed}` : '';
+      chips.push({
+        kind: 'edit',
+        verb: 'edited',
+        target: change.path + counts,
+        text: leaf(change.path) + counts,
+        title: `edited ${change.path}${counts}`,
+        failed: false,
+        path: change.path,
+      });
     }
-    if (!chips.length && detail) chips.push({ kind: 'code', verb: 'ran', target: detail, text: detail, title: detail, failed: false });
+    if (!chips.length && detail)
+      chips.push({
+        kind: 'code',
+        verb: 'ran',
+        target: detail,
+        text: detail,
+        title: detail,
+        failed: false,
+      });
     return chips;
   }
   // A call's chip names the most telling thing it did; the rest are counted.
-  const RANK = ['web', 'mcp', 'cua', 'artifact', 'skill', 'edit', 'run', 'search', 'read', 'list', 'display', 'code'];
+  const RANK = [
+    'web',
+    'mcp',
+    'cua',
+    'artifact',
+    'skill',
+    'edit',
+    'run',
+    'search',
+    'read',
+    'list',
+    'display',
+    'code',
+  ];
   function chipOf(step: Step) {
     const chips = chipsOf(step);
     if (!chips.length) return null;
-    const lead = chips.reduce((best, chip) => (RANK.indexOf(chip.kind) < RANK.indexOf(best.kind) ? chip : best));
-    return { ...lead, more: chips.length - 1, title: chips.map((chip) => chip.title).join('\n'), failed: chips.some((chip) => chip.failed) };
+    const lead = chips.reduce((best, chip) =>
+      RANK.indexOf(chip.kind) < RANK.indexOf(best.kind) ? chip : best,
+    );
+    return {
+      ...lead,
+      more: chips.length - 1,
+      title: chips.map((chip) => chip.title).join('\n'),
+      failed: chips.some((chip) => chip.failed),
+    };
   }
   // Calls closer together than a chip can be read are one cluster: its kinds
   // counted, and a press zooms in until they come apart. Clusters depend on
   // the zoom, so they are worked out again as it changes; none overlaps the next.
   const CHIP_MIN = 64;
-  type Cluster = { key: string; steps: Step[]; chip: NonNullable<ReturnType<typeof chipOf>> | null; kinds: [string, number][]; title: string; start: number; until: number };
+  type Cluster = {
+    key: string;
+    steps: Step[];
+    chip: NonNullable<ReturnType<typeof chipOf>> | null;
+    kinds: [string, number][];
+    title: string;
+    start: number;
+    until: number;
+  };
   function clustersOf(lane: Lane): Cluster[] {
     const found: { steps: Step[]; start: number }[] = [];
     for (const step of lane.steps) {
       if (step.kind !== 'tool' || !chipsOf(step).length) continue;
       const start = fraction(step.start);
       const last = found.at(-1);
-      if (last && (start - last.start) * width < CHIP_MIN) last.steps.push(step);
+      if (last && (start - last.start) * width < CHIP_MIN)
+        last.steps.push(step);
       else found.push({ steps: [step], start });
     }
     return found.map(({ steps, start }, index) => {
       const tally = new Map<string, number>();
-      for (const step of steps) for (const chip of chipsOf(step)) tally.set(chip.kind, (tally.get(chip.kind) ?? 0) + 1);
+      for (const step of steps)
+        for (const chip of chipsOf(step))
+          tally.set(chip.kind, (tally.get(chip.kind) ?? 0) + 1);
       // As many kinds as fit before the next cluster, about 32 px each.
       const room = ((found[index + 1]?.start ?? 1) - start) * width - 12;
-      const kinds = [...tally].sort((a, b) => RANK.indexOf(a[0]) - RANK.indexOf(b[0])).slice(0, Math.max(1, Math.min(3, Math.floor(room / 32))));
+      const kinds = [...tally]
+        .sort((a, b) => RANK.indexOf(a[0]) - RANK.indexOf(b[0]))
+        .slice(0, Math.max(1, Math.min(3, Math.floor(room / 32))));
       return {
         key: steps[0].id,
         steps,
@@ -283,7 +446,9 @@
       };
     });
   }
-  const clusters = $derived(new Map(trace?.lanes.map((lane) => [lane.id, clustersOf(lane)]) ?? []));
+  const clusters = $derived(
+    new Map(trace?.lanes.map((lane) => [lane.id, clustersOf(lane)]) ?? []),
+  );
 
   // A lane's jobs, packed into as few tracks as keep them from overlapping.
   const JOB_ROW = 17;
@@ -299,7 +464,9 @@
       return { job, track };
     });
   }
-  const jobs = $derived(new Map(trace?.lanes.map((lane) => [lane.id, packed(lane)]) ?? []));
+  const jobs = $derived(
+    new Map(trace?.lanes.map((lane) => [lane.id, packed(lane)]) ?? []),
+  );
   /** The lane whose overlapping jobs are floated open. */
   let unfolded = $state<string | null>(null);
 
@@ -319,7 +486,13 @@
       const gap = at < start ? start - at : at > end ? at - end : 0;
       // The nearest wins, but a thin tool call close by beats the wide model
       // call the pointer is on, and anything beats the wait around it.
-      const score = gap + (step.kind === 'model' ? reach * 0.7 : step.kind === 'waiting' ? reach : 0);
+      const score =
+        gap +
+        (step.kind === 'model'
+          ? reach * 0.7
+          : step.kind === 'waiting'
+            ? reach
+            : 0);
       if (gap <= reach && score < distance) [best, distance] = [step, score];
     }
     return best;
@@ -327,22 +500,42 @@
 
   /** Hues for agents, in order, clear of red; the task's own lane keeps the accent. */
   const HUES = [235, 165, 280, 200, 135, 320, 255, 185];
-  const hue = $derived(new Map(trace?.lanes.map((lane, index) => [lane.id, index ? HUES[(index - 1) % HUES.length] : undefined]) ?? []));
-  const nameOf = (id: string) => trace?.lanes.find((lane) => lane.id === id)?.name ?? 'an agent';
+  const hue = $derived(
+    new Map(
+      trace?.lanes.map((lane, index) => [
+        lane.id,
+        index ? HUES[(index - 1) % HUES.length] : undefined,
+      ]) ?? [],
+    ),
+  );
+  const nameOf = (id: string) =>
+    trace?.lanes.find((lane) => lane.id === id)?.name ?? 'an agent';
 
   // Search.
   const needle = $derived(query.trim().toLowerCase());
-  const haystacks = new WeakMap<Step, { chips: Chip[]; source: string; text: string }>();
+  const haystacks = new WeakMap<
+    Step,
+    { chips: Chip[]; source: string; text: string }
+  >();
   function haystack(step: Step) {
     const chips = chipsOf(step);
-    const source = fetched.get(step.id)?.input?.source ?? step.source ?? step.detail;
+    const source =
+      fetched.get(step.id)?.input?.source ?? step.source ?? step.detail;
     const known = haystacks.get(step);
-    if (known && known.chips === chips && known.source === source) return known.text;
-    const text = `${step.name} ${source} ${chips.map((chip) => chip.title).join(' ')} ${step.error ?? ''}`.toLowerCase();
+    if (known && known.chips === chips && known.source === source)
+      return known.text;
+    const text =
+      `${step.name} ${source} ${chips.map((chip) => chip.title).join(' ')} ${step.error ?? ''}`.toLowerCase();
     haystacks.set(step, { chips, source, text });
     return text;
   }
-  const matches = $derived(needle ? steps.filter((step) => step.kind !== 'waiting' && haystack(step).includes(needle)) : []);
+  const matches = $derived(
+    needle
+      ? steps.filter(
+          (step) => step.kind !== 'waiting' && haystack(step).includes(needle),
+        )
+      : [],
+  );
   const matched = $derived(new Set(matches.map((step) => step.id)));
   $effect(() => {
     needle;
@@ -363,12 +556,20 @@
     if (link) traceLink.reveal = link;
     if (reveal) {
       const [start, end] = [fraction(step.start), fraction(step.end)];
-      if (start * width < left || end * width + PAD * 2 > left + trackWidth) glideTo(zoom, ((start + end) / 2) * width + PAD - trackWidth / 2);
+      if (start * width < left || end * width + PAD * 2 > left + trackWidth)
+        glideTo(zoom, ((start + end) / 2) * width + PAD - trackWidth / 2);
       requestAnimationFrame(() => {
-        const lane = body?.querySelector<HTMLElement>(`[data-lane="${CSS.escape(step.lane)}"]`);
+        const lane = body?.querySelector<HTMLElement>(
+          `[data-lane="${CSS.escape(step.lane)}"]`,
+        );
         if (!lane || !body) return;
         const top = lane.offsetTop - 48;
-        if (top < body.scrollTop || lane.offsetTop + lane.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top;
+        if (
+          top < body.scrollTop ||
+          lane.offsetTop + lane.offsetHeight >
+            body.scrollTop + body.clientHeight
+        )
+          body.scrollTop = top;
       });
     }
   }
@@ -377,8 +578,10 @@
   function move(by: number) {
     if (!chosen) return;
     const lane = trace?.lanes.find((candidate) => candidate.id === chosen.lane);
-    const calls = lane?.steps.filter((candidate) => candidate.kind !== 'waiting') ?? [];
-    const next = calls[calls.findIndex((candidate) => candidate.id === chosen.id) + by];
+    const calls =
+      lane?.steps.filter((candidate) => candidate.kind !== 'waiting') ?? [];
+    const next =
+      calls[calls.findIndex((candidate) => candidate.id === chosen.id) + by];
     if (next) choose(next, true);
   }
 
@@ -396,7 +599,9 @@
   let asleep = $state(false);
   $effect(() => {
     if (!root) return;
-    const watcher = new IntersectionObserver(([entry]) => (asleep = !entry.isIntersecting));
+    const watcher = new IntersectionObserver(
+      ([entry]) => (asleep = !entry.isIntersecting),
+    );
     watcher.observe(root);
     return () => watcher.disconnect();
   });
@@ -410,19 +615,43 @@
   });
 
   // What a tool call ran and what came back, read when its drawer opens.
-  const bodies = new SvelteMap<string, { code: string; output: string; failed: boolean } | 'loading' | 'gone'>();
+  const bodies = new SvelteMap<
+    string,
+    { code: string; output: string; failed: boolean } | 'loading' | 'gone'
+  >();
   $effect(() => {
     const step = chosen;
-    if (!step || step.kind !== 'tool' || !step.call || bodies.has(step.id)) return;
+    if (!step || step.kind !== 'tool' || !step.call || bodies.has(step.id))
+      return;
     bodies.set(step.id, 'loading');
-    readContentBatch(step.lane, [step.call, ...(step.result ? [step.result] : [])])
+    readContentBatch(step.lane, [
+      step.call,
+      ...(step.result ? [step.result] : []),
+    ])
       .then((fields) => {
         const args = parse(fields.get(step.call!)?.arguments);
         const result = parse(fields.get(step.result ?? '')?.result);
-        const code = args && typeof args === 'object' ? String((args as Record<string, unknown>).code ?? JSON.stringify(args, null, 2)) : '';
-        const cell = result && typeof result === 'object' ? (result as { output?: string; value?: string; status?: string }) : null;
-        const output = cell ? [cell.output, cell.value].filter(Boolean).join('\n').trim() : typeof result === 'string' ? result : '';
-        bodies.set(step.id, { code, output, failed: cell?.status === 'error' || step.failed });
+        const code =
+          args && typeof args === 'object'
+            ? String(
+                (args as Record<string, unknown>).code ??
+                  JSON.stringify(args, null, 2),
+              )
+            : '';
+        const cell =
+          result && typeof result === 'object'
+            ? (result as { output?: string; value?: string; status?: string })
+            : null;
+        const output = cell
+          ? [cell.output, cell.value].filter(Boolean).join('\n').trim()
+          : typeof result === 'string'
+            ? result
+            : '';
+        bodies.set(step.id, {
+          code,
+          output,
+          failed: cell?.status === 'error' || step.failed,
+        });
       })
       .catch(() => bodies.set(step.id, 'gone'));
   });
@@ -438,7 +667,8 @@
 
   // Zoom and pan.
   let animation = 0;
-  const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+  const clamp = (value: number, low: number, high: number) =>
+    Math.min(high, Math.max(low, value));
 
   /** Sets the zoom keeping `anchor` (px inside the track) on the same moment. */
   function zoomTo(next: number, anchor = trackWidth / 2) {
@@ -446,7 +676,11 @@
     const moment = (left + anchor - PAD) / width;
     const nextWidth = Math.max(1, (trackWidth - PAD * 2) * clamped);
     zoom = clamped;
-    left = clamp(moment * nextWidth + PAD - anchor, 0, Math.max(0, nextWidth + PAD * 2 - trackWidth));
+    left = clamp(
+      moment * nextWidth + PAD - anchor,
+      0,
+      Math.max(0, nextWidth + PAD * 2 - trackWidth),
+    );
   }
 
   function glideTo(toZoom: number, toLeft: number) {
@@ -458,7 +692,10 @@
       const progress = length ? Math.min(1, (now - began) / length) : 1;
       const k = ease(progress);
       zoom = start.zoom + (toZoom - start.zoom) * k;
-      const room = Math.max(0, Math.max(1, (trackWidth - PAD * 2) * zoom) + PAD * 2 - trackWidth);
+      const room = Math.max(
+        0,
+        Math.max(1, (trackWidth - PAD * 2) * zoom) + PAD * 2 - trackWidth,
+      );
       left = clamp(start.left + (toLeft - start.left) * k, 0, room);
       if (progress < 1) animation = requestAnimationFrame(frame);
     };
@@ -481,16 +718,27 @@
     if (!body) return;
     const element = body;
     const wheel = (event: WheelEvent) => {
-      const pixels = (delta: number) => (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? delta : delta * 40);
+      const pixels = (delta: number) =>
+        event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? delta : delta * 40;
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
         cancelAnimationFrame(animation);
-        const track = element.querySelector<HTMLElement>('.track')!.getBoundingClientRect();
+        const track = element
+          .querySelector<HTMLElement>('.track')!
+          .getBoundingClientRect();
         const scale = track.width / trackWidth || 1;
-        zoomTo(zoom * Math.exp(-pixels(event.deltaY) / 160), (event.clientX - track.left) / scale);
+        zoomTo(
+          zoom * Math.exp(-pixels(event.deltaY) / 160),
+          (event.clientX - track.left) / scale,
+        );
         return;
       }
-      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.shiftKey ? event.deltaY : 0;
+      const sideways =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.shiftKey
+            ? event.deltaY
+            : 0;
       if (!sideways || zoom <= 1) return;
       event.preventDefault();
       cancelAnimationFrame(animation);
@@ -502,15 +750,28 @@
 
   /** A fold the person's message ends: their pill says it instead of an idle label. */
   function answered(gap: { at: number; width: number }) {
-    return !!trace?.marks.some((mark) => Math.abs(fraction(mark.at) - (gap.at + gap.width / 2)) * width < 60);
+    return !!trace?.marks.some(
+      (mark) =>
+        Math.abs(fraction(mark.at) - (gap.at + gap.width / 2)) * width < 60,
+    );
   }
 
   // A fold's idle label sits on the axis, so ticks keep clear of it.
   const ticks = $derived(
     clock
       ? clock
-          .ticks(Math.max(0, left - PAD) / width, (left + trackWidth) / width, 110 / width)
-          .filter((tick) => !clock.breaks.some((gap) => Math.abs(tick.at - (gap.at + gap.width / 2)) * width < 48))
+          .ticks(
+            Math.max(0, left - PAD) / width,
+            (left + trackWidth) / width,
+            110 / width,
+          )
+          .filter(
+            (tick) =>
+              !clock.breaks.some(
+                (gap) =>
+                  Math.abs(tick.at - (gap.at + gap.width / 2)) * width < 48,
+              ),
+          )
       : [],
   );
 
@@ -527,7 +788,11 @@
   function pointAt(event: PointerEvent, track: HTMLElement): number {
     const rect = track.getBoundingClientRect();
     const scale = rect.width / track.offsetWidth || 1;
-    return clamp(((event.clientX - rect.left) / scale + left - PAD) / width, 0, 1);
+    return clamp(
+      ((event.clientX - rect.left) / scale + left - PAD) / width,
+      0,
+      1,
+    );
   }
 
   function scrubDown(event: PointerEvent) {
@@ -582,7 +847,8 @@
   function follow() {
     if (zoom <= 1 || playhead === null) return;
     const x = playhead * width + PAD - left;
-    if (x > trackWidth * 0.85 || x < 0) left = clamp(playhead * width + PAD - trackWidth * 0.15, 0, maxLeft);
+    if (x > trackWidth * 0.85 || x < 0)
+      left = clamp(playhead * width + PAD - trackWidth * 0.15, 0, maxLeft);
   }
 
   $effect(() => () => {
@@ -598,13 +864,21 @@
     const rect = root.getBoundingClientRect();
     const scale = rect.width / root.offsetWidth || 1;
     const box = bar.getBoundingClientRect();
-    hovered = { step, x: (clamp(clientX, box.left, box.right) - rect.left) / scale, y: (box.top - rect.top) / scale };
+    hovered = {
+      step,
+      x: (clamp(clientX, box.left, box.right) - rect.left) / scale,
+      y: (box.top - rect.top) / scale,
+    };
     traceLink.entry = linkOf(step);
   }
 
   function hoverAt(lane: Lane, event: PointerEvent) {
     const step = callAt(lane, event);
-    const bar = step && (event.currentTarget as HTMLElement).querySelector(`[data-step="${CSS.escape(step.id)}"]`);
+    const bar =
+      step &&
+      (event.currentTarget as HTMLElement).querySelector(
+        `[data-step="${CSS.escape(step.id)}"]`,
+      );
     if (step && bar) show(step, bar, event.clientX);
     else leave();
   }
@@ -624,7 +898,13 @@
   $effect(() => {
     if (!lanesElement) return;
     const element = lanesElement;
-    const measure = () => (tops = new Map([...element.querySelectorAll<HTMLElement>('[data-lane]')].map((row) => [row.dataset.lane!, row.offsetTop])));
+    const measure = () =>
+      (tops = new Map(
+        [...element.querySelectorAll<HTMLElement>('[data-lane]')].map((row) => [
+          row.dataset.lane!,
+          row.offsetTop,
+        ]),
+      ));
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
@@ -640,9 +920,23 @@
       const y2 = target && tops.get(target.lane);
       if (!source || !target || y1 === undefined || y2 === undefined) return [];
       // A spawn leaves the call that made the agent; a reply leaves the agent's last step.
-      const x1 = PAD + fraction(link.kind === 'spawn' ? Math.min(target.start, source.end) : source.end) * width - left;
+      const x1 =
+        PAD +
+        fraction(
+          link.kind === 'spawn'
+            ? Math.min(target.start, source.end)
+            : source.end,
+        ) *
+          width -
+        left;
       const x2 = PAD + fraction(target.start) * width - left;
-      return [{ ...link, at: fraction(target.start), d: horizontalLink([x1, y1 + STRIP_MID], [x2, y2 + STRIP_MID]) }];
+      return [
+        {
+          ...link,
+          at: fraction(target.start),
+          d: horizontalLink([x1, y1 + STRIP_MID], [x2, y2 + STRIP_MID]),
+        },
+      ];
     });
   });
 
@@ -667,22 +961,45 @@
   <header class="top">
     <div class="title">
       {#if trace?.live}<span class="live" title="still running"></span>{/if}
-      <span class="what" title={trace?.title}>{trace?.title || (failure ? 'trace' : 'reading the trace…')}</span>
-      {#if trace?.follows}<span class="follows" title="each new turn of this chat is added as it starts">and every turn after</span>{/if}
+      <span class="what" title={trace?.title}
+        >{trace?.title || (failure ? 'trace' : 'reading the trace…')}</span
+      >
+      {#if trace?.follows}<span
+          class="follows"
+          title="each new turn of this chat is added as it starts"
+          >and every turn after</span
+        >{/if}
     </div>
     <label class="search">
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+        ><circle
+          cx="7"
+          cy="7"
+          r="4.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        /><path
+          d="M10.5 10.5 14 14"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        /></svg
+      >
       <input
         bind:value={query}
         placeholder="find a call"
         aria-label="find a call"
         onkeydown={(event) => {
           event.stopPropagation();
-          if (event.key === 'Enter') seek(event.shiftKey ? -1 : matches[match]?.id === selected ? 1 : 0);
+          if (event.key === 'Enter')
+            seek(event.shiftKey ? -1 : matches[match]?.id === selected ? 1 : 0);
           if (event.key === 'Escape') query = '';
         }}
       />
-      {#if needle}<span class="found">{matches.length ? `${match + 1} of ${matches.length}` : 'none'}</span>{/if}
+      {#if needle}<span class="found"
+          >{matches.length ? `${match + 1} of ${matches.length}` : 'none'}</span
+        >{/if}
     </label>
   </header>
 
@@ -690,17 +1007,27 @@
     <section class="spent" aria-label="where the time went">
       <div class="bar">
         {#each parts as part (part.kind)}
-          <span class="part {part.kind}" style:flex-grow={part.ms} title="{part.label}: {span(part.ms)}"></span>
+          <span
+            class="part {part.kind}"
+            style:flex-grow={part.ms}
+            title="{part.label}: {span(part.ms)}"
+          ></span>
         {/each}
       </div>
       <div class="key">
         {#each named as part (part.kind)}
-          <span class="item {part.kind}">{part.label} <b>{span(part.ms)}</b></span>
+          <span class="item {part.kind}"
+            >{part.label} <b>{span(part.ms)}</b></span
+          >
         {/each}
         {#if sums}
           <span class="sums">
-            {span((until ?? trace.end) - trace.start)} · {count(sums.input + sums.output)} tokens · {sums.calls} model {sums.calls === 1 ? 'call' : 'calls'} · {sums.tools}
-            {sums.tools === 1 ? 'tool call' : 'tool calls'}{#if sums.errors} · <em>{sums.errors} failed</em>{/if}
+            {span((until ?? trace.end) - trace.start)} · {count(
+              sums.input + sums.output,
+            )} tokens · {sums.calls} model {sums.calls === 1 ? 'call' : 'calls'} ·
+            {sums.tools}
+            {sums.tools === 1 ? 'tool call' : 'tool calls'}{#if sums.errors}
+              · <em>{sums.errors} failed</em>{/if}
           </span>
         {/if}
       </div>
@@ -712,7 +1039,11 @@
   {:else if !trace}
     <div class="skeleton" aria-hidden="true">
       {#each [0.7, 0.45, 0.6] as size, index (index)}
-        <div class="ghost" style:--size={size} style:--delay="{index * 90}ms"></div>
+        <div
+          class="ghost"
+          style:--size={size}
+          style:--delay="{index * 90}ms"
+        ></div>
       {/each}
     </div>
   {:else if !steps.length}
@@ -721,16 +1052,47 @@
     <div class="body nowheel zooms-itself" bind:this={body}>
       <div class="axis">
         <div class="tools">
-          <button class="play" onclick={() => (playing ? pause() : play())} aria-label={playing ? 'pause the replay' : 'replay the task'} title={playing ? 'pause' : 'replay'}>
+          <button
+            class="play"
+            onclick={() => (playing ? pause() : play())}
+            aria-label={playing ? 'pause the replay' : 'replay the task'}
+            title={playing ? 'pause' : 'replay'}
+          >
             {#if playing}
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /></svg>
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+                ><path
+                  d="M5 3.5v9M11 3.5v9"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                /></svg
+              >
             {:else}
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z" fill="currentColor" /></svg>
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+                ><path
+                  d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z"
+                  fill="currentColor"
+                /></svg
+              >
             {/if}
           </button>
           {#if !oldest && onearlier}
-            <button class="earlier" disabled={loading} title="add the turn before this one" onclick={() => onearlier(earlier + 1)}>
-              <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <button
+              class="earlier"
+              disabled={loading}
+              title="add the turn before this one"
+              onclick={() => onearlier(earlier + 1)}
+            >
+              <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"
+                ><path
+                  d="M10 3.5 5.5 8l4.5 4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                /></svg
+              >
               earlier turn
             </button>
           {/if}
@@ -752,16 +1114,36 @@
           {/each}
           {#each clock?.breaks ?? [] as gap (gap.at)}
             {#if !answered(gap)}
-              <span class="idle" style:--x={gap.at + gap.width / 2} title="{span(gap.idle)} with nothing running">{span(gap.idle)} idle</span>
+              <span
+                class="idle"
+                style:--x={gap.at + gap.width / 2}
+                title="{span(gap.idle)} with nothing running"
+                >{span(gap.idle)} idle</span
+              >
             {/if}
           {/each}
           {#each trace.marks as mark, index (index)}
-            {@const waited = clock?.breaks.find((gap) => answered(gap) && Math.abs(gap.at + gap.width - fraction(mark.at)) * width < 60)}
-            <span class="said" style:--x={fraction(mark.at)} title="you{waited ? `, after ${span(waited.idle)} idle` : ''}: {mark.text}">you</span>
+            {@const waited = clock?.breaks.find(
+              (gap) =>
+                answered(gap) &&
+                Math.abs(gap.at + gap.width - fraction(mark.at)) * width < 60,
+            )}
+            <span
+              class="said"
+              style:--x={fraction(mark.at)}
+              title="you{waited
+                ? `, after ${span(waited.idle)} idle`
+                : ''}: {mark.text}">you</span
+            >
           {/each}
           <span class="knob" class:active={playhead !== null}></span>
           {#if zoom > 1.01}
-            <button class="fit" onpointerdown={(event) => event.stopPropagation()} onclick={fit} title="show the whole task">fit</button>
+            <button
+              class="fit"
+              onpointerdown={(event) => event.stopPropagation()}
+              onclick={fit}
+              title="show the whole task">fit</button
+            >
           {/if}
         </div>
       </div>
@@ -769,13 +1151,29 @@
       <div class="lanes" bind:this={lanesElement}>
         {#each trace.lanes as lane (lane.id)}
           {@const context = contexts.get(lane.id)}
-          <div class="lane" data-lane={lane.id} style:--hue={hue.get(lane.id)} style:--depth={lane.depth}>
+          <div
+            class="lane"
+            data-lane={lane.id}
+            style:--hue={hue.get(lane.id)}
+            style:--depth={lane.depth}
+          >
             <div class="who">
-              <span class="name"><i class="dot" class:busy={lane.busy}></i><span class="text" title={lane.name}>{lane.name}</span></span>
+              <span class="name"
+                ><i class="dot" class:busy={lane.busy}></i><span
+                  class="text"
+                  title={lane.name}>{lane.name}</span
+                ></span
+              >
               <span class="model">{lane.model}</span>
               {#if context}
-                <span class="context" title="the last model call sent {context.last.toLocaleString()} tokens, {Math.round(context.share * 100)}% of them from the cache">
-                  {count(context.last)} ctx{#if context.share >= 0.05} · {Math.round(context.share * 100)}% cached{/if}
+                <span
+                  class="context"
+                  title="the last model call sent {context.last.toLocaleString()} tokens, {Math.round(
+                    context.share * 100,
+                  )}% of them from the cache"
+                >
+                  {count(context.last)} ctx{#if context.share >= 0.05}
+                    · {Math.round(context.share * 100)}% cached{/if}
                 </span>
               {/if}
             </div>
@@ -810,9 +1208,16 @@
                     data-call={linkOf(step)}
                     style:--x0={fraction(step.start)}
                     style:--x1={fraction(step.end)}
-                    style:--fb={step.firstByte ? fraction(step.firstByte) : fraction(step.start)}
-                    style:--delay="{Math.min(700, fraction(step.start) * 600 + lane.depth * 60)}ms"
-                    aria-label="{step.kind === 'waiting' ? 'waiting' : step.name}, {span(step.end - step.start)}"
+                    style:--fb={step.firstByte
+                      ? fraction(step.firstByte)
+                      : fraction(step.start)}
+                    style:--delay="{Math.min(
+                      700,
+                      fraction(step.start) * 600 + lane.depth * 60,
+                    )}ms"
+                    aria-label="{step.kind === 'waiting'
+                      ? 'waiting'
+                      : step.name}, {span(step.end - step.start)}"
                     onclick={(event) => {
                       // A press is the strip's to place; a key press lands here.
                       if (event.detail) return;
@@ -825,25 +1230,38 @@
               {#if clusters.get(lane.id)?.length}
                 <div class="did">
                   {#each clusters.get(lane.id) ?? [] as cluster (cluster.key)}
-                    {@const one = cluster.steps.length === 1 ? cluster.steps[0] : null}
+                    {@const one =
+                      cluster.steps.length === 1 ? cluster.steps[0] : null}
                     <button
                       class="chip {cluster.chip?.kind ?? 'many'}"
                       class:failed={cluster.chip?.failed}
-                      class:dim={matches.length > 0 && !cluster.steps.some((step) => matched.has(step.id))}
-                      class:chosen={cluster.steps.some((step) => step.id === selected)}
+                      class:dim={matches.length > 0 &&
+                        !cluster.steps.some((step) => matched.has(step.id))}
+                      class:chosen={cluster.steps.some(
+                        (step) => step.id === selected,
+                      )}
                       style:--x0={cluster.start}
                       style:--x1={cluster.until}
                       title={cluster.title}
-                      onpointerenter={() => one && (traceLink.entry = linkOf(one))}
+                      onpointerenter={() =>
+                        one && (traceLink.entry = linkOf(one))}
                       onpointerleave={leave}
                       onclick={() => {
                         hovered = null;
                         if (one) choose(selected === one.id ? null : one);
-                        else focusOn(cluster.steps[0].start, cluster.steps.at(-1)!.end);
+                        else
+                          focusOn(
+                            cluster.steps[0].start,
+                            cluster.steps.at(-1)!.end,
+                          );
                       }}
                     >
                       {#if cluster.chip}
-                        {@render glyph(cluster.chip.kind)}<span class="label">{cluster.chip.text}</span>{#if cluster.chip.more}<span class="more">+{cluster.chip.more}</span>{/if}
+                        {@render glyph(cluster.chip.kind)}<span class="label"
+                          >{cluster.chip.text}</span
+                        >{#if cluster.chip.more}<span class="more"
+                            >+{cluster.chip.more}</span
+                          >{/if}
                       {:else}
                         {#each cluster.kinds as [kind, n] (kind)}
                           <span class="tally">{@render glyph(kind)}{n}</span>
@@ -855,7 +1273,8 @@
               {/if}
               {#if jobs.get(lane.id)?.length}
                 {@const placed = jobs.get(lane.id) ?? []}
-                {@const tracks = Math.max(...placed.map((item) => item.track)) + 1}
+                {@const tracks =
+                  Math.max(...placed.map((item) => item.track)) + 1}
                 <!-- One row however many jobs overlap; pointing at it floats the
                      rest out over what is below, so the lanes never move. -->
                 <div
@@ -866,24 +1285,39 @@
                   role="group"
                   aria-label="jobs"
                   onpointerenter={() => (unfolded = lane.id)}
-                  onpointerleave={() => unfolded === lane.id && (unfolded = null)}
+                  onpointerleave={() =>
+                    unfolded === lane.id && (unfolded = null)}
                   onfocusin={() => (unfolded = lane.id)}
-                  onfocusout={(event) => !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node) && unfolded === lane.id && (unfolded = null)}
+                  onfocusout={(event) =>
+                    !(event.currentTarget as HTMLElement).contains(
+                      event.relatedTarget as Node,
+                    ) &&
+                    unfolded === lane.id &&
+                    (unfolded = null)}
                 >
                   {#each placed as { job, track } (job.id)}
                     <button
                       class="job"
                       class:running={job.running}
-                      class:failed={!job.running && (job.timedOut || (job.exit !== null && job.exit !== 0))}
+                      class:failed={!job.running &&
+                        (job.timedOut || (job.exit !== null && job.exit !== 0))}
                       class:service={job.service}
                       class:deep={track > 0}
                       style:--x0={fraction(job.start)}
                       style:--x1={fraction(job.end)}
                       style:--track={track}
-                      title="{job.command}&#10;{job.running ? 'running for' : 'ran'} {span(job.end - job.start)}{job.running ? '' : job.timedOut ? ' · timed out' : ` · exit ${job.exit}`}"
+                      title="{job.command}&#10;{job.running
+                        ? 'running for'
+                        : 'ran'} {span(job.end - job.start)}{job.running
+                        ? ''
+                        : job.timedOut
+                          ? ' · timed out'
+                          : ` · exit ${job.exit}`}"
                       onclick={() => onjob?.(lane.id, job.id)}
                     >
-                      {@render glyph('run')}<span class="label">{oneLine(job.command)}</span>
+                      {@render glyph('run')}<span class="label"
+                        >{oneLine(job.command)}</span
+                      >
                     </button>
                   {/each}
                 </div>
@@ -892,53 +1326,166 @@
           </div>
           {#if chosen && chosen.lane === lane.id}
             {@const content = bodies.get(chosen.id)}
-            <div class="drawer" transition:slide={{ duration: reduced ? 0 : 220, easing: cubicOut }} style:--hue={hue.get(lane.id)}>
+            <div
+              class="drawer"
+              transition:slide={{
+                duration: reduced ? 0 : 220,
+                easing: cubicOut,
+              }}
+              style:--hue={hue.get(lane.id)}
+            >
               <div class="drawer-head">
-                <strong class="kind-{chosen.kind}" class:failed={chosen.failed}>{chosen.kind === 'waiting' ? `waiting for ${nameOf(trace.lanes.find((other) => other.parent === lane.id)?.id ?? '')}` : chosen.name}</strong>
+                <strong class="kind-{chosen.kind}" class:failed={chosen.failed}
+                  >{chosen.kind === 'waiting'
+                    ? `waiting for ${nameOf(trace.lanes.find((other) => other.parent === lane.id)?.id ?? '')}`
+                    : chosen.name}</strong
+                >
                 <span class="facts">
-                  {chosen.open ? 'running for' : 'took'} {span(chosen.end - chosen.start)} · at {label(chosen.start - trace.start)}
+                  {chosen.open ? 'running for' : 'took'}
+                  {span(chosen.end - chosen.start)} · at {label(
+                    chosen.start - trace.start,
+                  )}
                 </span>
                 <span class="spacer"></span>
                 <span class="nav">
-                  <button onclick={() => move(-1)} aria-label="previous call" title="previous call (←)">
-                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  <button
+                    onclick={() => move(-1)}
+                    aria-label="previous call"
+                    title="previous call (←)"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      aria-hidden="true"
+                      ><path
+                        d="M10 3.5 5.5 8l4.5 4.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      /></svg
+                    >
                   </button>
-                  <button onclick={() => move(1)} aria-label="next call" title="next call (→)">
-                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  <button
+                    onclick={() => move(1)}
+                    aria-label="next call"
+                    title="next call (→)"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      aria-hidden="true"
+                      ><path
+                        d="M6 3.5 10.5 8 6 12.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      /></svg
+                    >
                   </button>
-                  <button onclick={() => choose(null)} aria-label="close" title="close (esc)">
-                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+                  <button
+                    onclick={() => choose(null)}
+                    aria-label="close"
+                    title="close (esc)"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      aria-hidden="true"
+                      ><path
+                        d="M4 4l8 8M12 4l-8 8"
+                        stroke="currentColor"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
+                      /></svg
+                    >
                   </button>
                 </span>
               </div>
               {#if chosen.kind === 'model'}
                 <dl class="facts-grid">
-                  {#if chosen.detail !== chosen.name}<div><dt>model</dt><dd>{chosen.detail}</dd></div>{/if}
-                  {#if chosen.firstByte}<div><dt>first byte</dt><dd>{span(chosen.firstByte - chosen.start)}</dd></div>{/if}
-                  {#if chosen.input !== undefined}<div><dt>sent</dt><dd>{count(chosen.input)} tokens</dd></div>{/if}
-                  {#if chosen.cached}<div><dt>from cache</dt><dd>{count(chosen.cached)} ({Math.round((chosen.cached / Math.max(1, chosen.input ?? 1)) * 100)}%)</dd></div>{/if}
-                  {#if chosen.output !== undefined}<div><dt>wrote</dt><dd>{count(chosen.output)} tokens</dd></div>{/if}
+                  {#if chosen.detail !== chosen.name}<div>
+                      <dt>model</dt>
+                      <dd>{chosen.detail}</dd>
+                    </div>{/if}
+                  {#if chosen.firstByte}<div>
+                      <dt>first byte</dt>
+                      <dd>{span(chosen.firstByte - chosen.start)}</dd>
+                    </div>{/if}
+                  {#if chosen.input !== undefined}<div>
+                      <dt>sent</dt>
+                      <dd>{count(chosen.input)} tokens</dd>
+                    </div>{/if}
+                  {#if chosen.cached}<div>
+                      <dt>from cache</dt>
+                      <dd>
+                        {count(chosen.cached)} ({Math.round(
+                          (chosen.cached / Math.max(1, chosen.input ?? 1)) *
+                            100,
+                        )}%)
+                      </dd>
+                    </div>{/if}
+                  {#if chosen.output !== undefined}<div>
+                      <dt>wrote</dt>
+                      <dd>{count(chosen.output)} tokens</dd>
+                    </div>{/if}
                 </dl>
                 {#if chosen.error}<p class="error">{chosen.error}</p>{/if}
               {:else if chosen.kind === 'tool'}
-                {@const did = chipsOf(chosen).filter((chip) => chip.kind !== 'code')}
+                {@const did = chipsOf(chosen).filter(
+                  (chip) => chip.kind !== 'code',
+                )}
                 {#if did.length}
                   <ul class="activity">
                     {#each did as chip, index (index)}
                       {@const turn = chosen.turn}
                       <li class:failed={chip.failed}>
                         {#if chip.path && turn && onreview}
-                          <button class="open" title="show this edit in the turn's review" onclick={() => onreview(chosen.lane, turn.id, turn.from, chip.path!)}>
+                          <button
+                            class="open"
+                            title="show this edit in the turn's review"
+                            onclick={() =>
+                              onreview(
+                                chosen.lane,
+                                turn.id,
+                                turn.from,
+                                chip.path!,
+                              )}
+                          >
                             {@render glyph(chip.kind)}
                             <span class="verb">{chip.verb}</span>
                             <span class="target">{chip.target}</span>
-                            <svg class="go" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                            <svg
+                              class="go"
+                              viewBox="0 0 16 16"
+                              width="11"
+                              height="11"
+                              aria-hidden="true"
+                              ><path
+                                d="M6 3.5 10.5 8 6 12.5"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.7"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                              /></svg
+                            >
                           </button>
                         {:else}
                           {@render glyph(chip.kind)}
                           <span class="verb">{chip.verb}</span>
-                          <span class="target" title={chip.target}>{chip.target}</span>
-                          {#if chip.ms !== undefined}<span class="ms">{span(chip.ms)}</span>{/if}
+                          <span class="target" title={chip.target}
+                            >{chip.target}</span
+                          >
+                          {#if chip.ms !== undefined}<span class="ms"
+                              >{span(chip.ms)}</span
+                            >{/if}
                         {/if}
                       </li>
                     {/each}
@@ -950,10 +1497,18 @@
                   <p class="quiet">this call's content could not be read</p>
                 {:else}
                   {#if content.code}<pre class="code">{content.code}</pre>{/if}
-                  {#if content.output}<pre class="output" class:failed={content.failed}>{content.output}</pre>{:else if !chosen.open}<p class="quiet">no output</p>{/if}
+                  {#if content.output}<pre
+                      class="output"
+                      class:failed={content.failed}>{content.output}</pre>{:else if !chosen.open}<p
+                      class="quiet"
+                    >
+                      no output
+                    </p>{/if}
                 {/if}
               {:else}
-                <p class="quiet">nothing ran here while an agent below worked.</p>
+                <p class="quiet">
+                  nothing ran here while an agent below worked.
+                </p>
               {/if}
             </div>
           {/if}
@@ -968,13 +1523,39 @@
           {/each}
           <svg class="links">
             <defs>
-              <marker id="trace-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1l6 3-6 3" fill="none" stroke="context-stroke" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></marker>
+              <marker
+                id="trace-arrow"
+                viewBox="0 0 8 8"
+                refX="7"
+                refY="4"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto"
+                ><path
+                  d="M1 1l6 3-6 3"
+                  fill="none"
+                  stroke="context-stroke"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                /></marker
+              >
             </defs>
             {#each links as link (link.id)}
-              <path class="link {link.kind}" pathLength="1" d={link.d} style:--at={link.at} marker-end="url(#trace-arrow)" />
+              <path
+                class="link {link.kind}"
+                pathLength="1"
+                d={link.d}
+                style:--at={link.at}
+                marker-end="url(#trace-arrow)"
+              />
             {/each}
           </svg>
-          {#if trace.live}<span class="now" style:--x={fraction(trace.end)} title="now"></span>{/if}
+          {#if trace.live}<span
+              class="now"
+              style:--x={fraction(trace.end)}
+              title="now"
+            ></span>{/if}
           <span class="playhead" class:active={playhead !== null}></span>
         </div>
       </div>
@@ -983,19 +1564,40 @@
 
   {#if hovered}
     {@const step = hovered.step}
-    <div class="tip" style:left="{hovered.x}px" style:top="{hovered.y}px" role="tooltip">
-      <strong>{step.kind === 'waiting' ? 'waiting for an agent' : step.name}</strong>
-      <span>{span(step.end - step.start)}{#if step.kind === 'model' && tokensOf(step)} · {tokensOf(step)}{/if}</span>
-      {#if step.kind === 'tool' && detailOf(step)}<code>{detailOf(step)}</code>{/if}
+    <div
+      class="tip"
+      style:left="{hovered.x}px"
+      style:top="{hovered.y}px"
+      role="tooltip"
+    >
+      <strong
+        >{step.kind === 'waiting' ? 'waiting for an agent' : step.name}</strong
+      >
+      <span
+        >{span(
+          step.end - step.start,
+        )}{#if step.kind === 'model' && tokensOf(step)}
+          · {tokensOf(step)}{/if}</span
+      >
+      {#if step.kind === 'tool' && detailOf(step)}<code>{detailOf(step)}</code
+        >{/if}
       {#if step.error}<span class="error">{step.error}</span>{/if}
     </div>
   {/if}
 </div>
 
 {#snippet glyph(kind: string)}
-  <svg class="glyph" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+  <svg
+    class="glyph"
+    viewBox="0 0 16 16"
+    width="11"
+    height="11"
+    aria-hidden="true"
+  >
     {#if kind === 'web'}
-      <circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11" />
+      <circle cx="8" cy="8" r="5.5" /><path
+        d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11"
+      />
     {:else if kind === 'mcp'}
       <path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11.5v2" />
     {:else if kind === 'search'}
@@ -1007,11 +1609,17 @@
     {:else if kind === 'run'}
       <path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" />
     {:else if kind === 'artifact'}
-      <rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path d="M2.5 6.5h11" />
+      <rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path
+        d="M2.5 6.5h11"
+      />
     {:else if kind === 'skill'}
-      <path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3" />
+      <path
+        d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"
+      />
     {:else if kind === 'display'}
-      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="1.8" />
+      <path
+        d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"
+      /><circle cx="8" cy="8" r="1.8" />
     {:else if kind === 'cua'}
       <path d="M4 2.5l8 5-3.5 1 2 4-1.5.8-2-4L4 11.5z" />
     {:else}
@@ -1165,7 +1773,11 @@
     background: var(--accent);
   }
   .part.agents {
-    background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--accent) 45%, transparent) 0 3px, color-mix(in oklab, var(--accent) 15%, transparent) 3px 6px);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--accent) 45%, transparent) 0 3px,
+      color-mix(in oklab, var(--accent) 15%, transparent) 3px 6px
+    );
   }
   .part.you {
     background: var(--you);
@@ -1226,7 +1838,8 @@
     border-top: 1px solid var(--line);
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
+    scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent)
+      transparent;
   }
   .axis {
     position: sticky;
@@ -1449,7 +2062,10 @@
     position: absolute;
     top: 6px;
     left: calc(14px + var(--x0) * var(--w) - var(--left));
-    width: max(3px, calc((min(var(--x1), var(--t)) - var(--x0)) * var(--w) - 1px));
+    width: max(
+      3px,
+      calc((min(var(--x1), var(--t)) - var(--x0)) * var(--w) - 1px)
+    );
     height: 14px;
     padding: 0;
     background: color-mix(in oklab, var(--lane) 78%, var(--surface));
@@ -1466,7 +2082,10 @@
   .call.model {
     background: linear-gradient(
       90deg,
-      var(--model-wait) 0 calc((var(--fb) - var(--x0)) / max(0.0000001, var(--x1) - var(--x0)) * 100%),
+      var(--model-wait) 0
+        calc(
+          (var(--fb) - var(--x0)) / max(0.0000001, var(--x1) - var(--x0)) * 100%
+        ),
       var(--model) 0
     );
   }
@@ -1474,8 +2093,13 @@
     background: color-mix(in oklab, var(--accent) 35%, var(--surface));
   }
   .call.waiting {
-    background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--lane) 35%, transparent) 0 3px, transparent 3px 7px);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lane) 25%, transparent);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--lane) 35%, transparent) 0 3px,
+      transparent 3px 7px
+    );
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--lane) 25%, transparent);
   }
   .call.failed {
     min-width: 8px;
@@ -1489,7 +2113,12 @@
   .job.running::after {
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, transparent 30%, var(--sheen) 50%, transparent 70%);
+    background: linear-gradient(
+      90deg,
+      transparent 30%,
+      var(--sheen) 50%,
+      transparent 70%
+    );
     content: '';
     animation: shimmer 1.4s linear infinite;
   }
@@ -1741,7 +2370,11 @@
     bottom: 0;
     left: calc(14px + var(--x) * var(--w) - var(--left));
     width: calc(var(--dx) * var(--w));
-    background: repeating-linear-gradient(90deg, transparent 0 3px, color-mix(in oklab, var(--text) 5%, transparent) 3px 4px);
+    background: repeating-linear-gradient(
+      90deg,
+      transparent 0 3px,
+      color-mix(in oklab, var(--text) 5%, transparent) 3px 4px
+    );
     border-inline: 1px solid var(--line);
   }
   .turn {
@@ -2042,7 +2675,12 @@
   .ghost {
     width: calc(var(--size) * 100%);
     height: 14px;
-    background: linear-gradient(90deg, var(--line) 0%, color-mix(in oklab, var(--text) 14%, transparent) 50%, var(--line) 100%);
+    background: linear-gradient(
+      90deg,
+      var(--line) 0%,
+      color-mix(in oklab, var(--text) 14%, transparent) 50%,
+      var(--line) 100%
+    );
     background-size: 200% 100%;
     border-radius: 4px;
     animation: shimmer-ghost 1.4s linear var(--delay) infinite;

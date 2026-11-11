@@ -7,8 +7,16 @@
 %% daemon is never involved: no route exercises this loop end to end yet.
 -module(albedo_usage_test_support).
 
--export([start/0, stop/1, envelope/1, env_dump/1, request_line/1,
-         break_binary/1, mono_ms/0, trickle_pid_gone/1]).
+-export([
+    start/0,
+    stop/1,
+    envelope/1,
+    env_dump/1,
+    request_line/1,
+    break_binary/1,
+    mono_ms/0,
+    trickle_pid_gone/1
+]).
 
 %% eunit runs a module's tests in parallel ({inparallel, _} reaches into the
 %% module), and ALBEDO_USAGE_CORE is one global environment variable, so the
@@ -18,8 +26,11 @@
 
 start() ->
     await_lock(),
-    Dir = filename:join(tmp(), "albedo-usage-" ++ os:getpid() ++ "-"
-                              ++ integer_to_list(erlang:unique_integer([positive]))),
+    Dir = filename:join(
+        tmp(),
+        "albedo-usage-" ++ os:getpid() ++ "-" ++
+            integer_to_list(erlang:unique_integer([positive]))
+    ),
     ok = file:make_dir(Dir),
     {ok, Listen} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}, {packet, raw}]),
     {ok, {_Address, Port}} = inet:sockname(Listen),
@@ -32,17 +43,24 @@ start() ->
     write(Dump, ["#!/bin/sh\nenv >", filename:join(Dir, "env.txt"), "\necho dumped\n"]),
     %% Prints its own pid, then a line forever: a command that always has
     %% output but never exits, for the deadline-kill test.
-    write(Trickle, ["#!/bin/sh\necho $$ >", filename:join(Dir, "trickle.pid"),
-                    "\nwhile true; do\n  echo tick\n  sleep 0.2\ndone\n"]),
+    write(Trickle, [
+        "#!/bin/sh\necho $$ >",
+        filename:join(Dir, "trickle.pid"),
+        "\nwhile true; do\n  echo tick\n  sleep 0.2\ndone\n"
+    ]),
     ok = file:change_mode(Usage, 8#755),
     ok = file:change_mode(Dump, 8#755),
     ok = file:change_mode(Trickle, 8#755),
     os:putenv("ALBEDO_USAGE_CORE", Usage),
     os:putenv("ALBEDO_USAGE_TEST_CANARY", "leak"),
-    {ok, #{dir => Dir, listen => Listen, server => Server,
-           envelope => filename:join(Dir, "envelope.txt"),
-           env => filename:join(Dir, "env.txt"),
-           trickle_pid => filename:join(Dir, "trickle.pid")}}.
+    {ok, #{
+        dir => Dir,
+        listen => Listen,
+        server => Server,
+        envelope => filename:join(Dir, "envelope.txt"),
+        env => filename:join(Dir, "env.txt"),
+        trickle_pid => filename:join(Dir, "trickle.pid")
+    }}.
 
 stop(Ref) ->
     exit(maps:get(server, Ref), kill),
@@ -50,7 +68,12 @@ stop(Ref) ->
     os:unsetenv("ALBEDO_USAGE_CORE"),
     os:unsetenv("ALBEDO_USAGE_TEST_CANARY"),
     _ = file:del_dir_r(maps:get(dir, Ref)),
-    _ = try unregister(?LOCK) catch error:badarg -> false end,
+    _ =
+        try
+            unregister(?LOCK)
+        catch
+            error:badarg -> false
+        end,
     nil.
 
 await_lock() ->
@@ -111,22 +134,33 @@ gone(Pid, 0) ->
     signal(Pid) =/= 0;
 gone(Pid, N) ->
     case signal(Pid) of
-        0 -> timer:sleep(50), gone(Pid, N - 1);
-        _ -> true
+        0 ->
+            timer:sleep(50),
+            gone(Pid, N - 1);
+        _ ->
+            true
     end.
 
 %% Exit status of `kill -0 Pid`: 0 while the process exists.
 signal(Pid) ->
-    Kill = case os:find_executable("kill") of
-        false -> erlang:error({missing_test_dependency, "kill executable not found in PATH"});
-        Executable -> Executable
-    end,
-    Port = open_port({spawn_executable, Kill},
-                     [{args, ["-0", integer_to_list(Pid)]}, exit_status, binary, hide]),
+    Kill =
+        case os:find_executable("kill") of
+            false -> erlang:error({missing_test_dependency, "kill executable not found in PATH"});
+            Executable -> Executable
+        end,
+    Port = open_port(
+        {spawn_executable, Kill},
+        [{args, ["-0", integer_to_list(Pid)]}, exit_status, binary, hide]
+    ),
     receive
         {Port, {exit_status, Status}} -> Status
     after 1000 ->
-        _ = try port_close(Port) catch _:_ -> ok end,
+        _ =
+            try
+                port_close(Port)
+            catch
+                _:_ -> ok
+            end,
         0
     end.
 
@@ -151,47 +185,57 @@ tmp() ->
 %% and a command, and round two with a report built from the http body - so
 %% the loop, the envelope and the command environment are all load-bearing.
 fake_usage(Url, Dump, Trickle, EnvelopeLog) ->
-    ["#!/usr/bin/env python3\n"
-     "import json, sys\n"
-     "line = sys.stdin.readline()\n"
-     "open(", quote(EnvelopeLog), ", 'a').write(line)\n"
-     "envelope = json.loads(line)\n"
-     "provider = envelope.get('provider')\n"
-     "responses = envelope.get('responses', [])\n"
-     "if provider == 'endless':\n"
-     "    step = {'requests': [{'kind': 'command', 'command': 'true', 'args': []}]}\n"
-     "elif provider == 'broken':\n"
-     "    step = {'report': {'limits': [], 'error': 'the provider is unreachable'}}\n"
-     "elif provider == 'trickle':\n"
-     "    if responses:\n"
-     "        status = responses[-1][0]['status']\n"
-     "        step = {'report': {'limits': [], 'error': 'command answered %d' % status}}\n"
-     "    else:\n"
-     "        step = {'requests': [\n"
-     "            {'kind': 'command', 'command': ", quote(Trickle), ", 'args': [],\n"
-     "             'timeoutMs': 1000}]}\n"
-     "elif provider == 'missing-command' and responses:\n"
-     "    status = responses[-1][0]['status']\n"
-     "    step = {'report': {'limits': [], 'error': 'command answered %d' % status}}\n"
-     "elif responses:\n"
-     "    body = json.loads(responses[-1][0]['body'])\n"
-     "    step = {'report': {\n"
-     "        'accountId': 'acct-1', 'email': 'dawn@example.com', 'planType': 'token',\n"
-     "        'limits': [{'id': 'five_hour', 'label': 'Session',\n"
-     "                    'usedPercent': body['pct'], 'windowLabel': '5h window',\n"
-     "                    'windowSeconds': 18000, 'resetsAt': 1893456000000,\n"
-     "                    'status': 'ok'}],\n"
-     "        'error': None}}\n"
-     "elif provider == 'missing-command':\n"
-     "    step = {'requests': [\n"
-     "        {'kind': 'command', 'command': 'no-such-binary-xyz', 'args': []}]}\n"
-     "else:\n"
-     "    step = {'requests': [\n"
-     "        {'kind': 'http', 'method': 'GET', 'url': ", quote(Url), ",\n"
-     "         'headers': [['accept', 'application/json']]},\n"
-     "        {'kind': 'command', 'command': ", quote(Dump), ", 'args': [],\n"
-     "         'timeoutMs': 5000}]}\n"
-     "print(json.dumps(step))\n"].
+    [
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "line = sys.stdin.readline()\n"
+        "open(",
+        quote(EnvelopeLog),
+        ", 'a').write(line)\n"
+        "envelope = json.loads(line)\n"
+        "provider = envelope.get('provider')\n"
+        "responses = envelope.get('responses', [])\n"
+        "if provider == 'endless':\n"
+        "    step = {'requests': [{'kind': 'command', 'command': 'true', 'args': []}]}\n"
+        "elif provider == 'broken':\n"
+        "    step = {'report': {'limits': [], 'error': 'the provider is unreachable'}}\n"
+        "elif provider == 'trickle':\n"
+        "    if responses:\n"
+        "        status = responses[-1][0]['status']\n"
+        "        step = {'report': {'limits': [], 'error': 'command answered %d' % status}}\n"
+        "    else:\n"
+        "        step = {'requests': [\n"
+        "            {'kind': 'command', 'command': ",
+        quote(Trickle),
+        ", 'args': [],\n"
+        "             'timeoutMs': 1000}]}\n"
+        "elif provider == 'missing-command' and responses:\n"
+        "    status = responses[-1][0]['status']\n"
+        "    step = {'report': {'limits': [], 'error': 'command answered %d' % status}}\n"
+        "elif responses:\n"
+        "    body = json.loads(responses[-1][0]['body'])\n"
+        "    step = {'report': {\n"
+        "        'accountId': 'acct-1', 'email': 'dawn@example.com', 'planType': 'token',\n"
+        "        'limits': [{'id': 'five_hour', 'label': 'Session',\n"
+        "                    'usedPercent': body['pct'], 'windowLabel': '5h window',\n"
+        "                    'windowSeconds': 18000, 'resetsAt': 1893456000000,\n"
+        "                    'status': 'ok'}],\n"
+        "        'error': None}}\n"
+        "elif provider == 'missing-command':\n"
+        "    step = {'requests': [\n"
+        "        {'kind': 'command', 'command': 'no-such-binary-xyz', 'args': []}]}\n"
+        "else:\n"
+        "    step = {'requests': [\n"
+        "        {'kind': 'http', 'method': 'GET', 'url': ",
+        quote(Url),
+        ",\n"
+        "         'headers': [['accept', 'application/json']]},\n"
+        "        {'kind': 'command', 'command': ",
+        quote(Dump),
+        ", 'args': [],\n"
+        "         'timeoutMs': 5000}]}\n"
+        "print(json.dumps(step))\n"
+    ].
 
 quote(Text) ->
     [$', Text, $'].
@@ -211,8 +255,11 @@ serve(Listen, Acc) ->
                     Body = <<"{\"pct\":37}">>,
                     ok = gen_tcp:send(Socket, [
                         <<"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n">>,
-                        <<"content-length: ">>, integer_to_binary(byte_size(Body)),
-                        <<"\r\n\r\n">>, Body]),
+                        <<"content-length: ">>,
+                        integer_to_binary(byte_size(Body)),
+                        <<"\r\n\r\n">>,
+                        Body
+                    ]),
                     gen_tcp:close(Socket),
                     serve(Listen, [RequestLine | Acc]);
                 _ ->

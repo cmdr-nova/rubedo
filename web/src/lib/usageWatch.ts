@@ -42,7 +42,12 @@ export interface Reading {
 }
 
 /** How soon a source is read again, how long a read is given, and how often the page's clock moves. */
-export const USAGE_MS = { shown: 30_000, retry: 10_000, timeout: 15_000, clock: 5_000 };
+export const USAGE_MS = {
+  shown: 30_000,
+  retry: 10_000,
+  timeout: 15_000,
+  clock: 5_000,
+};
 
 interface Slot<T> {
   data: T | null;
@@ -84,24 +89,51 @@ let now = Date.now();
 // A query is its days and scope as given: an empty account (a provider's own
 // unlabelled account) is a filter of its own, and not the same read as no
 // account at all.
-const keyOf = (query: UsageQuery): string => JSON.stringify([query.days, query.provider ?? null, query.account ?? null]);
+const keyOf = (query: UsageQuery): string =>
+  JSON.stringify([query.days, query.provider ?? null, query.account ?? null]);
 
-function empty<T>(ask: (signal: AbortSignal) => Promise<T>, tell: () => void): Slot<T> {
-  return { data: null, state: 'loading', refreshedAt: null, abort: null, timer: undefined, timeout: undefined, ask, tell, alive: true };
+function empty<T>(
+  ask: (signal: AbortSignal) => Promise<T>,
+  tell: () => void,
+): Slot<T> {
+  return {
+    data: null,
+    state: 'loading',
+    refreshedAt: null,
+    abort: null,
+    timer: undefined,
+    timeout: undefined,
+    ask,
+    tell,
+    alive: true,
+  };
 }
 
 function usageSlot(key: string, query: UsageQuery): UsageSlot {
-  const scope = query.provider === undefined && query.account === undefined ? undefined : { provider: query.provider, account: query.account };
+  const scope =
+    query.provider === undefined && query.account === undefined
+      ? undefined
+      : { provider: query.provider, account: query.account };
   // The offset is asked for at each read, so a page that travels or crosses a DST change
   // reads with the offset it has now.
-  return { ...empty((signal) => getUsage(query.days, localOffset(), signal, scope), () => tellKey(key)), query };
+  return {
+    ...empty(
+      (signal) => getUsage(query.days, localOffset(), signal, scope),
+      () => tellKey(key),
+    ),
+    query,
+  };
 }
 
 function resource<T>(slot: Slot<T>): Resource<T> {
   return { data: slot.data, state: slot.state, refreshedAt: slot.refreshedAt };
 }
 
-const nothing = <T,>(): Resource<T> => ({ data: null, state: 'loading', refreshedAt: null });
+const nothing = <T>(): Resource<T> => ({
+  data: null,
+  state: 'loading',
+  refreshedAt: null,
+});
 
 function readingFor(listener: Listener): Reading {
   const usage = usages.get(listener.key);
@@ -116,7 +148,8 @@ function readingFor(listener: Listener): Reading {
 }
 
 function tellKey(key: string) {
-  for (const listener of listeners) if (listener.key === key) listener.on(readingFor(listener));
+  for (const listener of listeners)
+    if (listener.key === key) listener.on(readingFor(listener));
 }
 
 function tellAll() {
@@ -140,7 +173,8 @@ function tickClock() {
 }
 
 function startClock() {
-  if (clock === undefined && listeners.size && !document.hidden) clock = setTimeout(tickClock, USAGE_MS.clock);
+  if (clock === undefined && listeners.size && !document.hidden)
+    clock = setTimeout(tickClock, USAGE_MS.clock);
 }
 
 /** Reads this source soon, and only it: a failing neighbour keeps its own timing. */
@@ -149,7 +183,10 @@ function arm<T>(slot: Slot<T>) {
   slot.timer = undefined;
   if (!slot.alive || !listeners.size || document.hidden) return;
   const failed = slot.state === 'error' || slot.state === 'stale';
-  slot.timer = setTimeout(() => read(slot), failed ? USAGE_MS.retry : USAGE_MS.shown);
+  slot.timer = setTimeout(
+    () => read(slot),
+    failed ? USAGE_MS.retry : USAGE_MS.shown,
+  );
 }
 
 /** Puts a source's next read off until something asks for it again. */
@@ -174,7 +211,11 @@ function stop<T>(slot: Slot<T>) {
   controller?.abort();
 }
 
-function settle<T>(slot: Slot<T>, controller: AbortController, value: T | null) {
+function settle<T>(
+  slot: Slot<T>,
+  controller: AbortController,
+  value: T | null,
+) {
   // A read this slot has stopped waiting for (it was dropped, or the tab went away) is not its news.
   if (slot.abort !== controller) return;
   slot.abort = null;
@@ -214,7 +255,9 @@ function read<T>(slot: Slot<T>) {
 
 /** Whether this source was read recently enough to leave alone for now. */
 function fresh<T>(slot: Slot<T>): boolean {
-  return slot.refreshedAt !== null && Date.now() - slot.refreshedAt < USAGE_MS.shown;
+  return (
+    slot.refreshedAt !== null && Date.now() - slot.refreshedAt < USAGE_MS.shown
+  );
 }
 
 function readEvery() {
@@ -251,7 +294,10 @@ function visibility() {
  * new caller. Calling the returned function stops this caller; the last one to
  * leave stops the reads and drops what they kept.
  */
-export function watchUsage(on: (reading: Reading) => void, query: UsageQuery = { days: 1 }): () => void {
+export function watchUsage(
+  on: (reading: Reading) => void,
+  query: UsageQuery = { days: 1 },
+): () => void {
   const key = keyOf(query);
   let usage = usages.get(key);
   if (!usage) {
@@ -265,7 +311,8 @@ export function watchUsage(on: (reading: Reading) => void, query: UsageQuery = {
   }
   now = Date.now();
   const listener: Listener = { on, key };
-  if (!listeners.size) document.addEventListener('visibilitychange', visibility);
+  if (!listeners.size)
+    document.addEventListener('visibilitychange', visibility);
   listeners.add(listener);
   on(readingFor(listener));
   // Only what this caller cannot already be shown is read: a fresh source keeps its own timing.

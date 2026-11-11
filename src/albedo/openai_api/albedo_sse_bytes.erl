@@ -10,7 +10,8 @@ newline(Bytes) ->
         {Lf, 1} -> cr(Bytes, Lf, Lf)
     end.
 
-cr(_, 0, Default) -> Default;
+cr(_, 0, Default) ->
+    Default;
 cr(Bytes, Before, Default) ->
     case binary:match(Bytes, <<13>>, [{scope, {0, Before}}]) of
         nomatch -> Default;

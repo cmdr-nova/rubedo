@@ -18,8 +18,14 @@
   let sending = $state(false);
   let problem = $state('');
 
-  const about = $derived(describe(data.target, (window) => (board ? windowName(board, window) : 'a closed window')));
-  const ready = $derived(!!board && !data.sent && sendable(board, { id, type: 'note', data }));
+  const about = $derived(
+    describe(data.target, (window) =>
+      board ? windowName(board, window) : 'a closed window',
+    ),
+  );
+  const ready = $derived(
+    !!board && !data.sent && sendable(board, { id, type: 'note', data }),
+  );
 
   // A note just made is for writing in. The canvas keeps a node hidden
   // until it has measured it, and a hidden field cannot take focus, so try
@@ -30,7 +36,8 @@
     let frame = 0;
     const attempt = () => {
       field?.focus();
-      if (document.activeElement !== field && --tries > 0) frame = requestAnimationFrame(attempt);
+      if (document.activeElement !== field && --tries > 0)
+        frame = requestAnimationFrame(attempt);
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
@@ -63,7 +70,9 @@
     event.stopPropagation();
     const pointer = event.pointerId;
     Object.assign(tying, { note: id, x: event.clientX, y: event.clientY });
-    const move = (moved: PointerEvent) => moved.pointerId === pointer && Object.assign(tying, { x: moved.clientX, y: moved.clientY });
+    const move = (moved: PointerEvent) =>
+      moved.pointerId === pointer &&
+      Object.assign(tying, { x: moved.clientX, y: moved.clientY });
     const stop = () => {
       document.removeEventListener('pointermove', move, true);
       document.removeEventListener('pointerup', end, true);
@@ -73,7 +82,10 @@
     const end = (ended: PointerEvent) => {
       if (ended.pointerId !== pointer) return;
       stop();
-      board?.updateNote(id, { target: targetAt(ended.clientX, ended.clientY), sent: false });
+      board?.updateNote(id, {
+        target: targetAt(ended.clientX, ended.clientY),
+        sent: false,
+      });
     };
     document.addEventListener('pointermove', move, true);
     document.addEventListener('pointerup', end, true);
@@ -86,7 +98,10 @@
   let press: { x: number; y: number } | null = null;
   function visit(event: MouseEvent) {
     const target = data.target;
-    const still = event.detail === 0 || (!!press && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4);
+    const still =
+      event.detail === 0 ||
+      (!!press &&
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4);
     if (!board || !target || !still) return;
     board.revealTogether([id, target.window]);
     requestAnimationFrame(() => showTarget(target));
@@ -98,18 +113,55 @@
   });
 </script>
 
-<article class="note" class:selected class:sent={data.sent} class:loose={!data.target}>
+<article
+  class="note"
+  class:selected
+  class:sent={data.sent}
+  class:loose={!data.target}
+>
   <header class="note-handle">
-    <button class="grip nodrag" title="drag onto what this note is about" aria-label="tie this note to something" onpointerdown={tie}>
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="4" cy="12" r="2" fill="currentColor" /><path d="M5.5 10.5 12 4M8.5 4H12v3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <button
+      class="grip nodrag"
+      title="drag onto what this note is about"
+      aria-label="tie this note to something"
+      onpointerdown={tie}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+        ><circle cx="4" cy="12" r="2" fill="currentColor" /><path
+          d="M5.5 10.5 12 4M8.5 4H12v3.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        /></svg
+      >
     </button>
     {#if data.target}
-      <button class="about" title={data.target.kind === 'window' ? about : data.target.quote} onpointerdown={(event) => (press = { x: event.clientX, y: event.clientY })} onclick={visit}>{about}</button>
+      <button
+        class="about"
+        title={data.target.kind === 'window' ? about : data.target.quote}
+        onpointerdown={(event) =>
+          (press = { x: event.clientX, y: event.clientY })}
+        onclick={visit}>{about}</button
+      >
     {:else}
       <span class="about">{about}</span>
     {/if}
-    <button class="dismiss nodrag" title="dismiss" aria-label="dismiss note" onclick={() => board?.remove(id)}>
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+    <button
+      class="dismiss nodrag"
+      title="dismiss"
+      aria-label="dismiss note"
+      onclick={() => board?.remove(id)}
+    >
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+        ><path
+          d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        /></svg
+      >
     </button>
   </header>
   <textarea
@@ -118,11 +170,13 @@
     style:zoom={data.zoom && data.zoom !== 1 ? data.zoom : undefined}
     value={data.text}
     readonly={data.sent}
-    oninput={(event) => board?.updateNote(id, { text: event.currentTarget.value })}
+    oninput={(event) =>
+      board?.updateNote(id, { text: event.currentTarget.value })}
     onkeydown={keydown}
     rows="2"
-    placeholder={data.target ? 'what about it?' : 'a note… tie it to something to send it'}
-  ></textarea>
+    placeholder={data.target
+      ? 'what about it?'
+      : 'a note… tie it to something to send it'}></textarea>
   {#if data.sent}
     <footer><span class="state">sent ✓</span></footer>
   {:else if data.target}
@@ -131,14 +185,21 @@
       {:else if ready}
         <button
           class="state nodrag"
-          title={data.alone ? 'only its own send button sends it; click to send it with your next message in the chat' : 'goes with your next message in the chat; click to send it only with its own button'}
+          title={data.alone
+            ? 'only its own send button sends it; click to send it with your next message in the chat'
+            : 'goes with your next message in the chat; click to send it only with its own button'}
           onclick={() => board?.updateNote(id, { alone: !data.alone })}
         >
           {data.alone ? 'on its own' : 'with next message'}
         </button>
       {/if}
       <span class="spacer"></span>
-      <button class="send nodrag" disabled={!ready || sending} onclick={send} title="send it to albedo now, on its own (⌘↵)">send</button>
+      <button
+        class="send nodrag"
+        disabled={!ready || sending}
+        onclick={send}
+        title="send it to albedo now, on its own (⌘↵)">send</button
+      >
     </footer>
   {/if}
 </article>
@@ -158,7 +219,9 @@
     transition: opacity 200ms ease;
   }
   .note.selected {
-    box-shadow: 0 0 0 2px var(--focus-ring), var(--shadow-raised);
+    box-shadow:
+      0 0 0 2px var(--focus-ring),
+      var(--shadow-raised);
   }
   .note.loose {
     background: color-mix(in oklab, var(--surface), var(--accent) 6%);

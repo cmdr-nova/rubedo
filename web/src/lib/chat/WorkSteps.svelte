@@ -1,7 +1,14 @@
 <script lang="ts">
   import type { Session } from '../api';
   import { summarize, type Step } from '../burst';
-  import { jsonField, loadedIn, madeIn, type Block, type Made, type Transcript } from '../transcript.svelte';
+  import {
+    jsonField,
+    loadedIn,
+    madeIn,
+    type Block,
+    type Made,
+    type Transcript,
+  } from '../transcript.svelte';
   import Markdown from './Markdown.svelte';
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
@@ -37,10 +44,16 @@
   // Thoughts show their first lines; a click shows the rest, and keeps this
   // stretch open when a tool call or prose follows.
   let whole = $state(new Set<number>());
-  const open = $derived(chosen ?? (!prefs.collapseTraces && (live || whole.size > 0)));
+  const open = $derived(
+    chosen ?? (!prefs.collapseTraces && (live || whole.size > 0)),
+  );
   const keyed = $derived.by(() => {
     let thoughts = 0;
-    return steps.map((step) => (step.kind === 'thinking' ? { step, key: `thought:${thoughts}`, thought: thoughts++ } : { step, key: step.key, thought: -1 }));
+    return steps.map((step) =>
+      step.kind === 'thinking'
+        ? { step, key: `thought:${thoughts}`, thought: thoughts++ }
+        : { step, key: step.key, thought: -1 },
+    );
   });
   const latest = $derived(steps.at(-1));
   const current = $derived.by(() => {
@@ -48,15 +61,35 @@
     if (latest.kind === 'progress') return progressLabel(latest) || latest.name;
     if (latest.kind === 'tool') return latest.entry.tool?.title || latest.name;
     if (latest.kind === 'thinking') return 'thinking';
-    if (latest.kind === 'assistant') return latest.text.split('\n').find((line) => line.trim())?.trim() || 'responding';
+    if (latest.kind === 'assistant')
+      return (
+        latest.text
+          .split('\n')
+          .find((line) => line.trim())
+          ?.trim() || 'responding'
+      );
     return 'working';
   });
-  const tools = $derived(steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : [])));
+  const tools = $derived(
+    steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : [])),
+  );
   const summary = $derived(
     summarize(
       steps.flatMap((step): Step[] => {
-        if (step.kind === 'thinking') return [{ kind: 'thinking', ms: step.ms }];
-        if (step.kind === 'tool') return [{ kind: 'tool', name: step.name, title: step.entry.tool?.title, args: jsonField(step.entry, 'arguments') as Record<string, unknown> | undefined, trace: step.trace, failed: step.failed }];
+        if (step.kind === 'thinking')
+          return [{ kind: 'thinking', ms: step.ms }];
+        if (step.kind === 'tool')
+          return [
+            {
+              kind: 'tool',
+              name: step.name,
+              title: step.entry.tool?.title,
+              args: jsonField(step.entry, 'arguments') as
+                Record<string, unknown> | undefined,
+              trace: step.trace,
+              failed: step.failed,
+            },
+          ];
         return [];
       }),
       session?.workspace ?? '',
@@ -67,16 +100,25 @@
   // fetch it once the line comes into view.
   $effect(() => {
     if (!element) return;
-    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && transcript.expand(...tools), { rootMargin: '200px' });
+    const observer = new IntersectionObserver(
+      ([entry]) => entry.isIntersecting && transcript.expand(...tools),
+      { rootMargin: '200px' },
+    );
     observer.observe(element);
     return () => observer.disconnect();
   });
 
   // The counts open the turn's review, on the first file this stretch changed.
-  const turnId = $derived(tools.find((entry) => entry.turn_id)?.turn_id ?? null);
+  const turnId = $derived(
+    tools.find((entry) => entry.turn_id)?.turn_id ?? null,
+  );
   function review() {
     const from = turnId ? transcript.turnStart(turnId) : null;
-    const path = steps.flatMap((step) => (step.kind === 'tool' ? (step.trace?.changes ?? []) : [])).find((change) => change.path)?.path;
+    const path = steps
+      .flatMap((step) =>
+        step.kind === 'tool' ? (step.trace?.changes ?? []) : [],
+      )
+      .find((change) => change.path)?.path;
     if (turnId && from !== null) onreview(turnId, from, path);
   }
 
@@ -84,12 +126,20 @@
   // line that opens it.
   const made = $derived.by(() => {
     const newest = new Map<string, Made>();
-    for (const step of steps) if (step.kind === 'tool') for (const item of madeIn(step.trace)) newest.set(item.id, item);
+    for (const step of steps)
+      if (step.kind === 'tool')
+        for (const item of madeIn(step.trace)) newest.set(item.id, item);
     return [...newest.values()];
   });
 
   // Each skill this stretch's cells loaded, once.
-  const loaded = $derived([...new Set(steps.flatMap((step) => (step.kind === 'tool' ? loadedIn(step.trace) : [])))]);
+  const loaded = $derived([
+    ...new Set(
+      steps.flatMap((step) =>
+        step.kind === 'tool' ? loadedIn(step.trace) : [],
+      ),
+    ),
+  ]);
 
   // A call picked in a trace opens this stretch and is brought into the chat's view.
   $effect(() => {
@@ -98,9 +148,12 @@
     chosen = true;
     traceLink.reveal = null;
     requestAnimationFrame(() => {
-      const step = element?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry)}"]`);
+      const step = element?.querySelector<HTMLElement>(
+        `[data-entry="${CSS.escape(entry)}"]`,
+      );
       const scroller = step?.closest<HTMLElement>('.scroller');
-      if (step && scroller) scrollToShow(scroller, step.getBoundingClientRect());
+      if (step && scroller)
+        scrollToShow(scroller, step.getBoundingClientRect());
     });
   });
 
@@ -110,29 +163,85 @@
     whole = next;
   }
 
-  function progressLabel(step: { name: string; title?: string | null; preview: string }): string {
+  function progressLabel(step: {
+    name: string;
+    title?: string | null;
+    preview: string;
+  }): string {
     if (step.title) return step.title;
-    return step.preview.split('\n').find((line) => line.trim())?.trim() ?? '';
+    return (
+      step.preview
+        .split('\n')
+        .find((line) => line.trim())
+        ?.trim() ?? ''
+    );
   }
 </script>
 
-<div class="work" bind:this={element} data-block={block} data-tools={tools.map((tool) => tool.id).join(' ')}>
+<div
+  class="work"
+  bind:this={element}
+  data-block={block}
+  data-tools={tools.map((tool) => tool.id).join(' ')}
+>
   <div class="head">
-  <button class="summary" onclick={() => (chosen = !open)} aria-expanded={open} title={live && !open ? current : summary.text}>
-    <svg class="chevron" class:open viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-    {#if live && prefs.collapseTraces}<LiveFace {session} />{/if}
-    {#if live && !open}<span class="line">{current}</span>
-    {:else}<span class="line">{summary.text || 'worked'}</span>{/if}
-    {#if summary.failed}<span class="failed">{summary.failed} failed</span>{/if}
-  </button>
-  {#if summary.added || summary.removed}
-    <button class="counts" onclick={review} title="show these changes in the review"><span class="added">+{summary.added}</span> <span class="removed">−{summary.removed}</span></button>
-  {/if}
+    <button
+      class="summary"
+      onclick={() => (chosen = !open)}
+      aria-expanded={open}
+      title={live && !open ? current : summary.text}
+    >
+      <svg
+        class="chevron"
+        class:open
+        viewBox="0 0 16 16"
+        width="12"
+        height="12"
+        aria-hidden="true"
+        ><path
+          d="M6 4l4 4-4 4"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        /></svg
+      >
+      {#if live && prefs.collapseTraces}<LiveFace {session} />{/if}
+      {#if live && !open}<span class="line">{current}</span>
+      {:else}<span class="line">{summary.text || 'worked'}</span>{/if}
+      {#if summary.failed}<span class="failed">{summary.failed} failed</span
+        >{/if}
+    </button>
+    {#if summary.added || summary.removed}
+      <button
+        class="counts"
+        onclick={review}
+        title="show these changes in the review"
+        ><span class="added">+{summary.added}</span>
+        <span class="removed">−{summary.removed}</span></button
+      >
+    {/if}
   </div>
   {#each made as item (item.id)}
     <div class="artifact-row">
-      <button class="artifact" onclick={() => onartifact(item)} title="open {item.title}">
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" /></svg>
+      <button
+        class="artifact"
+        onclick={() => onartifact(item)}
+        title="open {item.title}"
+      >
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+          ><rect
+            x="2"
+            y="3"
+            width="12"
+            height="10"
+            rx="2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+          /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" /></svg
+        >
         <span class="verb">{item.version === 1 ? 'made' : 'updated'}</span>
         <span class="title">{item.title}</span>
         {#if item.version > 1}<span class="version">v{item.version}</span>{/if}
@@ -141,19 +250,36 @@
     </div>
   {/each}
   {#each loaded as name (name)}
-    <p class="skill" title="loaded the {name} skill"><span class="verb">skill</span> · <span class="name">{name}</span></p>
+    <p class="skill" title="loaded the {name} skill">
+      <span class="verb">skill</span> · <span class="name">{name}</span>
+    </p>
   {/each}
   {#if open}
     <div class="steps">
       {#each keyed as { step, key, thought } (key)}
         {#if step.kind === 'thinking'}
-          <button class="thought" data-entry={step.key} class:whole={whole.has(thought)} onclick={() => toggle(thought)}><Markdown text={step.text} /></button>
+          <button
+            class="thought"
+            data-entry={step.key}
+            class:whole={whole.has(thought)}
+            onclick={() => toggle(thought)}
+            ><Markdown text={step.text} /></button
+          >
         {:else if step.kind === 'assistant'}
           <div data-entry={step.key}><Markdown text={step.text} /></div>
         {:else if step.kind === 'tool'}
-          <ToolStep entry={step.entry} name={step.name} done={step.done} {transcript} />
+          <ToolStep
+            entry={step.entry}
+            name={step.name}
+            done={step.done}
+            {transcript}
+          />
         {:else if step.kind === 'progress'}
-          <p class="running"><span class="spinner" aria-label="running"></span><span class="name">{step.name}</span><span class="preview">{progressLabel(step)}</span></p>
+          <p class="running">
+            <span class="spinner" aria-label="running"></span><span class="name"
+              >{step.name}</span
+            ><span class="preview">{progressLabel(step)}</span>
+          </p>
         {/if}
       {/each}
     </div>
@@ -177,7 +303,9 @@
     border: 0;
     border-radius: 6px;
     cursor: pointer;
-    transition: background-color 100ms ease, color 100ms ease;
+    transition:
+      background-color 100ms ease,
+      color 100ms ease;
   }
   .summary:hover {
     color: var(--text);
@@ -267,7 +395,9 @@
     border: 0;
     border-radius: 6px;
     cursor: pointer;
-    transition: background-color 100ms ease, color 100ms ease;
+    transition:
+      background-color 100ms ease,
+      color 100ms ease;
   }
   .artifact:hover {
     color: var(--text);
@@ -331,7 +461,9 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin {
-    to { transform: rotate(360deg); }
+    to {
+      transform: rotate(360deg);
+    }
   }
   .thought {
     display: -webkit-box;

@@ -13,11 +13,22 @@
 %% anything else: a missing program, a failure, or a timeout.
 run(Program, Args, Cwd, TimeoutMs) ->
     case os:find_executable(unicode:characters_to_list(Program)) of
-        false -> {error, nil};
+        false ->
+            {error, nil};
         Exe ->
-            try open_port({spawn_executable, Exe},
-                          [{args, Args}, {cd, Cwd}, exit_status, binary, hide,
-                           {env, albedo_usage_core:command_env()}]) of
+            try
+                open_port(
+                    {spawn_executable, Exe},
+                    [
+                        {args, Args},
+                        {cd, Cwd},
+                        exit_status,
+                        binary,
+                        hide,
+                        {env, albedo_usage_core:command_env()}
+                    ]
+                )
+            of
                 Port ->
                     Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
                     drain(Port, [], 0, Deadline)

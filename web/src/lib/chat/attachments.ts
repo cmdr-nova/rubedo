@@ -30,11 +30,18 @@ export async function readImage(file: File): Promise<Attached> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-  return { mime_type: file.type as ImageUpload['mime_type'], data: preview.slice(preview.indexOf(',') + 1), preview };
+  return {
+    mime_type: file.type as ImageUpload['mime_type'],
+    data: preview.slice(preview.indexOf(',') + 1),
+    preview,
+  };
 }
 
 /** The numbers of the images the text still marks, in reading order, each once. */
-export function referenced(text: string, images: Map<number, Attached>): number[] {
+export function referenced(
+  text: string,
+  images: Map<number, Attached>,
+): number[] {
   const numbers: number[] = [];
   for (const match of text.matchAll(MARKER)) {
     const n = Number(match[1]);
@@ -44,11 +51,16 @@ export function referenced(text: string, images: Map<number, Attached>): number[
 }
 
 /** Renumbers the marked images 1..n and returns the text to match with the images in order. */
-export function resolve(text: string, images: Map<number, Attached>): { text: string; images: Attached[] } {
+export function resolve(
+  text: string,
+  images: Map<number, Attached>,
+): { text: string; images: Attached[] } {
   const numbers = referenced(text, images);
   const renumbered = new Map(numbers.map((n, index) => [n, index + 1]));
   return {
-    text: text.replace(MARKER, (found, n) => (renumbered.has(Number(n)) ? marker(renumbered.get(Number(n))!) : found)),
+    text: text.replace(MARKER, (found, n) =>
+      renumbered.has(Number(n)) ? marker(renumbered.get(Number(n))!) : found,
+    ),
     images: numbers.map((n) => images.get(n)!),
   };
 }

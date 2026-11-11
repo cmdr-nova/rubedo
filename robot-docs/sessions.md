@@ -1,28 +1,61 @@
 # Session attachment
 
-A daemon session actor owns the live state of a conversation and coordinates submissions, observation, and kernel lifecycle. Durable conversation data lives in the store. [`session.gleam`](../src/albedo/daemon/session.gleam) defines the actor messages and public calls. [the harness runtime](runtime.md) owns the prepared composition and kernel.
+A daemon session actor owns the live state of a conversation and coordinates
+submissions, observation, and kernel lifecycle. Durable conversation data lives
+in the store. [`session.gleam`](../src/albedo/daemon/session.gleam) defines the
+actor messages and public calls. [the harness runtime](runtime.md) owns the
+prepared composition and kernel.
 
 ## Submissions and cancellation
 
-`session.submit` sends a submission to the actor. The actor checks workspace readiness and coordinates queued work, turn preparation, and kernel acquisition. `session.cancel_input` and `session.interrupt` are separate operations. The actor also handles shell commands and side questions through separate messages. See [`session.gleam`](../src/albedo/daemon/session.gleam), [`session_submission.gleam`](../src/albedo/daemon/session_submission.gleam), and [`session_run.gleam`](../src/albedo/daemon/session_run.gleam).
+`session.submit` sends a submission to the actor. The actor checks workspace
+readiness and coordinates queued work, turn preparation, and kernel acquisition.
+`session.cancel_input` and `session.interrupt` are separate operations. The
+actor also handles shell commands and side questions through separate messages.
+See [`session.gleam`](../src/albedo/daemon/session.gleam),
+[`session_submission.gleam`](../src/albedo/daemon/session_submission.gleam), and
+[`session_run.gleam`](../src/albedo/daemon/session_run.gleam).
 
-ACP cancellation has an additional attachment authorization check at the actor transition. See [ACP](acp.md) and [`acp_session.authorize_cancellation`](../src/albedo/daemon/acp_session.gleam).
+ACP cancellation has an additional attachment authorization check at the actor
+transition. See [ACP](acp.md) and
+[`acp_session.authorize_cancellation`](../src/albedo/daemon/acp_session.gleam).
 
 ## Observation and streams
 
-A `Cursor` contains a generation and sequence. `session.read` returns a page of events and may include a capture. Watchers register with `watch`, acknowledge delivery with `consumed`, and unregister with `unwatch`. These interfaces are defined in [`session.gleam`](../src/albedo/daemon/session.gleam).
+A `Cursor` contains a generation and sequence. `session.read` returns a page of
+events and may include a capture. Watchers register with `watch`, acknowledge
+delivery with `consumed`, and unregister with `unwatch`. These interfaces are
+defined in [`session.gleam`](../src/albedo/daemon/session.gleam).
 
-[`http_session_stream.gleam`](../src/albedo/daemon/http_session_stream.gleam) sends a snapshot and a `reset` event when a client first attaches, the generation changes, or replay is unavailable. A snapshot that exceeds the response budget produces `snapshot_too_large`. A stopped session has no next batch. Consumers must handle resets and stream failures rather than assume every event remains replayable.
+[`http_session_stream.gleam`](../src/albedo/daemon/http_session_stream.gleam)
+sends a snapshot and a `reset` event when a client first attaches, the
+generation changes, or replay is unavailable. A snapshot that exceeds the
+response budget produces `snapshot_too_large`. A stopped session has no next
+batch. Consumers must handle resets and stream failures rather than assume every
+event remains replayable.
 
 ## Loaded sessions and unloading
 
-The session actor can prepare a composition without a kernel and request a kernel when work needs one. It can release an idle kernel and unload session state. [`session.gleam`](../src/albedo/daemon/session.gleam) defines these transitions, including `AcquireKernel`, `Release`, and `Unload`. Durable history and live actor state are different things. Unloading does not itself mean deleting the conversation.
+The session actor can prepare a composition without a kernel and request a
+kernel when work needs one. It can release an idle kernel and unload session
+state. [`session.gleam`](../src/albedo/daemon/session.gleam) defines these
+transitions, including `AcquireKernel`, `Release`, and `Unload`. Durable history
+and live actor state are different things. Unloading does not itself mean
+deleting the conversation.
 
 ## History and recovery
 
-The actor exposes `rewind` and history capture operations. Turn completion and salvage have separate paths in [`session.gleam`](../src/albedo/daemon/session.gleam) and [`session_salvage.gleam`](../src/albedo/daemon/session_salvage.gleam). Persistence and recovery can fail, so callers must handle the returned results rather than infer success from a requested transition.
+The actor exposes `rewind` and history capture operations. Turn completion and
+salvage have separate paths in
+[`session.gleam`](../src/albedo/daemon/session.gleam) and
+[`session_salvage.gleam`](../src/albedo/daemon/session_salvage.gleam).
+Persistence and recovery can fail, so callers must handle the returned results
+rather than infer success from a requested transition.
 
-Session deletion coordinates closure with the runtime and durable state. [`session_deletion.gleam`](../src/albedo/daemon/session_deletion.gleam) owns the daemon deletion path. Agent code cannot invoke deletion through `agents.delete`. See [agents](agents.md).
+Session deletion coordinates closure with the runtime and durable state.
+[`session_deletion.gleam`](../src/albedo/daemon/session_deletion.gleam) owns the
+daemon deletion path. Agent code cannot invoke deletion through `agents.delete`.
+See [agents](agents.md).
 
 ## Related pages
 

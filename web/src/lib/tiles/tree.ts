@@ -15,13 +15,40 @@ export type Viewport = { x: number; y: number; zoom: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 
 export type Leaf = { id: string; kind: 'leaf'; window: string; name?: string };
-export type Split = { id: string; kind: 'split'; axis: Axis; children: Tile[]; sizes: number[]; name?: string };
+export type Split = {
+  id: string;
+  kind: 'split';
+  axis: Axis;
+  children: Tile[];
+  sizes: number[];
+  name?: string;
+};
 /** `active` is the id of the child shown. */
-export type Tabs = { id: string; kind: 'tabs'; children: Tile[]; active: string; name?: string };
+export type Tabs = {
+  id: string;
+  kind: 'tabs';
+  children: Tile[];
+  active: string;
+  name?: string;
+};
 /** A child on a canvas; without a height it takes the height of what it holds. */
-export type Placed = { tile: Tile; x: number; y: number; width: number; height?: number; z: number };
+export type Placed = {
+  tile: Tile;
+  x: number;
+  y: number;
+  width: number;
+  height?: number;
+  z: number;
+};
 /** `map` is whether its overview map shows. */
-export type Canvas = { id: string; kind: 'canvas'; children: Placed[]; viewport: Viewport; map?: boolean; name?: string };
+export type Canvas = {
+  id: string;
+  kind: 'canvas';
+  children: Placed[];
+  viewport: Viewport;
+  map?: boolean;
+  name?: string;
+};
 export type Tile = Leaf | Split | Tabs | Canvas;
 export type Kind = Tile['kind'];
 
@@ -46,22 +73,46 @@ export function leastAlong(tile: Tile, axis: Axis, headed = true): number {
   if (tile.kind === 'leaf' || tile.kind === 'canvas') return LEAST;
   const frame = headed && tile.name ? FRAME[axis] : 0;
   if (tile.kind === 'tabs') {
-    const pages = tile.children.map((child) => leastAlong(child, axis, false) + (child.kind === 'leaf' ? 0 : PAGE));
+    const pages = tile.children.map(
+      (child) =>
+        leastAlong(child, axis, false) + (child.kind === 'leaf' ? 0 : PAGE),
+    );
     return Math.max(LEAST, ...pages) + STRIP[axis] + frame;
   }
   const each = tile.children.map((child) => leastAlong(child, axis));
-  if (tile.axis === axis) return each.reduce((sum, length) => sum + length, GUTTER * (each.length - 1) + frame);
+  if (tile.axis === axis)
+    return each.reduce(
+      (sum, length) => sum + length,
+      GUTTER * (each.length - 1) + frame,
+    );
   return Math.max(LEAST, ...each) + frame;
 }
 
 type Extent = { tile: Tile; width: number; height: number };
 
 /** The size of each tile laid out side by side in `width` by `height`, a leaf's by its window, so a window moved keeps its key. */
-function extents(tile: Tile, width: number, height: number, into = new Map<string, Extent>()): Map<string, Extent> {
-  if (tile.kind !== 'split') return into.set(tile.kind === 'leaf' ? tile.window : tile.id, { tile, width, height });
+function extents(
+  tile: Tile,
+  width: number,
+  height: number,
+  into = new Map<string, Extent>(),
+): Map<string, Extent> {
+  if (tile.kind !== 'split')
+    return into.set(tile.kind === 'leaf' ? tile.window : tile.id, {
+      tile,
+      width,
+      height,
+    });
   const row = tile.axis === 'row';
   const length = (row ? width : height) - GUTTER * (tile.children.length - 1);
-  tile.children.forEach((child, at) => extents(child, row ? length * tile.sizes[at] : width, row ? height : length * tile.sizes[at], into));
+  tile.children.forEach((child, at) =>
+    extents(
+      child,
+      row ? length * tile.sizes[at] : width,
+      row ? height : length * tile.sizes[at],
+      into,
+    ),
+  );
   return into;
 }
 
@@ -73,12 +124,19 @@ export type Squeezed = { tile: Tile; way: 'narrower' | 'shorter' };
  * `before` only counts if it shrinks further, so a board that has a cramped
  * tile can still take a change elsewhere.
  */
-export function squeezed(before: Tile, next: Tile, width: number, height: number): Squeezed | null {
+export function squeezed(
+  before: Tile,
+  next: Tile,
+  width: number,
+  height: number,
+): Squeezed | null {
   const was = extents(before, width, height);
   for (const [key, now] of extents(next, width, height)) {
     const old = was.get(key);
-    if (now.width < LEAST && now.width < (old?.width ?? Infinity) - 1) return { tile: now.tile, way: 'narrower' };
-    if (now.height < LEAST && now.height < (old?.height ?? Infinity) - 1) return { tile: now.tile, way: 'shorter' };
+    if (now.width < LEAST && now.width < (old?.width ?? Infinity) - 1)
+      return { tile: now.tile, way: 'narrower' };
+    if (now.height < LEAST && now.height < (old?.height ?? Infinity) - 1)
+      return { tile: now.tile, way: 'shorter' };
   }
   return null;
 }
@@ -88,14 +146,23 @@ export function leaf(window: string): Leaf {
 }
 
 export function split(axis: Axis, children: Tile[], sizes?: number[]): Split {
-  return { id: newId(), kind: 'split', axis, children, sizes: sizes ?? children.map(() => 1 / children.length) };
+  return {
+    id: newId(),
+    kind: 'split',
+    axis,
+    children,
+    sizes: sizes ?? children.map(() => 1 / children.length),
+  };
 }
 
 export function tabs(children: Tile[], active = children[0]?.id ?? ''): Tabs {
   return { id: newId(), kind: 'tabs', children, active };
 }
 
-export function canvas(children: Placed[] = [], viewport: Viewport = VIEW): Canvas {
+export function canvas(
+  children: Placed[] = [],
+  viewport: Viewport = VIEW,
+): Canvas {
   return { id: newId(), kind: 'canvas', children, viewport };
 }
 
@@ -107,7 +174,9 @@ export function childrenOf(tile: Tile): Tile[] {
 
 /** Every window in the tree, in order. */
 export function windows(tile: Tile): string[] {
-  return tile.kind === 'leaf' ? [tile.window] : childrenOf(tile).flatMap(windows);
+  return tile.kind === 'leaf'
+    ? [tile.window]
+    : childrenOf(tile).flatMap(windows);
 }
 
 /** The tiles from the root down to the leaf showing `window`, or null when it is not in the tree. */
@@ -121,9 +190,14 @@ export function pathTo(root: Tile, window: string): Tile[] | null {
 }
 
 /** The tile `window` sits directly in, or null for a missing window or a root leaf. */
-export function parentOf(root: Tile, window: string): Exclude<Tile, Leaf> | null {
+export function parentOf(
+  root: Tile,
+  window: string,
+): Exclude<Tile, Leaf> | null {
   const path = pathTo(root, window);
-  return path && path.length > 1 ? (path[path.length - 2] as Exclude<Tile, Leaf>) : null;
+  return path && path.length > 1
+    ? (path[path.length - 2] as Exclude<Tile, Leaf>)
+    : null;
 }
 
 /** The tiles from the root down to pane `id`: a window's leaf, or the tile with that id; null when it is neither. */
@@ -141,7 +215,8 @@ export function frameOf(root: Tile, id: string): Tile | null {
 /** The nearest canvas above pane `id`, which is where it is placed freely, if anywhere. */
 export function canvasOf(root: Tile, id: string): Canvas | null {
   const path = paneTrail(root, id) ?? [];
-  for (let at = path.length - 2; at >= 0; at--) if (path[at].kind === 'canvas') return path[at] as Canvas;
+  for (let at = path.length - 2; at >= 0; at--)
+    if (path[at].kind === 'canvas') return path[at] as Canvas;
   return null;
 }
 
@@ -169,24 +244,40 @@ export function empty(kind: Kind): Tile {
  * Stacks `items` back to front as 1..n with the one `top` picks in front, so
  * raising never grows the numbers. Unchanged items come back as the same array.
  */
-export function raised<T extends { z: number }>(items: T[], top: (item: T) => boolean): T[] {
+export function raised<T extends { z: number }>(
+  items: T[],
+  top: (item: T) => boolean,
+): T[] {
   const order = [...items].sort((a, b) => a.z - b.z);
   const stacked = [...order.filter((item) => !top(item)), ...order.filter(top)];
   if (stacked.every((item, at) => item.z === at + 1)) return items;
   const z = new Map(stacked.map((item, at) => [item, at + 1]));
-  return items.map((item) => (z.get(item) === item.z ? item : { ...item, z: z.get(item)! }));
+  return items.map((item) =>
+    z.get(item) === item.z ? item : { ...item, z: z.get(item)! },
+  );
 }
 
 /** Replaces the tile with `id` by what `change` makes of it, then normalizes. */
-export function update(root: Tile, id: string, change: (tile: Tile) => Tile | null): Tile {
+export function update(
+  root: Tile,
+  id: string,
+  change: (tile: Tile) => Tile | null,
+): Tile {
   return normalize(replace(root, id, change)) ?? empty(root.kind);
 }
 
 function same<T>(before: T[], after: T[]) {
-  return before.length === after.length && before.every((item, at) => item === after[at]);
+  return (
+    before.length === after.length &&
+    before.every((item, at) => item === after[at])
+  );
 }
 
-function replace(tile: Tile, id: string, change: (tile: Tile) => Tile | null): Tile | null {
+function replace(
+  tile: Tile,
+  id: string,
+  change: (tile: Tile) => Tile | null,
+): Tile | null {
   if (tile.id === id) return change(tile);
   if (tile.kind === 'leaf') return tile;
   if (tile.kind === 'canvas') {
@@ -208,7 +299,11 @@ function replace(tile: Tile, id: string, change: (tile: Tile) => Tile | null): T
   }
   const kept = tile.children.map((child) => replace(child, id, change));
   if (same(tile.children, kept)) return tile;
-  return { ...tile, children: kept.filter((child) => child !== null), sizes: tile.sizes.filter((_, at) => kept[at] !== null) };
+  return {
+    ...tile,
+    children: kept.filter((child) => child !== null),
+    sizes: tile.sizes.filter((_, at) => kept[at] !== null),
+  };
 }
 
 /**
@@ -241,7 +336,9 @@ export function normalize(tile: Tile | null): Tile | null {
     if (children.length === 0) return null;
     if (children.length === 1 && !tile.name) return children[0];
     if (!children.some((child) => child.id === active)) active = children[0].id;
-    return same(tile.children, children) && active === tile.active ? tile : { ...tile, children, active };
+    return same(tile.children, children) && active === tile.active
+      ? tile
+      : { ...tile, children, active };
   }
   const children: Tile[] = [];
   const sizes: number[] = [];
@@ -261,7 +358,11 @@ export function normalize(tile: Tile | null): Tile | null {
   if (children.length === 1 && !tile.name) return children[0];
   const total = sizes.reduce((sum, size) => sum + size, 0);
   if (same(tile.children, children) && Math.abs(total - 1) < 1e-9) return tile;
-  return { ...tile, children, sizes: sizes.map((size) => (total > 0 ? size / total : 1 / sizes.length)) };
+  return {
+    ...tile,
+    children,
+    sizes: sizes.map((size) => (total > 0 ? size / total : 1 / sizes.length)),
+  };
 }
 
 /** Takes `window` out of the tree. */
@@ -271,25 +372,42 @@ export function remove(root: Tile, window: string): Tile {
 }
 
 /** Splits the tile with `id` in two, putting `add` on `side` of it; a tab splits its whole tabs tile. */
-export function splitBeside(root: Tile, id: string, add: Tile, side: Side): Tile {
+export function splitBeside(
+  root: Tile,
+  id: string,
+  add: Tile,
+  side: Side,
+): Tile {
   const axis: Axis = side === 'left' || side === 'right' ? 'row' : 'column';
   const first = side === 'left' || side === 'top';
   const holder = trail(root, id).at(-2);
-  return update(root, holder?.kind === 'tabs' ? holder.id : id, (tile) => split(axis, first ? [add, tile] : [tile, add]));
+  return update(root, holder?.kind === 'tabs' ? holder.id : id, (tile) =>
+    split(axis, first ? [add, tile] : [tile, add]),
+  );
 }
 
 /** Adds `add` as a tab of the tabs tile `id` (or of any other tile, which becomes tabs with it) at `at`, last by default, and shows it. */
 export function addTab(root: Tile, id: string, add: Tile, at?: number): Tile {
   return update(root, id, (tile) => {
-    if (tile.kind !== 'tabs') return tabs(at === 0 ? [add, tile] : [tile, add], add.id);
+    if (tile.kind !== 'tabs')
+      return tabs(at === 0 ? [add, tile] : [tile, add], add.id);
     const index = Math.min(at ?? tile.children.length, tile.children.length);
-    return { ...tile, children: [...tile.children.slice(0, index), add, ...tile.children.slice(index)], active: add.id };
+    return {
+      ...tile,
+      children: [
+        ...tile.children.slice(0, index),
+        add,
+        ...tile.children.slice(index),
+      ],
+      active: add.id,
+    };
   });
 }
 
 /** Trades the places of windows `a` and `b`. */
 export function swap(root: Tile, a: string, b: string): Tile {
-  const other = (window: string) => (window === a ? b : window === b ? a : window);
+  const other = (window: string) =>
+    window === a ? b : window === b ? a : window;
   return swapped(root, other);
 }
 
@@ -310,7 +428,12 @@ function swapped(tile: Tile, other: (window: string) => string): Tile {
 }
 
 /** Puts `tile` on the canvas `id`, above everything already there. */
-export function place(root: Tile, id: string, tile: Tile, rect: Omit<Placed, 'tile' | 'z'>): Tile {
+export function place(
+  root: Tile,
+  id: string,
+  tile: Tile,
+  rect: Omit<Placed, 'tile' | 'z'>,
+): Tile {
   return update(root, id, (target) => {
     if (target.kind !== 'canvas') return target;
     const z = Math.max(0, ...target.children.map((placed) => placed.z)) + 1;
@@ -340,10 +463,16 @@ export function valid(root: Tile): boolean {
 export function tileOut(placed: Placed[]): Tile | null {
   if (placed.length === 0) return null;
   if (placed.length === 1) return placed[0].tile;
-  const box = (child: Placed): Rect => ({ x: child.x, y: child.y, width: child.width, height: child.height ?? child.width });
+  const box = (child: Placed): Rect => ({
+    x: child.x,
+    y: child.y,
+    width: child.width,
+    height: child.height ?? child.width,
+  });
   const cut = (axis: Axis) => {
     const start = (rect: Rect) => (axis === 'row' ? rect.x : rect.y);
-    const end = (rect: Rect) => (axis === 'row' ? rect.x + rect.width : rect.y + rect.height);
+    const end = (rect: Rect) =>
+      axis === 'row' ? rect.x + rect.width : rect.y + rect.height;
     const sorted = [...placed].sort((a, b) => start(box(a)) - start(box(b)));
     let best: { at: number; gap: number } | null = null;
     let reach = end(box(sorted[0]));
@@ -357,16 +486,27 @@ export function tileOut(placed: Placed[]): Tile | null {
   const across = cut('row');
   const down = cut('column');
   const chosen = across && (!down || across.gap >= down.gap) ? across : down;
-  if (!chosen) return split('row', [...placed].sort((a, b) => a.x - b.x).map((child) => child.tile));
+  if (!chosen)
+    return split(
+      'row',
+      [...placed].sort((a, b) => a.x - b.x).map((child) => child.tile),
+    );
   const span = (side: Placed[]) => {
     const rects = side.map(box);
     const start = (rect: Rect) => (chosen.axis === 'row' ? rect.x : rect.y);
-    const end = (rect: Rect) => (chosen.axis === 'row' ? rect.x + rect.width : rect.y + rect.height);
+    const end = (rect: Rect) =>
+      chosen.axis === 'row' ? rect.x + rect.width : rect.y + rect.height;
     return Math.max(...rects.map(end)) - Math.min(...rects.map(start));
   };
   const before = chosen.sorted.slice(0, chosen.at);
   const after = chosen.sorted.slice(chosen.at);
-  return normalize(split(chosen.axis, [tileOut(before)!, tileOut(after)!], [span(before), span(after)]));
+  return normalize(
+    split(
+      chosen.axis,
+      [tileOut(before)!, tileOut(after)!],
+      [span(before), span(after)],
+    ),
+  );
 }
 
 /**
@@ -374,13 +514,24 @@ export function tileOut(placed: Placed[]): Tile | null {
  * each window's box as last measured; a tabs block or a section stays one,
  * where what it showed was.
  */
-function spreadOut(tile: Tile, rects: Map<string, Rect>, viewport?: Viewport): Canvas {
+function spreadOut(
+  tile: Tile,
+  rects: Map<string, Rect>,
+  viewport?: Viewport,
+): Canvas {
   const children = pieces(tile).map((piece, z) => {
-    const boxes = shownWindows(piece).flatMap((window) => rects.get(window) ?? []);
+    const boxes = shownWindows(piece).flatMap(
+      (window) => rects.get(window) ?? [],
+    );
     const x = Math.min(...boxes.map((box) => box.x));
     const y = Math.min(...boxes.map((box) => box.y));
     const rect = boxes.length
-      ? { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y }
+      ? {
+          x,
+          y,
+          width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
+          height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
+        }
       : { x: z * 40, y: z * 40, width: 560, height: 720 };
     return { tile: piece, ...rect, z: z + 1 };
   });
@@ -388,7 +539,9 @@ function spreadOut(tile: Tile, rects: Map<string, Rect>, viewport?: Viewport): C
 }
 
 function pieces(tile: Tile): Tile[] {
-  const whole = tile.kind === 'leaf' || ((tile.kind === 'tabs' || tile.name) && !holdsCanvas(tile));
+  const whole =
+    tile.kind === 'leaf' ||
+    ((tile.kind === 'tabs' || tile.name) && !holdsCanvas(tile));
   return whole ? [tile] : childrenOf(tile).flatMap(pieces);
 }
 
@@ -402,14 +555,23 @@ function shownWindows(tile: Tile): string[] {
     const shown = tile.children.find((child) => child.id === tile.active);
     return shown ? shownWindows(shown) : [];
   }
-  return tile.kind === 'leaf' ? [tile.window] : childrenOf(tile).flatMap(shownWindows);
+  return tile.kind === 'leaf'
+    ? [tile.window]
+    : childrenOf(tile).flatMap(shownWindows);
 }
 
 /** The same windows under a root of another kind. */
-export function rearrange(root: Tile, kind: Exclude<Kind, 'leaf'>, rects: Map<string, Rect>): Tile {
+export function rearrange(
+  root: Tile,
+  kind: Exclude<Kind, 'leaf'>,
+  rects: Map<string, Rect>,
+): Tile {
   if (windows(root).length === 0) return empty(kind);
-  if (kind === 'canvas') return root.kind === 'canvas' ? root : spreadOut(root, rects);
+  if (kind === 'canvas')
+    return root.kind === 'canvas' ? root : spreadOut(root, rects);
   if (kind === 'tabs') return tabs(windows(root).map(leaf));
   if (root.kind === 'canvas') return tileOut(root.children) ?? empty('split');
-  return root.kind === 'tabs' ? (normalize(split('row', root.children)) ?? empty('split')) : root;
+  return root.kind === 'tabs'
+    ? (normalize(split('row', root.children)) ?? empty('split'))
+    : root;
 }

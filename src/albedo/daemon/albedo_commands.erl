@@ -19,6 +19,11 @@ forget(Id) -> albedo_registry:forget(?TABLE, Id).
 
 %% The registered closure's Result, or an error when the session is not here.
 call(Id, Op) ->
-    albedo_registry:call(?TABLE, Id, 1, [Op],
-                         {error, <<"session unavailable">>},
-                         {error, <<"session state call failed; outcome unknown">>}).
+    albedo_registry:call(
+        ?TABLE,
+        Id,
+        1,
+        [Op],
+        {error, <<"session unavailable">>},
+        {error, <<"session state call failed; outcome unknown">>}
+    ).

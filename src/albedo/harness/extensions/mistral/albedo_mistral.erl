@@ -9,9 +9,19 @@
 %% browser sign-in and PUT /auth/keys save), a profile's own `apiKey`, or
 %% MISTRAL_API_KEY in the daemon's environment.
 
--export([access/3, label/3, limited/4, models/2, listing/2, serves/2, default_base_url/0,
-         device_start/0, device_start/1,
-         chunk/1, replay/2, tool_id/1]).
+-export([
+    access/3,
+    label/3,
+    limited/4,
+    models/2,
+    listing/2,
+    serves/2,
+    default_base_url/0,
+    device_start/0, device_start/1,
+    chunk/1,
+    replay/2,
+    tool_id/1
+]).
 
 -define(STORE, <<"mistral">>).
 -define(DEFAULT_BASE_URL, <<"https://api.mistral.ai/v1">>).
@@ -35,23 +45,30 @@ access(Home0, Profile0, Session0) ->
     Session = binary(Session0),
     case candidates(Home, Profile) of
         {ok, [_ | _] = Values} ->
-            [First | _] = albedo_accounts:order(?STORE, Values, Session,
-                fun albedo_key_accounts:identity/1),
+            [First | _] = albedo_accounts:order(
+                ?STORE,
+                Values,
+                Session,
+                fun albedo_key_accounts:identity/1
+            ),
             albedo_accounts:remember(?STORE, Session, albedo_key_accounts:identity(First)),
             {ok, {endpoint(Home, Profile, First), maps:get(<<"apiKey">>, First)}};
         {ok, []} ->
-            {error, <<"Mistral is not authenticated; run /login to sign in or add a Mistral API key, or set MISTRAL_API_KEY">>};
+            {error,
+                <<"Mistral is not authenticated; run /login to sign in or add a Mistral API key, or set MISTRAL_API_KEY">>};
         Error ->
             Error
     end.
 
 candidates(Home, Profile) ->
     Settings = profile_settings(Home, Profile),
-    Bound = maps:get(<<"apiKey">>, Settings, <<>>) =/= <<>>
-        orelse maps:get(<<"accountId">>, Settings, null) =/= null
-        orelse maps:get(<<"accountIds">>, Settings, null) =/= null,
+    Bound =
+        maps:get(<<"apiKey">>, Settings, <<>>) =/= <<>> orelse
+            maps:get(<<"accountId">>, Settings, null) =/= null orelse
+            maps:get(<<"accountIds">>, Settings, null) =/= null,
     case Bound of
-        true -> albedo_key_accounts:resolve(Home, ?STORE, Profile);
+        true ->
+            albedo_key_accounts:resolve(Home, ?STORE, Profile);
         false ->
             Now = erlang:system_time(millisecond),
             %% A plain profile takes only a key saved for its own endpoint.
@@ -64,9 +81,13 @@ candidates(Home, Profile) ->
 saved(Home) ->
     case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
         {ok, Data} ->
-            [V || #{<<"type">> := <<"key">>, <<"apiKey">> := <<_, _/binary>>} = V
-                      <- albedo_credentials:values(Data, ?STORE)];
-        _ -> []
+            [
+                V
+             || #{<<"type">> := <<"key">>, <<"apiKey">> := <<_, _/binary>>} = V <-
+                    albedo_credentials:values(Data, ?STORE)
+            ];
+        _ ->
+            []
     end.
 
 selected(Values) ->
@@ -82,10 +103,11 @@ env_accounts(Home, Settings) ->
 endpoint(_Home, _Profile, #{<<"endpoint">> := <<_, _/binary>> = Endpoint}) ->
     base_url(Endpoint);
 endpoint(Home, Profile, _Account) ->
-    Env = case os:getenv("MISTRAL_BASE_URL") of
-        Value when is_list(Value) -> unicode:characters_to_binary(Value);
-        false -> <<>>
-    end,
+    Env =
+        case os:getenv("MISTRAL_BASE_URL") of
+            Value when is_list(Value) -> unicode:characters_to_binary(Value);
+            false -> <<>>
+        end,
     case maps:get(<<"baseUrl">>, profile_settings(Home, Profile), <<>>) of
         <<>> -> base_url(Env);
         Url -> base_url(Url)
@@ -103,12 +125,16 @@ serves(Home0, Endpoint0) ->
     Endpoint =:= ?DEFAULT_BASE_URL orelse
         case albedo_credentials:config(text(Home0)) of
             {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
-                lists:any(fun(Profile) ->
-                    is_map(Profile)
-                        andalso maps:get(<<"extension">>, Profile, <<>>) =:= ?STORE
-                        andalso base_url(maps:get(<<"baseUrl">>, Profile, <<>>)) =:= Endpoint
-                end, maps:values(Providers));
-            _ -> false
+                lists:any(
+                    fun(Profile) ->
+                        is_map(Profile) andalso
+                            maps:get(<<"extension">>, Profile, <<>>) =:= ?STORE andalso
+                            base_url(maps:get(<<"baseUrl">>, Profile, <<>>)) =:= Endpoint
+                    end,
+                    maps:values(Providers)
+                );
+            _ ->
+                false
         end.
 
 profile_settings(Home, Profile) ->
@@ -157,13 +183,17 @@ device_start(Console0) ->
     Api = <<Console/binary, "/api">>,
     Verifier = base64url(crypto:strong_rand_bytes(64)),
     Challenge = base64url(crypto:hash(sha256, Verifier)),
-    Body = json:encode(#{<<"code_challenge">> => Challenge, <<"code_challenge_method">> => <<"S256">>}),
+    Body = json:encode(#{
+        <<"code_challenge">> => Challenge, <<"code_challenge_method">> => <<"S256">>
+    }),
     case post_json(<<Api/binary, "/vibe/sign-in">>, Body) of
         {ok, 200, Response} ->
             case decode(Response) of
-                #{<<"process_id">> := <<_, _/binary>> = Process,
-                  <<"sign_in_url">> := <<_, _/binary>> = SignIn,
-                  <<"poll_url">> := <<_, _/binary>> = Poll} = Started ->
+                #{
+                    <<"process_id">> := <<_, _/binary>> = Process,
+                    <<"sign_in_url">> := <<_, _/binary>> = SignIn,
+                    <<"poll_url">> := <<_, _/binary>> = Poll
+                } = Started ->
                     case under(SignIn, Console) andalso under(Poll, Api) of
                         true ->
                             Deadline = deadline(maps:get(<<"expires_at">>, Started, <<>>)),
@@ -173,11 +203,14 @@ device_start(Console0) ->
                                     Error -> Error
                                 end
                             end,
-                            {ok, {SignIn, <<"Sign in with your Mistral account and return here.">>, Complete}};
+                            {ok,
+                                {SignIn, <<"Sign in with your Mistral account and return here.">>,
+                                    Complete}};
                         false ->
                             {error, <<"Mistral sign-in returned an unexpected URL.">>}
                     end;
-                _ -> {error, <<"Mistral sign-in returned an incomplete response.">>}
+                _ ->
+                    {error, <<"Mistral sign-in returned an incomplete response.">>}
             end;
         {ok, Status, Response} ->
             {error, albedo_http:failure(<<"Mistral sign-in">>, Status, Response)};
@@ -189,11 +222,15 @@ device_start(Console0) ->
 %% under `Base`'s path.
 under(Url, Base) ->
     case {uri_string:parse(Url), uri_string:parse(Base)} of
-        {#{scheme := Scheme, host := Host, path := Path} = U, #{scheme := Scheme, host := Host} = B} ->
+        {
+            #{scheme := Scheme, host := Host, path := Path} = U,
+            #{scheme := Scheme, host := Host} = B
+        } ->
             Root = maps:get(path, B, <<>>),
-            maps:get(port, U, none) =:= maps:get(port, B, none)
-                andalso (Path =:= Root orelse string:prefix(Path, <<Root/binary, "/">>) =/= nomatch);
-        _ -> false
+            maps:get(port, U, none) =:= maps:get(port, B, none) andalso
+                (Path =:= Root orelse string:prefix(Path, <<Root/binary, "/">>) =/= nomatch);
+        _ ->
+            false
     end.
 
 deadline(ExpiresAt) ->
@@ -201,37 +238,59 @@ deadline(ExpiresAt) ->
     try calendar:rfc3339_to_system_time(text(ExpiresAt), [{unit, millisecond}]) of
         At when At > Now -> At;
         _ -> Now + ?SIGN_IN_MS
-    catch _:_ -> Now + ?SIGN_IN_MS
+    catch
+        _:_ -> Now + ?SIGN_IN_MS
     end.
 
 %% Like Mistral Vibe, a status check may fail three times in a row before the
 %% sign-in gives up.
 poll(Url, Deadline, Progress, Failures) ->
     case erlang:system_time(millisecond) >= Deadline of
-        true -> {error, <<"Mistral sign-in expired.">>};
+        true ->
+            {error, <<"Mistral sign-in expired.">>};
         false ->
             Progress(<<"Waiting for sign-in in your browser…"/utf8>>),
-            receive {input, _} -> ok after ?POLL_MS -> ok end,
-            case albedo_http:fetch(get, Url, [{"accept", "application/json"}, {"user-agent", "albedo"}], none) of
-                {ok, 410, _} -> {error, <<"Mistral sign-in expired.">>};
+            receive
+                {input, _} -> ok
+            after ?POLL_MS -> ok
+            end,
+            case
+                albedo_http:fetch(
+                    get, Url, [{"accept", "application/json"}, {"user-agent", "albedo"}], none
+                )
+            of
+                {ok, 410, _} ->
+                    {error, <<"Mistral sign-in expired.">>};
                 {ok, 200, Response} ->
                     case decode(Response) of
-                        #{<<"status">> := <<"pending">>} -> poll(Url, Deadline, Progress, 0);
-                        #{<<"status">> := <<"completed">>, <<"exchange_token">> := <<_, _/binary>> = Token} -> {ok, Token};
-                        #{<<"status">> := <<"expired">>} -> {error, <<"Mistral sign-in expired.">>};
-                        #{<<"status">> := <<"denied">>} -> {error, <<"Mistral sign-in was denied.">>};
+                        #{<<"status">> := <<"pending">>} ->
+                            poll(Url, Deadline, Progress, 0);
+                        #{
+                            <<"status">> := <<"completed">>,
+                            <<"exchange_token">> := <<_, _/binary>> = Token
+                        } ->
+                            {ok, Token};
+                        #{<<"status">> := <<"expired">>} ->
+                            {error, <<"Mistral sign-in expired.">>};
+                        #{<<"status">> := <<"denied">>} ->
+                            {error, <<"Mistral sign-in was denied.">>};
                         #{<<"status">> := <<"error">>} = Failed ->
-                            {error, case maps:get(<<"message">>, Failed, <<>>) of
-                                <<_, _/binary>> = Message -> <<"Mistral sign-in failed: ", Message/binary>>;
-                                _ -> <<"Mistral sign-in failed.">>
-                            end};
-                        _ -> {error, <<"Mistral sign-in returned an unknown state.">>}
+                            {error,
+                                case maps:get(<<"message">>, Failed, <<>>) of
+                                    <<_, _/binary>> = Message ->
+                                        <<"Mistral sign-in failed: ", Message/binary>>;
+                                    _ ->
+                                        <<"Mistral sign-in failed.">>
+                                end};
+                        _ ->
+                            {error, <<"Mistral sign-in returned an unknown state.">>}
                     end;
                 {ok, _, _} when Failures < 2 -> poll(Url, Deadline, Progress, Failures + 1);
                 {error, _} when Failures < 2 -> poll(Url, Deadline, Progress, Failures + 1);
                 {ok, Status, Response} ->
                     {error, albedo_http:failure(<<"Mistral sign-in status">>, Status, Response)};
-                {error, Reason} -> {error, Reason}
+                {error, Reason} ->
+                    {error, Reason}
             end
     end.
 
@@ -242,21 +301,36 @@ exchange(Api, Process, Token, Verifier) ->
             case decode(Response) of
                 #{<<"api_key">> := <<_, _/binary>> = Key} ->
                     %% No endpoint of its own: the profile's base url applies.
-                    {ok, #{<<"type">> => <<"key">>, <<"apiKey">> => Key, <<"endpoint">> => <<>>,
-                           <<"label">> => <<"Mistral sign-in ", (albedo_key_accounts:label(Key))/binary>>}};
-                _ -> {error, <<"Mistral sign-in returned no API key.">>}
+                    {ok, #{
+                        <<"type">> => <<"key">>,
+                        <<"apiKey">> => Key,
+                        <<"endpoint">> => <<>>,
+                        <<"label">> =>
+                            <<"Mistral sign-in ", (albedo_key_accounts:label(Key))/binary>>
+                    }};
+                _ ->
+                    {error, <<"Mistral sign-in returned no API key.">>}
             end;
         {ok, Status, Response} ->
             {error, albedo_http:failure(<<"Mistral sign-in exchange">>, Status, Response)};
-        {error, Reason} -> {error, Reason}
+        {error, Reason} ->
+            {error, Reason}
     end.
 
 post_json(Url, Body) ->
-    albedo_http:fetch(post, Url, [{"accept", "application/json"}, {"user-agent", "albedo"}],
-                      {"application/json", Body}).
+    albedo_http:fetch(
+        post,
+        Url,
+        [{"accept", "application/json"}, {"user-agent", "albedo"}],
+        {"application/json", Body}
+    ).
 
 decode(Body) ->
-    try json:decode(iolist_to_binary(Body)) catch _:_ -> invalid end.
+    try
+        json:decode(iolist_to_binary(Body))
+    catch
+        _:_ -> invalid
+    end.
 
 base64url(Bytes) ->
     base64:encode(Bytes, #{mode => urlsafe, padding => false}).
@@ -288,10 +362,18 @@ asked(Home0, Endpoint0) ->
     end.
 
 fetch(Endpoint, Key) ->
-    Headers = [{"authorization", ["Bearer ", Key]}, {"accept", "application/json"},
-               {"user-agent", "albedo"}],
-    case albedo_http:get(<<Endpoint/binary, "/models">>, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
+    Headers = [
+        {"authorization", ["Bearer ", Key]},
+        {"accept", "application/json"},
+        {"user-agent", "albedo"}
+    ],
+    case
+        albedo_http:get(
+            <<Endpoint/binary, "/models">>, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS
+        )
+    of
+        {ok, {Status, _, Body}} ->
+            {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
@@ -310,7 +392,8 @@ chunk(Data) ->
                 Choices -> Data;
                 Read -> iolist_to_binary(json:encode(Chunk#{<<"choices">> => Read}))
             end;
-        _ -> Data
+        _ ->
+            Data
     end.
 
 -define(DELTA_FIELDS, [<<"role">>, <<"content">>, <<"tool_calls">>, <<"reasoning_content">>]).
@@ -322,19 +405,32 @@ choice(Choice) ->
 
 content(#{<<"content">> := Parts} = Delta) when is_list(Parts) ->
     Thinking = iolist_to_binary([thinking_text(P) || #{<<"type">> := <<"thinking">>} = P <- Parts]),
-    Text = iolist_to_binary([T || #{<<"type">> := <<"text">>, <<"text">> := T} <- Parts, is_binary(T)]),
+    Text = iolist_to_binary([
+        T
+     || #{<<"type">> := <<"text">>, <<"text">> := T} <- Parts, is_binary(T)
+    ]),
     Content = maps:remove(<<"content">>, Delta),
-    WithText = case Text of <<>> -> Content; _ -> Content#{<<"content">> => Text} end,
-    case Thinking of <<>> -> WithText; _ -> WithText#{<<"reasoning_content">> => Thinking} end;
+    WithText =
+        case Text of
+            <<>> -> Content;
+            _ -> Content#{<<"content">> => Text}
+        end,
+    case Thinking of
+        <<>> -> WithText;
+        _ -> WithText#{<<"reasoning_content">> => Thinking}
+    end;
 content(Delta) ->
     Delta.
 
 thinking_text(#{<<"thinking">> := Inner}) when is_list(Inner) ->
-    [case I of
-         #{<<"text">> := T} when is_binary(T) -> T;
-         T when is_binary(T) -> T;
-         _ -> <<>>
-     end || I <- Inner];
+    [
+        case I of
+            #{<<"text">> := T} when is_binary(T) -> T;
+            T when is_binary(T) -> T;
+            _ -> <<>>
+        end
+     || I <- Inner
+    ];
 thinking_text(_) ->
     <<>>.
 
@@ -346,27 +442,39 @@ thinking_text(_) ->
 %% Mistral refuses, answers an empty binary so the caller drops it.
 replay(Json, Thinking) ->
     Message = json:decode(iolist_to_binary(Json)),
-    Text = case maps:get(<<"content">>, Message, null) of
-        T when is_binary(T) -> T;
-        _ -> <<>>
-    end,
-    Reasoning = case Thinking of
-        true -> first_text([maps:get(<<"reasoning_content">>, Message, <<>>),
-                            maps:get(<<"reasoning">>, Message, <<>>)]);
-        false -> <<>>
-    end,
-    Content = case {Reasoning, Text} of
-        {<<>>, <<>>} -> null;
-        {<<>>, _} -> Text;
-        _ ->
-            Think = #{<<"type">> => <<"thinking">>,
-                      <<"thinking">> => [#{<<"type">> => <<"text">>, <<"text">> => Reasoning}]},
-            [Think | [#{<<"type">> => <<"text">>, <<"text">> => Text} || Text =/= <<>>]]
-    end,
-    Calls = case maps:get(<<"tool_calls">>, Message, null) of
-        List when is_list(List) -> lists:filtermap(fun call/1, List);
-        _ -> []
-    end,
+    Text =
+        case maps:get(<<"content">>, Message, null) of
+            T when is_binary(T) -> T;
+            _ -> <<>>
+        end,
+    Reasoning =
+        case Thinking of
+            true ->
+                first_text([
+                    maps:get(<<"reasoning_content">>, Message, <<>>),
+                    maps:get(<<"reasoning">>, Message, <<>>)
+                ]);
+            false ->
+                <<>>
+        end,
+    Content =
+        case {Reasoning, Text} of
+            {<<>>, <<>>} ->
+                null;
+            {<<>>, _} ->
+                Text;
+            _ ->
+                Think = #{
+                    <<"type">> => <<"thinking">>,
+                    <<"thinking">> => [#{<<"type">> => <<"text">>, <<"text">> => Reasoning}]
+                },
+                [Think | [#{<<"type">> => <<"text">>, <<"text">> => Text} || Text =/= <<>>]]
+        end,
+    Calls =
+        case maps:get(<<"tool_calls">>, Message, null) of
+            List when is_list(List) -> lists:filtermap(fun call/1, List);
+            _ -> []
+        end,
     Base = #{<<"role">> => <<"assistant">>, <<"content">> => Content},
     case {Content, Calls} of
         {null, []} -> <<>>;
@@ -380,10 +488,18 @@ first_text([]) -> <<>>.
 
 %% A call without an id or a name cannot be paired with a result; it is
 %% dropped rather than failing the request.
-call(#{<<"id">> := <<_, _/binary>> = Id, <<"function">> := #{<<"name">> := <<_, _/binary>> = Name} = Function}) ->
-    {true, #{<<"id">> => tool_id(Id), <<"type">> => <<"function">>,
-             <<"function">> => #{<<"name">> => Name,
-                                 <<"arguments">> => maps:get(<<"arguments">>, Function, <<"{}">>)}}};
+call(#{
+    <<"id">> := <<_, _/binary>> = Id,
+    <<"function">> := #{<<"name">> := <<_, _/binary>> = Name} = Function
+}) ->
+    {true, #{
+        <<"id">> => tool_id(Id),
+        <<"type">> => <<"function">>,
+        <<"function">> => #{
+            <<"name">> => Name,
+            <<"arguments">> => maps:get(<<"arguments">>, Function, <<"{}">>)
+        }
+    }};
 call(_) ->
     false.
 
@@ -398,8 +514,13 @@ tool_id(Id0) ->
     end.
 
 alphanumeric(Id) ->
-    lists:all(fun(C) -> (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z)
-                        orelse (C >= $0 andalso C =< $9) end, binary_to_list(Id)).
+    lists:all(
+        fun(C) ->
+            (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse
+                (C >= $0 andalso C =< $9)
+        end,
+        binary_to_list(Id)
+    ).
 
 %% ---- text ---------------------------------------------------------------
 

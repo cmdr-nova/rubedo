@@ -40,7 +40,9 @@
   // The client's colours are color-mix() expressions; a probe's computed colour
   // painted on a 1×1 canvas gives the hex the contrast maths needs.
   function resolveColors(names: string[]): string[] {
-    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const context = document
+      .createElement('canvas')
+      .getContext('2d', { willReadFrequently: true });
     if (!container || !context) return [];
     const probe = container.appendChild(document.createElement('span'));
     const colors = names.map((name) => {
@@ -55,9 +57,22 @@
   }
 
   function resolveTheme() {
-    const [background, foreground, accent, added, danger] = resolveColors(['--well', '--text', '--accent', '--added', '--danger']);
+    const [background, foreground, accent, added, danger] = resolveColors([
+      '--well',
+      '--text',
+      '--accent',
+      '--added',
+      '--danger',
+    ]);
     if (!background) return undefined;
-    return terminalColors({ mode: prefs.resolved, background, foreground, accent, added, danger });
+    return terminalColors({
+      mode: prefs.resolved,
+      background,
+      foreground,
+      accent,
+      added,
+      danger,
+    });
   }
 
   function applyTheme() {
@@ -105,7 +120,9 @@
       cursorBlink: true,
       cursorStyle: 'bar',
       cursorWidth: 2,
-      fontFamily: prefs.fonts.code || 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      fontFamily:
+        prefs.fonts.code ||
+        'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
       fontSize: 13,
       lineHeight: 1.35,
       allowTransparency: true,
@@ -141,7 +158,10 @@
     });
 
     terminal.onBinary((data) => {
-      if (!replaying) client?.sendInput(new Uint8Array(data.split('').map((c) => c.charCodeAt(0))));
+      if (!replaying)
+        client?.sendInput(
+          new Uint8Array(data.split('').map((c) => c.charCodeAt(0))),
+        );
     });
 
     client.onOutput((chunk, replay) => {
@@ -225,9 +245,17 @@
     <span class="dims">{cols} × {rows}</span>
     <div class="actions">
       <span class="leave">{option('esc')} leave</span>
-      <button class="action-btn" title="Send Ctrl+C to running process" onclick={interrupt}>^C</button>
-      <button class="action-btn" title="Clear terminal screen" onclick={clear}>clear</button>
-      <button class="action-btn" title="Restart shell session" onclick={restart}>restart</button>
+      <button
+        class="action-btn"
+        title="Send Ctrl+C to running process"
+        onclick={interrupt}>^C</button
+      >
+      <button class="action-btn" title="Clear terminal screen" onclick={clear}
+        >clear</button
+      >
+      <button class="action-btn" title="Restart shell session" onclick={restart}
+        >restart</button
+      >
     </div>
   </footer>
 </div>

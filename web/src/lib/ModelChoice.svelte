@@ -3,7 +3,14 @@
   import { models, profiles, type Model, type Profile } from './api';
   import { shortCount } from './context';
   import { nextModelEffort } from './modelEffort';
-  import { compareRank, matchFields, searchKey, searchWords, splitSegments, type MatchRank } from './format';
+  import {
+    compareRank,
+    matchFields,
+    searchKey,
+    searchWords,
+    splitSegments,
+    type MatchRank,
+  } from './format';
   import EffortBar from './EffortBar.svelte';
   import SearchCard from './SearchCard.svelte';
 
@@ -35,7 +42,12 @@
     currentModel?: string | null;
     autofocus?: boolean;
     /** Called when a model row is picked (clicked or Enter on the first/highlighted match). */
-    onpick?: (profile: string, model: string, effort: string | null, cyberAccess: string | null) => void;
+    onpick?: (
+      profile: string,
+      model: string,
+      effort: string | null,
+      cyberAccess: string | null,
+    ) => void;
     /** Called when an effort pill in the footer is clicked. */
     oneffort?: (effort: string) => void;
   } = $props();
@@ -69,7 +81,9 @@
         byProfile = loaded;
         all = found.profiles;
         if (!profile) {
-          const def = found.profiles.find((p) => p.id === found.fallback) ?? found.profiles[0];
+          const def =
+            found.profiles.find((p) => p.id === found.fallback) ??
+            found.profiles[0];
           if (def) {
             profile = def.id;
             model ??= def.model ?? loaded[def.id]?.[0]?.id ?? null;
@@ -120,7 +134,12 @@
     }),
   );
 
-  function matchModel(words: string[], pId: string, mId: string, blue: boolean): { rank: MatchRank; hits: number[] } | null {
+  function matchModel(
+    words: string[],
+    pId: string,
+    mId: string,
+    blue: boolean,
+  ): { rank: MatchRank; hits: number[] } | null {
     const res = matchFields(words, blue ? `${mId} Daybreak Blue` : mId, pId);
     if (!res) return null;
     const whole = words.join('');
@@ -136,15 +155,42 @@
     const rawGroups: {
       profile: Profile;
       best: MatchRank;
-      scored: { profile: string; model: Model; hits: number[]; rank: MatchRank; blue: boolean }[];
+      scored: {
+        profile: string;
+        model: Model;
+        hits: number[];
+        rank: MatchRank;
+        blue: boolean;
+      }[];
     }[] = [];
 
     for (const p of orderedProfiles) {
-      const scored: { profile: string; model: Model; hits: number[]; rank: MatchRank; blue: boolean }[] = [];
+      const scored: {
+        profile: string;
+        model: Model;
+        hits: number[];
+        rank: MatchRank;
+        blue: boolean;
+      }[] = [];
       for (const m of rowsOf(p)) {
-        for (const blue of [false, ...(m.cyber_access?.status === 'supported' ? [true] : [])]) {
-          const matched = matchModel(words, p.id, m.id, blue || m.cyber_access?.status === 'unknown');
-          if (matched) scored.push({ profile: p.id, model: m, hits: matched.hits, rank: matched.rank, blue });
+        for (const blue of [
+          false,
+          ...(m.cyber_access?.status === 'supported' ? [true] : []),
+        ]) {
+          const matched = matchModel(
+            words,
+            p.id,
+            m.id,
+            blue || m.cyber_access?.status === 'unknown',
+          );
+          if (matched)
+            scored.push({
+              profile: p.id,
+              model: m,
+              hits: matched.hits,
+              rank: matched.rank,
+              blue,
+            });
         }
       }
       if (!scored.length) continue;
@@ -177,7 +223,8 @@
   });
 
   const activeModelRecord = $derived(
-    (profile ? byProfile[profile]?.find((m) => m.id === model) : undefined) ?? null,
+    (profile ? byProfile[profile]?.find((m) => m.id === model) : undefined) ??
+      null,
   );
   const efforts = $derived(activeModelRecord?.efforts ?? []);
 
@@ -252,17 +299,28 @@
         <span class="count">{group.items.length}</span>
       </div>
       {#each group.items as item (`${item.profile}:${item.model.id}:${item.blue}`)}
-        {@const isCurrent = currentProfile !== null
-          ? item.profile === currentProfile && item.model.id === currentModel && item.blue === (currentCyberAccess === 'daybreak_blue')
-          : item.profile === profile && item.model.id === model && item.blue === (cyberAccess === 'daybreak_blue')}
-        {@const isSelected = item.profile === profile && item.model.id === model && item.blue === (cyberAccess === 'daybreak_blue')}
-        {@const ctx = item.model.effective_context_tokens ?? item.model.default_context_tokens}
+        {@const isCurrent =
+          currentProfile !== null
+            ? item.profile === currentProfile &&
+              item.model.id === currentModel &&
+              item.blue === (currentCyberAccess === 'daybreak_blue')
+            : item.profile === profile &&
+              item.model.id === model &&
+              item.blue === (cyberAccess === 'daybreak_blue')}
+        {@const isSelected =
+          item.profile === profile &&
+          item.model.id === model &&
+          item.blue === (cyberAccess === 'daybreak_blue')}
+        {@const ctx =
+          item.model.effective_context_tokens ??
+          item.model.default_context_tokens}
         <button
           type="button"
           role="option"
           class="row"
           class:selected={isSelected}
-          class:highlighted={item.flatIndex === highlighted && (keyed || query.trim().length > 0)}
+          class:highlighted={item.flatIndex === highlighted &&
+            (keyed || query.trim().length > 0)}
           aria-selected={isSelected}
           onpointerenter={() => (highlighted = item.flatIndex)}
           onclick={() => selectRow(item.profile, item.model, item.blue)}
@@ -273,7 +331,9 @@
                 {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
               {/each}
             </span>
-            <span class="tag" class:blue={item.blue}>{item.blue ? 'Daybreak Blue' : 'Standard'}</span>
+            <span class="tag" class:blue={item.blue}
+              >{item.blue ? 'Daybreak Blue' : 'Standard'}</span
+            >
             {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
               <span class="tag unknown">Blue unknown</span>
             {/if}
@@ -285,7 +345,11 @@
             <span class="ctx">{shortCount(ctx)}</span>
           {/if}
           {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
-            <span class="availability">Blue access could not be verified: {item.model.cyber_access.detail ?? 'Catalog metadata is unavailable'}. Standard remains available.</span>
+            <span class="availability"
+              >Blue access could not be verified: {item.model.cyber_access
+                .detail ?? 'Catalog metadata is unavailable'}. Standard remains
+              available.</span
+            >
           {/if}
         </button>
       {/each}
@@ -297,11 +361,14 @@
 </SearchCard>
 
 {#snippet effortFoot()}
-  <EffortBar efforts={efforts.map((o) => o.id)} value={effort} onpick={selectEffort} />
+  <EffortBar
+    efforts={efforts.map((o) => o.id)}
+    value={effort}
+    onpick={selectEffort}
+  />
 {/snippet}
 
 <style>
-
   .group-head {
     display: flex;
     align-items: baseline;
@@ -390,8 +457,16 @@
     font-weight: 600;
     border-radius: 4px;
   }
-  .tag.unknown { color: var(--muted); background: var(--field); }
-  .availability { grid-column: 1 / -1; color: var(--muted); font: calc(11px * var(--ui-scale))/1.4 var(--sans); white-space: normal; }
+  .tag.unknown {
+    color: var(--muted);
+    background: var(--field);
+  }
+  .availability {
+    grid-column: 1 / -1;
+    color: var(--muted);
+    font: calc(11px * var(--ui-scale))/1.4 var(--sans);
+    white-space: normal;
+  }
   .tag.blue {
     color: var(--accent);
     background: color-mix(in oklab, var(--accent) 14%, transparent);

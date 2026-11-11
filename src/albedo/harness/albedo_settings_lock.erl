@@ -11,7 +11,8 @@ with_lock(Home, Run, Busy) ->
     Directory = unicode:characters_to_binary(directory(Home)),
     Key = {?MODULE, Directory},
     case get(Key) of
-        held -> Run();
+        held ->
+            Run();
         _ ->
             Locked = fun() ->
                 put(Key, held),
@@ -20,7 +21,9 @@ with_lock(Home, Run, Busy) ->
                         {ok, nil} -> Run();
                         Error -> Error
                     end
-                after erase(Key) end
+                after
+                    erase(Key)
+                end
             end,
             case albedo_lock:trans(Key, Locked, ?WAIT_MS) of
                 {ok, Result} -> Result;

@@ -2,7 +2,24 @@ import { flushSync } from 'svelte';
 import { CHIP, GRAB, slotOf, type Board, type ChipKind } from '../board.svelte';
 import { windowOfHost } from './hosts';
 import { tileTitle, windowName, windowTitle } from './title';
-import { addTab, canvasOf, find, frameOf, LEAST, leaf, pathTo, remove, shape, splitBeside, swap, trail, valid, windows, type Side, type Tile } from './tree';
+import {
+  addTab,
+  canvasOf,
+  find,
+  frameOf,
+  LEAST,
+  leaf,
+  pathTo,
+  remove,
+  shape,
+  splitBeside,
+  swap,
+  trail,
+  valid,
+  windows,
+  type Side,
+  type Tile,
+} from './tree';
 
 export type Where = Side | 'tab';
 type Box = { left: number; top: number; width: number; height: number };
@@ -46,21 +63,39 @@ export function guideBoxes(box: Box): Record<Where, Box> {
   const x = box.left + box.width / 2 - GUIDE / 2;
   const y = box.top + box.height / 2 - GUIDE / 2;
   const step = GUIDE + GAP;
-  const at = (dx: number, dy: number) => ({ left: x + dx * step, top: y + dy * step, width: GUIDE, height: GUIDE });
-  return { tab: at(0, 0), left: at(-1, 0), right: at(1, 0), top: at(0, -1), bottom: at(0, 1) };
+  const at = (dx: number, dy: number) => ({
+    left: x + dx * step,
+    top: y + dy * step,
+    width: GUIDE,
+    height: GUIDE,
+  });
+  return {
+    tab: at(0, 0),
+    left: at(-1, 0),
+    right: at(1, 0),
+    top: at(0, -1),
+    bottom: at(0, 1),
+  };
 }
 
 function inside(box: Box, x: number, y: number) {
-  return x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height;
+  return (
+    x >= box.left &&
+    x < box.left + box.width &&
+    y >= box.top &&
+    y < box.top + box.height
+  );
 }
 
 /** What `where` would take of `box`: a half for a side, all of it for a tab. */
 export function half(box: Box, where: Where): Box {
   const { left, top, width, height } = box;
   if (where === 'left') return { left, top, width: width / 2, height };
-  if (where === 'right') return { left: left + width / 2, top, width: width / 2, height };
+  if (where === 'right')
+    return { left: left + width / 2, top, width: width / 2, height };
   if (where === 'top') return { left, top, width, height: height / 2 };
-  if (where === 'bottom') return { left, top: top + height / 2, width, height: height / 2 };
+  if (where === 'bottom')
+    return { left, top: top + height / 2, width, height: height / 2 };
   return box;
 }
 
@@ -69,20 +104,39 @@ function strip(box: Box, side: Side, step: number): Box {
   const { left, top, width, height } = box;
   const by = step * STRIP;
   if (side === 'left') return { left: left + by, top, width: STRIP, height };
-  if (side === 'right') return { left: left + width - by - STRIP, top, width: STRIP, height };
+  if (side === 'right')
+    return { left: left + width - by - STRIP, top, width: STRIP, height };
   if (side === 'top') return { left, top: top + by, width, height: STRIP };
   return { left, top: top + height - by - STRIP, width, height: STRIP };
 }
 
 function edgeOf(box: Box, side: Side) {
-  return side === 'left' ? box.left : side === 'right' ? box.left + box.width : side === 'top' ? box.top : box.top + box.height;
+  return side === 'left'
+    ? box.left
+    : side === 'right'
+      ? box.left + box.width
+      : side === 'top'
+        ? box.top
+        : box.top + box.height;
 }
 
 /** The side of `box` nearest the point, how far in that is as a share of the box, and in pixels. */
-function nearest(box: Box, x: number, y: number): { side: Side; share: number; px: number } {
-  const px: Record<Side, number> = { left: x - box.left, right: box.left + box.width - x, top: y - box.top, bottom: box.top + box.height - y };
-  const share = (side: Side) => px[side] / (side === 'left' || side === 'right' ? box.width : box.height);
-  const side = (Object.keys(px) as Side[]).reduce((near, side) => (share(side) < share(near) ? side : near));
+function nearest(
+  box: Box,
+  x: number,
+  y: number,
+): { side: Side; share: number; px: number } {
+  const px: Record<Side, number> = {
+    left: x - box.left,
+    right: box.left + box.width - x,
+    top: y - box.top,
+    bottom: box.top + box.height - y,
+  };
+  const share = (side: Side) =>
+    px[side] / (side === 'left' || side === 'right' ? box.width : box.height);
+  const side = (Object.keys(px) as Side[]).reduce((near, side) =>
+    share(side) < share(near) ? side : near,
+  );
   return { side, share: share(side), px: Math.max(0, px[side]) };
 }
 
@@ -92,21 +146,31 @@ function nearest(box: Box, x: number, y: number): { side: Side; share: number; p
  * window comes after what it shows, which is laid out too.
  */
 function frames(tile: Tile, canvases: boolean): Tile[] {
-  if (tile.kind === 'split') return tile.children.flatMap((child) => frames(child, canvases));
+  if (tile.kind === 'split')
+    return tile.children.flatMap((child) => frames(child, canvases));
   if (tile.kind === 'tabs') {
     const shown = tile.children.find((child) => child.id === tile.active);
-    return [...(shown && shown.kind !== 'leaf' ? frames(shown, canvases) : []), tile];
+    return [
+      ...(shown && shown.kind !== 'leaf' ? frames(shown, canvases) : []),
+      tile,
+    ];
   }
   return tile.kind !== 'canvas' || canvases ? [tile] : [];
 }
 
 /** The window a tile shows, when it shows one. */
 function shown(tile: Tile | undefined): string | null {
-  if (tile?.kind === 'tabs') return shown(tile.children.find((child) => child.id === tile.active));
+  if (tile?.kind === 'tabs')
+    return shown(tile.children.find((child) => child.id === tile.active));
   return tile?.kind === 'leaf' ? tile.window : null;
 }
 
-const sides: Record<Side, string> = { left: 'left of', right: 'right of', top: 'above', bottom: 'below' };
+const sides: Record<Side, string> = {
+  left: 'left of',
+  right: 'right of',
+  top: 'above',
+  bottom: 'below',
+};
 
 /**
  * `guides` is the box of a window on a canvas under the pointer: there it docks
@@ -116,15 +180,35 @@ const sides: Record<Side, string> = { left: 'left of', right: 'right of', top: '
  * place it was carried from while the pointer is still in it: nothing is
  * lifted yet, and the board stays as it was.
  */
-export type Carry = { title: string; x: number; y: number; flow: boolean; drop: Drop | null; guides: Box | null; hint: string | null; home: Box | null; slot: Box | null };
+export type Carry = {
+  title: string;
+  x: number;
+  y: number;
+  flow: boolean;
+  drop: Drop | null;
+  guides: Box | null;
+  hint: string | null;
+  home: Box | null;
+  slot: Box | null;
+};
 
 type Aim = Pick<Carry, 'drop' | 'guides' | 'hint'> & { sticky?: boolean };
 
 /** What a press carries: how it starts, aims, lands, and goes back. */
-type Grip = { title: string; flow: boolean; home: Box | null; start: () => void; aim: (x: number, y: number, shift: boolean) => Aim; land: (drop: Drop, at: { x: number; y: number }) => void; back: () => void };
+type Grip = {
+  title: string;
+  flow: boolean;
+  home: Box | null;
+  start: () => void;
+  aim: (x: number, y: number, shift: boolean) => Aim;
+  land: (drop: Drop, at: { x: number; y: number }) => void;
+  back: () => void;
+};
 
 function keyOf(drop: Drop | null) {
-  return drop ? [drop.target, drop.where, drop.index, drop.swap, drop.refused].join(' ') : '';
+  return drop
+    ? [drop.target, drop.where, drop.index, drop.swap, drop.refused].join(' ')
+    : '';
 }
 
 /**
@@ -151,22 +235,46 @@ export class Dock {
   /** From a pointerdown on the board, in the capture phase. */
   press(event: PointerEvent) {
     // What fills the board stays put until it goes back.
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || this.#end || this.#board().expanded) return;
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      this.#end ||
+      this.#board().expanded
+    )
+      return;
     const under = event.target as Element;
     // ⌥ carries a tiled window from anywhere in it, as it moves a window on a canvas.
-    if (event.altKey) return this.#pressWindow(event, under.closest<HTMLElement>('.window-host'), null, true);
+    if (event.altKey)
+      return this.#pressWindow(
+        event,
+        under.closest<HTMLElement>('.window-host'),
+        null,
+        true,
+      );
     const chip = under.closest<HTMLElement>('[data-chip]');
-    if (chip && !under.closest('.pane, .list, .tip')) return this.#pressChip(event, chip);
+    if (chip && !under.closest('.pane, .list, .tip'))
+      return this.#pressChip(event, chip);
     const grip = under.closest<HTMLElement>('[data-dock-tile]');
-    if (grip?.dataset.dockTile && !under.closest('input, .nodrag')) return this.#pressTile(event, grip.dataset.dockTile);
+    if (grip?.dataset.dockTile && !under.closest('input, .nodrag'))
+      return this.#pressTile(event, grip.dataset.dockTile);
     const tab = under.closest<HTMLElement>('[data-dock-window]');
     const handle = tab ?? under.closest<HTMLElement>('.window-handle');
-    if (!handle || (!tab && under.closest('button, input, select, textarea, a, .nodrag'))) return;
+    if (
+      !handle ||
+      (!tab && under.closest('button, input, select, textarea, a, .nodrag'))
+    )
+      return;
     this.#pressWindow(event, handle, tab, false);
   }
 
   /** Carries the window `handle` is in, or `tab` names; a press `anywhere` in a window carries only a tiled one. */
-  #pressWindow(event: PointerEvent, handle: HTMLElement | null, tab: HTMLElement | null, anywhere: boolean) {
+  #pressWindow(
+    event: PointerEvent,
+    handle: HTMLElement | null,
+    tab: HTMLElement | null,
+    anywhere: boolean,
+  ) {
     if (!handle) return;
     const board = this.#board();
     const window = tab?.dataset.dockWindow ?? windowOfHost(board.id, handle);
@@ -181,7 +289,9 @@ export class Dock {
     let slots = new Map<string, Box>();
     // Its own size, not as zoomed on a canvas: what `board.move` gives it on the canvas it lands on.
     const host = this.#host(window);
-    const size = host ? { width: host.offsetWidth, height: host.offsetHeight } : null;
+    const size = host
+      ? { width: host.offsetWidth, height: host.offsetHeight }
+      : null;
     this.#carry(event, {
       title: windowTitle(board.windows[window]),
       flow,
@@ -194,15 +304,26 @@ export class Dock {
         flushSync();
       },
       aim: (x, y, shift) =>
-        this.#overCanvas(x, y, window) && !this.#groupAt(x, y, window) ? this.#onCanvas(window, flow, before, size, x, y) : this.#aimWindow(window, before, slots, x, y, shift),
+        this.#overCanvas(x, y, window) && !this.#groupAt(x, y, window)
+          ? this.#onCanvas(window, flow, before, size, x, y)
+          : this.#aimWindow(window, before, slots, x, y, shift),
       land: (drop, at) => {
         if (drop.swap) {
           board.unlift();
           board.swap(window, drop.swap);
         } else if (flow) {
           // Svelte Flow ends its own drag on this release; docking after it keeps that from landing on a window gone elsewhere.
-          setTimeout(() => this.#board().move(window, drop.target, drop.where, { at, index: drop.index }));
-        } else board.move(window, drop.target, drop.where, { at, index: drop.index });
+          setTimeout(() =>
+            this.#board().move(window, drop.target, drop.where, {
+              at,
+              index: drop.index,
+            }),
+          );
+        } else
+          board.move(window, drop.target, drop.where, {
+            at,
+            index: drop.index,
+          });
       },
       back: () => board.unlift(),
     });
@@ -229,10 +350,21 @@ export class Dock {
       home,
       start: () => {},
       aim: (x, y) => {
-        if (inside(home, x, y)) return { drop: null, guides: null, hint: 'stays put' };
-        return this.#overCanvas(x, y, window) && !this.#groupAt(x, y, window) ? this.#onCanvas(window, false, before, CHIP, x, y) : this.#aimWindow(window, before, new Map(), x, y, false);
+        if (inside(home, x, y))
+          return { drop: null, guides: null, hint: 'stays put' };
+        return this.#overCanvas(x, y, window) && !this.#groupAt(x, y, window)
+          ? this.#onCanvas(window, false, before, CHIP, x, y)
+          : this.#aimWindow(window, before, new Map(), x, y, false);
       },
-      land: (drop, at) => board.undockChip(record.data.sessionId, chip, parent, drop.target, drop.where, { at, index: drop.index }),
+      land: (drop, at) =>
+        board.undockChip(
+          record.data.sessionId,
+          chip,
+          parent,
+          drop.target,
+          drop.where,
+          { at, index: drop.index },
+        ),
       back: () => {},
     });
     event.preventDefault();
@@ -279,7 +411,17 @@ export class Dock {
     const aim = (x: number, y: number, shift: boolean) => {
       last = { x, y };
       if (!lifted && grip.home && inside(grip.home, x, y)) {
-        this.carry = { title: grip.title, x, y, flow: grip.flow, drop: null, guides: null, hint: 'stays put', home: null, slot: grip.home };
+        this.carry = {
+          title: grip.title,
+          x,
+          y,
+          flow: grip.flow,
+          drop: null,
+          guides: null,
+          hint: 'stays put',
+          home: null,
+          slot: grip.home,
+        };
         return;
       }
       if (!lifted) {
@@ -290,18 +432,37 @@ export class Dock {
       const next = grip.aim(x, y, shift);
       const held = this.carry;
       // A sticky target holds until the pointer is SLACK past where it was last chosen.
-      if (held?.drop && sticky && keyOf(next.drop) !== keyOf(held.drop) && Math.hypot(x - anchor.x, y - anchor.y) < SLACK) {
+      if (
+        held?.drop &&
+        sticky &&
+        keyOf(next.drop) !== keyOf(held.drop) &&
+        Math.hypot(x - anchor.x, y - anchor.y) < SLACK
+      ) {
         this.carry = { ...held, x, y };
         return;
       }
       anchor = { x, y };
       sticky = !!next.sticky;
-      this.carry = { title: grip.title, x, y, flow: grip.flow, drop: next.drop, guides: next.guides, hint: next.hint, home: next.drop ? null : grip.home, slot: null };
+      this.carry = {
+        title: grip.title,
+        x,
+        y,
+        flow: grip.flow,
+        drop: next.drop,
+        guides: next.guides,
+        hint: next.hint,
+        home: next.drop ? null : grip.home,
+        slot: null,
+      };
     };
     const move = (moved: PointerEvent) => {
       if (moved.pointerId !== pointer) return;
       if (carried && moved.buttons & 2) return back();
-      if (!carried && Math.hypot(moved.clientX - start.x, moved.clientY - start.y) < START) return;
+      if (
+        !carried &&
+        Math.hypot(moved.clientX - start.x, moved.clientY - start.y) < START
+      )
+        return;
       carried = true;
       aim(moved.clientX, moved.clientY, moved.shiftKey);
     };
@@ -312,7 +473,9 @@ export class Dock {
       if (!carried) return;
       // A carried window's click is not a click on its header.
       addEventListener('click', swallow, { capture: true, once: true });
-      setTimeout(() => removeEventListener('click', swallow, { capture: true }));
+      setTimeout(() =>
+        removeEventListener('click', swallow, { capture: true }),
+      );
       if (!drop || drop.refused) return grip.back();
       grip.land(drop, { x: lifted.clientX, y: lifted.clientY });
     };
@@ -322,7 +485,8 @@ export class Dock {
     };
     const key = (pressed: KeyboardEvent) => {
       if (!carried) return;
-      if (pressed.key === 'Shift') return aim(last.x, last.y, pressed.type === 'keydown');
+      if (pressed.key === 'Shift')
+        return aim(last.x, last.y, pressed.type === 'keydown');
       if (pressed.key !== 'Escape' || pressed.type !== 'keydown') return;
       pressed.preventDefault();
       pressed.stopPropagation();
@@ -362,7 +526,8 @@ export class Dock {
     const node = host?.closest('.svelte-flow__node');
     const carried = node && !node.querySelector('.group') ? node : host;
     const riding = (element: Element) => !!carried && carried.contains(element);
-    if (this.#point?.x !== x || this.#point.y !== y) this.#point = { x, y, under: document.elementsFromPoint(x, y) };
+    if (this.#point?.x !== x || this.#point.y !== y)
+      this.#point = { x, y, under: document.elementsFromPoint(x, y) };
     return this.#point.under.filter((element) => !riding(element));
   }
 
@@ -374,7 +539,9 @@ export class Dock {
 
   /** The group of windows on a canvas under the point. */
   #groupAt(x: number, y: number, window: string | null): Tile | null {
-    const group = this.#under(x, y, window)?.closest<HTMLElement>('.group[data-section]');
+    const group = this.#under(x, y, window)?.closest<HTMLElement>(
+      '.group[data-section]',
+    );
     return group ? find(this.#board().root, group.dataset.section!) : null;
   }
 
@@ -388,17 +555,39 @@ export class Dock {
    * it instead, as beside any tile. `size` is the carried window's own size,
    * for where it would land on the canvas.
    */
-  #onCanvas(window: string, flow: boolean, before: Tile, size: Size | null, x: number, y: number): Aim {
+  #onCanvas(
+    window: string,
+    flow: boolean,
+    before: Tile,
+    size: Size | null,
+    x: number,
+    y: number,
+  ): Aim {
     const root = this.#board().root;
     const { drop, guides } = this.#dropAt(window, flow, size, x, y);
     const onto = drop && find(root, drop.target);
-    const box = onto?.kind === 'canvas' && onto !== root && !guides && !flow && !canvasOf(root, onto.id) ? this.#box(onto.id) : null;
+    const box =
+      onto?.kind === 'canvas' &&
+      onto !== root &&
+      !guides &&
+      !flow &&
+      !canvasOf(root, onto.id)
+        ? this.#box(onto.id)
+        : null;
     if (box) {
       const { side, share, px } = nearest(box, x, y);
       const rest = remove(before, window);
-      if (share < BAND) return this.#beside(before, { tile: onto!, box }, side, px, (target) => splitBeside(rest, target, leaf(window), side));
+      if (share < BAND)
+        return this.#beside(before, { tile: onto!, box }, side, px, (target) =>
+          splitBeside(rest, target, leaf(window), side),
+        );
     }
-    if (!drop) return { drop, guides, hint: flow ? null : guides ? 'drop on a guide to dock' : 'stays put' };
+    if (!drop)
+      return {
+        drop,
+        guides,
+        hint: flow ? null : guides ? 'drop on a guide to dock' : 'stays put',
+      };
     return { drop, guides, hint: this.#saying(drop) };
   }
 
@@ -410,20 +599,43 @@ export class Dock {
    * is the layout as it was before the window was lifted out of it, and
    * `slots` where each window showed in it.
    */
-  #aimWindow(window: string, before: Tile, slots: Map<string, Box>, x: number, y: number, shift: boolean): Aim {
+  #aimWindow(
+    window: string,
+    before: Tile,
+    slots: Map<string, Box>,
+    x: number,
+    y: number,
+    shift: boolean,
+  ): Aim {
     const board = this.#board();
     const rest = remove(before, window);
     const section = this.#sectionAt(leaf(window), before, rest, x, y);
     if (section) return section;
     // Over a group on a canvas, its own tiles come first.
-    const frame = this.#frameAt(frames(this.#groupAt(x, y, window) ?? board.root, false), x, y);
+    const frame = this.#frameAt(
+      frames(this.#groupAt(x, y, window) ?? board.root, false),
+      x,
+      y,
+    );
     if (!frame) return { drop: null, guides: null, hint: 'stays put' };
     const { tile, box } = frame;
     // Only a board's one window is carried without being lifted, and over itself it stays put.
-    if (windows(tile).includes(window)) return { drop: null, guides: null, hint: 'stays put', sticky: true };
+    if (windows(tile).includes(window))
+      return { drop: null, guides: null, hint: 'stays put', sticky: true };
     const other = shown(tile);
     // A swap puts the window where the other one was before the lift, not where it shows now.
-    if (shift && other) return this.#judge(before, { target: tile.id, where: 'tab', swap: other, preview: slots.get(other) ?? box }, swap(before, window, other), `swap with ${windowName(other, this.#board().windows)}`);
+    if (shift && other)
+      return this.#judge(
+        before,
+        {
+          target: tile.id,
+          where: 'tab',
+          swap: other,
+          preview: slots.get(other) ?? box,
+        },
+        swap(before, window, other),
+        `swap with ${windowName(other, this.#board().windows)}`,
+      );
     return this.#aimAt(leaf(window), before, rest, frame, x, y);
   }
 
@@ -442,7 +654,14 @@ export class Dock {
    * edge it splits beside the frame or an ancestor, in the middle or on the
    * title bar or tab strip it joins the frame as a tab.
    */
-  #aimAt(carried: Tile, before: Tile, rest: Tile, frame: { tile: Tile; box: Box }, x: number, y: number): Aim {
+  #aimAt(
+    carried: Tile,
+    before: Tile,
+    rest: Tile,
+    frame: { tile: Tile; box: Box },
+    x: number,
+    y: number,
+  ): Aim {
     const { tile, box } = frame;
     x = Math.min(Math.max(x, box.left), box.left + box.width);
     y = Math.min(Math.max(y, box.top), box.top + box.height);
@@ -450,31 +669,62 @@ export class Dock {
     const head = this.#head(tile);
     if (head && y <= head.top + head.height) {
       const { index, caret } = this.#caret(tile, head, x);
-      const drop: Drop = { target: tile.id, where: 'tab', index, preview: box, caret };
+      const drop: Drop = {
+        target: tile.id,
+        where: 'tab',
+        index,
+        preview: box,
+        caret,
+      };
       return this.#judge(before, drop, tabbed(index), this.#saying(drop));
     }
     const { side, share, px } = nearest(box, x, y);
     if (share >= BAND) return this.#asTab(carried, before, rest, tile, box);
-    return this.#beside(before, frame, side, px, (target) => splitBeside(rest, target, carried, side));
+    return this.#beside(before, frame, side, px, (target) =>
+      splitBeside(rest, target, carried, side),
+    );
   }
 
   /** Over a section's header in the tiles, `carried` joins the section as a tab. */
-  #sectionAt(carried: Tile, before: Tile, rest: Tile, x: number, y: number): Aim | null {
-    const head = this.#under(x, y, carried.kind === 'leaf' ? carried.window : null)?.closest<HTMLElement>('[data-section] > .section-head');
+  #sectionAt(
+    carried: Tile,
+    before: Tile,
+    rest: Tile,
+    x: number,
+    y: number,
+  ): Aim | null {
+    const head = this.#under(
+      x,
+      y,
+      carried.kind === 'leaf' ? carried.window : null,
+    )?.closest<HTMLElement>('[data-section] > .section-head');
     const id = head?.parentElement?.dataset.section;
     const section = id ? find(rest, id) : null;
     const box = id && this.#box(id);
-    return section && box ? this.#asTab(carried, before, rest, section, box) : null;
+    return section && box
+      ? this.#asTab(carried, before, rest, section, box)
+      : null;
   }
 
   /** `carried` joining `tile` as its last tab. */
   #asTab(carried: Tile, before: Tile, rest: Tile, tile: Tile, box: Box): Aim {
     const index = tile.kind === 'tabs' ? tile.children.length : 1;
-    return this.#judge(before, { target: tile.id, where: 'tab', index, preview: box }, addTab(rest, tile.id, carried, index), `tab beside ${this.#describe(tile)}`);
+    return this.#judge(
+      before,
+      { target: tile.id, where: 'tab', index, preview: box },
+      addTab(rest, tile.id, carried, index),
+      `tab beside ${this.#describe(tile)}`,
+    );
   }
 
   /** Splitting beside `frame` on `side`, or beside the ancestor whose strip `px` is in; `make` builds the layout it makes. */
-  #beside(before: Tile, frame: { tile: Tile; box: Box }, side: Side, px: number, make: (target: string) => Tile | null): Aim {
+  #beside(
+    before: Tile,
+    frame: { tile: Tile; box: Box },
+    side: Side,
+    px: number,
+    make: (target: string) => Tile | null,
+  ): Aim {
     const root = this.#board().root;
     const path = trail(root, frame.tile.id);
     const edge = edgeOf(frame.box, side);
@@ -490,11 +740,22 @@ export class Dock {
       seen.add(made);
       chain.push(path[at]);
     }
-    const level = px < STRIP * chain.length ? chain.length - 1 - Math.floor(px / STRIP) : -1;
+    const level =
+      px < STRIP * chain.length
+        ? chain.length - 1 - Math.floor(px / STRIP)
+        : -1;
     const target = level >= 0 ? chain[level] : frame.tile;
     const preview = half(this.#box(target.id) ?? frame.box, side);
-    const strips = chain.map((_, step) => ({ box: strip(frame.box, side, step), lit: level === chain.length - 1 - step }));
-    const drop: Drop = { target: target.id, where: side, preview, strips: strips.length ? strips : undefined };
+    const strips = chain.map((_, step) => ({
+      box: strip(frame.box, side, step),
+      lit: level === chain.length - 1 - step,
+    }));
+    const drop: Drop = {
+      target: target.id,
+      where: side,
+      preview,
+      strips: strips.length ? strips : undefined,
+    };
     return this.#judge(before, drop, make(target.id), this.#saying(drop));
   }
 
@@ -504,10 +765,24 @@ export class Dock {
    * tabs takes no room, so it is never refused for it.
    */
   #judge(before: Tile, drop: Drop, next: Tile | null, hint: string): Aim {
-    if (!next || !valid(next)) return { drop: null, guides: null, hint: "can't drop here", sticky: true };
-    if (shape(next) === shape(before)) return { drop: null, guides: null, hint: 'stays put', sticky: true };
-    const squeezed = drop.where !== 'tab' ? this.#board().squeeze(next, before) : null;
-    if (squeezed) return { drop: { ...drop, refused: true }, guides: null, hint: `no room: ${this.#describe(squeezed.tile)} would get ${squeezed.way} than ${LEAST}px`, sticky: true };
+    if (!next || !valid(next))
+      return {
+        drop: null,
+        guides: null,
+        hint: "can't drop here",
+        sticky: true,
+      };
+    if (shape(next) === shape(before))
+      return { drop: null, guides: null, hint: 'stays put', sticky: true };
+    const squeezed =
+      drop.where !== 'tab' ? this.#board().squeeze(next, before) : null;
+    if (squeezed)
+      return {
+        drop: { ...drop, refused: true },
+        guides: null,
+        hint: `no room: ${this.#describe(squeezed.tile)} would get ${squeezed.way} than ${LEAST}px`,
+        sticky: true,
+      };
     return { drop, guides: null, hint, sticky: true };
   }
 
@@ -515,32 +790,48 @@ export class Dock {
   #saying(drop: Drop): string {
     const root = this.#board().root;
     const tile = find(root, drop.target);
-    if (drop.where !== 'tab') return `${sides[drop.where]} ${tile === root ? 'the whole board' : this.#describe(tile)}`;
+    if (drop.where !== 'tab')
+      return `${sides[drop.where]} ${tile === root ? 'the whole board' : this.#describe(tile)}`;
     if (tile?.kind === 'canvas') return `onto ${this.#describe(tile)}`;
-    if (drop.index === undefined || !tile) return `tab beside ${this.#describe(tile)}`;
+    if (drop.index === undefined || !tile)
+      return `tab beside ${this.#describe(tile)}`;
     const tabs = tile.kind === 'tabs' ? tile.children : [tile];
-    return drop.index === 0 ? `tab before ${this.#describe(tabs[0])}` : `tab after ${this.#describe(tabs[drop.index - 1])}`;
+    return drop.index === 0
+      ? `tab before ${this.#describe(tabs[0])}`
+      : `tab after ${this.#describe(tabs[drop.index - 1])}`;
   }
 
   /** A tile by name: a window by its title, tabs by the one showing, an unnamed split as the whole of it. */
   #describe(tile: Tile | null | undefined): string {
     if (!tile) return 'it';
     if (tile.name) return tile.name;
-    if (tile.kind === 'leaf') return windowName(tile.window, this.#board().windows);
+    if (tile.kind === 'leaf')
+      return windowName(tile.window, this.#board().windows);
     if (tile.kind === 'canvas') return 'the canvas';
-    if (tile.kind === 'tabs') return this.#describe(tile.children.find((child) => child.id === tile.active) ?? tile.children[0]);
+    if (tile.kind === 'tabs')
+      return this.#describe(
+        tile.children.find((child) => child.id === tile.active) ??
+          tile.children[0],
+      );
     return `the whole ${tile.axis}`;
   }
 
   /** The frame under the point, or one within NEAR of it, as in the gap between two. */
-  #frameAt(tiles: Tile[], x: number, y: number): { tile: Tile; box: Box } | null {
+  #frameAt(
+    tiles: Tile[],
+    x: number,
+    y: number,
+  ): { tile: Tile; box: Box } | null {
     let best: { tile: Tile; box: Box } | null = null;
     let distance = NEAR;
     for (const tile of tiles) {
       const box = this.#box(tile.id);
       if (!box) continue;
       if (inside(box, x, y)) return { tile, box };
-      const off = Math.hypot(Math.max(box.left - x, 0, x - box.left - box.width), Math.max(box.top - y, 0, y - box.top - box.height));
+      const off = Math.hypot(
+        Math.max(box.left - x, 0, x - box.left - box.width),
+        Math.max(box.top - y, 0, y - box.top - box.height),
+      );
       if (off < distance) [best, distance] = [{ tile, box }, off];
     }
     return best;
@@ -549,26 +840,55 @@ export class Dock {
   /** A window's title bar, or a tabs tile's strip. */
   #head(tile: Tile): Box | null {
     const element = this.#tile(tile.id);
-    const head = tile.kind === 'tabs' ? element?.querySelector(':scope > [role=tablist]') : tile.kind === 'leaf' ? element?.querySelector('.window-handle') : null;
+    const head =
+      tile.kind === 'tabs'
+        ? element?.querySelector(':scope > [role=tablist]')
+        : tile.kind === 'leaf'
+          ? element?.querySelector('.window-handle')
+          : null;
     return head?.getBoundingClientRect() ?? null;
   }
 
   /** Which tab a point on a title bar or tab strip makes, and the caret marking it. */
   #caret(tile: Tile, head: Box, x: number): { index: number; caret: Box } {
     const element = this.#tile(tile.id);
-    const at = (left: number) => ({ left: left - 1, top: head.top + 6, width: 3, height: head.height - 12 });
+    const at = (left: number) => ({
+      left: left - 1,
+      top: head.top + 6,
+      width: 3,
+      height: head.height - 12,
+    });
     if (tile.kind !== 'tabs') {
-      const title = element?.querySelector('.window-handle h2')?.getBoundingClientRect() ?? { left: head.left + 12, right: head.left + 52 };
+      const title = element
+        ?.querySelector('.window-handle h2')
+        ?.getBoundingClientRect() ?? {
+        left: head.left + 12,
+        right: head.left + 52,
+      };
       const index = x < head.left + head.width / 2 ? 0 : 1;
-      return { index, caret: at(index === 0 ? title.left - 6 : title.right + 6) };
+      return {
+        index,
+        caret: at(index === 0 ? title.left - 6 : title.right + 6),
+      };
     }
-    const chips = [...(element?.querySelectorAll(':scope > [role=tablist] > .tab') ?? [])].map((chip) => chip.getBoundingClientRect());
+    const chips = [
+      ...(element?.querySelectorAll(':scope > [role=tablist] > .tab') ?? []),
+    ].map((chip) => chip.getBoundingClientRect());
     const index = chips.filter((chip) => chip.left + chip.width / 2 < x).length;
-    const left = index < chips.length ? chips[index].left - 1 : (chips.at(-1)?.right ?? head.left + 6) + 1;
+    const left =
+      index < chips.length
+        ? chips[index].left - 1
+        : (chips.at(-1)?.right ?? head.left + 6) + 1;
     return { index, caret: at(left) };
   }
 
-  #dropAt(window: string, flow: boolean, size: Size | null, x: number, y: number): { drop: Drop | null; guides: Box | null } {
+  #dropAt(
+    window: string,
+    flow: boolean,
+    size: Size | null,
+    x: number,
+    y: number,
+  ): { drop: Drop | null; guides: Box | null } {
     const board = this.#board();
     let guides: Box | null = null;
     const home = canvasOf(board.root, window);
@@ -588,30 +908,59 @@ export class Dock {
       const preview = tile && this.#box(tile.id);
       if (!tile || !preview) break;
       // Carried about its own canvas, a window is only being moved.
-      if (tile.kind === 'canvas' && !(flow && home?.id === tile.id)) return { drop: { target: tile.id, where: 'tab', preview: this.#landing(tile, window, size, x, y) }, guides };
-      if (tile.kind === 'tabs' && !windows(tile).includes(window)) return { drop: { target: tile.id, where: 'tab', preview }, guides };
+      if (tile.kind === 'canvas' && !(flow && home?.id === tile.id))
+        return {
+          drop: {
+            target: tile.id,
+            where: 'tab',
+            preview: this.#landing(tile, window, size, x, y),
+          },
+          guides,
+        };
+      if (tile.kind === 'tabs' && !windows(tile).includes(window))
+        return { drop: { target: tile.id, where: 'tab', preview }, guides };
       break;
     }
     return { drop: null, guides };
   }
 
   /** Docking onto window `onto` on a canvas: its guides and the one aimed at, or 'through' when it is no target and what lies under it decides. */
-  #ontoWindow(window: string, onto: string, x: number, y: number): { guides: Box; drop: Drop | null } | 'through' {
+  #ontoWindow(
+    window: string,
+    onto: string,
+    x: number,
+    y: number,
+  ): { guides: Box; drop: Drop | null } | 'through' {
     const board = this.#board();
     // A tab docks onto its tabs block, beside it or as a tab of it.
     const target = frameOf(board.root, onto);
     if (!target) return 'through';
     const own = windows(target);
     if (own.length === 1 && own[0] === window) return 'through';
-    const box = this.#box(target.id) ?? this.#host(onto)?.getBoundingClientRect();
+    const box =
+      this.#box(target.id) ?? this.#host(onto)?.getBoundingClientRect();
     if (!box || !canvasOf(board.root, onto)) return 'through';
     const guides = guideBoxes(box);
-    const where = (Object.keys(guides) as Where[]).find((at) => inside(guides[at], x, y) && !(at === 'tab' && own.includes(window)));
-    return { guides: box, drop: where ? { target: target.id, where, preview: half(box, where) } : null };
+    const where = (Object.keys(guides) as Where[]).find(
+      (at) =>
+        inside(guides[at], x, y) && !(at === 'tab' && own.includes(window)),
+    );
+    return {
+      guides: box,
+      drop: where
+        ? { target: target.id, where, preview: half(box, where) }
+        : null,
+    };
   }
 
   /** Where on `canvas` a window `size` big let go at the point lands: held by its title bar, as `board.move` places it, and cut to what is in view. */
-  #landing(canvas: Tile, window: string, size: Size | null, x: number, y: number): Box | null {
+  #landing(
+    canvas: Tile,
+    window: string,
+    size: Size | null,
+    x: number,
+    y: number,
+  ): Box | null {
     const board = this.#board();
     const view = this.#box(canvas.id);
     const placed = board.placedOf(window);
@@ -622,8 +971,13 @@ export class Dock {
     const left = Math.max(x - GRAB.x * zoom, view.left);
     const top = Math.max(y - GRAB.y * zoom, view.top);
     const right = Math.min(x + (width - GRAB.x) * zoom, view.left + view.width);
-    const bottom = Math.min(y + (height - GRAB.y) * zoom, view.top + view.height);
-    return right > left && bottom > top ? { left, top, width: right - left, height: bottom - top } : null;
+    const bottom = Math.min(
+      y + (height - GRAB.y) * zoom,
+      view.top + view.height,
+    );
+    return right > left && bottom > top
+      ? { left, top, width: right - left, height: bottom - top }
+      : null;
   }
 
   /** Where `window` shows in `root` now, a tab by its whole tabs tile. */
@@ -634,10 +988,12 @@ export class Dock {
 
   /** Where each window of `root` shows now. */
   #slots(root: Tile): Map<string, Box> {
-    return new Map(windows(root).flatMap((window) => {
-      const box = this.#slot(root, window);
-      return box ? [[window, box] as const] : [];
-    }));
+    return new Map(
+      windows(root).flatMap((window) => {
+        const box = this.#slot(root, window);
+        return box ? [[window, box] as const] : [];
+      }),
+    );
   }
 
   /** Where tile `id` shows on screen: on a canvas, only what of it is in view there, and in every canvas round that. */
@@ -646,11 +1002,22 @@ export class Dock {
     const element = this.#find(`[data-section="${id}"], [data-tile="${id}"]`);
     if (!element) return null;
     let { left, top, right, bottom } = element.getBoundingClientRect();
-    for (let canvas = element.parentElement?.closest('.canvas-tile'); canvas; canvas = canvas.parentElement?.closest('.canvas-tile')) {
+    for (
+      let canvas = element.parentElement?.closest('.canvas-tile');
+      canvas;
+      canvas = canvas.parentElement?.closest('.canvas-tile')
+    ) {
       const view = canvas.getBoundingClientRect();
-      [left, top, right, bottom] = [Math.max(left, view.left), Math.max(top, view.top), Math.min(right, view.right), Math.min(bottom, view.bottom)];
+      [left, top, right, bottom] = [
+        Math.max(left, view.left),
+        Math.max(top, view.top),
+        Math.min(right, view.right),
+        Math.min(bottom, view.bottom),
+      ];
     }
-    return right > left && bottom > top ? { left, top, width: right - left, height: bottom - top } : null;
+    return right > left && bottom > top
+      ? { left, top, width: right - left, height: bottom - top }
+      : null;
   }
 
   #tile(id: string): HTMLElement | null {
@@ -672,7 +1039,10 @@ export class Dock {
   }
 
   #host(window: string): HTMLElement | null {
-    return slotOf(window)?.querySelector<HTMLElement>(':scope > .window-host') ?? null;
+    return (
+      slotOf(window)?.querySelector<HTMLElement>(':scope > .window-host') ??
+      null
+    );
   }
 }
 

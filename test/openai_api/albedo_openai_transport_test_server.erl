@@ -2,12 +2,28 @@
 
 -include_lib("public_key/include/public_key.hrl").
 
--export([start/1, start_tls/1, url/1, trust/1, distrust/0, await_body/1, await_closed/1,
-    stop/1, owner_after_headers/1, kill_owner/1, unopened/1, await_headers/1]).
+-export([
+    start/1,
+    start_tls/1,
+    url/1,
+    trust/1,
+    distrust/0,
+    await_body/1,
+    await_closed/1,
+    stop/1,
+    owner_after_headers/1,
+    kill_owner/1,
+    unopened/1,
+    await_headers/1
+]).
 
 start(Mode) ->
-    {ok, Listen} = gen_tcp:listen(0, [binary, {active, false},
-        {reuseaddr, true}, {packet, raw}]),
+    {ok, Listen} = gen_tcp:listen(0, [
+        binary,
+        {active, false},
+        {reuseaddr, true},
+        {packet, raw}
+    ]),
     {ok, {_Address, Port}} = inet:sockname(Listen),
     Owner = self(),
     Pid = spawn(fun() -> serve({gen_tcp, Listen}, Owner, Mode) end),
@@ -22,13 +38,21 @@ start(Mode) ->
 %% until trust/1 loads it.
 start_tls(Mode) ->
     {ok, _} = application:ensure_all_started(ssl),
-    Name = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
-                        extnValue = [{dNSName, "localhost"}]},
+    Name = #'Extension'{
+        extnID = ?'id-ce-subjectAltName',
+        critical = false,
+        extnValue = [{dNSName, "localhost"}]
+    },
     #{server_config := Server, client_config := Client} = public_key:pkix_test_data(#{
-        server_chain => #{root => key(), intermediates => [], peer => [{extensions, [Name]} | key()]},
-        client_chain => #{root => key(), intermediates => [], peer => key()}}),
-    CaFile = filename:join(os:getenv("TMPDIR", "/tmp"),
-        "albedo-test-ca-" ++ integer_to_list(erlang:unique_integer([positive])) ++ ".pem"),
+        server_chain => #{
+            root => key(), intermediates => [], peer => [{extensions, [Name]} | key()]
+        },
+        client_chain => #{root => key(), intermediates => [], peer => key()}
+    }),
+    CaFile = filename:join(
+        os:getenv("TMPDIR", "/tmp"),
+        "albedo-test-ca-" ++ integer_to_list(erlang:unique_integer([positive])) ++ ".pem"
+    ),
     Roots = [{'Certificate', Der, not_encrypted} || Der <- proplists:get_value(cacerts, Client)],
     ok = file:write_file(CaFile, public_key:pem_encode(Roots)),
     {ok, Listen} = ssl:listen(0, [binary, {active, false}, {reuseaddr, true} | Server]),
@@ -60,14 +84,16 @@ await_body({fixture, Pid, _URL, _}) ->
 unopened({fixture, Pid, _URL, _}) ->
     Ref = make_ref(),
     Pid ! {unopened, self(), Ref},
-    receive {Ref, Unopened} -> Unopened
+    receive
+        {Ref, Unopened} -> Unopened
     after 10000 -> false
     end.
 
 await_headers({fixture, Pid, _URL, _}) ->
     Ref = make_ref(),
     Pid ! {headers, self(), Ref},
-    receive {Ref, Headers} -> Headers
+    receive
+        {Ref, Headers} -> Headers
     after 10000 -> error(header_probe_timeout)
     end.
 
@@ -91,7 +117,9 @@ owner_after_headers(Fixture) ->
         {ok, {headers, 200, _, false}} =
             albedo_openai_transport:receive_message(Connection),
         Parent ! {transport_owner_ready, self()},
-        receive stop -> albedo_openai_transport:close(Connection) end
+        receive
+            stop -> albedo_openai_transport:close(Connection)
+        end
     end),
     receive
         {transport_owner_ready, Owner} ->
@@ -120,8 +148,10 @@ kill_owner(Owner) ->
 %% header_probe accepts only on command, so unopened checks the backlog
 %% after open returns rather than racing a separate acceptor.
 serve({gen_tcp, Listen} = Listener, Owner, header_probe) ->
-    try header_probe(Listen, Owner)
-    after close(Listener)
+    try
+        header_probe(Listen, Owner)
+    after
+        close(Listener)
     end;
 serve(Listen, Owner, drop_second) ->
     case accept(Listen) of
@@ -132,7 +162,8 @@ serve(Listen, Owner, drop_second) ->
             {ok, _} = read_request(First, <<>>),
             close(First),
             serve(Listen, Owner, keep_alive);
-        _ -> close(Listen)
+        _ ->
+            close(Listen)
     end;
 serve(Listen, Owner, Mode) ->
     case accept(Listen) of
@@ -152,11 +183,16 @@ serve(Listen, Owner, Mode) ->
 header_probe(Listen, Owner) ->
     receive
         {unopened, From, Ref} ->
-            Unopened = case gen_tcp:accept(Listen, 0) of
-                {error, timeout} -> true;
-                {ok, Socket} -> gen_tcp:close(Socket), false;
-                _ -> false
-            end,
+            Unopened =
+                case gen_tcp:accept(Listen, 0) of
+                    {error, timeout} ->
+                        true;
+                    {ok, Socket} ->
+                        gen_tcp:close(Socket),
+                        false;
+                    _ ->
+                        false
+                end,
             From ! {Ref, Unopened},
             header_probe(Listen, Owner);
         {headers, From, Ref} ->
@@ -167,7 +203,8 @@ header_probe(Listen, Owner) ->
 
 read_headers(Socket, Acc) ->
     case binary:match(Acc, <<"\r\n\r\n">>) of
-        {End, 4} -> binary:part(Acc, 0, End + 4);
+        {End, 4} ->
+            binary:part(Acc, 0, End + 4);
         nomatch ->
             {ok, Bytes} = gen_tcp:recv(Socket, 0, 10000),
             read_headers(Socket, <<Acc/binary, Bytes/binary>>)
@@ -185,7 +222,8 @@ accept({ssl, Listen}) ->
                 {ok, Tls} -> {ok, {ssl, Tls}};
                 Error -> Error
             end;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 send({Module, Socket}, Data) -> Module:send(Socket, Data).
@@ -209,7 +247,8 @@ content_length(Headers) ->
     Lines = binary:split(Headers, <<"\r\n">>, [global]),
     content_length_lines(Lines).
 
-content_length_lines([]) -> 0;
+content_length_lines([]) ->
+    0;
 content_length_lines([Line | Rest]) ->
     case binary:split(Line, <<":">>) of
         [Name, Value] ->
@@ -217,7 +256,8 @@ content_length_lines([Line | Rest]) ->
                 <<"content-length">> -> binary_to_integer(string:trim(Value));
                 _ -> content_length_lines(Rest)
             end;
-        _ -> content_length_lines(Rest)
+        _ ->
+            content_length_lines(Rest)
     end.
 
 read_body(_Socket, Body, Length) when byte_size(Body) >= Length ->
@@ -238,18 +278,27 @@ respond(Socket, stream, Owner) ->
         <<"transfer-encoding: chunked\r\n\r\n">>,
         <<"3\r\none\r\n">>
     ]),
-    receive after 40 -> ok end,
+    receive
+    after 40 -> ok
+    end,
     ok = send(Socket, <<"3\r\ntwo\r\n0\r\n\r\n">>),
     wait_for_close(Socket, Owner);
 respond({gen_tcp, Port} = Socket, chunked_trickle, Owner) ->
     ok = inet:setopts(Port, [{nodelay, true}]),
-    Response = <<"HTTP/1.1 100 Continue\r\n\r\n",
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n",
-        "Transfer-Encoding: chunked\r\n\r\n",
-        "5;name=value\r\nhello\r\n1\r\n \r\nA\r\nworld, all\r\n",
-        "0\r\nx-trailer: yes\r\n\r\n">>,
-    [begin ok = send(Socket, <<Byte>>), receive after 1 -> ok end end
-     || <<Byte>> <= Response],
+    Response =
+        <<"HTTP/1.1 100 Continue\r\n\r\n", "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n",
+            "Transfer-Encoding: chunked\r\n\r\n",
+            "5;name=value\r\nhello\r\n1\r\n \r\nA\r\nworld, all\r\n",
+            "0\r\nx-trailer: yes\r\n\r\n">>,
+    [
+        begin
+            ok = send(Socket, <<Byte>>),
+            receive
+            after 1 -> ok
+            end
+        end
+     || <<Byte>> <= Response
+    ],
     wait_for_close(Socket, Owner);
 respond(Socket, content_length, Owner) ->
     ok = send(Socket, length_response()),
@@ -262,14 +311,18 @@ respond(Socket, slow_end, Owner) ->
 respond(Socket, late_end, Owner) ->
     respond_slow(Socket, Owner, late_end, 300);
 respond(Socket, keepalive_comments, Owner) ->
-    ok = send(Socket, <<"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
-        "transfer-encoding: chunked\r\n\r\n">>),
+    ok = send(Socket, <<
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
+        "transfer-encoding: chunked\r\n\r\n"
+    >>),
     ping(Socket, Owner);
 respond(Socket, silent_head, Owner) ->
     wait_for_close(Socket, Owner);
 respond(Socket, silent_body, Owner) ->
     ok = send(Socket, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n">>),
-    receive after 800 -> ok end,
+    receive
+    after 800 -> ok
+    end,
     ok = send(Socket, <<"10\r\nhello world, all\r\n0\r\n\r\n">>),
     wait_for_close(Socket, Owner);
 respond(Socket, close_delimited, Owner) ->
@@ -282,15 +335,22 @@ respond(Socket, close_delimited, Owner) ->
 %% SSE comments every 50 ms, which carry no event, until the client hangs up.
 ping(Socket, Owner) ->
     case send(Socket, <<"8\r\n: ping\n\n\r\n">>) of
-        ok -> receive after 50 -> ping(Socket, Owner) end;
+        ok -> receive
+            after 50 -> ping(Socket, Owner)
+            end;
         {error, _} -> Owner ! {fixture_closed, self()}
     end.
 
 %% The last body chunk lands Delay ms after the response's data, past the
 %% pool's wait for a connection that is still ending in the late_end mode.
 respond_slow(Socket, Owner, Mode, Delay) ->
-    ok = send(Socket, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n10\r\nhello world, all\r\n">>),
-    receive after Delay -> ok end,
+    ok = send(
+        Socket,
+        <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n10\r\nhello world, all\r\n">>
+    ),
+    receive
+    after Delay -> ok
+    end,
     case send(Socket, <<"0\r\n\r\n">>) of
         ok -> next_request(Socket, Mode, Owner);
         {error, closed} -> Owner ! {fixture_closed, self()}
@@ -301,8 +361,10 @@ next_request(Socket, Mode, Owner) ->
         {ok, Body} ->
             Owner ! {fixture_body, self(), Body},
             respond(Socket, Mode, Owner);
-        {error, closed} -> Owner ! {fixture_closed, self()};
-        {error, Reason} -> Owner ! {fixture_error, self(), Reason}
+        {error, closed} ->
+            Owner ! {fixture_closed, self()};
+        {error, Reason} ->
+            Owner ! {fixture_error, self(), Reason}
     end.
 
 wait_for_close(Socket, Owner) ->

@@ -8,8 +8,14 @@
 %% its agent sends (the last two are the extension's). A paid model goes out
 %% with the profile's own key and none of that.
 
--export([models/2,
-         access/2, session/1, project/1, user_agent/0, free/1]).
+-export([
+    models/2,
+    access/2,
+    session/1,
+    project/1,
+    user_agent/0,
+    free/1
+]).
 
 -define(DEFAULT_BASE_URL, <<"https://opencode.ai/zen/v1">>).
 -define(FETCH_TIMEOUT_MS, 10000).
@@ -30,8 +36,8 @@
 
 %% The user agent OpenCode's own binary sends.
 user_agent() ->
-    <<"opencode/", ?OPENCODE_CHANNEL/binary, "/", ?OPENCODE_VERSION/binary,
-      "/", ?OPENCODE_ARTIFACT/binary>>.
+    <<"opencode/", ?OPENCODE_CHANNEL/binary, "/", ?OPENCODE_VERSION/binary, "/",
+        ?OPENCODE_ARTIFACT/binary>>.
 
 %% Whether `Model`'s id says the free tier serves it. Zen also serves a few
 %% free without saying so in the id — `big-pickle` is one — which the extension
@@ -54,7 +60,8 @@ free(_) ->
 session(Seed0) ->
     Seed = binary(Seed0),
     Hex = binary:part(binary:encode_hex(crypto:hash(sha, Seed), lowercase), 0, 9),
-    <<"ses_", Hex/binary, "ffe", (base62(crypto:hash(sha256, <<Seed/binary, ":zen">>), 14))/binary>>.
+    <<"ses_", Hex/binary, "ffe",
+        (base62(crypto:hash(sha256, <<Seed/binary, ":zen">>), 14))/binary>>.
 
 %% The project id OpenCode's requests carry: a hash of the directory it runs
 %% in, forty hex characters. Ours is the home albedo serves.
@@ -85,7 +92,13 @@ access(Home0, Profile0) ->
     Home = text(Home0),
     Profile = binary(Profile0),
     {BaseUrl, Key} = profile_settings(Home, Profile),
-    {ok, {resolve_base_url(BaseUrl), case Key of <<>> -> env_key(); _ -> Key end}}.
+    {ok, {
+        resolve_base_url(BaseUrl),
+        case Key of
+            <<>> -> env_key();
+            _ -> Key
+        end
+    }}.
 
 env_key() ->
     first_nonempty([env("OPENCODE_ZEN_API_KEY"), env("OPENCODE_API_KEY")]).
@@ -104,7 +117,8 @@ profile_settings(Home, Profile) ->
     case albedo_credentials:config(Home) of
         {ok, #{<<"providers">> := #{Profile := P}}} when is_map(P) ->
             {maps:get(<<"baseUrl">>, P, <<>>), maps:get(<<"apiKey">>, P, <<>>)};
-        _ -> {<<>>, <<>>}
+        _ ->
+            {<<>>, <<>>}
     end.
 
 %% The gateway's own root. `/zen/v1` serves both the catalog and inference,
@@ -134,16 +148,20 @@ models(_Home, Endpoint) ->
 fetch_models(BaseUrl0, ApiKey0) ->
     BaseUrl = text(BaseUrl0),
     Url = string:trim(BaseUrl, trailing, "/") ++ "/models",
-    Auth = case text(ApiKey0) of
-        "" -> [];
-        Key -> [{"authorization", "Bearer " ++ Key}]
-    end,
-    Headers = Auth ++ [
-        {"accept", "application/json"},
-        {"user-agent", binary_to_list(user_agent())}
-    ],
+    Auth =
+        case text(ApiKey0) of
+            "" -> [];
+            Key -> [{"authorization", "Bearer " ++ Key}]
+        end,
+    Headers =
+        Auth ++
+            [
+                {"accept", "application/json"},
+                {"user-agent", binary_to_list(user_agent())}
+            ],
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
+        {ok, {Status, _, Body}} ->
+            {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.

@@ -9,11 +9,21 @@ host() ->
 
 %% Every session resets (a kernel stop) and opens again at the same moment.
 mass_json(Ids, Cwd) ->
-    Runtime = host(), Parent = self(),
-    [spawn(fun() ->
-        'albedo@harness@runtime':reset_session(Runtime, Id),
-        Parent ! {opened, Id, 'albedo@harness@runtime':open_session(Runtime, Id, Cwd)}
-    end) || Id <- Ids],
-    Results = [receive {opened, Id, R} -> {Id, R} after 120000 -> {Id, timeout} end || Id <- Ids],
+    Runtime = host(),
+    Parent = self(),
+    [
+        spawn(fun() ->
+            'albedo@harness@runtime':reset_session(Runtime, Id),
+            Parent ! {opened, Id, 'albedo@harness@runtime':open_session(Runtime, Id, Cwd)}
+        end)
+     || Id <- Ids
+    ],
+    Results = [
+        receive
+            {opened, Id, R} -> {Id, R}
+        after 120000 -> {Id, timeout}
+        end
+     || Id <- Ids
+    ],
     Failed = [Id || {Id, R} <- Results, element(1, R) =/= ok],
     json:encode(#{sessions => length(Ids), failed => length(Failed)}).

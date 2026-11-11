@@ -1,4 +1,11 @@
-import { answerLogin, cancelLogin, readLogin, startLogin, type Account, type LoginProvider } from '../api';
+import {
+  answerLogin,
+  cancelLogin,
+  readLogin,
+  startLogin,
+  type Account,
+  type LoginProvider,
+} from '../api';
 import { safeHref } from '../markdown';
 
 const pollMs = 1000;
@@ -24,7 +31,10 @@ export class SignInFlow {
   #provider: () => LoginProvider;
   #ondone: (accounts: Account[]) => void;
 
-  constructor(provider: () => LoginProvider, ondone: (accounts: Account[]) => void) {
+  constructor(
+    provider: () => LoginProvider,
+    ondone: (accounts: Account[]) => void,
+  ) {
     this.#provider = provider;
     this.#ondone = ondone;
   }
@@ -39,7 +49,10 @@ export class SignInFlow {
     this.problem = '';
     try {
       const provider = this.#provider();
-      const login = await startLogin(provider.id, provider.flows.includes('browser') ? 'browser' : 'manual');
+      const login = await startLogin(
+        provider.id,
+        provider.flows.includes('browser') ? 'browser' : 'manual',
+      );
       if (mine !== this.#attempt) {
         cancelLogin(login.id).catch(() => {});
         return;
@@ -47,7 +60,8 @@ export class SignInFlow {
       this.#live = login.id;
       this.id = login.id;
       this.url = login.url ? safeHref(login.url) : null;
-      this.progress = login.instructions || 'Finish signing in on the page that opened.';
+      this.progress =
+        login.instructions || 'Finish signing in on the page that opened.';
       if (this.url) window.open(this.url, '_blank', 'noopener');
       await this.#follow(mine, login.id);
     } catch (error) {

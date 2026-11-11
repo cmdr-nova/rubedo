@@ -10,8 +10,16 @@
 %% last receive read and can tell a reusable connection from a broken one.
 %% The socket closes when its owner exits.
 
--export([open/4, open/5, receive_message/1, receive_message/2, receive_until/2, close/1, with_connection/2,
-         with_connection_discard_errors/2, with_request_guard/2, materialize/1]).
+-export([
+    open/4, open/5,
+    receive_message/1, receive_message/2,
+    receive_until/2,
+    close/1,
+    with_connection/2,
+    with_connection_discard_errors/2,
+    with_request_guard/2,
+    materialize/1
+]).
 -export([unframe/2, setopts/3, close_socket/2, budget_cap/0]).
 
 %% Bounds on what a response may make the client buffer before its body: the
@@ -21,16 +29,19 @@
 %% Socket messages that may queue before the socket pauses; the client
 %% re-arms on the passive message instead of once per packet.
 -define(ACTIVE, 16).
--define(NO_LOCAL_SOCKET, <<"connection failed: this machine could not open "
+-define(NO_LOCAL_SOCKET, <<
+    "connection failed: this machine could not open "
     "a local socket (EADDRNOTAVAIL or EINVAL); its ephemeral ports may be "
-    "exhausted by another program's connections">>).
+    "exhausted by another program's connections"
+>>).
 
 open(URL, Headers, Body, Timeout) ->
     open(<<"POST">>, URL, Headers, Body, Timeout).
 
 %% A GET sends no body and no content-length.
-open(Method, URL, Headers, Body, Timeout)
-        when is_binary(Method), is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
+open(Method, URL, Headers, Body, Timeout) when
+    is_binary(Method), is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0
+->
     case valid_headers(Headers) of
         true -> open_valid_headers(Method, URL, Headers, Body, Timeout);
         false -> {error, invalid_headers}
@@ -39,24 +50,41 @@ open(_, _, _, _, _) ->
     {error, invalid_url}.
 
 %% Validate before pool checkout or connect, without rewriting signed bytes.
-valid_headers([]) -> true;
+valid_headers([]) ->
+    true;
 valid_headers([{Name, Value} | Rest]) when is_binary(Name), is_binary(Value) ->
-    Name =/= <<>> andalso header_token(Name)
-        andalso binary:match(Value, [<<"\r">>, <<"\n">>]) =:= nomatch
-        andalso valid_headers(Rest);
-valid_headers(_) -> false.
+    Name =/= <<>> andalso header_token(Name) andalso
+        binary:match(Value, [<<"\r">>, <<"\n">>]) =:= nomatch andalso
+        valid_headers(Rest);
+valid_headers(_) ->
+    false.
 
 %% HTTP field names use the ASCII token alphabet.
-header_token(<<>>) -> true;
-header_token(<<Byte, Rest/binary>>)
-        when Byte >= $a, Byte =< $z; Byte >= $A, Byte =< $Z;
-             Byte >= $0, Byte =< $9;
-             Byte =:= $!; Byte =:= $#; Byte =:= $$; Byte =:= $%;
-             Byte =:= $&; Byte =:= $'; Byte =:= $*; Byte =:= $+;
-             Byte =:= $-; Byte =:= $.; Byte =:= $^; Byte =:= $_;
-             Byte =:= $`; Byte =:= $|; Byte =:= $~ ->
+header_token(<<>>) ->
+    true;
+header_token(<<Byte, Rest/binary>>) when
+    Byte >= $a, Byte =< $z;
+    Byte >= $A, Byte =< $Z;
+    Byte >= $0, Byte =< $9;
+    Byte =:= $!;
+    Byte =:= $#;
+    Byte =:= $$;
+    Byte =:= $%;
+    Byte =:= $&;
+    Byte =:= $';
+    Byte =:= $*;
+    Byte =:= $+;
+    Byte =:= $-;
+    Byte =:= $.;
+    Byte =:= $^;
+    Byte =:= $_;
+    Byte =:= $`;
+    Byte =:= $|;
+    Byte =:= $~
+->
     header_token(Rest);
-header_token(_) -> false.
+header_token(_) ->
+    false.
 
 open_valid_headers(Method, URL, Headers, Body, Timeout) ->
     case parse_url(URL) of
@@ -70,9 +98,11 @@ open_valid_headers(Method, URL, Headers, Body, Timeout) ->
                     %% for the whole response; drop it before waiting.
                     erlang:garbage_collect(),
                     {ok, {albedo_http, self(), Ref}};
-                {error, _} = Error -> Error
+                {error, _} = Error ->
+                    Error
             end;
-        error -> {error, invalid_url}
+        error ->
+            {error, invalid_url}
     end.
 
 %% Only the calling process sees this scope. try/after restores nesting even
@@ -81,7 +111,8 @@ with_request_guard(Guard, Run) when is_function(Guard, 0), is_function(Run, 0) -
     Key = {?MODULE, request_guard},
     Previous = get(Key),
     put(Key, Guard),
-    try Run()
+    try
+        Run()
     after
         case Previous of
             undefined -> erase(Key);
@@ -99,46 +130,68 @@ budget_cap() ->
 %% A pooled connection first. One the server closed while it sat idle fails
 %% its send or closes before answering; an unguarded request goes out again
 %% on a new connection (see closed/2). Guarded requests never replay implicitly.
-connection(#{transport := Transport, host := Host, port := Port} = Request,
-           Headers, Body, Timeout) ->
+connection(
+    #{transport := Transport, host := Host, port := Port} = Request,
+    Headers,
+    Body,
+    Timeout
+) ->
     case albedo_openai_pool:checkout({Transport, Host, Port}) of
         {ok, Socket} ->
             case start(Request, Socket, Headers, Body, Timeout, true) of
-                {ok, _} = Ok -> Ok;
+                {ok, _} = Ok ->
+                    Ok;
                 {error, _} = Error ->
                     case maps:get(guard, Request) of
                         undefined -> fresh(Request, Headers, Body, Timeout);
                         _ -> Error
                     end
             end;
-        none -> fresh(Request, Headers, Body, Timeout)
+        none ->
+            fresh(Request, Headers, Body, Timeout)
     end.
 
-fresh(#{transport := Transport, host := Host, port := Port} = Request,
-      Headers, Body, Timeout) ->
+fresh(
+    #{transport := Transport, host := Host, port := Port} = Request,
+    Headers,
+    Body,
+    Timeout
+) ->
     case connect(Transport, Host, Port, Timeout) of
-        {ok, Socket} -> start(Request, Socket, Headers, Body, Timeout, false);
-        {error, timeout} -> {error, timed_out};
+        {ok, Socket} ->
+            start(Request, Socket, Headers, Body, Timeout, false);
+        {error, timeout} ->
+            {error, timed_out};
         {error, Reason} when Reason =:= einval; Reason =:= eaddrnotavail ->
             {error, {transport_error, ?NO_LOCAL_SOCKET}};
-        {error, Reason} -> transport_error(<<"connection failed">>, Reason)
+        {error, Reason} ->
+            transport_error(<<"connection failed">>, Reason)
     end.
 
 connect(Transport, Host, Port, Timeout) ->
-    Options = [binary, {active, false}, {packet, raw}, {nodelay, true},
-               {send_timeout, Timeout}, {send_timeout_close, true}
-               | keepalive(Timeout)],
-    Address = case inet:parse_address(Host) of
-        {ok, IP} -> IP;
-        {error, _} -> Host
-    end,
+    Options = [
+        binary,
+        {active, false},
+        {packet, raw},
+        {nodelay, true},
+        {send_timeout, Timeout},
+        {send_timeout_close, true}
+        | keepalive(Timeout)
+    ],
+    Address =
+        case inet:parse_address(Host) of
+            {ok, IP} -> IP;
+            {error, _} -> Host
+        end,
     case Transport of
-        tcp -> gen_tcp:connect(Address, Port, Options, Timeout);
+        tcp ->
+            gen_tcp:connect(Address, Port, Options, Timeout);
         tls ->
             case application:ensure_all_started(ssl) of
                 {ok, _} ->
                     ssl:connect(Address, Port, Options ++ tls_options(Address), Timeout);
-                {error, Reason} -> {error, {ssl_not_started, Reason}}
+                {error, Reason} ->
+                    {error, {ssl_not_started, Reason}}
             end
     end.
 
@@ -152,43 +205,67 @@ keepalive(Timeout) ->
     Idle = max(1, Timeout div 1000),
     Interval = max(1, Idle div 4),
     Probes = 4,
-    Raw = case os:type() of
-        {unix, darwin} -> [{6, 16#10, Idle}, {6, 16#101, Interval}, {6, 16#102, Probes}];
-        {unix, linux} -> [{6, 4, Idle}, {6, 5, Interval}, {6, 6, Probes}];
-        _ -> []
-    end,
-    [{keepalive, true} | [{raw, Protocol, Option, <<Value:32/native>>}
-                          || {Protocol, Option, Value} <- Raw]].
+    Raw =
+        case os:type() of
+            {unix, darwin} -> [{6, 16#10, Idle}, {6, 16#101, Interval}, {6, 16#102, Probes}];
+            {unix, linux} -> [{6, 4, Idle}, {6, 5, Interval}, {6, 6, Probes}];
+            _ -> []
+        end,
+    [
+        {keepalive, true}
+        | [
+            {raw, Protocol, Option, <<Value:32/native>>}
+         || {Protocol, Option, Value} <- Raw
+        ]
+    ].
 
 %% Verified against albedo_trust's CAs with HTTPS hostname matching; SNI
 %% names the host unless it is an IP address.
 tls_options(Address) ->
-    SNI = case is_tuple(Address) of
-        true -> [];
-        false -> [{server_name_indication, Address}]
-    end,
+    SNI =
+        case is_tuple(Address) of
+            true -> [];
+            false -> [{server_name_indication, Address}]
+        end,
     Match = public_key:pkix_verify_hostname_match_fun(https),
-    [{verify, verify_peer}, {cacerts, albedo_trust:cacerts()},
-     {customize_hostname_check, [{match_fun, Match}]},
-     {alpn_advertised_protocols, [<<"http/1.1">>]} | SNI].
+    [
+        {verify, verify_peer},
+        {cacerts, albedo_trust:cacerts()},
+        {customize_hostname_check, [{match_fun, Match}]},
+        {alpn_advertised_protocols, [<<"http/1.1">>]}
+        | SNI
+    ].
 
 %% Sends the request and starts reading its response. Retry holds what a
 %% pooled connection needs to send the request again.
-start(#{transport := Transport, host := Host, port := Port} = Request,
-      Socket, Headers, Body, Timeout, Pooled) ->
+start(
+    #{transport := Transport, host := Host, port := Port} = Request,
+    Socket,
+    Headers,
+    Body,
+    Timeout,
+    Pooled
+) ->
     try send_request(Transport, Socket, Request, Headers, Body) of
         ok ->
             case setopts(Transport, Socket, [{active, ?ACTIVE}]) of
                 ok ->
                     Guard = maps:get(guard, Request),
-                    Retry = case {Pooled, Guard} of
-                        {true, undefined} -> {Request, Headers, compact(Body)};
-                        _ -> none
-                    end,
-                    {ok, #{socket => Socket, transport => Transport,
-                           key => {Transport, Host, Port}, timeout => Timeout,
-                           phase => {head, <<>>}, reusable => false,
-                           guard => Guard, retry => Retry}};
+                    Retry =
+                        case {Pooled, Guard} of
+                            {true, undefined} -> {Request, Headers, compact(Body)};
+                            _ -> none
+                        end,
+                    {ok, #{
+                        socket => Socket,
+                        transport => Transport,
+                        key => {Transport, Host, Port},
+                        timeout => Timeout,
+                        phase => {head, <<>>},
+                        reusable => false,
+                        guard => Guard,
+                        retry => Retry
+                    }};
                 {error, Reason} ->
                     failed_socket(Request, Transport, Socket),
                     transport_error(<<"request failed">>, Reason)
@@ -215,7 +292,8 @@ failed_socket(_, Transport, Socket) ->
 
 %% The host supplies only display-safe refusal text. Exceptions and malformed
 %% callback results never leak their details into a provider error.
-request_guard(#{guard := undefined}) -> ok;
+request_guard(#{guard := undefined}) ->
+    ok;
 request_guard(#{guard := Guard}) ->
     try Guard() of
         {ok, nil} -> ok;
@@ -225,8 +303,13 @@ request_guard(#{guard := Guard}) ->
         _:_ -> {error, {request_refused, <<"request guard failed">>}}
     end.
 
-send_request(Transport, Socket, #{host := Host, port := Port, target := Target} = Request,
-             Headers, Body) ->
+send_request(
+    Transport,
+    Socket,
+    #{host := Host, port := Port, target := Target} = Request,
+    Headers,
+    Body
+) ->
     {Segments, Length, Hasher} =
         case segments(Body) of
             plain -> {[{data, Body}], iolist_size(Body), none};
@@ -234,21 +317,31 @@ send_request(Transport, Socket, #{host := Host, port := Port, target := Target} 
         end,
     %% A caller that signs its host header (Bedrock's SigV4) sends its own.
     Signed = lists:any(fun({Name, _}) -> string:lowercase(Name) =:= <<"host">> end, Headers),
-    HostHeader = case Signed of
-        true -> [];
-        false -> [<<"host: ">>, host_header(Host, Port, Transport), <<"\r\n">>]
-    end,
+    HostHeader =
+        case Signed of
+            true -> [];
+            false -> [<<"host: ">>, host_header(Host, Port, Transport), <<"\r\n">>]
+        end,
     Method = maps:get(method, Request, <<"POST">>),
-    ContentLength = case Method of
-        <<"GET">> -> [];
-        _ -> [<<"content-length: ">>, integer_to_binary(Length), <<"\r\n">>]
-    end,
-    Head = [Method, <<" ">>, Target, <<" HTTP/1.1\r\n">>, HostHeader, ContentLength,
-            [[Name, <<": ">>, Value, <<"\r\n">>] || {Name, Value} <- Headers],
-            <<"\r\n">>],
+    ContentLength =
+        case Method of
+            <<"GET">> -> [];
+            _ -> [<<"content-length: ">>, integer_to_binary(Length), <<"\r\n">>]
+        end,
+    Head = [
+        Method,
+        <<" ">>,
+        Target,
+        <<" HTTP/1.1\r\n">>,
+        HostHeader,
+        ContentLength,
+        [[Name, <<": ">>, Value, <<"\r\n">>] || {Name, Value} <- Headers],
+        <<"\r\n">>
+    ],
     Send = fun(Data) ->
         case send(Transport, Socket, Data) of
-            ok -> ok;
+            ok ->
+                ok;
             {error, Reason} ->
                 {transport_error, Message} = failure(<<"request failed">>, Reason),
                 {error, Message}
@@ -260,10 +353,11 @@ send_request(Transport, Socket, #{host := Host, port := Port, target := Target} 
     end).
 
 host_header(Host, Port, Transport) ->
-    Name = case lists:member($:, Host) of
-        true -> [$[, Host, $]];
-        false -> Host
-    end,
+    Name =
+        case lists:member($:, Host) of
+            true -> [$[, Host, $]];
+            false -> Host
+        end,
     case {Transport, Port} of
         {tcp, 80} -> Name;
         {tls, 443} -> Name;
@@ -275,7 +369,8 @@ host_header(Host, Port, Transport) ->
 %% and Emit must return exactly byte_size(Placeholder). Send writes one
 %% segment and returns once the socket has taken it, so at most one image
 %% payload is held at a time.
-write(_, [], _) -> ok;
+write(_, [], _) ->
+    ok;
 write(Send, [{data, Data} | Rest], Hasher) ->
     then(Send(Data), fun() -> write(Send, Rest, feed(Hasher, Data)) end);
 write(Send, [{image, Size, Read} | Rest], Hasher) ->
@@ -290,8 +385,10 @@ write(Send, [{attest, _, _} = Segment | Rest], Hasher) ->
 %% A plain body as one binary: a retry keeps it off the heap, not as the
 %% encoder's many small pieces. Segmented bodies stay as they are.
 compact(Body) ->
-    try iolist_to_binary(Body)
-    catch error:badarg -> Body
+    try
+        iolist_to_binary(Body)
+    catch
+        error:badarg -> Body
     end.
 
 then(ok, Next) -> Next();
@@ -299,7 +396,8 @@ then({error, _} = Error, _) -> Error.
 
 segments(Body) ->
     case walk(Body, {[], [], 0, none}) of
-        {_, _, _, none} -> plain;
+        {_, _, _, none} ->
+            plain;
         {Current, Segments, Length, Marker} ->
             {lists:reverse(flush(Current, Segments)), Length, Marker}
     end.
@@ -316,11 +414,17 @@ walk({albedo_attest, Init, Update, Emit, Placeholder}, {Current, Segments, Lengt
         {_, _, _, _} ->
             bad_body(<<"a body may carry at most one attestation marker">>);
         _ ->
-            {[], [{attest, Emit, Placeholder} | flush(Current, Segments)],
-             Length + byte_size(Placeholder), {Init, Update, Emit, Placeholder}}
+            {
+                [],
+                [{attest, Emit, Placeholder} | flush(Current, Segments)],
+                Length + byte_size(Placeholder),
+                {Init, Update, Emit, Placeholder}
+            }
     end;
-walk([H | T], Acc) -> walk(T, walk(H, Acc));
-walk([], Acc) -> Acc;
+walk([H | T], Acc) ->
+    walk(T, walk(H, Acc));
+walk([], Acc) ->
+    Acc;
 walk(Piece, {Current, Segments, Length, Marker}) when is_binary(Piece) ->
     {[Piece | Current], Segments, Length + byte_size(Piece), Marker};
 walk(Byte, {Current, Segments, Length, Marker}) when is_integer(Byte) ->
@@ -362,7 +466,8 @@ materialize(Body) ->
         _:_ -> {error, <<"a body could not be materialized">>}
     end.
 
-fold([], _, Out) -> {ok, iolist_to_binary(lists:reverse(Out))};
+fold([], _, Out) ->
+    {ok, iolist_to_binary(lists:reverse(Out))};
 fold([{data, Data} | Rest], Hasher, Out) ->
     fold(Rest, feed(Hasher, Data), [Data | Out]);
 fold([{image, Size, Read} | Rest], Hasher, Out) ->
@@ -377,18 +482,23 @@ fold([{attest, _, _} = Segment | Rest], Hasher, Out) ->
 %% The next response headers or body chunk, waiting at most Timeout ms for
 %% each read, body chunks included, instead of the budget the connection was
 %% opened with.
-receive_message({albedo_http, Owner, Ref} = Connection, Timeout)
-        when Owner =:= self(), is_integer(Timeout), Timeout > 0 ->
+receive_message({albedo_http, Owner, Ref} = Connection, Timeout) when
+    Owner =:= self(), is_integer(Timeout), Timeout > 0
+->
     case get({?MODULE, Ref}) of
-        undefined -> receive_message(Connection);
+        undefined ->
+            receive_message(Connection);
         #{timeout := Opened} = State ->
             put({?MODULE, Ref}, State#{timeout := Timeout, body_wait => Timeout}),
             Result = receive_message(Connection),
             case get({?MODULE, Ref}) of
-                undefined -> ok;
+                undefined ->
+                    ok;
                 After ->
-                    put({?MODULE, Ref},
-                        maps:remove(body_wait, After#{timeout := Opened}))
+                    put(
+                        {?MODULE, Ref},
+                        maps:remove(body_wait, After#{timeout := Opened})
+                    )
             end,
             Result
     end;
@@ -397,16 +507,19 @@ receive_message(Connection, _) ->
 
 %% An absolute monotonic deadline, including incomplete HTTP framing. Kept
 %% separate from receive_message/2 so existing SSE read budgets are unchanged.
-receive_until({albedo_http, Owner, Ref} = Connection, Deadline)
-        when Owner =:= self(), is_integer(Deadline) ->
+receive_until({albedo_http, Owner, Ref} = Connection, Deadline) when
+    Owner =:= self(), is_integer(Deadline)
+->
     case get({?MODULE, Ref}) of
-        undefined -> receive_message(Connection);
+        undefined ->
+            receive_message(Connection);
         State ->
             put({?MODULE, Ref}, State#{receive_deadline => Deadline}),
-            Result = case erlang:monotonic_time(millisecond) >= Deadline of
-                true -> {error, timed_out};
-                false -> receive_message(Connection)
-            end,
+            Result =
+                case erlang:monotonic_time(millisecond) >= Deadline of
+                    true -> {error, timed_out};
+                    false -> receive_message(Connection)
+                end,
             case get({?MODULE, Ref}) of
                 undefined -> ok;
                 After -> put({?MODULE, Ref}, maps:remove(receive_deadline, After))
@@ -446,15 +559,21 @@ next(#{phase := {head, Buffer}} = State) ->
             next(State#{phase := {head, Rest}});
         {ok, Version, Status, Headers, Rest} ->
             Framing = framing(Status, Headers),
-            Reusable = Version =:= {1, 1} andalso Framing =/= close
-                andalso not closing(Headers),
+            Reusable =
+                Version =:= {1, 1} andalso Framing =/= close andalso
+                    not closing(Headers),
             Next = State#{phase := {body, Framing, Rest}, reusable := Reusable},
             {ok, {headers, Status, Headers, Framing =:= done}, Next};
         more when byte_size(Buffer) > ?MAX_HEAD ->
             {error, {transport_error, <<"response failed: head too large">>}, State};
         more ->
-            await(State, Buffer, fun(More) -> {head, More} end, closed_early,
-                  maps:get(timeout, State));
+            await(
+                State,
+                Buffer,
+                fun(More) -> {head, More} end,
+                closed_early,
+                maps:get(timeout, State)
+            );
         {error, Reason} ->
             {error, failure(<<"response failed">>, Reason), State}
     end;
@@ -464,15 +583,21 @@ next(#{phase := {body, Framing, Buffer}} = State) ->
             Message = {data, payload(Data), Next =:= done},
             {ok, Message, State#{phase := {body, Next, Rest}}};
         {[], Next, Rest} ->
-            OnClose = case Next of
-                close -> close;
-                _ -> closed_early
-            end,
+            OnClose =
+                case Next of
+                    close -> close;
+                    _ -> closed_early
+                end,
             %% Servers that buffer a whole tool call send nothing while
             %% they generate it; keepalive, not a deadline, finds a dead peer,
             %% unless the caller set a budget for this read.
-            await(State, Rest, fun(More) -> {body, Next, More} end, OnClose,
-                  maps:get(body_wait, State, infinity));
+            await(
+                State,
+                Rest,
+                fun(More) -> {body, Next, More} end,
+                OnClose,
+                maps:get(body_wait, State, infinity)
+            );
         {error, Reason} ->
             {error, {transport_error, <<"response failed: ", Reason/binary>>}, State}
     end.
@@ -485,29 +610,44 @@ await(State, Buffer, Phase, OnClose, Wait) ->
         {ok, Deadline} ->
             Remaining = Deadline - erlang:monotonic_time(millisecond),
             case Remaining =< 0 of
-                true -> {error, timed_out, State};
-                false -> await_bytes(State, Buffer, Phase, OnClose,
-                                     min(Wait, Remaining))
+                true ->
+                    {error, timed_out, State};
+                false ->
+                    await_bytes(
+                        State,
+                        Buffer,
+                        Phase,
+                        OnClose,
+                        min(Wait, Remaining)
+                    )
             end;
-        error -> await_bytes(State, Buffer, Phase, OnClose, Wait)
+        error ->
+            await_bytes(State, Buffer, Phase, OnClose, Wait)
     end.
 
-await_bytes(#{socket := Socket, transport := Transport} = State,
-            Buffer, Phase, OnClose, Wait) ->
+await_bytes(
+    #{socket := Socket, transport := Transport} = State,
+    Buffer,
+    Phase,
+    OnClose,
+    Wait
+) ->
     {Data, Passive, Closed, Error} = tags(Transport),
     receive
         {Data, Socket, Bytes} ->
-            More = case Buffer of
-                <<>> -> Bytes;
-                _ -> <<Buffer/binary, Bytes/binary>>
-            end,
+            More =
+                case Buffer of
+                    <<>> -> Bytes;
+                    _ -> <<Buffer/binary, Bytes/binary>>
+                end,
             next(State#{phase := Phase(More), retry := none});
         {Passive, Socket} ->
             case setopts(Transport, Socket, [{active, ?ACTIVE}]) of
                 ok -> await(State, Buffer, Phase, OnClose, Wait);
                 {error, _} -> closed(State, OnClose)
             end;
-        {Closed, Socket} -> closed(State, OnClose);
+        {Closed, Socket} ->
+            closed(State, OnClose);
         {Error, Socket, Reason} ->
             case State of
                 #{retry := {_, _, _}} -> closed(State, OnClose);
@@ -519,19 +659,28 @@ await_bytes(#{socket := Socket, transport := Transport} = State,
 
 closed(State, close) ->
     {ok, {data, <<>>, true}, State#{phase := {body, done, <<>>}}};
-closed(#{retry := {Request, Headers, Body}, transport := Transport,
-         socket := Socket, timeout := Timeout} = State, closed_early) ->
+closed(
+    #{
+        retry := {Request, Headers, Body},
+        transport := Transport,
+        socket := Socket,
+        timeout := Timeout
+    } = State,
+    closed_early
+) ->
     %% A pooled connection the server had already closed: nothing came back,
     %% so the request never reached it.
     discard(Transport, Socket),
     case fresh(Request, Headers, Body, Timeout) of
         {ok, Fresh} ->
-            DeadlineState = case maps:find(receive_deadline, State) of
-                {ok, Deadline} -> Fresh#{receive_deadline => Deadline};
-                error -> Fresh
-            end,
+            DeadlineState =
+                case maps:find(receive_deadline, State) of
+                    {ok, Deadline} -> Fresh#{receive_deadline => Deadline};
+                    error -> Fresh
+                end,
             next(DeadlineState);
-        {error, Reason} -> {error, Reason, State}
+        {error, Reason} ->
+            {error, Reason, State}
     end;
 closed(State, closed_early) ->
     Why = <<"response failed: the connection closed before the response ended">>,
@@ -549,11 +698,14 @@ close(Connection) ->
 %% Anything else, such as a cancelled stream, closes the socket so the
 %% server stops sending.
 with_connection(Connection, Run) ->
-    Result = try Run()
-    catch Class:Reason:Stack ->
-        close(Connection, false),
-        erlang:raise(Class, Reason, Stack)
-    end,
+    Result =
+        try
+            Run()
+        catch
+            Class:Reason:Stack ->
+                close(Connection, false),
+                erlang:raise(Class, Reason, Stack)
+        end,
     close(Connection, is_tuple(Result) andalso element(1, Result) =:= ok),
     Result.
 
@@ -561,11 +713,14 @@ with_connection(Connection, Run) ->
 %% body (bad framing, a late exception, or callback cancellation). Never pool
 %% its connection on an error, even when HTTP framing itself is already done.
 with_connection_discard_errors(Connection, Run) ->
-    Result = try Run()
-    catch Class:Reason:Stack ->
-        discard_connection(Connection),
-        erlang:raise(Class, Reason, Stack)
-    end,
+    Result =
+        try
+            Run()
+        catch
+            Class:Reason:Stack ->
+                discard_connection(Connection),
+                erlang:raise(Class, Reason, Stack)
+        end,
     case Result of
         {ok, _} -> close(Connection, true);
         _ -> discard_connection(Connection)
@@ -577,16 +732,23 @@ discard_connection({albedo_http, Owner, Ref}) when Owner =:= self() ->
         #{transport := Transport, socket := Socket} -> discard(Transport, Socket);
         undefined -> ok
     end;
-discard_connection(_) -> ok.
+discard_connection(_) ->
+    ok.
 
 close({albedo_http, Owner, Ref}, Finished) when Owner =:= self() ->
     case erase({?MODULE, Ref}) of
-        #{reusable := true, phase := {body, Framing, Buffer}, key := Key,
-          transport := Transport, socket := Socket} when Finished; Framing =:= done ->
+        #{
+            reusable := true,
+            phase := {body, Framing, Buffer},
+            key := Key,
+            transport := Transport,
+            socket := Socket
+        } when Finished; Framing =:= done ->
             release(Key, Transport, Socket, Framing, Buffer);
         #{transport := Transport, socket := Socket} ->
             discard(Transport, Socket);
-        undefined -> ok
+        undefined ->
+            ok
     end;
 close(_, _) ->
     ok.
@@ -598,9 +760,11 @@ release(Key, Transport, Socket, Framing, Buffer) ->
             case collect(Transport, Socket, Buffer) of
                 {ok, Rest} ->
                     albedo_openai_pool:checkin(Key, Transport, Socket, Framing, Rest);
-                closed -> discard(Transport, Socket)
+                closed ->
+                    discard(Transport, Socket)
             end;
-        {error, _} -> discard(Transport, Socket)
+        {error, _} ->
+            discard(Transport, Socket)
     end.
 
 collect(Transport, Socket, Buffer) ->
@@ -636,42 +800,57 @@ setopts(tls, Socket, Options) -> ssl:setopts(Socket, Options).
 send(tcp, Socket, Data) -> gen_tcp:send(Socket, Data);
 send(tls, Socket, Data) -> ssl:send(Socket, Data).
 
-close_socket(tcp, Socket) -> gen_tcp:close(Socket), ok;
-close_socket(tls, Socket) -> _ = ssl:close(Socket), ok.
+close_socket(tcp, Socket) ->
+    gen_tcp:close(Socket),
+    ok;
+close_socket(tls, Socket) ->
+    _ = ssl:close(Socket),
+    ok.
 
 response_head(Buffer) ->
     case erlang:decode_packet(http_bin, Buffer, []) of
         {ok, {http_response, Version, Status, _Reason}, Rest} ->
             response_headers(Rest, Version, Status, []);
-        {ok, _, _} -> {error, malformed_status_line};
-        {more, _} -> more;
-        {error, Reason} -> {error, Reason}
+        {ok, _, _} ->
+            {error, malformed_status_line};
+        {more, _} ->
+            more;
+        {error, Reason} ->
+            {error, Reason}
     end.
 
 response_headers(Buffer, Version, Status, Headers) ->
     case erlang:decode_packet(httph_bin, Buffer, []) of
         {ok, {http_header, _, Name, _, Value}, Rest} ->
             response_headers(Rest, Version, Status, [{header_name(Name), Value} | Headers]);
-        {ok, http_eoh, Rest} -> {ok, Version, Status, lists:reverse(Headers), Rest};
-        {ok, _, _} -> {error, malformed_header};
-        {more, _} -> more;
-        {error, Reason} -> {error, Reason}
+        {ok, http_eoh, Rest} ->
+            {ok, Version, Status, lists:reverse(Headers), Rest};
+        {ok, _, _} ->
+            {error, malformed_header};
+        {more, _} ->
+            more;
+        {error, Reason} ->
+            {error, Reason}
     end.
 
 header_name(Name) when is_atom(Name) -> string:lowercase(atom_to_binary(Name));
 header_name(Name) -> string:lowercase(Name).
 
 header_has(Headers, Name, Token) ->
-    lists:any(fun({Key, Value}) ->
-        Key =:= Name andalso string:find(string:lowercase(Value), Token) =/= nomatch
-    end, Headers).
+    lists:any(
+        fun({Key, Value}) ->
+            Key =:= Name andalso string:find(string:lowercase(Value), Token) =/= nomatch
+        end,
+        Headers
+    ).
 
 closing(Headers) -> header_has(Headers, <<"connection">>, <<"close">>).
 
 framing(Status, _) when Status =:= 204; Status =:= 304 -> done;
 framing(_, Headers) ->
     case header_has(Headers, <<"transfer-encoding">>, <<"chunked">>) of
-        true -> {chunked, size};
+        true ->
+            {chunked, size};
         false ->
             case [Value || {<<"content-length">>, Value} <- Headers] of
                 [Value | _] ->
@@ -680,7 +859,8 @@ framing(_, Headers) ->
                         {Size, <<>>} when Size > 0 -> {length, Size};
                         _ -> close
                     end;
-                [] -> close
+                [] ->
+                    close
             end
     end.
 
@@ -691,8 +871,10 @@ payload(Data) -> iolist_to_binary(Data).
 %% The body bytes in Buffer, the framing state after them, and the bytes
 %% left over for the next read. Exported for the pool, which reads a
 %% released response to its end.
-unframe(done, _) -> {[], done, <<>>};
-unframe(close, Buffer) -> {[Buffer || Buffer =/= <<>>], close, <<>>};
+unframe(done, _) ->
+    {[], done, <<>>};
+unframe(close, Buffer) ->
+    {[Buffer || Buffer =/= <<>>], close, <<>>};
 unframe({length, Size}, Buffer) when byte_size(Buffer) >= Size ->
     {[binary:part(Buffer, 0, Size)], done, <<>>};
 unframe({length, Size}, Buffer) ->
@@ -712,10 +894,12 @@ chunks({data, Size}, Buffer, Data) ->
         <<>> -> {lists:reverse(Data), {data, Size}, <<>>};
         _ -> {lists:reverse([Buffer | Data]), {data, Size - byte_size(Buffer)}, <<>>}
     end;
-chunks(crlf, <<"\r\n", Rest/binary>>, Data) -> chunks(size, Rest, Data);
+chunks(crlf, <<"\r\n", Rest/binary>>, Data) ->
+    chunks(size, Rest, Data);
 chunks(crlf, Buffer, Data) when Buffer =:= <<>>; Buffer =:= <<"\r">> ->
     {lists:reverse(Data), crlf, Buffer};
-chunks(crlf, _, _) -> {error, <<"malformed chunk">>};
+chunks(crlf, _, _) ->
+    {error, <<"malformed chunk">>};
 chunks(Line, Buffer, Data) when Line =:= size; Line =:= trailers ->
     %% A one-byte pattern is a memchr; a two-byte one is compiled per call.
     case binary:match(Buffer, <<"\n">>) of
@@ -723,8 +907,10 @@ chunks(Line, Buffer, Data) when Line =:= size; Line =:= trailers ->
             {error, <<"chunk size line too long">>};
         nomatch when byte_size(Buffer) > ?MAX_HEAD ->
             {error, <<"trailers too large">>};
-        nomatch -> {lists:reverse(Data), Line, Buffer};
-        {0, 1} -> {error, <<"malformed chunk line">>};
+        nomatch ->
+            {lists:reverse(Data), Line, Buffer};
+        {0, 1} ->
+            {error, <<"malformed chunk line">>};
         {At, 1} ->
             case Buffer of
                 <<Text:(At - 1)/binary, "\r\n", Rest/binary>> ->
@@ -735,7 +921,8 @@ chunks(Line, Buffer, Data) when Line =:= size; Line =:= trailers ->
                         {size, {ok, Size}} -> chunks({data, Size}, Rest, Data);
                         {size, error} -> {error, <<"malformed chunk size">>}
                     end;
-                _ -> {error, <<"malformed chunk line">>}
+                _ ->
+                    {error, <<"malformed chunk line">>}
             end
     end.
 
@@ -746,10 +933,13 @@ chunk_size(<<C, Rest/binary>>, Size, Digits) when C >= $a, C =< $f ->
     chunk_size(Rest, Size * 16 + C - $a + 10, Digits + 1);
 chunk_size(<<C, Rest/binary>>, Size, Digits) when C >= $A, C =< $F ->
     chunk_size(Rest, Size * 16 + C - $A + 10, Digits + 1);
-chunk_size(<<C, _/binary>>, Size, Digits) when Digits > 0, (C =:= $; orelse C =:= $\s orelse C =:= $\t) ->
+chunk_size(<<C, _/binary>>, Size, Digits) when
+    Digits > 0, (C =:= $; orelse C =:= $\s orelse C =:= $\t)
+->
     {ok, Size};
 chunk_size(<<>>, Size, Digits) when Digits > 0 -> {ok, Size};
-chunk_size(_, _, _) -> error.
+chunk_size(_, _, _) ->
+    error.
 
 parse_url(URL) ->
     try uri_string:parse(URL) of
@@ -772,7 +962,8 @@ validate_url(URI) ->
                         target => request_target(URI),
                         transport => Transport
                     }};
-                error -> error
+                error ->
+                    error
             end;
         _ ->
             error
@@ -794,10 +985,11 @@ valid_port(URI, Default) ->
     end.
 
 request_target(URI) ->
-    Path = case maps:get(path, URI, <<>>) of
-        <<>> -> <<"/">>;
-        Value -> Value
-    end,
+    Path =
+        case maps:get(path, URI, <<>>) of
+            <<>> -> <<"/">>;
+            Value -> Value
+        end,
     case maps:get(query, URI, undefined) of
         undefined -> Path;
         Query -> [Path, <<"?">>, Query]
@@ -813,8 +1005,11 @@ transport_error(Context, Reason) ->
 
 failure(Context, Reason) ->
     Detail = unicode:characters_to_binary(io_lib:format("~0p", [Reason])),
-    Hint = case binary:match(Detail, <<"bad_record_mac">>) of
-        nomatch -> <<>>;
-        _ -> <<"TLS record authentication failed (network or TLS intermediary; not a Codex API error); ">>
-    end,
+    Hint =
+        case binary:match(Detail, <<"bad_record_mac">>) of
+            nomatch ->
+                <<>>;
+            _ ->
+                <<"TLS record authentication failed (network or TLS intermediary; not a Codex API error); ">>
+        end,
     {transport_error, <<Context/binary, ": ", Hint/binary, Detail/binary>>}.

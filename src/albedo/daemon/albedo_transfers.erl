@@ -1,8 +1,23 @@
 %% Transfer staging on disk: bounded copies, digests, resumable appends and free space.
 -module(albedo_transfers).
--export([regular_files/1, is_regular/1, copy_file/3, write_file/2, digest/1,
-         append_at/4, file_size/1, free_bytes/1, identity/1, remove_tree/1, ensure_dir/1,
-         rename/2, tree_bytes/1, private/1, install_file/2, run_once/2]).
+-export([
+    regular_files/1,
+    is_regular/1,
+    copy_file/3,
+    write_file/2,
+    digest/1,
+    append_at/4,
+    file_size/1,
+    free_bytes/1,
+    identity/1,
+    remove_tree/1,
+    ensure_dir/1,
+    rename/2,
+    tree_bytes/1,
+    private/1,
+    install_file/2,
+    run_once/2
+]).
 -include_lib("kernel/include/file.hrl").
 
 -define(chunk, 524288).
@@ -10,10 +25,16 @@
 regular_files(Dir) ->
     case file:list_dir(Dir) of
         {ok, Names} ->
-            {ok, lists:sort([unicode:characters_to_binary(N) || N <- Names,
-                             is_regular(filename:join(Dir, N))])};
-        {error, enoent} -> {ok, []};
-        {error, Reason} -> {error, reason(Dir, Reason)}
+            {ok,
+                lists:sort([
+                    unicode:characters_to_binary(N)
+                 || N <- Names,
+                    is_regular(filename:join(Dir, N))
+                ])};
+        {error, enoent} ->
+            {ok, []};
+        {error, Reason} ->
+            {error, reason(Dir, Reason)}
     end.
 
 is_regular(Path) ->
@@ -30,17 +51,27 @@ copy_file(Source, Target, MaxBytes) ->
                 case file:open(Target, [write, exclusive, raw, binary]) of
                     {ok, Out} ->
                         ok = file:change_mode(Target, 8#600),
-                        Result = try copy(In, Out, crypto:hash_init(sha256), 0, MaxBytes)
-                                 after file:close(Out) end,
+                        Result =
+                            try
+                                copy(In, Out, crypto:hash_init(sha256), 0, MaxBytes)
+                            after
+                                file:close(Out)
+                            end,
                         case Result of
-                            {ok, _} -> Result;
-                            _ -> file:delete(Target), Result
+                            {ok, _} ->
+                                Result;
+                            _ ->
+                                file:delete(Target),
+                                Result
                         end;
-                    {error, Reason} -> {error, reason(Target, Reason)}
+                    {error, Reason} ->
+                        {error, reason(Target, Reason)}
                 end
-            after file:close(In)
+            after
+                file:close(In)
             end;
-        {error, Reason} -> {error, reason(Source, Reason)}
+        {error, Reason} ->
+            {error, reason(Source, Reason)}
     end.
 
 copy(In, Out, Hash, Bytes, Max) ->
@@ -55,7 +86,8 @@ copy(In, Out, Hash, Bytes, Max) ->
                 ok -> copy(In, Out, crypto:hash_update(Hash, Data), Bytes + byte_size(Data), Max);
                 {error, Reason} -> {error, reason(<<"transfer file">>, Reason)}
             end;
-        {error, Reason} -> {error, reason(<<"transfer file">>, Reason)}
+        {error, Reason} ->
+            {error, reason(<<"transfer file">>, Reason)}
     end.
 
 write_file(Target, Bytes) ->
@@ -66,15 +98,23 @@ write_file(Target, Bytes) ->
                 ok = file:write(Out, Bytes),
                 ok = file:sync(Out),
                 {ok, {byte_size(Bytes), hex(crypto:hash(sha256, Bytes))}}
-            after file:close(Out) end;
-        {error, Reason} -> {error, reason(Target, Reason)}
+            after
+                file:close(Out)
+            end;
+        {error, Reason} ->
+            {error, reason(Target, Reason)}
     end.
 
 digest(Path) ->
     case file:open(Path, [read, raw, binary]) of
         {ok, In} ->
-            try {ok, hash(In, crypto:hash_init(sha256))} after file:close(In) end;
-        {error, Reason} -> {error, reason(Path, Reason)}
+            try
+                {ok, hash(In, crypto:hash_init(sha256))}
+            after
+                file:close(In)
+            end;
+        {error, Reason} ->
+            {error, reason(Path, Reason)}
     end.
 
 hash(In, Hash) ->
@@ -86,18 +126,27 @@ hash(In, Hash) ->
 %% Writes `Bytes` at `Offset` of a partial file no longer than `Limit`. A
 %% repeat of bytes already there is accepted; a gap or different bytes are not.
 append_at(Path, Offset, Bytes, Limit) ->
-    Size = case file:read_file_info(Path) of
-               {ok, #file_info{size = S}} -> S;
-               {error, enoent} -> 0
-           end,
+    Size =
+        case file:read_file_info(Path) of
+            {ok, #file_info{size = S}} -> S;
+            {error, enoent} -> 0
+        end,
     End = Offset + byte_size(Bytes),
     if
-        Offset < 0 -> {error, <<"offset is negative">>};
-        End > Limit -> {error, <<"chunk runs past the segment's length">>};
-        Offset > Size -> {error, <<"chunk leaves a gap; resume at ", (integer_to_binary(Size))/binary>>};
+        Offset < 0 ->
+            {error, <<"offset is negative">>};
+        End > Limit ->
+            {error, <<"chunk runs past the segment's length">>};
+        Offset > Size ->
+            {error, <<"chunk leaves a gap; resume at ", (integer_to_binary(Size))/binary>>};
         End =< Size ->
             {ok, Fd} = file:open(Path, [read, raw, binary]),
-            Held = try file:pread(Fd, Offset, byte_size(Bytes)) after file:close(Fd) end,
+            Held =
+                try
+                    file:pread(Fd, Offset, byte_size(Bytes))
+                after
+                    file:close(Fd)
+                end,
             case Held of
                 {ok, Bytes} -> {ok, Size};
                 _ when Bytes =:= <<>> -> {ok, Size};
@@ -110,7 +159,9 @@ append_at(Path, Offset, Bytes, Limit) ->
                 ok = file:pwrite(Fd, Offset, Bytes),
                 ok = file:datasync(Fd),
                 {ok, End}
-            after file:close(Fd) end
+            after
+                file:close(Fd)
+            end
     end.
 
 file_size(Path) ->
@@ -128,21 +179,28 @@ tree_bytes(Dir) ->
 %% Free bytes on the filesystem holding `Path`, from df's POSIX output.
 free_bytes(Path) ->
     case os:find_executable("df") of
-        false -> {error, <<"df is not on PATH">>};
+        false ->
+            {error, <<"df is not on PATH">>};
         Df ->
-            Port = open_port({spawn_executable, Df},
-                             [{args, ["-Pk", Path]}, exit_status, binary, stderr_to_stdout]),
+            Port = open_port(
+                {spawn_executable, Df},
+                [{args, ["-Pk", Path]}, exit_status, binary, stderr_to_stdout]
+            ),
             case collect(Port, <<>>) of
                 {0, Output} ->
                     case binary:split(Output, <<"\n">>, [global, trim_all]) of
                         [_, Line | _] ->
                             case string:lexemes(Line, " ") of
-                                [_, _, _, Available | _] -> {ok, binary_to_integer(Available) * 1024};
-                                _ -> {error, <<"df answered an unexpected line">>}
+                                [_, _, _, Available | _] ->
+                                    {ok, binary_to_integer(Available) * 1024};
+                                _ ->
+                                    {error, <<"df answered an unexpected line">>}
                             end;
-                        _ -> {error, <<"df answered nothing">>}
+                        _ ->
+                            {error, <<"df answered nothing">>}
                     end;
-                {_, Output} -> {error, string:trim(Output)}
+                {_, Output} ->
+                    {error, string:trim(Output)}
             end
     end.
 
@@ -151,7 +209,11 @@ collect(Port, Acc) ->
         {Port, {data, Data}} -> collect(Port, <<Acc/binary, Data/binary>>);
         {Port, {exit_status, Status}} -> {Status, Acc}
     after 10000 ->
-        try port_close(Port) catch _:_ -> ok end,
+        try
+            port_close(Port)
+        catch
+            _:_ -> ok
+        end,
         {1, <<"df did not answer">>}
     end.
 
@@ -161,7 +223,8 @@ collect(Port, Acc) ->
 identity(Home) ->
     Path = filename:join(Home, <<"identity">>),
     case file:read_file(Path) of
-        {ok, Id} -> {ok, string:trim(Id)};
+        {ok, Id} ->
+            {ok, string:trim(Id)};
         {error, enoent} ->
             Id = hex(crypto:strong_rand_bytes(16)),
             Partial = <<Path/binary, ".", Id/binary>>,
@@ -173,7 +236,8 @@ identity(Home) ->
                 {error, eexist} -> identity(Home);
                 {error, Reason} -> {error, reason(Path, Reason)}
             end;
-        {error, Reason} -> {error, reason(Path, Reason)}
+        {error, Reason} ->
+            {error, reason(Path, Reason)}
     end.
 
 remove_tree(Path) ->
@@ -186,8 +250,11 @@ remove_tree(Path) ->
 %% Staging holds session rows and secrets: every directory is the owner's alone.
 ensure_dir(Path) ->
     case filelib:ensure_path(Path) of
-        ok -> private_dirs(Path), {ok, nil};
-        {error, Reason} -> {error, reason(Path, Reason)}
+        ok ->
+            private_dirs(Path),
+            {ok, nil};
+        {error, Reason} ->
+            {error, reason(Path, Reason)}
     end.
 
 private_dirs(Path) ->
@@ -220,7 +287,8 @@ reason(Path, Reason) ->
 %% an install that resumes after a crash repeats nothing it finished.
 install_file(From, To) ->
     case is_regular(To) of
-        true -> {ok, nil};
+        true ->
+            {ok, nil};
         false ->
             Partial = <<To/binary, ".part">>,
             _ = file:delete(Partial),
@@ -230,7 +298,8 @@ install_file(From, To) ->
                         {ok, _} -> rename(Partial, To);
                         {error, _} = Failed -> Failed
                     end;
-                {error, Reason} -> {error, reason(To, Reason)}
+                {error, Reason} ->
+                    {error, reason(To, Reason)}
             end
     end.
 
@@ -249,31 +318,43 @@ run_once(Key, Work) ->
         end
     end),
     case global:register_name({albedo_transfer, Key}, Pid) of
-        yes -> Pid ! {Parent, go}, true;
-        no -> Pid ! {Parent, stop}, wake(Key, Work), false
+        yes ->
+            Pid ! {Parent, go},
+            true;
+        no ->
+            Pid ! {Parent, stop},
+            wake(Key, Work),
+            false
     end.
 
 worker(Key, Work) ->
     Work(),
     global:unregister_name({albedo_transfer, Key}),
     case collect_wakes([]) of
-        [] -> ok;
+        [] ->
+            ok;
         Wakers ->
             case global:register_name({albedo_transfer, Key}, self()) of
-                yes -> [W ! {acked, self()} || W <- Wakers], worker(Key, Work);
-                no -> [W ! {acked, self()} || W <- Wakers], ok
+                yes ->
+                    [W ! {acked, self()} || W <- Wakers],
+                    worker(Key, Work);
+                no ->
+                    [W ! {acked, self()} || W <- Wakers],
+                    ok
             end
     end.
 
 collect_wakes(Acc) ->
-    receive {wake, From} -> collect_wakes([From | Acc])
+    receive
+        {wake, From} -> collect_wakes([From | Acc])
     after 0 -> Acc
     end.
 
 wake(Key, Work) ->
     spawn(fun() ->
         case global:whereis_name({albedo_transfer, Key}) of
-            undefined -> run_once(Key, Work);
+            undefined ->
+                run_once(Key, Work);
             Worker ->
                 Monitor = erlang:monitor(process, Worker),
                 Worker ! {wake, self()},

@@ -45,7 +45,11 @@
 
   /** A double-click on the bar itself, not on a control in it, fills the board with the window or puts it back. */
   function dblclick(event: MouseEvent) {
-    if (expandable && !(event.target as Element).closest('button, input, .nodrag')) boards.board?.toggleExpanded(id);
+    if (
+      expandable &&
+      !(event.target as Element).closest('button, input, .nodrag')
+    )
+      boards.board?.toggleExpanded(id);
   }
 
   // A bar too narrow for its chips moves them into the menu, keeping room
@@ -62,57 +66,181 @@
   let open = $state(false);
   let button = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
-  $effect(() => (open ? dismissal((target) => !!(button?.contains(target) || pane?.contains(target)), () => (open = false)) : undefined));
+  $effect(() =>
+    open
+      ? dismissal(
+          (target) => !!(button?.contains(target) || pane?.contains(target)),
+          () => (open = false),
+        )
+      : undefined,
+  );
 </script>
 
-<article class="window" class:selected class:auto-height={autoHeight} class:slim={prefs.compactBars}>
+<article
+  class="window"
+  class:selected
+  class:auto-height={autoHeight}
+  class:slim={prefs.compactBars}
+>
   <!-- svelte-ignore a11y_no_static_element_interactions (the focus button in it does the same from the keyboard) -->
   <header class="window-handle" bind:clientWidth={width} ondblclick={dblclick}>
-    <h2 title={place ? `${title} in ${place}` : title}>{title}{#if place}<span class="in">in {place}</span>{/if}</h2>
-    {#if meta && !folded}<span class="meta" bind:clientWidth={shown}>{@render meta()}</span>{/if}
+    <h2 title={place ? `${title} in ${place}` : title}>
+      {title}{#if place}<span class="in">in {place}</span>{/if}
+    </h2>
+    {#if meta && !folded}<span class="meta" bind:clientWidth={shown}
+        >{@render meta()}</span
+      >{/if}
     {#if percent !== 100}
-      <button class="level nodrag" aria-label={`Window at ${percent}%, back to 100%`} title="Back to 100% (⌥0)" onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button>
+      <button
+        class="level nodrag"
+        aria-label={`Window at ${percent}%, back to 100%`}
+        title="Back to 100% (⌥0)"
+        onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button
+      >
     {/if}
-    <button class="bare nodrag" bind:this={button} aria-haspopup="menu" aria-expanded={open} aria-label="Window menu" title="Window menu" onclick={() => (open = !open)}>
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
+    <button
+      class="bare nodrag"
+      bind:this={button}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-label="Window menu"
+      title="Window menu"
+      onclick={() => (open = !open)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+        ><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
+          cx="8"
+          cy="8"
+          r="1.2"
+          fill="currentColor"
+        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg
+      >
     </button>
     {#if open}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the entries are buttons; this only closes the menu after one) -->
-      <div class="pane nodrag" role="menu" tabindex="-1" bind:this={pane} {@attach fitted(false)} onclick={(event) => (event.target as Element).closest('[role="menuitem"]') && (open = false)}>
+      <div
+        class="pane nodrag"
+        role="menu"
+        tabindex="-1"
+        bind:this={pane}
+        {@attach fitted(false)}
+        onclick={(event) =>
+          (event.target as Element).closest('[role="menuitem"]') &&
+          (open = false)}
+      >
         {#if meta && folded}<div class="meta folded">{@render meta()}</div>{/if}
         <div class="zoom" role="group" aria-label="Window zoom">
           <span class="label">
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.25 10.25 13.5 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>zoom
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+              ><circle
+                cx="7"
+                cy="7"
+                r="4.25"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+              /><path
+                d="M10.25 10.25 13.5 13.5"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+              /></svg
+            >zoom
           </span>
           <span class="stepper">
-            <button class="step" aria-label="Zoom window out" title="Zoom window out (⌥−)" disabled={zoom <= WINDOW_ZOOM.min} onclick={() => boards.board?.stepWindowZoom(id, -1)}>
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+            <button
+              class="step"
+              aria-label="Zoom window out"
+              title="Zoom window out (⌥−)"
+              disabled={zoom <= WINDOW_ZOOM.min}
+              onclick={() => boards.board?.stepWindowZoom(id, -1)}
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+                ><path
+                  d="M4 8h8"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                /></svg
+              >
             </button>
-            <button class="percent" aria-label={`Window at ${percent}%, back to 100%`} title="Back to 100% (⌥0)" disabled={percent === 100} onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button>
-            <button class="step" aria-label="Zoom window in" title="Zoom window in (⌥+)" disabled={zoom >= WINDOW_ZOOM.max} onclick={() => boards.board?.stepWindowZoom(id, 1)}>
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 8h8M8 4v8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+            <button
+              class="percent"
+              aria-label={`Window at ${percent}%, back to 100%`}
+              title="Back to 100% (⌥0)"
+              disabled={percent === 100}
+              onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button
+            >
+            <button
+              class="step"
+              aria-label="Zoom window in"
+              title="Zoom window in (⌥+)"
+              disabled={zoom >= WINDOW_ZOOM.max}
+              onclick={() => boards.board?.stepWindowZoom(id, 1)}
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+                ><path
+                  d="M4 8h8M8 4v8"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                /></svg
+              >
             </button>
           </span>
         </div>
         {#if menu}{@render menu()}{/if}
         {#if canPopOut && !popup && !layout.phone}
           <button class="item" role="menuitem" onclick={() => popOut(id)}>
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>pop out into a window
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+              ><path
+                d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              /></svg
+            >pop out into a window
           </button>
         {/if}
       </div>
     {/if}
     {#if expandable}
-      <button class="bare nodrag" aria-label={expanded ? 'Unfocus window' : 'Focus window'} aria-pressed={expanded} title={expanded ? 'Back to the board (esc)' : `Focus: fill the board with it (${option('F')})`} onclick={() => boards.board?.toggleExpanded(id)}>
+      <button
+        class="bare nodrag"
+        aria-label={expanded ? 'Unfocus window' : 'Focus window'}
+        aria-pressed={expanded}
+        title={expanded
+          ? 'Back to the board (esc)'
+          : `Focus: fill the board with it (${option('F')})`}
+        onclick={() => boards.board?.toggleExpanded(id)}
+      >
         <ExpandIcon {expanded} />
       </button>
     {/if}
     <!-- A popped-out window's page closes to put the window back on its board. -->
-    <button class="close nodrag" aria-label={popup ? 'Back to the board' : 'Close window'} title={popup ? 'Back to the board' : 'Close window (W)'} onclick={() => (popup ? close() : boards.board?.remove(id))}>
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+    <button
+      class="close nodrag"
+      aria-label={popup ? 'Back to the board' : 'Close window'}
+      title={popup ? 'Back to the board' : 'Close window (W)'}
+      onclick={() => (popup ? close() : boards.board?.remove(id))}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+        ><path
+          d="M4 4l8 8M12 4l-8 8"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        /></svg
+      >
     </button>
   </header>
-  <div class="body nodrag" style:zoom={zoom !== 1 ? zoom : undefined} style:--window-zoom={zoom}>
+  <div
+    class="body nodrag"
+    style:zoom={zoom !== 1 ? zoom : undefined}
+    style:--window-zoom={zoom}
+  >
     {@render children()}
   </div>
 </article>
@@ -248,7 +376,9 @@
     border: 0;
     border-radius: 7px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .bare:hover,
   .bare[aria-expanded='true'] {
@@ -328,7 +458,9 @@
     border: 0;
     border-radius: 6px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .step {
     width: 26px;
@@ -385,7 +517,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .close:hover {
     color: var(--text);

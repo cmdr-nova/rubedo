@@ -9,10 +9,15 @@ names_the_process_with_a_large_heap_test() ->
     %% Only the fixture's heap passes this bound; long schedules and
     %% collections and busy ports are off, and the budget is unbounded, so
     %% other tests' events on a loaded machine cannot crowd the fixture out.
-    Monitor = albedo_stalls:start(#{name => undefined, large_heap => 3000000,
-        long_gc => 3600000, long_schedule => 3600000, busy_port => false,
+    Monitor = albedo_stalls:start(#{
+        name => undefined,
+        large_heap => 3000000,
+        long_gc => 3600000,
+        long_schedule => 3600000,
+        busy_port => false,
         max_lines => 1000000,
-        report => fun(Line) -> Parent ! {stall, lists:flatten(Line)} end}),
+        report => fun(Line) -> Parent ! {stall, lists:flatten(Line)} end
+    }),
     try
         spawn(fun() ->
             proc_lib:set_label({albedo_session, <<"stalled-fixture">>}),
@@ -33,11 +38,20 @@ a_burst_is_limited_to_the_window_budget_test() ->
     Previous = erlang:system_monitor(),
     Parent = self(),
     Ref = make_ref(),
-    Monitor = albedo_stalls:start(#{name => undefined, large_heap => 10000, window_ms => 1000,
-        report => fun(Line) -> Parent ! {Ref, lists:flatten(Line)} end}),
+    Monitor = albedo_stalls:start(#{
+        name => undefined,
+        large_heap => 10000,
+        window_ms => 1000,
+        report => fun(Line) -> Parent ! {Ref, lists:flatten(Line)} end
+    }),
     try
-        [spawn(fun() -> _ = length(lists:seq(1, 200000)), erlang:garbage_collect() end)
-         || _ <- lists:seq(1, 60)],
+        [
+            spawn(fun() ->
+                _ = length(lists:seq(1, 200000)),
+                erlang:garbage_collect()
+            end)
+         || _ <- lists:seq(1, 60)
+        ],
         ?assert(until_left_out(Ref, 0) =< 10)
     after
         exit(Monitor, kill),

@@ -6,8 +6,15 @@
 
 captured_words(Term) ->
     Self = self(),
-    Pid = spawn(fun() -> Self ! {ready, self()}, receive go -> Term end end),
-    receive {ready, Pid} -> ok end,
+    Pid = spawn(fun() ->
+        Self ! {ready, self()},
+        receive
+            go -> Term
+        end
+    end),
+    receive
+        {ready, Pid} -> ok
+    end,
     {total_heap_size, Words} = process_info(Pid, total_heap_size),
     Pid ! go,
     Words.

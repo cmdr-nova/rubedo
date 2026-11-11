@@ -1,20 +1,33 @@
 # Release
 
-[The release workflow](../.tangled/workflows/release.yml) builds Linux x86_64 artifacts for `v*` tags and manual runs. It smoke-tests the artifacts and uploads only tag builds.
+[The release workflow](../.tangled/workflows/release.yml) builds Linux x86_64
+artifacts for `v*` tags and manual runs. It smoke-tests the artifacts and
+uploads only tag builds.
 
 ## What is built
 
-[release/build.sh](../release/build.sh) accepts an optional version, defaults to `git describe`, and runs [inside.sh](../release/inside.sh) in an Ubuntu 22.04 container. Output goes to `build/release/<version>/`. The script selects Podman or Docker and uses `ALBEDO_RELEASE_CACHE` for its cache when set.
+[release/build.sh](../release/build.sh) accepts an optional version, defaults to
+`git describe`, and runs [inside.sh](../release/inside.sh) in an Ubuntu 22.04
+container. Output goes to `build/release/<version>/`. The script selects Podman
+or Docker and uses `ALBEDO_RELEASE_CACHE` for its cache when set.
 
-The build produces an AppImage and deb, rpm, and Arch packages. [The package launcher](../release/packages/albedo) supplies daemon and web paths. [AppRun](../release/appimage/AppRun) supplies the AppImage environment. The [daemon launcher](../release/albedo-daemon) runs the bundled shipment.
+The build produces an AppImage and deb, rpm, and Arch packages.
+[The package launcher](../release/packages/albedo) supplies daemon and web
+paths. [AppRun](../release/appimage/AppRun) supplies the AppImage environment.
+The [daemon launcher](../release/albedo-daemon) runs the bundled shipment.
 
 ## Testing
 
-[release/smoke.sh](../release/smoke.sh) installs an artifact in a container, runs the CLI, starts a daemon, lists sessions, and stops the daemon. The workflow names the container images used for each format. General test execution is covered in [testing](testing.md).
+[release/smoke.sh](../release/smoke.sh) installs an artifact in a container,
+runs the CLI, starts a daemon, lists sessions, and stops the daemon. The
+workflow names the container images used for each format. General test execution
+is covered in [testing](testing.md).
 
 ## Storage
 
-[release/upload.sh](../release/upload.sh) uploads artifacts and checksums for the tag. The workflow skips that step for manual runs. Bucket policy and deployed infrastructure are outside this repository's evidence.
+[release/upload.sh](../release/upload.sh) uploads artifacts and checksums for
+the tag. The workflow skips that step for manual runs. Bucket policy and
+deployed infrastructure are outside this repository's evidence.
 
 ## Related pages
 

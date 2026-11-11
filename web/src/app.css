@@ -38,17 +38,45 @@
   --k: calc(0.5 + var(--contrast));
 
   --bg: var(--seed-bg);
-  --rail: color-mix(in oklab, var(--seed-bg), var(--seed-fg) calc(3% * var(--k)));
+  --rail: color-mix(
+    in oklab,
+    var(--seed-bg),
+    var(--seed-fg) calc(3% * var(--k))
+  );
   --surface: color-mix(in oklab, var(--seed-bg), #fff 78%);
-  --title-bar: color-mix(in oklab, var(--surface), var(--seed-fg) calc(2% * var(--k)));
-  --well: color-mix(in oklab, var(--surface), var(--seed-fg) calc(8% * var(--k)));
-  --field: color-mix(in oklab, var(--surface), var(--seed-fg) calc(11% * var(--k)));
+  --title-bar: color-mix(
+    in oklab,
+    var(--surface),
+    var(--seed-fg) calc(2% * var(--k))
+  );
+  --well: color-mix(
+    in oklab,
+    var(--surface),
+    var(--seed-fg) calc(8% * var(--k))
+  );
+  --field: color-mix(
+    in oklab,
+    var(--surface),
+    var(--seed-fg) calc(11% * var(--k))
+  );
   --bubble: color-mix(in oklab, var(--field), var(--seed-accent) 7%);
   --text: var(--seed-fg);
-  --muted: color-mix(in oklab, var(--seed-fg), var(--surface) calc(28% - 20% * var(--contrast)));
-  --faint: color-mix(in oklab, var(--seed-fg), var(--surface) calc(45% - 20% * var(--contrast)));
+  --muted: color-mix(
+    in oklab,
+    var(--seed-fg),
+    var(--surface) calc(28% - 20% * var(--contrast))
+  );
+  --faint: color-mix(
+    in oklab,
+    var(--seed-fg),
+    var(--surface) calc(45% - 20% * var(--contrast))
+  );
   --hover: color-mix(in oklab, var(--seed-fg) calc(5% * var(--k)), transparent);
-  --selected: color-mix(in oklab, var(--seed-fg) calc(8% * var(--k)), transparent);
+  --selected: color-mix(
+    in oklab,
+    var(--seed-fg) calc(8% * var(--k)),
+    transparent
+  );
   --accent: var(--seed-accent);
   --focus-ring: color-mix(in oklab, var(--seed-accent) 45%, transparent);
   /* Who is speaking, as in the terminal: albedo in the accent, you opposite it. */
@@ -62,20 +90,31 @@
   --scrim: color-mix(in oklab, var(--seed-bg) 60%, transparent);
   --dots: color-mix(in oklab, var(--seed-fg) calc(36% * var(--k)), transparent);
   /* The sidebar's stripes: the step the phone's stripes take from its ground, taken from the rail's. */
-  --rail-stripe: color-mix(in oklab, var(--rail), var(--shade) calc(3.2% * var(--k)));
+  --rail-stripe: color-mix(
+    in oklab,
+    var(--rail),
+    var(--shade) calc(3.2% * var(--k))
+  );
   /* A sidebar row for a session open on the board. */
   --open-tint: color-mix(in oklab, var(--rail), var(--accent) 12%);
   --minimap-window: var(--field);
   --minimap-mask: color-mix(in oklab, var(--seed-bg) 65%, transparent);
   --shade: color-mix(in oklab, var(--seed-fg) 70%, #000);
-  --shadow: 0 1px 2px color-mix(in oklab, var(--shade) 7%, transparent), 0 10px 28px -8px color-mix(in oklab, var(--shade) 16%, transparent);
-  --shadow-raised: 0 2px 4px color-mix(in oklab, var(--shade) 8%, transparent), 0 22px 48px -12px color-mix(in oklab, var(--shade) 26%, transparent);
-  --shadow-lg: 0 4px 12px color-mix(in oklab, var(--shade) 9%, transparent), 0 32px 72px -16px color-mix(in oklab, var(--shade) 34%, transparent);
+  --shadow:
+    0 1px 2px color-mix(in oklab, var(--shade) 7%, transparent),
+    0 10px 28px -8px color-mix(in oklab, var(--shade) 16%, transparent);
+  --shadow-raised:
+    0 2px 4px color-mix(in oklab, var(--shade) 8%, transparent),
+    0 22px 48px -12px color-mix(in oklab, var(--shade) 26%, transparent);
+  --shadow-lg:
+    0 4px 12px color-mix(in oklab, var(--shade) 9%, transparent),
+    0 32px 72px -16px color-mix(in oklab, var(--shade) 34%, transparent);
   /* A section's ground: sunk below the board, a tray its windows sit in, and a step toward `--section-lift` for each section round it (`--depth`). */
   --section-base: 9%;
   --section-lift: #000;
   --section-step: 5%;
-  --section-sunk: inset 0 1px 3px color-mix(in oklab, var(--shade) 14%, transparent);
+  --section-sunk: inset 0 1px 3px
+    color-mix(in oklab, var(--shade) 14%, transparent);
   /* Text size, as ratios of the 13px base: every font size reads through one.
      The canvas follows the chrome unless the settings give it its own size. */
   --ui-scale: 1;
@@ -83,7 +122,9 @@
   --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   /* Faces read softest in a rounded Japanese face where there is one. */
-  --face: 'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', system-ui, sans-serif;
+  --face:
+    'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', system-ui,
+    sans-serif;
 }
 
 /* In the dark, windows lift toward the ink and chrome sinks below the ground. */
@@ -94,27 +135,52 @@
   --seed-accent: #ddb3ff;
   --contrast: 0.5;
   --rail: color-mix(in oklab, var(--seed-bg), #000 calc(20% * var(--k)));
-  --surface: color-mix(in oklab, var(--seed-bg), var(--seed-fg) calc(5% * var(--k)));
-  --title-bar: color-mix(in oklab, var(--surface), var(--seed-fg) calc(2.5% * var(--k)));
+  --surface: color-mix(
+    in oklab,
+    var(--seed-bg),
+    var(--seed-fg) calc(5% * var(--k))
+  );
+  --title-bar: color-mix(
+    in oklab,
+    var(--surface),
+    var(--seed-fg) calc(2.5% * var(--k))
+  );
   --well: color-mix(in oklab, var(--surface), #000 calc(16% * var(--k)));
-  --field: color-mix(in oklab, var(--surface), var(--seed-fg) calc(7% * var(--k)));
+  --field: color-mix(
+    in oklab,
+    var(--surface),
+    var(--seed-fg) calc(7% * var(--k))
+  );
   --bubble: color-mix(in oklab, var(--field), var(--seed-accent) 9%);
-  --muted: color-mix(in oklab, var(--seed-fg), var(--surface) calc(42% - 20% * var(--contrast)));
-  --faint: color-mix(in oklab, var(--seed-fg), var(--surface) calc(60% - 20% * var(--contrast)));
+  --muted: color-mix(
+    in oklab,
+    var(--seed-fg),
+    var(--surface) calc(42% - 20% * var(--contrast))
+  );
+  --faint: color-mix(
+    in oklab,
+    var(--seed-fg),
+    var(--surface) calc(60% - 20% * var(--contrast))
+  );
   --you: oklch(from var(--seed-accent) 0.82 0.08 calc(h - 130));
   --added: #c1dd4a;
   --danger: #ff8b79;
   --dots: color-mix(in oklab, var(--seed-fg) calc(26% * var(--k)), transparent);
   --shade: #000;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.6);
-  --shadow-raised: 0 2px 4px rgb(0 0 0 / 0.45), 0 24px 56px -12px rgb(0 0 0 / 0.75);
+  --shadow-raised:
+    0 2px 4px rgb(0 0 0 / 0.45), 0 24px 56px -12px rgb(0 0 0 / 0.75);
   --shadow-lg: 0 4px 12px rgb(0 0 0 / 0.5), 0 32px 80px -16px rgb(0 0 0 / 0.8);
   /* Near black every step darker looks the same, so in the dark a section in a section lifts. */
   --section-base: 38%;
   --section-lift: var(--text);
   --section-step: 10%;
   --section-sunk: inset 0 1px 3px rgb(0 0 0 / 0.45);
-  --rail-stripe: color-mix(in oklab, var(--rail), var(--shade) calc(19% * var(--k)));
+  --rail-stripe: color-mix(
+    in oklab,
+    var(--rail),
+    var(--shade) calc(19% * var(--k))
+  );
   --open-tint: color-mix(in oklab, var(--rail), var(--accent) 18%);
 }
 
@@ -255,7 +321,11 @@ input:focus-visible,
 /* A section's frame, in the tiles (tiles/TileView.svelte) or a group on a canvas (nodes/SlotNode.svelte):
    a tray sunk below the board, and one step on for each section round it. */
 .tray {
-  background: color-mix(in oklab, color-mix(in oklab, var(--bg), #000 var(--section-base)), var(--section-lift) calc(var(--depth, 0) * var(--section-step)));
+  background: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--bg), #000 var(--section-base)),
+    var(--section-lift) calc(var(--depth, 0) * var(--section-step))
+  );
   border-radius: 16px;
   box-shadow: var(--section-sunk);
 }

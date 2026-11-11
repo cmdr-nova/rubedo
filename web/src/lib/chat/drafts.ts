@@ -23,7 +23,9 @@ function read(session: string): string {
 /** Drops the saved drafts nobody came back to. */
 function prune() {
   try {
-    for (const key of Object.keys(localStorage).filter((name) => name.startsWith(KEY))) {
+    for (const key of Object.keys(localStorage).filter((name) =>
+      name.startsWith(KEY),
+    )) {
       const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
       if (!(Date.now() - saved?.at < STALE_MS)) localStorage.removeItem(key);
     }
@@ -76,9 +78,15 @@ export class Draft {
     const parts = this.#text.trim() ? [this.#text.trimEnd()] : [];
     for (const send of sends) {
       const offset = this.next;
-      send.images.forEach((image, index) => this.images.set(offset + index + 1, image));
+      send.images.forEach((image, index) =>
+        this.images.set(offset + index + 1, image),
+      );
       this.next += send.images.length;
-      parts.push(send.text.replace(/\[Image #(\d+)\]/g, (_, n) => marker(Number(n) + offset)));
+      parts.push(
+        send.text.replace(/\[Image #(\d+)\]/g, (_, n) =>
+          marker(Number(n) + offset),
+        ),
+      );
     }
     this.text = parts.join('\n\n');
     this.show?.(this.#text);
@@ -87,7 +95,11 @@ export class Draft {
   save() {
     try {
       const text = withoutMarkers(this.#text);
-      if (text.trim()) localStorage.setItem(KEY + this.#session, JSON.stringify({ text, at: Date.now() }));
+      if (text.trim())
+        localStorage.setItem(
+          KEY + this.#session,
+          JSON.stringify({ text, at: Date.now() }),
+        );
       else localStorage.removeItem(KEY + this.#session);
     } catch {}
   }

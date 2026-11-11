@@ -8,11 +8,23 @@ host() ->
     Runtime.
 
 prepare_json(Id, Cwd) ->
-    Runtime = host(), Parent = self(),
-    'albedo@harness@runtime':prepare_session_async(Runtime, Id, Cwd,
-        fun(Value) -> Parent ! {prepared, Value} end),
-    {ok, Prepared} = receive {prepared, {ok, P}} -> {ok, P} after 15000 -> error(prepare_timeout) end,
+    Runtime = host(),
+    Parent = self(),
+    'albedo@harness@runtime':prepare_session_async(
+        Runtime,
+        Id,
+        Cwd,
+        fun(Value) -> Parent ! {prepared, Value} end
+    ),
+    {ok, Prepared} =
+        receive
+            {prepared, {ok, P}} -> {ok, P}
+        after 15000 -> error(prepare_timeout)
+        end,
     Tools = 'albedo@harness@runtime':tools(Prepared),
     Held = lists:keymember(Id, 1, 'albedo@harness@runtime':held_kernels(Runtime)),
-    json:encode(#{tools => length(Tools), kernel_held => Held,
-        instructions => byte_size('albedo@harness@runtime':instructions(Prepared)) > 0}).
+    json:encode(#{
+        tools => length(Tools),
+        kernel_held => Held,
+        instructions => byte_size('albedo@harness@runtime':instructions(Prepared)) > 0
+    }).

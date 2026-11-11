@@ -10,6 +10,11 @@
 register(Fun) -> albedo_registry:register(?TABLE, handler, Fun).
 
 call(Op) ->
-    albedo_registry:call(?TABLE, handler, 1, [Op],
-                         {error, <<"agents are unavailable">>},
-                         {error, <<"agents are unavailable; outcome unknown">>}).
+    albedo_registry:call(
+        ?TABLE,
+        handler,
+        1,
+        [Op],
+        {error, <<"agents are unavailable">>},
+        {error, <<"agents are unavailable; outcome unknown">>}
+    ).

@@ -8,9 +8,20 @@
 -define(LINE_BYTES, 1048576).
 
 open(Executable, Arguments, Environment) ->
-    try open_port({spawn_executable, Executable},
-                  [{args, Arguments}, {env, Environment}, {line, ?LINE_BYTES},
-                   binary, use_stdio, exit_status, hide]) of
+    try
+        open_port(
+            {spawn_executable, Executable},
+            [
+                {args, Arguments},
+                {env, Environment},
+                {line, ?LINE_BYTES},
+                binary,
+                use_stdio,
+                exit_status,
+                hide
+            ]
+        )
+    of
         Port -> {ok, Port}
     catch
         error:Reason -> {error, iolist_to_binary(io_lib:format("~p", [Reason]))}
@@ -25,7 +36,11 @@ send(Port, Frame) ->
 
 %% Closing the port closes the server's stdin, which ends it.
 close(Port) ->
-    try port_close(Port) catch error:_ -> ok end,
+    try
+        port_close(Port)
+    catch
+        error:_ -> ok
+    end,
     nil.
 
 classify(Port, {Port, {data, {eol, Bytes}}}) -> {line, Bytes, true};

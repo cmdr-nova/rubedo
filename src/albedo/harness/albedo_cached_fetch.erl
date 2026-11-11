@@ -19,13 +19,16 @@ refresh(Cache0, Url0, MaxAgeMs, RefreshName, What, Accept, After) ->
     Cache = text(Cache0),
     Url = unicode:characters_to_binary(Url0),
     case albedo_credentials:stale(Cache, MaxAgeMs) andalso safe_url(Url) of
-        false -> nil;
+        false ->
+            nil;
         true ->
             Pid = spawn(fun() -> fetch_commit(Cache, Url, What, Accept, After) end),
             try register(RefreshName, Pid) of
                 true -> nil
             catch
-                _:_ -> exit(Pid, kill), nil
+                _:_ ->
+                    exit(Pid, kill),
+                    nil
             end
     end.
 
@@ -47,9 +50,13 @@ reload(Cache0, Url0, What, Accept, After) ->
 commit(Cache0, Bytes, What, After) ->
     Cache = text(Cache0),
     case albedo_credentials:write(Cache, Bytes) of
-        ok -> After(Cache), {ok, nil};
-        {error, {rename, _}} -> {error, <<What/binary, " cache could not be replaced">>};
-        _ -> {error, <<What/binary, " cache could not be written">>}
+        ok ->
+            After(Cache),
+            {ok, nil};
+        {error, {rename, _}} ->
+            {error, <<What/binary, " cache could not be replaced">>};
+        _ ->
+            {error, <<What/binary, " cache could not be written">>}
     end.
 
 %% https anywhere; plain http only on loopback, which keeps tests local.
@@ -59,7 +66,7 @@ safe_url(Url) ->
     Host = string:lowercase(maps:get(host, Parsed, <<>>)),
     Scheme =:= <<"https">> orelse
         (Scheme =:= <<"http">> andalso
-         lists:member(Host, [<<"localhost">>, <<"127.0.0.1">>, <<"::1">>])).
+            lists:member(Host, [<<"localhost">>, <<"127.0.0.1">>, <<"::1">>])).
 
 fetch_commit(Cache, Url, What, Accept, After) ->
     case fetch(Url, What, Accept) of
@@ -70,10 +77,12 @@ fetch_commit(Cache, Url, What, Accept, After) ->
 fetch(Url, What, Accept) ->
     Headers = [{"user-agent", "albedo"}, {"accept", "application/json"}],
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, 10000) of
-        {ok, {200, _, Body}} -> Accept(Body);
+        {ok, {200, _, Body}} ->
+            Accept(Body);
         {ok, {Status, _, _}} ->
             {error, iolist_to_binary([What, io_lib:format(" returned HTTP ~B", [Status])])};
-        {error, _} -> {error, <<What/binary, " request failed">>}
+        {error, _} ->
+            {error, <<What/binary, " request failed">>}
     end.
 
 %% Runs Fun in a fresh process so a large decode's garbage dies with it

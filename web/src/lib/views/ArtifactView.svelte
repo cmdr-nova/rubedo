@@ -50,14 +50,25 @@
   const detail = $derived(artifacts.get(artifactId));
   const problem = $derived(artifacts.problem(artifactId));
   const shown = $derived(version ?? detail?.version ?? null);
-  const entry = $derived(detail?.history.find((item) => item.version === shown)?.entry ?? detail?.entry ?? 'index.html');
+  const entry = $derived(
+    detail?.history.find((item) => item.version === shown)?.entry ??
+      detail?.entry ??
+      'index.html',
+  );
   const url = $derived(detail && shown ? frameUrl(detail, shown, entry) : null);
   // The page's messages go to the session that made it, while it lives.
-  const session = $derived(detail ? (detail.session_deleted ? null : detail.session_id) : sessionId);
+  const session = $derived(
+    detail ? (detail.session_deleted ? null : detail.session_id) : sessionId,
+  );
 
   const host = new PageHost(
     () => frame,
-    () => ({ title: detail?.title ?? 'artifact', version: shown ?? 1, session, theme: prefs.resolved }),
+    () => ({
+      title: detail?.title ?? 'artifact',
+      version: shown ?? 1,
+      session,
+      theme: prefs.resolved,
+    }),
   );
 
   $effect(() => {
@@ -88,7 +99,9 @@
     prefs.resolved;
     JSON.stringify(prefs.palettes[prefs.resolved]);
     JSON.stringify(prefs.fonts);
-    const frameId = requestAnimationFrame(() => host.notify('ui/notifications/host-context-changed', host.context()));
+    const frameId = requestAnimationFrame(() =>
+      host.notify('ui/notifications/host-context-changed', host.context()),
+    );
     return () => cancelAnimationFrame(frameId);
   });
 
@@ -110,20 +123,34 @@
     if (!session || !detail || !shown) return;
     asked = true;
     const list = host.failures.map((failure) => `- ${failure}`).join('\n');
-    await host.say(`The page failed:\n${list}\n\nartifacts.errors("${detail.id}") has the details.`).catch(() => (asked = false));
+    await host
+      .say(
+        `The page failed:\n${list}\n\nartifacts.errors("${detail.id}") has the details.`,
+      )
+      .catch(() => (asked = false));
   }
 
   // Too small to use, the canvas is being moved, or a note's tie is drawn
   // over it: the page lets the pointer through, so the drag carries on over
   // it (the tie asks the page what it is over instead).
   /** The zoom of the canvas the window is on, 1 in a tile. */
-  const canvasZoom = () => (windowId ? boards.board?.zoomOf(windowId) : boards.board?.viewport.zoom) ?? 1;
+  const canvasZoom = () =>
+    (windowId ? boards.board?.zoomOf(windowId) : boards.board?.viewport.zoom) ??
+    1;
   // Give dense screens more room without making tiny pages interactive:
   // 60% at 1x, 45% at 2x, 40% at 3x, approaching a 30% floor.
   // Clamp the ratio so browser zoom below 100% never raises the old cutoff.
-  const readable = $derived(0.3 + 0.3 / Math.max(1, devicePixelRatio.current ?? 1));
-  const resting = $derived((canvasZoom() < readable && !inline && !fill) || !!tying.note);
-  const height = $derived(inline && host.height ? Math.min(Math.max(host.height, 160), window.innerHeight * 0.7) : null);
+  const readable = $derived(
+    0.3 + 0.3 / Math.max(1, devicePixelRatio.current ?? 1),
+  );
+  const resting = $derived(
+    (canvasZoom() < readable && !inline && !fill) || !!tying.note,
+  );
+  const height = $derived(
+    inline && host.height
+      ? Math.min(Math.max(host.height, 160), window.innerHeight * 0.7)
+      : null,
+  );
 
   // On the canvas the page is zoomed, not scaled: the frame takes the
   // canvas's zoom as CSS zoom, which draws the page at that resolution, and
@@ -177,19 +204,27 @@
   {#if host.failures.length}
     <aside class="failures" aria-live="polite">
       <span class="what" title={host.failures.join('\n')}>
-        {host.failures.at(-1)}{#if host.failures.length > 1}<span class="more"> and {host.failures.length - 1} more</span>{/if}
+        {host.failures.at(-1)}{#if host.failures.length > 1}<span class="more">
+            and {host.failures.length - 1} more</span
+          >{/if}
       </span>
-      {#if session}<button onclick={askToFix} disabled={asked}>{asked ? 'asked' : 'ask albedo to fix it'}</button>{/if}
+      {#if session}<button onclick={askToFix} disabled={asked}
+          >{asked ? 'asked' : 'ask albedo to fix it'}</button
+        >{/if}
     </aside>
   {/if}
 
   {#if host.held.length}
     <aside class="held" aria-live="polite">
       <span class="what" title={host.held.join('\n\n')}>
-        this page wants to send {host.held.length === 1 ? 'a message' : `${host.held.length} messages`} by itself
+        this page wants to send {host.held.length === 1
+          ? 'a message'
+          : `${host.held.length} messages`} by itself
       </span>
       <button class="quiet" onclick={() => host.discard()}>discard</button>
-      <button onclick={() => host.release()}>send {host.held.length === 1 ? 'it' : 'them'}</button>
+      <button onclick={() => host.release()}
+        >send {host.held.length === 1 ? 'it' : 'them'}</button
+      >
     </aside>
   {/if}
 </div>
@@ -287,7 +322,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: transform 120ms ease-out, opacity 120ms ease;
+    transition:
+      transform 120ms ease-out,
+      opacity 120ms ease;
   }
   aside button:active {
     transform: scale(0.97);

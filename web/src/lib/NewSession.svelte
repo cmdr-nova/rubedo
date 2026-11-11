@@ -1,10 +1,31 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { browse, createSession, knownHosts, models, profiles, recentWorkspaces, sendMessage, uuidv7, type Directory, type Model, type Profile, type RecentWorkspace, type Session } from './api';
+  import {
+    browse,
+    createSession,
+    knownHosts,
+    models,
+    profiles,
+    recentWorkspaces,
+    sendMessage,
+    uuidv7,
+    type Directory,
+    type Model,
+    type Profile,
+    type RecentWorkspace,
+    type Session,
+  } from './api';
   import { boards } from './boards.svelte';
   import { effortTone } from './context';
   import EffortBar from './EffortBar.svelte';
-  import { bareHost, folderRequest, hostRows, parseQuery, splitHost, upQuery } from './folderQuery';
+  import {
+    bareHost,
+    folderRequest,
+    hostRows,
+    parseQuery,
+    splitHost,
+    upQuery,
+  } from './folderQuery';
   import { homePath, rank } from './format';
   import { nextModelEffort } from './modelEffort';
   import { dismissal, fitted, keepFocus } from './popover';
@@ -17,8 +38,22 @@
   let { onclose }: { onclose: () => void } = $props();
 
   // `inside` is a listed folder you can open; the listed folder itself has it false.
-  type FolderRow = { key: string; name: string; note: string; location: string | null; complete: string; inside?: boolean };
-  type ModelRow = { key: string; profile: string; model: string; efforts: string[] | null; cyberAccess: null | "daybreak_blue"; blueReason: string | null };
+  type FolderRow = {
+    key: string;
+    name: string;
+    note: string;
+    location: string | null;
+    complete: string;
+    inside?: boolean;
+  };
+  type ModelRow = {
+    key: string;
+    profile: string;
+    model: string;
+    efforts: string[] | null;
+    cyberAccess: null | 'daybreak_blue';
+    blueReason: string | null;
+  };
 
   const QUESTIONS = ['where to?', 'which model?', 'what should we do?'];
   const USED = 3;
@@ -39,7 +74,14 @@
   let hostHi = $state(0);
   let hostWrap = $state<HTMLElement>();
 
-  $effect(() => (hostOpen ? dismissal((target) => !!hostWrap?.contains(target), () => (hostOpen = false)) : undefined));
+  $effect(() =>
+    hostOpen
+      ? dismissal(
+          (target) => !!hostWrap?.contains(target),
+          () => (hostOpen = false),
+        )
+      : undefined,
+  );
 
   let all = $state.raw<Profile[]>([]);
   let fallback = $state<string | null>(null);
@@ -61,11 +103,16 @@
 
   $effect(() => {
     dialog?.showModal();
-    recentWorkspaces().then((found) => (recent = found), () => {});
+    recentWorkspaces().then(
+      (found) => (recent = found),
+      () => {},
+    );
     knownHosts().then(
       (found) => {
         hosts = found.map((host) => host.target);
-        hostStates = Object.fromEntries(found.map((host) => [bareKey(host.target), host.state]));
+        hostStates = Object.fromEntries(
+          found.map((host) => [bareKey(host.target), host.state]),
+        );
       },
       () => {},
     );
@@ -92,7 +139,9 @@
   // where
 
   const parsed = $derived(parseQuery(query));
-  const listed = $derived(parsed.kind === 'listing' ? folderRequest(parsed.dir) : null);
+  const listed = $derived(
+    parsed.kind === 'listing' ? folderRequest(parsed.dir) : null,
+  );
   const listing = $derived(listed ? listings[listed] : undefined);
 
   $effect(() => {
@@ -101,7 +150,11 @@
     listings = { ...listings, [location]: null };
     browse(location).then(
       (found) => (listings = { ...listings, [location]: found }),
-      (error) => (listings = { ...listings, [location]: error instanceof Error ? error : new Error(String(error)) }),
+      (error) =>
+        (listings = {
+          ...listings,
+          [location]: error instanceof Error ? error : new Error(String(error)),
+        }),
     );
   });
 
@@ -130,15 +183,28 @@
 
   function isOfflineHost(host: string): boolean {
     const state = hostStates[bareKey(host)];
-    return state === 'unreachable' || state === 'unsupported' || state === 'needs_auth';
+    return (
+      state === 'unreachable' ||
+      state === 'unsupported' ||
+      state === 'needs_auth'
+    );
   }
 
   function offlineLast(list: string[]): string[] {
-    return [...list.filter((h) => !isOfflineHost(h)), ...list.filter(isOfflineHost)];
+    return [
+      ...list.filter((h) => !isOfflineHost(h)),
+      ...list.filter(isOfflineHost),
+    ];
   }
 
   // Remote hosts sessions worked on lead, followed by the daemon's ssh config and known_hosts; offline hosts sort last.
-  const recentHosts = $derived(offlineLast(uniqueByBare(recent.flatMap((entry) => splitHost(entry.location)[0] ?? []))));
+  const recentHosts = $derived(
+    offlineLast(
+      uniqueByBare(
+        recent.flatMap((entry) => splitHost(entry.location)[0] ?? []),
+      ),
+    ),
+  );
   const known = $derived(offlineLast(uniqueByBare([...recentHosts, ...hosts])));
   const recentBare = $derived(new Set(recentHosts.map(bareKey)));
   const activeHost = $derived(splitHost(query)[0]);
@@ -155,7 +221,10 @@
     if (q && !q.includes('/') && !/\s/.test(q)) {
       const clean = q.replace(/:.*$/, '');
       const key = clean.toLowerCase();
-      if (clean && !known.some((h) => h.toLowerCase() === key || bareKey(h) === key)) {
+      if (
+        clean &&
+        !known.some((h) => h.toLowerCase() === key || bareKey(h) === key)
+      ) {
         return [...matched, `+${clean}`];
       }
     }
@@ -179,7 +248,8 @@
     if (move) {
       event.preventDefault();
       event.stopPropagation();
-      if (menuHosts.length) hostHi = (hostHi + move + menuHosts.length) % menuHosts.length;
+      if (menuHosts.length)
+        hostHi = (hostHi + move + menuHosts.length) % menuHosts.length;
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       event.stopPropagation();
@@ -196,36 +266,65 @@
       if (!listing || listing instanceof Error) return [];
       const hidden = parsed.segment.startsWith('.');
       const items = listing.items.filter((item) => hidden || !item.hidden);
-      const here = parsed.segment ? [] : [{ key: `here:${listing.directory}`, name: nameOf(listing.directory), note: 'current', location: listing.directory, complete: parsed.dir, inside: false }];
-      const children = rank(items, parsed.segment, (item) => item.name).map((item) => ({
-        key: item.location,
-        name: item.name,
-        note: item.vcs ?? '',
-        location: item.location,
-        complete: parsed.dir + item.name,
-        inside: true,
-      }));
+      const here = parsed.segment
+        ? []
+        : [
+            {
+              key: `here:${listing.directory}`,
+              name: nameOf(listing.directory),
+              note: 'current',
+              location: listing.directory,
+              complete: parsed.dir,
+              inside: false,
+            },
+          ];
+      const children = rank(items, parsed.segment, (item) => item.name).map(
+        (item) => ({
+          key: item.location,
+          name: item.name,
+          note: item.vcs ?? '',
+          location: item.location,
+          complete: parsed.dir + item.name,
+          inside: true,
+        }),
+      );
       return [...here, ...children];
     }
-    const folders = parsed.kind === 'recent' ? rank(recent, parsed.segment, (entry) => nameOf(entry.location)) : [];
+    const folders =
+      parsed.kind === 'recent'
+        ? rank(recent, parsed.segment, (entry) => nameOf(entry.location))
+        : [];
     return [
       ...folders.map((entry) => {
         const [host, path] = splitHost(entry.location);
         return {
           key: entry.location,
           name: nameOf(entry.location),
-          note: host ? `on ${bareHost(host)}` : homePath(path.replace(/\/[^/]*\/?$/, '')) || '/',
+          note: host
+            ? `on ${bareHost(host)}`
+            : homePath(path.replace(/\/[^/]*\/?$/, '')) || '/',
           location: entry.location,
           complete: typedOf(entry.location),
         };
       }),
-      ...hostRows(parsed, known).map((host) => ({ key: `host:${host}`, name: bareHost(host), note: host.includes('@') ? host.slice(0, host.lastIndexOf('@')) : '', location: null, complete: `${host}:` })),
+      ...hostRows(parsed, known).map((host) => ({
+        key: `host:${host}`,
+        name: bareHost(host),
+        note: host.includes('@') ? host.slice(0, host.lastIndexOf('@')) : '',
+        location: null,
+        complete: `${host}:`,
+      })),
     ];
   });
 
   const ghost = $derived.by(() => {
     const row = folderRows[hi];
-    if (!query || !row || !row.complete.toLowerCase().startsWith(query.toLowerCase())) return '';
+    if (
+      !query ||
+      !row ||
+      !row.complete.toLowerCase().startsWith(query.toLowerCase())
+    )
+      return '';
     return row.complete.slice(query.length);
   });
 
@@ -243,14 +342,19 @@
     filter = '';
   }
 
-  const moveOf = (event: KeyboardEvent): number | undefined => ({ ArrowDown: 1, ArrowUp: -1 })[event.key] ?? (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
-  const caretAtEnd = (field: HTMLInputElement) => field.selectionStart === field.value.length && field.selectionEnd === field.value.length;
+  const moveOf = (event: KeyboardEvent): number | undefined =>
+    ({ ArrowDown: 1, ArrowUp: -1 })[event.key] ??
+    (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
+  const caretAtEnd = (field: HTMLInputElement) =>
+    field.selectionStart === field.value.length &&
+    field.selectionEnd === field.value.length;
 
   function whereKey(event: KeyboardEvent) {
     const move = moveOf(event);
     if (move) {
       event.preventDefault();
-      if (folderRows.length) hi = (hi + move + folderRows.length) % folderRows.length;
+      if (folderRows.length)
+        hi = (hi + move + folderRows.length) % folderRows.length;
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       choose(folderRows[hi]);
@@ -259,7 +363,12 @@
       if (!row || row.inside === false) return;
       event.preventDefault();
       setQuery(row.location ? `${row.complete}/` : row.complete);
-    } else if (event.key === 'Backspace' && query.endsWith('/') && query.length > 2 && caretAtEnd(event.currentTarget as HTMLInputElement)) {
+    } else if (
+      event.key === 'Backspace' &&
+      query.endsWith('/') &&
+      query.length > 2 &&
+      caretAtEnd(event.currentTarget as HTMLInputElement)
+    ) {
       event.preventDefault();
       setQuery(upQuery(query));
     }
@@ -271,17 +380,38 @@
 
   function rowOf(profile: string, model: string, blue = false): ModelRow {
     const entry = catalog[profile]?.find((m) => m.id === model);
-    return { key: `${profile}/${model}${blue ? ":daybreak_blue" : ""}`, profile, model, efforts: entry ? entry.efforts.map((e) => e.id) : null, cyberAccess: blue ? "daybreak_blue" : null, blueReason: !blue && entry?.cyber_access?.status === "unknown" ? entry.cyber_access.detail ?? "Catalog metadata is unavailable" : null };
+    return {
+      key: `${profile}/${model}${blue ? ':daybreak_blue' : ''}`,
+      profile,
+      model,
+      efforts: entry ? entry.efforts.map((e) => e.id) : null,
+      cyberAccess: blue ? 'daybreak_blue' : null,
+      blueReason:
+        !blue && entry?.cyber_access?.status === 'unknown'
+          ? (entry.cyber_access.detail ?? 'Catalog metadata is unavailable')
+          : null,
+    };
   }
 
   function rowsOf(profile: string, model: string): ModelRow[] {
     const entry = catalog[profile]?.find((m) => m.id === model);
-    return [rowOf(profile, model), ...(entry?.cyber_access?.status === "supported" ? [rowOf(profile, model, true)] : [])];
+    return [
+      rowOf(profile, model),
+      ...(entry?.cyber_access?.status === 'supported'
+        ? [rowOf(profile, model, true)]
+        : []),
+    ];
   }
 
   // Each profile's catalogue, or its configured model until that arrives.
   const everyModel = $derived(
-    all.flatMap((p) => (catalog[p.id]?.length ? catalog[p.id].flatMap((m) => rowsOf(p.id, m.id)) : p.model ? [rowOf(p.id, p.model)] : [])),
+    all.flatMap((p) =>
+      catalog[p.id]?.length
+        ? catalog[p.id].flatMap((m) => rowsOf(p.id, m.id))
+        : p.model
+          ? [rowOf(p.id, p.model)]
+          : [],
+    ),
   );
 
   const preset = $derived(fallback ? profileOf(fallback) : undefined);
@@ -290,27 +420,55 @@
   const lead = $derived.by(() => {
     const keys = new Set<string>();
     const rows: ModelRow[] = [];
-    const add = (profile: string | null | undefined, model: string | null | undefined) => {
+    const add = (
+      profile: string | null | undefined,
+      model: string | null | undefined,
+    ) => {
       const key = `${profile}/${model}`;
       if (!profile || !model || keys.has(key) || !profileOf(profile)) return;
       keys.add(key);
       rows.push(...rowsOf(profile, model));
     };
-    for (const session of [...sessions.list].sort((a, b) => (b.activity_at ?? '').localeCompare(a.activity_at ?? ''))) {
+    for (const session of [...sessions.list].sort((a, b) =>
+      (b.activity_at ?? '').localeCompare(a.activity_at ?? ''),
+    )) {
       if (rows.length >= USED) break;
       add(session.provider_profile, session.model);
     }
     add(preset?.id, preset?.model);
     return rows;
   });
-  const defaultKey = $derived(preset?.model ? `${preset.id}/${preset.model}` : null);
+  const defaultKey = $derived(
+    preset?.model ? `${preset.id}/${preset.model}` : null,
+  );
 
   const modelRows = $derived(
     filter.trim()
-      ? rank(everyModel, filter, (row) => [row.model, row.cyberAccess ? "Daybreak Blue" : row.blueReason ? "Daybreak Blue unverified" : "Standard", row.profile])
-      : [...lead, ...everyModel.filter((row) => !lead.some((first) => first.key === row.key))],
+      ? rank(everyModel, filter, (row) => [
+          row.model,
+          row.cyberAccess
+            ? 'Daybreak Blue'
+            : row.blueReason
+              ? 'Daybreak Blue unverified'
+              : 'Standard',
+          row.profile,
+        ])
+      : [
+          ...lead,
+          ...everyModel.filter(
+            (row) => !lead.some((first) => first.key === row.key),
+          ),
+        ],
   );
-  const mhi = $derived(Math.max(0, modelRows.findIndex((row) => row.key === (highlighted ?? (filter.trim() ? null : defaultKey)))));
+  const mhi = $derived(
+    Math.max(
+      0,
+      modelRows.findIndex(
+        (row) =>
+          row.key === (highlighted ?? (filter.trim() ? null : defaultKey)),
+      ),
+    ),
+  );
   const current = $derived(modelRows[mhi]);
 
   function effortOf(row: ModelRow | undefined): string | null {
@@ -332,11 +490,19 @@
     const efforts = current?.efforts ?? [];
     if (move) {
       event.preventDefault();
-      if (modelRows.length) highlighted = modelRows[(mhi + move + modelRows.length) % modelRows.length].key;
-    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !filter && efforts.length) {
+      if (modelRows.length)
+        highlighted =
+          modelRows[(mhi + move + modelRows.length) % modelRows.length].key;
+    } else if (
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      !filter &&
+      efforts.length
+    ) {
       event.preventDefault();
       const at = efforts.indexOf(shownEffort ?? '');
-      const next = (at < 0 ? efforts.length - 1 : at) + (event.key === 'ArrowRight' ? 1 : -1);
+      const next =
+        (at < 0 ? efforts.length - 1 : at) +
+        (event.key === 'ArrowRight' ? 1 : -1);
       effort = efforts[Math.max(0, Math.min(efforts.length - 1, next))];
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
@@ -348,12 +514,19 @@
 
   const pickedEffort = $derived(picked ? effortOf(picked) : null);
 
-  const FACES: Record<string, string> = { none: '(－ω－) zz', low: '(－ω－) zz', medium: '(・ω・)', high: '(•̀ω•́ )✧', xhigh: '(ﾉﾟДﾟ)ﾉ !!' };
+  const FACES: Record<string, string> = {
+    none: '(－ω－) zz',
+    low: '(－ω－) zz',
+    medium: '(・ω・)',
+    high: '(•̀ω•́ )✧',
+    xhigh: '(ﾉﾟДﾟ)ﾉ !!',
+  };
   const face = $derived.by(() => {
     if (step === 2) return text.trim() ? 'φ(・ω・ )' : '(｀・ω・´)ゞ';
     if (step === 1) return FACES[effortTone(shownEffort) ?? ''] ?? '(・ω・)?';
     if (query && !folderRows.length && listing !== null) return '(・_・;)';
-    if (parsed.kind === 'listing') return splitHost(parsed.dir)[0] ? '( ・ω・)ノ~' : '( •̀ω•́ )ゞ';
+    if (parsed.kind === 'listing')
+      return splitHost(parsed.dir)[0] ? '( ・ω・)ノ~' : '( •̀ω•́ )ゞ';
     return query ? '(・ω・ )?' : '( ˘ω˘ )';
   });
 
@@ -383,7 +556,16 @@
     choiceLocked = true;
     problem = '';
     try {
-      made ??= await createSession(folder, { provider_profile: picked.profile, model: picked.model, effort: pickedEffort, cyber_access: picked.cyberAccess }, futureSessionId);
+      made ??= await createSession(
+        folder,
+        {
+          provider_profile: picked.profile,
+          model: picked.model,
+          effort: pickedEffort,
+          cyber_access: picked.cyberAccess,
+        },
+        futureSessionId,
+      );
       if (text.trim()) await sendMessage(made.id, sendId, text);
       await sessions.refresh();
       onclose();
@@ -395,7 +577,14 @@
   }
 
   function messageKey(event: KeyboardEvent) {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || stepAtKey !== 2 || step !== 2) return;
+    if (
+      event.key !== 'Enter' ||
+      event.shiftKey ||
+      event.isComposing ||
+      stepAtKey !== 2 ||
+      step !== 2
+    )
+      return;
     if (event.target instanceof HTMLButtonElement) return;
     event.preventDefault();
     start();
@@ -405,7 +594,8 @@
   // highlighted row is kept in view as the keys move it.
   let list = $state<HTMLElement>();
   let more = $state(false);
-  const fade = () => list && (more = list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  const fade = () =>
+    list && (more = list.scrollTop + list.clientHeight < list.scrollHeight - 1);
 
   $effect(() => {
     void [hi, mhi, folderRows, modelRows];
@@ -418,13 +608,15 @@
     field.setSelectionRange(field.value.length, field.value.length);
   }
 
-  const startName = $derived(recent[0] ? nameOf(recent[0].location) : 'a folder');
+  const startName = $derived(
+    recent[0] ? nameOf(recent[0].location) : 'a folder',
+  );
   const folderHost = $derived(folder ? splitHost(folder)[0] : null);
 </script>
 
 <dialog
   bind:this={dialog}
-  onclose={onclose}
+  {onclose}
   oncancel={(event) => (event.preventDefault(), back())}
   onclick={(event) => event.target === dialog && onclose()}
   onkeydowncapture={() => (stepAtKey = step)}
@@ -437,8 +629,17 @@
         <span class="bit where">
           {#if folder}
             <span class="fixed">in</span>
-            <button type="button" class="pick" disabled={choiceLocked} onclick={() => goto(0)}>
-              <span class="u">{nameOf(folder)}{folderHost ? ` on ${bareHost(folderHost)}` : ''}</span>
+            <button
+              type="button"
+              class="pick"
+              disabled={choiceLocked}
+              onclick={() => goto(0)}
+            >
+              <span class="u"
+                >{nameOf(folder)}{folderHost
+                  ? ` on ${bareHost(folderHost)}`
+                  : ''}</span
+              >
             </button>
           {:else}
             <span class="now">in …</span>
@@ -448,8 +649,18 @@
           <span class="bit using">
             {#if picked}
               <span class="fixed">using</span>
-              <button type="button" class="pick" disabled={choiceLocked} onclick={() => goto(1)}>
-                <span class="u">{picked.model}{picked.cyberAccess ? " · Daybreak Blue" : ""}</span>{#if pickedEffort}<span class="u fixed">:{pickedEffort}</span>{/if}
+              <button
+                type="button"
+                class="pick"
+                disabled={choiceLocked}
+                onclick={() => goto(1)}
+              >
+                <span class="u"
+                  >{picked.model}{picked.cyberAccess
+                    ? ' · Daybreak Blue'
+                    : ''}</span
+                >{#if pickedEffort}<span class="u fixed">:{pickedEffort}</span
+                  >{/if}
               </button>
             {:else}
               <span class="now">using …</span>
@@ -458,7 +669,9 @@
         {/if}
         {#if step >= 2}
           <span class="bit fixed end">
-            ,<button type="button" class="start" onclick={start}><span class="u">start!</span><kbd>↵</kbd></button>
+            ,<button type="button" class="start" onclick={start}
+              ><span class="u">start!</span><kbd>↵</kbd></button
+            >
           </span>
         {/if}
       </div>
@@ -484,17 +697,74 @@
             {@attach focusOnMount}
           />
           {#if parsed.kind !== 'listing'}
-            <button type="button" class="aside" onpointerdown={(event) => event.preventDefault()} onclick={() => setQuery('~/')}><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>browse</button>
+            <button
+              type="button"
+              class="aside"
+              onpointerdown={(event) => event.preventDefault()}
+              onclick={() => setQuery('~/')}
+              ><svg
+                viewBox="0 0 16 16"
+                width="13"
+                height="13"
+                aria-hidden="true"
+                ><path
+                  d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linejoin="round"
+                /></svg
+              >browse</button
+            >
           {:else if listing && !(listing instanceof Error) && listing.parent}
-            <button type="button" class="aside" onpointerdown={(event) => event.preventDefault()} onclick={() => setQuery(`${typedOf(listing.parent!)}/`)} aria-label="up a folder" title="up a folder (⌫)"><svg viewBox="0 0 16 16" width="15" height="13" aria-hidden="true"><path d="M5.5 3.5h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5L1.75 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M7.5 6l4 4M11.5 6l-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>up</button>
+            <button
+              type="button"
+              class="aside"
+              onpointerdown={(event) => event.preventDefault()}
+              onclick={() => setQuery(`${typedOf(listing.parent!)}/`)}
+              aria-label="up a folder"
+              title="up a folder (⌫)"
+              ><svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="13"
+                aria-hidden="true"
+                ><path
+                  d="M5.5 3.5h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5L1.75 8z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linejoin="round"
+                /><path
+                  d="M7.5 6l4 4M11.5 6l-4 4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                /></svg
+              >up</button
+            >
           {/if}
         </span>
       </label>
       <div class="hosts">
-        <button type="button" class="chip" class:active={!activeHost && !hostOpen} onclick={() => pickHost(null)}>local</button>
+        <button
+          type="button"
+          class="chip"
+          class:active={!activeHost && !hostOpen}
+          onclick={() => pickHost(null)}>local</button
+        >
         {#each chipHosts as host (host)}
-          <button type="button" class="chip" class:active={activeHost !== null && bareKey(activeHost) === bareKey(host) && !hostOpen} onclick={() => pickHost(host)}>
-            <span class="dot" class:recent={recentBare.has(bareKey(host))}></span>
+          <button
+            type="button"
+            class="chip"
+            class:active={activeHost !== null &&
+              bareKey(activeHost) === bareKey(host) &&
+              !hostOpen}
+            onclick={() => pickHost(host)}
+          >
+            <span class="dot" class:recent={recentBare.has(bareKey(host))}
+            ></span>
             <span>{bareHost(host)}</span>
           </button>
         {/each}
@@ -509,55 +779,91 @@
               hostOpen = !hostOpen;
               hostQuery = '';
               hostHi = 0;
-            }}
-          >…</button>
+            }}>…</button
+          >
           {#if hostOpen}
-            <div class="host-menu nowheel holds-wheel" role="dialog" aria-label="hosts" {@attach fitted(false)}>
-            <label class="host-search">
-              <input
-                bind:value={hostQuery}
-                oninput={() => (hostHi = 0)}
-                onkeydown={hostMenuKey}
-                placeholder="host…"
-                spellcheck="false"
-                autocomplete="off"
-                {@attach focusOnMount}
-              />
-              <svg class="prompt" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-                <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-              </svg>
-            </label>
-            <div class="host-list">
-              {#each menuHosts as item, i (item)}
-                {@const adding = item.startsWith('+')}
-                <button
-                  type="button"
-                  class="host-row"
-                  class:hi={i === hostHi}
-                  onpointermove={() => (hostHi = i)}
-                  onclick={() => pickHost(item)}
+            <div
+              class="host-menu nowheel holds-wheel"
+              role="dialog"
+              aria-label="hosts"
+              {@attach fitted(false)}
+            >
+              <label class="host-search">
+                <input
+                  bind:value={hostQuery}
+                  oninput={() => (hostHi = 0)}
+                  onkeydown={hostMenuKey}
+                  placeholder="host…"
+                  spellcheck="false"
+                  autocomplete="off"
+                  {@attach focusOnMount}
+                />
+                <svg
+                  class="prompt"
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  aria-hidden="true"
                 >
-                  {#if adding}
-                    <span class="plus">+</span>
-                    <span class="name">{item.slice(1)}</span>
-                  {:else}
-                    <span class="dot" class:recent={recentBare.has(bareKey(item))}></span>
-                    <span class="name">{bareHost(item)}</span>
-                  {/if}
-                </button>
-              {:else}
-                <p class="host-empty">type user@host</p>
-              {/each}
-            </div>
+                  <circle
+                    cx="7"
+                    cy="7"
+                    r="4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                  />
+                  <path
+                    d="M10.5 10.5L14 14"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </label>
+              <div class="host-list">
+                {#each menuHosts as item, i (item)}
+                  {@const adding = item.startsWith('+')}
+                  <button
+                    type="button"
+                    class="host-row"
+                    class:hi={i === hostHi}
+                    onpointermove={() => (hostHi = i)}
+                    onclick={() => pickHost(item)}
+                  >
+                    {#if adding}
+                      <span class="plus">+</span>
+                      <span class="name">{item.slice(1)}</span>
+                    {:else}
+                      <span
+                        class="dot"
+                        class:recent={recentBare.has(bareKey(item))}
+                      ></span>
+                      <span class="name">{bareHost(item)}</span>
+                    {/if}
+                  </button>
+                {:else}
+                  <p class="host-empty">type user@host</p>
+                {/each}
+              </div>
             </div>
           {/if}
         </span>
       </div>
       <div class="rows" class:more bind:this={list} onscroll={fade}>
         {#each folderRows as row, i (row.key)}
-          <div class="row" class:hi={i === hi} role="presentation" onpointermove={() => (hi = i)}>
-            <button type="button" class="pickrow" onpointerdown={(event) => event.preventDefault()} onclick={() => choose(row)}>
+          <div
+            class="row"
+            class:hi={i === hi}
+            role="presentation"
+            onpointermove={() => (hi = i)}
+          >
+            <button
+              type="button"
+              class="pickrow"
+              onpointerdown={(event) => event.preventDefault()}
+              onclick={() => choose(row)}
+            >
               <span class="name">{row.name}</span>
               {#if row.inside === false}
                 <span class="here">{row.note}</span>
@@ -566,14 +872,27 @@
               {/if}
             </button>
             {#if row.inside}
-              <button type="button" class="into" onpointerdown={(event) => event.preventDefault()} onclick={() => setQuery(`${row.complete}/`)} aria-label="open {row.name}" title="open (tab)">›</button>
+              <button
+                type="button"
+                class="into"
+                onpointerdown={(event) => event.preventDefault()}
+                onclick={() => setQuery(`${row.complete}/`)}
+                aria-label="open {row.name}"
+                title="open (tab)">›</button
+              >
             {:else if row.inside === false}
               <span class="into"></span>
             {/if}
           </div>
         {:else}
           <p class="empty" class:problem={listing instanceof Error}>
-            {listing instanceof Error ? listing.message : listing === null ? 'looking…' : query ? 'nothing here' : 'no folders yet: type a path'}
+            {listing instanceof Error
+              ? listing.message
+              : listing === null
+                ? 'looking…'
+                : query
+                  ? 'nothing here'
+                  : 'no folders yet: type a path'}
           </p>
         {/each}
       </div>
@@ -600,10 +919,25 @@
           </div>
         {:else}
           {#each modelRows as row, i (row.key)}
-            <button type="button" class="row" class:hi={i === mhi} class:reason={!!row.blueReason} title={row.cyberAccess ? "Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades." : row.blueReason ?? undefined} onpointermove={() => (highlighted = row.key)} onclick={() => pickModel(row)}>
-              <span class="name">{row.model}{row.cyberAccess ? " · Daybreak Blue" : ""}</span>
+            <button
+              type="button"
+              class="row"
+              class:hi={i === mhi}
+              class:reason={!!row.blueReason}
+              title={row.cyberAccess
+                ? 'Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades.'
+                : (row.blueReason ?? undefined)}
+              onpointermove={() => (highlighted = row.key)}
+              onclick={() => pickModel(row)}
+            >
+              <span class="name"
+                >{row.model}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
+              >
               <span class="note">{row.profile}</span>
-              {#if row.blueReason}<span class="availability">Blue access could not be verified: {row.blueReason}. Standard remains available.</span>{/if}
+              {#if row.blueReason}<span class="availability"
+                  >Blue access could not be verified: {row.blueReason}. Standard
+                  remains available.</span
+                >{/if}
             </button>
           {:else}
             <p class="empty">no models match</p>
@@ -612,15 +946,23 @@
       </div>
       <div class="effort" class:bare={!current?.efforts?.length}>
         {#if current?.efforts?.length}
-          <EffortBar efforts={current.efforts} value={shownEffort} onpick={(next) => (effort = next)} />
+          <EffortBar
+            efforts={current.efforts}
+            value={shownEffort}
+            onpick={(next) => (effort = next)}
+          />
         {:else}
-          <span class="none">{current?.efforts ? 'no effort levels' : ' '}</span>
+          <span class="none">{current?.efforts ? 'no effort levels' : ' '}</span
+          >
         {/if}
       </div>
     {:else}
       <label class="ask grow">
         {@render question(2)}
-        <textarea bind:value={text} placeholder="or leave it empty and just start" {@attach focusOnMount}></textarea>
+        <textarea
+          bind:value={text}
+          placeholder="or leave it empty and just start"
+          {@attach focusOnMount}></textarea>
       </label>
     {/if}
     {#if problem}<p class="problem">{problem}</p>{/if}
@@ -736,13 +1078,20 @@
     overflow: hidden;
     padding-bottom: 1px;
     text-overflow: ellipsis;
-    background: linear-gradient(color-mix(in oklab, currentColor 28%, transparent), color-mix(in oklab, currentColor 28%, transparent)) 0 100% / 100% 1.5px no-repeat;
+    background: linear-gradient(
+        color-mix(in oklab, currentColor 28%, transparent),
+        color-mix(in oklab, currentColor 28%, transparent)
+      )
+      0 100% / 100% 1.5px no-repeat;
   }
   .u.fixed {
     overflow: visible;
   }
   .trail button:hover .u {
-    background-image: linear-gradient(color-mix(in oklab, currentColor 60%, transparent), color-mix(in oklab, currentColor 60%, transparent));
+    background-image: linear-gradient(
+      color-mix(in oklab, currentColor 60%, transparent),
+      color-mix(in oklab, currentColor 60%, transparent)
+    );
   }
   .trail .start {
     display: inline-flex;
@@ -865,7 +1214,10 @@
     border: 1px solid color-mix(in oklab, var(--text) 10%, transparent);
     border-radius: 999px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      border-color 120ms ease;
   }
   .chip:hover {
     color: var(--text);
@@ -987,8 +1339,19 @@
     height: calc(31px * var(--ui-scale));
     border-radius: 10px;
   }
-  .row.reason { height: auto; min-height: calc(31px * var(--ui-scale)); flex-wrap: wrap; padding-block: 6px; }
-  .availability { flex-basis: 100%; color: var(--muted); font-size: calc(11px * var(--ui-scale)); line-height: 1.4; white-space: normal; }
+  .row.reason {
+    height: auto;
+    min-height: calc(31px * var(--ui-scale));
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
+  .availability {
+    flex-basis: 100%;
+    color: var(--muted);
+    font-size: calc(11px * var(--ui-scale));
+    line-height: 1.4;
+    white-space: normal;
+  }
 
   .pickrow,
   button.row {
@@ -1022,7 +1385,9 @@
     background: none;
     border: 0;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
 
   .into {

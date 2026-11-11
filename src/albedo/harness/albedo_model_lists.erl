@@ -30,11 +30,17 @@ ids(Owner, Key, Fetch, Fallback) ->
     Entry = entry(Owner, Key),
     Saved = saved_entry(Entry),
     case {fresh(Entry), Saved} of
-        {{ok, {ok, Ids}}, _} -> Ids;
-        {{ok, _}, {ok, Ids}} -> Ids;
-        {{ok, _}, none} -> Fallback;
-        {none, {ok, Ids}} -> fetcher(Entry, Owner, Fetch), Ids;
-        {none, none} -> first(Entry, fetcher(Entry, Owner, Fetch), Fallback)
+        {{ok, {ok, Ids}}, _} ->
+            Ids;
+        {{ok, _}, {ok, Ids}} ->
+            Ids;
+        {{ok, _}, none} ->
+            Fallback;
+        {none, {ok, Ids}} ->
+            fetcher(Entry, Owner, Fetch),
+            Ids;
+        {none, none} ->
+            first(Entry, fetcher(Entry, Owner, Fetch), Fallback)
     end.
 
 %% Fetches now and waits for the answer, which is saved like any other.
@@ -42,7 +48,8 @@ refetch(Owner, Key, Fetch) ->
     Entry = entry(Owner, Key),
     albedo_registry:forget(?TABLE, Entry),
     Monitor = monitor(process, fetcher(Entry, Owner, Fetch)),
-    receive {'DOWN', Monitor, process, _, _} -> ok
+    receive
+        {'DOWN', Monitor, process, _, _} -> ok
     after ?FETCH_LIMIT_MS + 1000 -> demonitor(Monitor, [flush])
     end,
     case fresh(Entry) of
@@ -104,31 +111,46 @@ remember_for(Entry, Milliseconds, Result) ->
 %% after a restart also restores how fresh the list is.
 saved_entry(Entry) ->
     case albedo_registry:lookup(?TABLE, {saved, Entry}) of
-        {ok, Saved} -> Saved;
+        {ok, Saved} ->
+            Saved;
         undefined ->
-            Saved = case albedo_credentials:read_json(path(Entry)) of
-                {ok, #{<<"ids">> := Ids, <<"fetched">> := Fetched}}
-                        when is_list(Ids), is_integer(Fetched) ->
-                    Listed = [Id || Id <- Ids, is_binary(Id)],
-                    Left = albedo_clock:delay(?LISTED_TTL_MS) - (erlang:system_time(millisecond) - Fetched),
-                    case fresh(Entry) of
-                        none when Left > 0 -> remember_for(Entry, Left, {ok, Listed});
-                        _ -> ok
-                    end,
-                    {ok, Listed};
-                _ -> none
-            end,
+            Saved =
+                case albedo_credentials:read_json(path(Entry)) of
+                    {ok, #{<<"ids">> := Ids, <<"fetched">> := Fetched}} when
+                        is_list(Ids), is_integer(Fetched)
+                    ->
+                        Listed = [Id || Id <- Ids, is_binary(Id)],
+                        Left =
+                            albedo_clock:delay(?LISTED_TTL_MS) -
+                                (erlang:system_time(millisecond) - Fetched),
+                        case fresh(Entry) of
+                            none when Left > 0 -> remember_for(Entry, Left, {ok, Listed});
+                            _ -> ok
+                        end,
+                        {ok, Listed};
+                    _ ->
+                        none
+                end,
             albedo_registry:register(?TABLE, {saved, Entry}, Saved),
             Saved
     end.
 
 save(Entry, Owner, Ids) ->
-    _ = albedo_credentials:write(path(Entry), json:encode(#{<<"owner">> => Owner,
-        <<"fetched">> => erlang:system_time(millisecond), <<"ids">> => Ids})),
+    _ = albedo_credentials:write(
+        path(Entry),
+        json:encode(#{
+            <<"owner">> => Owner,
+            <<"fetched">> => erlang:system_time(millisecond),
+            <<"ids">> => Ids
+        })
+    ),
     albedo_registry:register(?TABLE, {saved, Entry}, {ok, Ids}),
     Dir = unicode:characters_to_list(filename:dirname(path(Entry))),
-    _ = [file:delete(File) || File <- filelib:wildcard(filename:join(Dir, "*.json")),
-                              albedo_credentials:stale(File, ?UNUSED_MS)],
+    _ = [
+        file:delete(File)
+     || File <- filelib:wildcard(filename:join(Dir, "*.json")),
+        albedo_credentials:stale(File, ?UNUSED_MS)
+    ],
     ok.
 
 path(Entry) ->
@@ -142,38 +164,47 @@ fetcher(Entry, Owner, Fetch) ->
     case ets:lookup(?TABLE, Claim) of
         [{_, Asking}] ->
             case is_process_alive(Asking) of
-                true -> Asking;
+                true ->
+                    Asking;
                 false ->
                     ets:delete_object(?TABLE, {Claim, Asking}),
                     fetcher(Entry, Owner, Fetch)
             end;
-        [] -> start_fetcher(Claim, Entry, Owner, Fetch)
+        [] ->
+            start_fetcher(Claim, Entry, Owner, Fetch)
     end.
 
 start_fetcher(Claim, Entry, Owner, Fetch) ->
     Parent = self(),
     Fetcher = spawn(fun() ->
-        receive {Parent, go} -> ok end,
+        receive
+            {Parent, go} -> ok
+        end,
         try
             Started = erlang:monotonic_time(millisecond),
             Result = bounded(Fetch),
-            Ttl = case erlang:monotonic_time(millisecond) - Started of
-                Took when Took < ?FAST_FAILURE_MS -> ?FAST_FAILED_TTL_MS;
-                _ -> ?FAILED_TTL_MS
-            end,
+            Ttl =
+                case erlang:monotonic_time(millisecond) - Started of
+                    Took when Took < ?FAST_FAILURE_MS -> ?FAST_FAILED_TTL_MS;
+                    _ -> ?FAILED_TTL_MS
+                end,
             case Result of
                 {ok, Ids} = Listed when is_list(Ids) ->
                     save(Entry, Owner, Ids),
                     remember(Entry, ?LISTED_TTL_MS, Listed);
-                {error, _} = Failed -> remember(Entry, Ttl, Failed);
-                _ -> remember(Entry, Ttl, {error, <<"the model list fetch failed">>})
+                {error, _} = Failed ->
+                    remember(Entry, Ttl, Failed);
+                _ ->
+                    remember(Entry, Ttl, {error, <<"the model list fetch failed">>})
             end
         after
             ets:delete(?TABLE, Claim)
         end
     end),
     case ets:insert_new(?TABLE, {Claim, Fetcher}) of
-        true -> Fetcher ! {Parent, go}, Fetcher;
+        true ->
+            Fetcher ! {Parent, go},
+            Fetcher;
         false ->
             exit(Fetcher, kill),
             fetcher(Entry, Owner, Fetch)

@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { cancelLogin, mcpServers, readLogin, signInToMcp, signOutOfMcp, type McpAuth, type McpServer } from './api';
+  import {
+    cancelLogin,
+    mcpServers,
+    readLogin,
+    signInToMcp,
+    signOutOfMcp,
+    type McpAuth,
+    type McpServer,
+  } from './api';
   import { safeHref } from './markdown';
 
   // The HTTP MCP servers that sign in with OAuth, with where each sign-in
@@ -8,9 +16,18 @@
   // section polls until it has.
   let servers = $state<McpServer[] | null>(null);
   let failure = $state('');
-  let signing = $state<{ server: string; id: string; url: string | null; progress: string } | null>(null);
+  let signing = $state<{
+    server: string;
+    id: string;
+    url: string | null;
+    progress: string;
+  } | null>(null);
 
-  const shown = $derived((servers ?? []).filter((server) => server.transport === 'http' && server.auth.state !== 'none'));
+  const shown = $derived(
+    (servers ?? []).filter(
+      (server) => server.transport === 'http' && server.auth.state !== 'none',
+    ),
+  );
 
   async function load() {
     try {
@@ -28,7 +45,9 @@
     switch (auth.state) {
       case 'signed_in': {
         const who = auth.account ? `signed in as ${auth.account}` : 'signed in';
-        const until = auth.expires_at ? ` · token renews ${new Date(auth.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+        const until = auth.expires_at
+          ? ` · token renews ${new Date(auth.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          : '';
         return who + until;
       }
       case 'signed_out':
@@ -45,7 +64,12 @@
       const login = await signInToMcp(server);
       // The authorization page comes from the server's own metadata: only a web address opens.
       const url = login.url ? safeHref(login.url) : null;
-      signing = { server, id: login.id, url, progress: 'waiting for the browser' };
+      signing = {
+        server,
+        id: login.id,
+        url,
+        progress: 'waiting for the browser',
+      };
       if (url) window.open(url, '_blank', 'noopener');
       await follow(login.id);
     } catch (error) {
@@ -93,7 +117,10 @@
 {#if servers === null}
   <p class="note">reading MCP servers…</p>
 {:else if shown.length === 0 && !failure}
-  <p class="note">no MCP server asks for a sign-in. one that answers with a sign-in request shows here.</p>
+  <p class="note">
+    no MCP server asks for a sign-in. one that answers with a sign-in request
+    shows here.
+  </p>
 {:else}
   <ul class="servers">
     {#each shown as server (server.name)}
@@ -101,23 +128,46 @@
       <li>
         <div class="row">
           <span class="name">{server.name}</span>
-          <span class="state" data-state={active ? 'signing' : server.auth.state}>{active ? 'signing in' : server.auth.state.replaceAll('_', ' ')}</span>
+          <span
+            class="state"
+            data-state={active ? 'signing' : server.auth.state}
+            >{active
+              ? 'signing in'
+              : server.auth.state.replaceAll('_', ' ')}</span
+          >
         </div>
         <p class="note url">{server.url}</p>
         {#if active && signing}
           <p class="note" role="status">{signing.progress}</p>
           <div class="actions">
-            {#if signing.url}<a class="button" href={signing.url} target="_blank" rel="noopener noreferrer">open sign-in page</a>{/if}
+            {#if signing.url}<a
+                class="button"
+                href={signing.url}
+                target="_blank"
+                rel="noopener noreferrer">open sign-in page</a
+              >{/if}
             <button onclick={cancel}>cancel</button>
           </div>
         {:else}
           <p class="note">{describe(server.auth)}</p>
-          {#if server.auth.step_up}<p class="note">needs wider access: {server.auth.step_up}</p>{/if}
+          {#if server.auth.step_up}<p class="note">
+              needs wider access: {server.auth.step_up}
+            </p>{/if}
           <div class="actions">
-            <button onclick={() => signIn(server.name)} disabled={signing !== null}>
-              {server.auth.state === 'signed_in' ? (server.auth.step_up ? 'grant access' : 'sign in again') : 'sign in'}
+            <button
+              onclick={() => signIn(server.name)}
+              disabled={signing !== null}
+            >
+              {server.auth.state === 'signed_in'
+                ? server.auth.step_up
+                  ? 'grant access'
+                  : 'sign in again'
+                : 'sign in'}
             </button>
-            {#if server.auth.state === 'signed_in'}<button onclick={() => signOut(server.name)} disabled={signing !== null}>sign out</button>{/if}
+            {#if server.auth.state === 'signed_in'}<button
+                onclick={() => signOut(server.name)}
+                disabled={signing !== null}>sign out</button
+              >{/if}
           </div>
         {/if}
       </li>
@@ -155,7 +205,9 @@
     border: 0;
     border-radius: 10px;
     cursor: pointer;
-    transition: background-color 120ms ease, transform 100ms ease-out;
+    transition:
+      background-color 120ms ease,
+      transform 100ms ease-out;
   }
   button:hover:not(:disabled),
   .button:hover {

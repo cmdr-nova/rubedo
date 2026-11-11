@@ -33,54 +33,84 @@ curated(Endpoint) ->
     case uri_string:parse(Endpoint) of
         #{host := Host} ->
             Host =:= <<"api.openai.com">> orelse Host =:= <<"chatgpt.com">>;
-        _ -> false
+        _ ->
+            false
     end.
 
 fetch(<<>>, _Key) ->
     {error, <<"no endpoint">>};
 fetch(Endpoint, Key) ->
-    Auth = case Key of
-        <<>> -> [];
-        _ -> [{"authorization", ["Bearer ", Key]}]
-    end,
+    Auth =
+        case Key of
+            <<>> -> [];
+            _ -> [{"authorization", ["Bearer ", Key]}]
+        end,
     Headers = Auth ++ [{"accept", "application/json"}, {"user-agent", "albedo"}],
-    case albedo_http:get(<<Endpoint/binary, "/models">>, Headers,
-                         ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
+    case
+        albedo_http:get(
+            <<Endpoint/binary, "/models">>,
+            Headers,
+            ?FETCH_TIMEOUT_MS,
+            ?CONNECT_TIMEOUT_MS
+        )
+    of
+        {ok, {Status, _, Body}} ->
+            {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
 
 key(Home, Endpoint) ->
-    ConfigKeys = case albedo_credentials:config(unicode:characters_to_list(Home)) of
-        {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
-            [Key || {_, #{<<"apiKey">> := <<_, _/binary>> = Key} = Profile}
-                <- lists:sort(maps:to_list(Providers)),
-                maps:get(<<"extension">>, Profile, <<"openai">>) =:= <<"openai">>,
-                string:trim(maps:get(<<"baseUrl">>, Profile, <<>>), trailing, "/") =:= Endpoint];
-        _ -> []
-    end,
-    AccountKeys = case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
-        {ok, Data} -> [Key || #{<<"apiKey">> := <<_, _/binary>> = Key,
-            <<"endpoint">> := AccountEndpoint} <- albedo_credentials:values(Data, <<"openai">>),
-            string:trim(AccountEndpoint, trailing, "/") =:= Endpoint];
-        _ -> []
-    end,
-    EnvKeys = [maps:get(<<"apiKey">>, V) || V <- albedo_key_accounts:env(Home, <<"openai">>, Endpoint)],
+    ConfigKeys =
+        case albedo_credentials:config(unicode:characters_to_list(Home)) of
+            {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
+                [
+                    Key
+                 || {_, #{<<"apiKey">> := <<_, _/binary>> = Key} = Profile} <-
+                        lists:sort(maps:to_list(Providers)),
+                    maps:get(<<"extension">>, Profile, <<"openai">>) =:= <<"openai">>,
+                    string:trim(maps:get(<<"baseUrl">>, Profile, <<>>), trailing, "/") =:= Endpoint
+                ];
+            _ ->
+                []
+        end,
+    AccountKeys =
+        case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
+            {ok, Data} ->
+                [
+                    Key
+                 || #{
+                        <<"apiKey">> := <<_, _/binary>> = Key,
+                        <<"endpoint">> := AccountEndpoint
+                    } <- albedo_credentials:values(Data, <<"openai">>),
+                    string:trim(AccountEndpoint, trailing, "/") =:= Endpoint
+                ];
+            _ ->
+                []
+        end,
+    EnvKeys = [
+        maps:get(<<"apiKey">>, V)
+     || V <- albedo_key_accounts:env(Home, <<"openai">>, Endpoint)
+    ],
     hd(ConfigKeys ++ AccountKeys ++ EnvKeys ++ [<<>>]).
 
 access(Home, Profile, Session) ->
     case albedo_key_accounts:resolve(Home, <<"openai">>, Profile) of
-        {ok, []} -> {error, <<"No API key for this profile; add a key in /login">>};
+        {ok, []} ->
+            {error, <<"No API key for this profile; add a key in /login">>};
         {ok, Values} ->
-            [First | _] = albedo_accounts:order(<<"openai">>, Values, Session, fun albedo_key_accounts:identity/1),
+            [First | _] = albedo_accounts:order(
+                <<"openai">>, Values, Session, fun albedo_key_accounts:identity/1
+            ),
             albedo_accounts:remember(<<"openai">>, Session, albedo_key_accounts:identity(First)),
-            Endpoint = maps:get(<<"endpoint">>, First), Key = maps:get(<<"apiKey">>, First),
+            Endpoint = maps:get(<<"endpoint">>, First),
+            Key = maps:get(<<"apiKey">>, First),
             case Endpoint =/= <<>> andalso binary:match(Key, [<<"\r">>, <<"\n">>]) =:= nomatch of
                 true -> {ok, {Endpoint, Key}};
                 false -> {error, <<"OpenAI provider configuration is invalid; run /login">>}
             end;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 limited(Home, Profile, Endpoint, Key, Lasting) ->
@@ -97,7 +127,13 @@ label(Home, Profile, Endpoint, Key) ->
 
 matching(Home, Profile, Endpoint, Key) ->
     case albedo_key_accounts:resolve(Home, <<"openai">>, Profile) of
-        {ok, Values} -> [V || V <- Values, maps:get(<<"endpoint">>, V) =:= Endpoint,
-            maps:get(<<"apiKey">>, V) =:= Key];
-        _ -> []
+        {ok, Values} ->
+            [
+                V
+             || V <- Values,
+                maps:get(<<"endpoint">>, V) =:= Endpoint,
+                maps:get(<<"apiKey">>, V) =:= Key
+            ];
+        _ ->
+            []
     end.

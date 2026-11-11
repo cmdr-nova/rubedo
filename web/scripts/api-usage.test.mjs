@@ -9,8 +9,17 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
-const typeless = async (path) => stripTypeScriptTypes((await readFile(new URL(path, import.meta.url), 'utf8')).replace(/^import type .*;\n/gm, ''), { mode: 'transform' });
-const api = await import(`data:text/javascript;base64,${Buffer.from(await typeless('../src/lib/api.ts')).toString('base64')}`);
+const typeless = async (path) =>
+  stripTypeScriptTypes(
+    (await readFile(new URL(path, import.meta.url), 'utf8')).replace(
+      /^import type .*;\n/gm,
+      '',
+    ),
+    { mode: 'transform' },
+  );
+const api = await import(
+  `data:text/javascript;base64,${Buffer.from(await typeless('../src/lib/api.ts')).toString('base64')}`
+);
 
 /** Answers every read with `body` and keeps the addresses asked for. */
 function stub(t, body = {}) {
@@ -25,7 +34,11 @@ function stub(t, body = {}) {
 
 /** The one read `asked` holds, as its path and its query. */
 function read(asked) {
-  assert.equal(asked.length, 1, `expected one read, saw ${JSON.stringify(asked)}`);
+  assert.equal(
+    asked.length,
+    1,
+    `expected one read, saw ${JSON.stringify(asked)}`,
+  );
   const [address] = asked;
   const url = new URL(address, 'http://albedo.invalid');
   return { path: url.pathname, query: url.searchParams };
@@ -36,7 +49,13 @@ test('a usage read asks for its days and offset, and nothing else', async (t) =>
   await api.getUsage(7, -360);
   const { path, query } = read(asked);
   assert.equal(path, '/api/usage');
-  assert.deepEqual([...query], [['days', '7'], ['utc_offset_minutes', '-360']]);
+  assert.deepEqual(
+    [...query],
+    [
+      ['days', '7'],
+      ['utc_offset_minutes', '-360'],
+    ],
+  );
 });
 
 test('a provider narrows the read, and its empty account is a filter of its own', async (t) => {
@@ -72,7 +91,13 @@ test('an account without its provider is not asked for', async (t) => {
 });
 
 test('limits come from the server read, and a daemon that polls none sends null', async (t) => {
-  const limit = { provider: 'anthropic', account_id: 'me@example.com', limit_id: 'five_hour', label: '5 hour', used_percent: 40 };
+  const limit = {
+    provider: 'anthropic',
+    account_id: 'me@example.com',
+    limit_id: 'five_hour',
+    label: '5 hour',
+    used_percent: 40,
+  };
   let asked = stub(t, { quota: [limit] });
   assert.deepEqual(await api.getLimits(), [limit]);
   assert.equal(read(asked).path, '/api/server');

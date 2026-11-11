@@ -58,7 +58,10 @@
     return q;
   }
 
-  function patchQueue(sessionId: string, patch: Partial<SessionCompactionQueue>) {
+  function patchQueue(
+    sessionId: string,
+    patch: Partial<SessionCompactionQueue>,
+  ) {
     queues.set(sessionId, { ...queueFor(sessionId), ...patch });
   }
 
@@ -82,7 +85,12 @@
     inline?: boolean;
   } = $props();
 
-  const DEFAULT_STRATEGIES = ['rolling', 'coding-lcm', 'persistent-agent', 'snapcompact'];
+  const DEFAULT_STRATEGIES = [
+    'rolling',
+    'coding-lcm',
+    'persistent-agent',
+    'snapcompact',
+  ];
 
   let open = $state(false);
   let hoveredSeg = $state<SegmentKey | null>(null);
@@ -92,10 +100,19 @@
   const shown = $derived(!inline && open);
   const shownModel = $derived(shownModelFor(session));
   const working = $derived(busy(session));
-  const queue = $derived<SessionCompactionQueue>(queues.get(sessionId) ?? { compact: false, inflight: false, lastState: 'idle', error: '' });
+  const queue = $derived<SessionCompactionQueue>(
+    queues.get(sessionId) ?? {
+      compact: false,
+      inflight: false,
+      lastState: 'idle',
+      error: '',
+    },
+  );
 
   // Context fill, prepared sections summary, and cache fade.
-  let windowInfo = $state<{ model: string | null; read: ContextWindow } | null>(null);
+  let windowInfo = $state<{ model: string | null; read: ContextWindow } | null>(
+    null,
+  );
   let summary = $state<ContextSummary | null>(null);
   let strategies = $state<string[]>([]);
   let chosenStrategy = $state<string | null>(null);
@@ -126,7 +143,10 @@
         if (signal?.aborted) return;
         windowInfo = { model: usedModel, read };
         if (!editingWindow && queue.window === undefined) {
-          windowDraft = read.source === 'session' && read.context_window ? shortCount(read.context_window) : '';
+          windowDraft =
+            read.source === 'session' && read.context_window
+              ? shortCount(read.context_window)
+              : '';
         }
       })
       .catch(() => {});
@@ -191,7 +211,12 @@
     const isBusy = working;
     const current = queues.get(sid);
     if (isBusy || !current || current.inflight) return;
-    if (current.window === undefined && current.strategy === undefined && !current.compact) return;
+    if (
+      current.window === undefined &&
+      current.strategy === undefined &&
+      !current.compact
+    )
+      return;
     untrack(() => {
       void flushQueue(sid);
     });
@@ -203,7 +228,12 @@
     const nextWindow = current.window;
     const nextStrategy = current.strategy;
     const shouldCompact = current.compact;
-    if (nextWindow === undefined && nextStrategy === undefined && !shouldCompact) return;
+    if (
+      nextWindow === undefined &&
+      nextStrategy === undefined &&
+      !shouldCompact
+    )
+      return;
 
     clearTimeout(current.timer);
     patchQueue(sid, { inflight: true, error: '', lastState: 'idle' });
@@ -214,12 +244,28 @@
         patchQueue(sid, { window: undefined });
       }
       if (shouldCompact) {
-        const targetStrategy = nextStrategy ?? (sid === session.id ? (chosenStrategy ?? effectiveStrategy ?? undefined) : undefined);
+        const targetStrategy =
+          nextStrategy ??
+          (sid === session.id
+            ? (chosenStrategy ?? effectiveStrategy ?? undefined)
+            : undefined);
         const res = await compactSession(sid, targetStrategy);
-        if (res.effective_strategy && sid === session.id) chosenStrategy = res.effective_strategy;
-        const finishState = res.state === 'compacted' ? 'compacted' : res.state === 'unchanged' ? 'unchanged' : 'failed';
-        const errorMsg = res.state === 'failed' ? (res.failure?.detail ?? 'compaction failed') : '';
-        const timer = setTimeout(() => patchQueue(sid, { lastState: 'idle' }), 2400);
+        if (res.effective_strategy && sid === session.id)
+          chosenStrategy = res.effective_strategy;
+        const finishState =
+          res.state === 'compacted'
+            ? 'compacted'
+            : res.state === 'unchanged'
+              ? 'unchanged'
+              : 'failed';
+        const errorMsg =
+          res.state === 'failed'
+            ? (res.failure?.detail ?? 'compaction failed')
+            : '';
+        const timer = setTimeout(
+          () => patchQueue(sid, { lastState: 'idle' }),
+          2400,
+        );
         patchQueue(sid, {
           strategy: undefined,
           compact: false,
@@ -229,10 +275,15 @@
           timer,
         });
       } else if (nextStrategy !== undefined) {
-        await configureSession(sid, { selection: { extensions: { [nextStrategy]: true } } });
+        await configureSession(sid, {
+          selection: { extensions: { [nextStrategy]: true } },
+        });
         const reloaded = await reloadSession(sid, 'session');
         if (reloaded.session?.state === 'failed') {
-          throw new Error(reloaded.session.failure?.detail ?? 'failed to reload session extensions');
+          throw new Error(
+            reloaded.session.failure?.detail ??
+              'failed to reload session extensions',
+          );
         }
         patchQueue(sid, { strategy: undefined, inflight: false });
       } else {
@@ -249,7 +300,10 @@
         return;
       }
       const message = (error as Error).message ?? String(error);
-      const timer = setTimeout(() => patchQueue(sid, { lastState: 'idle' }), 2400);
+      const timer = setTimeout(
+        () => patchQueue(sid, { lastState: 'idle' }),
+        2400,
+      );
       patchQueue(sid, {
         window: undefined,
         strategy: undefined,
@@ -270,7 +324,10 @@
     if (!usage) return;
     const at = nextFade(usage, now);
     if (at === null) return;
-    const timer = setTimeout(() => (now = Date.now()), Math.min(at - Date.now() + 50, 2 ** 31 - 1));
+    const timer = setTimeout(
+      () => (now = Date.now()),
+      Math.min(at - Date.now() + 50, 2 ** 31 - 1),
+    );
     return () => clearTimeout(timer);
   });
 
@@ -287,11 +344,20 @@
   const tokens = $derived(usage && !unknown ? contextTokens(usage) : null);
   const size = $derived.by(() => {
     if (queue.window !== undefined) {
-      return queue.window ?? windowInfo?.read.model_context_tokens ?? (usage && !unknown ? usage.context_window_tokens : null);
+      return (
+        queue.window ??
+        windowInfo?.read.model_context_tokens ??
+        (usage && !unknown ? usage.context_window_tokens : null)
+      );
     }
-    return windowInfo?.read.effective_context_tokens ?? (usage && !unknown ? usage.context_window_tokens : null);
+    return (
+      windowInfo?.read.effective_context_tokens ??
+      (usage && !unknown ? usage.context_window_tokens : null)
+    );
   });
-  const percent = $derived(tokens !== null && size ? share(tokens, size) : null);
+  const percent = $derived(
+    tokens !== null && size ? share(tokens, size) : null,
+  );
   const cached = $derived(usage && !unknown ? cachedNow(usage, now) : null);
   const warm = $derived(usage && !unknown ? isCacheWarm(usage, now) : false);
   const expiryAt = $derived(usage && !unknown ? cacheExpiryAt(usage) : null);
@@ -322,17 +388,34 @@
     warm ? 'cache warm: how long the provider holds it' : 'cache expired',
   );
 
-  const triggerFreePct = $derived(summary?.compaction?.trigger_free_percent ?? (100 - NEAR));
+  const triggerFreePct = $derived(
+    summary?.compaction?.trigger_free_percent ?? 100 - NEAR,
+  );
   const compactPct = $derived(Math.max(10, Math.min(95, 100 - triggerFreePct)));
-  const compactAtTokens = $derived(size ? Math.round((size * compactPct) / 100) : null);
-  const untilCompactTokens = $derived(tokens !== null && compactAtTokens !== null ? Math.max(0, compactAtTokens - tokens) : null);
+  const compactAtTokens = $derived(
+    size ? Math.round((size * compactPct) / 100) : null,
+  );
+  const untilCompactTokens = $derived(
+    tokens !== null && compactAtTokens !== null
+      ? Math.max(0, compactAtTokens - tokens)
+      : null,
+  );
 
-  const segments = $derived(tokens !== null && tokens > 0 ? computeSegments(tokens, summary, entries) : []);
-  const activeSeg = $derived(hoveredSeg ? (segments.find((s) => s.key === hoveredSeg) ?? null) : null);
+  const segments = $derived(
+    tokens !== null && tokens > 0
+      ? computeSegments(tokens, summary, entries)
+      : [],
+  );
+  const activeSeg = $derived(
+    hoveredSeg ? (segments.find((s) => s.key === hoveredSeg) ?? null) : null,
+  );
 
-  const strategyOptions = $derived(strategies.length ? strategies : DEFAULT_STRATEGIES);
+  const strategyOptions = $derived(
+    strategies.length ? strategies : DEFAULT_STRATEGIES,
+  );
   const effectiveStrategy = $derived.by(() => {
-    const ext = (session as Partial<components['schemas']['Session']>).selection?.effective?.extensions;
+    const ext = (session as Partial<components['schemas']['Session']>).selection
+      ?.effective?.extensions;
     if (!ext) return null;
     return strategyOptions.find((id) => ext[id]) ?? null;
   });
@@ -346,7 +429,8 @@
   const customWindow = $derived(
     queue.window !== undefined
       ? queue.window !== null
-      : windowInfo?.read.source === 'session' && windowInfo.read.context_window !== null,
+      : windowInfo?.read.source === 'session' &&
+          windowInfo.read.context_window !== null,
   );
   const defaultPlaceholder = $derived(
     windowInfo?.read.model_context_tokens
@@ -355,13 +439,20 @@
         ? shortCount(size)
         : 'default',
   );
-  const isCompacting = $derived((queue.inflight && queue.compact) || session.status?.phase === 'compacting');
+  const isCompacting = $derived(
+    (queue.inflight && queue.compact) || session.status?.phase === 'compacting',
+  );
   const stubView = $derived.by(() => {
-    if (isCompacting) return { state: 'compacting', top: '(>_<)', sub: 'compacting' };
-    if (queue.compact) return { state: 'queued', top: '( · ω · )', sub: 'queued' };
-    if (queue.lastState === 'compacted') return { state: 'compacted', top: '✓', sub: 'compacted' };
-    if (queue.lastState === 'unchanged') return { state: 'unchanged', top: '—', sub: 'unchanged' };
-    if (queue.lastState === 'failed') return { state: 'failed', top: '!', sub: 'failed' };
+    if (isCompacting)
+      return { state: 'compacting', top: '(>_<)', sub: 'compacting' };
+    if (queue.compact)
+      return { state: 'queued', top: '( · ω · )', sub: 'queued' };
+    if (queue.lastState === 'compacted')
+      return { state: 'compacted', top: '✓', sub: 'compacted' };
+    if (queue.lastState === 'unchanged')
+      return { state: 'unchanged', top: '—', sub: 'unchanged' };
+    if (queue.lastState === 'failed')
+      return { state: 'failed', top: '!', sub: 'failed' };
     return { state: 'idle', top: '✂', sub: 'compact' };
   });
 
@@ -369,7 +460,9 @@
   // it belongs to. The figure for one call stays in the ledger and is never
   // shown. The total is not a measurement of this model, so it can show when the
   // model has no measurement.
-  const charge = $derived(usage?.spent == null ? null : formatCharge(usage.spent.usd));
+  const charge = $derived(
+    usage?.spent == null ? null : formatCharge(usage.spent.usd),
+  );
   const chargeTitle = $derived(
     usage?.spent == null
       ? ''
@@ -381,9 +474,11 @@
     !usage && charge === null
       ? null
       : (percent === null
-          ? tokens === null ? 'context unknown' : `${shortCount(tokens)} tokens in context`
+          ? tokens === null
+            ? 'context unknown'
+            : `${shortCount(tokens)} tokens in context`
           : `${shortCount(tokens!)} of ${shortCount(size!)} tokens${cached === null ? '' : ` · ${shortCount(cached)} cached`}`) +
-        (charge === null ? '' : ` · ${charge}`),
+          (charge === null ? '' : ` · ${charge}`),
   );
   const RING = 2 * Math.PI * 5;
 
@@ -392,7 +487,12 @@
     let offset = 0;
     return segments.map((seg) => {
       const len = RING * Math.min(1, seg.tokens / size);
-      const arc = { key: seg.key, len, offset, color: warm ? seg.color : 'var(--faint)' };
+      const arc = {
+        key: seg.key,
+        len,
+        offset,
+        color: warm ? seg.color : 'var(--faint)',
+      };
       offset += len;
       return arc;
     });
@@ -408,8 +508,17 @@
   }
 
   function parseWindowTokens(raw: string): number | null | undefined {
-    const cleaned = raw.trim().toLowerCase().replace(/[,_\s]/g, '');
-    if (!cleaned || cleaned === 'default' || cleaned === 'reset' || cleaned === 'off') return null;
+    const cleaned = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[,_\s]/g, '');
+    if (
+      !cleaned ||
+      cleaned === 'default' ||
+      cleaned === 'reset' ||
+      cleaned === 'off'
+    )
+      return null;
     const match = cleaned.match(/^(\d+(?:\.\d+)?)(k|m)?$/);
     if (!match) return undefined;
     const mult = match[2] === 'm' ? 1_000_000 : match[2] === 'k' ? 1_000 : 1;
@@ -477,13 +586,17 @@
   {#if percent !== null && size !== null && tokens !== null && segments.length > 0}
     {@const windowShare = Math.min(1, tokens / size)}
     <div class="m2-head">
-      <span class="fill"><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span>
+      <span class="fill"
+        ><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span
+      >
       <span class="stats">
         {#if charge}
           <span class="cost" title={chargeTitle}>{charge}</span>
         {/if}
         {#if ttlBadgeText}
-          <span class="ttl-badge" class:warm title={ttlBadgeTitle}>{ttlBadgeText}</span>
+          <span class="ttl-badge" class:warm title={ttlBadgeTitle}
+            >{ttlBadgeText}</span
+          >
         {/if}
       </span>
     </div>
@@ -493,14 +606,17 @@
         class:has-hover={activeSeg !== null}
         role="presentation"
         onpointerenter={(e) => {
-          if (e.pointerType === 'mouse' && !hoveredSeg && segments.length > 0) hoveredSeg = segments[0].key;
+          if (e.pointerType === 'mouse' && !hoveredSeg && segments.length > 0)
+            hoveredSeg = segments[0].key;
         }}
         onpointerleave={(e) => {
           if (e.pointerType === 'mouse') hoveredSeg = null;
         }}
       >
         {#each segments as seg (seg.key)}
-          {@const widthPct = activeSeg ? seg.perceptualPct : seg.perceptualPct * windowShare}
+          {@const widthPct = activeSeg
+            ? seg.perceptualPct
+            : seg.perceptualPct * windowShare}
           <div
             class="seg"
             class:active={activeSeg?.key === seg.key}
@@ -511,21 +627,36 @@
               if (e.pointerType === 'mouse') hoveredSeg = seg.key;
             }}
             onpointerup={(e) => {
-              hoveredSeg = e.pointerType === 'mouse' ? seg.key : hoveredSeg === seg.key ? null : seg.key;
+              hoveredSeg =
+                e.pointerType === 'mouse'
+                  ? seg.key
+                  : hoveredSeg === seg.key
+                    ? null
+                    : seg.key;
             }}
           ></div>
         {/each}
         <div class="compact-zone" style:width="{100 - compactPct}%"></div>
       </div>
-      <span class="m2-status" style:color={activeSeg ? activeSeg.color : 'var(--muted)'} style:font-weight={activeSeg ? '600' : '400'}>
+      <span
+        class="m2-status"
+        style:color={activeSeg ? activeSeg.color : 'var(--muted)'}
+        style:font-weight={activeSeg ? '600' : '400'}
+      >
         {#if activeSeg}
-          {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round((activeSeg.tokens / tokens) * 100) || '<1'}%)
+          {activeSeg.label} · {shortCount(activeSeg.tokens)} ({Math.round(
+            (activeSeg.tokens / tokens) * 100,
+          ) || '<1'}%)
         {:else if untilCompactTokens !== null}
           {shortCount(untilCompactTokens)} until compaction
         {/if}
       </span>
       {#if compactAtTokens !== null}
-        <span class="compact-lbl" class:hidden={activeSeg !== null} style:left="{compactPct}%">
+        <span
+          class="compact-lbl"
+          class:hidden={activeSeg !== null}
+          style:left="{compactPct}%"
+        >
           {shortCount(compactAtTokens)}
         </span>
       {/if}
@@ -550,7 +681,12 @@
           <span class="chev" aria-hidden="true">▾</span>
         </button>
         {#if strategyOpen}
-          <div class="dd-menu" class:up={!down && !inline} role="listbox" aria-label="compaction strategy">
+          <div
+            class="dd-menu"
+            class:up={!down && !inline}
+            role="listbox"
+            aria-label="compaction strategy"
+          >
             {#each strategyOptions as id (id)}
               <button
                 type="button"
@@ -576,8 +712,10 @@
             placeholder={defaultPlaceholder}
             aria-label="Compaction window"
             onfocus={() => (editingWindow = true)}
-            oninput={(e) => (windowDraft = (e.currentTarget as HTMLInputElement).value)}
-            onblur={(e) => applyWindow((e.currentTarget as HTMLInputElement).value)}
+            oninput={(e) =>
+              (windowDraft = (e.currentTarget as HTMLInputElement).value)}
+            onblur={(e) =>
+              applyWindow((e.currentTarget as HTMLInputElement).value)}
             onkeydown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -594,8 +732,8 @@
               onclick={(e) => {
                 e.preventDefault();
                 applyWindow('default');
-              }}
-            >×</button>
+              }}>×</button
+            >
           {/if}
         </span>
       </label>
@@ -604,7 +742,10 @@
       type="button"
       class="v-stub state-{stubView.state}"
       disabled={isCompacting}
-      title={queue.error || (queue.compact ? 'Queued for when the turn finishes (click to cancel)' : 'Compact session context')}
+      title={queue.error ||
+        (queue.compact
+          ? 'Queued for when the turn finishes (click to cancel)'
+          : 'Compact session context')}
       onclick={runCompact}
     >
       <span class="v-top">{stubView.top}</span>
@@ -657,7 +798,14 @@
             />
           {/each}
         {:else if percent !== null}
-          <circle cx="7" cy="7" r="5" class="fill" stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}" transform="rotate(-90 7 7)" />
+          <circle
+            cx="7"
+            cy="7"
+            r="5"
+            class="fill"
+            stroke-dasharray="{(RING * Math.min(percent, 100)) / 100} {RING}"
+            transform="rotate(-90 7 7)"
+          />
         {/if}
       </svg>
       <span class="share">{percent === null ? '—' : `${percent}%`}</span>
@@ -715,7 +863,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .context-chip.cold {
     color: var(--faint);
@@ -744,7 +894,10 @@
     opacity: 0.2;
   }
   .seg-arc {
-    transition: stroke-dasharray 240ms ease, stroke-dashoffset 240ms ease, stroke 200ms ease;
+    transition:
+      stroke-dasharray 240ms ease,
+      stroke-dashoffset 240ms ease,
+      stroke 200ms ease;
   }
   .fill {
     stroke: currentColor;
@@ -763,7 +916,9 @@
     white-space: nowrap;
     background: var(--surface);
     border-radius: 8px;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.26), inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+    box-shadow:
+      0 8px 24px rgb(0 0 0 / 0.26),
+      inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
   }
   .tip.down {
     top: calc(100% + 5px);
@@ -851,7 +1006,10 @@
     height: 100%;
     min-width: 2px;
     border-radius: 5.5px;
-    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease, opacity 120ms ease;
+    transition:
+      width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 120ms ease,
+      opacity 120ms ease;
   }
   .m2-track.has-hover > .seg {
     opacity: 0.42;
@@ -865,7 +1023,8 @@
     top: 2.5px;
     right: 2.5px;
     bottom: 2.5px;
-    border-left: 1.5px dashed color-mix(in oklab, var(--danger) 80%, transparent);
+    border-left: 1.5px dashed
+      color-mix(in oklab, var(--danger) 80%, transparent);
     background: repeating-linear-gradient(
       -45deg,
       color-mix(in oklab, var(--danger) 15%, transparent) 0 3.5px,
@@ -873,7 +1032,9 @@
     );
     border-radius: 0 5.5px 5.5px 0;
     pointer-events: none;
-    transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      opacity 160ms ease,
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .m2-track.has-hover .compact-zone {
     opacity: 0;
@@ -947,7 +1108,8 @@
     background: var(--field);
   }
   .pill-ctrl:focus-within {
-    box-shadow: inset 0 0 0 1.2px color-mix(in oklab, var(--accent) 55%, transparent);
+    box-shadow: inset 0 0 0 1.2px
+      color-mix(in oklab, var(--accent) 55%, transparent);
   }
   .pill-ctrl .chev {
     color: var(--muted);
@@ -1003,7 +1165,9 @@
     padding: 3px;
     background: var(--surface);
     border-radius: 8px;
-    box-shadow: 0 8px 22px rgb(0 0 0 / 0.32), inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+    box-shadow:
+      0 8px 22px rgb(0 0 0 / 0.32),
+      inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -1054,7 +1218,9 @@
     border: 0;
     border-radius: 0 9px 9px 0;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .v-stub:hover:not(:disabled) {
     background: color-mix(in oklab, var(--accent) 18%, var(--field));

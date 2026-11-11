@@ -7,11 +7,19 @@
 
 refresh_async(Account, Job) ->
     Name = list_to_atom("albedo_codex_models_" ++ integer_to_list(erlang:phash2(Account))),
-    Pid = spawn(fun() -> receive go -> Job() end end),
+    Pid = spawn(fun() ->
+        receive
+            go -> Job()
+        end
+    end),
     try register(Name, Pid) of
-        true -> Pid ! go, nil
+        true ->
+            Pid ! go,
+            nil
     catch
-        _:_ -> exit(Pid, kill), nil
+        _:_ ->
+            exit(Pid, kill),
+            nil
     end.
 
 read(Home) ->
@@ -28,12 +36,19 @@ write(Home, Encoded) ->
 
 get(Url, Headers) ->
     NativeHeaders = [{text(Name), text(Value)} || {Name, Value} <- Headers],
-    case albedo_http:get(text(Url), [{"user-agent", "albedo"} | NativeHeaders], ?TIMEOUT_MS, 10000) of
+    case
+        albedo_http:get(text(Url), [{"user-agent", "albedo"} | NativeHeaders], ?TIMEOUT_MS, 10000)
+    of
         {ok, {Status, ResponseHeaders, Body}} when byte_size(Body) =< ?MAX_BYTES ->
-            {ok, {response, Status,
-                [{unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
-                 || {Name, Value} <- ResponseHeaders], Body}};
-        _ -> {error, nil}
+            {ok,
+                {response, Status,
+                    [
+                        {unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
+                     || {Name, Value} <- ResponseHeaders
+                    ],
+                    Body}};
+        _ ->
+            {error, nil}
     end.
 
 text(Value) when is_binary(Value) -> binary_to_list(Value);

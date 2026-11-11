@@ -18,7 +18,11 @@
   // The wheel scrolls the strip sideways, and the shown tab stays in view.
   function sideways(node: HTMLElement) {
     const wheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || node.scrollWidth <= node.clientWidth) return;
+      if (
+        Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
+        node.scrollWidth <= node.clientWidth
+      )
+        return;
       event.preventDefault();
       node.scrollLeft += event.deltaY;
     };
@@ -38,7 +42,13 @@
 </script>
 
 <div class="tabs" class:slim={prefs.compactBars} data-tile={tabs.id}>
-  <div class="strip" role="tablist" aria-label="tabs" bind:this={strip} {@attach sideways}>
+  <div
+    class="strip"
+    role="tablist"
+    aria-label="tabs"
+    bind:this={strip}
+    {@attach sideways}
+  >
     {#each tabs.children as child (child.id)}
       {@const name = tileTitle(child, board.windows)}
       {@const active = child.id === tabs.active}
@@ -47,7 +57,10 @@
         {#if board.naming === child.id}
           <NameField
             value={child.name ?? ''}
-            placeholder={tileTitle({ ...child, name: undefined }, board.windows)}
+            placeholder={tileTitle(
+              { ...child, name: undefined },
+              board.windows,
+            )}
             label="Tab name"
             ondone={(next) => {
               board.naming = null;
@@ -61,15 +74,30 @@
             title={name}
             data-dock-window={window}
             data-dock-tile={window ? undefined : child.id}
-            onclick={() => (board.activate(tabs.id, child.id), board.select(window ?? windows(child)[0]))}
+            onclick={() => (
+              board.activate(tabs.id, child.id),
+              board.select(window ?? windows(child)[0])
+            )}
             ondblclick={() => (board.naming = child.id)}
           >
             <span class="name">{name}</span>
           </button>
         {/if}
         {#if window}
-          <button class="drop" aria-label="close {name}" title="close" onclick={() => board.remove(window)}>
-            <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+          <button
+            class="drop"
+            aria-label="close {name}"
+            title="close"
+            onclick={() => board.remove(window)}
+          >
+            <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"
+              ><path
+                d="m4.5 4.5 7 7M11.5 4.5l-7 7"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              /></svg
+            >
           </button>
         {/if}
       </span>
@@ -78,7 +106,14 @@
   <div class="view">
     {#each tabs.children as child (child.id)}
       {@const shown = child.id === tabs.active}
-      <div class="page" class:shown class:tiled={child.kind !== 'leaf'} inert={!shown}><TileView {board} tile={child} headed={false} /></div>
+      <div
+        class="page"
+        class:shown
+        class:tiled={child.kind !== 'leaf'}
+        inert={!shown}
+      >
+        <TileView {board} tile={child} headed={false} />
+      </div>
     {/each}
   </div>
 </div>
@@ -114,7 +149,9 @@
     max-width: 220px;
     color: var(--muted);
     border-radius: 9px 9px 0 0;
-    transition: color 120ms ease, background-color 120ms ease;
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
   }
   .tab:hover {
     color: var(--text);

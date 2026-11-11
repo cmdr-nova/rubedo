@@ -1,7 +1,5 @@
 {
-  "include": [
-    "priv/python"
-  ],
+  "include": ["priv/python"],
   "pythonVersion": "3.11",
   "executionEnvironments": [
     {

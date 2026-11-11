@@ -27,7 +27,27 @@ import { providerName } from './usage';
 // colours never reach the page.
 
 /** The files that are imported, by the name the tables below use. */
-const MARKS: Record<string, string> = { alibaba, antigravity, bedrock, claude, deepseek, gemini, githubcopilot, grok, kimi, meta, minimax, mistral, ollama, openai, opencode, openrouter, qwen, vertexai, zhipu };
+const MARKS: Record<string, string> = {
+  alibaba,
+  antigravity,
+  bedrock,
+  claude,
+  deepseek,
+  gemini,
+  githubcopilot,
+  grok,
+  kimi,
+  meta,
+  minimax,
+  mistral,
+  ollama,
+  openai,
+  opencode,
+  openrouter,
+  qwen,
+  vertexai,
+  zhipu,
+};
 
 /**
  * The mark for a model, from the name it was recorded under: the family a
@@ -70,7 +90,8 @@ const PROVIDER_MARKS: Record<string, string> = {
 
 /** The mark for a model name, or null when its family is not one of these. */
 export function modelMark(model: string): string | null {
-  for (const [pattern, mark] of MODEL_MARKS) if (pattern.test(model)) return mark;
+  for (const [pattern, mark] of MODEL_MARKS)
+    if (pattern.test(model)) return mark;
   return null;
 }
 

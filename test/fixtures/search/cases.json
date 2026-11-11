@@ -6,10 +6,7 @@
       "items": [
         {
           "id": "tree",
-          "fields": [
-            "improve web agents tree view",
-            "albedo"
-          ]
+          "fields": ["improve web agents tree view", "albedo"]
         },
         {
           "id": "cdn",
@@ -27,21 +24,12 @@
         },
         {
           "id": "meow",
-          "fields": [
-            "meow hi",
-            "albedo"
-          ]
+          "fields": ["meow hi", "albedo"]
         }
       ],
-      "want": [
-        "meow"
-      ],
+      "want": ["meow"],
       "want_hits": {
-        "meow": [
-          0,
-          1,
-          3
-        ]
+        "meow": [0, 1, 3]
       }
     },
     {
@@ -50,10 +38,7 @@
       "items": [
         {
           "id": "tree",
-          "fields": [
-            "improve web agents tree view",
-            "albedo"
-          ]
+          "fields": ["improve web agents tree view", "albedo"]
         },
         {
           "id": "patch",
@@ -64,22 +49,12 @@
         },
         {
           "id": "last",
-          "fields": [
-            "can u get the last user message in session 01",
-            "swift"
-          ]
+          "fields": ["can u get the last user message in session 01", "swift"]
         }
       ],
-      "want": [
-        "patch",
-        "last"
-      ],
+      "want": ["patch", "last"],
       "want_hits": {
-        "patch": [
-          28,
-          30,
-          33
-        ]
+        "patch": [28, 30, 33]
       }
     },
     {
@@ -88,36 +63,20 @@
       "items": [
         {
           "id": "scattered",
-          "fields": [
-            "yellow elephant hat",
-            "/work/alpha"
-          ]
+          "fields": ["yellow elephant hat", "/work/alpha"]
         },
         {
           "id": "literal",
-          "fields": [
-            "yeh",
-            "/work/beta"
-          ]
+          "fields": ["yeh", "/work/beta"]
         },
         {
           "id": "detail",
-          "fields": [
-            "other",
-            "/work/yeh-notes"
-          ]
+          "fields": ["other", "/work/yeh-notes"]
         }
       ],
-      "want": [
-        "literal",
-        "detail"
-      ],
+      "want": ["literal", "detail"],
       "want_hits": {
-        "literal": [
-          0,
-          1,
-          2
-        ]
+        "literal": [0, 1, 2]
       }
     },
     {
@@ -126,36 +85,21 @@
       "items": [
         {
           "id": "toggle",
-          "fields": [
-            "toggle sessions"
-          ]
+          "fields": ["toggle sessions"]
         },
         {
           "id": "new",
-          "fields": [
-            "new session"
-          ]
+          "fields": ["new session"]
         },
         {
           "id": "board",
-          "fields": [
-            "new board"
-          ]
+          "fields": ["new board"]
         }
       ],
-      "want": [
-        "new",
-        "toggle"
-      ],
+      "want": ["new", "toggle"],
       "want_hits": {
-        "new": [
-          0,
-          4
-        ],
-        "toggle": [
-          13,
-          14
-        ]
+        "new": [0, 4],
+        "toggle": [13, 14]
       }
     },
     {
@@ -164,42 +108,25 @@
       "items": [
         {
           "id": "new-session",
-          "fields": [
-            "new session"
-          ]
+          "fields": ["new session"]
         },
         {
           "id": "next-board",
-          "fields": [
-            "next board"
-          ]
+          "fields": ["next board"]
         },
         {
           "id": "new-board",
-          "fields": [
-            "new board"
-          ]
+          "fields": ["new board"]
         },
         {
           "id": "fit",
-          "fields": [
-            "fit all windows"
-          ]
+          "fields": ["fit all windows"]
         }
       ],
-      "want": [
-        "next-board",
-        "new-board"
-      ],
+      "want": ["next-board", "new-board"],
       "want_hits": {
-        "next-board": [
-          0,
-          5
-        ],
-        "new-board": [
-          0,
-          4
-        ]
+        "next-board": [0, 5],
+        "new-board": [0, 4]
       }
     },
     {
@@ -208,36 +135,20 @@
       "items": [
         {
           "id": "opus",
-          "fields": [
-            "claude-opus-4-6",
-            "claude-personal"
-          ]
+          "fields": ["claude-opus-4-6", "claude-personal"]
         },
         {
           "id": "sonnet",
-          "fields": [
-            "claude-sonnet-4-6",
-            "claude-personal"
-          ]
+          "fields": ["claude-sonnet-4-6", "claude-personal"]
         },
         {
           "id": "haiku",
-          "fields": [
-            "claude-haiku-4-5",
-            "claude-personal"
-          ]
+          "fields": ["claude-haiku-4-5", "claude-personal"]
         }
       ],
-      "want": [
-        "sonnet"
-      ],
+      "want": ["sonnet"],
       "want_hits": {
-        "sonnet": [
-          0,
-          7,
-          14,
-          16
-        ]
+        "sonnet": [0, 7, 14, 16]
       }
     },
     {
@@ -246,31 +157,16 @@
       "items": [
         {
           "id": "sonnet",
-          "fields": [
-            "claude-sonnet-4-6",
-            "claude-personal"
-          ]
+          "fields": ["claude-sonnet-4-6", "claude-personal"]
         },
         {
           "id": "opus",
-          "fields": [
-            "claude-opus-4-6",
-            "claude-personal"
-          ]
+          "fields": ["claude-opus-4-6", "claude-personal"]
         }
       ],
-      "want": [
-        "opus"
-      ],
+      "want": ["opus"],
       "want_hits": {
-        "opus": [
-          7,
-          8,
-          9,
-          10,
-          12,
-          14
-        ]
+        "opus": [7, 8, 9, 10, 12, 14]
       }
     },
     {
@@ -279,23 +175,14 @@
       "items": [
         {
           "id": "zen",
-          "fields": [
-            "gemini-4-argon",
-            "opencode-zen"
-          ]
+          "fields": ["gemini-4-argon", "opencode-zen"]
         },
         {
           "id": "go",
-          "fields": [
-            "gemini-4-argon",
-            "opencode-go"
-          ]
+          "fields": ["gemini-4-argon", "opencode-go"]
         }
       ],
-      "want": [
-        "go",
-        "zen"
-      ]
+      "want": ["go", "zen"]
     },
     {
       "name": "paths: pa matches ~/proj/albedo via path segment initials",
@@ -303,176 +190,161 @@
       "items": [
         {
           "id": "tangled",
-          "fields": [
-            "~/proj/tangled"
-          ]
+          "fields": ["~/proj/tangled"]
         },
         {
           "id": "albedo",
-          "fields": [
-            "~/proj/albedo"
-          ]
+          "fields": ["~/proj/albedo"]
         },
         {
           "id": "madoromi",
-          "fields": [
-            "~/proj/madoromi"
-          ]
+          "fields": ["~/proj/madoromi"]
         }
       ],
-      "want": [
-        "albedo"
-      ],
+      "want": ["albedo"],
       "want_hits": {
-        "albedo": [
-          2,
-          7
-        ]
+        "albedo": [2, 7]
       }
     },
     {
       "name": "unicode: japanese exact, prefix, and later-word matches",
       "query": "日本語",
       "items": [
-        {"id": "later", "fields": ["learn 日本語"]},
-        {"id": "prefix", "fields": ["日本語の検索"]},
-        {"id": "other", "fields": ["中国語"]},
-        {"id": "exact", "fields": ["日本語"]}
+        { "id": "later", "fields": ["learn 日本語"] },
+        { "id": "prefix", "fields": ["日本語の検索"] },
+        { "id": "other", "fields": ["中国語"] },
+        { "id": "exact", "fields": ["日本語"] }
       ],
       "want": ["exact", "prefix", "later"],
-      "want_hits": {"exact": [0, 1, 2], "prefix": [0, 1, 2], "later": [6, 7, 8]}
+      "want_hits": {
+        "exact": [0, 1, 2],
+        "prefix": [0, 1, 2],
+        "later": [6, 7, 8]
+      }
     },
     {
       "name": "unicode: accented letters case-fold without dropping accents",
       "query": "café",
       "items": [
-        {"id": "plain", "fields": ["cafe"]},
-        {"id": "prefix", "fields": ["café notes"]},
-        {"id": "exact", "fields": ["CAFÉ"]}
+        { "id": "plain", "fields": ["cafe"] },
+        { "id": "prefix", "fields": ["café notes"] },
+        { "id": "exact", "fields": ["CAFÉ"] }
       ],
       "want": ["exact", "prefix"],
-      "want_hits": {"exact": [0, 1, 2, 3], "prefix": [0, 1, 2, 3]}
+      "want_hits": { "exact": [0, 1, 2, 3], "prefix": [0, 1, 2, 3] }
     },
     {
       "name": "punctuation: c++ stays distinct from c and c#",
       "query": "c++",
       "items": [
-        {"id": "c", "fields": ["c compiler"]},
-        {"id": "sharp", "fields": ["c# compiler"]},
-        {"id": "later", "fields": ["compiler c++"]},
-        {"id": "prefix", "fields": ["c++ compiler"]},
-        {"id": "exact", "fields": ["c++"]}
+        { "id": "c", "fields": ["c compiler"] },
+        { "id": "sharp", "fields": ["c# compiler"] },
+        { "id": "later", "fields": ["compiler c++"] },
+        { "id": "prefix", "fields": ["c++ compiler"] },
+        { "id": "exact", "fields": ["c++"] }
       ],
       "want": ["exact", "prefix", "later"],
-      "want_hits": {"exact": [0, 1, 2], "prefix": [0, 1, 2], "later": [9, 10, 11]}
+      "want_hits": {
+        "exact": [0, 1, 2],
+        "prefix": [0, 1, 2],
+        "later": [9, 10, 11]
+      }
     },
     {
       "name": "unicode: ascii highlights after japanese text",
       "query": "test",
-      "items": [
-        {"id": "jp", "fields": ["日本語 test"]}
-      ],
+      "items": [{ "id": "jp", "fields": ["日本語 test"] }],
       "want": ["jp"],
-      "want_hits": {"jp": [4, 5, 6, 7]}
+      "want_hits": { "jp": [4, 5, 6, 7] }
     },
     {
       "name": "unicode: ascii highlights after astral text",
       "query": "test",
-      "items": [
-        {"id": "astral", "fields": ["𐐀 test"]}
-      ],
+      "items": [{ "id": "astral", "fields": ["𐐀 test"] }],
       "want": ["astral"],
-      "want_hits": {"astral": [2, 3, 4, 5]}
+      "want_hits": { "astral": [2, 3, 4, 5] }
     },
     {
       "name": "unicode: case mapping cannot shift later highlights",
       "query": "test",
-      "items": [
-        {"id": "dotted-i", "fields": ["İ TEST"]}
-      ],
+      "items": [{ "id": "dotted-i", "fields": ["İ TEST"] }],
       "want": ["dotted-i"],
-      "want_hits": {"dotted-i": [2, 3, 4, 5]}
+      "want_hits": { "dotted-i": [2, 3, 4, 5] }
     },
     {
       "name": "unicode: sigma folds independently of word context",
       "query": "ΟΣ",
-      "items": [
-        {"id": "greek", "fields": ["ΟΣ"]}
-      ],
+      "items": [{ "id": "greek", "fields": ["ΟΣ"] }],
       "want": ["greek"],
-      "want_hits": {"greek": [0, 1]}
+      "want_hits": { "greek": [0, 1] }
     },
     {
       "name": "unicode: astral letters case-fold and chain across separators",
       "query": "𐐨m",
-      "items": [
-        {"id": "deseret", "fields": ["𐐀-meow"]}
-      ],
+      "items": [{ "id": "deseret", "fields": ["𐐀-meow"] }],
       "want": ["deseret"],
-      "want_hits": {"deseret": [0, 2]}
+      "want_hits": { "deseret": [0, 2] }
     },
     {
       "name": "unicode: combining marks remain significant",
       "query": "café",
       "items": [
-        {"id": "plain", "fields": ["cafe"]},
-        {"id": "precomposed", "fields": ["café"]},
-        {"id": "combining", "fields": ["café notes"]}
+        { "id": "plain", "fields": ["cafe"] },
+        { "id": "precomposed", "fields": ["café"] },
+        { "id": "combining", "fields": ["café notes"] }
       ],
       "want": ["combining"],
-      "want_hits": {"combining": [0, 1, 2, 3, 4]}
+      "want_hits": { "combining": [0, 1, 2, 3, 4] }
     },
     {
       "name": "unicode: words can match different fields",
       "query": "日本語 café",
       "items": [
-        {"id": "wrong-accent", "fields": ["日本語", "cafe"]},
-        {"id": "both", "fields": ["日本語", "café"]}
+        { "id": "wrong-accent", "fields": ["日本語", "cafe"] },
+        { "id": "both", "fields": ["日本語", "café"] }
       ],
       "want": ["both"],
-      "want_hits": {"both": [0, 1, 2]}
+      "want_hits": { "both": [0, 1, 2] }
     },
     {
       "name": "symbols: astral highlights never split a surrogate pair",
       "query": "🦊",
       "items": [
-        {"id": "later", "fields": ["hello 🦊"]},
-        {"id": "prefix", "fields": ["🦊 notes"]},
-        {"id": "exact", "fields": ["🦊"]},
-        {"id": "other", "fields": ["fox"]}
+        { "id": "later", "fields": ["hello 🦊"] },
+        { "id": "prefix", "fields": ["🦊 notes"] },
+        { "id": "exact", "fields": ["🦊"] },
+        { "id": "other", "fields": ["fox"] }
       ],
       "want": ["exact", "prefix", "later"],
-      "want_hits": {"exact": [0], "prefix": [0], "later": [6]}
+      "want_hits": { "exact": [0], "prefix": [0], "later": [6] }
     },
     {
       "name": "whitespace: unicode separators fold consistently",
       "query": "goargon",
-      "items": [
-        {"id": "go", "fields": ["gemini-4-argon", "opencode-go"]}
-      ],
+      "items": [{ "id": "go", "fields": ["gemini-4-argon", "opencode-go"] }],
       "want": ["go"],
-      "want_hits": {"go": [9, 10, 11, 12, 13]}
+      "want_hits": { "go": [9, 10, 11, 12, 13] }
     },
     {
       "name": "empty: separator-only searches preserve original order",
       "query": " -_:/ ",
       "items": [
-        {"id": "b", "fields": ["beta"]},
-        {"id": "a", "fields": ["alpha"]}
+        { "id": "b", "fields": ["beta"] },
+        { "id": "a", "fields": ["alpha"] }
       ],
       "want": ["b", "a"],
-      "want_hits": {"b": [], "a": []}
+      "want_hits": { "b": [], "a": [] }
     },
     {
       "name": "models: g4a skips an identifier token, not arbitrary letters",
       "query": "g4a",
       "items": [
-        {"id": "other", "fields": ["gpt-4-audio"]},
-        {"id": "gemini", "fields": ["gemini-4-argon"]},
-        {"id": "prose", "fields": ["great four agents"]}
+        { "id": "other", "fields": ["gpt-4-audio"] },
+        { "id": "gemini", "fields": ["gemini-4-argon"] },
+        { "id": "prose", "fields": ["great four agents"] }
       ],
       "want": ["other", "gemini"],
-      "want_hits": {"other": [0, 4, 6], "gemini": [0, 7, 9]}
+      "want_hits": { "other": [0, 4, 6], "gemini": [0, 7, 9] }
     }
   ]
 }

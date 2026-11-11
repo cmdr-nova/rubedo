@@ -18,7 +18,8 @@ interface Entry {
 function load(): { entries: Entry[]; active: string | null } {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '');
-    if (Array.isArray(saved?.entries)) return { entries: saved.entries, active: saved.active ?? null };
+    if (Array.isArray(saved?.entries))
+      return { entries: saved.entries, active: saved.active ?? null };
   } catch {}
   return { entries: [], active: null };
 }
@@ -26,7 +27,8 @@ function load(): { entries: Entry[]; active: string | null } {
 function forgetEarlierLayouts() {
   localStorage.removeItem('albedo.board.v1');
   localStorage.removeItem('albedo.tabs.v1');
-  for (const key of Object.keys(localStorage)) if (key.startsWith('albedo.board.v1:/')) localStorage.removeItem(key);
+  for (const key of Object.keys(localStorage))
+    if (key.startsWith('albedo.board.v1:/')) localStorage.removeItem(key);
 }
 
 class Boards {
@@ -37,19 +39,28 @@ class Boards {
   renaming = $state<string | null>(null);
   tabs = $derived(this.entries.filter((entry) => entry.open));
   closed = $derived(this.entries.filter((entry) => !entry.open));
-  board = $derived(this.active ? (this.#boards.get(this.active) ?? null) : null);
+  board = $derived(
+    this.active ? (this.#boards.get(this.active) ?? null) : null,
+  );
 
   constructor() {
     forgetEarlierLayouts();
     const saved = load();
     for (const entry of saved.entries) this.#get(entry.id);
     this.entries = saved.entries;
-    this.active = this.tabs.some((tab) => tab.id === saved.active) ? saved.active : (this.tabs[0]?.id ?? null);
+    this.active = this.tabs.some((tab) => tab.id === saved.active)
+      ? saved.active
+      : (this.tabs[0]?.id ?? null);
     if (!this.active) this.create();
     // A popped-out window's page reads the boards but never writes them.
     if (!popped)
       $effect.root(() => {
-        $effect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify({ entries: this.entries, active: this.active })));
+        $effect(() =>
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({ entries: this.entries, active: this.active }),
+          ),
+        );
       });
   }
 
@@ -74,7 +85,9 @@ class Boards {
   }
 
   show(id: string) {
-    this.entries = this.entries.map((entry) => (entry.id === id ? { ...entry, open: true } : entry));
+    this.entries = this.entries.map((entry) =>
+      entry.id === id ? { ...entry, open: true } : entry,
+    );
     this.active = id;
   }
 
@@ -90,14 +103,19 @@ class Boards {
 
   rename(id: string, name: string) {
     const trimmed = name.trim();
-    if (trimmed) this.entries = this.entries.map((entry) => (entry.id === id ? { ...entry, name: trimmed } : entry));
+    if (trimmed)
+      this.entries = this.entries.map((entry) =>
+        entry.id === id ? { ...entry, name: trimmed } : entry,
+      );
   }
 
   /** Hides the tab; the board stays and can be reopened. The last tab never closes, so there is always a canvas. */
   close(id: string) {
     if (this.tabs.length < 2) return;
     this.#leave(id);
-    this.entries = this.entries.map((entry) => (entry.id === id ? { ...entry, open: false } : entry));
+    this.entries = this.entries.map((entry) =>
+      entry.id === id ? { ...entry, open: false } : entry,
+    );
   }
 
   delete(id: string) {
@@ -120,7 +138,8 @@ class Boards {
   step(by: 1 | -1) {
     const index = this.tabs.findIndex((tab) => tab.id === this.active);
     if (index < 0 || this.tabs.length < 2) return;
-    this.active = this.tabs[(index + by + this.tabs.length) % this.tabs.length].id;
+    this.active =
+      this.tabs[(index + by + this.tabs.length) % this.tabs.length].id;
   }
 
   /** Moves a tab to sit where another tab is now. */
@@ -129,13 +148,19 @@ class Boards {
     if (!moving || id === onto) return;
     const rest = this.entries.filter((entry) => entry.id !== id);
     const at = rest.findIndex((entry) => entry.id === onto);
-    const after = this.entries.findIndex((entry) => entry.id === id) < this.entries.findIndex((entry) => entry.id === onto);
+    const after =
+      this.entries.findIndex((entry) => entry.id === id) <
+      this.entries.findIndex((entry) => entry.id === onto);
     rest.splice(at + (after ? 1 : 0), 0, moving);
     this.entries = rest;
   }
 
   #sessionBoard(id: string) {
-    return this.tabs.find((tab) => this.#get(tab.id).list.some((node) => node.type === 'session' && node.data.sessionId === id));
+    return this.tabs.find((tab) =>
+      this.#get(tab.id).list.some(
+        (node) => node.type === 'session' && node.data.sessionId === id,
+      ),
+    );
   }
 
   hasSession(id: string) {
@@ -152,7 +177,11 @@ class Boards {
   /** Reveal the existing settings window on any board, including a closed board, before making one. */
   openSettings() {
     layout.unfocus();
-    const existing = this.board?.windows.settings ? this.board : [...this.#boards.values()].find((board) => board.windows.settings?.type === 'settings');
+    const existing = this.board?.windows.settings
+      ? this.board
+      : [...this.#boards.values()].find(
+          (board) => board.windows.settings?.type === 'settings',
+        );
     if (existing) this.show(existing.id);
     this.board?.openSettings();
   }

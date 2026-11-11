@@ -1,28 +1,62 @@
 # Provider requests
 
-The daemon records provider attempts separately from the conversation transcript. [`requests.gleam`](../src/albedo/daemon/requests.gleam) owns the row schema, prefix identity, recording, and queries. These records support usage and cache analysis. They do not store request bodies.
+The daemon records provider attempts separately from the conversation
+transcript. [`requests.gleam`](../src/albedo/daemon/requests.gleam) owns the row
+schema, prefix identity, recording, and queries. These records support usage and
+cache analysis. They do not store request bodies.
 
 ## What a row holds
 
-A row identifies the session, request kind, profile, provider, account when known, model, timing, outcome, and optional status and error. It can also contain reported usage, cost, stream observations, and response identifiers. Kinds include turn, summarizer, background, title, and side calls. `outcome` bounds HTTP and provider error details to 2,000 text scalars before adding a truncation marker. See [`Call`, `outcome`, and `record`](../src/albedo/daemon/requests.gleam).
+A row identifies the session, request kind, profile, provider, account when
+known, model, timing, outcome, and optional status and error. It can also
+contain reported usage, cost, stream observations, and response identifiers.
+Kinds include turn, summarizer, background, title, and side calls. `outcome`
+bounds HTTP and provider error details to 2,000 text scalars before adding a
+truncation marker. See
+[`Call`, `outcome`, and `record`](../src/albedo/daemon/requests.gleam).
 
-`record` returns a result, so a storage failure can prevent a row from being recorded. A row starts with a null transcript sequence. `attach_in` can attach it after the transcript row commits. Reported cost contributes to session spend in the same store operation as the insert. Missing cost adds nothing.
+`record` returns a result, so a storage failure can prevent a row from being
+recorded. A row starts with a null transcript sequence. `attach_in` can attach
+it after the transcript row commits. Reported cost contributes to session spend
+in the same store operation as the insert. Missing cost adds nothing.
 
 ## Prefix identity
 
-[`prefix`](../src/albedo/daemon/requests.gleam) hashes the instructions and tool definitions as the request head. It records the projected input count and, when projection replaces history, the count replaced and a hash of the replacement. `direct_prefix` describes calls outside session projection without a replacement identity. These hashes help compare requests without storing their bodies. They do not prove a provider cache hit.
+[`prefix`](../src/albedo/daemon/requests.gleam) hashes the instructions and tool
+definitions as the request head. It records the projected input count and, when
+projection replaces history, the count replaced and a hash of the replacement.
+`direct_prefix` describes calls outside session projection without a replacement
+identity. These hashes help compare requests without storing their bodies. They
+do not prove a provider cache hit.
 
 ## Reading requests and usage
 
-[`page`](../src/albedo/daemon/requests.gleam) reads session rows with an ID cursor and time filter. The [session HTTP handler](../src/albedo/daemon/http_sessions.gleam) exposes the request listing. The [usage-hours migration](../src/albedo/daemon/migrations/usage_hours.gleam) defines an insert trigger that aggregates calls, errors, and token counts by hour, profile, provider, account, model, and kind. See [quota](quota.md) for separately polled provider readings.
+[`page`](../src/albedo/daemon/requests.gleam) reads session rows with an ID
+cursor and time filter. The
+[session HTTP handler](../src/albedo/daemon/http_sessions.gleam) exposes the
+request listing. The
+[usage-hours migration](../src/albedo/daemon/migrations/usage_hours.gleam)
+defines an insert trigger that aggregates calls, errors, and token counts by
+hour, profile, provider, account, model, and kind. See [quota](quota.md) for
+separately polled provider readings.
 
 ## Usage totals
 
-[`usage_hours.summary`](../src/albedo/daemon/usage_hours.gleam) reads hourly aggregates into day totals and per-profile, provider, account, and model summaries. It reports when its model or account lists are truncated. Day totals include all matching aggregate rows, including rows omitted from those lists. These are totals of recorded usage, not an independent measurement of provider billing.
+[`usage_hours.summary`](../src/albedo/daemon/usage_hours.gleam) reads hourly
+aggregates into day totals and per-profile, provider, account, and model
+summaries. It reports when its model or account lists are truncated. Day totals
+include all matching aggregate rows, including rows omitted from those lists.
+These are totals of recorded usage, not an independent measurement of provider
+billing.
 
 ## Transport
 
-[`openai_api`](../src/albedo/openai_api.gleam) validates client header values before transport. [`stream_http`](../src/albedo/openai_api/stream_http.gleam) handles streaming exchanges, and [`transport`](../src/albedo/openai_api/transport.gleam) exposes both ordinary receive and deadline-based receive functions. Do not assume every stream wait has a timeout.
+[`openai_api`](../src/albedo/openai_api.gleam) validates client header values
+before transport. [`stream_http`](../src/albedo/openai_api/stream_http.gleam)
+handles streaming exchanges, and
+[`transport`](../src/albedo/openai_api/transport.gleam) exposes both ordinary
+receive and deadline-based receive functions. Do not assume every stream wait
+has a timeout.
 
 ## Related pages
 

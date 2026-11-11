@@ -6,4 +6,8 @@ take_key() ->
     Value.
 now() -> erlang:monotonic_time(millisecond).
 with_runtime(Host, Run) ->
-    try Run() after 'albedo@harness@runtime':stop(Host) end.
+    try
+        Run()
+    after
+        'albedo@harness@runtime':stop(Host)
+    end.

@@ -1,8 +1,8 @@
 # Replay real bonsai recordings. Publish before reporting a regression.
 when:
-  - event: ["push", "pull_request"]
-    branch: ["main"]
-  - event: ["manual"]
+  - event: ['push', 'pull_request']
+    branch: ['main']
+  - event: ['manual']
 
 engine: microvm
 image: nixos-large
@@ -17,13 +17,13 @@ environment:
     extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
   # Test daemons sync SQLite on every commit; on the VM's virtual disk a busy
   # host turns those syncs into multi-second stalls. Their scratch lives in RAM.
-  TMPDIR: "/dev/shm"
-  ALBEDO_TEST_TMP: "/dev/shm/albedo-tests"
+  TMPDIR: '/dev/shm'
+  ALBEDO_TEST_TMP: '/dev/shm/albedo-tests'
   # Go's caches live outside the checkout so treefmt and gleam never walk them.
-  GOCACHE: "/workspace/.cache/go-build"
-  GOMODCACHE: "/workspace/.cache/go-mod"
+  GOCACHE: '/workspace/.cache/go-build'
+  GOMODCACHE: '/workspace/.cache/go-mod'
   # A restored GOCACHE would replay passing `go test` results; CI runs them all.
-  GOFLAGS: "-count=1"
+  GOFLAGS: '-count=1'
 
 # Spindle restores these before the clone and saves them after every run, red
 # or timed out too: a failed test leaves the compiled artefacts valid. Go and

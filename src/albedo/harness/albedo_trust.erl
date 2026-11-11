@@ -19,7 +19,8 @@
 cacerts() ->
     Store = public_key:cacerts_get(),
     case persistent_term:get({?MODULE, cacerts}, undefined) of
-        {Store, Trusted} -> Trusted;
+        {Store, Trusted} ->
+            Trusted;
         _ ->
             Trusted = without_blocked(Store),
             persistent_term:put({?MODULE, cacerts}, {Store, Trusted}),
@@ -32,19 +33,24 @@ cacerts() ->
 %% cannot be written.
 environment() ->
     case cached(bundle, fun bundle/0) of
-        none -> [];
+        none ->
+            [];
         {Path, Pem} ->
             try
                 case filelib:is_regular(Path) of
-                    true -> ok;
+                    true ->
+                        ok;
                     false ->
-                        Temp = <<Path/binary, ".", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
+                        Temp =
+                            <<Path/binary, ".",
+                                (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
                         ok = filelib:ensure_dir(Path),
                         ok = file:write_file(Temp, Pem),
                         ok = file:rename(Temp, Path)
                 end,
                 [{"SSL_CERT_FILE", unicode:characters_to_list(Path)}]
-            catch _:_ -> []
+            catch
+                _:_ -> []
             end
     end.
 
@@ -60,17 +66,23 @@ trusted(Hash) -> not lists:member(Hash, ?BLOCKED).
 %% that does not decode would otherwise fail the whole bundle, and the
 %% programs albedo starts would get the unfiltered file back.
 certificates(Pem) ->
-    Blocks = case re:run(Pem, <<"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----">>, [global, dotall, {capture, first, binary}]) of
-        {match, Found} -> Found;
-        nomatch -> []
-    end,
+    Blocks =
+        case
+            re:run(Pem, <<"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----">>, [
+                global, dotall, {capture, first, binary}
+            ])
+        of
+            {match, Found} -> Found;
+            nomatch -> []
+        end,
     [Der || [Block] <- Blocks, {'Certificate', Der, not_encrypted} <- decoded(Block)].
 
 decoded(Block) ->
     try public_key:pem_decode(Block) of
         Entries when is_list(Entries) -> Entries;
         _ -> []
-    catch _:_ -> []
+    catch
+        _:_ -> []
     end.
 
 cached(Key, Make) ->
@@ -79,30 +91,41 @@ cached(Key, Make) ->
             Value = Make(),
             persistent_term:put({?MODULE, Key}, Value),
             Value;
-        Value -> Value
+        Value ->
+            Value
     end.
 
-spki_hash(#cert{der = Der}) -> spki_hash(Der);
+spki_hash(#cert{der = Der}) ->
+    spki_hash(Der);
 spki_hash(Der) ->
     %% The lenient decoder TLS uses, so malformed certs are matched too.
     try public_key:pkix_decode_cert(Der, otp) of
         #'OTPCertificate'{tbsCertificate = Tbs} ->
             Spki = Tbs#'OTPTBSCertificate'.subjectPublicKeyInfo,
             crypto:hash(sha256, public_key:pkix_encode('OTPSubjectPublicKeyInfo', Spki, otp))
-    catch _:_ -> undecodable
+    catch
+        _:_ -> undecodable
     end.
 
 bundle() ->
     try
-        Ders = case os:getenv("SSL_CERT_FILE") of
-            false -> [Der || #cert{der = Der} <- cacerts()];
-            Given ->
-                {ok, Bundle} = file:read_file(Given),
-                without_blocked(certificates(Bundle))
-        end,
+        Ders =
+            case os:getenv("SSL_CERT_FILE") of
+                false ->
+                    [Der || #cert{der = Der} <- cacerts()];
+                Given ->
+                    {ok, Bundle} = file:read_file(Given),
+                    without_blocked(certificates(Bundle))
+            end,
         true = Ders =/= [],
         Pem = public_key:pem_encode([{'Certificate', Der, not_encrypted} || Der <- Ders]),
         Digest = binary:encode_hex(binary:part(crypto:hash(sha256, Pem), 0, 8), lowercase),
-        {filename:join([albedo_extension_settings:home(), <<"cache">>, <<"ca-", Digest/binary, ".pem">>]), Pem}
-    catch _:_ -> none
+        {
+            filename:join([
+                albedo_extension_settings:home(), <<"cache">>, <<"ca-", Digest/binary, ".pem">>
+            ]),
+            Pem
+        }
+    catch
+        _:_ -> none
     end.

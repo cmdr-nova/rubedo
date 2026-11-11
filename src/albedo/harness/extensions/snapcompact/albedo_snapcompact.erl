@@ -17,22 +17,34 @@ render_frames(Chunks, Advance, Pitch, Width) ->
         ok = file:make_dir(Scratch),
         Out = filename:join(Scratch, "out"),
         ok = file:make_dir(Out),
-        _ = [file:write_file(
+        _ = [
+            file:write_file(
                 filename:join(Scratch, lists:flatten(io_lib:format("~2..0B.txt", [N]))),
-                Chunk)
-             || {N, Chunk} <- lists:zip(lists:seq(1, length(Chunks)), Chunks)],
-        Args = ["--snapcompact-dir", Scratch, "--out", Out,
-                "--advance", integer_to_list(Advance),
-                "--pitch", integer_to_list(Pitch),
-                "--width", integer_to_list(Width)],
+                Chunk
+            )
+         || {N, Chunk} <- lists:zip(lists:seq(1, length(Chunks)), Chunks)
+        ],
+        Args = [
+            "--snapcompact-dir",
+            Scratch,
+            "--out",
+            Out,
+            "--advance",
+            integer_to_list(Advance),
+            "--pitch",
+            integer_to_list(Pitch),
+            "--width",
+            integer_to_list(Width)
+        ],
         case albedo_render:run(Args) of
             {ok, Output} ->
                 collect_frames(Output, []);
             {error, Reason} ->
                 {error, Reason}
         end
-    catch _:_ ->
-        {error, <<"frame rendering failed">>}
+    catch
+        _:_ ->
+            {error, <<"frame rendering failed">>}
     after
         _ = file:del_dir_r(Scratch)
     end.
@@ -61,12 +73,12 @@ read_frame(Path, W, H, Rest, Frames) ->
     case file:read_file(Path) of
         {ok, Png} ->
             collect_frames(Rest, [{W, H, byte_size(Png), base64:encode(Png)} | Frames]);
-        _ -> {error, <<"the renderer produced no frame file">>}
+        _ ->
+            {error, <<"the renderer produced no frame file">>}
     end.
 
 sha256(Text) ->
     binary:encode_hex(crypto:hash(sha256, Text), lowercase).
-
 
 %% One pass: escape sequences stripped, tabs expanded to four spaces, and
 %% newline runs folded into single full-block cells, so the archive is one
@@ -134,14 +146,21 @@ format_args(Args) ->
             Map when is_map(Map), map_size(Map) > 0 ->
                 Pairs = [format_pair(K, V) || {K, V} <- lists:sort(maps:to_list(Map))],
                 iolist_to_binary(lists:join(", ", Pairs));
-            _ -> Args
+            _ ->
+                Args
         end
-    catch _:_ -> Args
+    catch
+        _:_ -> Args
     end.
 
 format_pair(K, V) when is_binary(V) ->
     <<K/binary, " = ", V/binary>>;
 format_pair(K, V) ->
     %% json:encode returns iolists for compound values.
-    Encoded = try iolist_to_binary(json:encode(V)) catch _:_ -> <<"{?}">> end,
+    Encoded =
+        try
+            iolist_to_binary(json:encode(V))
+        catch
+            _:_ -> <<"{?}">>
+        end,
     <<K/binary, " = ", Encoded/binary>>.

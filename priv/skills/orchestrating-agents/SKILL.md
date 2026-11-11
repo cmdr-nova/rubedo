@@ -19,9 +19,9 @@ Read `await agents.models()` before selecting an Albedo model. Respect requested
 models and budgets. Listing does not prove account access, so check startup
 failures before depending on a child.
 
-Each brief needs the relevant request, constraints, examples, project docs,
-file ownership, sibling responsibilities, shared contracts, allowed actions,
-and a concrete deliverable. Preserve exact wording where interpretation matters,
+Each brief needs the relevant request, constraints, examples, project docs, file
+ownership, sibling responsibilities, shared contracts, allowed actions, and a
+concrete deliverable. Preserve exact wording where interpretation matters,
 without copying unrelated history. Specify focused checks and commands reserved
 for integration. In a shared checkout, prohibit branch switching, stash, reset,
 and overwriting unrelated work. Specify whether commits are allowed.
@@ -59,8 +59,9 @@ keeps messages and files. Its worktree needs separate authorized removal.
 
 Send the parent the outcome, changed files or deliverable, checks and results,
 and blockers or uncertainty. Link longer evidence instead of copying it. A bare
-path is insufficient. Complete missing required work rather than claiming success.
-Distinguish parent-verified evidence from child reports in the user handoff.
+path is insufficient. Complete missing required work rather than claiming
+success. Distinguish parent-verified evidence from child reports in the user
+handoff.
 
 Stage only named paths. Establish the intent of unclaimed deletions before
 restoring or committing them. Publish only to an authorized destination. Showing

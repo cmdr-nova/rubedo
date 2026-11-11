@@ -4,7 +4,9 @@ import type { Session } from './api';
 // nothing but the sessions themselves to go on, and the two things that go
 // with a tree in a window: how often to read it and how big its window may grow.
 
-const oldestFirst = (a: Session, b: Session) => (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id);
+const oldestFirst = (a: Session, b: Session) =>
+  (a.created_at ?? '').localeCompare(b.created_at ?? '') ||
+  a.id.localeCompare(b.id);
 
 function pushMap<K, V>(map: Map<K, V[]>, key: K, value: V) {
   let list = map.get(key);
@@ -29,29 +31,53 @@ function childrenOf(family: Session[], rank?: Rank): Map<string, Session[]> {
     const best = new Map<string, number[]>();
     const branch = (session: Session): number[] => {
       let low = best.get(session.id);
-      if (!low) best.set(session.id, (low = [rank(session), ...(children.get(session.id) ?? []).map(branch)].reduce((a, b) => (lower(b, a) < 0 ? b : a))));
+      if (!low)
+        best.set(
+          session.id,
+          (low = [
+            rank(session),
+            ...(children.get(session.id) ?? []).map(branch),
+          ].reduce((a, b) => (lower(b, a) < 0 ? b : a))),
+        );
       return low;
     };
-    for (const list of children.values()) list.sort((a, b) => lower(branch(a), branch(b)));
+    for (const list of children.values())
+      list.sort((a, b) => lower(branch(a), branch(b)));
   }
   return children;
 }
 
 /** Working agents first, then idle, then closed; within each, the latest turn (its start or end) first. */
 function agentRank(session: Session, working: boolean): number[] {
-  return [session.closed ? 2 : working ? 0 : 1, -(Date.parse(session.activity_at ?? session.created_at ?? '') || 0)];
+  return [
+    session.closed ? 2 : working ? 0 : 1,
+    -(Date.parse(session.activity_at ?? session.created_at ?? '') || 0),
+  ];
 }
 
 /**
  * Each agent's `agentRank`; an agent in `held` keeps the rank it has there, so
  * nothing moves under the pointer until it lets go.
  */
-export function ranksOf(family: Session[], working: (session: Session) => boolean, held?: ReadonlyMap<string, number[]>): Map<string, number[]> {
-  return new Map(family.map((session) => [session.id, held?.get(session.id) ?? agentRank(session, working(session))]));
+export function ranksOf(
+  family: Session[],
+  working: (session: Session) => boolean,
+  held?: ReadonlyMap<string, number[]>,
+): Map<string, number[]> {
+  return new Map(
+    family.map((session) => [
+      session.id,
+      held?.get(session.id) ?? agentRank(session, working(session)),
+    ]),
+  );
 }
 
 /** Every agent below a session, depth first, in `childrenOf` order. */
-export function descendants(family: Session[], id: string, rank?: Rank): Session[] {
+export function descendants(
+  family: Session[],
+  id: string,
+  rank?: Rank,
+): Session[] {
   const children = childrenOf(family, rank);
   const found: Session[] = [];
   const walk = (parent: string) => {
@@ -65,7 +91,8 @@ export function descendants(family: Session[], id: string, rank?: Rank): Session
 }
 
 function lower(a: number[], b: number[]): number {
-  for (let at = 0; at < a.length; at++) if (a[at] !== b[at]) return a[at] - b[at];
+  for (let at = 0; at < a.length; at++)
+    if (a[at] !== b[at]) return a[at] - b[at];
   return 0;
 }
 
@@ -74,9 +101,20 @@ function lower(a: number[], b: number[]): number {
  * root has a turn in hand (that is when agents are started), and rarely at
  * rest. The events socket follows only roots, so a family is polled.
  */
-export const FAMILY_MS = { working: 2000, turn: 3000, agents: 6000, none: 30_000, retry: 6000 };
+export const FAMILY_MS = {
+  working: 2000,
+  turn: 3000,
+  agents: 6000,
+  none: 30_000,
+  retry: 6000,
+};
 
-export function familyDelay(family: Session[], rootId: string, working: (session: Session) => boolean, rootWorking: boolean): number {
+export function familyDelay(
+  family: Session[],
+  rootId: string,
+  working: (session: Session) => boolean,
+  rootWorking: boolean,
+): number {
   // The family holds its root, whose turn is the `turn` pace and not an agent working.
   const agents = family.filter((session) => session.id !== rootId);
   if (agents.some(working)) return FAMILY_MS.working;
@@ -90,12 +128,17 @@ export function familyDelay(family: Session[], rootId: string, working: (session
  * not working but has one working below it stays too, so each shown agent
  * still hangs from its parent.
  */
-export function withoutInactive(family: Session[], rootId: string, working: (session: Session) => boolean): Session[] {
+export function withoutInactive(
+  family: Session[],
+  rootId: string,
+  working: (session: Session) => boolean,
+): Session[] {
   const children = childrenOf(family);
   const kept = new Set<string>();
   const visit = (session: Session): boolean => {
     let keep = session.id === rootId || working(session);
-    for (const child of children.get(session.id) ?? []) if (visit(child)) keep = true;
+    for (const child of children.get(session.id) ?? [])
+      if (visit(child)) keep = true;
     if (keep) kept.add(session.id);
     return keep;
   };
@@ -174,7 +217,9 @@ export const shapeOf = (nodes: Placed[]): string => {
   if (!source.length) return '';
   const minX = Math.min(...source.map((node) => node.x));
   const minY = Math.min(...source.map((node) => node.y));
-  return source.map((node) => `${node.id}@${node.x - minX},${node.y - minY},${node.width}`).join(' ');
+  return source
+    .map((node) => `${node.id}@${node.x - minX},${node.y - minY},${node.width}`)
+    .join(' ');
 };
 
 function curveLink(from: Placed, to: Placed): Link {
@@ -188,7 +233,13 @@ function curveLink(from: Placed, to: Placed): Link {
   const far = dist > CARD.gapX + 20;
   const c1x = sx + sign * (far ? CARD.gapX * 0.45 : dist * 0.5);
   const c2x = sx + sign * (far ? CARD.gapX * 0.85 : dist * 0.5);
-  return { id: `${from.id}->${to.id}`, from: from.id, to: to.id, d: `M${sx},${sy} C${c1x},${sy} ${c2x},${ey} ${ex},${ey}`, subCol: to.subCol };
+  return {
+    id: `${from.id}->${to.id}`,
+    from: from.id,
+    to: to.id,
+    d: `M${sx},${sy} C${c1x},${sy} ${c2x},${ey} ${ex},${ey}`,
+    subCol: to.subCol,
+  };
 }
 
 interface TreeItem {
@@ -199,7 +250,12 @@ interface TreeItem {
   isLead: boolean;
 }
 
-function buildHierarchy(family: Session[], root: Session, expanded: ReadonlySet<string>, rank?: Rank): TreeItem[] {
+function buildHierarchy(
+  family: Session[],
+  root: Session,
+  expanded: ReadonlySet<string>,
+  rank?: Rank,
+): TreeItem[] {
   const children = childrenOf(family, rank);
   const items: TreeItem[] = [
     {
@@ -222,13 +278,23 @@ function buildHierarchy(family: Session[], root: Session, expanded: ReadonlySet<
 
     for (const child of openOrBranch) {
       const hasSub = (children.get(child.id)?.length ?? 0) > 0;
-      items.push({ id: child.id, parentId: parent.id, session: child, isLead: hasSub });
+      items.push({
+        id: child.id,
+        parentId: parent.id,
+        session: child,
+        isLead: hasSub,
+      });
       visit(child);
     }
 
     if (closedLeaves.length === 1) {
       const only = closedLeaves[0];
-      items.push({ id: only.id, parentId: parent.id, session: only, isLead: false });
+      items.push({
+        id: only.id,
+        parentId: parent.id,
+        session: only,
+        isLead: false,
+      });
     } else if (closedLeaves.length > 1) {
       const isExpanded = expanded.has(parent.id);
       const foldId = `fold:${parent.id}`;
@@ -253,7 +319,12 @@ function buildHierarchy(family: Session[], root: Session, expanded: ReadonlySet<
       });
       if (isExpanded) {
         for (const closed of closedLeaves) {
-          items.push({ id: closed.id, parentId: foldId, session: closed, isLead: false });
+          items.push({
+            id: closed.id,
+            parentId: foldId,
+            session: closed,
+            isLead: false,
+          });
         }
       }
     }
@@ -269,7 +340,11 @@ interface Span {
   bottom: number;
 }
 
-function contourOffsetY(spans: Span[], incoming: Placed[], minGapY: number): number {
+function contourOffsetY(
+  spans: Span[],
+  incoming: Placed[],
+  minGapY: number,
+): number {
   if (!spans.length) return 0;
   let required = 0;
   for (const node of incoming) {
@@ -288,7 +363,9 @@ function contourOffsetY(spans: Span[], incoming: Placed[], minGapY: number): num
 function recordSpans(spans: Span[], nodes: Placed[]) {
   for (const node of nodes) {
     const bottom = node.y + node.height;
-    const existing = spans.find((span) => span.x === node.x && span.width === node.width);
+    const existing = spans.find(
+      (span) => span.x === node.x && span.width === node.width,
+    );
     if (existing) existing.bottom = Math.max(existing.bottom, bottom);
     else spans.push({ x: node.x, width: node.width, bottom });
   }
@@ -313,7 +390,14 @@ export function layoutTree(
   rank?: Rank,
 ): TreeLayout {
   const root = family.find((session) => session.id === rootId);
-  if (!root) return { nodes: [], links: [], width: 0, height: 0, fitBox: { x: 0, y: 0, width: 0, height: 0 } };
+  if (!root)
+    return {
+      nodes: [],
+      links: [],
+      width: 0,
+      height: 0,
+      fitBox: { x: 0, y: 0, width: 0, height: 0 },
+    };
 
   const items = buildHierarchy(family, root, expanded, rank);
   const byParent = new Map<string, TreeItem[]>();
@@ -325,7 +409,10 @@ export function layoutTree(
   const clampWidth = (session: Session) => {
     let w = widthCache.get(session.id);
     if (w === undefined) {
-      w = Math.min(CARD.maxWidth, Math.max(CARD.minWidth, Math.ceil(wanted(session))));
+      w = Math.min(
+        CARD.maxWidth,
+        Math.max(CARD.minWidth, Math.ceil(wanted(session))),
+      );
       widthCache.set(session.id, w);
     }
     return w;
@@ -333,12 +420,28 @@ export function layoutTree(
 
   const itemSize = (item: TreeItem, minColWidth = 0) => {
     const base = Math.max(minColWidth, clampWidth(item.session));
-    if (item.fold) return { width: Math.max(184, base), height: CARD.height, compact: false };
-    if (item.session.closed) return { width: Math.max(164, base), height: CARD.closedHeight, compact: true };
+    if (item.fold)
+      return {
+        width: Math.max(184, base),
+        height: CARD.height,
+        compact: false,
+      };
+    if (item.session.closed)
+      return {
+        width: Math.max(164, base),
+        height: CARD.closedHeight,
+        compact: true,
+      };
     return { width: base, height: CARD.height, compact: false };
   };
 
-  const placeItem = (item: TreeItem, x: number, y: number, sz: { width: number; height: number; compact: boolean }, subCol = 0): Placed => ({
+  const placeItem = (
+    item: TreeItem,
+    x: number,
+    y: number,
+    sz: { width: number; height: number; compact: boolean },
+    subCol = 0,
+  ): Placed => ({
     id: item.id,
     parentId: item.parentId,
     session: item.session,
@@ -354,7 +457,8 @@ export function layoutTree(
 
   const fanStepped = (kids: TreeItem[], minColWidth = 0) => {
     const count = kids.length;
-    const cols = count <= 5 ? 1 : count <= 16 ? 2 : Math.min(5, Math.ceil(count / 10));
+    const cols =
+      count <= 5 ? 1 : count <= 16 ? 2 : Math.min(5, Math.ceil(count / 10));
     const perCol = Math.ceil(count / cols);
     const gapY = cols > 1 ? CARD.staggerGapY : CARD.gapY;
 
@@ -363,7 +467,9 @@ export function layoutTree(
     let nextX = 0;
     for (let c = 0; c < cols; c++) {
       const slice = kids.slice(c * perCol, (c + 1) * perCol);
-      const w = Math.max(...slice.map((item) => itemSize(item, c === 0 ? minColWidth : 0).width));
+      const w = Math.max(
+        ...slice.map((item) => itemSize(item, c === 0 ? minColWidth : 0).width),
+      );
       colWidths[c] = w;
       colX[c] = nextX;
       nextX += w + CARD.subColGapX;
@@ -402,33 +508,65 @@ export function layoutTree(
     height: number;
   }
 
-  const buildRightSubtree = (item: TreeItem, map: Map<string, TreeItem[]>, forcedRootWidth?: number): Subtree => {
+  const buildRightSubtree = (
+    item: TreeItem,
+    map: Map<string, TreeItem[]>,
+    forcedRootWidth?: number,
+  ): Subtree => {
     const sz = itemSize(item, forcedRootWidth ?? 0);
     const kids = map.get(item.id) ?? [];
     if (!kids.length) {
       const node = placeItem(item, 0, 0, sz);
-      return { rootId: item.id, nodes: [node], entryY: sz.height / 2, rootY: 0, width: sz.width, height: sz.height };
+      return {
+        rootId: item.id,
+        nodes: [node],
+        entryY: sz.height / 2,
+        rootY: 0,
+        width: sz.width,
+        height: sz.height,
+      };
     }
 
-    const directColWidth = Math.max(...kids.map((child) => itemSize(child).width));
+    const directColWidth = Math.max(
+      ...kids.map((child) => itemSize(child).width),
+    );
     const foldLeaves = kids.filter((child) => !!child.fold);
     const nonFoldKids = kids.filter((child) => !child.fold);
-    const allOpenLeaves = nonFoldKids.length > 0 && nonFoldKids.every((child) => !(map.get(child.id)?.length ?? 0));
+    const allOpenLeaves =
+      nonFoldKids.length > 0 &&
+      nonFoldKids.every((child) => !(map.get(child.id)?.length ?? 0));
 
-    const childBlocks: { nodes: Placed[]; targetY: number; isFoldBranch: boolean }[] = [];
+    const childBlocks: {
+      nodes: Placed[];
+      targetY: number;
+      isFoldBranch: boolean;
+    }[] = [];
     const spans: Span[] = [];
     const childStartX = sz.width + CARD.gapX;
     const blockGapY = CARD.gapY;
     let nextCoreY = 0;
 
-    const addBlock = (block: { nodes: Placed[]; entryY: number }, isFoldBranch: boolean) => {
+    const addBlock = (
+      block: { nodes: Placed[]; entryY: number },
+      isFoldBranch: boolean,
+    ) => {
       for (const node of block.nodes) node.x += childStartX;
-      const dy = Math.max(nextCoreY, contourOffsetY(spans, block.nodes, blockGapY));
+      const dy = Math.max(
+        nextCoreY,
+        contourOffsetY(spans, block.nodes, blockGapY),
+      );
       for (const node of block.nodes) node.y += dy;
       recordSpans(spans, block.nodes);
-      const coreBottom = Math.max(...block.nodes.filter(isCore).map((n) => n.y + n.height), dy);
+      const coreBottom = Math.max(
+        ...block.nodes.filter(isCore).map((n) => n.y + n.height),
+        dy,
+      );
       nextCoreY = coreBottom + blockGapY;
-      childBlocks.push({ nodes: block.nodes, targetY: dy + block.entryY, isFoldBranch });
+      childBlocks.push({
+        nodes: block.nodes,
+        targetY: dy + block.entryY,
+        isFoldBranch,
+      });
     };
 
     if (allOpenLeaves) {
@@ -461,7 +599,10 @@ export function layoutTree(
         for (const node of subNodes) node.y -= minSubY;
       }
 
-      addBlock({ nodes: subNodes, entryY: foldNode.y + foldSz.height / 2 }, true);
+      addBlock(
+        { nodes: subNodes, entryY: foldNode.y + foldSz.height / 2 },
+        true,
+      );
     }
 
     const primaryBlocks = childBlocks.filter((block) => !block.isFoldBranch);
@@ -571,7 +712,10 @@ export function layoutTree(
  *   where each staggered sub-column also adds a hop so outer sub-columns step down
  *   gently in opacity while staying brighter than resting and unrelated lines.
  */
-export function hoverLineage(nodes: Placed[], hoveredId: string | null): HoverPaths {
+export function hoverLineage(
+  nodes: Placed[],
+  hoveredId: string | null,
+): HoverPaths {
   const ancestors = new Set<string>();
   const upEdges = new Set<string>();
   const downNodeHop = new Map<string, number>();
@@ -636,9 +780,22 @@ export interface View {
  * the controls' `bar` kept clear along the bottom, so a card in the last row
  * does not meet them.
  */
-export function fitView(box: Size, tree: Size | Box, pad: number, bar: number, min: number, max: number): View {
-  const room = { width: box.width - pad * 2, height: box.height - pad * 2 - bar };
-  const k = Math.max(min, Math.min(max, room.width / tree.width, room.height / tree.height));
+export function fitView(
+  box: Size,
+  tree: Size | Box,
+  pad: number,
+  bar: number,
+  min: number,
+  max: number,
+): View {
+  const room = {
+    width: box.width - pad * 2,
+    height: box.height - pad * 2 - bar,
+  };
+  const k = Math.max(
+    min,
+    Math.min(max, room.width / tree.width, room.height / tree.height),
+  );
   const offsetX = 'x' in tree ? tree.x : 0;
   const offsetY = 'y' in tree ? tree.y : 0;
   return {
@@ -654,8 +811,13 @@ export function fitView(box: Size, tree: Size | Box, pad: number, bar: number, m
  * with the window); any other size is the person's, through a reload as much as
  * in the same sitting.
  */
-export function refit(size: Size, fit: Size | undefined, want: Size): Size | null {
-  if (!fit || size.width !== fit.width || size.height !== fit.height) return null;
+export function refit(
+  size: Size,
+  fit: Size | undefined,
+  want: Size,
+): Size | null {
+  if (!fit || size.width !== fit.width || size.height !== fit.height)
+    return null;
   return want.width === fit.width && want.height === fit.height ? null : want;
 }
 
@@ -664,14 +826,27 @@ export function refit(size: Size, fit: Size | undefined, want: Size): Size | nul
  * `gap` short of a window beside it or below it, so a tree that grows does not
  * cover the chats opened from it. It never shrinks for a neighbour.
  */
-export function growInto(box: Box, others: Box[], want: Size, gap: number): Size {
+export function growInto(
+  box: Box,
+  others: Box[],
+  want: Size,
+  gap: number,
+): Size {
   let width = want.width;
   let height = want.height;
   for (const other of others) {
-    const beside = other.x >= box.x + box.width && other.y < box.y + want.height && other.y + other.height > box.y;
-    const below = other.y >= box.y + box.height && other.x < box.x + want.width && other.x + other.width > box.x;
-    if (beside) width = Math.min(width, Math.max(box.width, other.x - gap - box.x));
-    if (below) height = Math.min(height, Math.max(box.height, other.y - gap - box.y));
+    const beside =
+      other.x >= box.x + box.width &&
+      other.y < box.y + want.height &&
+      other.y + other.height > box.y;
+    const below =
+      other.y >= box.y + box.height &&
+      other.x < box.x + want.width &&
+      other.x + other.width > box.x;
+    if (beside)
+      width = Math.min(width, Math.max(box.width, other.x - gap - box.x));
+    if (below)
+      height = Math.min(height, Math.max(box.height, other.y - gap - box.y));
   }
   return { width, height };
 }

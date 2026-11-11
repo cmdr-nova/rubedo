@@ -4,7 +4,7 @@
 # tests the current commit without uploading. See robot-docs/release.md.
 when:
   - event: push
-    tag: ["v*"]
+    tag: ['v*']
   - event: manual
 
 engine: microvm

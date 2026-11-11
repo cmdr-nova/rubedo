@@ -13,15 +13,25 @@ check(Cwd, Command) ->
             Helper = filename:join(filename:dirname(Kernel), <<"albedo_verifier.py">>),
             Request = iolist_to_binary(json:encode(#{cwd => Cwd, command => Command})),
             Executable = albedo_process_name:python(Python, "verifier"),
-            try open_port({spawn_executable, binary_to_list(Executable)},
-                          [binary, exit_status, use_stdio, hide,
-                           {args, ["-u", binary_to_list(Helper)]},
-                           {env, albedo_python:clean_environment()}]) of
+            try
+                open_port(
+                    {spawn_executable, binary_to_list(Executable)},
+                    [
+                        binary,
+                        exit_status,
+                        use_stdio,
+                        hide,
+                        {args, ["-u", binary_to_list(Helper)]},
+                        {env, albedo_python:clean_environment()}
+                    ]
+                )
+            of
                 Port ->
                     true = port_command(Port, [Request, $\n]),
                     collect(Port, [], erlang:monotonic_time(millisecond) + ?WAIT)
-            catch _:Reason ->
-                {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+            catch
+                _:Reason ->
+                    {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
             end
     end.
 
@@ -30,9 +40,12 @@ collect(Port, Output, Deadline) ->
     receive
         {Port, {data, Data}} -> collect(Port, [Output, Data], Deadline);
         {Port, {exit_status, 0}} -> {ok, <<>>};
-        {Port, {exit_status, _}} ->
-            {error, string:trim(iolist_to_binary(Output))}
+        {Port, {exit_status, _}} -> {error, string:trim(iolist_to_binary(Output))}
     after max(0, Left) ->
-        try port_close(Port) catch _:_ -> ok end,
+        try
+            port_close(Port)
+        catch
+            _:_ -> ok
+        end,
         {error, <<"verifier timed out">>}
     end.

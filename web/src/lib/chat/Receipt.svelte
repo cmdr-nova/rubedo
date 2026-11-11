@@ -6,7 +6,14 @@
   const tick = (cx: number) => `M${cx - 2.8} 5.6l2 2 3.1-3.3`;
 </script>
 
-<svg class="receipt" viewBox="0 0 17.5 12" width="17.5" height="12" role="img" aria-label={state}>
+<svg
+  class="receipt"
+  viewBox="0 0 17.5 12"
+  width="17.5"
+  height="12"
+  role="img"
+  aria-label={state}
+>
   <title>{state}</title>
   <!-- Every circle is 11 across with the same check, so the states differ only in fill and count. -->
   {#if state === 'seen'}
@@ -16,7 +23,13 @@
     <circle cx="12" cy="6" r="5.5" class="dot" />
     <path d={tick(12)} class="check on" />
   {:else}
-    <circle cx="12" cy="6" r="4.9" class="ring" stroke-dasharray={state === 'sending' ? '2.2 1.65' : undefined} />
+    <circle
+      cx="12"
+      cy="6"
+      r="4.9"
+      class="ring"
+      stroke-dasharray={state === 'sending' ? '2.2 1.65' : undefined}
+    />
     {#if state === 'sent'}<path d={tick(12)} class="check" />{/if}
   {/if}
 </svg>

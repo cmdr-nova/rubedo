@@ -18,19 +18,28 @@
   /** The split's length less its gutters, as measured now. */
   function measure(): number {
     const box = element?.getBoundingClientRect();
-    return box ? (row ? box.width : box.height) - GUTTER * (split.children.length - 1) : 0;
+    return box
+      ? (row ? box.width : box.height) - GUTTER * (split.children.length - 1)
+      : 0;
   }
 
   /** The share child `at` may shrink to in `length`, which keeps every tile in it at LEAST or more. */
   function least(at: number, length: number): number {
-    return length > 0 ? leastAlong(split.children[at], split.axis) / length : 0.1;
+    return length > 0
+      ? leastAlong(split.children[at], split.axis) / length
+      : 0.1;
   }
 
   /**
    * Moves the boundary after child `at` so that child ends at `first` of the
    * pair's share. A child already smaller than its least may grow, never shrink.
    */
-  function shift(from: number[], at: number, first: number, length = measure()): number[] {
+  function shift(
+    from: number[],
+    at: number,
+    first: number,
+    length = measure(),
+  ): number[] {
     const pair = from[at] + from[at + 1];
     const low = Math.min(least(at, length), from[at]);
     const high = Math.max(pair - least(at + 1, length), from[at]);
@@ -76,7 +85,14 @@
     if (by < 0) return;
     event.preventDefault();
     const pair = split.sizes[at] + split.sizes[at + 1];
-    board.resize(split.id, shift(split.sizes, at, split.sizes[at] / pair + (by ? STEP : -STEP) / pair));
+    board.resize(
+      split.id,
+      shift(
+        split.sizes,
+        at,
+        split.sizes[at] / pair + (by ? STEP : -STEP) / pair,
+      ),
+    );
   }
 
   function even() {
@@ -87,7 +103,14 @@
   }
 </script>
 
-<div class="split" class:row class:column={!row} class:resizing={live !== null} data-tile={split.id} bind:this={element}>
+<div
+  class="split"
+  class:row
+  class:column={!row}
+  class:resizing={live !== null}
+  data-tile={split.id}
+  bind:this={element}
+>
   {#each split.children as child, at (child.id)}
     {#if at > 0}
       {@const share = sizes[at - 1] / (sizes[at - 1] + sizes[at])}

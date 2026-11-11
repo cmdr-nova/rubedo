@@ -27,18 +27,21 @@ table() ->
 
 rebuild(Resolved, Key) ->
     Entries = 'albedo@harness@cache_ttl':merge_layers(
-        [{Name, Entries} || {Name, _, _, _, _, Entries} <- Resolved]),
+        [{Name, Entries} || {Name, _, _, _, _, Entries} <- Resolved]
+    ),
     Table = 'albedo@harness@context_limits':decode_table(
-        Entries, [layer_report(L) || L <- Resolved]),
+        Entries, [layer_report(L) || L <- Resolved]
+    ),
     persistent_term:put({?MODULE, merged}, {Key, Table}),
     {ok, Table}.
 
 specs() ->
     Home = albedo_extension_settings:home(),
-    Default = case albedo_code:priv_dir() of
-        {error, _} -> undefined;
-        Dir -> filename:join(Dir, <<"context-limits.json">>)
-    end,
+    Default =
+        case albedo_code:priv_dir() of
+            {error, _} -> undefined;
+            Dir -> filename:join(Dir, <<"context-limits.json">>)
+        end,
     [
         {<<"default">>, Default},
         {<<"local">>, <<Home/binary, "/context-limits.json">>}
@@ -53,20 +56,38 @@ resolve({Name, Path}) when Path =/= undefined ->
                     layer(Name, Path, Revision, true, undefined, Entries);
                 {Revision, {error, Reason}, Previous} ->
                     layer(Name, Path, Revision, false, Reason, Previous);
-                _ -> parse(Name, Path, Revision)
+                _ ->
+                    parse(Name, Path, Revision)
             end;
         {ok, #file_info{type = regular}} ->
-            layer(Name, Path, missing, false, <<"context-limits table exceeds 1 MiB">>, previous(Path));
+            layer(
+                Name, Path, missing, false, <<"context-limits table exceeds 1 MiB">>, previous(Path)
+            );
         {ok, _} ->
-            layer(Name, Path, missing, false, <<"context-limits table is not a regular file">>, previous(Path));
+            layer(
+                Name,
+                Path,
+                missing,
+                false,
+                <<"context-limits table is not a regular file">>,
+                previous(Path)
+            );
         {error, enoent} ->
-            Error = case Name of
-                <<"default">> -> <<"no shipped context-limits table">>;
-                _ -> undefined
-            end,
+            Error =
+                case Name of
+                    <<"default">> -> <<"no shipped context-limits table">>;
+                    _ -> undefined
+                end,
             layer(Name, Path, missing, false, Error, []);
         {error, _} ->
-            layer(Name, Path, missing, false, <<"context-limits table could not be read">>, previous(Path))
+            layer(
+                Name,
+                Path,
+                missing,
+                false,
+                <<"context-limits table could not be read">>,
+                previous(Path)
+            )
     end;
 resolve({Name, undefined}) ->
     layer(Name, undefined, missing, false, <<"no shipped context-limits table">>, []).
@@ -74,14 +95,28 @@ resolve({Name, undefined}) ->
 parse(Name, Path, Revision) ->
     case albedo_credentials:read_json(Path) of
         {ok, Raw} ->
-            save_parse(Name, Path, Revision,
-                       'albedo@harness@context_limits':validate_layer(Raw));
+            save_parse(
+                Name,
+                Path,
+                Revision,
+                'albedo@harness@context_limits':validate_layer(Raw)
+            );
         {error, invalid} ->
-            save_parse(Name, Path, Revision,
-                       {error, <<"context-limits table is not valid JSON">>});
+            save_parse(
+                Name,
+                Path,
+                Revision,
+                {error, <<"context-limits table is not valid JSON">>}
+            );
         {error, _} ->
-            layer(Name, Path, Revision, false,
-                  <<"context-limits table could not be read">>, previous(Path))
+            layer(
+                Name,
+                Path,
+                Revision,
+                false,
+                <<"context-limits table could not be read">>,
+                previous(Path)
+            )
     end.
 
 save_parse(Name, Path, Revision, {ok, Entries}) ->
@@ -105,7 +140,11 @@ key({Name, Path, Revision, Loaded, Error, _}) ->
     {Name, Path, Revision, Loaded, Error}.
 
 layer_report({Name, Path, _, Loaded, Error, _}) ->
-    Optional = case Error of undefined -> none; _ -> {some, Error} end,
+    Optional =
+        case Error of
+            undefined -> none;
+            _ -> {some, Error}
+        end,
     {layer, Name, to_bin(Path), Loaded, Optional}.
 
 to_bin(undefined) -> <<>>;

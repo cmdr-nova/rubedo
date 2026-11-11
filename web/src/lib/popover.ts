@@ -14,19 +14,34 @@ export function fit(pop: HTMLElement, up?: boolean) {
   const rect = pop.getBoundingClientRect();
   const win = pop.closest('.window:not(.auto-height)');
   const wide = !win || rect.width > win.getBoundingClientRect().width - 16;
-  const box = (clip ?? (wide ? pop.closest('main') : win) ?? document.documentElement).getBoundingClientRect();
+  const box = (
+    clip ??
+    (wide ? pop.closest('main') : win) ??
+    document.documentElement
+  ).getBoundingClientRect();
   const scale = rect.width / pop.offsetWidth || 1;
-  const maxBoxW = Math.min(box.width, document.documentElement.clientWidth) - 16;
+  const maxBoxW =
+    Math.min(box.width, document.documentElement.clientWidth) - 16;
   const width = clip ? Math.min(rect.width, maxBoxW) : rect.width;
   const right = rect.left + width;
-  const rightEdge = Math.min(box.right, document.documentElement.clientWidth) - 8;
+  const rightEdge =
+    Math.min(box.right, document.documentElement.clientWidth) - 8;
   const leftEdge = Math.max(box.left, 0) + 8;
-  const past = right > rightEdge ? rightEdge - right : rect.left < leftEdge ? leftEdge - rect.left : 0;
+  const past =
+    right > rightEdge
+      ? rightEdge - right
+      : rect.left < leftEdge
+        ? leftEdge - rect.left
+        : 0;
   if (past) style.transform = `translateX(${Math.round(past / scale)}px)`;
   if (up === undefined) return;
   const topEdge = Math.max(box.top, 0) + 8;
-  const bottomEdge = Math.min(box.bottom, document.documentElement.clientHeight) - 8;
-  const room = Math.max(72, (up ? rect.bottom - topEdge : bottomEdge - rect.top) / scale);
+  const bottomEdge =
+    Math.min(box.bottom, document.documentElement.clientHeight) - 8;
+  const room = Math.max(
+    72,
+    (up ? rect.bottom - topEdge : bottomEdge - rect.top) / scale,
+  );
   style.maxWidth = `${Math.floor(width / scale)}px`;
   style.maxHeight = style.overflowY = '';
   style.removeProperty('--selector-height');
@@ -49,9 +64,14 @@ export const fitted =
   };
 
 /** Closes a popover on a press outside it (`keep` says what counts as inside) or on Escape, taken so the chat under it keeps its own state. Returns the cleanup, for an $effect. */
-export function dismissal(keep: (target: Element) => boolean, close: () => void): () => void {
-  const away = (event: PointerEvent) => event.target instanceof Element && !keep(event.target) && close();
-  const escape = (event: KeyboardEvent) => event.key === 'Escape' && (event.preventDefault(), close());
+export function dismissal(
+  keep: (target: Element) => boolean,
+  close: () => void,
+): () => void {
+  const away = (event: PointerEvent) =>
+    event.target instanceof Element && !keep(event.target) && close();
+  const escape = (event: KeyboardEvent) =>
+    event.key === 'Escape' && (event.preventDefault(), close());
   document.addEventListener('pointerdown', away, true);
   document.addEventListener('keydown', escape);
   return () => {
@@ -70,6 +90,11 @@ export function keepFocus(): () => void {
   return () =>
     queueMicrotask(() => {
       const now = document.activeElement;
-      if (before instanceof HTMLElement && before.isConnected && (!now || now === document.body)) before.focus({ preventScroll: true });
+      if (
+        before instanceof HTMLElement &&
+        before.isConnected &&
+        (!now || now === document.body)
+      )
+        before.focus({ preventScroll: true });
     });
 }

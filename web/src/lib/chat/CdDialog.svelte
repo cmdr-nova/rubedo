@@ -26,10 +26,18 @@
   let frame = $state(0);
   const q = $derived(question);
   const listing = $derived(q.phase === 'checklist' || q.phase === 'finishing');
-  const animating = $derived(q.checking || q.phase === 'moving' || q.phase === 'finishing' || (q.phase === 'checklist' && !q.move && !q.failure));
+  const animating = $derived(
+    q.checking ||
+      q.phase === 'moving' ||
+      q.phase === 'finishing' ||
+      (q.phase === 'checklist' && !q.move && !q.failure),
+  );
   let copied = $state('');
   const face = $derived.by(() => {
-    const shown = frames('connecting', [...q.host].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7));
+    const shown = frames(
+      'connecting',
+      [...q.host].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7),
+    );
     return shown[frame % shown.length];
   });
 
@@ -72,8 +80,14 @@
   function keydown(event: KeyboardEvent) {
     const key = event.key;
     // Enter on a footer button is that button's; anywhere else it does the highlighted line.
-    if (q.phase === 'asking' && ['ArrowUp', 'ArrowDown', 'Tab'].includes(key)) q.step(key === 'ArrowUp' || (key === 'Tab' && event.shiftKey) ? -1 : 1);
-    else if (key === 'Enter' && !event.isComposing && !(event.target as HTMLElement).closest('footer, .copy')) act();
+    if (q.phase === 'asking' && ['ArrowUp', 'ArrowDown', 'Tab'].includes(key))
+      q.step(key === 'ArrowUp' || (key === 'Tab' && event.shiftKey) ? -1 : 1);
+    else if (
+      key === 'Enter' &&
+      !event.isComposing &&
+      !(event.target as HTMLElement).closest('footer, .copy')
+    )
+      act();
     else if (key !== 'Escape') return;
     else dismiss();
     event.preventDefault();
@@ -81,26 +95,54 @@
   }
 
   const verb = $derived.by(() => {
-    if (q.phase === 'failed' || (q.phase === 'checklist' && q.failure)) return 'retry';
-    if (q.phase === 'finishing') return q.bindings.length ? 'disarming…' : 'finishing…';
-    if (listing) return q.bindings.length ? 'disarm all and finish the move' : 'finish the move';
+    if (q.phase === 'failed' || (q.phase === 'checklist' && q.failure))
+      return 'retry';
+    if (q.phase === 'finishing')
+      return q.bindings.length ? 'disarming…' : 'finishing…';
+    if (listing)
+      return q.bindings.length
+        ? 'disarm all and finish the move'
+        : 'finish the move';
     if (q.phase === 'moved') return 'close';
     return q.option ? 'pick' : q.yes ? 'move' : 'cd';
   });
 
   // The focus stays on the highlighted line, so the keys and the ring agree.
   $effect(() => {
-    if (q.phase === 'asking' && !q.hidden) dialog?.querySelector<HTMLElement>(`[data-choice="${q.option || (q.yes ? 'yes' : 'no')}"]`)?.focus();
-    else if (q.phase === 'checklist' && !q.hidden) dialog?.querySelector<HTMLElement>('footer .primary')?.focus();
+    if (q.phase === 'asking' && !q.hidden)
+      dialog
+        ?.querySelector<HTMLElement>(
+          `[data-choice="${q.option || (q.yes ? 'yes' : 'no')}"]`,
+        )
+        ?.focus();
+    else if (q.phase === 'checklist' && !q.hidden)
+      dialog?.querySelector<HTMLElement>('footer .primary')?.focus();
   });
 </script>
 
-<dialog bind:this={dialog} aria-label="/cd" oncancel={(event) => (event.preventDefault(), dismiss())} onkeydown={keydown} onclick={(event) => event.target === dialog && q.phase !== 'moving' && q.phase !== 'finishing' && dismiss()}>
+<dialog
+  bind:this={dialog}
+  aria-label="/cd"
+  oncancel={(event) => (event.preventDefault(), dismiss())}
+  onkeydown={keydown}
+  onclick={(event) =>
+    event.target === dialog &&
+    q.phase !== 'moving' &&
+    q.phase !== 'finishing' &&
+    dismiss()}
+>
   <div class="box">
-    <header><span class="title">/cd</span><span class="target" title={q.target}>{q.target}</span></header>
+    <header>
+      <span class="title">/cd</span><span class="target" title={q.target}
+        >{q.target}</span
+      >
+    </header>
     {#if listing || q.phase === 'moved'}
       <p class="question">{q.host} runs this session now</p>
-      {#if listing}<p class="note">This copy stays live until what still fires here is disarmed. Finishing disarms all of it and leaves a read-only record here.</p>{/if}
+      {#if listing}<p class="note">
+          This copy stays live until what still fires here is disarmed.
+          Finishing disarms all of it and leaves a read-only record here.
+        </p>{/if}
     {:else}
       <p class="question">{QUESTION}</p>
       <p class="note">{NOTE}</p>
@@ -116,12 +158,18 @@
           class:on={q.yes}
           aria-checked={q.yes}
           aria-disabled={!q.canMove}
-          onclick={() => q.canMove && (q.yes ? act() : ((q.touched = true), (q.yes = true), (q.option = 0)))}
+          onclick={() =>
+            q.canMove &&
+            (q.yes
+              ? act()
+              : ((q.touched = true), (q.yes = true), (q.option = 0)))}
         >
           <span class="mark" aria-hidden="true">{q.yes ? '›' : ''}</span>
           <span class="label">yes</span>
           {#if q.checking}
-            <span class="aside">checking {q.host} <span class="face">{face}</span></span>
+            <span class="aside"
+              >checking {q.host} <span class="face">{face}</span></span
+            >
           {:else if !q.canMove}
             <span class="aside">unavailable</span>
           {/if}
@@ -134,34 +182,77 @@
           {/if}
         </button>
         {#each q.picks as run (run.session_id)}
-          <div class="pick" role="radiogroup" aria-label="profile for {run.name} on {q.host}">
+          <div
+            class="pick"
+            role="radiogroup"
+            aria-label="profile for {run.name} on {q.host}"
+          >
             <span class="who">{run.name} · {run.model}</span>
             <span class="detail">{run.reason}; run it there on</span>
             {#each run.alternatives as profile (profile)}
-              {@const n = q.options.findIndex((o) => o.session === run.session_id && o.profile === profile) + 1}
+              {@const n =
+                q.options.findIndex(
+                  (o) => o.session === run.session_id && o.profile === profile,
+                ) + 1}
               {@const picked = q.profiles[run.session_id] === profile}
-              <button type="button" role="radio" data-choice={n} class="choice option" class:on={q.option === n} class:picked aria-checked={picked} onclick={() => q.pick(run.session_id, profile)}>
-                <span class="mark" aria-hidden="true">{q.option === n ? '›' : ''}</span>
-                <span class="label"><span class="dot" aria-hidden="true">{picked ? '●' : '○'}</span>{profile}</span>
+              <button
+                type="button"
+                role="radio"
+                data-choice={n}
+                class="choice option"
+                class:on={q.option === n}
+                class:picked
+                aria-checked={picked}
+                onclick={() => q.pick(run.session_id, profile)}
+              >
+                <span class="mark" aria-hidden="true"
+                  >{q.option === n ? '›' : ''}</span
+                >
+                <span class="label"
+                  ><span class="dot" aria-hidden="true"
+                    >{picked ? '●' : '○'}</span
+                  >{profile}</span
+                >
               </button>
             {/each}
           </div>
         {/each}
-        <button type="button" role="radio" data-choice="no" class="choice" class:on={!q.yes && !q.option} aria-checked={!q.yes && !q.option} onclick={() => (!q.yes && !q.option ? act() : ((q.touched = true), (q.yes = false), (q.option = 0)))}>
-          <span class="mark" aria-hidden="true">{q.yes || q.option ? '' : '›'}</span>
+        <button
+          type="button"
+          role="radio"
+          data-choice="no"
+          class="choice"
+          class:on={!q.yes && !q.option}
+          aria-checked={!q.yes && !q.option}
+          onclick={() =>
+            !q.yes && !q.option
+              ? act()
+              : ((q.touched = true), (q.yes = false), (q.option = 0))}
+        >
+          <span class="mark" aria-hidden="true"
+            >{q.yes || q.option ? '' : '›'}</span
+          >
           <span class="label">no</span>
         </button>
       </div>
     {:else if q.phase === 'moving'}
       <div class="state" role="status">
-        <p><span class="lead">moving to {q.host}</span> <span class="face">{face}</span></p>
-        <div class="bar" class:unknown={q.share === null}><span style:width="{(q.share ?? 0.3) * 100}%"></span></div>
+        <p>
+          <span class="lead">moving to {q.host}</span>
+          <span class="face">{face}</span>
+        </p>
+        <div class="bar" class:unknown={q.share === null}>
+          <span style:width="{(q.share ?? 0.3) * 100}%"></span>
+        </div>
         <p class="faint">{q.progress}</p>
       </div>
     {:else if listing}
       {#if !q.move}
         <div class="state" role="status">
-          {#if q.failure}<p class="error">{q.failure}</p>{:else}<p><span class="lead">reading the checklist</span> <span class="face">{face}</span></p>{/if}
+          {#if q.failure}<p class="error">{q.failure}</p>{:else}<p>
+              <span class="lead">reading the checklist</span>
+              <span class="face">{face}</span>
+            </p>{/if}
         </div>
       {:else}
         {#if q.bindings.length}
@@ -170,31 +261,64 @@
               <li>
                 <span class="kind">{binding.kind}</span>
                 <span class="label">{binding.label}</span>
-                {#if binding.status !== 'pending'}<span class="status {binding.status}">{binding.status === 'disarmed' ? '✓ disarmed' : '✗ failed'}</span>{/if}
-                {#if binding.detail}<span class="detail">{binding.detail}</span>{/if}
-                {#if binding.old_url}<span class="url"><span class="tag">was</span><code>{binding.old_url}</code></span>{/if}
+                {#if binding.status !== 'pending'}<span
+                    class="status {binding.status}"
+                    >{binding.status === 'disarmed'
+                      ? '✓ disarmed'
+                      : '✗ failed'}</span
+                  >{/if}
+                {#if binding.detail}<span class="detail">{binding.detail}</span
+                  >{/if}
+                {#if binding.old_url}<span class="url"
+                    ><span class="tag">was</span><code>{binding.old_url}</code
+                    ></span
+                  >{/if}
                 {#if binding.new_url}
                   {@const url = binding.new_url}
-                  <span class="url"><span class="tag">re-point to</span><code>{url}</code><button type="button" class="copy" onclick={() => copy(url)}>{copied === url ? 'copied' : 'copy'}</button></span>
+                  <span class="url"
+                    ><span class="tag">re-point to</span><code>{url}</code
+                    ><button
+                      type="button"
+                      class="copy"
+                      onclick={() => copy(url)}
+                      >{copied === url ? 'copied' : 'copy'}</button
+                    ></span
+                  >
                 {/if}
-                {#if binding.error}<span class="detail reason">{binding.error}</span>{/if}
+                {#if binding.error}<span class="detail reason"
+                    >{binding.error}</span
+                  >{/if}
               </li>
             {/each}
           </ul>
         {:else}
-          <p class="faint tail">nothing here still fires for this session; finishing marks this copy moved.</p>
+          <p class="faint tail">
+            nothing here still fires for this session; finishing marks this copy
+            moved.
+          </p>
         {/if}
         {#if q.phase === 'finishing'}
-          <p class="faint tail" role="status">disarming here <span class="face">{face}</span></p>
+          <p class="faint tail" role="status">
+            disarming here <span class="face">{face}</span>
+          </p>
         {:else if q.failure}
           <p class="error tail" role="alert">{q.failure}</p>
         {/if}
       {/if}
     {:else if q.phase === 'moved'}
       <div class="state" role="status">
-        <p><span class="ok">moved</span> <span class="lead">to {q.host} · {q.target}</span></p>
-        <p class="faint">open it there: <code>albedo web</code> on {q.host}{q.move?.target_home ? ` (albedo home ${q.move.target_home})` : ''}</p>
-        {#if q.move?.lost.length}<p class="faint">not restored: {q.move.lost.join(', ')}</p>{/if}
+        <p>
+          <span class="ok">moved</span>
+          <span class="lead">to {q.host} · {q.target}</span>
+        </p>
+        <p class="faint">
+          open it there: <code>albedo web</code> on {q.host}{q.move?.target_home
+            ? ` (albedo home ${q.move.target_home})`
+            : ''}
+        </p>
+        {#if q.move?.lost.length}<p class="faint">
+            not restored: {q.move.lost.join(', ')}
+          </p>{/if}
       </div>
     {:else}
       <div class="state" role="alert">
@@ -205,15 +329,28 @@
 
     <footer>
       {#if q.phase === 'moving'}
-        <button type="button" class="quiet" onclick={dismiss}>hide<span class="why">· the move goes on</span><kbd>esc</kbd></button>
+        <button type="button" class="quiet" onclick={dismiss}
+          >hide<span class="why">· the move goes on</span><kbd>esc</kbd></button
+        >
       {:else if listing}
-        <button type="button" class="quiet" onclick={dismiss}>{q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd></button>
-        <button type="button" class="primary" disabled={q.phase === 'finishing'} onclick={act}>{verb}<kbd>↵</kbd></button>
+        <button type="button" class="quiet" onclick={dismiss}
+          >{q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd></button
+        >
+        <button
+          type="button"
+          class="primary"
+          disabled={q.phase === 'finishing'}
+          onclick={act}>{verb}<kbd>↵</kbd></button
+        >
       {:else}
         {#if q.phase !== 'moved'}
-          <button type="button" class="quiet" onclick={dismiss}>{q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd></button>
+          <button type="button" class="quiet" onclick={dismiss}
+            >{q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd></button
+          >
         {/if}
-        <button type="button" class="primary" onclick={act}>{verb}<kbd>↵</kbd></button>
+        <button type="button" class="primary" onclick={act}
+          >{verb}<kbd>↵</kbd></button
+        >
       {/if}
     </footer>
   </div>

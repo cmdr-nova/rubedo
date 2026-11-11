@@ -2,7 +2,17 @@
   import { untrack } from 'svelte';
   import type { Session } from '../api';
   import { stateOf, watchFamily } from '../agents';
-  import { BAR, CARD, fitView, hoverLineage, layoutTree, ranksOf, shapeOf, withoutInactive, type Placed } from '../agentTree';
+  import {
+    BAR,
+    CARD,
+    fitView,
+    hoverLineage,
+    layoutTree,
+    ranksOf,
+    shapeOf,
+    withoutInactive,
+    type Placed,
+  } from '../agentTree';
   import { boards } from '../boards.svelte';
   import { busy } from '../live.svelte';
   import LiveFace from '../LiveFace.svelte';
@@ -13,7 +23,15 @@
   // into a `▸ N closed agents` deck that unfolds in place without shrinking
   // the active view. Hovering any card highlights its ancestor chain and
   // steps down gently across descendant depths.
-  let { sessionId, onopen, onfit }: { sessionId: string; onopen: (agent: Session) => void; onfit?: (content: { width: number; height: number }) => void } = $props();
+  let {
+    sessionId,
+    onopen,
+    onfit,
+  }: {
+    sessionId: string;
+    onopen: (agent: Session) => void;
+    onfit?: (content: { width: number; height: number }) => void;
+  } = $props();
 
   /** The room around the tree when it is fitted. */
   const PAD = 48;
@@ -29,7 +47,11 @@
   let box = $state({ width: 0, height: 0 });
   let view = $state({ x: 0, y: 0, k: 1 });
   let fitted = true;
-  let drag = $state<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
+  let drag = $state<{
+    x: number;
+    y: number;
+    at: { x: number; y: number };
+  } | null>(null);
   let expanded = $state.raw<Set<string>>(new Set());
   let hoveredId = $state<string | null>(null);
 
@@ -55,7 +77,9 @@
   }
 
   function snippetOf(session: Session, hideModel = false): string {
-    const progress = session.current_progress?.findLast((item) => item.title?.trim());
+    const progress = session.current_progress?.findLast((item) =>
+      item.title?.trim(),
+    );
     if (progress?.title) return progress.title.trim();
     const line = session.activity?.lines.findLast((item) => item.text.trim());
     if (line?.text) return line.text.trim();
@@ -76,14 +100,19 @@
       return ruler!.measureText(text).width;
     };
     return (session: Session) => {
-      const name = measure(session.name || 'untitled session', `600 12px ${sans}`);
+      const name = measure(
+        session.name || 'untitled session',
+        `600 12px ${sans}`,
+      );
       if (session.id.startsWith('fold:')) {
         const sub = measure(shortModel(session.model), `10px ${mono}`);
         return Math.max(name, sub) + CARD_PAD * 2 + 16;
       }
       const tag = measure(shortModel(session.model), `10px ${mono}`);
       const top = name + (session.closed ? 16 : Math.max(48, tag + 14));
-      const sub = session.closed ? 0 : Math.min(220, measure(snippetOf(session), `11px ${sans}`));
+      const sub = session.closed
+        ? 0
+        : Math.min(220, measure(snippetOf(session), `11px ${sans}`));
       return Math.max(top, sub) + CARD_PAD * 2 + 8;
     };
   }
@@ -105,7 +134,13 @@
       // Not remembered, still applied.
     }
   }
-  const active = $derived(withoutInactive(family, sessionId, (session) => stateOf(session) === 'working'));
+  const active = $derived(
+    withoutInactive(
+      family,
+      sessionId,
+      (session) => stateOf(session) === 'working',
+    ),
+  );
   const hasInactive = $derived(active.length < family.length);
   const shownFamily = $derived(hideInactive ? active : family);
   const hidden = $derived(family.length - shownFamily.length);
@@ -113,12 +148,30 @@
   // Siblings go working first, then by their latest turn; the order holds while a card is hovered.
   let settled = new Map<string, number[]>();
   const holding = $derived(hoveredId !== null);
-  const ranks = $derived((settled = ranksOf(family, busy, holding ? settled : undefined)));
-  const tree = $derived(layoutTree(shownFamily, sessionId, makeWanted(), expanded, (session) => ranks.get(session.id) ?? []));
+  const ranks = $derived(
+    (settled = ranksOf(family, busy, holding ? settled : undefined)),
+  );
+  const tree = $derived(
+    layoutTree(
+      shownFamily,
+      sessionId,
+      makeWanted(),
+      expanded,
+      (session) => ranks.get(session.id) ?? [],
+    ),
+  );
   const lineage = $derived(hoverLineage(tree.nodes, hoveredId));
-  const working = $derived(new Set(family.filter(busy).map((session) => session.id)));
+  const working = $derived(
+    new Set(family.filter(busy).map((session) => session.id)),
+  );
   // The agents that have a window on this board.
-  const shown = $derived(new Set(boards.board?.list.flatMap((node) => (node.type === 'session' ? [node.data.sessionId] : [])) ?? []));
+  const shown = $derived(
+    new Set(
+      boards.board?.list.flatMap((node) =>
+        node.type === 'session' ? [node.data.sessionId] : [],
+      ) ?? [],
+    ),
+  );
 
   // The window sizes itself to hold the active/core tree (`fitBox`, ignoring unfolded closed pills) with its room around it.
   $effect(() => {
@@ -130,7 +183,10 @@
     }
   });
 
-  const unscale = () => (surface && surface.clientWidth ? surface.getBoundingClientRect().width / surface.clientWidth : 1);
+  const unscale = () =>
+    surface && surface.clientWidth
+      ? surface.getBoundingClientRect().width / surface.clientWidth
+      : 1;
 
   function fit() {
     if (!tree.nodes.length || !box.width || !box.height) return;
@@ -195,11 +251,16 @@
   function zoomAt(factor: number, point: { x: number; y: number }) {
     const k = Math.min(SCALE.max, Math.max(SCALE.min, view.k * factor));
     const ratio = k / view.k;
-    view = { k, x: point.x - (point.x - view.x) * ratio, y: point.y - (point.y - view.y) * ratio };
+    view = {
+      k,
+      x: point.x - (point.x - view.x) * ratio,
+      y: point.y - (point.y - view.y) * ratio,
+    };
     fitted = false;
   }
 
-  const zoomBy = (factor: number) => zoomAt(factor, { x: box.width / 2, y: box.height / 2 });
+  const zoomBy = (factor: number) =>
+    zoomAt(factor, { x: box.width / 2, y: box.height / 2 });
 
   $effect(() => {
     if (!surface) return;
@@ -210,9 +271,16 @@
       const scale = unscale();
       if (event.ctrlKey || event.metaKey) {
         const rect = element.getBoundingClientRect();
-        zoomAt(zoomFactor(event), { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale });
+        zoomAt(zoomFactor(event), {
+          x: (event.clientX - rect.left) / scale,
+          y: (event.clientY - rect.top) / scale,
+        });
       } else {
-        view = { ...view, x: view.x - pixels(event, event.deltaX) / scale, y: view.y - pixels(event, event.deltaY) / scale };
+        view = {
+          ...view,
+          x: view.x - pixels(event, event.deltaX) / scale,
+          y: view.y - pixels(event, event.deltaY) / scale,
+        };
         fitted = false;
       }
     };
@@ -221,7 +289,8 @@
   });
 
   function grab(event: PointerEvent) {
-    if (event.button !== 0 || (event.target as Element).closest('button')) return;
+    if (event.button !== 0 || (event.target as Element).closest('button'))
+      return;
     // Pointer capture alone still lets the browser extend a selection into other windows.
     event.preventDefault();
     drag = { x: event.clientX, y: event.clientY, at: { x: view.x, y: view.y } };
@@ -231,7 +300,11 @@
   function move(event: PointerEvent) {
     if (!drag) return;
     const scale = unscale();
-    view = { ...view, x: drag.at.x + (event.clientX - drag.x) / scale, y: drag.at.y + (event.clientY - drag.y) / scale };
+    view = {
+      ...view,
+      x: drag.at.x + (event.clientX - drag.x) / scale,
+      y: drag.at.y + (event.clientY - drag.y) / scale,
+    };
     fitted = false;
   }
 </script>
@@ -288,7 +361,9 @@
           style:top="{y}px"
           style:width="{width}px"
           style:height="{height}px"
-          title={fold ? `${fold.count} closed agents` : `${session.name || 'untitled session'} · ${session.model ?? 'no model yet'}`}
+          title={fold
+            ? `${fold.count} closed agents`
+            : `${session.name || 'untitled session'} · ${session.model ?? 'no model yet'}`}
           onmouseenter={() => (hoveredId = node.id)}
           onmouseleave={() => {
             if (hoveredId === node.id) hoveredId = null;
@@ -300,7 +375,9 @@
             <span class="fold-sub">{shortModel(fold.model)}</span>
           {:else if compact}
             <span class="name">{session.name || 'untitled session'}</span>
-            {#if !node.parentId?.startsWith('fold:')}<span class="meta-tag">{stateOf(session)}</span>{/if}
+            {#if !node.parentId?.startsWith('fold:')}<span class="meta-tag"
+                >{stateOf(session)}</span
+              >{/if}
           {:else}
             {@const topShowsModel = !isLead && working.has(session.id)}
             <span class="top-row">
@@ -308,27 +385,66 @@
               {#if isLead && working.has(session.id)}
                 <span class="face-inline"><LiveFace {session} /></span>
               {:else}
-                <span class="meta-tag">{topShowsModel ? shortModel(session.model) : stateOf(session)}</span>
+                <span class="meta-tag"
+                  >{topShowsModel
+                    ? shortModel(session.model)
+                    : stateOf(session)}</span
+                >
               {/if}
             </span>
-            <span class="activity-snip">{snippetOf(session, topShowsModel)}</span>
+            <span class="activity-snip"
+              >{snippetOf(session, topShowsModel)}</span
+            >
           {/if}
         </button>
       {/each}
     </div>
     <div class="controls">
       {#if hasInactive || hideInactive}
-        <button class="toggle" aria-pressed={hideInactive} title={hideInactive ? 'show every agent again' : 'hide the agents that are not working'} onclick={toggleInactive}>
-          {hideInactive ? `show inactive${hidden ? ` (${hidden})` : ''}` : 'hide inactive'}
+        <button
+          class="toggle"
+          aria-pressed={hideInactive}
+          title={hideInactive
+            ? 'show every agent again'
+            : 'hide the agents that are not working'}
+          onclick={toggleInactive}
+        >
+          {hideInactive
+            ? `show inactive${hidden ? ` (${hidden})` : ''}`
+            : 'hide inactive'}
         </button>
       {/if}
-      <button aria-label="Zoom out" title="zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
-      <button aria-label="Zoom in" title="zoom in" onclick={() => zoomBy(1.25)}>+</button>
-      <button class="toggle" aria-pressed={auto} title={auto ? 'stop fitting the tree again as agents come and go' : 'fit the tree again whenever agents come or go'} onclick={toggleAuto}>auto-fit</button>
-      <button class="fit" aria-label="Fit the tree" title="fit the tree" onclick={fit}>fit</button>
+      <button
+        aria-label="Zoom out"
+        title="zoom out"
+        onclick={() => zoomBy(1 / 1.25)}>−</button
+      >
+      <button aria-label="Zoom in" title="zoom in" onclick={() => zoomBy(1.25)}
+        >+</button
+      >
+      <button
+        class="toggle"
+        aria-pressed={auto}
+        title={auto
+          ? 'stop fitting the tree again as agents come and go'
+          : 'fit the tree again whenever agents come or go'}
+        onclick={toggleAuto}>auto-fit</button
+      >
+      <button
+        class="fit"
+        aria-label="Fit the tree"
+        title="fit the tree"
+        onclick={fit}>fit</button
+      >
     </div>
   {:else}
-    <p class="quiet" class:error={failed}>{loaded ? 'no agents here (・_・ )' : failed ? "(｡•︿•｡) couldn't read the agents" : 'reading the agents… (・ω・)ﾉ'}</p>
+    <p class="quiet" class:error={failed}>
+      {loaded
+        ? 'no agents here (・_・ )'
+        : failed
+          ? "(｡•︿•｡) couldn't read the agents"
+          : 'reading the agents… (・ω・)ﾉ'}
+    </p>
   {/if}
 </div>
 
@@ -365,7 +481,10 @@
     stroke-linecap: round;
     stroke-linejoin: round;
     opacity: 0.22;
-    transition: opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease;
+    transition:
+      opacity 150ms ease,
+      stroke 150ms ease,
+      stroke-width 150ms ease;
   }
   .stage.has-hover path {
     opacity: 0.14;
@@ -403,7 +522,10 @@
     border: 0;
     border-radius: 11px;
     cursor: pointer;
-    transition: opacity 150ms ease, background-color 140ms ease, box-shadow 140ms ease;
+    transition:
+      opacity 150ms ease,
+      background-color 140ms ease,
+      box-shadow 140ms ease;
   }
   .agent:hover {
     background-image: linear-gradient(var(--hover), var(--hover));
@@ -426,7 +548,9 @@
   .stage.has-hover .agent.node-hovered {
     opacity: 1;
     background-image: linear-gradient(var(--hover), var(--hover));
-    box-shadow: 0 6px 20px rgb(0 0 0 / 0.28), 0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent);
+    box-shadow:
+      0 6px 20px rgb(0 0 0 / 0.28),
+      0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent);
   }
   .agent.shown {
     box-shadow: 0 0 0 2px var(--focus-ring);
@@ -453,7 +577,8 @@
   }
   .agent.fold-card.open-hub {
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--accent) 45%, transparent);
   }
   .top-row {
     display: flex;
@@ -527,7 +652,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .controls button:hover {
     color: var(--text);

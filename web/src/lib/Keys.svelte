@@ -1,6 +1,14 @@
 <script lang="ts">
   import Gesture, { drawn } from './Gesture.svelte';
-  import { boardJumpKey, canvasKeys, command, commandsKey, option, redo, shortcut } from './keys';
+  import {
+    boardJumpKey,
+    canvasKeys,
+    command,
+    commandsKey,
+    option,
+    redo,
+    shortcut,
+  } from './keys';
 
   // Every key the board answers, grouped, for `?`: the palette lists the
   // commands with their keys too, the canvas's view bar its gestures. Keep
@@ -51,7 +59,9 @@
     },
     {
       name: 'canvas',
-      keys: canvasKeys.filter(({ where }) => where !== 'bar').map(({ keys, does }) => [keys, does]),
+      keys: canvasKeys
+        .filter(({ where }) => where !== 'bar')
+        .map(({ keys, does }) => [keys, does]),
     },
     {
       name: 'everywhere',
@@ -77,7 +87,9 @@
         {#each group.keys as [keys, does] (does)}
           <dt>
             {#each keys as key, at (at)}
-              <kbd>{#if drawn(key)}<Gesture kind={key} />{:else}{key}{/if}</kbd>
+              <kbd
+                >{#if drawn(key)}<Gesture kind={key} />{:else}{key}{/if}</kbd
+              >
             {/each}
           </dt>
           <dd>{does}</dd>

@@ -20,14 +20,15 @@ another project's design as evidence to assess, not a template to copy.
 
 Read internals when they affect the decision. Before generalizing across a
 collection, inspect a likely counterexample. Keep conclusions within what you
-inspected, including in follow-ups. Stop when evidence distinguishes the options.
+inspected, including in follow-ups. Stop when evidence distinguishes the
+options.
 
 ## Resolve uncertainty within scope
 
 Distinguish source-derived behavior from measurements, deployed state, and
 account-specific observations. Say what remains unverified. A decisive scratch
-prototype can clarify API fit, within task permissions and resource limits.
-Do not contact services, use credentials, or run costly builds or experiments
+prototype can clarify API fit, within task permissions and resource limits. Do
+not contact services, use credentials, or run costly builds or experiments
 merely to complete a read-only answer.
 
 Delegate useful independent reading only when authorized and worthwhile. Check
@@ -36,6 +37,7 @@ consequential child claims against source.
 ## Report
 
 Lead with the recommendation, version, supporting evidence, and tradeoffs that
-could change the choice. Give source links or paths and symbols for verification.
-Distinguish what you ran, read, and inferred. State missing evidence and its effect
-on the decision. Do not turn research into unrequested implementation.
+could change the choice. Give source links or paths and symbols for
+verification. Distinguish what you ran, read, and inferred. State missing
+evidence and its effect on the decision. Do not turn research into unrequested
+implementation.

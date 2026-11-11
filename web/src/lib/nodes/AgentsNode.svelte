@@ -23,8 +23,15 @@
   $effect(() => {
     if (!content || !placed) return;
     const want = {
-      width: Math.round(Math.min(MOST.width, Math.max(SIZE.minWidth, content.width))),
-      height: Math.round(Math.min(MOST.height, Math.max(SIZE.minHeight, content.height + HEADER))),
+      width: Math.round(
+        Math.min(MOST.width, Math.max(SIZE.minWidth, content.width)),
+      ),
+      height: Math.round(
+        Math.min(
+          MOST.height,
+          Math.max(SIZE.minHeight, content.height + HEADER),
+        ),
+      ),
     };
     const size = { width: placed.width, height: placed.height ?? 0 };
     const fitted = refit(size, data.fit, want);
@@ -37,6 +44,14 @@
   }
 </script>
 
-<WindowFrame {id} selected={!!selected} title="agents · {session?.name || 'untitled session'}">
-  <AgentsView sessionId={data.sessionId} onopen={open} onfit={(size) => (content = size)} />
+<WindowFrame
+  {id}
+  selected={!!selected}
+  title="agents · {session?.name || 'untitled session'}"
+>
+  <AgentsView
+    sessionId={data.sessionId}
+    onopen={open}
+    onfit={(size) => (content = size)}
+  />
 </WindowFrame>

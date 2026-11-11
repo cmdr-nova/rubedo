@@ -24,7 +24,9 @@ start(Options) ->
             Parent = self(),
             Pid = spawn(fun() -> init(Parent, Options) end),
             Name =:= undefined orelse register(Name, Pid),
-            receive {Pid, watching} -> Pid end
+            receive
+                {Pid, watching} -> Pid
+            end
     end.
 
 init(Parent, Options) ->
@@ -32,11 +34,13 @@ init(Parent, Options) ->
         {long_gc, maps:get(long_gc, Options, 250)},
         {long_schedule, maps:get(long_schedule, Options, 250)},
         {large_heap, maps:get(large_heap, Options, 4 * 1024 * 1024)}
-        | [busy_port || maps:get(busy_port, Options, true)]]),
+        | [busy_port || maps:get(busy_port, Options, true)]
+    ]),
     Parent ! {self(), watching},
     Report = maps:get(report, Options, fun log/1),
-    Limit = {Report, maps:get(max_lines, Options, ?MAX_LINES),
-             maps:get(window_ms, Options, ?WINDOW_MS)},
+    Limit =
+        {Report, maps:get(max_lines, Options, ?MAX_LINES),
+            maps:get(window_ms, Options, ?WINDOW_MS)},
     loop(Limit, erlang:monotonic_time(millisecond), 0, 0).
 
 loop({Report, Max, Window} = Limit, Since, Lines, Dropped) ->
@@ -68,17 +72,22 @@ loop({Report, Max, Window} = Limit, Since, Lines, Dropped) ->
 window({Report, _, Window}, Now, Since, _Lines, Dropped) when Now - Since >= Window ->
     Dropped > 0 andalso Report(io_lib:format("stall: ~b more events left out", [Dropped])),
     {Now, 0, 0};
-window(_, _, Since, Lines, Dropped) -> {Since, Lines, Dropped}.
+window(_, _, Since, Lines, Dropped) ->
+    {Since, Lines, Dropped}.
 
 describe(Pid, Kind, Info) when is_pid(Pid) ->
     io_lib:format("stall: ~s ~s in ~s", [Kind, summary(Kind, Info), name(Pid)]);
 describe(Port, Kind, Info) ->
     io_lib:format("stall: ~s ~s on ~p", [Kind, summary(Kind, Info), Port]).
 
-summary(long_gc, Info) -> io_lib:format("~b ms", [proplists:get_value(timeout, Info, 0)]);
-summary(long_schedule, Info) when is_list(Info) -> io_lib:format("~b ms", [proplists:get_value(timeout, Info, 0)]);
-summary(large_heap, Info) -> io_lib:format("~b words", [proplists:get_value(heap_size, Info, 0)]);
-summary(_, _) -> "".
+summary(long_gc, Info) ->
+    io_lib:format("~b ms", [proplists:get_value(timeout, Info, 0)]);
+summary(long_schedule, Info) when is_list(Info) ->
+    io_lib:format("~b ms", [proplists:get_value(timeout, Info, 0)]);
+summary(large_heap, Info) ->
+    io_lib:format("~b words", [proplists:get_value(heap_size, Info, 0)]);
+summary(_, _) ->
+    "".
 
 %% The label a process gave itself, else its registered name or initial call.
 name(Pid) ->
@@ -89,7 +98,8 @@ name(Pid) ->
                 [_, {initial_call, MFA}] -> io_lib:format("~p", [MFA]);
                 undefined -> "an exited process"
             end;
-        Label -> io_lib:format("~0p", [Label])
+        Label ->
+            io_lib:format("~0p", [Label])
     end.
 
 log(Line) -> logger:warning("~s", [Line]).

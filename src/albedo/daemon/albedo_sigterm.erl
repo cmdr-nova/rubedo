@@ -2,8 +2,14 @@
 -module(albedo_sigterm).
 -behaviour(gen_event).
 -export([install/2]).
--export([init/1, handle_event/2, handle_call/2, handle_info/2, terminate/2,
-         code_change/3]).
+-export([
+    init/1,
+    handle_event/2,
+    handle_call/2,
+    handle_info/2,
+    terminate/2,
+    code_change/3
+]).
 
 -define(BACKSTOP_MARGIN_MS, 5000).
 
@@ -23,17 +29,24 @@ install(Request, DrainMs) when is_function(Request, 0), is_integer(DrainMs), Dra
 %% Verify the installed state even if terminate/2 failed during deletion.
 settle() ->
     case installed() of
-        {true, false} -> {ok, nil};
+        {true, false} ->
+            {ok, nil};
         {true, true} ->
             remove(?MODULE),
             case installed() of
                 {false, true} ->
-                    {error, <<"could not remove OTP's default SIGTERM handler; it stays in place">>};
+                    {error,
+                        <<"could not remove OTP's default SIGTERM handler; it stays in place">>};
                 Handlers ->
-                    {error, describe("could not remove OTP's default SIGTERM handler or this one; installed: ", Handlers)}
+                    {error,
+                        describe(
+                            "could not remove OTP's default SIGTERM handler or this one; installed: ",
+                            Handlers
+                        )}
             end;
         Handlers ->
-            {error, describe("the SIGTERM handlers changed while installing; installed: ", Handlers)}
+            {error,
+                describe("the SIGTERM handlers changed while installing; installed: ", Handlers)}
     end.
 
 %% Returns {AlbedoHandlerPresent, OtpHandlerPresent}, or an unknown state.
@@ -85,15 +98,25 @@ code_change(_OldVsn, State, _Extra) -> {ok, State}.
 
 %% Event-manager timers reach every handler, including ones without handle_info.
 arm_backstop(AfterMs) ->
-    try spawn(fun() ->
-        receive after AfterMs -> ok end,
-        %% Keep the final halt independent of blocked logging, cleanup or init:stop.
-        try spawn(fun() ->
-            stop("the drain did not end the daemon within ~b ms", [AfterMs])
-        end) catch error:system_limit -> ok end,
-        receive after ?BACKSTOP_MARGIN_MS -> ok end,
-        erlang:halt(0)
-    end) of
+    try
+        spawn(fun() ->
+            receive
+            after AfterMs -> ok
+            end,
+            %% Keep the final halt independent of blocked logging, cleanup or init:stop.
+            try
+                spawn(fun() ->
+                    stop("the drain did not end the daemon within ~b ms", [AfterMs])
+                end)
+            catch
+                error:system_limit -> ok
+            end,
+            receive
+            after ?BACKSTOP_MARGIN_MS -> ok
+            end,
+            erlang:halt(0)
+        end)
+    of
         _ -> ok
     catch
         error:system_limit -> erlang:halt(0)
@@ -101,11 +124,23 @@ arm_backstop(AfterMs) ->
 
 stop(Format, Arguments) ->
     log("stopping: " ++ Format ++ "; stopping the VM without the drain~n", Arguments),
-    try albedo_code:cleanup() catch _:_ -> ok end,
-    try init:stop() catch _:_ -> ok end.
+    try
+        albedo_code:cleanup()
+    catch
+        _:_ -> ok
+    end,
+    try
+        init:stop()
+    catch
+        _:_ -> ok
+    end.
 
 log(Format, Arguments) ->
-    try io:format(standard_error, Format, Arguments) catch _:_ -> ok end.
+    try
+        io:format(standard_error, Format, Arguments)
+    catch
+        _:_ -> ok
+    end.
 
 describe(Prefix, Reason) ->
     unicode:characters_to_binary([Prefix, io_lib:format("~0p", [Reason])]).

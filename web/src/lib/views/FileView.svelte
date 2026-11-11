@@ -42,7 +42,12 @@
       (read) => (file = read),
       (failure) => {
         if (abort.signal.aborted) return;
-        problem = failure instanceof ApiError && failure.code === 'file_not_text' ? 'not a text file' : failure instanceof ApiError && failure.code === 'file_too_large' ? 'over 1 MiB, too large to show' : String(failure?.message ?? failure);
+        problem =
+          failure instanceof ApiError && failure.code === 'file_not_text'
+            ? 'not a text file'
+            : failure instanceof ApiError && failure.code === 'file_too_large'
+              ? 'over 1 MiB, too large to show'
+              : String(failure?.message ?? failure);
       },
     );
     return () => abort.abort();
@@ -51,7 +56,11 @@
   $effect(() => {
     if (!file) return;
     const lines = file.text.replace(/\n$/, '').split('\n');
-    diffs.set(key, { path, change: FILE_CHANGE, diff: `--- a/${path}\n+++ b/${path}\n@@ -1,${lines.length} +1,${lines.length} @@\n${lines.map((line) => ` ${line}`).join('\n')}` });
+    diffs.set(key, {
+      path,
+      change: FILE_CHANGE,
+      diff: `--- a/${path}\n+++ b/${path}\n@@ -1,${lines.length} +1,${lines.length} @@\n${lines.map((line) => ` ${line}`).join('\n')}`,
+    });
     return () => diffs.delete(key);
   });
 
@@ -77,7 +86,13 @@
         --diffs-line-height: 19px;
       }`,
     });
-    shown.render({ file: { name: path.split('/').pop() ?? path, contents: file.text.replace(/\n$/, '') }, containerWrapper: container });
+    shown.render({
+      file: {
+        name: path.split('/').pop() ?? path,
+        contents: file.text.replace(/\n$/, ''),
+      },
+      containerWrapper: container,
+    });
     view = shown;
     return () => {
       shown.cleanUp();

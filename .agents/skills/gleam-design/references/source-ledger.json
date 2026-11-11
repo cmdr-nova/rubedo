@@ -2,13 +2,7 @@
   "research_date": "2026-09-22",
   "repository_count": 16,
   "source_file_count": 36,
-  "test_files_read": [
-    "S08",
-    "S10",
-    "S11",
-    "S35",
-    "S36"
-  ],
+  "test_files_read": ["S08", "S10", "S11", "S35", "S36"],
   "method": "Selected implementation paths read through GitHub connector; official runtime/language documentation verified through web search. Not a whole-repository audit.",
   "execution_status": "No Gleam compiler or Erlang runtime was available. No upstream test suites, application deployments, or bundled Gleam examples were executed.",
   "version_note": "ref_read is the actual requested ref. Branch links can move. git_blob_sha identifies file content, not a commit; use immutable_blob_url to retrieve that exact blob. Pinned commit refs are retained where explicitly fetched. Repository revisions do not imply mutually compatible dependency versions.",

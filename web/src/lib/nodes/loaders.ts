@@ -10,7 +10,10 @@ export type Eager = 'session' | 'note' | 'chip';
  * page that shows only chats never fetches the terminal, the diff highlighter
  * or settings.
  */
-export const loaders: Record<Exclude<WindowType, Eager>, () => Promise<Component<any>>> = {
+export const loaders: Record<
+  Exclude<WindowType, Eager>,
+  () => Promise<Component<any>>
+> = {
   review: lazy(() => import('./ReviewNode.svelte')),
   terminal: lazy(() => import('./TerminalNode.svelte')),
   command: lazy(() => import('./ShellCommandNode.svelte')),

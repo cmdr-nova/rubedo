@@ -21,7 +21,17 @@
 
   // Opens and closes without animation: it is used many times a day and
   // should feel like part of the keyboard.
-  let { placeholder, search, onclose, start = '' }: { placeholder: string; search: (query: string) => Item[]; onclose: () => void; start?: string } = $props();
+  let {
+    placeholder,
+    search,
+    onclose,
+    start = '',
+  }: {
+    placeholder: string;
+    search: (query: string) => Item[];
+    onclose: () => void;
+    start?: string;
+  } = $props();
 
   let query = $state(untrack(() => start));
   let active = $state(0);
@@ -35,7 +45,9 @@
   });
 
   $effect(() => {
-    list?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+    list
+      ?.querySelector(`[data-index="${active}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
   });
 
   function choose(item: Item | undefined) {
@@ -45,7 +57,9 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key] ?? (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
+    const step =
+      { ArrowDown: 1, ArrowUp: -1 }[event.key] ??
+      (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
     if (step) {
       event.preventDefault();
       active = (active + step + items.length) % Math.max(items.length, 1);
@@ -59,8 +73,17 @@
   }
 </script>
 
-<div class="backdrop" role="presentation" onpointerdown={(event) => event.target === event.currentTarget && onclose()}>
-  <div class="palette-wrap" role="dialog" aria-label="Command palette" aria-modal="true">
+<div
+  class="backdrop"
+  role="presentation"
+  onpointerdown={(event) => event.target === event.currentTarget && onclose()}
+>
+  <div
+    class="palette-wrap"
+    role="dialog"
+    aria-label="Command palette"
+    aria-modal="true"
+  >
     <SearchCard
       bind:query
       bind:list
@@ -83,7 +106,9 @@
           onpointermove={() => (active = index)}
           onclick={() => choose(item)}
         >
-          <span class="label"><span class="category">{item.category}:</span> {item.label}</span>
+          <span class="label"
+            ><span class="category">{item.category}:</span> {item.label}</span
+          >
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}
           {#if item.hint}<kbd>{item.hint}</kbd>{/if}
         </button>

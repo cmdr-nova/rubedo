@@ -15,10 +15,22 @@
 
 %% PATH, HOME, locale, timezone and proxies: what a CLI needs to find and
 %% speak to its own backend, and nothing that could leak this session.
--define(ALLOWED_ENV,
-    ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
-     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-     "http_proxy", "https_proxy", "all_proxy", "no_proxy"]).
+-define(ALLOWED_ENV, [
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy"
+]).
 
 %% One round. The envelope line is the whole message: the CLI stops reading
 %% at the first newline, which is what an Erlang port needs (it cannot
@@ -29,8 +41,10 @@ advance(Envelope) when is_binary(Envelope) ->
         false ->
             {error, <<"usage is not built; run nix build or put it on PATH">>};
         Bin ->
-            Port = open_port({spawn_executable, Bin},
-                             [{args, ["advance", "-"]}, exit_status, binary, hide]),
+            Port = open_port(
+                {spawn_executable, Bin},
+                [{args, ["advance", "-"]}, exit_status, binary, hide]
+            ),
             Port ! {self(), {command, [Envelope, $\n]}},
             drain(Port, [], deadline(?ADVANCE_TIMEOUT_MS))
     end.
@@ -39,10 +53,11 @@ advance(Envelope) when is_binary(Envelope) ->
 %% data for the feed, not a driver failure: the protocol says "no response"
 %% with status 0, and the reason travels in the body.
 http_request(Method, Url, Headers, Body) ->
-    RequestBody = case Body of
-        none -> none;
-        {some, Payload} -> {content_type(Headers), Payload}
-    end,
+    RequestBody =
+        case Body of
+            none -> none;
+            {some, Payload} -> {content_type(Headers), Payload}
+        end,
     HeaderList = without_content_type(Headers),
     case albedo_http:request(method(Method), Url, HeaderList, RequestBody, 30000, 10000) of
         {ok, {Status, _ResponseHeaders, ResponseBody}} ->
@@ -62,17 +77,20 @@ run_command(Command, Args, Stdin, TimeoutMs) ->
 %% Explicit port environment for trusted local credential helpers. The usage
 %% feed continues to use /4 and its unchanged allowlist.
 run_command(Command, Args, Stdin, TimeoutMs, Env) ->
-    Timeout = case TimeoutMs of
-        {some, Ms} when is_integer(Ms), Ms > 0 -> min(Ms, ?COMMAND_TIMEOUT_CAP_MS);
-        _ -> ?COMMAND_TIMEOUT_MS
-    end,
+    Timeout =
+        case TimeoutMs of
+            {some, Ms} when is_integer(Ms), Ms > 0 -> min(Ms, ?COMMAND_TIMEOUT_CAP_MS);
+            _ -> ?COMMAND_TIMEOUT_MS
+        end,
     case executable(Command) of
         false ->
             Body = iolist_to_binary([Command, <<" is not on PATH">>]),
             {126, Body};
         Exe ->
-            Port = open_port({spawn_executable, Exe},
-                             [{args, Args}, exit_status, binary, hide, {env, Env}]),
+            Port = open_port(
+                {spawn_executable, Exe},
+                [{args, Args}, exit_status, binary, hide, {env, Env}]
+            ),
             case Stdin of
                 {some, Data} -> Port ! {self(), {command, Data}};
                 none -> ok
@@ -94,10 +112,11 @@ resolve() ->
                 false -> on_path(Override)
             end;
         _ ->
-            Bin = case albedo_code:priv_dir() of
-                {error, _} -> false;
-                Priv -> filename:join(Priv, "bin/usage")
-            end,
+            Bin =
+                case albedo_code:priv_dir() of
+                    {error, _} -> false;
+                    Priv -> filename:join(Priv, "bin/usage")
+                end,
             case is_file(Bin) of
                 true -> Bin;
                 false -> on_path("usage")
@@ -114,11 +133,13 @@ is_file(Path) -> filelib:is_file(Path).
 %% A path in the command is used as given; a bare name is looked up on PATH.
 executable(Command) ->
     case binary:match(Command, <<"/">>) of
-        nomatch -> on_path(Command);
-        _ -> case filelib:is_file(Command) of
-            true -> Command;
-            false -> on_path(Command)
-        end
+        nomatch ->
+            on_path(Command);
+        _ ->
+            case filelib:is_file(Command) of
+                true -> Command;
+                false -> on_path(Command)
+            end
     end.
 
 %% open_port's {env, ...} adds to the inherited environment rather than
@@ -132,7 +153,8 @@ command_env() ->
                 false -> {K, false}
             end
         end,
-        os:env()).
+        os:env()
+    ).
 
 method(Method) ->
     binary_to_atom(string:lowercase(Method), utf8).
@@ -162,7 +184,8 @@ remaining(Deadline) ->
 
 drain(Port, Acc, Deadline) ->
     receive
-        {Port, {data, Data}} -> drain(Port, [Data | Acc], Deadline);
+        {Port, {data, Data}} ->
+            drain(Port, [Data | Acc], Deadline);
         {Port, {exit_status, 0}} ->
             close_port(Port),
             {ok, iolist_to_binary(lists:reverse(Acc))};
@@ -195,21 +218,32 @@ drain_capped(Port, Acc, Size, Deadline) ->
 %% KILL. A pid that already exited and was reaped makes kill itself fail,
 %% which is the outcome we wanted anyway.
 kill(Port) ->
-    Pid = case erlang:port_info(Port, os_pid) of
-        {os_pid, OsPid} when is_integer(OsPid) -> OsPid;
-        _ -> false
-    end,
+    Pid =
+        case erlang:port_info(Port, os_pid) of
+            {os_pid, OsPid} when is_integer(OsPid) -> OsPid;
+            _ -> false
+        end,
     close_port(Port),
     case Pid of
-        false -> ok;
+        false ->
+            ok;
         _ ->
-            Kill = case on_path("kill") of
-                false -> erlang:error({missing_executable, "kill executable not found in PATH"});
-                Executable -> Executable
-            end,
-            Killer = open_port({spawn_executable, Kill},
-                               [{args, ["-KILL", integer_to_list(Pid)]},
-                                exit_status, binary, hide]),
+            Kill =
+                case on_path("kill") of
+                    false ->
+                        erlang:error({missing_executable, "kill executable not found in PATH"});
+                    Executable ->
+                        Executable
+                end,
+            Killer = open_port(
+                {spawn_executable, Kill},
+                [
+                    {args, ["-KILL", integer_to_list(Pid)]},
+                    exit_status,
+                    binary,
+                    hide
+                ]
+            ),
             receive
                 {Killer, {exit_status, _}} -> ok
             after 1000 ->
@@ -218,7 +252,11 @@ kill(Port) ->
     end.
 
 close_port(Port) ->
-    try port_close(Port) catch _:_ -> true end.
+    try
+        port_close(Port)
+    catch
+        _:_ -> true
+    end.
 
 cap(Size, _Data) when Size >= ?STDOUT_CAP ->
     {<<>>, Size};

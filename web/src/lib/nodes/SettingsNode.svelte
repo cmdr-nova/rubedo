@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { boards } from '../boards.svelte';
-  import { boardOf, type SettingsWindow, type WindowProps } from '../board.svelte';
+  import {
+    boardOf,
+    type SettingsWindow,
+    type WindowProps,
+  } from '../board.svelte';
   import Settings from '../Settings.svelte';
   import { hosts } from '../tiles/hosts';
   import WindowFrame from './WindowFrame.svelte';
@@ -12,7 +16,9 @@
   let view = $state<Settings>();
   let discarding = false;
 
-  onMount(() => owner.guardClose(id, () => discarding || (view?.canClose() ?? true)));
+  onMount(() =>
+    owner.guardClose(id, () => discarding || (view?.canClose() ?? true)),
+  );
   $effect(() => {
     // Keep just this singleton editor mounted while its board is hidden: drafts
     // and in-flight saves are not serialized into the saved layout.

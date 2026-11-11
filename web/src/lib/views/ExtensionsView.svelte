@@ -1,13 +1,31 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
-  import { ApiError, extensionChoices, selectExtensions, reloadSession, type CatalogCandidate, type ExtensionChoices } from '../api';
+  import {
+    ApiError,
+    extensionChoices,
+    selectExtensions,
+    reloadSession,
+    type CatalogCandidate,
+    type ExtensionChoices,
+  } from '../api';
 
   // Without a session this is the global page (settings): one column of
   // defaults for new sessions, no overrides and no reload.
   // `below` is extra controls under the search row; settings puts its session picker there.
-  let { sessionId, onbusy, below }: { sessionId?: string; onbusy?: (busy: boolean) => void; below?: Snippet } = $props();
+  let {
+    sessionId,
+    onbusy,
+    below,
+  }: { sessionId?: string; onbusy?: (busy: boolean) => void; below?: Snippet } =
+    $props();
   const scoped = $derived(sessionId !== undefined);
-  const memoryOrder = ['rolling', 'coding-lcm', 'persistent-agent', 'snapcompact', 'notes'];
+  const memoryOrder = [
+    'rolling',
+    'coding-lcm',
+    'persistent-agent',
+    'snapcompact',
+    'notes',
+  ];
   const shelves = [
     { id: 'memory' },
     { id: 'reach' },
@@ -31,7 +49,9 @@
     if (!scroller) return;
     const bounds = scroller.getBoundingClientRect();
     const scale = bounds.height / scroller.clientHeight || 1;
-    const headings = [...scroller.querySelectorAll<HTMLElement>('[data-shelf]')];
+    const headings = [
+      ...scroller.querySelectorAll<HTMLElement>('[data-shelf]'),
+    ];
     const current = headings
       .filter((heading) => {
         const rect = heading.getBoundingClientRect();
@@ -39,7 +59,9 @@
       })
       .at(-1);
     pinned = current?.dataset.shelf ?? null;
-    pinnedLift = current ? Math.max(0, (current.getBoundingClientRect().top - bounds.top) / scale) : 0;
+    pinnedLift = current
+      ? Math.max(0, (current.getBoundingClientRect().top - bounds.top) / scale)
+      : 0;
   }
   $effect(() => {
     query;
@@ -47,10 +69,17 @@
     data;
     queueMicrotask(trackShelf);
   });
-  type Change = { name: string; scope: 'global' | 'session'; choices: Record<string, boolean | null>; question: string };
+  type Change = {
+    name: string;
+    scope: 'global' | 'session';
+    choices: Record<string, boolean | null>;
+    question: string;
+  };
   let pending = $state<Change | null>(null);
   const items = $derived(data?.candidates ?? []);
-  const own = $derived(items.filter((item) => item.session_override !== null).length);
+  const own = $derived(
+    items.filter((item) => item.session_override !== null).length,
+  );
   const selected = $derived(items.find((item) => item.id === detail));
   const strategies = $derived(items.filter(strategy));
   const busy = $derived(loading || saving);
@@ -58,12 +87,16 @@
     onbusy?.(saving);
   });
   /** A daemon that sends no extension metadata (older than the global inventory's) leaves rows on builtins. */
-  const shelfOf = (item: CatalogCandidate) => item.extension?.shelf ?? 'builtins';
+  const shelfOf = (item: CatalogCandidate) =>
+    item.extension?.shelf ?? 'builtins';
   const globalOn = (item: CatalogCandidate) => item.global_preference !== false;
   function strategy(item: CatalogCandidate) {
     return !!item.extension?.plugins.includes('compaction');
   }
-  const matches = (item: CatalogCandidate) => `${item.id} ${item.extension?.summary ?? ''} ${item.description}`.toLowerCase().includes(query.trim().toLowerCase());
+  const matches = (item: CatalogCandidate) =>
+    `${item.id} ${item.extension?.summary ?? ''} ${item.description}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
   const count = (rows: CatalogCandidate[]) => {
     const on = rows.filter(globalOn).length;
     return on === rows.length ? 'all on' : `${on} on`;
@@ -82,7 +115,8 @@
       const next = await extensionChoices(sessionId);
       if (read === reads) data = next;
     } catch (cause) {
-      if (read === reads) error = `couldn't read extensions: ${(cause as Error).message}`;
+      if (read === reads)
+        error = `couldn't read extensions: ${(cause as Error).message}`;
     } finally {
       if (read === reads) loading = false;
     }
@@ -100,21 +134,40 @@
     });
   });
 
-  function ask(item: CatalogCandidate, scope: 'global' | 'session', value: boolean | null) {
+  function ask(
+    item: CatalogCandidate,
+    scope: 'global' | 'session',
+    value: boolean | null,
+  ) {
     error = '';
     notice = '';
     detail = item.id;
     const memory = strategy(item);
     const choices = { [item.id]: value };
     const where = scope === 'global' ? 'for all sessions' : 'for this session';
-    const active = strategies.find((candidate) => candidate.id !== item.id && (scope === 'global' ? globalOn(candidate) : candidate.effective_enabled));
-    let question = value === null ? `follow all sessions for ${item.id} again?` : `${value ? 'enable' : 'disable'} ${item.id} ${where}?`;
+    const active = strategies.find(
+      (candidate) =>
+        candidate.id !== item.id &&
+        (scope === 'global'
+          ? globalOn(candidate)
+          : candidate.effective_enabled),
+    );
+    let question =
+      value === null
+        ? `follow all sessions for ${item.id} again?`
+        : `${value ? 'enable' : 'disable'} ${item.id} ${where}?`;
     if (memory && value) {
       question = `switch memory to ${item.id} ${where}?`;
-      if (active?.id === 'coding-lcm') question += " coding-lcm's summaries stay readable through the lcm tools.";
+      if (active?.id === 'coding-lcm')
+        question +=
+          " coding-lcm's summaries stay readable through the lcm tools.";
     }
-    if (!value && value !== null && shelfOf(item) === 'builtins') question += ' this also turns off extensions that need it.';
-    question += scope === 'session' ? ' this reloads the session.' : ' reload open sessions to apply it.';
+    if (!value && value !== null && shelfOf(item) === 'builtins')
+      question += ' this also turns off extensions that need it.';
+    question +=
+      scope === 'session'
+        ? ' this reloads the session.'
+        : ' reload open sessions to apply it.';
     pending = { name: item.id, scope, choices, question };
   }
 
@@ -123,7 +176,8 @@
       name: 'memory',
       scope: 'session',
       choices: Object.fromEntries(strategies.map((item) => [item.id, null])),
-      question: 'follow the all-sessions memory choice again? this reloads the session.',
+      question:
+        'follow the all-sessions memory choice again? this reloads the session.',
     };
     error = '';
     notice = '';
@@ -137,10 +191,16 @@
     notice = `saving ${change.name}…`;
     let saved = false;
     try {
-      await selectExtensions(sessionId, change.scope, change.choices, change.scope === 'global' ? data.globalETag : data.sessionETag);
+      await selectExtensions(
+        sessionId,
+        change.scope,
+        change.choices,
+        change.scope === 'global' ? data.globalETag : data.sessionETag,
+      );
       saved = true;
       pending = null;
-      if (change.scope === 'global') notice = 'saved for all sessions. reload open sessions to apply it.';
+      if (change.scope === 'global')
+        notice = 'saved for all sessions. reload open sessions to apply it.';
       else if (sessionId !== undefined) {
         notice = 'choice saved · reloading this session…';
         const result = (await reloadSession(sessionId)).session;
@@ -149,13 +209,15 @@
             ? `choice saved · session reloaded${result.restart_required ? ' · kernel restart required' : ''}`
             : `choice saved · reload ${result?.state ?? 'returned no session outcome'}`;
         if (result?.failure) error = result.failure.detail;
-        if (result?.warnings.length) notice += ` · ${result.warnings.map((warning) => warning.detail).join(' · ')}`;
+        if (result?.warnings.length)
+          notice += ` · ${result.warnings.map((warning) => warning.detail).join(' · ')}`;
       }
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 412) {
         pending = null;
         notice = '';
-        error = 'the configuration changed. review the refreshed choices before saving.';
+        error =
+          'the configuration changed. review the refreshed choices before saving.';
       } else {
         notice = '';
         error = `${saved ? 'choice saved; reload failed' : 'could not save'}: ${(cause as Error).message}`;
@@ -167,7 +229,11 @@
   }
 </script>
 
-{#snippet heading(shelf: (typeof shelves)[number], all: CatalogCandidate[], open: boolean)}
+{#snippet heading(
+  shelf: (typeof shelves)[number],
+  all: CatalogCandidate[],
+  open: boolean,
+)}
   <div class="shelf grid">
     <button
       class="shelf-toggle"
@@ -179,17 +245,42 @@
         folded = next;
       }}
     >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" class:open><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>
+      <svg
+        viewBox="0 0 16 16"
+        width="13"
+        height="13"
+        aria-hidden="true"
+        class:open
+        ><path
+          d="m6 3 5 5-5 5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        /></svg
+      >
       <strong>{shelf.id}</strong><span class="count">{all.length}</span>
     </button>
-    <span class="column">all sessions</span>{#if scoped}<span class="column">this session</span>{/if}
+    <span class="column">all sessions</span>{#if scoped}<span class="column"
+        >this session</span
+      >{/if}
   </div>
 {/snippet}
 
-<div class="extensions nowheel holds-wheel" class:global={!scoped} aria-busy={busy}>
+<div
+  class="extensions nowheel holds-wheel"
+  class:global={!scoped}
+  aria-busy={busy}
+>
   <div class="toolbar">
-    <input type="search" aria-label="search extensions" placeholder="search extensions" bind:value={query} />
-    {#if scoped && own}<span class="own-count">{own} own {own === 1 ? 'choice' : 'choices'} here</span>{/if}
+    <input
+      type="search"
+      aria-label="search extensions"
+      placeholder="search extensions"
+      bind:value={query}
+    />
+    {#if scoped && own}<span class="own-count"
+        >{own} own {own === 1 ? 'choice' : 'choices'} here</span
+      >{/if}
     <button
       disabled={busy}
       onclick={() => {
@@ -206,7 +297,10 @@
     {#if pending}
       <div class="confirm">
         <p>{pending.question}</p>
-        <button class="primary" disabled={busy} onclick={save}>{saving ? 'saving…' : 'confirm'}</button><button disabled={busy} onclick={() => (pending = null)}>cancel</button>
+        <button class="primary" disabled={busy} onclick={save}
+          >{saving ? 'saving…' : 'confirm'}</button
+        ><button disabled={busy} onclick={() => (pending = null)}>cancel</button
+        >
       </div>
     {/if}
   </div>
@@ -220,10 +314,20 @@
         )}
       {/if}
     </div>
-    {#if loading && !data}<p class="empty" role="status">(・ω・) reading extensions…</p>
-    {:else if data && !items.some(matches)}<p class="empty">(・_・) no extensions match this search</p>{/if}
+    {#if loading && !data}<p class="empty" role="status">
+        (・ω・) reading extensions…
+      </p>
+    {:else if data && !items.some(matches)}<p class="empty">
+        (・_・) no extensions match this search
+      </p>{/if}
     {#each shelves as shelf (shelf.id)}
-      {@const all = items.filter((item) => shelfOf(item) === shelf.id).sort((a, b) => (shelf.id === 'memory' ? memoryOrder.indexOf(a.id) - memoryOrder.indexOf(b.id) : 0))}
+      {@const all = items
+        .filter((item) => shelfOf(item) === shelf.id)
+        .sort((a, b) =>
+          shelf.id === 'memory'
+            ? memoryOrder.indexOf(a.id) - memoryOrder.indexOf(b.id)
+            : 0,
+        )}
       {@const rows = all.filter(matches)}
       {@const open = !!query.trim() || !folded.has(shelf.id)}
       {#if rows.length}
@@ -231,25 +335,43 @@
           <div
             data-shelf={shelf.id}
             style:visibility={pinned === shelf.id ? 'hidden' : undefined}
-            style:margin-bottom={pinned === shelf.id ? `${-pinnedLift}px` : undefined}
+            style:margin-bottom={pinned === shelf.id
+              ? `${-pinnedLift}px`
+              : undefined}
             inert={pinned === shelf.id}
           >
             {@render heading(shelf, all, open)}
           </div>
           {#if !open}
-            <div class="fold-summary grid"><span></span><span>{count(all)}</span>{#if scoped}<span>{ownCount(all)}</span>{/if}</div>
+            <div class="fold-summary grid">
+              <span></span><span>{count(all)}</span>{#if scoped}<span
+                  >{ownCount(all)}</span
+                >{/if}
+            </div>
           {:else}
-            {#if shelf.id === 'builtins'}<p class="warning">turning a builtin off also turns off what needs it.</p>{/if}
+            {#if shelf.id === 'builtins'}<p class="warning">
+                turning a builtin off also turns off what needs it.
+              </p>{/if}
             {#if shelf.id === 'memory'}<div class="memory-follow">
-                <span>one memory strategy, with notes as a layer</span>{#if scoped}<button disabled={busy || !strategies.some((item) => item.session_override !== null)} onclick={followMemory}
-                    >follow all sessions</button
+                <span>one memory strategy, with notes as a layer</span
+                >{#if scoped}<button
+                    disabled={busy ||
+                      !strategies.some(
+                        (item) => item.session_override !== null,
+                      )}
+                    onclick={followMemory}>follow all sessions</button
                   >{/if}
               </div>{/if}
             {#each rows as item (item.id)}
               {@const memory = strategy(item)}
               <div class="row grid" class:own={item.session_override !== null}>
-                <button class="identity" aria-expanded={detail === item.id} onclick={() => (detail = detail === item.id ? null : item.id)}
-                  ><strong>{item.id === 'notes' ? '+ notes' : item.id}</strong><span>{item.extension?.summary ?? item.description}</span></button
+                <button
+                  class="identity"
+                  aria-expanded={detail === item.id}
+                  onclick={() => (detail = detail === item.id ? null : item.id)}
+                  ><strong>{item.id === 'notes' ? '+ notes' : item.id}</strong
+                  ><span>{item.extension?.summary ?? item.description}</span
+                  ></button
                 >
                 <div class="control">
                   <span class="phone-label">all sessions</span>
@@ -271,44 +393,67 @@
                       aria-checked={globalOn(item)}
                       aria-label="{item.id} for all sessions"
                       disabled={busy}
-                      onclick={() => ask(item, 'global', !globalOn(item))}><span></span></button
+                      onclick={() => ask(item, 'global', !globalOn(item))}
+                      ><span></span></button
                     >{/if}
                 </div>
                 {#if scoped}<div class="control">
-                  <span class="phone-label">this session</span>
-                  {#if memory}<input
-                      type="radio"
-                      name="memory-session-{sessionId}"
-                      aria-label="{item.id} for this session"
-                      checked={item.session_override === true}
-                      disabled={busy}
-                      onclick={(event) => {
-                        event.preventDefault();
-                        ask(item, 'session', true);
-                      }}
-                    />
-                  {:else}<div class="segments" role="group" aria-label="{item.id} for this session">
-                      {#each [{ label: 'follow', value: null }, { label: 'on', value: true }, { label: 'off', value: false }] as choice (choice.label)}
-                        <button
-                          aria-label="{choice.label} {item.id} for this session"
-                          aria-pressed={item.session_override === choice.value}
-                          disabled={busy}
-                          onclick={() => ask(item, 'session', choice.value)}>{choice.label}</button
-                        >
-                      {/each}
-                    </div>
-                    <select
-                      class="phone-select"
-                      aria-label="{item.id} for this session"
-                      value={item.session_override === null ? 'follow' : item.session_override ? 'on' : 'off'}
-                      disabled={busy}
-                      onchange={(event) => {
-                        const value = event.currentTarget.value;
-                        event.currentTarget.value = item.session_override === null ? 'follow' : item.session_override ? 'on' : 'off';
-                        ask(item, 'session', value === 'follow' ? null : value === 'on');
-                      }}><option value="follow">follow</option><option value="on">on</option><option value="off">off</option></select
-                    >{/if}
-                </div>{/if}
+                    <span class="phone-label">this session</span>
+                    {#if memory}<input
+                        type="radio"
+                        name="memory-session-{sessionId}"
+                        aria-label="{item.id} for this session"
+                        checked={item.session_override === true}
+                        disabled={busy}
+                        onclick={(event) => {
+                          event.preventDefault();
+                          ask(item, 'session', true);
+                        }}
+                      />
+                    {:else}<div
+                        class="segments"
+                        role="group"
+                        aria-label="{item.id} for this session"
+                      >
+                        {#each [{ label: 'follow', value: null }, { label: 'on', value: true }, { label: 'off', value: false }] as choice (choice.label)}
+                          <button
+                            aria-label="{choice.label} {item.id} for this session"
+                            aria-pressed={item.session_override ===
+                              choice.value}
+                            disabled={busy}
+                            onclick={() => ask(item, 'session', choice.value)}
+                            >{choice.label}</button
+                          >
+                        {/each}
+                      </div>
+                      <select
+                        class="phone-select"
+                        aria-label="{item.id} for this session"
+                        value={item.session_override === null
+                          ? 'follow'
+                          : item.session_override
+                            ? 'on'
+                            : 'off'}
+                        disabled={busy}
+                        onchange={(event) => {
+                          const value = event.currentTarget.value;
+                          event.currentTarget.value =
+                            item.session_override === null
+                              ? 'follow'
+                              : item.session_override
+                                ? 'on'
+                                : 'off';
+                          ask(
+                            item,
+                            'session',
+                            value === 'follow' ? null : value === 'on',
+                          );
+                        }}
+                        ><option value="follow">follow</option><option
+                          value="on">on</option
+                        ><option value="off">off</option></select
+                      >{/if}
+                  </div>{/if}
               </div>
               {#if selected?.id === item.id}<div class="detail">
                   <p>{selected.description}</p>
@@ -317,14 +462,26 @@
                     <dd>{globalOn(selected) ? 'on' : 'off'}</dd>
                     {#if scoped}<dt>this session</dt>
                       <dd>
-                        {selected.session_override === null ? 'follows all sessions' : selected.session_override ? "on, this session's own choice" : "off, this session's own choice"}
+                        {selected.session_override === null
+                          ? 'follows all sessions'
+                          : selected.session_override
+                            ? "on, this session's own choice"
+                            : "off, this session's own choice"}
                       </dd>{/if}
                     <dt>needs</dt>
                     <dd>{selected.dependencies.join(', ') || 'nothing'}</dd>
                     <dt>provides</dt>
-                    <dd>{[...(selected.extension?.tools ?? []), ...(selected.extension?.python_modules ?? [])].join(', ') || 'no tools or python modules'}</dd>
+                    <dd>
+                      {[
+                        ...(selected.extension?.tools ?? []),
+                        ...(selected.extension?.python_modules ?? []),
+                      ].join(', ') || 'no tools or python modules'}
+                    </dd>
                   </dl>
-                  {#if selected.quarantined}<p class="error">quarantined: {selected.diagnostic?.detail ?? 'unavailable'}</p>{/if}
+                  {#if selected.quarantined}<p class="error">
+                      quarantined: {selected.diagnostic?.detail ??
+                        'unavailable'}
+                    </p>{/if}
                 </div>{/if}
             {/each}
           {/if}
@@ -332,7 +489,11 @@
       {/if}
     {/each}
   </div>
-  <footer>{items.length} extensions · {items.filter(scoped ? (item) => item.effective_enabled : globalOn).length} on{scoped ? ' here' : ''}</footer>
+  <footer>
+    {items.length} extensions · {items.filter(
+      scoped ? (item) => item.effective_enabled : globalOn,
+    ).length} on{scoped ? ' here' : ''}
+  </footer>
 </div>
 
 <style>

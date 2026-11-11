@@ -7,8 +7,14 @@
   // reader because the name is already there. One prop is given: a model's name,
   // a usage provider string, or a limit's provider as the daemon names it, in
   // that order. A name in no known family draws nothing rather than a guess.
-  let { model = '', provider = '', limit = '' }: { model?: string; provider?: string; limit?: string } = $props();
-  const mark = $derived(modelMark(model) ?? providerMark(provider) ?? limitMark(limit));
+  let {
+    model = '',
+    provider = '',
+    limit = '',
+  }: { model?: string; provider?: string; limit?: string } = $props();
+  const mark = $derived(
+    modelMark(model) ?? providerMark(provider) ?? limitMark(limit),
+  );
   const mask = $derived(mark ? markMask(mark) : '');
 </script>
 

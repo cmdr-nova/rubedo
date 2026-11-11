@@ -7,7 +7,19 @@
   // it needs, followed as its parts load and kept while folded: it unfolds
   // once they fit again. The pane opens below, or above when `up`, across
   // the nearest positioned box.
-  let { room, keep = 0, up = false, label, children }: { room: number; keep?: number; up?: boolean; label: string; children: Snippet } = $props();
+  let {
+    room,
+    keep = 0,
+    up = false,
+    label,
+    children,
+  }: {
+    room: number;
+    keep?: number;
+    up?: boolean;
+    label: string;
+    children: Snippet;
+  } = $props();
 
   let natural = $state(0);
   let shown = $state(0);
@@ -19,15 +31,38 @@
     if (!folded) natural = shown;
   });
 
-  $effect(() => (open ? dismissal((target) => !!box?.contains(target), () => (open = false)) : undefined));
+  $effect(() =>
+    open
+      ? dismissal(
+          (target) => !!box?.contains(target),
+          () => (open = false),
+        )
+      : undefined,
+  );
 </script>
 
 {#if folded}
   <span class="more nodrag" bind:this={box}>
-    <button class="more-button" aria-haspopup="true" aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
+    <button
+      class="more-button"
+      aria-haspopup="true"
+      aria-expanded={open}
+      aria-label={label}
+      title={label}
+      onclick={() => (open = !open)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+        ><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
+          cx="8"
+          cy="8"
+          r="1.2"
+          fill="currentColor"
+        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg
+      >
     </button>
-    {#if open}<div class="fold-pane" class:up {@attach fitted(up)}>{@render children()}</div>{/if}
+    {#if open}<div class="fold-pane" class:up {@attach fitted(up)}>
+        {@render children()}
+      </div>{/if}
   </span>
 {:else}
   <span class="row" bind:clientWidth={shown}>{@render children()}</span>
@@ -56,7 +91,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .more-button[aria-expanded='true'],
   .more-button:hover {

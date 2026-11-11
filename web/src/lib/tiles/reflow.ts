@@ -14,16 +14,24 @@ type Seen = { rect: DOMRect; canvas: boolean };
 
 function measure(board: string): Map<HTMLElement, Seen> {
   const seen = new Map<HTMLElement, Seen>();
-  for (const host of document.querySelectorAll<HTMLElement>(`.window-host[data-window^="${CSS.escape(board)}:"]`)) {
+  for (const host of document.querySelectorAll<HTMLElement>(
+    `.window-host[data-window^="${CSS.escape(board)}:"]`,
+  )) {
     if (host.closest('.window-parking')) continue;
     const rect = host.getBoundingClientRect();
-    if (rect.width && rect.height) seen.set(host, { rect, canvas: !!host.closest('.svelte-flow__node') });
+    if (rect.width && rect.height)
+      seen.set(host, { rect, canvas: !!host.closest('.svelte-flow__node') });
   }
   return seen;
 }
 
 function same(a: DOMRect, b: DOMRect) {
-  return Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+  return (
+    Math.abs(a.left - b.left) < 1 &&
+    Math.abs(a.top - b.top) < 1 &&
+    Math.abs(a.width - b.width) < 1 &&
+    Math.abs(a.height - b.height) < 1
+  );
 }
 
 /** Measures `board`'s windows now, and slides each one that has moved by the next frame. */
@@ -47,7 +55,10 @@ export function reflow(board: string) {
       const down = Math.max(0, to.height - from.height) / zoom;
       host.animate(
         [
-          { transform: `translate(${x}px, ${y}px)`, clipPath: `inset(0px ${across}px ${down}px 0px round ${RADIUS}px)` },
+          {
+            transform: `translate(${x}px, ${y}px)`,
+            clipPath: `inset(0px ${across}px ${down}px 0px round ${RADIUS}px)`,
+          },
           { transform: 'none', clipPath: `inset(0px 0px round ${RADIUS}px)` },
         ],
         { duration: DURATION, easing: EASING },

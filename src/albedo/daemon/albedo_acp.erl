@@ -1,12 +1,19 @@
 -module(albedo_acp).
--export([sha256/1, secure_compare/2, hmac/2, fingerprint_key/1, percent_decode/1,
-         attachments_name/0]).
+-export([
+    sha256/1,
+    secure_compare/2,
+    hmac/2,
+    fingerprint_key/1,
+    percent_decode/1,
+    attachments_name/0
+]).
 
 sha256(Data) -> crypto:hash(sha256, Data).
 
 secure_compare(Left, Right) when byte_size(Left) =:= byte_size(Right) ->
     crypto:hash_equals(Left, Right);
-secure_compare(_, _) -> false.
+secure_compare(_, _) ->
+    false.
 
 hmac(Key, Data) -> crypto:mac(hmac, sha256, Key, Data).
 
@@ -34,7 +41,8 @@ create_key(Path) ->
                 _ = file:sync(Device),
                 ok = file:close(Device),
                 Result;
-            Error -> Error
+            Error ->
+                Error
         end,
     %% A hard link fails when another process created the key first; the
     %% first key then wins and this one is discarded.
@@ -46,7 +54,8 @@ create_key(Path) ->
                     {error, eexist} -> fingerprint_key_existing(Path);
                     {error, _} -> {error, <<"ACP fingerprint key cannot be created">>}
                 end;
-            _ -> {error, <<"ACP fingerprint key cannot be created">>}
+            _ ->
+                {error, <<"ACP fingerprint key cannot be created">>}
         end,
     _ = file:delete(Temporary),
     Outcome.
@@ -68,6 +77,9 @@ percent_decode(Path) ->
 
 decode(<<$%, High, Low, Rest/binary>>, Acc) ->
     decode(Rest, <<Acc/binary, (list_to_integer([High, Low], 16))>>);
-decode(<<$%, _/binary>>, _) -> error(bad_escape);
-decode(<<Char, Rest/binary>>, Acc) -> decode(Rest, <<Acc/binary, Char>>);
-decode(<<>>, Acc) -> Acc.
+decode(<<$%, _/binary>>, _) ->
+    error(bad_escape);
+decode(<<Char, Rest/binary>>, Acc) ->
+    decode(Rest, <<Acc/binary, Char>>);
+decode(<<>>, Acc) ->
+    Acc.

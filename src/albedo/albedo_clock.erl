@@ -16,11 +16,13 @@ send_after(Milliseconds, Destination, Message) ->
 scale() ->
     case persistent_term:get({?MODULE, scale}, undefined) of
         undefined ->
-            Scale = case string:to_integer(os:getenv("ALBEDO_TEST_TIME_SCALE", "")) of
-                {Value, []} when Value > 1 -> Value;
-                _ -> 1
-            end,
+            Scale =
+                case string:to_integer(os:getenv("ALBEDO_TEST_TIME_SCALE", "")) of
+                    {Value, []} when Value > 1 -> Value;
+                    _ -> 1
+                end,
             persistent_term:put({?MODULE, scale}, Scale),
             Scale;
-        Scale -> Scale
+        Scale ->
+            Scale
     end.

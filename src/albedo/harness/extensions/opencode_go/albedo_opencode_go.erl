@@ -4,9 +4,17 @@
 %% pool resolution.
 
 -include_lib("kernel/include/file.hrl").
--export([models/2, fetch_models/2,
-         device_start/0, credential_identity/1, account_label/1, accounts/1, expire/2,
-         access/3, limited/4]).
+-export([
+    models/2,
+    fetch_models/2,
+    device_start/0,
+    credential_identity/1,
+    account_label/1,
+    accounts/1,
+    expire/2,
+    access/3,
+    limited/4
+]).
 
 -define(DEFAULT_BASE_URL, <<"https://opencode.ai/inference/go/v1">>).
 -define(DEFAULT_CONSOLE_URL, <<"https://opencode.ai/console">>).
@@ -30,8 +38,10 @@ device_start() ->
         token_path => <<"/auth/device/token">>,
         encoding => json,
         code_form => [{<<"client_id">>, ?CLIENT_ID}, {<<"supports_org_scope">>, true}],
-        token_form => [{<<"client_id">>, ?CLIENT_ID},
-                       {<<"grant_type">>, <<"urn:ietf:params:oauth:grant-type:device_code">>}],
+        token_form => [
+            {<<"client_id">>, ?CLIENT_ID},
+            {<<"grant_type">>, <<"urn:ietf:params:oauth:grant-type:device_code">>}
+        ],
         headers => [{"accept", "application/json"}, {"user-agent", "albedo/1.0"}],
         progress => <<"Waiting for authorization in your browser\xe2\x80\xa6">>,
         instructions => fun(Code, _Url) ->
@@ -44,21 +54,33 @@ console_server() ->
     case os:getenv("OPENCODE_CONSOLE_SERVER") of
         Url when is_list(Url), Url =/= "" ->
             unicode:characters_to_binary(string:trim(Url, trailing, "/"));
-        _ -> ?DEFAULT_CONSOLE_URL
+        _ ->
+            ?DEFAULT_CONSOLE_URL
     end.
 
-build_credential(Server, #{<<"access_token">> := Access,
-                           <<"refresh_token">> := <<_, _/binary>> = Refresh} = Token) ->
+build_credential(
+    Server,
+    #{
+        <<"access_token">> := Access,
+        <<"refresh_token">> := <<_, _/binary>> = Refresh
+    } = Token
+) ->
     ExpiresIn = positive_int(maps:get(<<"expires_in">>, Token, 3600), 3600),
     GrantedOrg = optional_binary(maps:get(<<"org_id">>, Token, undefined)),
     User = fetch_user(Server, Access),
     Orgs = fetch_orgs(Server, Access),
     {OrgId, OrgName} = select_org(GrantedOrg, Orgs),
     Email = maps:get(<<"email">>, User, <<>>),
-    AccountId = case maps:get(<<"id">>, User, <<>>) of
-        <<>> -> case OrgId of <<>> -> token_id(Refresh); _ -> OrgId end;
-        Uid -> Uid
-    end,
+    AccountId =
+        case maps:get(<<"id">>, User, <<>>) of
+            <<>> ->
+                case OrgId of
+                    <<>> -> token_id(Refresh);
+                    _ -> OrgId
+                end;
+            Uid ->
+                Uid
+        end,
     Base = #{
         <<"type">> => <<"oauth">>,
         <<"access">> => Access,
@@ -67,9 +89,21 @@ build_credential(Server, #{<<"access_token">> := Access,
         <<"accountId">> => AccountId,
         <<"server">> => Server
     },
-    WithEmail = case Email of <<>> -> Base; _ -> Base#{<<"email">> => Email} end,
-    WithOrg = case OrgId of <<>> -> WithEmail; _ -> WithEmail#{<<"orgId">> => OrgId} end,
-    WithOrgName = case OrgName of <<>> -> WithOrg; _ -> WithOrg#{<<"orgName">> => OrgName} end,
+    WithEmail =
+        case Email of
+            <<>> -> Base;
+            _ -> Base#{<<"email">> => Email}
+        end,
+    WithOrg =
+        case OrgId of
+            <<>> -> WithEmail;
+            _ -> WithEmail#{<<"orgId">> => OrgId}
+        end,
+    WithOrgName =
+        case OrgName of
+            <<>> -> WithOrg;
+            _ -> WithOrg#{<<"orgName">> => OrgName}
+        end,
     {ok, WithOrgName};
 build_credential(_Server, _Incomplete) ->
     {error, <<"OpenCode Console token response is incomplete.">>}.
@@ -77,20 +111,33 @@ build_credential(_Server, _Incomplete) ->
 fetch_user(Server, Access) ->
     case get_json(<<Server/binary, "/api/user">>, Access) of
         {ok, Map} when is_map(Map) ->
-            maps:filter(fun(_, V) -> is_binary(V) andalso V =/= <<>> end,
-                        maps:with([<<"id">>, <<"email">>], Map));
-        _ -> #{}
+            maps:filter(
+                fun(_, V) -> is_binary(V) andalso V =/= <<>> end,
+                maps:with([<<"id">>, <<"email">>], Map)
+            );
+        _ ->
+            #{}
     end.
 
 fetch_orgs(Server, Access) ->
     case get_json(<<Server/binary, "/api/orgs">>, Access) of
         {ok, List} when is_list(List) ->
-            Orgs = [{Id, Name} || #{<<"id">> := Id, <<"name">> := Name} <- List,
-                                  is_binary(Id), Id =/= <<>>, is_binary(Name), Name =/= <<>>],
-            lists:sort(fun({IdA, NameA}, {IdB, NameB}) ->
-                {string:lowercase(NameA), IdA} =< {string:lowercase(NameB), IdB}
-            end, Orgs);
-        _ -> []
+            Orgs = [
+                {Id, Name}
+             || #{<<"id">> := Id, <<"name">> := Name} <- List,
+                is_binary(Id),
+                Id =/= <<>>,
+                is_binary(Name),
+                Name =/= <<>>
+            ],
+            lists:sort(
+                fun({IdA, NameA}, {IdB, NameB}) ->
+                    {string:lowercase(NameA), IdA} =< {string:lowercase(NameB), IdB}
+                end,
+                Orgs
+            );
+        _ ->
+            []
     end.
 
 select_org(GrantedOrg, Orgs) when is_binary(GrantedOrg), GrantedOrg =/= <<>> ->
@@ -108,13 +155,20 @@ post_json(Url, Body) ->
     albedo_http:fetch(post, Url, Headers, {"application/json", Body}).
 
 get_json(Url, Access) ->
-    Headers = [{"authorization", "Bearer " ++ text(Access)},
-               {"accept", "application/json"},
-               {"user-agent", "albedo/1.0"}],
+    Headers = [
+        {"authorization", "Bearer " ++ text(Access)},
+        {"accept", "application/json"},
+        {"user-agent", "albedo/1.0"}
+    ],
     case albedo_http:fetch(get, Url, Headers, none) of
         {ok, 200, Body} ->
-            try {ok, json:decode(Body)} catch _:_ -> error end;
-        _ -> error
+            try
+                {ok, json:decode(Body)}
+            catch
+                _:_ -> error
+            end;
+        _ ->
+            error
     end.
 
 positive_int(Value, _) when is_integer(Value), Value > 0 -> Value;
@@ -141,16 +195,30 @@ credential_identity(Credential) when is_map(Credential) ->
     OrgId = optional_binary(maps:get(<<"orgId">>, Credential, <<>>)),
     Email = optional_binary(maps:get(<<"email">>, Credential, <<>>)),
     case AccountId =/= <<>> andalso OrgId =/= <<>> andalso AccountId =/= OrgId of
-        true -> <<AccountId/binary, ":", OrgId/binary>>;
+        true ->
+            <<AccountId/binary, ":", OrgId/binary>>;
         false ->
             first_nonempty([
                 AccountId,
                 OrgId,
                 Email,
-                token_id(optional_binary(maps:get(<<"refresh">>, Credential,
-                    maps:get(<<"access">>, Credential,
-                        maps:get(<<"apiKey">>, Credential,
-                            maps:get(<<"key">>, Credential, <<>>))))))
+                token_id(
+                    optional_binary(
+                        maps:get(
+                            <<"refresh">>,
+                            Credential,
+                            maps:get(
+                                <<"access">>,
+                                Credential,
+                                maps:get(
+                                    <<"apiKey">>,
+                                    Credential,
+                                    maps:get(<<"key">>, Credential, <<>>)
+                                )
+                            )
+                        )
+                    )
+                )
             ])
     end.
 
@@ -159,8 +227,7 @@ first_nonempty([<<_, _/binary>> = V | _]) -> V;
 first_nonempty([_ | Rest]) -> first_nonempty(Rest).
 
 token_id(<<>>) -> <<>>;
-token_id(Token) ->
-    binary:encode_hex(binary:part(crypto:hash(sha256, Token), 0, 8), lowercase).
+token_id(Token) -> binary:encode_hex(binary:part(crypto:hash(sha256, Token), 0, 8), lowercase).
 
 %% Every OpenCode Go OAuth account for the quota poller, refreshed the way
 %% requests refresh it.
@@ -168,10 +235,13 @@ accounts(Home0) ->
     Path = albedo_credentials:creds_path(text(Home0)),
     case albedo_credentials:accounts(Path) of
         {ok, Data} ->
-            [quota_entry(refreshed_oauth(Path, V))
+            [
+                quota_entry(refreshed_oauth(Path, V))
              || V <- albedo_credentials:oauth(Data, ?STORE),
-                credential_identity(V) =/= <<>>];
-        _ -> []
+                credential_identity(V) =/= <<>>
+            ];
+        _ ->
+            []
     end.
 
 quota_entry(Value) ->
@@ -185,7 +255,9 @@ quota_entry(Value) ->
     }.
 
 expire(Home0, Access0) ->
-    albedo_credentials:expire_access(albedo_credentials:creds_path(text(Home0)), ?STORE, binary(Access0)).
+    albedo_credentials:expire_access(
+        albedo_credentials:creds_path(text(Home0)), ?STORE, binary(Access0)
+    ).
 
 %% ---- models catalog -----------------------------------------------------
 
@@ -199,12 +271,16 @@ models(Home, Endpoint) ->
 fetch_live(Home, Endpoint0) ->
     Endpoint = string:trim(Endpoint0, trailing, "/"),
     Keys = discovery_keys(Home),
-    At = [Key || #{<<"baseUrl">> := Url} = Key <- Keys,
-                 string:trim(Url, trailing, "/") =:= Endpoint],
+    At = [
+        Key
+     || #{<<"baseUrl">> := Url} = Key <- Keys,
+        string:trim(Url, trailing, "/") =:= Endpoint
+    ],
     case At ++ Keys of
         [#{<<"baseUrl">> := BaseUrl, <<"apiKey">> := ApiKey} | _] ->
             fetch_models(BaseUrl, ApiKey);
-        [] -> {error, <<"no OpenCode Go API key found">>}
+        [] ->
+            {error, <<"no OpenCode Go API key found">>}
     end.
 
 %% Live GET to ${BaseUrl}/models with optional Bearer auth.
@@ -212,16 +288,20 @@ fetch_models(BaseUrl0, ApiKey0) ->
     BaseUrl = text(BaseUrl0),
     ApiKey = text(ApiKey0),
     Url = string:trim(BaseUrl, trailing, "/") ++ "/models",
-    Auth = case ApiKey of
-        "" -> [];
-        _ -> [{"authorization", "Bearer " ++ ApiKey}]
-    end,
-    Headers = Auth ++ [
-        {"accept", "application/json"},
-        {"user-agent", "albedo/1.0"}
-    ],
+    Auth =
+        case ApiKey of
+            "" -> [];
+            _ -> [{"authorization", "Bearer " ++ ApiKey}]
+        end,
+    Headers =
+        Auth ++
+            [
+                {"accept", "application/json"},
+                {"user-agent", "albedo/1.0"}
+            ],
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, 5000) of
-        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
+        {ok, {Status, _, Body}} ->
+            {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
@@ -235,15 +315,18 @@ access(Home0, Profile0, Session0) ->
     Profile = binary(Profile0),
     Session = binary(Session0),
     case pool_for_profile(Home, Profile) of
-        {error, Reason} -> {error, Reason};
+        {error, Reason} ->
+            {error, Reason};
         {ok, []} ->
             {error, <<"OpenCode Go is not authenticated; add an account or key in /login">>};
         {ok, Keys} ->
             [First | _] = albedo_accounts:order(?SCOPE, Keys, Session, fun id/1),
             albedo_accounts:remember(?SCOPE, Session, id(First)),
-            {ok, {maps:get(<<"baseUrl">>, First),
-                  maps:get(<<"apiKey">>, First),
-                  maps:get(<<"orgId">>, First, <<>>)}}
+            {ok, {
+                maps:get(<<"baseUrl">>, First),
+                maps:get(<<"apiKey">>, First),
+                maps:get(<<"orgId">>, First, <<>>)
+            }}
     end.
 
 %% Every OpenCode Go 429 is a limit. Spent subscription quotas last longer
@@ -253,32 +336,64 @@ limited(Home0, Profile0, Key0, Body0) ->
     Profile = binary(Profile0),
     Key = binary(Key0),
     Body = binary(Body0),
-    Lasting = 'albedo@harness@rotation':key_lasting(Body) orelse
-        lists:any(fun(Mark) -> binary:match(Body, Mark) =/= nomatch end,
-                  [<<"usage_limit">>, <<"UsageLimit">>, <<"RateLimit">>,
-                   <<"monthly">>, <<"weekly">>, <<"rolling">>]),
-    Until = erlang:system_time(millisecond) + case Lasting of
-        true -> ?DEFAULT_LIMIT_MS;
-        false -> ?RATE_LIMIT_MS
-    end,
+    Lasting =
+        'albedo@harness@rotation':key_lasting(Body) orelse
+            lists:any(
+                fun(Mark) -> binary:match(Body, Mark) =/= nomatch end,
+                [
+                    <<"usage_limit">>,
+                    <<"UsageLimit">>,
+                    <<"RateLimit">>,
+                    <<"monthly">>,
+                    <<"weekly">>,
+                    <<"rolling">>
+                ]
+            ),
+    Until =
+        erlang:system_time(millisecond) +
+            case Lasting of
+                true -> ?DEFAULT_LIMIT_MS;
+                false -> ?RATE_LIMIT_MS
+            end,
     Path = albedo_credentials:creds_path(Home),
     Entries = pool(Home, Profile),
     Hit = [E || E <- Entries, maps:get(<<"apiKey">>, E) =:= Key],
     SavedIds = [Id || #{<<"_albedo_account_id">> := Id, <<"source">> := <<"saved">>} <- Hit],
-    Marked = case SavedIds of
-        [] ->
-            Ids = case Hit of [] -> [token_id(Key)]; _ -> [id(E) || E <- Hit] end,
-            lists:foreach(fun(Id) -> albedo_accounts:note(?SCOPE, Id, Until) end, Ids);
-        _ -> albedo_accounts:mark(Path, ?STORE,
-            fun(V) -> lists:member(maps:get(<<"_albedo_account_id">>, V, null), SavedIds) end, Until)
-    end,
+    Marked =
+        case SavedIds of
+            [] ->
+                Ids =
+                    case Hit of
+                        [] -> [token_id(Key)];
+                        _ -> [id(E) || E <- Hit]
+                    end,
+                lists:foreach(fun(Id) -> albedo_accounts:note(?SCOPE, Id, Until) end, Ids);
+            _ ->
+                albedo_accounts:mark(
+                    Path,
+                    ?STORE,
+                    fun(V) ->
+                        lists:member(maps:get(<<"_albedo_account_id">>, V, null), SavedIds)
+                    end,
+                    Until
+                )
+        end,
     case Marked of
-        {error, _} = Error -> Error;
+        {error, _} = Error ->
+            Error;
         _ ->
             Now = erlang:system_time(millisecond),
-            Next = [K || K <- pool(Home, Profile), maps:get(<<"apiKey">>, K) =/= Key,
-                         not albedo_accounts:limited(K, Now)],
-            NextName = case Next of [#{<<"name">> := Name} | _] -> Name; [] -> <<>> end,
+            Next = [
+                K
+             || K <- pool(Home, Profile),
+                maps:get(<<"apiKey">>, K) =/= Key,
+                not albedo_accounts:limited(K, Now)
+            ],
+            NextName =
+                case Next of
+                    [#{<<"name">> := Name} | _] -> Name;
+                    [] -> <<>>
+                end,
             {ok, {limited, <<>>, albedo_accounts:local_time(Until), NextName, Lasting}}
     end.
 
@@ -292,32 +407,45 @@ pool_for_profile(Home, Profile) ->
     Settings = profile_settings(Home, Profile),
     BaseUrl = resolve_base_url(maps:get(<<"baseUrl">>, Settings, <<>>)),
     Path = albedo_credentials:creds_path(Home),
-    Stored = case albedo_credentials:accounts(Path) of
-        {ok, Data} -> albedo_credentials:values(Data, ?STORE);
-        _ -> []
-    end,
+    Stored =
+        case albedo_credentials:accounts(Path) of
+            {ok, Data} -> albedo_credentials:values(Data, ?STORE);
+            _ -> []
+        end,
     Env = albedo_key_accounts:env(Home, ?STORE, BaseUrl),
-    Bound = case {maps:get(<<"apiKey">>, Settings, <<>>),
-                  maps:get(<<"accountId">>, Settings, null),
-                  maps:get(<<"accountIds">>, Settings, null)} of
-        {<<_, _/binary>> = Key, _, _} ->
-            {ok, [#{<<"apiKey">> => Key, <<"label">> => Profile}]};
-        {_, null, null} ->
-            OAuth = [V || #{<<"type">> := <<"oauth">>} = V <- Stored],
-            case selected_account(OAuth) of
-                [] -> {ok, lists:sublist(Env, 1)};
-                One -> {ok, One}
-            end;
-        _ -> albedo_credentials:bound_values(Home, Profile, Stored ++ Env)
-    end,
+    Bound =
+        case
+            {
+                maps:get(<<"apiKey">>, Settings, <<>>),
+                maps:get(<<"accountId">>, Settings, null),
+                maps:get(<<"accountIds">>, Settings, null)
+            }
+        of
+            {<<_, _/binary>> = Key, _, _} ->
+                {ok, [#{<<"apiKey">> => Key, <<"label">> => Profile}]};
+            {_, null, null} ->
+                OAuth = [V || #{<<"type">> := <<"oauth">>} = V <- Stored],
+                case selected_account(OAuth) of
+                    [] -> {ok, lists:sublist(Env, 1)};
+                    One -> {ok, One}
+                end;
+            _ ->
+                albedo_credentials:bound_values(Home, Profile, Stored ++ Env)
+        end,
     case Bound of
         {ok, Values} ->
-            Entries = lists:filtermap(fun(V) -> resolve_account_entry(Path, BaseUrl, V) end, Values),
+            Entries = lists:filtermap(
+                fun(V) -> resolve_account_entry(Path, BaseUrl, V) end, Values
+            ),
             case length(Entries) =:= length(Values) of
-                true -> {ok, Entries};
-                false -> {error, <<"Profile's selected OpenCode Go account could not be refreshed; run /login">>}
+                true ->
+                    {ok, Entries};
+                false ->
+                    {error,
+                        <<"Profile's selected OpenCode Go account could not be refreshed; run /login">>}
             end;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 selected_account(Values) ->
@@ -329,11 +457,16 @@ selected_account(Values) ->
 %% Catalog discovery can inspect credentials from every configured profile;
 %% request selection above never adds those profiles to a rotation.
 discovery_keys(Home) ->
-    Profiles = case albedo_credentials:config(Home) of
-        {ok, #{<<"providers">> := Providers}} ->
-            [Name || {Name, #{<<"extension">> := ?STORE}} <- lists:sort(maps:to_list(Providers))];
-        _ -> []
-    end,
+    Profiles =
+        case albedo_credentials:config(Home) of
+            {ok, #{<<"providers">> := Providers}} ->
+                [
+                    Name
+                 || {Name, #{<<"extension">> := ?STORE}} <- lists:sort(maps:to_list(Providers))
+                ];
+            _ ->
+                []
+        end,
     case Profiles of
         [] -> pool(Home, <<>>);
         _ -> lists:flatmap(fun(Profile) -> pool(Home, Profile) end, Profiles)
@@ -349,30 +482,44 @@ resolve_account_entry(Path, BaseUrl, #{<<"type">> := <<"oauth">>} = Value) ->
     account_entry(Current, BaseUrl, optional_binary(maps:get(<<"access">>, Current, <<>>)), Label);
 resolve_account_entry(_, BaseUrl, #{<<"apiKey">> := Key} = Value) ->
     account_entry(Value, BaseUrl, Key, <<"OpenCode Go key">>);
-resolve_account_entry(_, _, _) -> false.
+resolve_account_entry(_, _, _) ->
+    false.
 
-account_entry(_, _, <<>>, _) -> false;
+account_entry(_, _, <<>>, _) ->
+    false;
 account_entry(Value, BaseUrl, Key, DefaultLabel) ->
     Endpoint = first_nonempty([maps:get(<<"endpoint">>, Value, <<>>), BaseUrl]),
     Source = maps:get(<<"source">>, Value, <<"saved">>),
-    Until = max(albedo_accounts:until_of(Value, undefined),
-                albedo_accounts:noted(?SCOPE, id(Value#{<<"apiKey">> => Key}))),
-    Entry = Value#{<<"name">> => first_nonempty([maps:get(<<"label">>, Value, <<>>), DefaultLabel]),
-                   <<"baseUrl">> => Endpoint, <<"apiKey">> => Key, <<"source">> => Source,
-                   <<"orgId">> => maps:get(<<"orgId">>, Value, <<>>), <<"limitedUntil">> => Until},
+    Until = max(
+        albedo_accounts:until_of(Value, undefined),
+        albedo_accounts:noted(?SCOPE, id(Value#{<<"apiKey">> => Key}))
+    ),
+    Entry = Value#{
+        <<"name">> => first_nonempty([maps:get(<<"label">>, Value, <<>>), DefaultLabel]),
+        <<"baseUrl">> => Endpoint,
+        <<"apiKey">> => Key,
+        <<"source">> => Source,
+        <<"orgId">> => maps:get(<<"orgId">>, Value, <<>>),
+        <<"limitedUntil">> => Until
+    },
     {true, Entry}.
 
 refreshed_oauth(Path, Value) ->
     Expires = maps:get(<<"expires">>, Value, 0),
     Refresh = optional_binary(maps:get(<<"refresh">>, Value, <<>>)),
     case is_integer(Expires) andalso Expires > erlang:system_time(millisecond) + ?REFRESH_SKEW_MS of
-        true -> Value;
+        true ->
+            Value;
         false when Refresh =:= <<>> -> Value;
         false ->
             Id = credential_identity(Value),
-            case albedo_settings_lock:with_lock(filename:dirname(Path),
+            case
+                albedo_settings_lock:with_lock(
+                    filename:dirname(Path),
                     fun() -> refresh_locked(Path, Id) end,
-                    fun() -> {error, busy} end) of
+                    fun() -> {error, busy} end
+                )
+            of
                 {ok, Updated} -> Updated;
                 _ -> Value
             end
@@ -384,20 +531,26 @@ refresh_locked(Path, Id) ->
             Values = albedo_credentials:values(Data, ?STORE),
             case [V || V <- Values, is_map(V), credential_identity(V) =:= Id] of
                 [Current | _] ->
-                    case maps:get(<<"expires">>, Current, 0) > erlang:system_time(millisecond) + ?REFRESH_SKEW_MS of
+                    case
+                        maps:get(<<"expires">>, Current, 0) >
+                            erlang:system_time(millisecond) + ?REFRESH_SKEW_MS
+                    of
                         true -> {ok, Current};
                         false -> refresh_current(Path, Data, Values, Current, Id)
                     end;
-                [] -> {error, not_found}
+                [] ->
+                    {error, not_found}
             end;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 refresh_current(Path, Data, Values, Current, Id) ->
-    Server = case optional_binary(maps:get(<<"server">>, Current, <<>>)) of
-        <<>> -> console_server();
-        S -> string:trim(S, trailing, "/")
-    end,
+    Server =
+        case optional_binary(maps:get(<<"server">>, Current, <<>>)) of
+            <<>> -> console_server();
+            S -> string:trim(S, trailing, "/")
+        end,
     Refresh = optional_binary(maps:get(<<"refresh">>, Current, <<>>)),
     Body = json:encode(#{
         <<"grant_type">> => <<"refresh_token">>,
@@ -407,37 +560,53 @@ refresh_current(Path, Data, Values, Current, Id) ->
     case post_json(<<Server/binary, "/auth/device/token">>, Body) of
         {ok, 200, Response} ->
             try json:decode(Response) of
-                #{<<"access_token">> := <<_, _/binary>> = Access,
-                  <<"refresh_token">> := <<_, _/binary>> = NewRefresh} = Token ->
+                #{
+                    <<"access_token">> := <<_, _/binary>> = Access,
+                    <<"refresh_token">> := <<_, _/binary>> = NewRefresh
+                } = Token ->
                     ExpiresIn = positive_int(maps:get(<<"expires_in">>, Token, 3600), 3600),
                     Updated0 = Current#{
                         <<"type">> => <<"oauth">>,
                         <<"access">> => Access,
                         <<"refresh">> => NewRefresh,
-                        <<"expires">> => erlang:system_time(millisecond) + ExpiresIn * 1000 - ?EXPIRY_MARGIN_MS
+                        <<"expires">> => erlang:system_time(millisecond) + ExpiresIn * 1000 -
+                            ?EXPIRY_MARGIN_MS
                     },
-                    Updated = case optional_binary(maps:get(<<"org_id">>, Token, undefined)) of
-                        <<>> -> Updated0;
-                        OrgId -> Updated0#{<<"orgId">> => OrgId}
-                    end,
-                    Replaced = [case is_map(V) andalso credential_identity(V) =:= Id of
-                        true -> Updated;
-                        false -> V
-                    end || V <- Values],
-                    case albedo_credentials:put_accounts(Path, albedo_credentials:put_values(Data, ?STORE, Replaced)) of
+                    Updated =
+                        case optional_binary(maps:get(<<"org_id">>, Token, undefined)) of
+                            <<>> -> Updated0;
+                            OrgId -> Updated0#{<<"orgId">> => OrgId}
+                        end,
+                    Replaced = [
+                        case is_map(V) andalso credential_identity(V) =:= Id of
+                            true -> Updated;
+                            false -> V
+                        end
+                     || V <- Values
+                    ],
+                    case
+                        albedo_credentials:put_accounts(
+                            Path, albedo_credentials:put_values(Data, ?STORE, Replaced)
+                        )
+                    of
                         ok -> {ok, Updated};
                         Error -> Error
                     end;
-                _ -> {error, invalid_refresh_response}
-            catch _:_ -> {error, invalid_refresh_response}
+                _ ->
+                    {error, invalid_refresh_response}
+            catch
+                _:_ -> {error, invalid_refresh_response}
             end;
-        _ -> {error, refresh_failed}
+        _ ->
+            {error, refresh_failed}
     end.
 
 resolve_base_url(<<>>) ->
     case os:getenv("OPENCODE_GO_BASE_URL") of
-        Url when is_list(Url), Url =/= "" -> unicode:characters_to_binary(string:trim(Url, trailing, "/"));
-        _ -> ?DEFAULT_BASE_URL
+        Url when is_list(Url), Url =/= "" ->
+            unicode:characters_to_binary(string:trim(Url, trailing, "/"));
+        _ ->
+            ?DEFAULT_BASE_URL
     end;
 resolve_base_url(Url) when is_binary(Url) ->
     string:trim(Url, trailing, "/").

@@ -30,14 +30,22 @@ access(Home0, Profile0, Session0) ->
     Session = binary(Session0),
     case albedo_key_accounts:resolve(Home, ?STORE, Profile) of
         {ok, Values} when is_list(Values), Values =/= [] ->
-            [First | _] = albedo_accounts:order(?STORE, Values, Session,
-                fun albedo_key_accounts:identity/1),
+            [First | _] = albedo_accounts:order(
+                ?STORE,
+                Values,
+                Session,
+                fun albedo_key_accounts:identity/1
+            ),
             case maps:get(<<"apiKey">>, First, <<>>) of
                 <<>> ->
-                    {error, <<"Perplexity is not authenticated; run /login and add a Perplexity API key">>};
+                    {error,
+                        <<"Perplexity is not authenticated; run /login and add a Perplexity API key">>};
                 Key ->
-                    albedo_accounts:remember(?STORE, Session,
-                        albedo_key_accounts:identity(First)),
+                    albedo_accounts:remember(
+                        ?STORE,
+                        Session,
+                        albedo_key_accounts:identity(First)
+                    ),
                     {ok, {endpoint(Home, Profile, First), Key}}
             end;
         {ok, []} ->
@@ -45,7 +53,8 @@ access(Home0, Profile0, Session0) ->
             %% environment names, so the variable is read directly here.
             case env_key() of
                 <<>> ->
-                    {error, <<"Perplexity is not authenticated; run /login and add a Perplexity API key">>};
+                    {error,
+                        <<"Perplexity is not authenticated; run /login and add a Perplexity API key">>};
                 Key ->
                     {ok, {endpoint(Home, Profile, #{}), Key}}
             end;
@@ -62,32 +71,42 @@ key(Home0) ->
 %% environment's.
 key(Home, Endpoint) ->
     case unique(profile_keys(Home, Endpoint) ++ saved_keys(Home, Endpoint) ++ [env_key()]) of
-        [Key | _] -> {ok, Key};
+        [Key | _] ->
+            {ok, Key};
         [] ->
             {error, <<"Perplexity needs an API key: add one in /login, or set PERPLEXITY_API_KEY">>}
     end.
 
 %% A profile's own key, the active profile first.
 profile_keys(Home, Endpoint) ->
-    Active = case albedo_credentials:config(Home) of
-        {ok, #{<<"active">> := Name}} when is_binary(Name) -> Name;
-        _ -> <<>>
-    end,
-    Profiles = case albedo_credentials:config(Home) of
-        {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
-            [Name || {Name, Profile} <- lists:sort(maps:to_list(Providers)),
-                     is_map(Profile),
-                     maps:get(<<"extension">>, Profile, <<"openai">>) =:= ?STORE];
-        _ ->
-            []
-    end,
-    Ordered = case lists:member(Active, Profiles) of
-        true -> [Active | lists:delete(Active, Profiles)];
-        false -> Profiles
-    end,
-    [Key || Name <- Ordered,
-            Endpoint =:= <<>> orelse endpoint(Home, Name, #{}) =:= Endpoint,
-            <<_, _/binary>> = Key <- [profile_key(Home, Name)]].
+    Active =
+        case albedo_credentials:config(Home) of
+            {ok, #{<<"active">> := Name}} when is_binary(Name) -> Name;
+            _ -> <<>>
+        end,
+    Profiles =
+        case albedo_credentials:config(Home) of
+            {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
+                [
+                    Name
+                 || {Name, Profile} <- lists:sort(maps:to_list(Providers)),
+                    is_map(Profile),
+                    maps:get(<<"extension">>, Profile, <<"openai">>) =:= ?STORE
+                ];
+            _ ->
+                []
+        end,
+    Ordered =
+        case lists:member(Active, Profiles) of
+            true -> [Active | lists:delete(Active, Profiles)];
+            false -> Profiles
+        end,
+    [
+        Key
+     || Name <- Ordered,
+        Endpoint =:= <<>> orelse endpoint(Home, Name, #{}) =:= Endpoint,
+        <<_, _/binary>> = Key <- [profile_key(Home, Name)]
+    ].
 
 profile_key(Home, Profile) ->
     maps:get(<<"apiKey">>, profile_settings(Home, Profile), <<>>).
@@ -96,9 +115,12 @@ profile_key(Home, Profile) ->
 saved_keys(Home, Endpoint) ->
     case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
         {ok, Data} ->
-            [Key || #{<<"type">> := <<"key">>} = Value
-                        <- albedo_key_accounts:at(Endpoint, albedo_credentials:values(Data, ?STORE)),
-                    <<_, _/binary>> = Key <- [maps:get(<<"apiKey">>, Value, <<>>)]];
+            [
+                Key
+             || #{<<"type">> := <<"key">>} = Value <-
+                    albedo_key_accounts:at(Endpoint, albedo_credentials:values(Data, ?STORE)),
+                <<_, _/binary>> = Key <- [maps:get(<<"apiKey">>, Value, <<>>)]
+            ];
         _ ->
             []
     end.
@@ -119,10 +141,12 @@ env(Name) ->
 endpoint(_Home, _Profile, #{<<"endpoint">> := <<_, _/binary>> = Endpoint}) ->
     resolve_base_url(Endpoint);
 endpoint(Home, Profile, _Account) ->
-    resolve_base_url(first_nonempty([
-        maps:get(<<"baseUrl">>, profile_settings(Home, Profile), <<>>),
-        env("PERPLEXITY_BASE_URL")
-    ])).
+    resolve_base_url(
+        first_nonempty([
+            maps:get(<<"baseUrl">>, profile_settings(Home, Profile), <<>>),
+            env("PERPLEXITY_BASE_URL")
+        ])
+    ).
 
 resolve_base_url(<<>>) ->
     ?DEFAULT_BASE_URL;
@@ -147,14 +171,21 @@ first_nonempty([<<_, _/binary>> = Value | _]) -> Value;
 first_nonempty([_ | Rest]) -> first_nonempty(Rest).
 
 unique(Values) ->
-    lists:reverse(lists:foldl(fun
-        (<<>>, Acc) -> Acc;
-        (Value, Acc) ->
-            case lists:member(Value, Acc) of
-                true -> Acc;
-                false -> [Value | Acc]
-            end
-    end, [], Values)).
+    lists:reverse(
+        lists:foldl(
+            fun
+                (<<>>, Acc) ->
+                    Acc;
+                (Value, Acc) ->
+                    case lists:member(Value, Acc) of
+                        true -> Acc;
+                        false -> [Value | Acc]
+                    end
+            end,
+            [],
+            Values
+        )
+    ).
 
 %% ---- limits -------------------------------------------------------------
 
@@ -187,7 +218,8 @@ matching(Home, Profile, Key) ->
     case albedo_key_accounts:resolve(Home, ?STORE, Profile) of
         {ok, Values} ->
             [Value || Value <- Values, maps:get(<<"apiKey">>, Value, <<>>) =:= Key];
-        _ -> []
+        _ ->
+            []
     end.
 
 %% ---- models catalog -----------------------------------------------------
@@ -206,8 +238,8 @@ models(Home, Endpoint0) ->
 serves(Home, Endpoint0) ->
     Endpoint = albedo_provider:trimmed(Endpoint0),
     Endpoint =/= <<>> andalso
-        (lists:member(Endpoint, [?DEFAULT_BASE_URL, resolve_base_url(env("PERPLEXITY_BASE_URL"))])
-         orelse albedo_provider:names_endpoint(albedo_provider:text(Home), ?STORE, Endpoint)).
+        (lists:member(Endpoint, [?DEFAULT_BASE_URL, resolve_base_url(env("PERPLEXITY_BASE_URL"))]) orelse
+            albedo_provider:names_endpoint(albedo_provider:text(Home), ?STORE, Endpoint)).
 
 %% The host cache key for that list: the endpoint and the key it is asked with.
 listing(Home, Endpoint0) ->
@@ -225,7 +257,8 @@ fetch(Endpoint, Key) ->
     ],
     Url = binary_to_list(Endpoint) ++ "/models",
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
+        {ok, {Status, _, Body}} ->
+            {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.

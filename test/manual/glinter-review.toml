@@ -37,4 +37,9 @@ string_inspect = "off"
 ffi_usage = "off"
 
 [tools.glinter.ignore]
-"test/**/*.gleam" = ["assert_ok_pattern", "avoid_panic", "panic_without_message", "unused_exports"]
+"test/**/*.gleam" = [
+  "assert_ok_pattern",
+  "avoid_panic",
+  "panic_without_message",
+  "unused_exports",
+]

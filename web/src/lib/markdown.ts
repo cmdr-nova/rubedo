@@ -1,5 +1,10 @@
 import DOMPurify from 'dompurify';
-import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
+import {
+  Marked,
+  Renderer,
+  type TokenizerAndRendererExtension,
+  type Tokens,
+} from 'marked';
 
 // Transcripts carry text from models and tools, including whatever a tool
 // fetched, so nothing in them may run in this page: raw HTML is shown as text,
@@ -7,7 +12,13 @@ import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } fro
 // loading. DOMPurify then keeps only the tags and attributes listed below, so
 // a renderer mistake or a new marked token still cannot reach the page.
 
-const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escapes: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => escapes[char]);
@@ -17,7 +28,10 @@ function escapeHtml(text: string): string {
 export function safeHref(href: string): string | null {
   try {
     const url = new URL(href, 'https://invalid.example/');
-    return ['http:', 'https:', 'mailto:'].includes(url.protocol) && url.host !== 'invalid.example' ? url.href : null;
+    return ['http:', 'https:', 'mailto:'].includes(url.protocol) &&
+      url.host !== 'invalid.example'
+      ? url.href
+      : null;
   } catch {
     return null;
   }
@@ -44,8 +58,15 @@ const mathBlock: TokenizerAndRendererExtension = {
   level: 'block',
   start: (src) => src.match(/\$\$|\\\[/)?.index,
   tokenizer(src) {
-    const match = /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/.exec(src);
-    if (match) return { type: 'mathBlock', raw: match[0], text: (match[1] ?? match[2]).trim(), display: true };
+    const match =
+      /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/.exec(src);
+    if (match)
+      return {
+        type: 'mathBlock',
+        raw: match[0],
+        text: (match[1] ?? match[2]).trim(),
+        display: true,
+      };
   },
   renderer: (token) => mathHtml((token as Math).text, true),
 };
@@ -59,9 +80,23 @@ const mathInline: TokenizerAndRendererExtension = {
   start: (src) => src.match(/\$|\\\(/)?.index,
   tokenizer(src) {
     const display = /^\$\$([^\n]+?)\$\$/.exec(src);
-    if (display) return { type: 'mathInline', raw: display[0], text: display[1].trim(), display: true };
-    const match = /^\$(?![\s$])((?:\\.|[^\\$\n])+?)(?<!\s)\$(?!\d)/.exec(src) ?? /^\\\(([^\n]+?)\\\)/.exec(src);
-    if (match) return { type: 'mathInline', raw: match[0], text: match[1], display: false };
+    if (display)
+      return {
+        type: 'mathInline',
+        raw: display[0],
+        text: display[1].trim(),
+        display: true,
+      };
+    const match =
+      /^\$(?![\s$])((?:\\.|[^\\$\n])+?)(?<!\s)\$(?!\d)/.exec(src) ??
+      /^\\\(([^\n]+?)\\\)/.exec(src);
+    if (match)
+      return {
+        type: 'mathInline',
+        raw: match[0],
+        text: match[1],
+        display: false,
+      };
   },
   renderer: (token) => mathHtml((token as Math).text, (token as Math).display),
 };
@@ -77,7 +112,9 @@ const marked = new Marked({
     link({ href, tokens }: Tokens.Link) {
       const text = this.parser.parseInline(tokens);
       const safe = safeHref(href);
-      return safe ? `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+      return safe
+        ? `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${text}</a>`
+        : text;
     },
     code({ text, lang }: Tokens.Code) {
       if (lang?.trim().toLowerCase() !== 'mermaid') return false;
@@ -87,19 +124,62 @@ const marked = new Marked({
     // chat scrolls a table sideways instead of wrapping it a few letters a line.
     tablecell(token: Tokens.TableCell) {
       const cell = Renderer.prototype.tablecell.call(this, token);
-      return /\s/.test(token.text.trim()) && token.text.length > 24 ? cell.replace(/^<t[dh]/, '$& class="prose"') : cell;
+      return /\s/.test(token.text.trim()) && token.text.length > 24
+        ? cell.replace(/^<t[dh]/, '$& class="prose"')
+        : cell;
     },
     image({ href, text }: Tokens.Image) {
       const safe = safeHref(href);
-      return safe ? `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text || safe)}</a>` : escapeHtml(text);
+      return safe
+        ? `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text || safe)}</a>`
+        : escapeHtml(text);
     },
   },
 });
 
 const allowed = {
-  ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'em', 'strong', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'div', 'span', 'input'],
+  ALLOWED_TAGS: [
+    'p',
+    'br',
+    'hr',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'em',
+    'strong',
+    'del',
+    'code',
+    'pre',
+    'blockquote',
+    'ul',
+    'ol',
+    'li',
+    'a',
+    'table',
+    'thead',
+    'tbody',
+    'tr',
+    'th',
+    'td',
+    'div',
+    'span',
+    'input',
+  ],
   // data-display, which tells enhance.ts maths from display maths, passes as data-*.
-  ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'start', 'align', 'type', 'checked', 'disabled'],
+  ALLOWED_ATTR: [
+    'href',
+    'target',
+    'rel',
+    'class',
+    'start',
+    'align',
+    'type',
+    'checked',
+    'disabled',
+  ],
   ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
 };
 
@@ -119,7 +199,10 @@ export function renderMarkdown(text: string): string {
     rendered.set(text, known);
     return known;
   }
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false }), allowed);
+  const html = DOMPurify.sanitize(
+    marked.parse(text, { async: false }),
+    allowed,
+  );
   rendered.set(text, html);
   renderedSize += text.length + html.length;
   for (const [oldest, gone] of rendered) {
@@ -135,7 +218,10 @@ export function renderMarkdown(text: string): string {
  * carrying the lines it came from (`data-from`, `data-to`) and marked
  * `changed` when one of them is in `changed`.
  */
-export function renderDocument(text: string, changed: ReadonlySet<number>): string {
+export function renderDocument(
+  text: string,
+  changed: ReadonlySet<number>,
+): string {
   const tokens = marked.lexer(text);
   let line = 1;
   let html = '';

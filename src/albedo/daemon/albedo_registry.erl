@@ -11,7 +11,11 @@ register(Table, Id, Fun) ->
     nil.
 
 forget(Table, Id) ->
-    try ets:delete(Table, Id) catch error:badarg -> ok end,
+    try
+        ets:delete(Table, Id)
+    catch
+        error:badarg -> ok
+    end,
     nil.
 
 %% The stored value, or undefined when the table or the entry is gone.
@@ -19,7 +23,9 @@ lookup(Table, Id) ->
     try ets:lookup(Table, Id) of
         [{_, Value}] -> {ok, Value};
         _ -> undefined
-    catch error:badarg -> undefined end.
+    catch
+        error:badarg -> undefined
+    end.
 
 %% Runs a registered closure and answers Missing when it is not registered and
 %% Crashed when it dies mid-call: the caller runs outside the session actor,
@@ -27,10 +33,13 @@ lookup(Table, Id) ->
 call(Table, Id, Arity, Args, Missing, Crashed) ->
     case lookup(Table, Id) of
         {ok, Fun} when is_function(Fun, Arity) ->
-            try apply(Fun, Args)
-            catch _:_ -> Crashed
+            try
+                apply(Fun, Args)
+            catch
+                _:_ -> Crashed
             end;
-        _ -> Missing
+        _ ->
+            Missing
     end.
 
 ensure_table(Table) ->
@@ -40,25 +49,35 @@ ensure_table(Table) ->
             Ready = make_ref(),
             {Owner, Monitor} = spawn_monitor(fun() -> table_owner(Table, Parent, Ready) end),
             receive
-                {Ready, ready} -> demonitor(Monitor, [flush]), ok;
-                {'DOWN', Monitor, process, Owner, Reason} -> error({table_start_failed, Table, Reason})
+                {Ready, ready} ->
+                    demonitor(Monitor, [flush]),
+                    ok;
+                {'DOWN', Monitor, process, Owner, Reason} ->
+                    error({table_start_failed, Table, Reason})
             end;
-        _ -> ok
+        _ ->
+            ok
     end.
 
 %% The winning owner outlives registering callers. Losing creators acknowledge
 %% the existing table and exit instead of leaving an idle process behind.
 table_owner(Table, Parent, Ready) ->
-    Created = try ets:new(Table, [public, named_table, {read_concurrency, true}]) of
-        _ -> true
-    catch error:badarg ->
-        case ets:whereis(Table) of
-            undefined -> error({table_creation_failed, Table});
-            _ -> false
-        end
-    end,
+    Created =
+        try ets:new(Table, [public, named_table, {read_concurrency, true}]) of
+            _ -> true
+        catch
+            error:badarg ->
+                case ets:whereis(Table) of
+                    undefined -> error({table_creation_failed, Table});
+                    _ -> false
+                end
+        end,
     Parent ! {Ready, ready},
     case Created of
-        true -> receive stop -> ok end;
-        false -> ok
+        true ->
+            receive
+                stop -> ok
+            end;
+        false ->
+            ok
     end.

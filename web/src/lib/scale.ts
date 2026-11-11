@@ -6,7 +6,10 @@
  * A clamped piecewise-linear scale from an ascending domain onto a range, as
  * `scaleLinear().domain(domain).range(range).clamp(true)`, with its inverse.
  */
-export function piecewise(domain: number[], range: number[]): ((value: number) => number) & { invert: (value: number) => number } {
+export function piecewise(
+  domain: number[],
+  range: number[],
+): ((value: number) => number) & { invert: (value: number) => number } {
   const map = (from: number[], to: number[], value: number) => {
     const last = from.length - 1;
     const x = Math.min(Math.max(value, from[0]), from[last]);
@@ -20,9 +23,13 @@ export function piecewise(domain: number[], range: number[]): ((value: number) =
     }
     const at = low - 1;
     const span = from[at + 1] - from[at];
-    return to[at] + (span ? (x - from[at]) / span : 0.5) * (to[at + 1] - to[at]);
+    return (
+      to[at] + (span ? (x - from[at]) / span : 0.5) * (to[at + 1] - to[at])
+    );
   };
-  return Object.assign((value: number) => map(domain, range, value), { invert: (value: number) => map(range, domain, value) });
+  return Object.assign((value: number) => map(domain, range, value), {
+    invert: (value: number) => map(range, domain, value),
+  });
 }
 
 const E10 = Math.sqrt(50);
@@ -35,10 +42,16 @@ export function ticks(start: number, stop: number, count: number): number[] {
   if (start === stop) return [start];
   const [first, last, increment] = tickSpec(start, stop, count);
   if (!(last >= first)) return [];
-  return Array.from({ length: last - first + 1 }, (_, index) => (increment < 0 ? (first + index) / -increment : (first + index) * increment));
+  return Array.from({ length: last - first + 1 }, (_, index) =>
+    increment < 0 ? (first + index) / -increment : (first + index) * increment,
+  );
 }
 
-function tickSpec(start: number, stop: number, count: number): [number, number, number] {
+function tickSpec(
+  start: number,
+  stop: number,
+  count: number,
+): [number, number, number] {
   const step = (stop - start) / Math.max(0, count);
   const power = Math.floor(Math.log10(step));
   const error = step / 10 ** power;
@@ -60,12 +73,18 @@ function tickSpec(start: number, stop: number, count: number): [number, number, 
     if (first * increment < start) ++first;
     if (last * increment > stop) --last;
   }
-  if (last < first && 0.5 <= count && count < 2) return tickSpec(start, stop, count * 2);
+  if (last < first && 0.5 <= count && count < 2)
+    return tickSpec(start, stop, count * 2);
   return [first, last, increment];
 }
 
 /** An S-curve from one point to another, leaving and arriving level: d3-shape's `linkHorizontal()` path, to 3 decimals as d3 writes it. */
-export function horizontalLink([x0, y0]: [number, number], [x1, y1]: [number, number]): string {
-  const [a, b, c, d, middle] = [x0, y0, x1, y1, (x0 + x1) / 2].map((value) => Math.round(value * 1000) / 1000);
+export function horizontalLink(
+  [x0, y0]: [number, number],
+  [x1, y1]: [number, number],
+): string {
+  const [a, b, c, d, middle] = [x0, y0, x1, y1, (x0 + x1) / 2].map(
+    (value) => Math.round(value * 1000) / 1000,
+  );
   return `M${a},${b}C${middle},${b},${middle},${d},${c},${d}`;
 }

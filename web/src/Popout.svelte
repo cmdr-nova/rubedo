@@ -16,7 +16,8 @@
   $effect(() => {
     // Again once the session list comes: the tab count (notifications.svelte.ts) writes the title then.
     void sessions.list;
-    if (board?.root && popup) document.title = `${popup.pane.tile.name || tileTitle(board.root, board.windows)} · albedo`;
+    if (board?.root && popup)
+      document.title = `${popup.pane.tile.name || tileTitle(board.root, board.windows)} · albedo`;
   });
 </script>
 

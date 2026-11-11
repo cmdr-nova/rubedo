@@ -9,18 +9,71 @@
   import WebhooksSettings from './settings/WebhooksSettings.svelte';
   import DiscordSettings from './settings/DiscordSettings.svelte';
 
-  let { onclose, showHeader = false }: { onclose: () => void; showHeader?: boolean } = $props();
+  let {
+    onclose,
+    showHeader = false,
+  }: { onclose: () => void; showHeader?: boolean } = $props();
   const sections = [
-    { id: 'appearance', label: 'appearance', detail: 'Colours, fonts and text size', scope: 'this browser' },
-    { id: 'layout', label: 'layout', detail: 'Make room for the way you work', scope: 'this browser' },
-    { id: 'notifications', label: 'notifications', detail: 'Know when your sessions need you', scope: 'this browser' },
-    { id: 'discord', label: 'discord', detail: 'Bring Discord channels into a session', scope: 'shared daemon' },
-    { id: 'configuration', label: 'extension config', detail: 'Tools, context and agent limits', scope: 'shared daemon' },
-    { id: 'extensions', label: 'extensions', detail: 'Enable or disable extensions globally', scope: 'shared daemon' },
-    { id: 'providers', label: 'login', detail: 'Who answers, with which account and model', scope: 'shared daemon' },
-    { id: 'mcp', label: 'MCP sign-ins', detail: 'Connect your tools and services', scope: 'shared daemon' },
-    { id: 'web-search', label: 'web search', detail: 'Which providers search, and in what order', scope: 'shared daemon' },
-    { id: 'webhooks', label: 'webhooks', detail: 'Let outside services wake a session', scope: 'shared daemon' },
+    {
+      id: 'appearance',
+      label: 'appearance',
+      detail: 'Colours, fonts and text size',
+      scope: 'this browser',
+    },
+    {
+      id: 'layout',
+      label: 'layout',
+      detail: 'Make room for the way you work',
+      scope: 'this browser',
+    },
+    {
+      id: 'notifications',
+      label: 'notifications',
+      detail: 'Know when your sessions need you',
+      scope: 'this browser',
+    },
+    {
+      id: 'discord',
+      label: 'discord',
+      detail: 'Bring Discord channels into a session',
+      scope: 'shared daemon',
+    },
+    {
+      id: 'configuration',
+      label: 'extension config',
+      detail: 'Tools, context and agent limits',
+      scope: 'shared daemon',
+    },
+    {
+      id: 'extensions',
+      label: 'extensions',
+      detail: 'Enable or disable extensions globally',
+      scope: 'shared daemon',
+    },
+    {
+      id: 'providers',
+      label: 'login',
+      detail: 'Who answers, with which account and model',
+      scope: 'shared daemon',
+    },
+    {
+      id: 'mcp',
+      label: 'MCP sign-ins',
+      detail: 'Connect your tools and services',
+      scope: 'shared daemon',
+    },
+    {
+      id: 'web-search',
+      label: 'web search',
+      detail: 'Which providers search, and in what order',
+      scope: 'shared daemon',
+    },
+    {
+      id: 'webhooks',
+      label: 'webhooks',
+      detail: 'Let outside services wake a session',
+      scope: 'shared daemon',
+    },
   ] as const;
   type Section = (typeof sections)[number]['id'];
   let selected = $state<Section>('appearance');
@@ -30,12 +83,16 @@
   let extensionsSaving = $state(false);
   /** The session whose own extension choices the extensions tab shows too; none shows the global defaults alone. */
   let extensionsSession = $state('');
-  const pickedSession = $derived(sessions.byId.has(extensionsSession) ? extensionsSession : undefined);
+  const pickedSession = $derived(
+    sessions.byId.has(extensionsSession) ? extensionsSession : undefined,
+  );
   const saving = $derived(configurationSaving || extensionsSaving);
   let configurationDirty = $state(false);
   let confirming = $state(false);
   let confirmation = $state<HTMLElement>();
-  const current = $derived(sections.find((section) => section.id === selected)!);
+  const current = $derived(
+    sections.find((section) => section.id === selected)!,
+  );
   const dirty = $derived(configurationDirty);
 
   function choose(id: Section) {
@@ -77,7 +134,9 @@
     <span>session</span>
     <select bind:value={extensionsSession} disabled={extensionsSaving}>
       <option value="">none</option>
-      {#each sessions.list as session (session.id)}<option value={session.id}>{session.name || 'untitled session'}</option>{/each}
+      {#each sessions.list as session (session.id)}<option value={session.id}
+          >{session.name || 'untitled session'}</option
+        >{/each}
     </select>
   </label>
 {/snippet}
@@ -86,21 +145,41 @@
 <section class="settings" aria-label="Settings" onkeydown={keydown}>
   <div class="page" class:with-header={showHeader}>
     {#if showHeader}<header>
-      <div class="identity"><span class="spark" aria-hidden="true">✦</span><h1 id="settings-title">settings</h1></div>
-      {#if saving}<span class="saving" role="status">saving settings…</span>{/if}
-      <button class="close" disabled={saving} onclick={requestClose} aria-label="Close settings" title="Close settings (Esc)">×</button>
-    </header>{/if}
+        <div class="identity">
+          <span class="spark" aria-hidden="true">✦</span>
+          <h1 id="settings-title">settings</h1>
+        </div>
+        {#if saving}<span class="saving" role="status">saving settings…</span
+          >{/if}
+        <button
+          class="close"
+          disabled={saving}
+          onclick={requestClose}
+          aria-label="Close settings"
+          title="Close settings (Esc)">×</button
+        >
+      </header>{/if}
     <nav class="nowheel holds-wheel" aria-label="Settings sections">
       <p class="nav-label">your workspace</p>
       {#each sections as section, index (section.id)}
         {#if index === 3}<p class="nav-label shared">albedo</p>{/if}
-        <button aria-current={selected === section.id ? 'page' : undefined} onclick={() => choose(section.id)}>
+        <button
+          aria-current={selected === section.id ? 'page' : undefined}
+          onclick={() => choose(section.id)}
+        >
           {section.label}
-          {#if section.id === 'configuration' && configurationDirty}<span class="draft" aria-label="unsaved changes">●</span>{/if}
+          {#if section.id === 'configuration' && configurationDirty}<span
+              class="draft"
+              aria-label="unsaved changes">●</span
+            >{/if}
         </button>
       {/each}
     </nav>
-    <div class="content nowheel" class:fill={selected === 'extensions'} bind:this={content}>
+    <div
+      class="content nowheel"
+      class:fill={selected === 'extensions'}
+      bind:this={content}
+    >
       <div class="section-heading">
         <span class="scope">{current.scope}</span>
         <h2>{current.label}</h2>
@@ -108,10 +187,15 @@
       {#if confirming}
         <div class="confirmation" role="alert" bind:this={confirmation}>
           <strong>leave unsaved changes behind?</strong>
-          <p>Your extension config edits have not been saved. Browser preferences are already kept.</p>
+          <p>
+            Your extension config edits have not been saved. Browser preferences
+            are already kept.
+          </p>
           <div class="confirmation-actions">
             <button onclick={() => (confirming = false)}>keep editing</button>
-            <button class="discard" onclick={onclose}>discard changes and close</button>
+            <button class="discard" onclick={onclose}
+              >discard changes and close</button
+            >
           </div>
         </div>
       {/if}
@@ -119,8 +203,16 @@
         <BrowserSettings section={selected} />
       {/if}
       {#if visited.includes('extensions')}
-        <section class="fill" hidden={selected !== 'extensions'} aria-label="Extension selection">
-          <ExtensionsView sessionId={pickedSession} onbusy={(value) => (extensionsSaving = value)} below={sessionPicker} />
+        <section
+          class="fill"
+          hidden={selected !== 'extensions'}
+          aria-label="Extension selection"
+        >
+          <ExtensionsView
+            sessionId={pickedSession}
+            onbusy={(value) => (extensionsSaving = value)}
+            below={sessionPicker}
+          />
         </section>
       {/if}
       {#if visited.includes('providers')}
@@ -129,21 +221,42 @@
         </section>
       {/if}
       {#if visited.includes('web-search')}
-        <section hidden={selected !== 'web-search'} aria-label="Web search providers"><WebSearchSettings active={selected === 'web-search'} onopen={choose} /></section>
+        <section
+          hidden={selected !== 'web-search'}
+          aria-label="Web search providers"
+        >
+          <WebSearchSettings
+            active={selected === 'web-search'}
+            onopen={choose}
+          />
+        </section>
       {/if}
       {#if visited.includes('configuration')}
-        <section hidden={selected !== 'configuration'} aria-label="Daemon extension config">
-          <ConfigurationSettings scrollRoot={content} ondirty={(value) => (configurationDirty = value)} onbusy={(value) => (configurationSaving = value)} />
+        <section
+          hidden={selected !== 'configuration'}
+          aria-label="Daemon extension config"
+        >
+          <ConfigurationSettings
+            scrollRoot={content}
+            ondirty={(value) => (configurationDirty = value)}
+            onbusy={(value) => (configurationSaving = value)}
+          />
         </section>
       {/if}
       {#if visited.includes('webhooks')}
-        <section hidden={selected !== 'webhooks'} aria-label="Webhooks"><WebhooksSettings active={selected === 'webhooks'} onopen={choose} /></section>
+        <section hidden={selected !== 'webhooks'} aria-label="Webhooks">
+          <WebhooksSettings active={selected === 'webhooks'} onopen={choose} />
+        </section>
       {/if}
       {#if visited.includes('discord')}
-        <section hidden={selected !== 'discord'} aria-label="Discord bots"><DiscordSettings active={selected === 'discord'} onopen={choose} /></section>
+        <section hidden={selected !== 'discord'} aria-label="Discord bots">
+          <DiscordSettings active={selected === 'discord'} onopen={choose} />
+        </section>
       {/if}
       {#if visited.includes('mcp')}
-        <section hidden={selected !== 'mcp'} aria-label="MCP sign-ins"><McpServers /></section>
+        <section hidden={selected !== 'mcp'} aria-label="MCP sign-ins">
+          <McpServers />
+        </section>
       {/if}
     </div>
   </div>
@@ -186,7 +299,7 @@
     font-size: calc(16px * var(--ui-scale));
     font-weight: 620;
     margin: 0;
-    letter-spacing: -.03em;
+    letter-spacing: -0.03em;
   }
   button {
     color: inherit;
@@ -214,7 +327,7 @@
     font-size: calc(12px * var(--ui-scale));
   }
   .close:disabled {
-    opacity: .4;
+    opacity: 0.4;
     cursor: default;
   }
   .close:hover {
@@ -231,7 +344,7 @@
     margin: 0 12px 10px;
     color: var(--faint);
     font-size: calc(11px * var(--ui-scale));
-    letter-spacing: .04em;
+    letter-spacing: 0.04em;
   }
   .nav-label.shared {
     margin-top: 28px;
@@ -320,7 +433,7 @@
     margin: 14px 0 6px;
     font-size: calc(25px * var(--ui-scale));
     font-weight: 600;
-    letter-spacing: -.035em;
+    letter-spacing: -0.035em;
   }
   .section-heading {
     margin-bottom: 26px;

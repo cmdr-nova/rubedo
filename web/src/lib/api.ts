@@ -26,11 +26,25 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, init: { signal?: AbortSignal; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  init: {
+    signal?: AbortSignal;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
     signal: init.signal,
-    headers: { accept: 'application/json', ...(init.body === undefined ? {} : { 'content-type': 'application/json' }), ...init.headers },
+    headers: {
+      accept: 'application/json',
+      ...(init.body === undefined
+        ? {}
+        : { 'content-type': 'application/json' }),
+      ...init.headers,
+    },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (!response.ok) throw await failure(response);
@@ -41,7 +55,11 @@ async function request<T>(method: string, path: string, init: { signal?: AbortSi
 async function failure(response: Response): Promise<ApiError> {
   const body = await response.json().catch(() => null);
   const problem = body?.error ?? body ?? {};
-  return new ApiError(response.status, problem.code ?? 'http_error', problem.detail ?? problem.title ?? response.statusText);
+  return new ApiError(
+    response.status,
+    problem.code ?? 'http_error',
+    problem.detail ?? problem.title ?? response.statusText,
+  );
 }
 
 function get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -50,8 +68,12 @@ function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 // Older sessions may lack either time; activity falls back to creation.
 export function listSessions(signal?: AbortSignal): Promise<Session[]> {
-  return get<Page<Session>>('/sessions?scope=roots&limit=200', signal).then((page) =>
-    page.items.map((session) => ({ ...session, activity_at: session.activity_at ?? session.created_at })),
+  return get<Page<Session>>('/sessions?scope=roots&limit=200', signal).then(
+    (page) =>
+      page.items.map((session) => ({
+        ...session,
+        activity_at: session.activity_at ?? session.created_at,
+      })),
   );
 }
 
@@ -64,7 +86,11 @@ export type HistoryEntry = components['schemas']['HistoryEntry'];
 export type HistoryPage = components['schemas']['HistoryPage'];
 
 /** A page of a session's transcript, oldest first: the newest page, or the one before or after a position. */
-export function readHistory(sessionId: string, at: { before?: number; after?: number; limit?: number } = {}, signal?: AbortSignal): Promise<HistoryPage> {
+export function readHistory(
+  sessionId: string,
+  at: { before?: number; after?: number; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<HistoryPage> {
   const query = new URLSearchParams({ limit: String(at.limit ?? 100) });
   if (at.before !== undefined) query.set('before', String(at.before));
   if (at.after !== undefined) query.set('after', String(at.after));
@@ -77,75 +103,135 @@ export type RequestRecord = components['schemas']['ProviderRequestRecord'];
  * A page of a session's provider requests, oldest first: every model call
  * with its timing and tokens. `after` is a request's sequence.
  */
-export function readRequests(sessionId: string, after = 0, limit = 200, signal?: AbortSignal, since?: number): Promise<{ items: RequestRecord[]; next: string | null }> {
-  const query = new URLSearchParams({ view: 'requests', after: String(after), limit: String(limit) });
+export function readRequests(
+  sessionId: string,
+  after = 0,
+  limit = 200,
+  signal?: AbortSignal,
+  since?: number,
+): Promise<{ items: RequestRecord[]; next: string | null }> {
+  const query = new URLSearchParams({
+    view: 'requests',
+    after: String(after),
+    limit: String(limit),
+  });
   if (since !== undefined) query.set('since_ms', String(since));
   return get(`/sessions/${sessionId}/context?${query}`, signal);
 }
 
 /** One session as the daemon has it now, without its history. */
-export function getSession(sessionId: string, signal?: AbortSignal): Promise<components['schemas']['Session']> {
+export function getSession(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<components['schemas']['Session']> {
   return get(`/sessions/${sessionId}?tail=0`, signal);
 }
 
 export type ContextWindow = components['schemas']['ContextWindow'];
 
 /** The window the session compacts against, which the context meter measures its share by. */
-export function getContextWindow(sessionId: string, signal?: AbortSignal): Promise<ContextWindow> {
+export function getContextWindow(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<ContextWindow> {
   return get(`/sessions/${sessionId}/context-window`, signal);
 }
 
 export type ContextSummary = components['schemas']['ContextSummary'];
 
 /** The prepared request's section summary and compaction threshold, without preparing a request. */
-export function getContextSummary(sessionId: string, signal?: AbortSignal): Promise<ContextSummary> {
+export function getContextSummary(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<ContextSummary> {
   return get(`/sessions/${sessionId}/context?view=summary`, signal);
 }
 
 /** Compacts the session's model context now (optionally switching to `strategy` first). */
-export function compactSession(sessionId: string, strategy?: string): Promise<CompactionResult> {
-  return request<CompactionResult>('POST', `/sessions/${sessionId}/compaction`, {
-    body: strategy ? { strategy } : {},
-  });
+export function compactSession(
+  sessionId: string,
+  strategy?: string,
+): Promise<CompactionResult> {
+  return request<CompactionResult>(
+    'POST',
+    `/sessions/${sessionId}/compaction`,
+    {
+      body: strategy ? { strategy } : {},
+    },
+  );
 }
 
 /** Reloads a session's active extension composition so saved selection changes take effect. */
-export function reloadSession(sessionId: string, target: 'session' | 'models' | 'both' = 'session'): Promise<components['schemas']['ReloadResult']> {
-  return request<components['schemas']['ReloadResult']>('POST', `/sessions/${sessionId}/reload`, {
-    body: { target },
-  });
+export function reloadSession(
+  sessionId: string,
+  target: 'session' | 'models' | 'both' = 'session',
+): Promise<components['schemas']['ReloadResult']> {
+  return request<components['schemas']['ReloadResult']>(
+    'POST',
+    `/sessions/${sessionId}/reload`,
+    {
+      body: { target },
+    },
+  );
 }
 
 export type GlobalExtension = components['schemas']['GlobalExtension'];
 
 export type WebSearchProvider = components['schemas']['WebSearchProvider'];
-export type WebSearchChange = components['schemas']['WebSearchProviderChangeRequest']['change'];
+export type WebSearchChange =
+  components['schemas']['WebSearchProviderChangeRequest']['change'];
 
 /** Web search providers in the order a search tries them (global, in
  * extensions.json). 404 means the web-search extension is off. */
-export async function listWebSearchProviders(signal?: AbortSignal): Promise<WebSearchProvider[]> {
-  const page = await get<components['schemas']['WebSearchProviderPage']>('/extensions/web-search/providers', signal);
+export async function listWebSearchProviders(
+  signal?: AbortSignal,
+): Promise<WebSearchProvider[]> {
+  const page = await get<components['schemas']['WebSearchProviderPage']>(
+    '/extensions/web-search/providers',
+    signal,
+  );
   return page.items.map((item) => item.value);
 }
 
 /** Moves one provider a place up or down, or turns it on or off. A move past
  * either end leaves the order as it was. */
-export async function changeWebSearchProvider(name: string, change: WebSearchChange): Promise<WebSearchProvider> {
-  const result = await request<components['schemas']['WebSearchProviderChange']>('POST', `/extensions/web-search/providers/${encodeURIComponent(name)}`, { body: { change } });
+export async function changeWebSearchProvider(
+  name: string,
+  change: WebSearchChange,
+): Promise<WebSearchProvider> {
+  const result = await request<
+    components['schemas']['WebSearchProviderChange']
+  >('POST', `/extensions/web-search/providers/${encodeURIComponent(name)}`, {
+    body: { change },
+  });
   return result.resource.value;
 }
 
 /** Installed extensions and resolved global defaults; no session is selected or changed. */
-async function listGlobalExtensions(signal?: AbortSignal): Promise<GlobalExtension[]> {
-  const server = await get<components['schemas']['Server']>('/server?include=extensions', signal);
-  if (!Array.isArray(server.extension_inventory)) throw new Error('The daemon sent a malformed global extension inventory.');
+async function listGlobalExtensions(
+  signal?: AbortSignal,
+): Promise<GlobalExtension[]> {
+  const server = await get<components['schemas']['Server']>(
+    '/server?include=extensions',
+    signal,
+  );
+  if (!Array.isArray(server.extension_inventory))
+    throw new Error('The daemon sent a malformed global extension inventory.');
   return server.extension_inventory;
 }
 
 /** The compaction strategy extensions installed on the daemon, with which one is active on the session. */
-export async function listCompactionStrategies(sessionId: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
-  const catalog = await get<components['schemas']['Catalog']>(`/sessions/${sessionId}/catalog?kind=extensions&limit=200`, signal);
-  return (catalog.discovery?.candidates ?? []).filter((c) => c.extension?.plugins.includes('compaction'));
+export async function listCompactionStrategies(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<CatalogCandidate[]> {
+  const catalog = await get<components['schemas']['Catalog']>(
+    `/sessions/${sessionId}/catalog?kind=extensions&limit=200`,
+    signal,
+  );
+  return (catalog.discovery?.candidates ?? []).filter((c) =>
+    c.extension?.plugins.includes('compaction'),
+  );
 }
 
 export interface ExtensionChoices {
@@ -155,11 +241,17 @@ export interface ExtensionChoices {
 }
 
 /** Every extension candidate in a session's catalog. */
-async function sessionCatalog(sessionId: string, signal?: AbortSignal): Promise<CatalogCandidate[]> {
+async function sessionCatalog(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<CatalogCandidate[]> {
   const candidates: CatalogCandidate[] = [];
   let next: string | null = null;
   do {
-    const page: components['schemas']['Catalog'] = await get(`/sessions/${sessionId}/catalog?kind=extensions&limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`, signal);
+    const page: components['schemas']['Catalog'] = await get(
+      `/sessions/${sessionId}/catalog?kind=extensions&limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`,
+      signal,
+    );
     if (page.discovery_failure) throw new Error(page.discovery_failure.detail);
     candidates.push(...(page.discovery?.candidates ?? []));
     next = page.discovery?.next ?? null;
@@ -169,15 +261,23 @@ async function sessionCatalog(sessionId: string, signal?: AbortSignal): Promise<
 
 /** The installed extensions and the validators for the two choice columns.
  * Without a session only the global column exists (see `globalExtensionChoices`). */
-export async function extensionChoices(sessionId?: string, signal?: AbortSignal): Promise<ExtensionChoices> {
+export async function extensionChoices(
+  sessionId?: string,
+  signal?: AbortSignal,
+): Promise<ExtensionChoices> {
   if (sessionId === undefined) return globalExtensionChoices(signal);
   const [configuration, settings] = await Promise.all([
     fetch(`/api/sessions/${sessionId}?view=configuration`, { signal }),
     fetch('/api/settings?group=extensions', { signal }),
   ]);
-  for (const response of [configuration, settings]) if (!response.ok) throw await failure(response);
+  for (const response of [configuration, settings])
+    if (!response.ok) throw await failure(response);
   const candidates = await sessionCatalog(sessionId, signal);
-  return { candidates, sessionETag: configuration.headers.get('etag') ?? '', globalETag: settings.headers.get('etag') ?? '' };
+  return {
+    candidates,
+    sessionETag: configuration.headers.get('etag') ?? '',
+    globalETag: settings.headers.get('etag') ?? '',
+  };
 }
 
 /** Global choices with their validator, with no session selected or changed.
@@ -188,39 +288,94 @@ export async function extensionChoices(sessionId?: string, signal?: AbortSignal)
  * without a session every row sits on the builtins shelf. The validator is read
  * before the inventory, so a change in between makes the save stale instead of
  * overwriting it. */
-async function globalExtensionChoices(signal?: AbortSignal): Promise<ExtensionChoices> {
+async function globalExtensionChoices(
+  signal?: AbortSignal,
+): Promise<ExtensionChoices> {
   const settings = await fetch('/api/settings?group=extensions', { signal });
   if (!settings.ok) throw await failure(settings);
   const inventory = await listGlobalExtensions(signal);
   const [session] = await listSessions(signal);
   const described = new Map<string, CatalogCandidate['extension']>();
-  if (session) for (const candidate of await sessionCatalog(session.id, signal).catch(() => [])) described.set(candidate.id, candidate.extension);
+  if (session)
+    for (const candidate of await sessionCatalog(session.id, signal).catch(
+      () => [],
+    ))
+      described.set(candidate.id, candidate.extension);
   const candidates: CatalogCandidate[] = inventory.map((item) => ({
-    id: item.id, kind: 'extension', title: item.id, description: item.description, source: '', resolved_source: null, preference_key: item.id,
-    valid: !item.quarantined, eligible: !item.quarantined, effective_enabled: item.enabled, global_preference: item.enabled, session_override: null,
-    shadowed_by: null, dependencies: item.requires, quarantined: item.quarantined,
-    diagnostic: item.diagnostic === null ? null : { code: 'candidate_unavailable', detail: item.diagnostic }, extension: described.get(item.id) ?? null,
+    id: item.id,
+    kind: 'extension',
+    title: item.id,
+    description: item.description,
+    source: '',
+    resolved_source: null,
+    preference_key: item.id,
+    valid: !item.quarantined,
+    eligible: !item.quarantined,
+    effective_enabled: item.enabled,
+    global_preference: item.enabled,
+    session_override: null,
+    shadowed_by: null,
+    dependencies: item.requires,
+    quarantined: item.quarantined,
+    diagnostic:
+      item.diagnostic === null
+        ? null
+        : { code: 'candidate_unavailable', detail: item.diagnostic },
+    extension: described.get(item.id) ?? null,
   }));
-  return { candidates, sessionETag: '', globalETag: settings.headers.get('etag') ?? '' };
+  return {
+    candidates,
+    sessionETag: '',
+    globalETag: settings.headers.get('etag') ?? '',
+  };
 }
 
 /** Saves against the choices on screen; stale choices are never retried. A
  * session is needed only for the session scope. */
-export function selectExtensions(sessionId: string | undefined, scope: 'global' | 'session', choices: Record<string, boolean | null>, etag: string): Promise<unknown> {
-  return request('PATCH', scope === 'global' ? '/settings?group=extensions' : `/sessions/${sessionId}?view=configuration`, {
-    body: scope === 'global' ? { defaults: choices } : { selection: { extensions: choices } },
-    headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
-  });
+export function selectExtensions(
+  sessionId: string | undefined,
+  scope: 'global' | 'session',
+  choices: Record<string, boolean | null>,
+  etag: string,
+): Promise<unknown> {
+  return request(
+    'PATCH',
+    scope === 'global'
+      ? '/settings?group=extensions'
+      : `/sessions/${sessionId}?view=configuration`,
+    {
+      body:
+        scope === 'global'
+          ? { defaults: choices }
+          : { selection: { extensions: choices } },
+      headers: {
+        'content-type': 'application/merge-patch+json',
+        'if-match': etag,
+      },
+    },
+  );
 }
 
 /** The sessions a session started: its child agents, with their own status. */
-export function listChildren(sessionId: string, signal?: AbortSignal): Promise<Session[]> {
-  return get<Page<Session>>(`/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`, signal).then((page) => page.items);
+export function listChildren(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<Session[]> {
+  return get<Page<Session>>(
+    `/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`,
+    signal,
+  ).then((page) => page.items);
 }
 
 /** A whole family: the root session and every agent under it, however deep, with their own status. */
-export function listFamily(rootId: string, signal?: AbortSignal): Promise<Session[]> {
-  return get<Page<Session>>(`/sessions?family_id=${encodeURIComponent(rootId)}&limit=200`, signal).then((page) => page.items);
+export function listFamily(
+  rootId: string,
+  signal?: AbortSignal,
+): Promise<Session[]> {
+  return get<Page<Session>>(
+    `/sessions?family_id=${encodeURIComponent(rootId)}&limit=200`,
+    signal,
+  ).then((page) => page.items);
 }
 
 type ContentPage = components['schemas']['EntryContentPage'];
@@ -229,13 +384,16 @@ type ContentPage = components['schemas']['EntryContentPage'];
  * Every stored field of one entry in full, for content a history page only
  * referenced. `url` is the reference's own, which may name another entry.
  */
-export async function readEntryContent(url: string): Promise<Record<string, string>> {
+export async function readEntryContent(
+  url: string,
+): Promise<Record<string, string>> {
   const fields: Record<string, string> = {};
   let next: string | null = null;
   do {
     const query: string = next ? `?next=${encodeURIComponent(next)}` : '';
     const page: ContentPage = await get(`${url}${query}`);
-    for (const part of page.parts) fields[part.field] = (fields[part.field] ?? '') + part.text;
+    for (const part of page.parts)
+      fields[part.field] = (fields[part.field] ?? '') + part.text;
     next = page.next;
   } while (next);
   return fields;
@@ -245,13 +403,20 @@ export async function readEntryContent(url: string): Promise<Record<string, stri
  * Several entries' stored fields in full, in one walk: one request per byte
  * budget rather than per entry. `ids` are at most 200 entry ids.
  */
-export async function readContentBatch(sessionId: string, ids: string[], signal?: AbortSignal): Promise<Map<string, Record<string, string>>> {
+export async function readContentBatch(
+  sessionId: string,
+  ids: string[],
+  signal?: AbortSignal,
+): Promise<Map<string, Record<string, string>>> {
   const fields = new Map<string, Record<string, string>>();
   let next: string | null = null;
   do {
     const query = new URLSearchParams({ entries: ids.join(',') });
     if (next) query.set('next', next);
-    const page: components['schemas']['EntryContentBatch'] = await get(`/sessions/${sessionId}/history/content?${query}`, signal);
+    const page: components['schemas']['EntryContentBatch'] = await get(
+      `/sessions/${sessionId}/history/content?${query}`,
+      signal,
+    );
     for (const part of page.parts) {
       const entry = fields.get(part.entry_id) ?? {};
       entry[part.field] = (entry[part.field] ?? '') + part.text;
@@ -269,7 +434,9 @@ export async function readContentBatch(sessionId: string, ids: string[], signal?
  */
 export async function copyText(text: string): Promise<void> {
   if (navigator.clipboard) return navigator.clipboard.writeText(text);
-  const field = Object.assign(document.createElement('textarea'), { value: text });
+  const field = Object.assign(document.createElement('textarea'), {
+    value: text,
+  });
   field.style.cssText = 'position:fixed;opacity:0';
   document.body.append(field);
   field.select();
@@ -288,7 +455,9 @@ export function uuidv7(): string {
   }
   bytes[6] = (bytes[6] & 0x0f) | 0x70;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const hex = [...bytes]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
@@ -298,10 +467,19 @@ export function uuidv7(): string {
  * fresh, so a stop never reaches a later run.
  */
 export async function interruptSession(sessionId: string): Promise<string[]> {
-  const session = await get<components['schemas']['Session']>(`/sessions/${sessionId}`);
-  const stopped = await request<components['schemas']['Interruption']>('POST', `/sessions/${sessionId}/interrupt`, {
-    body: { run_id: session.status.run_id, through_input_order: session.input_order },
-  });
+  const session = await get<components['schemas']['Session']>(
+    `/sessions/${sessionId}`,
+  );
+  const stopped = await request<components['schemas']['Interruption']>(
+    'POST',
+    `/sessions/${sessionId}/interrupt`,
+    {
+      body: {
+        run_id: session.status.run_id,
+        through_input_order: session.input_order,
+      },
+    },
+  );
   return stopped.cancelled_input_ids;
 }
 
@@ -309,32 +487,77 @@ export async function interruptSession(sessionId: string): Promise<string[]> {
 export type ShellCommand = components['schemas']['ShellCommand'];
 
 /** Runs a human-authored shell command through the daemon, with a retry-stable id. */
-export async function submitShellCommand(sessionId: string, id: string, command: string): Promise<ShellCommand> {
-  return request<{ shell_command: ShellCommand }>('PUT', `/sessions/${sessionId}/shell-commands/${id}`, { body: { command } }).then((value) => value.shell_command);
+export async function submitShellCommand(
+  sessionId: string,
+  id: string,
+  command: string,
+): Promise<ShellCommand> {
+  return request<{ shell_command: ShellCommand }>(
+    'PUT',
+    `/sessions/${sessionId}/shell-commands/${id}`,
+    { body: { command } },
+  ).then((value) => value.shell_command);
 }
 
-export async function getShellCommand(sessionId: string, id: string, signal?: AbortSignal): Promise<ShellCommand> {
-  return get<{ shell_command: ShellCommand }>(`/sessions/${sessionId}/shell-commands/${id}`, signal).then((value) => value.shell_command);
+export async function getShellCommand(
+  sessionId: string,
+  id: string,
+  signal?: AbortSignal,
+): Promise<ShellCommand> {
+  return get<{ shell_command: ShellCommand }>(
+    `/sessions/${sessionId}/shell-commands/${id}`,
+    signal,
+  ).then((value) => value.shell_command);
 }
 
-export async function stopShellCommand(sessionId: string, id: string): Promise<ShellCommand> {
-  return request<{ shell_command: ShellCommand }>('POST', `/sessions/${sessionId}/shell-commands/${id}/stop`).then((value) => value.shell_command);
+export async function stopShellCommand(
+  sessionId: string,
+  id: string,
+): Promise<ShellCommand> {
+  return request<{ shell_command: ShellCommand }>(
+    'POST',
+    `/sessions/${sessionId}/shell-commands/${id}/stop`,
+  ).then((value) => value.shell_command);
 }
 
-export async function readShellOutput(sessionId: string, id: string, offset: number, signal?: AbortSignal, limit = 65536): Promise<{ text: string; next_offset: number | null }> {
-  return get<components['schemas']['ShellCommandOutput']>(`/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=${limit}`, signal);
+export async function readShellOutput(
+  sessionId: string,
+  id: string,
+  offset: number,
+  signal?: AbortSignal,
+  limit = 65536,
+): Promise<{ text: string; next_offset: number | null }> {
+  return get<components['schemas']['ShellCommandOutput']>(
+    `/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=${limit}`,
+    signal,
+  );
 }
 
 /** One side question exchange: a question asked beside the session's turn, with its answer when it lands. */
 export type SideQuestion = components['schemas']['SideQuestion'];
 
 /** Asks a side question with a retry-stable id; the same id and question answer the current exchange and start nothing. */
-export async function askSideQuestion(sessionId: string, questionId: string, question: string): Promise<SideQuestion> {
-  return request<{ side_question: SideQuestion }>('PUT', `/sessions/${sessionId}/side-questions/${questionId}`, { body: { question } }).then((value) => value.side_question);
+export async function askSideQuestion(
+  sessionId: string,
+  questionId: string,
+  question: string,
+): Promise<SideQuestion> {
+  return request<{ side_question: SideQuestion }>(
+    'PUT',
+    `/sessions/${sessionId}/side-questions/${questionId}`,
+    { body: { question } },
+  ).then((value) => value.side_question);
 }
 
-export async function cancelSideQuestion(sessionId: string, questionId: string): Promise<SideQuestion> {
-  return request<{ side_question: SideQuestion }>('POST', `/sessions/${sessionId}/side-questions/${questionId}/cancel`, { body: {} }).then((value) => value.side_question);
+export async function cancelSideQuestion(
+  sessionId: string,
+  questionId: string,
+): Promise<SideQuestion> {
+  return request<{ side_question: SideQuestion }>(
+    'POST',
+    `/sessions/${sessionId}/side-questions/${questionId}/cancel`,
+    { body: {} },
+  ).then((value) => value.side_question);
 }
 
 /**
@@ -342,16 +565,35 @@ export async function cancelSideQuestion(sessionId: string, questionId: string):
  * id, so a repeated press retries the same creation. A lost response is
  * answered from the created session only when its recorded intent matches.
  */
-export async function continueSideQuestion(sourceSessionId: string, questionId: string, newSessionId: string): Promise<components['schemas']['Session']> {
+export async function continueSideQuestion(
+  sourceSessionId: string,
+  questionId: string,
+  newSessionId: string,
+): Promise<components['schemas']['Session']> {
   try {
-    return await request<components['schemas']['Session']>('PUT', `/sessions/${newSessionId}`, {
-      body: { kind: 'side_question', source_session_id: sourceSessionId, side_question_id: questionId, name: null },
-      headers: { 'if-none-match': '*' },
-    });
+    return await request<components['schemas']['Session']>(
+      'PUT',
+      `/sessions/${newSessionId}`,
+      {
+        body: {
+          kind: 'side_question',
+          source_session_id: sourceSessionId,
+          side_question_id: questionId,
+          name: null,
+        },
+        headers: { 'if-none-match': '*' },
+      },
+    );
   } catch (error) {
     const existing = await getSession(newSessionId).catch(() => null);
     const submitted = existing?.creation?.submitted;
-    if (existing && submitted?.kind === 'side_question' && submitted.source_session_id === sourceSessionId && submitted.side_question_id === questionId) return existing;
+    if (
+      existing &&
+      submitted?.kind === 'side_question' &&
+      submitted.source_session_id === sourceSessionId &&
+      submitted.side_question_id === questionId
+    )
+      return existing;
     throw error;
   }
 }
@@ -360,7 +602,9 @@ let sideQuestionsSupport: Promise<boolean> | undefined;
 
 /** Whether the daemon offers side questions (`side_questions` capability); read once per page. */
 export function sideQuestionsSupported(): Promise<boolean> {
-  return (sideQuestionsSupport ??= get<components['schemas']['Server']>('/server').then(
+  return (sideQuestionsSupport ??= get<components['schemas']['Server']>(
+    '/server',
+  ).then(
     (server) => (server.capabilities.side_questions ?? 0) >= 1,
     () => {
       sideQuestionsSupport = undefined;
@@ -375,20 +619,37 @@ export type Job = components['schemas']['JobRecord'];
 export type JobPage = components['schemas']['JobOutputPage'];
 
 /** The session's jobs, newest first, finished ones too while the kernel keeps their output. */
-export function listJobs(sessionId: string, signal?: AbortSignal): Promise<Job[]> {
-  return get<components['schemas']['JobRecordCollection']>(`/extensions/run/sessions/${sessionId}/jobs/recent`, signal).then((page) => page.items);
+export function listJobs(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<Job[]> {
+  return get<components['schemas']['JobRecordCollection']>(
+    `/extensions/run/sessions/${sessionId}/jobs/recent`,
+    signal,
+  ).then((page) => page.items);
 }
 
 /** A page of a job's output: from `offset`, or the last page when there is none. */
-export function readJobOutput(sessionId: string, jobId: string, offset?: number, signal?: AbortSignal): Promise<JobPage> {
+export function readJobOutput(
+  sessionId: string,
+  jobId: string,
+  offset?: number,
+  signal?: AbortSignal,
+): Promise<JobPage> {
   const query = new URLSearchParams({ limit: '65536' });
   if (offset !== undefined) query.set('offset', String(offset));
-  return get(`/extensions/run/sessions/${sessionId}/jobs/${jobId}/output?${query}`, signal);
+  return get(
+    `/extensions/run/sessions/${sessionId}/jobs/${jobId}/output?${query}`,
+    signal,
+  );
 }
 
 /** Stops the job's process group; the kernel answers once it is gone. */
 export async function stopJob(sessionId: string, jobId: string): Promise<void> {
-  await request('POST', `/extensions/run/sessions/${sessionId}/jobs/${jobId}/stop`);
+  await request(
+    'POST',
+    `/extensions/run/sessions/${sessionId}/jobs/${jobId}/stop`,
+  );
 }
 
 /** A folder sessions have worked in, most used first. */
@@ -397,20 +658,31 @@ export type RecentWorkspace = components['schemas']['RecentWorkspace'];
 export type Directory = components['schemas']['WorkspaceDirectory'];
 
 export function recentWorkspaces(): Promise<RecentWorkspace[]> {
-  return get<Page<RecentWorkspace>>('/workspaces?limit=200').then((page) => page.items);
+  return get<Page<RecentWorkspace>>('/workspaces?limit=200').then(
+    (page) => page.items,
+  );
 }
 
 export function browse(location: string): Promise<Directory> {
-  return get<Directory>(`/workspaces?location=${encodeURIComponent(location)}&limit=200`);
+  return get<Directory>(
+    `/workspaces?location=${encodeURIComponent(location)}&limit=200`,
+  );
 }
 
 /** A folder's directories and files, for the diff client's tree: its pages read in turn, at most `cap` entries. */
-export async function browseFiles(location: string, cap = 2000, signal?: AbortSignal): Promise<Directory> {
+export async function browseFiles(
+  location: string,
+  cap = 2000,
+  signal?: AbortSignal,
+): Promise<Directory> {
   const base = `/workspaces?location=${encodeURIComponent(location)}&include=files&limit=200`;
   const first = await get<Directory>(base, signal);
   const items = [...first.items];
-  for (let next = first.next; next && items.length < cap; ) {
-    const page = await get<Directory>(`${base}&next=${encodeURIComponent(next)}`, signal);
+  for (let next = first.next; next && items.length < cap;) {
+    const page = await get<Directory>(
+      `${base}&next=${encodeURIComponent(next)}`,
+      signal,
+    );
     items.push(...page.items);
     next = page.next;
   }
@@ -420,12 +692,20 @@ export async function browseFiles(location: string, cap = 2000, signal?: AbortSi
 /** One text file on the machine of the session's workspace. */
 export type FileText = components['schemas']['SessionFile'];
 
-export function readFile(sessionId: string, path: string, signal?: AbortSignal): Promise<FileText> {
-  return get<FileText>(`/sessions/${sessionId}/files?path=${encodeURIComponent(path)}`, signal);
+export function readFile(
+  sessionId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<FileText> {
+  return get<FileText>(
+    `/sessions/${sessionId}/files?path=${encodeURIComponent(path)}`,
+    signal,
+  );
 }
 
 /** What the session's checkout changed, against HEAD (`uncommitted`) or where its branch left its upstream. */
-export type CheckoutBase = components['schemas']['CheckoutChanges']['base']['spec'];
+export type CheckoutBase =
+  components['schemas']['CheckoutChanges']['base']['spec'];
 export type CheckoutFile = components['schemas']['ChangedFile'];
 export type CheckoutChanges = components['schemas']['CheckoutChanges'];
 
@@ -434,36 +714,75 @@ export type CheckoutChanges = components['schemas']['CheckoutChanges'];
  * window following a working session asks every few seconds, and an
  * unchanged answer costs no body.
  */
-export async function readChanges(sessionId: string, base: CheckoutBase, etag?: string, signal?: AbortSignal): Promise<{ etag: string; changes: CheckoutChanges } | null> {
-  const response = await fetch(`/api/sessions/${sessionId}/changes?base=${base}`, { signal, headers: { accept: 'application/json', ...(etag ? { 'if-none-match': etag } : {}) } });
+export async function readChanges(
+  sessionId: string,
+  base: CheckoutBase,
+  etag?: string,
+  signal?: AbortSignal,
+): Promise<{ etag: string; changes: CheckoutChanges } | null> {
+  const response = await fetch(
+    `/api/sessions/${sessionId}/changes?base=${base}`,
+    {
+      signal,
+      headers: {
+        accept: 'application/json',
+        ...(etag ? { 'if-none-match': etag } : {}),
+      },
+    },
+  );
   if (response.status === 304) return null;
   if (!response.ok) throw await failure(response);
-  return { etag: response.headers.get('etag') ?? '', changes: await response.json() };
+  return {
+    etag: response.headers.get('etag') ?? '',
+    changes: await response.json(),
+  };
 }
 
 /** The ssh hosts the daemon knows of: ones sessions worked on and its ssh config's, with their cached probe state. */
 export function knownHosts(): Promise<components['schemas']['Host'][]> {
-  return get<components['schemas']['HostPage']>('/hosts?limit=200').then((page) => page.items);
+  return get<components['schemas']['HostPage']>('/hosts?limit=200').then(
+    (page) => page.items,
+  );
 }
 
 /** A provider profile: an account and endpoint, with the model and effort a new session starts on. */
-export type Profile = Pick<components['schemas']['ProviderProfile'], 'extension' | 'model' | 'effort'> & { id: string };
+export type Profile = Pick<
+  components['schemas']['ProviderProfile'],
+  'extension' | 'model' | 'effort'
+> & { id: string };
 
-export async function profiles(): Promise<{ fallback: string | null; profiles: Profile[] }> {
-  const providers = await get<components['schemas']['ProviderSettings']>('/settings?group=providers');
-  const list = Object.entries(providers.profiles).map(([id, profile]) => ({ ...profile, id }));
-  return { fallback: providers.default_profile, profiles: list.sort((a, b) => a.id.localeCompare(b.id)) };
+export async function profiles(): Promise<{
+  fallback: string | null;
+  profiles: Profile[];
+}> {
+  const providers = await get<components['schemas']['ProviderSettings']>(
+    '/settings?group=providers',
+  );
+  const list = Object.entries(providers.profiles).map(([id, profile]) => ({
+    ...profile,
+    id,
+  }));
+  return {
+    fallback: providers.default_profile,
+    profiles: list.sort((a, b) => a.id.localeCompare(b.id)),
+  };
 }
 
 export type Model = components['schemas']['Model'];
 
 /** A profile's whole catalogue, every page of it. */
-export async function models(profile: string, sessionId?: string, initial = false): Promise<Model[]> {
+export async function models(
+  profile: string,
+  sessionId?: string,
+  initial = false,
+): Promise<Model[]> {
   const items: Model[] = [];
   let next: string | null = null;
   do {
     const query: string = next ? `&next=${encodeURIComponent(next)}` : '';
-    const page: Page<Model> = await get(`/models?provider_profile=${encodeURIComponent(profile)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ""}${initial ? "&initial=true" : ""}${query}`);
+    const page: Page<Model> = await get(
+      `/models?provider_profile=${encodeURIComponent(profile)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}${initial ? '&initial=true' : ''}${query}`,
+    );
     items.push(...page.items);
     next = page.next;
   } while (next);
@@ -471,7 +790,10 @@ export async function models(profile: string, sessionId?: string, initial = fals
 }
 
 /** The models an extension offers before any profile uses it, as the TUI's new-profile flow lists them. */
-export async function providerModels(extension: string, endpoint?: string): Promise<Model[]> {
+export async function providerModels(
+  extension: string,
+  endpoint?: string,
+): Promise<Model[]> {
   const items: Model[] = [];
   let next: string | null = null;
   do {
@@ -483,33 +805,57 @@ export async function providerModels(extension: string, endpoint?: string): Prom
   return items;
 }
 
-export type Choice = Pick<components['schemas']['SessionConfiguration'], 'provider_profile' | 'model' | 'effort'> & { cyber_access?: null | 'daybreak_blue' };
-export type SessionConfiguration = components['schemas']['SessionConfiguration'];
+export type Choice = Pick<
+  components['schemas']['SessionConfiguration'],
+  'provider_profile' | 'model' | 'effort'
+> & { cyber_access?: null | 'daybreak_blue' };
+export type SessionConfiguration =
+  components['schemas']['SessionConfiguration'];
 
 /** Starts a session in a folder; null choices take the defaults. */
-export async function createSession(workspace: string, choice: Choice, sessionId = uuidv7()): Promise<Session> {
+export async function createSession(
+  workspace: string,
+  choice: Choice,
+  sessionId = uuidv7(),
+): Promise<Session> {
   // If-None-Match makes the PUT a create: it never replaces a session.
   try {
-    return await request<Session>('PUT', `/sessions/${sessionId}`, { body: { kind: 'new', workspace, ...choice }, headers: { 'if-none-match': '*' } });
+    return await request<Session>('PUT', `/sessions/${sessionId}`, {
+      body: { kind: 'new', workspace, ...choice },
+      headers: { 'if-none-match': '*' },
+    });
   } catch (error) {
     // A lost response may follow a committed creation. Never allocate another
     // identity or reuse an existing one without proving the submitted intent.
     const existing = await getSession(sessionId).catch(() => null);
     const submitted = existing?.creation?.submitted;
-    if (existing && submitted?.kind === 'new' && submitted.workspace === workspace &&
-        submitted.name === null && submitted.context_window == null &&
-        submitted.provider_profile === choice.provider_profile &&
-        submitted.model === choice.model &&
-        submitted.effort === (choice.effort ?? null) &&
-        (submitted.cyber_access ?? null) === (choice.cyber_access ?? null)) return existing;
+    if (
+      existing &&
+      submitted?.kind === 'new' &&
+      submitted.workspace === workspace &&
+      submitted.name === null &&
+      submitted.context_window == null &&
+      submitted.provider_profile === choice.provider_profile &&
+      submitted.model === choice.model &&
+      submitted.effort === (choice.effort ?? null) &&
+      (submitted.cyber_access ?? null) === (choice.cyber_access ?? null)
+    )
+      return existing;
     throw error;
   }
 }
 
 /** Changes a session's profile, model, effort or pin and archive marks against a fresh read; a 412 from a write in between is retried once. */
-export type SessionConfigPatch = Partial<Choice> | { preferences: PreferencePatch } | { context_window: number | null } | { selection: SelectionPatch };
+export type SessionConfigPatch =
+  | Partial<Choice>
+  | { preferences: PreferencePatch }
+  | { context_window: number | null }
+  | { selection: SelectionPatch };
 
-export async function configureSession(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration> {
+export async function configureSession(
+  sessionId: string,
+  change: SessionConfigPatch,
+): Promise<SessionConfiguration> {
   try {
     return await patchConfiguration(sessionId, change);
   } catch (error) {
@@ -518,24 +864,43 @@ export async function configureSession(sessionId: string, change: SessionConfigP
   }
 }
 
-async function patchConfiguration(sessionId: string, change: SessionConfigPatch): Promise<SessionConfiguration> {
+async function patchConfiguration(
+  sessionId: string,
+  change: SessionConfigPatch,
+): Promise<SessionConfiguration> {
   const url = `/sessions/${sessionId}?view=configuration`;
-  const response = await fetch(`/api${url}`, { headers: { accept: 'application/json' } });
-  if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);
-  const etag = response.headers.get('etag') ?? '';
-  const result = await request<components['schemas']['SessionChange']>('PATCH', url, {
-    body: change,
-    headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
+  const response = await fetch(`/api${url}`, {
+    headers: { accept: 'application/json' },
   });
+  if (!response.ok)
+    throw new ApiError(response.status, 'http_error', response.statusText);
+  const etag = response.headers.get('etag') ?? '';
+  const result = await request<components['schemas']['SessionChange']>(
+    'PATCH',
+    url,
+    {
+      body: change,
+      headers: {
+        'content-type': 'application/merge-patch+json',
+        'if-match': etag,
+      },
+    },
+  );
   return result.session.configuration_resource.value;
 }
 
 /** Moves a session to another folder, as the terminal's /cd does: on the same daemon, its kernel on that folder's host. */
-export async function moveWorkspace(sessionId: string, workspace: string): Promise<void> {
+export async function moveWorkspace(
+  sessionId: string,
+  workspace: string,
+): Promise<void> {
   const session = await getSession(sessionId);
   await request('PATCH', `/sessions/${sessionId}?view=configuration`, {
     body: { workspace, family_revision: session.family_revision },
-    headers: { 'content-type': 'application/merge-patch+json', 'if-match': session.configuration_resource.etag },
+    headers: {
+      'content-type': 'application/merge-patch+json',
+      'if-match': session.configuration_resource.etag,
+    },
   });
 }
 
@@ -546,17 +911,34 @@ export type SessionMoved = components['schemas']['SessionMoved'];
 export type MoveBinding = components['schemas']['MoveBinding'];
 
 /** Whether the session could move to the daemon on target's host now; the daemon answers within about ten seconds. */
-export function preflightMove(sessionId: string, target: string, signal?: AbortSignal): Promise<TransferPreflight> {
-  return get(`/transfers/preflight?${new URLSearchParams({ session_id: sessionId, target })}`, signal);
+export function preflightMove(
+  sessionId: string,
+  target: string,
+  signal?: AbortSignal,
+): Promise<TransferPreflight> {
+  return get(
+    `/transfers/preflight?${new URLSearchParams({ session_id: sessionId, target })}`,
+    signal,
+  );
 }
 
 /** Starts moving the session to target's daemon, or answers the move already under `transferId`; `profiles` names the target profile for each session preflight offered alternatives for. */
-export function startMove(sessionId: string, transferId: string, target: string, profiles: Record<string, string> = {}): Promise<Move> {
-  const body = Object.keys(profiles).length ? { transfer_id: transferId, target, profiles } : { transfer_id: transferId, target };
+export function startMove(
+  sessionId: string,
+  transferId: string,
+  target: string,
+  profiles: Record<string, string> = {},
+): Promise<Move> {
+  const body = Object.keys(profiles).length
+    ? { transfer_id: transferId, target, profiles }
+    : { transfer_id: transferId, target };
   return request('POST', `/sessions/${sessionId}/move`, { body });
 }
 
-export function readMove(transferId: string, signal?: AbortSignal): Promise<Move> {
+export function readMove(
+  transferId: string,
+  signal?: AbortSignal,
+): Promise<Move> {
   return get(`/transfers/${transferId}`, signal);
 }
 
@@ -566,12 +948,16 @@ export function finishMove(transferId: string): Promise<Move> {
 }
 
 /** An MCP server and its OAuth sign-in, as the mcp settings group reports them; tokens never reach the page. */
-export type McpServer = components['schemas']['MCPDefinition'] & { name: string };
+export type McpServer = components['schemas']['MCPDefinition'] & {
+  name: string;
+};
 export type McpAuth = components['schemas']['MCPAuth'];
 export type Login = components['schemas']['Login'];
 
 export async function mcpServers(): Promise<McpServer[]> {
-  const group = await get<components['schemas']['MCPSettings']>('/settings?group=mcp');
+  const group = await get<components['schemas']['MCPSettings']>(
+    '/settings?group=mcp',
+  );
   return Object.entries(group.definitions)
     .map(([name, server]) => ({ ...server, name }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -579,7 +965,9 @@ export async function mcpServers(): Promise<McpServer[]> {
 
 /** Starts the daemon's browser sign-in for one MCP server; the login carries the authorize URL. */
 export function signInToMcp(server: string): Promise<Login> {
-  return request('PUT', `/auth/logins/${uuidv7()}`, { body: { provider: `mcp:${server}`, flow: 'browser', values: {} } });
+  return request('PUT', `/auth/logins/${uuidv7()}`, {
+    body: { provider: `mcp:${server}`, flow: 'browser', values: {} },
+  });
 }
 
 // Provider accounts (the TUI's /login): sign-ins, saved API keys, renames and
@@ -593,24 +981,51 @@ export function readAuth(signal?: AbortSignal): Promise<Auth> {
 }
 
 /** Starts a provider sign-in at a fresh id; browser and manual flows send no values. */
-export function startLogin(provider: string, flow: 'browser' | 'manual' | 'device' | 'form', values: Record<string, unknown> = {}): Promise<Login> {
-  return request('PUT', `/auth/logins/${uuidv7()}`, { body: { provider, flow, values } });
+export function startLogin(
+  provider: string,
+  flow: 'browser' | 'manual' | 'device' | 'form',
+  values: Record<string, unknown> = {},
+): Promise<Login> {
+  return request('PUT', `/auth/logins/${uuidv7()}`, {
+    body: { provider, flow, values },
+  });
 }
 
 /** Hands the daemon a pasted callback URL or code for a manual sign-in. */
-export async function answerLogin(id: string, response: string): Promise<Login> {
-  const current = await fetch(`/api/auth/logins/${id}`, { headers: { accept: 'application/json' } });
+export async function answerLogin(
+  id: string,
+  response: string,
+): Promise<Login> {
+  const current = await fetch(`/api/auth/logins/${id}`, {
+    headers: { accept: 'application/json' },
+  });
   if (!current.ok) throw await failure(current);
-  return request('PATCH', `/auth/logins/${id}`, { body: { response }, headers: { 'content-type': 'application/merge-patch+json', 'if-match': current.headers.get('etag') ?? '*' } });
+  return request('PATCH', `/auth/logins/${id}`, {
+    body: { response },
+    headers: {
+      'content-type': 'application/merge-patch+json',
+      'if-match': current.headers.get('etag') ?? '*',
+    },
+  });
 }
 
-export function saveKeyAccount(provider: string, endpoint: string, apiKey: string, label: string): Promise<Account> {
-  return request('PUT', `/auth/keys/${uuidv7()}`, { body: { provider, endpoint, api_key: apiKey, ...(label ? { label } : {}) } });
+export function saveKeyAccount(
+  provider: string,
+  endpoint: string,
+  apiKey: string,
+  label: string,
+): Promise<Account> {
+  return request('PUT', `/auth/keys/${uuidv7()}`, {
+    body: { provider, endpoint, api_key: apiKey, ...(label ? { label } : {}) },
+  });
 }
 
 export function renameAccount(id: string, label: string): Promise<Account> {
   // The daemon reads every PATCH as a merge patch (docs/openapi.yaml still says application/json here).
-  return request('PATCH', `/auth/accounts/${encodeURIComponent(id)}`, { body: { label }, headers: { 'content-type': 'application/merge-patch+json' } });
+  return request('PATCH', `/auth/accounts/${encodeURIComponent(id)}`, {
+    body: { label },
+    headers: { 'content-type': 'application/merge-patch+json' },
+  });
 }
 
 export function removeAccount(id: string): Promise<void> {
@@ -630,7 +1045,10 @@ export async function listHooks(signal?: AbortSignal): Promise<Hook[]> {
   const hooks: Hook[] = [];
   let next: string | null = null;
   do {
-    const page: components['schemas']['HookPage'] = await get(`/extensions/webhooks/hooks?limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`, signal);
+    const page: components['schemas']['HookPage'] = await get(
+      `/extensions/webhooks/hooks?limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`,
+      signal,
+    );
     hooks.push(...page.items);
     next = page.next ?? null;
   } while (next);
@@ -641,33 +1059,88 @@ export function createHook(hook: HookCreate): Promise<HookChange> {
   return request('POST', '/extensions/webhooks/hooks', { body: hook });
 }
 
-export function editHook(id: string, etag: string, patch: HookPatch): Promise<HookChange> {
-  return request('PATCH', `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`, { body: patch, headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag } });
+export function editHook(
+  id: string,
+  etag: string,
+  patch: HookPatch,
+): Promise<HookChange> {
+  return request(
+    'PATCH',
+    `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`,
+    {
+      body: patch,
+      headers: {
+        'content-type': 'application/merge-patch+json',
+        'if-match': etag,
+      },
+    },
+  );
 }
 
-export function rotateHookSecret(id: string, etag: string, secret?: string): Promise<HookChange> {
-  return request('POST', `/extensions/webhooks/hooks/${encodeURIComponent(id)}/secret`, { body: secret ? { secret } : {}, headers: { 'if-match': etag } });
+export function rotateHookSecret(
+  id: string,
+  etag: string,
+  secret?: string,
+): Promise<HookChange> {
+  return request(
+    'POST',
+    `/extensions/webhooks/hooks/${encodeURIComponent(id)}/secret`,
+    { body: secret ? { secret } : {}, headers: { 'if-match': etag } },
+  );
 }
 
 export function deleteHook(id: string, etag: string): Promise<unknown> {
-  return request('DELETE', `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`, { headers: { 'if-match': etag } });
+  return request(
+    'DELETE',
+    `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`,
+    { headers: { 'if-match': etag } },
+  );
 }
 
-export async function hookDeliveries(id: string, signal?: AbortSignal): Promise<Delivery[]> {
-  const page: components['schemas']['DeliveryPage'] = await get(`/extensions/webhooks/hooks/${encodeURIComponent(id)}/deliveries?limit=20`, signal);
+export async function hookDeliveries(
+  id: string,
+  signal?: AbortSignal,
+): Promise<Delivery[]> {
+  const page: components['schemas']['DeliveryPage'] = await get(
+    `/extensions/webhooks/hooks/${encodeURIComponent(id)}/deliveries?limit=20`,
+    signal,
+  );
   return page.items;
 }
 
 /** Whether a session's agent may manage hooks itself, with the validator a change needs. */
-export async function hookPermission(session: string, signal?: AbortSignal): Promise<{ agent_manage: boolean; etag: string }> {
-  const response = await fetch(`/api/extensions/webhooks/permissions/${encodeURIComponent(session)}`, { signal, headers: { accept: 'application/json' } });
+export async function hookPermission(
+  session: string,
+  signal?: AbortSignal,
+): Promise<{ agent_manage: boolean; etag: string }> {
+  const response = await fetch(
+    `/api/extensions/webhooks/permissions/${encodeURIComponent(session)}`,
+    { signal, headers: { accept: 'application/json' } },
+  );
   if (!response.ok) throw await failure(response);
   const value: components['schemas']['HookPermission'] = await response.json();
-  return { agent_manage: value.agent_manage, etag: response.headers.get('etag') ?? '' };
+  return {
+    agent_manage: value.agent_manage,
+    etag: response.headers.get('etag') ?? '',
+  };
 }
 
-export async function setHookPermission(session: string, etag: string, agentManage: boolean): Promise<void> {
-  await request('PATCH', `/extensions/webhooks/permissions/${encodeURIComponent(session)}`, { body: { agent_manage: agentManage }, headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag } });
+export async function setHookPermission(
+  session: string,
+  etag: string,
+  agentManage: boolean,
+): Promise<void> {
+  await request(
+    'PATCH',
+    `/extensions/webhooks/permissions/${encodeURIComponent(session)}`,
+    {
+      body: { agent_manage: agentManage },
+      headers: {
+        'content-type': 'application/merge-patch+json',
+        'if-match': etag,
+      },
+    },
+  );
 }
 
 // Discord bots (the TUI's /discord), one per session, served while the
@@ -679,46 +1152,115 @@ export type DiscordChannel = components['schemas']['DiscordChannel'];
 export type DiscordDelivery = components['schemas']['DiscordDelivery'];
 export type DiscordDMs = components['schemas']['DiscordDMs'];
 
-export async function listDiscordBots(signal?: AbortSignal): Promise<DiscordBot[]> {
-  return (await get<components['schemas']['DiscordBotPage']>('/extensions/discord/bots', signal)).items;
+export async function listDiscordBots(
+  signal?: AbortSignal,
+): Promise<DiscordBot[]> {
+  return (
+    await get<components['schemas']['DiscordBotPage']>(
+      '/extensions/discord/bots',
+      signal,
+    )
+  ).items;
 }
 
-export function createDiscordBot(bot: components['schemas']['DiscordBotCreate']): Promise<DiscordBot> {
+export function createDiscordBot(
+  bot: components['schemas']['DiscordBotCreate'],
+): Promise<DiscordBot> {
   return request('POST', '/extensions/discord/bots', { body: bot });
 }
 
-export function editDiscordBot(id: string, patch: components['schemas']['DiscordBotPatch']): Promise<DiscordBot> {
-  return request('PATCH', `/extensions/discord/bots/${encodeURIComponent(id)}`, { body: patch, headers: { 'content-type': 'application/merge-patch+json' } });
+export function editDiscordBot(
+  id: string,
+  patch: components['schemas']['DiscordBotPatch'],
+): Promise<DiscordBot> {
+  return request(
+    'PATCH',
+    `/extensions/discord/bots/${encodeURIComponent(id)}`,
+    {
+      body: patch,
+      headers: { 'content-type': 'application/merge-patch+json' },
+    },
+  );
 }
 
-export function deleteDiscordBot(id: string, revision: number): Promise<unknown> {
-  return request('DELETE', `/extensions/discord/bots/${encodeURIComponent(id)}?revision=${revision}`);
+export function deleteDiscordBot(
+  id: string,
+  revision: number,
+): Promise<unknown> {
+  return request(
+    'DELETE',
+    `/extensions/discord/bots/${encodeURIComponent(id)}?revision=${revision}`,
+  );
 }
 
-export async function discordGuilds(id: string, signal?: AbortSignal): Promise<DiscordGuild[]> {
-  return (await get<components['schemas']['DiscordGuildList']>(`/extensions/discord/bots/${encodeURIComponent(id)}/guilds`, signal)).guilds;
+export async function discordGuilds(
+  id: string,
+  signal?: AbortSignal,
+): Promise<DiscordGuild[]> {
+  return (
+    await get<components['schemas']['DiscordGuildList']>(
+      `/extensions/discord/bots/${encodeURIComponent(id)}/guilds`,
+      signal,
+    )
+  ).guilds;
 }
 
-export function setDiscordChannel(id: string, guild: DiscordGuild, channel: DiscordChannel, delivery: DiscordDelivery, mentionsOnly: boolean): Promise<unknown> {
-  return request('PUT', `/extensions/discord/bots/${encodeURIComponent(id)}/channels/${encodeURIComponent(channel.id)}`, {
-    body: { delivery, mentions_only: mentionsOnly, guild_id: guild.id, guild_name: guild.name, channel_name: channel.name },
-  });
+export function setDiscordChannel(
+  id: string,
+  guild: DiscordGuild,
+  channel: DiscordChannel,
+  delivery: DiscordDelivery,
+  mentionsOnly: boolean,
+): Promise<unknown> {
+  return request(
+    'PUT',
+    `/extensions/discord/bots/${encodeURIComponent(id)}/channels/${encodeURIComponent(channel.id)}`,
+    {
+      body: {
+        delivery,
+        mentions_only: mentionsOnly,
+        guild_id: guild.id,
+        guild_name: guild.name,
+        channel_name: channel.name,
+      },
+    },
+  );
 }
 
-export function discordDMs(id: string, signal?: AbortSignal): Promise<DiscordDMs> {
+export function discordDMs(
+  id: string,
+  signal?: AbortSignal,
+): Promise<DiscordDMs> {
   return get(`/extensions/discord/bots/${encodeURIComponent(id)}/dms`, signal);
 }
 
-export function allowDiscordUser(id: string, user: string, name: string | null): Promise<unknown> {
-  return request('PUT', `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`, { body: { name } });
+export function allowDiscordUser(
+  id: string,
+  user: string,
+  name: string | null,
+): Promise<unknown> {
+  return request(
+    'PUT',
+    `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`,
+    { body: { name } },
+  );
 }
 
 export function removeDiscordUser(id: string, user: string): Promise<unknown> {
-  return request('DELETE', `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`);
+  return request(
+    'DELETE',
+    `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`,
+  );
 }
 
-export function dismissDiscordRequest(id: string, user: string): Promise<unknown> {
-  return request('DELETE', `/extensions/discord/bots/${encodeURIComponent(id)}/requests/${encodeURIComponent(user)}`);
+export function dismissDiscordRequest(
+  id: string,
+  user: string,
+): Promise<unknown> {
+  return request(
+    'DELETE',
+    `/extensions/discord/bots/${encodeURIComponent(id)}/requests/${encodeURIComponent(user)}`,
+  );
 }
 
 export function readLogin(id: string, signal?: AbortSignal): Promise<Login> {
@@ -731,36 +1273,70 @@ export function cancelLogin(id: string): Promise<void> {
 
 /** Drops an MCP server's OAuth tokens against a fresh read of the group; the server stays saved. */
 export async function signOutOfMcp(server: string): Promise<void> {
-  const response = await fetch('/api/settings?group=mcp', { headers: { accept: 'application/json' } });
-  if (!response.ok) throw new ApiError(response.status, 'http_error', response.statusText);
+  const response = await fetch('/api/settings?group=mcp', {
+    headers: { accept: 'application/json' },
+  });
+  if (!response.ok)
+    throw new ApiError(response.status, 'http_error', response.statusText);
   await request('PATCH', '/settings?group=mcp', {
-    body: { definitions: { [server]: { secrets: { oauth: null } } }, validate_connection: false },
-    headers: { 'content-type': 'application/merge-patch+json', 'if-match': response.headers.get('etag') ?? '' },
+    body: {
+      definitions: { [server]: { secrets: { oauth: null } } },
+      validate_connection: false,
+    },
+    headers: {
+      'content-type': 'application/merge-patch+json',
+      'if-match': response.headers.get('etag') ?? '',
+    },
   });
 }
 
 export type ImageUpload = components['schemas']['ImageUpload'];
 
 /** Sends a slash command or skill as an input, with its arguments as a form. */
-export function sendCommand(sessionId: string, inputId: string, commandId: string, fields: Record<string, unknown>): Promise<unknown> {
-  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body: { kind: 'command', command_id: commandId, arguments: fields } });
+export function sendCommand(
+  sessionId: string,
+  inputId: string,
+  commandId: string,
+  fields: Record<string, unknown>,
+): Promise<unknown> {
+  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
+    body: { kind: 'command', command_id: commandId, arguments: fields },
+  });
 }
 
-export function sendMessage(sessionId: string, inputId: string, text: string, images: ImageUpload[] = []): Promise<unknown> {
-  const body = images.length ? { kind: 'message', text, images } : { kind: 'message', text };
+export function sendMessage(
+  sessionId: string,
+  inputId: string,
+  text: string,
+  images: ImageUpload[] = [],
+): Promise<unknown> {
+  const body = images.length
+    ? { kind: 'message', text, images }
+    : { kind: 'message', text };
   return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body });
 }
 
-export function sendContinue(sessionId: string, inputId: string): Promise<unknown> {
-  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body: { kind: 'continue' } });
+export function sendContinue(
+  sessionId: string,
+  inputId: string,
+): Promise<unknown> {
+  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
+    body: { kind: 'continue' },
+  });
 }
 
 export type SkillLoad = components['schemas']['SkillLoad'];
 export type SkillLoadSummary = components['schemas']['SkillLoadSummary'];
 
 /** The skills a session loaded, by its model or its person, first loaded first. */
-export function listSkillLoads(sessionId: string, signal?: AbortSignal): Promise<SkillLoadSummary[]> {
-  return get<components['schemas']['SkillLoadList']>(`/extensions/skills/loads?session_id=${encodeURIComponent(sessionId)}`, signal).then((page) => page.items);
+export function listSkillLoads(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SkillLoadSummary[]> {
+  return get<components['schemas']['SkillLoadList']>(
+    `/extensions/skills/loads?session_id=${encodeURIComponent(sessionId)}`,
+    signal,
+  ).then((page) => page.items);
 }
 
 export type Artifact = components['schemas']['Artifact'];
@@ -768,14 +1344,22 @@ export type ArtifactDetail = components['schemas']['ArtifactDetail'];
 export type ArtifactVersion = components['schemas']['ArtifactVersion'];
 
 /** Every artifact, newest change first; with `session`, only that session's. */
-export function listArtifacts(options: { session?: string; limit?: number; signal?: AbortSignal } = {}): Promise<Artifact[]> {
+export function listArtifacts(
+  options: { session?: string; limit?: number; signal?: AbortSignal } = {},
+): Promise<Artifact[]> {
   const query = new URLSearchParams({ limit: String(options.limit ?? 200) });
   if (options.session) query.set('session', options.session);
-  return get<{ items: Artifact[] }>(`/extensions/artifacts/items?${query}`, options.signal).then((page) => page.items);
+  return get<{ items: Artifact[] }>(
+    `/extensions/artifacts/items?${query}`,
+    options.signal,
+  ).then((page) => page.items);
 }
 
 /** One artifact with every version, newest first. */
-export function getArtifact(id: string, signal?: AbortSignal): Promise<ArtifactDetail> {
+export function getArtifact(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ArtifactDetail> {
   return get(`/extensions/artifacts/items/${id}`, signal);
 }
 
@@ -788,7 +1372,11 @@ export function deleteArtifact(id: string): Promise<void> {
  * Where one version's page is served: `albedo web`'s sandboxed frame route,
  * whose key is the capability (robot-docs/artifacts.md).
  */
-export function frameUrl(artifact: Pick<Artifact, 'id' | 'key'>, version: number, entry: string): string {
+export function frameUrl(
+  artifact: Pick<Artifact, 'id' | 'key'>,
+  version: number,
+  entry: string,
+): string {
   const path = entry.split('/').map(encodeURIComponent).join('/');
   return `/frame/${artifact.id}.${artifact.key}/${version}/${path}`;
 }
@@ -798,34 +1386,57 @@ export function latestFrameUrl(artifact: Pick<Artifact, 'id' | 'key'>): string {
   return `/frame/${artifact.id}.${artifact.key}/latest/`;
 }
 
-
 /** A global settings group as read: the validator `If-Match` needs, and the value. */
 export type SettingsRead<T> = { etag: string; value: T };
 export type SettingsSaved<T> = { etag: string; value: T; warnings: string[] };
 export type ProviderSettings = components['schemas']['ProviderSettings'];
-export type ProviderSettingsPatch = components['schemas']['ProviderSettingsPatch'];
+export type ProviderSettingsPatch =
+  components['schemas']['ProviderSettingsPatch'];
 export type DeclaredSettings = components['schemas']['DeclaredSettings'];
-export type DeclaredSettingsSection = components['schemas']['DeclaredSettingsSection'];
+export type DeclaredSettingsSection =
+  components['schemas']['DeclaredSettingsSection'];
 export type DeclaredSetting = components['schemas']['DeclaredSetting'];
-export type DeclaredSettingsPatch = components['schemas']['DeclaredSettingsPatch'];
+export type DeclaredSettingsPatch =
+  components['schemas']['DeclaredSettingsPatch'];
 
 /** One global settings group with its validator. */
-export async function readSettingsGroup<T>(group: string, signal?: AbortSignal): Promise<SettingsRead<T>> {
-  const response = await fetch(`/api/settings?group=${encodeURIComponent(group)}`, { signal, headers: { accept: 'application/json' } });
+export async function readSettingsGroup<T>(
+  group: string,
+  signal?: AbortSignal,
+): Promise<SettingsRead<T>> {
+  const response = await fetch(
+    `/api/settings?group=${encodeURIComponent(group)}`,
+    { signal, headers: { accept: 'application/json' } },
+  );
   if (!response.ok) throw await failure(response);
-  return { etag: response.headers.get('etag') ?? '', value: await response.json() };
+  return {
+    etag: response.headers.get('etag') ?? '',
+    value: await response.json(),
+  };
 }
 
 /**
  * Changes a group against the validator it was read with. A 412 is thrown as
  * an ApiError; the caller decides, and nothing is retried with a newer one.
  */
-export async function patchSettingsGroup<T>(group: string, etag: string, patch: unknown): Promise<SettingsSaved<T>> {
-  const change = await request<{ resource: { etag: string; value: T }; application?: { warnings?: { code: string; detail: string }[] } }>('PATCH', `/settings?group=${encodeURIComponent(group)}`, {
+export async function patchSettingsGroup<T>(
+  group: string,
+  etag: string,
+  patch: unknown,
+): Promise<SettingsSaved<T>> {
+  const change = await request<{
+    resource: { etag: string; value: T };
+    application?: { warnings?: { code: string; detail: string }[] };
+  }>('PATCH', `/settings?group=${encodeURIComponent(group)}`, {
     body: patch,
-    headers: { 'content-type': 'application/merge-patch+json', 'if-match': etag },
+    headers: {
+      'content-type': 'application/merge-patch+json',
+      'if-match': etag,
+    },
   });
-  const warnings = (change.application?.warnings ?? []).map((warning) => warning.detail || warning.code);
+  const warnings = (change.application?.warnings ?? []).map(
+    (warning) => warning.detail || warning.code,
+  );
   return { etag: change.resource.etag, value: change.resource.value, warnings };
 }
 
@@ -845,8 +1456,16 @@ export type UsageSummary = components['schemas']['UsageSummary'];
  * pool, which is a different read from leaving the account out (every account
  * of that provider), so it is only sent beside the provider that names it.
  */
-export function getUsage(days: number, offset: number, signal?: AbortSignal, scope: { provider?: string; account?: string } = {}): Promise<UsageSummary> {
-  const query = new URLSearchParams({ days: String(days), utc_offset_minutes: String(Math.round(offset)) });
+export function getUsage(
+  days: number,
+  offset: number,
+  signal?: AbortSignal,
+  scope: { provider?: string; account?: string } = {},
+): Promise<UsageSummary> {
+  const query = new URLSearchParams({
+    days: String(days),
+    utc_offset_minutes: String(Math.round(offset)),
+  });
   if (scope.provider) {
     query.set('provider', scope.provider);
     if (scope.account !== undefined) query.set('account', scope.account);

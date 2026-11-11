@@ -1,30 +1,69 @@
 # Python kernel state
 
-A kernel snapshot carries serializable namespace values and selected kernel state into a replacement. It is separate from the conversation projection described in [compaction](compaction.md). [`kernel.snapshot` and `kernel.restore`](../src/albedo/harness/extensions/python/kernel.gleam) take a path and timeout and return a `Saved` report. A busy kernel answers `Busy`. A missing state file returns an `Invalid` error.
+A kernel snapshot carries serializable namespace values and selected kernel
+state into a replacement. It is separate from the conversation projection
+described in [compaction](compaction.md).
+[`kernel.snapshot` and `kernel.restore`](../src/albedo/harness/extensions/python/kernel.gleam)
+take a path and timeout and return a `Saved` report. A busy kernel answers
+`Busy`. A missing state file returns an `Invalid` error.
 
 ## Saved namespace
 
-[`save_state`](../priv/python/albedo_state.py) excludes names beginning with `_` and injected names. It records module import names, serializes other values with `dill` when available or `pickle` otherwise, and stores captured definition source separately. The snapshot also records the working directory and added `sys.path` entries. It writes a temporary file and replaces the destination.
+[`save_state`](../priv/python/albedo_state.py) excludes names beginning with `_`
+and injected names. It records module import names, serializes other values with
+`dill` when available or `pickle` otherwise, and stores captured definition
+source separately. The snapshot also records the working directory and added
+`sys.path` entries. It writes a temporary file and replaces the destination.
 
-The serialized values have a 64 MiB total limit and an 8 MiB per-value limit. Definition source has a 256 KiB total limit and a 32 KiB per-definition limit. The report lists saved names, skipped names and reasons, the engine, definitions, and up to five large values. These limits apply to the listed components, not a promise about the total file size.
+The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.
+Definition source has a 256 KiB total limit and a 32 KiB per-definition limit.
+The report lists saved names, skipped names and reasons, the engine,
+definitions, and up to five large values. These limits apply to the listed
+components, not a promise about the total file size.
 
 ## Restore and trust
 
-[`load_state`](../priv/python/albedo_state.py) restores path entries and modules, kernel state, serialized values, and definition source. It retries values deferred by an `AttributeError` after replaying definitions. It reports failures and prior skips. If the saved working directory still exists, restore changes to it.
+[`load_state`](../priv/python/albedo_state.py) restores path entries and
+modules, kernel state, serialized values, and definition source. It retries
+values deferred by an `AttributeError` after replaying definitions. It reports
+failures and prior skips. If the saved working directory still exists, restore
+changes to it.
 
-Loading uses pickle and executes saved definition source. A state file therefore belongs to the session's trust domain and must not be treated as safe untrusted input. A successful restore does not imply every name survived. The `Saved` report also includes `output_lost` when the saved kernel state reports lost output or job-book channels. See [`restore_kernel`](../priv/python/albedo_cells.py).
+Loading uses pickle and executes saved definition source. A state file therefore
+belongs to the session's trust domain and must not be treated as safe untrusted
+input. A successful restore does not imply every name survived. The `Saved`
+report also includes `output_lost` when the saved kernel state reports lost
+output or job-book channels. See
+[`restore_kernel`](../priv/python/albedo_cells.py).
 
 ## Unchanged snapshots
 
-[`snapshot`](../priv/python/albedo_cells.py) reuses its previous report without writing when the path and kernel change counter match and the file's modification time and size still match. This is an optimization, not a content integrity check. The kernel refuses a snapshot while cells are active or queued.
+[`snapshot`](../priv/python/albedo_cells.py) reuses its previous report without
+writing when the path and kernel change counter match and the file's
+modification time and size still match. This is an optimization, not a content
+integrity check. The kernel refuses a snapshot while cells are active or queued.
 
 ## State expiry
 
-[`state_expiry.expired`](../src/albedo/daemon/state_expiry.gleam) selects sessions whose last assistant activity has passed retention, with no observed live kernel or running session. A missing activity timestamp does not qualify. [`server.main`](../src/albedo/daemon/server.gleam) configures retention through `ALBEDO_STATE_EXPIRY_SECONDS`.
+[`state_expiry.expired`](../src/albedo/daemon/state_expiry.gleam) selects
+sessions whose last assistant activity has passed retention, with no observed
+live kernel or running session. A missing activity timestamp does not qualify.
+[`server.main`](../src/albedo/daemon/server.gleam) configures retention through
+`ALBEDO_STATE_EXPIRY_SECONDS`.
 
-[`maintenance.expire`](../src/albedo/daemon/maintenance.gleam) protects captured owners whose status observation failed. An uncertain observation must not authorize deletion. Loaded sessions delete their own expired state through [`session.expire_state`](../src/albedo/daemon/session.gleam). Keep that decision inside the session actor, where kernel boots start. The actor rechecks for a kernel or work that uses one because the sweep's earlier report can become stale.
+[`maintenance.expire`](../src/albedo/daemon/maintenance.gleam) protects captured
+owners whose status observation failed. An uncertain observation must not
+authorize deletion. Loaded sessions delete their own expired state through
+[`session.expire_state`](../src/albedo/daemon/session.gleam). Keep that decision
+inside the session actor, where kernel boots start. The actor rechecks for a
+kernel or work that uses one because the sweep's earlier report can become
+stale.
 
-The [native reclaimer](../src/albedo/daemon/albedo_state_expiry.erl) handles expired unloaded sessions and a separate orphan policy. Orphans are state files for IDs absent from the known-session list, with a file modification time at least one day old. This policy is distinct from session activity retention. Successful state-file deletion also removes its jobs sidecar.
+The [native reclaimer](../src/albedo/daemon/albedo_state_expiry.erl) handles
+expired unloaded sessions and a separate orphan policy. Orphans are state files
+for IDs absent from the known-session list, with a file modification time at
+least one day old. This policy is distinct from session activity retention.
+Successful state-file deletion also removes its jobs sidecar.
 
 ## Related pages
 

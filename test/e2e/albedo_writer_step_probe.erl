@@ -9,7 +9,10 @@
 start() ->
     Caller = self(),
     Pid = spawn(fun() -> init(Caller) end),
-    receive {started, Pid} -> <<"held">> after 10000 -> error(gate_start_timeout) end.
+    receive
+        {started, Pid} -> <<"held">>
+    after 10000 -> error(gate_start_timeout)
+    end.
 
 %% Let the writer through, one batch at a time, until a run whose callback
 %% names Pattern is queued behind the gate.
@@ -29,8 +32,11 @@ ask(Request) ->
     Monitor = monitor(process, Pid),
     Pid ! {Request, self(), Monitor},
     receive
-        {Monitor, Answer} -> demonitor(Monitor, [flush]), Answer;
-        {'DOWN', Monitor, process, Pid, Reason} -> error({step_failed, Reason})
+        {Monitor, Answer} ->
+            demonitor(Monitor, [flush]),
+            Answer;
+        {'DOWN', Monitor, process, Pid, Reason} ->
+            error({step_failed, Reason})
     after 30000 -> error(step_timeout)
     end.
 
@@ -61,7 +67,8 @@ serve(Writer, Gate) ->
 step(Writer, Gate, Pattern, Deadline) ->
     Names = wait_for(Writer, fun(_) -> true end, Deadline),
     case lists:any(names(Pattern), Names) of
-        true -> Gate;
+        true ->
+            Gate;
         false ->
             %% An alone run ends the writer's batch: what is queued now
             %% commits and is delivered before the next gate holds it again.
@@ -75,25 +82,36 @@ names(Pattern) -> fun(Name) -> binary:match(Name, Pattern) =/= nomatch end.
 %% Names of the queued runs once one of them is Wanted.
 wait_for({_, Pid} = Writer, Wanted, Deadline) ->
     {messages, Messages} = process_info(Pid, messages),
-    Names = [Name || {_, Run} <- Messages, is_tuple(Run),
-        tuple_size(Run) =:= 5, element(1, Run) =:= run,
-        Name <- [element(3, Run) | inner(element(5, Run), 4)]],
+    Names = [
+        Name
+     || {_, Run} <- Messages,
+        is_tuple(Run),
+        tuple_size(Run) =:= 5,
+        element(1, Run) =:= run,
+        Name <- [element(3, Run) | inner(element(5, Run), 4)]
+    ],
     case lists:any(Wanted, Names) of
-        true -> Names;
+        true ->
+            Names;
         false ->
             case erlang:monotonic_time(millisecond) < Deadline of
-                true -> receive after 5 -> wait_for(Writer, Wanted, Deadline) end;
+                true -> receive
+                    after 5 -> wait_for(Writer, Wanted, Deadline)
+                    end;
                 false -> error({never_queued, Names})
             end
     end.
 
 %% The names of the closures a queued run captured: a write the session queues
 %% through a shared helper is named only by the closure it wraps.
-inner(_, 0) -> [];
+inner(_, 0) ->
+    [];
 inner(Fun, Depth) ->
     {env, Env} = erlang:fun_info(Fun, env),
-    lists:append([[albedo_inspect:callback_name(F) | inner(F, Depth - 1)]
-        || F <- Env, is_function(F)]).
+    lists:append([
+        [albedo_inspect:callback_name(F) | inner(F, Depth - 1)]
+     || F <- Env, is_function(F)
+    ]).
 
 %% Queues a gate that runs alone on the writer and blocks it until opened.
 gate({Subject, _}) ->
@@ -101,22 +119,31 @@ gate({Subject, _}) ->
     Ref = make_ref(),
     Block = fun(_Db) ->
         Coordinator ! {entered, Ref},
-        receive {open, Ref} -> ok after 60000 -> ok end,
+        receive
+            {open, Ref} -> ok
+        after 60000 -> ok
+        end,
         fun() -> nil end
     end,
     'gleam@erlang@process':send(Subject, {run, self(), <<"writer step gate">>, true, Block}),
     Ref.
 
 enter(Ref) ->
-    receive {entered, Ref} -> Ref after 20000 -> error(gate_never_entered) end.
+    receive
+        {entered, Ref} -> Ref
+    after 20000 -> error(gate_never_entered)
+    end.
 
 open({_, Pid}, Ref) -> Pid ! {open, Ref}.
 
 deadline() -> erlang:monotonic_time(millisecond) + 20000.
 
 ledger() ->
-    [Name] = [Candidate || Candidate <- registered(),
-        lists:prefix("albedo_registry", atom_to_list(Candidate))],
+    [Name] = [
+        Candidate
+     || Candidate <- registered(),
+        lists:prefix("albedo_registry", atom_to_list(Candidate))
+    ],
     Registry = 'gleam@erlang@process':named_subject(Name),
     {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
     'albedo@harness@runtime':ledger(Runtime).

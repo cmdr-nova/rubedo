@@ -6,9 +6,14 @@
   // The face a busy session makes, animated for what it is doing now. The
   // widest frame sits invisibly under the current one, so the face holds its
   // width as it moves and nothing beside it shifts.
-  let { session, label = false }: { session: Session | undefined; label?: boolean } = $props();
+  let {
+    session,
+    label = false,
+  }: { session: Session | undefined; label?: boolean } = $props();
   const mood = $derived(liveMood(session));
-  const set = $derived(session ? liveFrames(session.id, mood, session.fast) : []);
+  const set = $derived(
+    session ? liveFrames(session.id, mood, session.fast) : [],
+  );
 
   $effect(() => clock.use());
 </script>
@@ -16,8 +21,13 @@
 {#if session}
   <span class="live" title={mood}>
     {#if label}<span class="word">{mood}</span>{/if}
-    <span class="face kaomoji" class:speedy={session.fast && hasFastAnimation(mood)}>
-      {#each set as frame, index (index)}<span class="sizer" aria-hidden="true">{frame}</span>{/each}
+    <span
+      class="face kaomoji"
+      class:speedy={session.fast && hasFastAnimation(mood)}
+    >
+      {#each set as frame, index (index)}<span class="sizer" aria-hidden="true"
+          >{frame}</span
+        >{/each}
       <span class="now">{set[clock.tick % set.length]}</span>
     </span>
   </span>

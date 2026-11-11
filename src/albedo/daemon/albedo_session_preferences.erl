@@ -9,16 +9,24 @@ migrate(Home, Apply) ->
             {ok, Saved} = 'albedo@daemon@session_preferences':decode_import(Picker, Caps),
             case Apply(Saved) of
                 {ok, nil} ->
-                    Changed = maps:is_key(<<"pinned">>, Picker) orelse maps:is_key(<<"archived">>, Picker)
-                        orelse maps:is_key(<<"opens">>, Picker) orelse maps:is_key(<<"sessions">>, Caps),
+                    Changed =
+                        maps:is_key(<<"pinned">>, Picker) orelse maps:is_key(<<"archived">>, Picker) orelse
+                            maps:is_key(<<"opens">>, Picker) orelse
+                            maps:is_key(<<"sessions">>, Caps),
                     case Changed of
-                        true -> albedo_settings_store:commit_group(Home, #{
-                            <<"picker.json">> => maps:without([<<"pinned">>, <<"archived">>, <<"opens">>], Picker),
-                            <<"capabilities.json">> => maps:remove(<<"sessions">>, Caps)});
-                        false -> ok
+                        true ->
+                            albedo_settings_store:commit_group(Home, #{
+                                <<"picker.json">> => maps:without(
+                                    [<<"pinned">>, <<"archived">>, <<"opens">>], Picker
+                                ),
+                                <<"capabilities.json">> => maps:remove(<<"sessions">>, Caps)
+                            });
+                        false ->
+                            ok
                     end,
                     {ok, nil};
-                Error -> Error
+                Error ->
+                    Error
             end
         end)
     end).

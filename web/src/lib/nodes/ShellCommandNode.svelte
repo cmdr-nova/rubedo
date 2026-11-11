@@ -9,6 +9,14 @@
   let command = $state<ShellCommand | null>(null);
 </script>
 
-<WindowFrame {id} selected={!!selected} title="shell · {command ? headline(command.command) : 'command output'}">
-  <ShellCommandView sessionId={data.sessionId} commandId={data.commandId} oncommand={(found) => (command = found)} />
+<WindowFrame
+  {id}
+  selected={!!selected}
+  title="shell · {command ? headline(command.command) : 'command output'}"
+>
+  <ShellCommandView
+    sessionId={data.sessionId}
+    commandId={data.commandId}
+    oncommand={(found) => (command = found)}
+  />
 </WindowFrame>

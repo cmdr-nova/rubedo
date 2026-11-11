@@ -9,11 +9,20 @@ exec(Program, Args, Cwd, TimeoutMs) ->
         false ->
             {error, iolist_to_binary([Program, <<" is not installed or not on PATH">>])};
         Exe ->
-            try open_port({spawn_executable, Exe},
-                          [{args, [unicode:characters_to_binary(A) || A <- Args]},
-                           {cd, unicode:characters_to_list(Cwd)},
-                           exit_status, binary, hide, stderr_to_stdout,
-                           {env, albedo_usage_core:command_env()}]) of
+            try
+                open_port(
+                    {spawn_executable, Exe},
+                    [
+                        {args, [unicode:characters_to_binary(A) || A <- Args]},
+                        {cd, unicode:characters_to_list(Cwd)},
+                        exit_status,
+                        binary,
+                        hide,
+                        stderr_to_stdout,
+                        {env, albedo_usage_core:command_env()}
+                    ]
+                )
+            of
                 Port ->
                     Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
                     drain(Port, [], 0, Deadline)
@@ -64,23 +73,22 @@ ensure_dir(Dir) ->
     Target = filename:join(unicode:characters_to_list(Dir), "x"),
     case filelib:ensure_dir(Target) of
         ok -> {ok, nil};
-        {error, Reason} ->
-            {error, unicode:characters_to_binary(file:format_error(Reason))}
+        {error, Reason} -> {error, unicode:characters_to_binary(file:format_error(Reason))}
     end.
 
 delete_tree(Dir) ->
     Path = unicode:characters_to_list(Dir),
     case filelib:is_file(Path) of
-        false -> {ok, nil};
+        false ->
+            {ok, nil};
         true ->
             case file:del_dir_r(Path) of
                 ok -> {ok, nil};
                 {error, enoent} -> {ok, nil};
-                {error, Reason} ->
-                    {error, unicode:characters_to_binary(file:format_error(Reason))}
+                {error, Reason} -> {error, unicode:characters_to_binary(file:format_error(Reason))}
             end
     end.
 
 sha256_hex(Text) ->
-     Digest = crypto:hash(sha256, unicode:characters_to_binary(Text)),
+    Digest = crypto:hash(sha256, unicode:characters_to_binary(Text)),
     iolist_to_binary([io_lib:format("~2.16.0b", [B]) || <<B:8>> <= Digest]).

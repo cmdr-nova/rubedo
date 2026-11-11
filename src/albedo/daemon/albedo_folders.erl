@@ -25,10 +25,11 @@ entries(Dir) ->
 entry(Dir, Name0) ->
     Name = unicode:characters_to_binary(Name0),
     Path = filename:join(Dir, Name),
-    Symlink = case file:read_link_info(Path) of
-        {ok, #file_info{type = symlink}} -> true;
-        _ -> false
-    end,
+    Symlink =
+        case file:read_link_info(Path) of
+            {ok, #file_info{type = symlink}} -> true;
+            _ -> false
+        end,
     case file:read_file_info(Path, [{time, posix}]) of
         {ok, #file_info{type = Type, mtime = Mtime, size = Size}} ->
             {entry, Name, Type =:= directory, Mtime, Symlink, Size};
@@ -55,11 +56,16 @@ read_file(Path, Limit) ->
                 {ok, Bytes} -> {ok, {Size, Mtime, Bytes}};
                 {error, _} -> {error, <<"cannot be read">>}
             end;
-        {ok, #file_info{type = directory}} -> {error, <<"is a directory">>};
-        {ok, _} -> {error, <<"is not a regular file">>};
-        {error, enoent} -> {error, <<"does not exist">>};
-        {error, enotdir} -> {error, <<"does not exist">>};
-        {error, _} -> {error, <<"cannot be read">>}
+        {ok, #file_info{type = directory}} ->
+            {error, <<"is a directory">>};
+        {ok, _} ->
+            {error, <<"is not a regular file">>};
+        {error, enoent} ->
+            {error, <<"does not exist">>};
+        {error, enotdir} ->
+            {error, <<"does not exist">>};
+        {error, _} ->
+            {error, <<"cannot be read">>}
     end.
 
 read_prefix(Path, Count) ->
@@ -71,5 +77,6 @@ read_prefix(Path, Count) ->
                 eof -> {ok, <<>>};
                 Other -> Other
             end;
-        Error -> Error
+        Error ->
+            Error
     end.

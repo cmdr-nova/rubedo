@@ -19,8 +19,11 @@ save(Home, Arn, Model) ->
     Temp = Path ++ ".tmp",
     Body = json:encode((read(Home))#{Arn => Model}),
     case file:write_file(Temp, Body) of
-        ok -> _ = file:rename(Temp, Path), nil;
-        _ -> nil
+        ok ->
+            _ = file:rename(Temp, Path),
+            nil;
+        _ ->
+            nil
     end.
 
 recently_failed(Arn) ->
@@ -39,9 +42,11 @@ read(Home) ->
             try json:decode(Body) of
                 Map when is_map(Map) -> Map;
                 _ -> #{}
-            catch _:_ -> #{}
+            catch
+                _:_ -> #{}
             end;
-        _ -> #{}
+        _ ->
+            #{}
     end.
 
 path(Home) -> filename:join(unicode:characters_to_list(Home), ?STORE_FILE).

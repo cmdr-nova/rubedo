@@ -10,15 +10,20 @@ old_owner_cleanup_preserves_replacement_test() ->
     {Replacement, ReplacementWatcher} = owner(Session),
     try
         Previous ! {idle, self()},
-        receive {idle, Previous} -> ok after 5000 -> error(idle_stalled) end,
+        receive
+            {idle, Previous} -> ok
+        after 5000 -> error(idle_stalled)
+        end,
         ?assertEqual([{Session, Replacement}], ets:lookup(albedo_running, Session)),
         nil = albedo_bus:forget(Session, Previous),
         ?assert(albedo_bus:running(Session)),
         stop(Previous),
         wait_for_exit(PreviousWatcher),
         ?assertEqual([{Session, Replacement}], ets:lookup(albedo_running, Session)),
-        ?assertMatch({ok, {Replacement, _}},
-            albedo_registry:lookup(albedo_session_progress, Session))
+        ?assertMatch(
+            {ok, {Replacement, _}},
+            albedo_registry:lookup(albedo_session_progress, Session)
+        )
     after
         stop(Previous),
         stop(Replacement),
@@ -53,7 +58,9 @@ owner(Session) ->
     nil = albedo_registry:forget(albedo_session_progress, warmup),
     Parent = self(),
     Owner = spawn(fun() ->
-        receive start -> ok end,
+        receive
+            start -> ok
+        end,
         nil = albedo_bus:register_progress(Session, self(), fun(_) -> nil end),
         nil = albedo_bus:mark_running(Session, true),
         Parent ! {ready, self()},
@@ -61,9 +68,15 @@ owner(Session) ->
     end),
     erlang:trace(Owner, true, [procs, {tracer, Parent}]),
     Owner ! start,
-    Watcher = receive {trace, Owner, spawn, Child, _} -> Child
-        after 5000 -> error(progress_monitor_missing) end,
-    receive {ready, Owner} -> ok after 5000 -> error(owner_start_stalled) end,
+    Watcher =
+        receive
+            {trace, Owner, spawn, Child, _} -> Child
+        after 5000 -> error(progress_monitor_missing)
+        end,
+    receive
+        {ready, Owner} -> ok
+    after 5000 -> error(owner_start_stalled)
+    end,
     erlang:trace(Owner, false, [procs]),
     {Owner, Watcher}.
 
@@ -73,16 +86,21 @@ owner_loop(Session) ->
             nil = albedo_bus:mark_running(Session, false),
             Parent ! {idle, self()},
             owner_loop(Session);
-        stop -> ok
+        stop ->
+            ok
     end.
 
 stop(Pid) ->
     Monitor = monitor(process, Pid),
     Pid ! stop,
-    receive {'DOWN', Monitor, process, Pid, _} -> ok
-    after 5000 -> error({owner_stop_stalled, Pid}) end.
+    receive
+        {'DOWN', Monitor, process, Pid, _} -> ok
+    after 5000 -> error({owner_stop_stalled, Pid})
+    end.
 
 wait_for_exit(Pid) ->
     Monitor = monitor(process, Pid),
-    receive {'DOWN', Monitor, process, Pid, _} -> ok
-    after 5000 -> error({monitor_cleanup_stalled, Pid}) end.
+    receive
+        {'DOWN', Monitor, process, Pid, _} -> ok
+    after 5000 -> error({monitor_cleanup_stalled, Pid})
+    end.

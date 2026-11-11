@@ -1,4 +1,4 @@
-"use strict";
+'use strict';
 // Which page a path names, and which run record a run path resolves to.
 // Pure functions, so report_test.py can check them under node.
 ((exports) => {
@@ -7,21 +7,21 @@
 
   // `rest` is the path below the site root: "", "main/", "abc1234/" or "abc1234-2/".
   function parse(rest) {
-    const key = rest.replace(/^\/+|\/+$/g, "");
-    if (key === "") return { page: "index" };
-    if (key === "main") return { page: "main" };
+    const key = rest.replace(/^\/+|\/+$/g, '');
+    if (key === '') return { page: 'index' };
+    if (key === 'main') return { page: 'main' };
     const match = RUN_PATH.exec(key);
-    if (!match) return { page: "missing", key };
-    return { page: "run", key, prefix: match[1], suffix: match[2] ?? "" };
+    if (!match) return { page: 'missing', key };
+    return { page: 'run', key, prefix: match[1], suffix: match[2] ?? '' };
   }
 
   const isMain = (r) =>
-    r.event === "push" && ["main", "refs/heads/main"].includes(r.ref);
+    r.event === 'push' && ['main', 'refs/heads/main'].includes(r.ref);
 
   // A run's path segment: the short commit plus the rkey's rerun suffix.
   function pathKey(rkey) {
     const match = RKEY.exec(rkey);
-    return match ? match[1].slice(0, 7) + (match[2] ?? "") : rkey;
+    return match ? match[1].slice(0, 7) + (match[2] ?? '') : rkey;
   }
 
   // committedAt carries the committer's offset, so compare instants, not text.
@@ -38,7 +38,7 @@
   // Returns { run } for one match, { ambiguous: [...] } when a short commit
   // names several, and {} for none. `runs` are records with their rkey.
   function resolve(route, runs) {
-    if (route.page === "main") {
+    if (route.page === 'main') {
       const run = latestMain(runs);
       return run ? { run } : {};
     }
@@ -47,7 +47,7 @@
       return (
         match &&
         match[1].startsWith(route.prefix) &&
-        (match[2] ?? "") === route.suffix
+        (match[2] ?? '') === route.suffix
       );
     });
     if (matches.length === 1) return { run: matches[0] };
@@ -62,4 +62,4 @@
     newestFirst,
     byCommitTime,
   };
-})(typeof module === "object" ? module.exports : window);
+})(typeof module === 'object' ? module.exports : window);

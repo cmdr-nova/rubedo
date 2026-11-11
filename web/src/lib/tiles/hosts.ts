@@ -14,7 +14,11 @@ import { mount, unmount } from 'svelte';
 // whatever the slot is rebuilt around would lose its page and scroll.
 
 type Mounted = ReturnType<typeof mount>;
-type Entry = { host: HTMLElement; instance: Mounted | null; slot: HTMLElement | null };
+type Entry = {
+  host: HTMLElement;
+  instance: Mounted | null;
+  slot: HTMLElement | null;
+};
 
 /** The key a window of `board` is hosted under, stamped on its host as `data-window`. */
 function hostKey(board: string, window: string) {
@@ -22,17 +26,25 @@ function hostKey(board: string, window: string) {
 }
 
 /** The window of `board` whose host holds `element`, if any. */
-export function windowOfHost(board: string, element: Element | null | undefined): string | null {
+export function windowOfHost(
+  board: string,
+  element: Element | null | undefined,
+): string | null {
   const key = element?.closest<HTMLElement>('.window-host')?.dataset.window;
   return key?.startsWith(`${board}:`) ? key.slice(board.length + 1) : null;
 }
 
-const movable = typeof Element !== 'undefined' && 'moveBefore' in Element.prototype;
+const movable =
+  typeof Element !== 'undefined' && 'moveBefore' in Element.prototype;
 
 function moveInto(parent: HTMLElement, node: HTMLElement) {
   if (movable && node.isConnected && parent.isConnected) {
     try {
-      (parent as HTMLElement & { moveBefore(node: Node, child: Node | null): void }).moveBefore(node, null);
+      (
+        parent as HTMLElement & {
+          moveBefore(node: Node, child: Node | null): void;
+        }
+      ).moveBefore(node, null);
       return;
     } catch {}
   }
@@ -48,7 +60,12 @@ class Hosts {
   #slots = new Map<string, HTMLElement>();
 
   /** Shows `window` of `board` in `slot`, mounting it with `make` the first time. */
-  claim(board: string, window: string, slot: HTMLElement, make: (target: HTMLElement) => Mounted) {
+  claim(
+    board: string,
+    window: string,
+    slot: HTMLElement,
+    make: (target: HTMLElement) => Mounted,
+  ) {
     const key = hostKey(board, window);
     let entry = this.#entries.get(key);
     if (!entry) {
@@ -78,9 +95,17 @@ class Hosts {
    */
   shelter(board: string) {
     if (!movable) return;
-    const parked = [...this.#entries].filter(([key, entry]) => key.startsWith(`${board}:`) && entry.slot && entry.host.isConnected).map(([, entry]) => entry);
+    const parked = [...this.#entries]
+      .filter(
+        ([key, entry]) =>
+          key.startsWith(`${board}:`) && entry.slot && entry.host.isConnected,
+      )
+      .map(([, entry]) => entry);
     // Every size is read before anything moves: a read after a move would lay the board out again.
-    const sizes = parked.map((entry) => [entry.host.offsetWidth, entry.host.offsetHeight]);
+    const sizes = parked.map((entry) => [
+      entry.host.offsetWidth,
+      entry.host.offsetHeight,
+    ]);
     parked.forEach((entry, at) => {
       entry.host.style.width = `${sizes[at][0]}px`;
       entry.host.style.height = `${sizes[at][1]}px`;
@@ -88,7 +113,8 @@ class Hosts {
     });
     queueMicrotask(() => {
       for (const entry of parked) {
-        if (!entry.slot?.isConnected || entry.host.parentElement === entry.slot) continue;
+        if (!entry.slot?.isConnected || entry.host.parentElement === entry.slot)
+          continue;
         entry.host.style.width = entry.host.style.height = '100%';
         moveInto(entry.slot, entry.host);
       }
@@ -141,7 +167,16 @@ class Hosts {
       this.#parking.className = 'window-parking';
       this.#parking.setAttribute('aria-hidden', 'true');
       this.#parking.inert = true;
-      Object.assign(this.#parking.style, { position: 'fixed', left: '-100000px', top: '0', visibility: 'hidden', contain: 'strict', width: '0', height: '0', overflow: 'hidden' });
+      Object.assign(this.#parking.style, {
+        position: 'fixed',
+        left: '-100000px',
+        top: '0',
+        visibility: 'hidden',
+        contain: 'strict',
+        width: '0',
+        height: '0',
+        overflow: 'hidden',
+      });
       document.body.appendChild(this.#parking);
     }
     return this.#parking;
@@ -164,7 +199,11 @@ export const hosts = new Hosts();
  * An attachment for a slot element: `<div {@attach hosted(board, window, make)}>`.
  * Keyed by window, so a window moved between slots keeps its one mount.
  */
-export function hosted(board: string, window: string, make: (target: HTMLElement) => Mounted) {
+export function hosted(
+  board: string,
+  window: string,
+  make: (target: HTMLElement) => Mounted,
+) {
   return (slot: HTMLElement) => {
     hosts.claim(board, window, slot, make);
     return () => hosts.release(board, window, slot);

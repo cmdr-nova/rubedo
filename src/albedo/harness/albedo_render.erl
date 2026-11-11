@@ -21,12 +21,15 @@ fit(Base64, Edge) ->
                     {ok, Path, W, H} ->
                         {ok, Data} = file:read_file(Path),
                         {ok, {mime(Path), base64:encode(Data), W, H, byte_size(Data)}};
-                    _ -> {error, <<"unparseable renderer output">>}
+                    _ ->
+                        {error, <<"unparseable renderer output">>}
                 end;
-            {error, Reason} -> {error, Reason}
+            {error, Reason} ->
+                {error, Reason}
         end
-    catch _:_ ->
-        {error, <<"the image could not be fitted">>}
+    catch
+        _:_ ->
+            {error, <<"the image could not be fitted">>}
     after
         _ = file:del_dir_r(Scratch)
     end.
@@ -48,36 +51,48 @@ parse_image_line(<<"image ", Rest/binary>>) ->
                     try {binary_to_integer(W), binary_to_integer(H)} of
                         {WI, HI} when WI > 0, HI > 0 -> {ok, Path, WI, HI};
                         _ -> error
-                    catch error:badarg -> error
+                    catch
+                        error:badarg -> error
                     end;
-                _ -> error
+                _ ->
+                    error
             end;
-        _ -> error
+        _ ->
+            error
     end;
-parse_image_line(<<>>) -> skip;
-parse_image_line(_) -> error.
+parse_image_line(<<>>) ->
+    skip;
+parse_image_line(_) ->
+    error.
 
 %% A unique scratch dir keeps concurrent renders from colliding.
 scratch(Prefix) ->
-    Tmp = case os:getenv("TMPDIR") of false -> "/tmp"; T -> T end,
+    Tmp =
+        case os:getenv("TMPDIR") of
+            false -> "/tmp";
+            T -> T
+        end,
     filename:join(Tmp, Prefix ++ integer_to_list(erlang:unique_integer([positive]))).
 
 %% The binary's stdout, stderr merged in so failures explain themselves.
 run(Args) ->
     case renderer() of
         Bin when is_list(Bin), Bin =/= "" ->
-            Port = open_port({spawn_executable, Bin},
-                             [{args, Args}, exit_status, binary, hide, stderr_to_stdout]),
+            Port = open_port(
+                {spawn_executable, Bin},
+                [{args, Args}, exit_status, binary, hide, stderr_to_stdout]
+            ),
             drain(Port, []);
         _ ->
             {error, <<"albedo-render is not built; run native/render/install.sh">>}
     end.
 
 renderer() ->
-    Bin = case albedo_code:priv_dir() of
-        {error, _} -> "";
-        Priv -> filename:join(Priv, "bin/albedo-render")
-    end,
+    Bin =
+        case albedo_code:priv_dir() of
+            {error, _} -> "";
+            Priv -> filename:join(Priv, "bin/albedo-render")
+        end,
     case filelib:is_file(Bin) of
         true -> Bin;
         false -> os:find_executable("albedo-render")
@@ -85,12 +100,20 @@ renderer() ->
 
 drain(Port, Acc) ->
     receive
-        {Port, {data, Data}} -> drain(Port, [Data | Acc]);
-        {Port, {exit_status, 0}} -> {ok, iolist_to_binary(lists:reverse(Acc))};
+        {Port, {data, Data}} ->
+            drain(Port, [Data | Acc]);
+        {Port, {exit_status, 0}} ->
+            {ok, iolist_to_binary(lists:reverse(Acc))};
         {Port, {exit_status, _}} ->
             {error, iolist_to_binary(["renderer failed: " | lists:reverse(Acc)])};
-        {Port, eof} -> drain(Port, Acc)
+        {Port, eof} ->
+            drain(Port, Acc)
     after ?RENDER_TIMEOUT_MS ->
-        _ = try port_close(Port) catch _:_ -> ok end,
+        _ =
+            try
+                port_close(Port)
+            catch
+                _:_ -> ok
+            end,
         {error, <<"the renderer timed out">>}
     end.

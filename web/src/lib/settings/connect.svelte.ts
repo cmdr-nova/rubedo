@@ -1,7 +1,18 @@
-import { providerModels, saveKeyAccount, type Account, type Model, type ProviderSettings } from '../api';
-import { freeName, keyAccountExtensions, type ConnectOption } from './providers';
+import {
+  providerModels,
+  saveKeyAccount,
+  type Account,
+  type Model,
+  type ProviderSettings,
+} from '../api';
+import {
+  freeName,
+  keyAccountExtensions,
+  type ConnectOption,
+} from './providers';
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 // The steps of connecting a provider (ConnectProvider.svelte). A key save
 // or model listing can still be pending when the user presses Back, chooses
@@ -13,7 +24,13 @@ export class ConnectFlow {
   option = $state<ConnectOption | null>(null);
   step = $state<'choose' | 'credentials' | 'model'>('choose');
   account = $state<string | null>(null);
-  form = $state({ endpoint: '', protocol: 'chat_completions', key: '', project: '', location: '' });
+  form = $state({
+    endpoint: '',
+    protocol: 'chat_completions',
+    key: '',
+    project: '',
+    location: '',
+  });
   list = $state<Model[] | null | undefined>(undefined);
   pick = $state({ model: '', effort: '', name: '', start: false });
   busy = $state(false);
@@ -22,7 +39,10 @@ export class ConnectFlow {
   #settings: () => ProviderSettings;
   #reloadAuth: () => Promise<void>;
 
-  constructor(settings: () => ProviderSettings, reloadAuth: () => Promise<void>) {
+  constructor(
+    settings: () => ProviderSettings,
+    reloadAuth: () => Promise<void>,
+  ) {
     this.#settings = settings;
     this.#reloadAuth = reloadAuth;
   }
@@ -34,8 +54,16 @@ export class ConnectFlow {
 
   choose(next: ConnectOption) {
     this.#begin();
-    this.option = next; this.problem = ''; this.account = null;
-    this.form = { endpoint: next.endpoint ?? '', protocol: next.protocol ?? 'chat_completions', key: '', project: '', location: '' };
+    this.option = next;
+    this.problem = '';
+    this.account = null;
+    this.form = {
+      endpoint: next.endpoint ?? '',
+      protocol: next.protocol ?? 'chat_completions',
+      key: '',
+      project: '',
+      location: '',
+    };
     this.step = 'credentials';
   }
 
@@ -52,7 +80,8 @@ export class ConnectFlow {
   /** An account signed in but unused: straight to its model. */
   preset(option: ConnectOption, account: string) {
     this.#begin();
-    this.option = option; this.account = account;
+    this.option = option;
+    this.account = account;
     this.toModel();
   }
 
@@ -64,7 +93,12 @@ export class ConnectFlow {
     if (keyAccountExtensions.has(option.extension) && this.form.key.trim()) {
       this.busy = true;
       try {
-        const saved = await saveKeyAccount(option.extension, this.form.endpoint.trim(), this.form.key.trim(), option.label);
+        const saved = await saveKeyAccount(
+          option.extension,
+          this.form.endpoint.trim(),
+          this.form.key.trim(),
+          option.label,
+        );
         // The account exists whatever the user has moved on to; show it.
         await this.#reloadAuth();
         if (attempt !== this.#attempt) return;
@@ -92,9 +126,17 @@ export class ConnectFlow {
     const settings = this.#settings();
     this.step = 'model';
     this.list = undefined;
-    this.pick = { model: '', effort: '', name: freeName(option.name, Object.keys(settings.profiles)), start: !settings.default_profile };
+    this.pick = {
+      model: '',
+      effort: '',
+      name: freeName(option.name, Object.keys(settings.profiles)),
+      start: !settings.default_profile,
+    };
     try {
-      const models = await providerModels(option.extension, option.login ? undefined : this.form.endpoint.trim() || undefined);
+      const models = await providerModels(
+        option.extension,
+        option.login ? undefined : this.form.endpoint.trim() || undefined,
+      );
       if (attempt !== this.#attempt) return;
       this.list = models;
       if (models.length) this.chooseModel(models[0].id);
@@ -105,7 +147,10 @@ export class ConnectFlow {
 
   chooseModel(id: string) {
     this.pick.model = id;
-    const efforts = this.list?.find((model) => model.id === id)?.efforts.map((effort) => effort.id) ?? [];
+    const efforts =
+      this.list
+        ?.find((model) => model.id === id)
+        ?.efforts.map((effort) => effort.id) ?? [];
     this.pick.effort = efforts.includes('high') ? 'high' : '';
   }
 }

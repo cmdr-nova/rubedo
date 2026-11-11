@@ -7,7 +7,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { compileModule } from 'svelte/compiler';
 
-const moduleURL = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+const moduleURL = (code) =>
+  `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
   export const saves = [], listings = [];
   const deferred = (record) => new Promise((resolve, reject) => record.push({ resolve, reject }));
@@ -15,20 +16,45 @@ const apiURL = moduleURL(`
   export function providerModels(extension, endpoint) { return new Promise((resolve, reject) => listings.push({ extension, endpoint, resolve, reject })); }
 `);
 const api = await import(apiURL);
-const typeless = async (path) => stripTypeScriptTypes((await readFile(new URL(path, import.meta.url), 'utf8')).replace(/^import type .*;\n/gm, ''), { mode: 'transform' });
-const providersURL = moduleURL(await typeless('../src/lib/settings/providers.ts'));
-const imports = new Map([['../api', apiURL], ['./providers', providersURL]]);
-let code = compileModule(await typeless('../src/lib/settings/connect.svelte.ts'), { filename: 'connect.svelte.js', generate: 'client' }).js.code;
-code = code.replace(/from (['"])(.*?)\1/g, (_, _quote, path) => `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`);
+const typeless = async (path) =>
+  stripTypeScriptTypes(
+    (await readFile(new URL(path, import.meta.url), 'utf8')).replace(
+      /^import type .*;\n/gm,
+      '',
+    ),
+    { mode: 'transform' },
+  );
+const providersURL = moduleURL(
+  await typeless('../src/lib/settings/providers.ts'),
+);
+const imports = new Map([
+  ['../api', apiURL],
+  ['./providers', providersURL],
+]);
+let code = compileModule(
+  await typeless('../src/lib/settings/connect.svelte.ts'),
+  { filename: 'connect.svelte.js', generate: 'client' },
+).js.code;
+code = code.replace(
+  /from (['"])(.*?)\1/g,
+  (_, _quote, path) =>
+    `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
+);
 const { ConnectFlow } = await import(moduleURL(code));
 const { connectOptions } = await import(providersURL);
 
 const option = (id) => connectOptions([]).find((item) => item.id === id);
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 function wizard() {
-  api.saves.length = 0; api.listings.length = 0;
+  api.saves.length = 0;
+  api.listings.length = 0;
   let reloads = 0;
-  const flow = new ConnectFlow(() => ({ profiles: {}, default_profile: null }), async () => { reloads++; });
+  const flow = new ConnectFlow(
+    () => ({ profiles: {}, default_profile: null }),
+    async () => {
+      reloads++;
+    },
+  );
   return { flow, reloads: () => reloads };
 }
 async function submitKey(flow, id, key) {
@@ -61,7 +87,10 @@ test('a key saved after Back and another choice stays off the provider chosen si
   await ollama;
   assert.equal(flow.step, 'model');
   assert.equal(flow.account, 'ollama-key');
-  assert.deepEqual(api.listings.map(({ endpoint }) => endpoint), ['https://ollama.com/v1']);
+  assert.deepEqual(
+    api.listings.map(({ endpoint }) => endpoint),
+    ['https://ollama.com/v1'],
+  );
 });
 
 test('a stale save cannot clear the busy state or raise an error on the current attempt', async () => {
@@ -93,7 +122,9 @@ test('closing the wizard drops a pending save and model listing', async () => {
   api.saves[1].resolve({ id: 'ollama-key' });
   await listing;
   flow.close();
-  api.listings[0].resolve([{ id: 'gpt-oss:120b', label: 'gpt-oss', efforts: [] }]);
+  api.listings[0].resolve([
+    { id: 'gpt-oss:120b', label: 'gpt-oss', efforts: [] },
+  ]);
   await settled();
   assert.equal(flow.list, undefined);
   assert.equal(flow.pick.model, '');

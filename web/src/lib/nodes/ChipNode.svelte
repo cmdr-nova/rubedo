@@ -33,14 +33,25 @@
     {/if}
   {:else if data.chip === 'context'}
     {#if session}
-      <ContextChip {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} inline />
+      <ContextChip
+        {session}
+        usage={reading?.usage ?? null}
+        entries={reading?.entries ?? []}
+        inline
+      />
     {/if}
   {:else if data.chip === 'artifacts'}
     <ArtifactsButton
       sessionId={data.sessionId}
       busy={working}
       inline
-      onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, data.parent)}
+      onopen={(artifact) =>
+        boards.board?.openArtifact(
+          artifact.id,
+          data.sessionId,
+          artifact.version,
+          data.parent,
+        )}
     />
   {:else if data.chip === 'skills'}
     <SkillsButton sessionId={data.sessionId} busy={working} inline />
@@ -50,10 +61,18 @@
       {rootId}
       busy={working}
       inline
-      onopen={(agent) => (sessions.adopt(agent), boards.board?.openSession(agent.id, data.parent))}
+      onopen={(agent) => (
+        sessions.adopt(agent),
+        boards.board?.openSession(agent.id, data.parent)
+      )}
       ontree={() => boards.board?.openAgents(rootId, data.parent)}
     />
   {:else if data.chip === 'jobs'}
-    <JobsButton sessionId={data.sessionId} inline onopen={(job) => boards.board?.openTerminal(data.sessionId, job, data.parent)} />
+    <JobsButton
+      sessionId={data.sessionId}
+      inline
+      onopen={(job) =>
+        boards.board?.openTerminal(data.sessionId, job, data.parent)}
+    />
   {/if}
 </WindowFrame>

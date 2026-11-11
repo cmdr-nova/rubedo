@@ -12,12 +12,17 @@ start(Preparer, Runtime) ->
         Parent ! {Ref, self()},
         loop(Preparation, Host, Runtime)
     end),
-    receive {Ref, Pid} -> Pid after 1000 -> error(resource_start_timeout) end.
+    receive
+        {Ref, Pid} -> Pid
+    after 1000 -> error(resource_start_timeout)
+    end.
 
 loop(Preparation, Host, Runtime) ->
     receive
-        {'DOWN', Host, process, _, _} -> ok;
-        {'DOWN', Preparation, process, _, _} -> ok;
+        {'DOWN', Host, process, _, _} ->
+            ok;
+        {'DOWN', Preparation, process, _, _} ->
+            ok;
         {adopt, Runtime, Ref} ->
             case Preparation of
                 adopted -> ok;
@@ -34,18 +39,31 @@ adopt(Pid) ->
     Ref = monitor(process, Pid),
     Pid ! {adopt, self(), Ref},
     receive
-        {Ref, Reply} -> demonitor(Ref, [flush]), Reply;
-        {'DOWN', Ref, process, Pid, _} -> {error, <<"resource ended">>}
-    after 1000 -> demonitor(Ref, [flush]), {error, <<"adoption timeout">>}
+        {Ref, Reply} ->
+            demonitor(Ref, [flush]),
+            Reply;
+        {'DOWN', Ref, process, Pid, _} ->
+            {error, <<"resource ended">>}
+    after 1000 ->
+        demonitor(Ref, [flush]),
+        {error, <<"adoption timeout">>}
     end.
 
-close(Pid) -> kill(Pid), nil.
+close(Pid) ->
+    kill(Pid),
+    nil.
 kill(Pid) ->
     Ref = monitor(process, Pid),
     exit(Pid, kill),
-    receive {'DOWN', Ref, process, Pid, _} -> nil
-    after 1000 -> error(resource_close_timeout) end.
+    receive
+        {'DOWN', Ref, process, Pid, _} -> nil
+    after 1000 -> error(resource_close_timeout)
+    end.
 down(Pid) ->
     Ref = monitor(process, Pid),
-    receive {'DOWN', Ref, process, Pid, _} -> true
-    after 1000 -> demonitor(Ref, [flush]), false end.
+    receive
+        {'DOWN', Ref, process, Pid, _} -> true
+    after 1000 ->
+        demonitor(Ref, [flush]),
+        false
+    end.

@@ -7,9 +7,18 @@
   // What the layout keys show over the board: a letter on every window to
   // pick from, the half of a window the next one will land in, and a line
   // saying what the keys do now.
-  let { board, picks, hint }: { board: Board; picks: Mark[]; hint: string | null } = $props();
+  let {
+    board,
+    picks,
+    hint,
+  }: { board: Board; picks: Mark[]; hint: string | null } = $props();
 
-  let area = $state<{ left: number; top: number; width: number; height: number } | null>(null);
+  let area = $state<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   // Measured every frame, so it follows a resize, a pan or a zoom.
   $effect(() => {
@@ -18,7 +27,9 @@
     let frame = requestAnimationFrame(function measure() {
       const tile = frameOf(board.root, presel.pane);
       const element = tileElement(tile?.id ?? presel.pane);
-      const next = element ? half(element.getBoundingClientRect(), presel.side) : null;
+      const next = element
+        ? half(element.getBoundingClientRect(), presel.side)
+        : null;
       if (JSON.stringify(next) !== JSON.stringify(area)) area = next;
       frame = requestAnimationFrame(measure);
     });
@@ -28,15 +39,25 @@
 
 <div class="marks" aria-hidden="true">
   {#if area}
-    <div class="presel" style:left="{area.left}px" style:top="{area.top}px" style:width="{area.width}px" style:height="{area.height}px"></div>
+    <div
+      class="presel"
+      style:left="{area.left}px"
+      style:top="{area.top}px"
+      style:width="{area.width}px"
+      style:height="{area.height}px"
+    ></div>
   {/if}
   {#each picks as mark (mark.window)}
     <span
       class="pick"
       class:tab={mark.tab}
       class:own={mark.window === board.selected}
-      style:left="{mark.tab ? mark.rect.right - 22 : mark.rect.left + mark.rect.width / 2 - 17}px"
-      style:top="{mark.tab ? mark.rect.top + mark.rect.height / 2 - 10 : mark.rect.top + mark.rect.height / 2 - 17}px">{mark.letter}</span
+      style:left="{mark.tab
+        ? mark.rect.right - 22
+        : mark.rect.left + mark.rect.width / 2 - 17}px"
+      style:top="{mark.tab
+        ? mark.rect.top + mark.rect.height / 2 - 10
+        : mark.rect.top + mark.rect.height / 2 - 17}px">{mark.letter}</span
     >
   {/each}
 </div>
@@ -53,7 +74,11 @@
   }
   .presel {
     position: fixed;
-    background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--accent) 18%, transparent) 0 6px, transparent 6px 12px);
+    background: repeating-linear-gradient(
+      45deg,
+      color-mix(in oklab, var(--accent) 18%, transparent) 0 6px,
+      transparent 6px 12px
+    );
     border: 2px dashed color-mix(in oklab, var(--accent) 70%, transparent);
     border-radius: 12px;
   }

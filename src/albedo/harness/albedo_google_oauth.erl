@@ -27,14 +27,20 @@ exchange(#{name := Name, client_id := Id, client_secret := Secret}, TokenUrl, Co
         {ok, 200, Body} ->
             try json:decode(Body) of
                 Token -> exchanged(Name, Token)
-            catch _:_ -> {error, <<Name/binary, " token exchange response is invalid">>} end;
-        {ok, Status, Body} -> {error, albedo_http:failure(<<Name/binary, " token exchange">>, Status, Body)};
-        {error, _} = Error -> Error
+            catch
+                _:_ -> {error, <<Name/binary, " token exchange response is invalid">>}
+            end;
+        {ok, Status, Body} ->
+            {error, albedo_http:failure(<<Name/binary, " token exchange">>, Status, Body)};
+        {error, _} = Error ->
+            Error
     end.
 
-exchanged(_, #{<<"access_token">> := <<_, _/binary>> = Access,
-               <<"refresh_token">> := <<_, _/binary>> = Refresh,
-               <<"expires_in">> := In}) when is_integer(In), In > 0 ->
+exchanged(_, #{
+    <<"access_token">> := <<_, _/binary>> = Access,
+    <<"refresh_token">> := <<_, _/binary>> = Refresh,
+    <<"expires_in">> := In
+}) when is_integer(In), In > 0 ->
     {ok, #{<<"access">> => Access, <<"refresh">> => Refresh, <<"expires">> => expiry(In)}};
 exchanged(_, #{<<"access_token">> := _}) ->
     {error, <<"no refresh token received; sign in again">>};
@@ -45,13 +51,20 @@ expiry(In) -> erlang:system_time(millisecond) + In * 1000 - ?EXPIRY_MARGIN_MS.
 
 %% #{<<"email">> => Lowercased} when Google names one, else #{}.
 email(Url, Access) ->
-    case albedo_http:fetch(get, Url, [{"authorization", "Bearer " ++ binary_to_list(Access)}], none) of
+    case
+        albedo_http:fetch(get, Url, [{"authorization", "Bearer " ++ binary_to_list(Access)}], none)
+    of
         {ok, 200, Body} ->
             try json:decode(Body) of
-                #{<<"email">> := <<_, _/binary>> = Email} -> #{<<"email">> => string:lowercase(Email)};
-                _ -> #{}
-            catch _:_ -> #{} end;
-        _ -> #{}
+                #{<<"email">> := <<_, _/binary>> = Email} ->
+                    #{<<"email">> => string:lowercase(Email)};
+                _ ->
+                    #{}
+            catch
+                _:_ -> #{}
+            end;
+        _ ->
+            #{}
     end.
 
 %% The account's identity in the store: its email, else its refresh token.
@@ -65,15 +78,25 @@ identity(Credential) ->
 %% under the lock. {error, invalid} when it lacks a required field.
 ensure(App, Path, Credential) ->
     case usable(App, Credential) of
-        fresh -> {ok, Credential};
-        stale -> albedo_settings_lock:with_lock(filename:dirname(Path),
-                     fun() -> refresh_current(App, Path, identity(Credential)) end,
-                     fun() -> {error, <<"credential store is busy">>} end);
-        invalid -> {error, invalid}
+        fresh ->
+            {ok, Credential};
+        stale ->
+            albedo_settings_lock:with_lock(
+                filename:dirname(Path),
+                fun() -> refresh_current(App, Path, identity(Credential)) end,
+                fun() -> {error, <<"credential store is busy">>} end
+            );
+        invalid ->
+            {error, invalid}
     end.
 
 usable(#{required := Required}, Credential) ->
-    Valid = fun(Key) -> case maps:get(Key, Credential, <<>>) of <<_, _/binary>> -> true; _ -> false end end,
+    Valid = fun(Key) ->
+        case maps:get(Key, Credential, <<>>) of
+            <<_, _/binary>> -> true;
+            _ -> false
+        end
+    end,
     Expires = maps:get(<<"expires">>, Credential, 0),
     Now = erlang:system_time(millisecond),
     case lists:all(Valid, Required) andalso is_integer(Expires) of
@@ -88,30 +111,52 @@ refresh_current(#{name := Name, key := Key} = App, Path, Identity) ->
         {ok, Data} ->
             Values = maps:get(Key, Data, []),
             Listed = is_list(Values),
-            All = case Listed of true -> Values; false -> [Values] end,
+            All =
+                case Listed of
+                    true -> Values;
+                    false -> [Values]
+                end,
             case [V || V <- albedo_credentials:oauth(Data, Key), identity(V) =:= Identity] of
-                [] -> {error, <<"credential changed during refresh">>};
+                [] ->
+                    {error, <<"credential changed during refresh">>};
                 [Current | _] ->
                     case usable(App, Current) of
-                        fresh -> {ok, Current};
-                        invalid -> {error, <<"stored ", Name/binary, " credential is invalid">>};
+                        fresh ->
+                            {ok, Current};
+                        invalid ->
+                            {error, <<"stored ", Name/binary, " credential is invalid">>};
                         stale ->
                             case refresh_token(App, Current) of
                                 {ok, Updated} ->
-                                    Replaced = [case is_map(V) andalso identity(V) =:= Identity of
-                                                    true -> Updated;
-                                                    false -> V
-                                                end || V <- All],
-                                    Stored = case Listed of true -> Replaced; false -> hd(Replaced) end,
-                                    case albedo_credentials:put_accounts(Path, Data#{Key => Stored}) of
-                                        ok -> {ok, Updated};
-                                        {error, _} -> {error, <<"could not persist refreshed ", Name/binary, " credential">>}
+                                    Replaced = [
+                                        case is_map(V) andalso identity(V) =:= Identity of
+                                            true -> Updated;
+                                            false -> V
+                                        end
+                                     || V <- All
+                                    ],
+                                    Stored =
+                                        case Listed of
+                                            true -> Replaced;
+                                            false -> hd(Replaced)
+                                        end,
+                                    case
+                                        albedo_credentials:put_accounts(Path, Data#{Key => Stored})
+                                    of
+                                        ok ->
+                                            {ok, Updated};
+                                        {error, _} ->
+                                            {error,
+                                                <<"could not persist refreshed ", Name/binary,
+                                                    " credential">>}
                                     end;
-                                Error -> Error
+                                Error ->
+                                    Error
                             end
                     end
             end;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 refresh_token(#{name := Name, client_id := Id, client_secret := Secret} = App, Credential) ->
@@ -121,25 +166,40 @@ refresh_token(#{name := Name, client_id := Id, client_secret := Secret} = App, C
         {<<"refresh_token">>, maps:get(<<"refresh">>, Credential)},
         {<<"grant_type">>, <<"refresh_token">>}
     ]),
-    case albedo_http:post(maps:get(token_url, App, ?TOKEN_URL), [{"accept", "application/json"}],
-                          "application/x-www-form-urlencoded", binary_to_list(Body),
-                          ?HTTP_TIMEOUT_MS, 10000) of
-        {ok, {200, _, Response}} -> refreshed(Name, Response, Credential);
+    case
+        albedo_http:post(
+            maps:get(token_url, App, ?TOKEN_URL),
+            [{"accept", "application/json"}],
+            "application/x-www-form-urlencoded",
+            binary_to_list(Body),
+            ?HTTP_TIMEOUT_MS,
+            10000
+        )
+    of
+        {ok, {200, _, Response}} ->
+            refreshed(Name, Response, Credential);
         {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("~s token refresh failed (~B)", [Name, Status]))};
-        _ -> {error, <<Name/binary, " token refresh failed">>}
+            {error,
+                iolist_to_binary(io_lib:format("~s token refresh failed (~B)", [Name, Status]))};
+        _ ->
+            {error, <<Name/binary, " token refresh failed">>}
     end.
 
 refreshed(Name, Response, Previous) ->
     try json:decode(Response) of
-        #{<<"access_token">> := <<_, _/binary>> = Access, <<"expires_in">> := In} = Token
-          when is_integer(In), In > 0 ->
-            Refresh = case maps:get(<<"refresh_token">>, Token, <<>>) of
-                <<_, _/binary>> = Rotated -> Rotated;
-                _ -> maps:get(<<"refresh">>, Previous)
-            end,
-            {ok, Previous#{<<"access">> => Access, <<"refresh">> => Refresh, <<"expires">> => expiry(In)}};
-        _ -> {error, <<Name/binary, " token refresh response is incomplete">>}
+        #{<<"access_token">> := <<_, _/binary>> = Access, <<"expires_in">> := In} = Token when
+            is_integer(In), In > 0
+        ->
+            Refresh =
+                case maps:get(<<"refresh_token">>, Token, <<>>) of
+                    <<_, _/binary>> = Rotated -> Rotated;
+                    _ -> maps:get(<<"refresh">>, Previous)
+                end,
+            {ok, Previous#{
+                <<"access">> => Access, <<"refresh">> => Refresh, <<"expires">> => expiry(In)
+            }};
+        _ ->
+            {error, <<Name/binary, " token refresh response is incomplete">>}
     catch
         _:_ -> {error, <<Name/binary, " token refresh response is invalid">>}
     end.

@@ -1,24 +1,55 @@
 # Persisted settings
 
-The daemon owns persisted settings groups and exposes projections for clients. Session-specific choices also use SQL-backed configuration. See [commands](commands.md) for command access and [sessions](sessions.md) for session state.
+The daemon owns persisted settings groups and exposes projections for clients.
+Session-specific choices also use SQL-backed configuration. See
+[commands](commands.md) for command access and [sessions](sessions.md) for
+session state.
 
 ## HTTP resources
 
-[`daemon/settings.gleam`](../src/albedo/daemon/settings.gleam) defines the groups `providers`, `mcp`, `extensions`, `extension_settings`, `capabilities`, `models`, and `ui`. Its `observe_group` and `patch_group` delegate to [`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl). Conditional patches require `If-Match`. A missing precondition returns `428 precondition_required`.
+[`daemon/settings.gleam`](../src/albedo/daemon/settings.gleam) defines the
+groups `providers`, `mcp`, `extensions`, `extension_settings`, `capabilities`,
+`models`, and `ui`. Its `observe_group` and `patch_group` delegate to
+[`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl).
+Conditional patches require `If-Match`. A missing precondition returns
+`428 precondition_required`.
 
 ## Provider and extension settings
 
-[`settings.projection`](../src/albedo/harness/settings/projection.gleam) builds read projections, including secret-presence information. [`settings.declared`](../src/albedo/harness/settings/declared.gleam) handles declared extension settings. Provider validation belongs to [daemon configuration](../src/albedo/daemon/configuration.gleam). Do not assume every provider setting is a secret or that a presence indicator returns the credential value.
+[`settings.projection`](../src/albedo/harness/settings/projection.gleam) builds
+read projections, including secret-presence information.
+[`settings.declared`](../src/albedo/harness/settings/declared.gleam) handles
+declared extension settings. Provider validation belongs to
+[daemon configuration](../src/albedo/daemon/configuration.gleam). Do not assume
+every provider setting is a secret or that a presence indicator returns the
+credential value.
 
 ## Session configuration and catalog
 
-[`session_configuration`](../src/albedo/daemon/session_configuration.gleam) owns persisted session preferences and selections. [`session_configure`](../src/albedo/daemon/session_configure.gleam) handles model and effort changes and validates the request before applying it. The command and HTTP paths use these owners. Settings groups that change composition are `extensions`, `mcp`, and `capabilities`, as defined by [`settings.composes`](../src/albedo/daemon/settings.gleam).
+[`session_configuration`](../src/albedo/daemon/session_configuration.gleam) owns
+persisted session preferences and selections.
+[`session_configure`](../src/albedo/daemon/session_configure.gleam) handles
+model and effort changes and validates the request before applying it. The
+command and HTTP paths use these owners. Settings groups that change composition
+are `extensions`, `mcp`, and `capabilities`, as defined by
+[`settings.composes`](../src/albedo/daemon/settings.gleam).
 
 ## Persistence and recovery
 
-[`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) uses a home lock and a durable `.settings-recovery` record for grouped changes. Lock holders recover a committed record before reading or writing settings. Recovery publishes destination files sequentially, then removes the record. The lock coordinates participating readers. It does not make the sequence atomic to external filesystem readers. Recovery errors report the failed step without exposing journal bytes, which can contain credentials.
+[`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) uses
+a home lock and a durable `.settings-recovery` record for grouped changes. Lock
+holders recover a committed record before reading or writing settings. Recovery
+publishes destination files sequentially, then removes the record. The lock
+coordinates participating readers. It does not make the sequence atomic to
+external filesystem readers. Recovery errors report the failed step without
+exposing journal bytes, which can contain credentials.
 
-The [HTTP settings contract](../docs/http-api-design.md#shared-settings) defines caller-visible updates. [API architecture](../docs/http-api-architecture.md#settings-crash-recovery) explains the commit and recovery sequence. [Home-manager activation](../docs/home-manager.md#activate-with-the-daemon-stopped) merges native files under a different procedure.
+The [HTTP settings contract](../docs/http-api-design.md#shared-settings) defines
+caller-visible updates.
+[API architecture](../docs/http-api-architecture.md#settings-crash-recovery)
+explains the commit and recovery sequence.
+[Home-manager activation](../docs/home-manager.md#activate-with-the-daemon-stopped)
+merges native files under a different procedure.
 
 ## Related pages
 

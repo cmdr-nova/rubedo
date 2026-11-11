@@ -1,8 +1,24 @@
 %% Bounded subscriber queues. Publishers admit directly into ETS; subscriber
 %% mailboxes carry only a coalesced wake, never event payloads.
 -module(albedo_bus).
--export([subscribe_filtered/3, unsubscribe/1, filter_revision/1, set_filter/3, drain/1, rearm/2, publish/1, publish_invalidate/2, publish_activity/2, publish_mail/3, has_subscribers/0,
-         mark_running/2, running/1, forget/2, register_progress/3, progress/2]).
+-export([
+    subscribe_filtered/3,
+    unsubscribe/1,
+    filter_revision/1,
+    set_filter/3,
+    drain/1,
+    rearm/2,
+    publish/1,
+    publish_invalidate/2,
+    publish_activity/2,
+    publish_mail/3,
+    has_subscribers/0,
+    mark_running/2,
+    running/1,
+    forget/2,
+    register_progress/3,
+    progress/2
+]).
 
 -define(TABLE, albedo_bus).
 -define(QUEUES, albedo_bus_queues).
@@ -24,7 +40,8 @@ subscribe_filtered(Owner, Notify, Sessions) ->
             {'DOWN', Monitor, process, Owner, _} ->
                 ets:delete(?TABLE, Ref),
                 ets:delete(?QUEUES, Ref);
-            stop -> erlang:demonitor(Monitor, [flush])
+            stop ->
+                erlang:demonitor(Monitor, [flush])
         end
     end),
     receive
@@ -47,13 +64,15 @@ has_subscribers() ->
 
 publish(Event) ->
     case ets:whereis(?TABLE) of
-        undefined -> nil;
+        undefined ->
+            nil;
         _ ->
             lists:foreach(
                 fun({Ref, {_Owner, Notify, Control, _Filter}}) ->
                     admit(Ref, Event, byte_size(Event), true, Notify, Control, ?CAS_ATTEMPTS)
                 end,
-                ets:tab2list(?TABLE)),
+                ets:tab2list(?TABLE)
+            ),
             nil
     end.
 
@@ -63,18 +82,21 @@ publish(Event) ->
 %% with the collection's exact members.
 publish_invalidate(Event, Sessions) ->
     case ets:whereis(?TABLE) of
-        undefined -> nil;
+        undefined ->
+            nil;
         _ ->
             lists:foreach(
                 fun({Ref, {_Owner, Notify, Control, _Filter}}) ->
                     widen_filter(Ref, Sessions, Notify, Control, ?CAS_ATTEMPTS),
                     admit(Ref, Event, byte_size(Event), true, Notify, Control, ?CAS_ATTEMPTS)
                 end,
-                ets:tab2list(?TABLE)),
+                ets:tab2list(?TABLE)
+            ),
             nil
     end.
 
-widen_filter(Ref, _Sessions, Notify, Control, 0) -> overflow(Ref, Notify, Control);
+widen_filter(Ref, _Sessions, Notify, Control, 0) ->
+    overflow(Ref, Notify, Control);
 widen_filter(Ref, Sessions, Notify, Control, Attempts) ->
     case ets:lookup(?TABLE, Ref) of
         [{Ref, {Owner, Notify, Control, {Revision, Filter}} = Previous}] ->
@@ -87,7 +109,8 @@ widen_filter(Ref, Sessions, Notify, Control, Attempts) ->
                 1 -> ok;
                 _ -> widen_filter(Ref, Sessions, Notify, Control, Attempts - 1)
             end;
-        [] -> ok
+        [] ->
+            ok
     end.
 
 %% Capture before reading the collection, not after. An invalidation that
@@ -107,20 +130,29 @@ set_filter({Ref, _Watcher}, Revision, Sessions) ->
             ets:select_replace(?TABLE, [
                 {{Ref, '$1'}, [{'=:=', '$1', {const, Previous}}], [{const, {Ref, Next}}]}
             ]);
-        _ -> ok
+        _ ->
+            ok
     end,
     nil.
 
 publish_activity(Session, Event) ->
     case ets:whereis(?TABLE) of
-        undefined -> nil;
+        undefined ->
+            nil;
         _ ->
-            lists:foreach(fun({Ref, {_Owner, Notify, Control, {_Revision, Filter}}}) ->
-                case maps:is_key(Session, Filter) of
-                    true -> admit(Ref, Event, byte_size(Event), false, Notify, Control, ?CAS_ATTEMPTS);
-                    false -> ok
-                end
-            end, ets:tab2list(?TABLE)),
+            lists:foreach(
+                fun({Ref, {_Owner, Notify, Control, {_Revision, Filter}}}) ->
+                    case maps:is_key(Session, Filter) of
+                        true ->
+                            admit(
+                                Ref, Event, byte_size(Event), false, Notify, Control, ?CAS_ATTEMPTS
+                            );
+                        false ->
+                            ok
+                    end
+                end,
+                ets:tab2list(?TABLE)
+            ),
             nil
     end.
 
@@ -128,16 +160,28 @@ publish_activity(Session, Event) ->
 %% mail never consumes a filtered subscriber's bounded queue.
 publish_mail(Sender, Recipient, Event) ->
     case ets:whereis(?TABLE) of
-        undefined -> nil;
+        undefined ->
+            nil;
         _ ->
-            lists:foreach(fun({Ref, {_Owner, Notify, Control, {_Revision, Filter}}}) ->
-                Interested = maps:is_key(Recipient, Filter)
-                    orelse case Sender of {some, Id} -> maps:is_key(Id, Filter); _ -> false end,
-                case Interested of
-                    true -> admit(Ref, Event, byte_size(Event), false, Notify, Control, ?CAS_ATTEMPTS);
-                    false -> ok
-                end
-            end, ets:tab2list(?TABLE)),
+            lists:foreach(
+                fun({Ref, {_Owner, Notify, Control, {_Revision, Filter}}}) ->
+                    Interested =
+                        maps:is_key(Recipient, Filter) orelse
+                            case Sender of
+                                {some, Id} -> maps:is_key(Id, Filter);
+                                _ -> false
+                            end,
+                    case Interested of
+                        true ->
+                            admit(
+                                Ref, Event, byte_size(Event), false, Notify, Control, ?CAS_ATTEMPTS
+                            );
+                        false ->
+                            ok
+                    end
+                end,
+                ets:tab2list(?TABLE)
+            ),
             nil
     end.
 
@@ -145,23 +189,38 @@ publish_mail(Sender, Recipient, Event) ->
 %% reports it without decoding the encoded events.
 admit(Ref, Event, Size, Invalidates, Notify, Control, Attempts) ->
     case atomics:get(Control, 1) of
-        1 -> ok;
+        1 ->
+            ok;
         0 when Attempts == 0 -> overflow(Ref, Notify, Control);
         0 ->
             case ets:lookup(?QUEUES, Ref) of
-                [] -> ok;
+                [] ->
+                    ok;
                 [{Ref, {Queue, Count, Bytes, Invalidated} = Previous}] ->
                     case Count + 1 > ?EVENT_LIMIT orelse Bytes + Size > ?BYTE_LIMIT of
                         true ->
                             case replace_queue(Ref, Previous, Previous) of
-                                true -> overflow(Ref, Notify, Control);
-                                false -> admit(Ref, Event, Size, Invalidates, Notify, Control, Attempts - 1)
+                                true ->
+                                    overflow(Ref, Notify, Control);
+                                false ->
+                                    admit(
+                                        Ref, Event, Size, Invalidates, Notify, Control, Attempts - 1
+                                    )
                             end;
                         false ->
-                            Next = {queue:in(Event, Queue), Count + 1, Bytes + Size, Invalidated orelse Invalidates},
+                            Next = {
+                                queue:in(Event, Queue),
+                                Count + 1,
+                                Bytes + Size,
+                                Invalidated orelse Invalidates
+                            },
                             case replace_queue(Ref, Previous, Next) of
-                                true -> wake(Notify, Control);
-                                false -> admit(Ref, Event, Size, Invalidates, Notify, Control, Attempts - 1)
+                                true ->
+                                    wake(Notify, Control);
+                                false ->
+                                    admit(
+                                        Ref, Event, Size, Invalidates, Notify, Control, Attempts - 1
+                                    )
                             end
                     end
             end
@@ -172,14 +231,23 @@ admit(Ref, Event, Size, Invalidates, Notify, Control, Attempts) ->
 %% prevents an in-progress admission from recreating an overflowed queue.
 overflow(Ref, Notify, Control) ->
     case atomics:compare_exchange(Control, 1, 0, 1) of
-        ok -> ets:delete(?QUEUES, Ref), wake(Notify, Control);
-        _ -> ok
+        ok ->
+            ets:delete(?QUEUES, Ref),
+            wake(Notify, Control);
+        _ ->
+            ok
     end.
 
 wake(Notify, Control) ->
     case atomics:compare_exchange(Control, 2, 0, 1) of
-        ok -> try Notify() catch _:_ -> ok end;
-        _ -> ok
+        ok ->
+            try
+                Notify()
+            catch
+                _:_ -> ok
+            end;
+        _ ->
+            ok
     end.
 
 replace_queue(Ref, Previous, Next) ->
@@ -195,18 +263,27 @@ drain({Ref, _Watcher}) ->
 
 drain(Ref, Notify, Control, Attempts) ->
     case atomics:get(Control, 1) of
-        1 -> ets:delete(?QUEUES, Ref), overflow;
-        0 when Attempts == 0 -> overflow(Ref, Notify, Control), overflow;
+        1 ->
+            ets:delete(?QUEUES, Ref),
+            overflow;
+        0 when Attempts == 0 ->
+            overflow(Ref, Notify, Control),
+            overflow;
         0 ->
             case ets:lookup(?QUEUES, Ref) of
-                [] -> {batch, [], false};
+                [] ->
+                    {batch, [], false};
                 [{Ref, {Queue, _Count, _Bytes, Invalidated} = Previous}] ->
                     case replace_queue(Ref, Previous, {queue:new(), 0, 0, false}) of
-                        false -> drain(Ref, Notify, Control, Attempts - 1);
+                        false ->
+                            drain(Ref, Notify, Control, Attempts - 1);
                         true ->
                             case atomics:get(Control, 1) of
-                                1 -> ets:delete(?QUEUES, Ref), overflow;
-                                0 -> {batch, queue:to_list(Queue), Invalidated}
+                                1 ->
+                                    ets:delete(?QUEUES, Ref),
+                                    overflow;
+                                0 ->
+                                    {batch, queue:to_list(Queue), Invalidated}
                             end
                     end
             end
@@ -222,11 +299,15 @@ rearm({Ref, _Watcher}, WakeConsumed) ->
                 false -> ok
             end,
             case {atomics:get(Control, 1), ets:lookup(?QUEUES, Ref)} of
-                {1, _} -> wake(Notify, Control);
-                {0, [{Ref, {_Queue, Count, _Bytes, _Invalidated}}]} when Count > 0 -> wake(Notify, Control);
-                _ -> ok
+                {1, _} ->
+                    wake(Notify, Control);
+                {0, [{Ref, {_Queue, Count, _Bytes, _Invalidated}}]} when Count > 0 ->
+                    wake(Notify, Control);
+                _ ->
+                    ok
             end;
-        [] -> ok
+        [] ->
+            ok
     end,
     nil.
 
@@ -245,8 +326,11 @@ running(Session) ->
 
 %% Delayed cleanup from a former owner must preserve its replacement.
 forget(Session, Owner) ->
-    try ets:delete_object(albedo_running, {Session, Owner})
-    catch error:badarg -> ok end,
+    try
+        ets:delete_object(albedo_running, {Session, Owner})
+    catch
+        error:badarg -> ok
+    end,
     nil.
 
 %% Model progress is published by the same session owner as all other live
@@ -255,10 +339,14 @@ register_progress(Session, Owner, Publish) ->
     albedo_registry:register(albedo_session_progress, Session, {Owner, Publish}),
     spawn(fun() ->
         Monitor = erlang:monitor(process, Owner),
-        receive {'DOWN', Monitor, process, Owner, _} ->
-            forget(Session, Owner),
-            try ets:delete_object(albedo_session_progress, {Session, {Owner, Publish}})
-            catch error:badarg -> ok end
+        receive
+            {'DOWN', Monitor, process, Owner, _} ->
+                forget(Session, Owner),
+                try
+                    ets:delete_object(albedo_session_progress, {Session, {Owner, Publish}})
+                catch
+                    error:badarg -> ok
+                end
         end
     end),
     nil.
@@ -270,5 +358,6 @@ progress(Session, Text) ->
                 true -> Publish(Text);
                 false -> nil
             end;
-        _ -> nil
+        _ ->
+            nil
     end.

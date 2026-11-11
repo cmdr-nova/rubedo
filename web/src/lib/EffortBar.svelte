@@ -21,8 +21,8 @@
       role="radio"
       class="tone-{effortTone(id) ?? 'medium'}"
       aria-checked={value === id}
-      onclick={() => onpick(id)}
-    >{id}</button>
+      onclick={() => onpick(id)}>{id}</button
+    >
   {/each}
 </div>
 
@@ -48,7 +48,9 @@
     border: 0;
     border-radius: 6px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .efforts button:hover {
     color: var(--text);
@@ -73,7 +75,11 @@
     --tone: var(--accent);
     --pill-mix: 18%;
     color: var(--tone);
-    background: color-mix(in oklab, var(--tone) var(--pill-mix), var(--surface));
+    background: color-mix(
+      in oklab,
+      var(--tone) var(--pill-mix),
+      var(--surface)
+    );
   }
   .efforts button.tone-none[aria-checked='true'] {
     --tone: var(--muted);
@@ -90,7 +96,8 @@
   .efforts button.tone-high[aria-checked='true'] {
     --tone: oklch(from var(--accent) 0.84 calc(c * 1.45) calc(h + 14));
     --pill-mix: 26%;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 38%, transparent);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--tone) 38%, transparent);
   }
   .efforts button.tone-xhigh[aria-checked='true'] {
     --tone: oklch(from var(--accent) 0.93 calc(c * 1.75) calc(h + 26));
@@ -99,16 +106,24 @@
       inset 0 0 0 1.5px color-mix(in oklab, var(--tone) 68%, transparent),
       0 0 10px color-mix(in oklab, var(--tone) 22%, transparent);
   }
-  :global(:root[data-albedo-theme='light']) .efforts button.tone-low[aria-checked='true'] {
+  :global(:root[data-albedo-theme='light'])
+    .efforts
+    button.tone-low[aria-checked='true'] {
     --tone: oklch(from var(--accent) 0.58 calc(c * 0.7) calc(h - 10));
   }
-  :global(:root[data-albedo-theme='light']) .efforts button.tone-medium[aria-checked='true'] {
+  :global(:root[data-albedo-theme='light'])
+    .efforts
+    button.tone-medium[aria-checked='true'] {
     --tone: oklch(from var(--accent) 0.5 calc(c * 1.05) h);
   }
-  :global(:root[data-albedo-theme='light']) .efforts button.tone-high[aria-checked='true'] {
+  :global(:root[data-albedo-theme='light'])
+    .efforts
+    button.tone-high[aria-checked='true'] {
     --tone: oklch(from var(--accent) 0.43 calc(c * 1.35) calc(h + 12));
   }
-  :global(:root[data-albedo-theme='light']) .efforts button.tone-xhigh[aria-checked='true'] {
+  :global(:root[data-albedo-theme='light'])
+    .efforts
+    button.tone-xhigh[aria-checked='true'] {
     --tone: oklch(from var(--accent) 0.36 calc(c * 1.6) calc(h + 22));
   }
 </style>

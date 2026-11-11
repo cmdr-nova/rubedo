@@ -1,24 +1,61 @@
 -module(albedo_daemon).
 -include_lib("kernel/include/file.hrl").
--export([physical_memory_mb/0,kernel_pressure/0,kernel_pressure/1,set_kernel_pressure/1,set_kernel_budget/1,set_kernel_average/1,defaults/0,default_home/0,refuse_home/1,env/1,free_port/0,bind_failure/1,recorded_webhook_port/1,forget_webhook_port/1,ready/4,os_pid/0,read_config/1,directory/1,shutdown/0,rss/1,collect_idle/0,watch_parent/1,hold/1,http_request/1,build_digest/0,tree_digest/1,seal_build/1]).
-env(Name) -> case os:getenv(binary_to_list(Name)) of false -> <<>>; Value -> unicode:characters_to_binary(Value) end.
+-export([
+    physical_memory_mb/0,
+    kernel_pressure/0, kernel_pressure/1,
+    set_kernel_pressure/1,
+    set_kernel_budget/1,
+    set_kernel_average/1,
+    defaults/0,
+    default_home/0,
+    refuse_home/1,
+    env/1,
+    free_port/0,
+    bind_failure/1,
+    recorded_webhook_port/1,
+    forget_webhook_port/1,
+    ready/4,
+    os_pid/0,
+    read_config/1,
+    directory/1,
+    shutdown/0,
+    rss/1,
+    collect_idle/0,
+    watch_parent/1,
+    hold/1,
+    http_request/1,
+    build_digest/0,
+    tree_digest/1,
+    seal_build/1
+]).
+env(Name) ->
+    case os:getenv(binary_to_list(Name)) of
+        false -> <<>>;
+        Value -> unicode:characters_to_binary(Value)
+    end.
 %% Home and authentication belong to the daemon, including direct starts.
 defaults() ->
     try
-        Absolute = case env(<<"ALBEDO_HOME">>) of
-            <<>> -> default_home();
-            Specified -> filename:absname(Specified)
-        end,
+        Absolute =
+            case env(<<"ALBEDO_HOME">>) of
+                <<>> -> default_home();
+                Specified -> filename:absname(Specified)
+            end,
         ok = filelib:ensure_dir(filename:join(Absolute, <<"daemon.lock">>)),
         ok = file:change_mode(Absolute, 8#700),
-        Token = case env(<<"ALBEDO_TOKEN">>) of
-            <<>> -> binary:encode_hex(crypto:strong_rand_bytes(32), lowercase);
-            Supplied when byte_size(Supplied) >= 32 -> Supplied;
-            _ -> error(token_too_short)
-        end,
+        Token =
+            case env(<<"ALBEDO_TOKEN">>) of
+                <<>> -> binary:encode_hex(crypto:strong_rand_bytes(32), lowercase);
+                Supplied when byte_size(Supplied) >= 32 -> Supplied;
+                _ -> error(token_too_short)
+            end,
         {ok, {Absolute, Token}}
-    catch Class:Reason ->
-        {error, unicode:characters_to_binary(io_lib:format("daemon defaults failed: ~p:~p", [Class, Reason]))}
+    catch
+        Class:Reason ->
+            {error,
+                unicode:characters_to_binary(
+                    io_lib:format("daemon defaults failed: ~p:~p", [Class, Reason])
+                )}
     end.
 
 %% The home a daemon uses when ALBEDO_HOME is unset: ~/.albedo, absolute.
@@ -26,7 +63,11 @@ default_home() ->
     filename:absname(filename:join(unicode:characters_to_binary(os:getenv("HOME")), <<".albedo">>)).
 
 refuse_home(Home) ->
-    io:format(standard_error, "storage is in use by another albedo daemon or maintenance command for ALBEDO_HOME=~ts~n", [Home]),
+    io:format(
+        standard_error,
+        "storage is in use by another albedo daemon or maintenance command for ALBEDO_HOME=~ts~n",
+        [Home]
+    ),
     albedo_standby:flush(),
     albedo_standby:exiting(75),
     erlang:halt(75).
@@ -42,18 +83,22 @@ free_port() ->
 %% listener does.
 bind_failure(Port) ->
     case gen_tcp:listen(Port, [{ip, loopback}, {reuseaddr, true}]) of
-        {ok, Socket} -> ok = gen_tcp:close(Socket), {ok, nil};
-        {error, eaddrinuse} -> {error, address_in_use};
-        {error, Reason} -> {error, {unbindable, unicode:characters_to_binary(inet:format_error(Reason))}}
+        {ok, Socket} ->
+            ok = gen_tcp:close(Socket),
+            {ok, nil};
+        {error, eaddrinuse} ->
+            {error, address_in_use};
+        {error, Reason} ->
+            {error, {unbindable, unicode:characters_to_binary(inet:format_error(Reason))}}
     end.
 %% config.json with each profile's saved apiKey filled in from creds.json.
 %% Returns {error, invalid} when config.json is not a valid JSON object,
 %% and {error, missing} when it is absent or unreadable.
 read_config(Home) ->
     case albedo_credentials:config(Home) of
-      {ok,Config} -> {ok,Config};
-      {error,invalid} -> {error,invalid};
-      {error,_} -> {error,missing}
+        {ok, Config} -> {ok, Config};
+        {error, invalid} -> {error, invalid};
+        {error, _} -> {error, missing}
     end.
 directory(Path) -> filename:pathtype(Path) =:= absolute andalso filelib:is_dir(Path).
 %% The content digest of this daemon's own build: sha256 over the sorted
@@ -68,17 +113,20 @@ build_digest() ->
     case persistent_term:get(albedo_build_digest, none) of
         none ->
             case compute_build_digest() of
-                <<>> -> <<>>;
+                <<>> ->
+                    <<>>;
                 Digest ->
                     persistent_term:put(albedo_build_digest, Digest),
                     Digest
             end;
-        Digest -> Digest
+        Digest ->
+            Digest
     end.
 
 compute_build_digest() ->
     case code:lib_dir(albedo) of
-        {error, _} -> <<>>;
+        {error, _} ->
+            <<>>;
         AppDir ->
             case read_build_seal(AppDir) of
                 {ok, <<Digest:64/binary, $\n>>} ->
@@ -86,7 +134,8 @@ compute_build_digest() ->
                         true -> Digest;
                         false -> tree_digest(AppDir)
                     end;
-                _ -> tree_digest(AppDir)
+                _ ->
+                    tree_digest(AppDir)
             end
     end.
 
@@ -96,7 +145,8 @@ read_build_seal(AppDir) ->
             Result = file:read(File, 66),
             _ = file:close(File),
             Result;
-        Error -> Error
+        Error ->
+            Error
     end.
 
 valid_digest(<<>>) -> true;
@@ -106,12 +156,18 @@ valid_digest(_) -> false.
 %% Builders seal the completed app; remove the sidecar before editing its files.
 seal_build(AppDir) ->
     case tree_digest(AppDir) of
-        <<>> -> {error, unreadable_build};
+        <<>> ->
+            {error, unreadable_build};
         Digest ->
-            ok = file:write_file(filename:join(AppDir, <<".build-digest">>), <<Digest/binary, $\n>>),
+            ok = file:write_file(
+                filename:join(AppDir, <<".build-digest">>), <<Digest/binary, $\n>>
+            ),
             case albedo_extension_cache:write(AppDir, Digest) of
-                ok -> ok;
-                {error, Reason} -> io:format(standard_error, "extension cache not written: ~p~n", [Reason]), ok
+                ok ->
+                    ok;
+                {error, Reason} ->
+                    io:format(standard_error, "extension cache not written: ~p~n", [Reason]),
+                    ok
             end
     end.
 
@@ -125,7 +181,8 @@ tree_digest(AppDir) ->
 %% Every regular file below the given roots, as {RelativePath, AbsolutePath}.
 %% A missing root contributes nothing and any other unreadable path fails the
 %% whole digest, which is the call the CLI's walker makes too.
-build_files([], Acc) -> {ok, Acc};
+build_files([], Acc) ->
+    {ok, Acc};
 build_files([Root | Rest], Acc) ->
     case file:read_file_info(Root) of
         {ok, #file_info{type = directory}} ->
@@ -133,9 +190,12 @@ build_files([Root | Rest], Acc) ->
                 {ok, Files} -> build_files(Rest, Acc ++ Files);
                 {error, _} -> {error, nil}
             end;
-        {ok, _} -> build_files(Rest, Acc);
-        {error, enoent} -> build_files(Rest, Acc);
-        {error, _} -> {error, nil}
+        {ok, _} ->
+            build_files(Rest, Acc);
+        {error, enoent} ->
+            build_files(Rest, Acc);
+        {error, _} ->
+            {error, nil}
     end.
 
 walk_build_tree(Dir, Rel, Acc) ->
@@ -144,7 +204,8 @@ walk_build_tree(Dir, Rel, Acc) ->
         {error, _} -> {error, nil}
     end.
 
-walk_build_entries(_Dir, _Rel, [], Acc) -> {ok, Acc};
+walk_build_entries(_Dir, _Rel, [], Acc) ->
+    {ok, Acc};
 walk_build_entries(Dir, Rel, [Name | Rest], Acc) ->
     Path = filename:join(Dir, Name),
     ChildRel = <<Rel/binary, $/, (unicode:characters_to_binary(Name))/binary>>,
@@ -156,12 +217,15 @@ walk_build_entries(Dir, Rel, [Name | Rest], Acc) ->
             end;
         {ok, #file_info{type = regular}} ->
             walk_build_entries(Dir, Rel, Rest, [{ChildRel, Path} | Acc]);
-        {ok, _} -> walk_build_entries(Dir, Rel, Rest, Acc);
-        {error, _} -> {error, nil}
+        {ok, _} ->
+            walk_build_entries(Dir, Rel, Rest, Acc);
+        {error, _} ->
+            {error, nil}
     end.
 
 hash_build_files(Files) -> hash_build_files(Files, crypto:hash_init(sha256)).
-hash_build_files([], Ctx) -> binary:encode_hex(crypto:hash_final(Ctx), lowercase);
+hash_build_files([], Ctx) ->
+    binary:encode_hex(crypto:hash_final(Ctx), lowercase);
 hash_build_files([{Rel, Path} | Rest], Ctx) ->
     case file:read_file(Path) of
         {ok, Bytes} -> hash_build_files(Rest, crypto:hash_update(Ctx, [Rel, Bytes]));
@@ -170,44 +234,58 @@ hash_build_files([{Rel, Path} | Rest], Ctx) ->
 
 os_pid() -> list_to_integer(os:getpid()).
 
-ready(Home,Port,WebhookPort,Token) ->
-    Record=#{pid=>os_pid(),port=>Port,webhook_port=>WebhookPort,token=>Token,version=>3},
-    Labelled=case os:getenv("ALBEDO_BUILD") of
-        false -> Record;
-        Build -> Record#{build=>unicode:characters_to_binary(Build)}
-    end,
-    write_record(Home, case build_digest() of
-        <<>> -> Labelled;
-        Digest -> Labelled#{digest=>Digest}
-    end).
+ready(Home, Port, WebhookPort, Token) ->
+    Record = #{
+        pid => os_pid(), port => Port, webhook_port => WebhookPort, token => Token, version => 3
+    },
+    Labelled =
+        case os:getenv("ALBEDO_BUILD") of
+            false -> Record;
+            Build -> Record#{build => unicode:characters_to_binary(Build)}
+        end,
+    write_record(
+        Home,
+        case build_digest() of
+            <<>> -> Labelled;
+            Digest -> Labelled#{digest => Digest}
+        end
+    ).
 
 %% The intake port daemon.json still records from this home's last daemon.
 recorded_webhook_port(Home) ->
     try json:decode(element(2, {ok, _} = file:read_file(filename:join(Home, <<"daemon.json">>)))) of
         #{<<"webhook_port">> := Port} when is_integer(Port), Port > 0, Port =< 65535 -> {ok, Port};
         _ -> {error, nil}
-    catch _:_ -> {error, nil}
+    catch
+        _:_ -> {error, nil}
     end.
 
 %% daemon.json without the intake port, once no listener holds it.
 forget_webhook_port(Home) ->
-    case file:read_file(filename:join(Home,<<"daemon.json">>)) of
-        {ok,Data} -> _ = write_record(Home, maps:remove(<<"webhook_port">>, json:decode(Data))), nil;
-        {error,_} -> nil
+    case file:read_file(filename:join(Home, <<"daemon.json">>)) of
+        {ok, Data} ->
+            _ = write_record(Home, maps:remove(<<"webhook_port">>, json:decode(Data))),
+            nil;
+        {error, _} ->
+            nil
     end.
 
-write_record(Home,Record) ->
-    File=filename:join(Home,<<"daemon.json">>), Temp= <<File/binary,".tmp">>,
-    case file:write_file(Temp,json:encode(Record),[write,sync]) of
-      ok ->
-        case file:change_mode(Temp,8#600) of
-          ok -> case file:rename(Temp,File) of
-            ok -> {ok,nil};
-            {error,Reason} -> {error,atom_to_binary(Reason)}
-          end;
-          {error,Reason} -> {error,atom_to_binary(Reason)}
-        end;
-      {error,Reason} -> {error,atom_to_binary(Reason)}
+write_record(Home, Record) ->
+    File = filename:join(Home, <<"daemon.json">>),
+    Temp = <<File/binary, ".tmp">>,
+    case file:write_file(Temp, json:encode(Record), [write, sync]) of
+        ok ->
+            case file:change_mode(Temp, 8#600) of
+                ok ->
+                    case file:rename(Temp, File) of
+                        ok -> {ok, nil};
+                        {error, Reason} -> {error, atom_to_binary(Reason)}
+                    end;
+                {error, Reason} ->
+                    {error, atom_to_binary(Reason)}
+            end;
+        {error, Reason} ->
+            {error, atom_to_binary(Reason)}
     end.
 %% Called once the drain has closed every session, kernel and store. What
 %% init:stop() would still do is take the VM down application by application,
@@ -218,15 +296,24 @@ write_record(Home,Record) ->
 %% the program reports the VM's disappearance into the log.
 shutdown() ->
     _ = albedo_code:cleanup(),
-    _ = try supervisor:terminate_child(os_mon_sup, cpu_sup) catch exit:_ -> ok end,
-    _ = [logger_std_h:filesync(Id)
-         || #{id := Id, module := logger_std_h} <- logger:get_handler_config()],
+    _ =
+        try
+            supervisor:terminate_child(os_mon_sup, cpu_sup)
+        catch
+            exit:_ -> ok
+        end,
+    _ = [
+        logger_std_h:filesync(Id)
+     || #{id := Id, module := logger_std_h} <- logger:get_handler_config()
+    ],
     albedo_standby:flush(),
     erlang:halt(0).
 
 %% Keeps the home lock connection reachable; a collected connection closes and
 %% releases the lock.
-hold(Connection) -> put(albedo_home_lock, Connection), nil.
+hold(Connection) ->
+    put(albedo_home_lock, Connection),
+    nil.
 
 %% Stop when the process named by Parent exits, so a killed test runner cannot leave
 %% its detached daemon behind, and say so in the log. The sh loop also ends if this
@@ -234,20 +321,33 @@ hold(Connection) -> put(albedo_home_lock, Connection), nil.
 watch_parent(Parent) ->
     case string:to_integer(Parent) of
         {Pid, <<>>} when Pid > 0 ->
-            Script = "while kill -0 " ++ integer_to_list(Pid) ++ " 2>/dev/null && kill -0 $PPID 2>/dev/null; do sleep 1; done",
+            Script =
+                "while kill -0 " ++ integer_to_list(Pid) ++
+                    " 2>/dev/null && kill -0 $PPID 2>/dev/null; do sleep 1; done",
             spawn(fun() ->
-                Port = open_port({spawn_executable, "/bin/sh"}, [{args, ["-c", Script]}, exit_status, hide]),
+                Port = open_port({spawn_executable, "/bin/sh"}, [
+                    {args, ["-c", Script]}, exit_status, hide
+                ]),
                 receive
                     {Port, {exit_status, 0}} ->
-                        io:format(standard_error, "stopping: parent process ~b (ALBEDO_PARENT_PID) exited~n", [Pid]);
+                        io:format(
+                            standard_error,
+                            "stopping: parent process ~b (ALBEDO_PARENT_PID) exited~n",
+                            [Pid]
+                        );
                     {Port, {exit_status, Status}} ->
-                        io:format(standard_error, "stopping: the watch on parent process ~b ended with status ~b~n", [Pid, Status])
+                        io:format(
+                            standard_error,
+                            "stopping: the watch on parent process ~b ended with status ~b~n",
+                            [Pid, Status]
+                        )
                 end,
                 albedo_code:cleanup(),
                 init:stop()
             end),
             nil;
-        _ -> nil
+        _ ->
+            nil
     end.
 
 %% Collect every waiting process whose heap has grown past 1 MB. A long-lived
@@ -255,22 +355,28 @@ watch_parent(Parent) ->
 %% collection shrinks it to what it holds, so the allocator can give the rest
 %% back. Run from the maintenance sweep, never from an actor's own loop.
 collect_idle() ->
-    [erlang:garbage_collect(Pid)
+    [
+        erlang:garbage_collect(Pid)
      || Pid <- erlang:processes(),
         [{status, waiting}, {message_queue_len, 0}, {total_heap_size, Words}] <-
             [erlang:process_info(Pid, [status, message_queue_len, total_heap_size])],
-        Words * erlang:system_info(wordsize) > 1048576],
+        Words * erlang:system_info(wordsize) > 1048576
+    ],
     nil.
 
 %% Resident memory of live kernels, in kibibytes. One ps per sweep, never per session;
 %% a pid ps does not report is simply absent from the result.
-rss([]) -> [];
+rss([]) ->
+    [];
 rss(Pids) ->
     Args = ["-o", "pid=,rss=", "-p", lists:join(",", [integer_to_list(P) || P <- Pids])],
     case os:find_executable("ps") of
-        false -> [];
+        false ->
+            [];
         Ps ->
-            Port = open_port({spawn_executable, Ps}, [{args, Args}, binary, exit_status, stderr_to_stdout, hide]),
+            Port = open_port({spawn_executable, Ps}, [
+                {args, Args}, binary, exit_status, stderr_to_stdout, hide
+            ]),
             collect_rss(Port, [])
     end.
 
@@ -279,40 +385,63 @@ collect_rss(Port, Chunks) ->
         {Port, {data, Chunk}} -> collect_rss(Port, [Chunk | Chunks]);
         {Port, {exit_status, _}} -> parse_rss(iolist_to_binary(lists:reverse(Chunks)))
     after 5000 ->
-        try port_close(Port) catch _:_ -> ok end,
+        try
+            port_close(Port)
+        catch
+            _:_ -> ok
+        end,
         []
     end.
 
 parse_rss(Output) ->
-    [{P, K} || Line <- binary:split(Output, <<"\n">>, [global, trim_all]),
-               {P, K} <- [pair(binary:split(string:trim(Line), <<" ">>, [global, trim_all]))],
-               is_integer(P), is_integer(K)].
+    [
+        {P, K}
+     || Line <- binary:split(Output, <<"\n">>, [global, trim_all]),
+        {P, K} <- [pair(binary:split(string:trim(Line), <<" ">>, [global, trim_all]))],
+        is_integer(P),
+        is_integer(K)
+    ].
 
 pair([Pid, Kb]) ->
-    try {binary_to_integer(Pid), binary_to_integer(Kb)} catch _:_ -> {nil, nil} end;
-pair(_) -> {nil, nil}.
+    try
+        {binary_to_integer(Pid), binary_to_integer(Kb)}
+    catch
+        _:_ -> {nil, nil}
+    end;
+pair(_) ->
+    {nil, nil}.
 
 %% An admitted HTTP request can outlive the worker/store it was handed just
 %% before shutdown. Only that call transport failure becomes an unavailable
 %% response; application errors retain their original class and stacktrace.
 http_request(Handle) ->
-    try {ok, Handle()}
+    try
+        {ok, Handle()}
     catch
-        error:#{module := <<"gleam/erlang/process">>,
-                function := <<"perform_call">>,
-                message := Message}=Reason:Stack ->
+        error:#{
+            module := <<"gleam/erlang/process">>,
+            function := <<"perform_call">>,
+            message := Message
+        } = Reason:Stack ->
             case Message of
-                <<"callee exited: ",_/binary>> -> {error,unavailable(Message,Stack)};
-                <<"Callee subject had no owner">> -> {error,unavailable(Message,Stack)};
-                <<"callee did not send reply before timeout">> -> {error,unavailable(Message,Stack)};
-                _ -> erlang:raise(error,Reason,Stack)
+                <<"callee exited: ", _/binary>> ->
+                    {error, unavailable(Message, Stack)};
+                <<"Callee subject had no owner">> ->
+                    {error, unavailable(Message, Stack)};
+                <<"callee did not send reply before timeout">> ->
+                    {error, unavailable(Message, Stack)};
+                _ ->
+                    erlang:raise(error, Reason, Stack)
             end
     end.
 
 %% The failed call and the albedo functions on the stack that made it.
 unavailable(Message, Stack) ->
-    Callers = [io_lib:format("~s:~s", [M, F]) || {M, F, _, _} <- Stack,
-               lists:prefix("albedo@", atom_to_list(M))],
+    Callers = [
+        io_lib:format("~s:~s", [M, F])
+     || {M, F, _, _} <- Stack,
+        lists:prefix("albedo@", atom_to_list(M))
+    ],
     case Callers of
         [] -> Message;
         _ -> unicode:characters_to_binary([Message, " in ", lists:join(" < ", Callers)])
@@ -328,14 +457,16 @@ physical_memory_mb() ->
                         {match, [Kb]} -> list_to_integer(Kb) div 1024;
                         nomatch -> 0
                     end;
-                _ -> 0
+                _ ->
+                    0
             end;
         {unix, darwin} ->
             case string:to_integer(os:cmd("sysctl -n hw.memsize")) of
                 {Bytes, _} when is_integer(Bytes) -> Bytes div (1024 * 1024);
                 _ -> 0
             end;
-        _ -> 0
+        _ ->
+            0
     end.
 
 %% Whether live kernels are near the kernel memory budget. The maintenance
@@ -353,7 +484,8 @@ pressure_cells() ->
             atomics:put(Cells, ?AVERAGE_KB, 30 * 1024),
             persistent_term:put(albedo_kernel_pressure, Cells),
             Cells;
-        Cells -> Cells
+        Cells ->
+            Cells
     end.
 
 kernel_pressure() -> atomics:get(pressure_cells(), ?PRESSED) =:= 1.
@@ -361,14 +493,26 @@ kernel_pressure() -> atomics:get(pressure_cells(), ?PRESSED) =:= 1.
 kernel_pressure(Live) ->
     Cells = pressure_cells(),
     Budget = atomics:get(Cells, ?BUDGET_KB),
-    atomics:get(Cells, ?PRESSED) =:= 1 orelse Budget =:= 0
-        orelse Live * atomics:get(Cells, ?AVERAGE_KB) * 10 > Budget * 9.
+    atomics:get(Cells, ?PRESSED) =:= 1 orelse Budget =:= 0 orelse
+        Live * atomics:get(Cells, ?AVERAGE_KB) * 10 > Budget * 9.
 
 set_kernel_pressure(Pressed) ->
-    atomics:put(pressure_cells(), ?PRESSED, case Pressed of true -> 1; false -> 0 end),
+    atomics:put(
+        pressure_cells(),
+        ?PRESSED,
+        case Pressed of
+            true -> 1;
+            false -> 0
+        end
+    ),
     nil.
 
-set_kernel_budget(Kb) -> atomics:put(pressure_cells(), ?BUDGET_KB, Kb), nil.
+set_kernel_budget(Kb) ->
+    atomics:put(pressure_cells(), ?BUDGET_KB, Kb),
+    nil.
 
-set_kernel_average(Kb) when Kb > 0 -> atomics:put(pressure_cells(), ?AVERAGE_KB, Kb), nil;
-set_kernel_average(_) -> nil.
+set_kernel_average(Kb) when Kb > 0 ->
+    atomics:put(pressure_cells(), ?AVERAGE_KB, Kb),
+    nil;
+set_kernel_average(_) ->
+    nil.

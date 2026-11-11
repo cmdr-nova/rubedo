@@ -1,6 +1,21 @@
 %% Hold a real connection until the HTTP scenario explicitly releases it.
 -module(albedo_storage_concurrency_probe).
--export([idle_report/1, hold_snapshot/1, hold_writer/1, release/0, reader_cache_growth/0, hold_writer_tick/1, hold_readers/1, kernel_waiting/1, queued/2, fill_wal/0, tiny_write/1, wal_path/0, grow_wal/0, pulse/0]).
+-export([
+    idle_report/1,
+    hold_snapshot/1,
+    hold_writer/1,
+    release/0,
+    reader_cache_growth/0,
+    hold_writer_tick/1,
+    hold_readers/1,
+    kernel_waiting/1,
+    queued/2,
+    fill_wal/0,
+    tiny_write/1,
+    wal_path/0,
+    grow_wal/0,
+    pulse/0
+]).
 
 hold_snapshot(Path) -> start(snapshot, Path).
 hold_readers(Path) -> start(readers, Path).
@@ -11,15 +26,23 @@ start(Kind, Path) ->
     {Pid, Monitor} = spawn_monitor(fun() -> gate(Kind, Path, Parent) end),
     true = register(albedo_storage_concurrency_gate, Pid),
     receive
-        {ready, Pid} -> demonitor(Monitor, [flush]), <<"ready">>;
-        {'DOWN', Monitor, process, Pid, Reason} -> error({gate_failed, Reason})
-    after 10000 -> exit(Pid, kill), error(gate_start_timeout)
+        {ready, Pid} ->
+            demonitor(Monitor, [flush]),
+            <<"ready">>;
+        {'DOWN', Monitor, process, Pid, Reason} ->
+            error({gate_failed, Reason})
+    after 10000 ->
+        exit(Pid, kill),
+        error(gate_start_timeout)
     end.
 
 release() ->
     case whereis(albedo_storage_concurrency_gate) of
-        undefined -> <<"absent">>;
-        Pid -> Pid ! release, <<"released">>
+        undefined ->
+            <<"absent">>;
+        Pid ->
+            Pid ! release,
+            <<"released">>
     end.
 
 gate(Kind, Path, Parent) ->
@@ -29,22 +52,39 @@ gate(Kind, Path, Parent) ->
     Callback = fun(Db) ->
         {ok, nil} = 'albedo@daemon@store':exec(Db, <<"SELECT COUNT(*) FROM sessions">>),
         Gate ! {entered, self()},
-        receive {release, Ref} -> nil after 60000 -> error(gate_timeout) end
+        receive
+            {release, Ref} -> nil
+        after 60000 -> error(gate_timeout)
+        end
     end,
-    Count = case Kind of readers -> 4; _ -> 1 end,
-    Workers = [spawn_monitor(fun() -> run(Kind, Ledger, Callback) end)
-        || _ <- lists:seq(1, Count)],
-    Owners = [receive
-        {entered, Owner} -> Owner;
-        {'DOWN', _, process, _, Reason} -> error({callback_failed, Reason})
-    end || _ <- Workers],
+    Count =
+        case Kind of
+            readers -> 4;
+            _ -> 1
+        end,
+    Workers = [
+        spawn_monitor(fun() -> run(Kind, Ledger, Callback) end)
+     || _ <- lists:seq(1, Count)
+    ],
+    Owners = [
+        receive
+            {entered, Owner} -> Owner;
+            {'DOWN', _, process, _, Reason} -> error({callback_failed, Reason})
+        end
+     || _ <- Workers
+    ],
     ok = file:write_file(Path, <<"ready\n">>),
     Parent ! {ready, self()},
-    receive release -> [Owner ! {release, Ref} || Owner <- Owners] end,
-    [receive
-        {'DOWN', Monitor, process, Worker, normal} -> ok;
-        {'DOWN', Monitor, process, Worker, Reason1} -> error({callback_failed, Reason1})
-    end || {Worker, Monitor} <- Workers],
+    receive
+        release -> [Owner ! {release, Ref} || Owner <- Owners]
+    end,
+    [
+        receive
+            {'DOWN', Monitor, process, Worker, normal} -> ok;
+            {'DOWN', Monitor, process, Worker, Reason1} -> error({callback_failed, Reason1})
+        end
+     || {Worker, Monitor} <- Workers
+    ],
     file:delete(Path).
 
 run(readers, Ledger, Callback) ->
@@ -54,7 +94,9 @@ run(snapshot, Ledger, Callback) ->
 run(writer, Ledger, Callback) ->
     'albedo@daemon@store':query(Ledger, fun(Db) ->
         {ok, nil} = 'albedo@daemon@store':exec(Db, <<"BEGIN IMMEDIATE">>),
-        {ok, nil} = 'albedo@daemon@store':exec(Db, <<"UPDATE sessions SET title='uncommitted storage gate'">>),
+        {ok, nil} = 'albedo@daemon@store':exec(
+            Db, <<"UPDATE sessions SET title='uncommitted storage gate'">>
+        ),
         Callback(Db),
         {ok, nil} = 'albedo@daemon@store':exec(Db, <<"ROLLBACK">>)
     end).
@@ -63,33 +105,50 @@ run(writer, Ledger, Callback) ->
 reader_cache_growth() ->
     Ledger = ledger(),
     {ok, nil} = 'albedo@daemon@store':query(Ledger, fun(Db) ->
-        'albedo@daemon@store':exec(Db, <<"CREATE TABLE storage_cache_fixture(payload BLOB); WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<100000) INSERT INTO storage_cache_fixture SELECT zeroblob(128) FROM ids;">>)
+        'albedo@daemon@store':exec(
+            Db,
+            <<"CREATE TABLE storage_cache_fixture(payload BLOB); WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<100000) INSERT INTO storage_cache_fixture SELECT zeroblob(128) FROM ids;">>
+        )
     end),
-    [begin
-        {ok, _} = 'albedo@daemon@store':snapshot(Ledger, fun(Db) ->
-            sqlight_ffi:query(<<"SELECT name FROM sqlite_schema">>, Db, [])
-        end)
-    end || _ <- lists:seq(1, 12)],
+    [
+        begin
+            {ok, _} = 'albedo@daemon@store':snapshot(Ledger, fun(Db) ->
+                sqlight_ffi:query(<<"SELECT name FROM sqlite_schema">>, Db, [])
+            end)
+        end
+     || _ <- lists:seq(1, 12)
+    ],
     #{pagecache_overflow := #{used := Before}} = esqlite3:status(),
-    [begin
-        {ok, [{12800000}]} = 'albedo@daemon@store':snapshot(Ledger, fun(Db) ->
-            sqlight_ffi:query(<<"SELECT SUM(length(payload)) FROM storage_cache_fixture">>, Db, [])
-        end)
-    end || _ <- lists:seq(1, 12)],
+    [
+        begin
+            {ok, [{12800000}]} = 'albedo@daemon@store':snapshot(Ledger, fun(Db) ->
+                sqlight_ffi:query(
+                    <<"SELECT SUM(length(payload)) FROM storage_cache_fixture">>, Db, []
+                )
+            end)
+        end
+     || _ <- lists:seq(1, 12)
+    ],
     #{pagecache_overflow := #{used := After}} = esqlite3:status(),
-    json:encode(#{before => Before, after_read => After, growth => After-Before}).
+    json:encode(#{before => Before, after_read => After, growth => After - Before}).
 
 hold_writer_tick(Path) ->
     _ = hold_writer(Path),
-    [Name] = [Candidate || Candidate <- registered(),
-        lists:prefix("albedo_registry", atom_to_list(Candidate))],
+    [Name] = [
+        Candidate
+     || Candidate <- registered(),
+        lists:prefix("albedo_registry", atom_to_list(Candidate))
+    ],
     Subject = 'gleam@erlang@process':named_subject(Name),
     'gleam@erlang@process':send(Subject, schedule_tick),
     <<"queued">>.
 
 ledger() ->
-    [Name] = [Candidate || Candidate <- registered(),
-        lists:prefix("albedo_registry", atom_to_list(Candidate))],
+    [Name] = [
+        Candidate
+     || Candidate <- registered(),
+        lists:prefix("albedo_registry", atom_to_list(Candidate))
+    ],
     Registry = 'gleam@erlang@process':named_subject(Name),
     {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
     'albedo@harness@runtime':ledger(Runtime).
@@ -105,15 +164,21 @@ kernel_waiting(Kernel) ->
     await_kernel(Kernel, erlang:monotonic_time(millisecond) + 10000).
 
 await_kernel(Kernel, Deadline) ->
-    Waiting = [Pid || Pid <- processes(),
+    Waiting = [
+        Pid
+     || Pid <- processes(),
         proc_lib:get_label(Pid) =:= {albedo_kernel, Kernel},
         {current_stacktrace, Stack} <- [process_info(Pid, current_stacktrace)],
-        lists:any(fun({Module, _, _, _}) -> Module =:= 'albedo@daemon@store' end, Stack)],
+        lists:any(fun({Module, _, _, _}) -> Module =:= 'albedo@daemon@store' end, Stack)
+    ],
     case Waiting of
-        [_] -> <<"waiting">>;
+        [_] ->
+            <<"waiting">>;
         [] ->
             case erlang:monotonic_time(millisecond) < Deadline of
-                true -> receive after 10 -> await_kernel(Kernel, Deadline) end;
+                true -> receive
+                    after 10 -> await_kernel(Kernel, Deadline)
+                    end;
                 false -> error(kernel_did_not_wait_for_writer)
             end
     end.
@@ -121,20 +186,32 @@ await_kernel(Kernel, Deadline) ->
 %% Wait until Count runs whose callback names Pattern are queued behind the
 %% held writer.
 queued(Pattern, Count) ->
-    await_queued('albedo@daemon@store':owner(ledger()), Pattern, Count,
-        erlang:monotonic_time(millisecond) + 10000).
+    await_queued(
+        'albedo@daemon@store':owner(ledger()),
+        Pattern,
+        Count,
+        erlang:monotonic_time(millisecond) + 10000
+    ).
 
 await_queued(Writer, Pattern, Count, Deadline) ->
     {messages, Messages} = process_info(Writer, messages),
     %% A subject's message arrives as {Tag, Message}.
-    Queued = [Callback || {_, Run} <- Messages, is_tuple(Run),
-        element(1, Run) =:= run, Callback <- [element(3, Run)],
-        binary:match(Callback, Pattern) =/= nomatch],
+    Queued = [
+        Callback
+     || {_, Run} <- Messages,
+        is_tuple(Run),
+        element(1, Run) =:= run,
+        Callback <- [element(3, Run)],
+        binary:match(Callback, Pattern) =/= nomatch
+    ],
     case length(Queued) >= Count of
-        true -> <<"queued">>;
+        true ->
+            <<"queued">>;
         false ->
             case erlang:monotonic_time(millisecond) < Deadline of
-                true -> receive after 10 -> await_queued(Writer, Pattern, Count, Deadline) end;
+                true -> receive
+                    after 10 -> await_queued(Writer, Pattern, Count, Deadline)
+                    end;
                 false -> error({never_queued, Pattern, length(Queued)})
             end
     end.
@@ -144,32 +221,48 @@ await_queued(Writer, Pattern, Count, Deadline) ->
 fill_wal() ->
     'albedo@daemon@store':query(ledger(), fun(Db) ->
         {ok, [{Automatic}]} = sqlight_ffi:query(<<"PRAGMA wal_autocheckpoint">>, Db, []),
-        {ok, nil} = 'albedo@daemon@store':exec(Db, <<"PRAGMA wal_autocheckpoint=0; CREATE TABLE storage_sync_fixture(payload BLOB); INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000));">>),
-        {ok, nil} = 'albedo@daemon@store':exec(Db, iolist_to_binary([<<"PRAGMA wal_autocheckpoint=">>, integer_to_binary(Automatic)])),
+        {ok, nil} = 'albedo@daemon@store':exec(
+            Db,
+            <<"PRAGMA wal_autocheckpoint=0; CREATE TABLE storage_sync_fixture(payload BLOB); INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000));">>
+        ),
+        {ok, nil} = 'albedo@daemon@store':exec(
+            Db, iolist_to_binary([<<"PRAGMA wal_autocheckpoint=">>, integer_to_binary(Automatic)])
+        ),
         <<"filled">>
     end).
 
 tiny_write(Path) ->
     Ledger = ledger(),
     spawn(fun() ->
-        {ok, nil} = 'albedo@daemon@store':write(Ledger,
-            <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>, []),
+        {ok, nil} = 'albedo@daemon@store':write(
+            Ledger,
+            <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>,
+            []
+        ),
         ok = file:write_file(Path, <<"committed">>)
     end),
     <<"started">>.
 
 wal_path() ->
     'albedo@daemon@store':snapshot(ledger(), fun(Db) ->
-        {ok, [{Path}]} = sqlight_ffi:query(<<"SELECT file FROM pragma_database_list WHERE name='main'">>, Db, []),
+        {ok, [{Path}]} = sqlight_ffi:query(
+            <<"SELECT file FROM pragma_database_list WHERE name='main'">>, Db, []
+        ),
         <<Path/binary, "-wal">>
     end).
 
 grow_wal() ->
-    {ok, nil} = 'albedo@daemon@store':write(ledger(),
-        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000))">>, []),
+    {ok, nil} = 'albedo@daemon@store':write(
+        ledger(),
+        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000))">>,
+        []
+    ),
     <<"grew">>.
 
 pulse() ->
-    {ok, nil} = 'albedo@daemon@store':write(ledger(),
-        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>, []),
+    {ok, nil} = 'albedo@daemon@store':write(
+        ledger(),
+        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>,
+        []
+    ),
     <<"committed">>.

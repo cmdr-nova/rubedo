@@ -1,5 +1,11 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { ApiError, getArtifact, sendMessage, uuidv7, type ArtifactDetail } from './api';
+import {
+  ApiError,
+  getArtifact,
+  sendMessage,
+  uuidv7,
+  type ArtifactDetail,
+} from './api';
 import type { Target } from './board.svelte';
 import { selection } from './tie.svelte';
 
@@ -39,7 +45,12 @@ class Artifacts {
         this.#problems.delete(id);
       })
       .catch((error) => {
-        this.#problems.set(id, error instanceof ApiError && error.status === 404 ? 'this artifact was deleted' : String((error as Error).message ?? error));
+        this.#problems.set(
+          id,
+          error instanceof ApiError && error.status === 404
+            ? 'this artifact was deleted'
+            : String((error as Error).message ?? error),
+        );
       })
       .finally(() => this.#reading.delete(id));
     this.#reading.set(id, next);
@@ -57,8 +68,18 @@ export const artifacts = new Artifacts();
 // What a page says of itself is checked before it is drawn or quoted.
 function rect(value: any): PageRect | null {
   const fields = [value?.x, value?.y, value?.width, value?.height];
-  if (!fields.every((field) => typeof field === 'number' && Number.isFinite(field))) return null;
-  return { x: value.x, y: value.y, width: Math.max(0, value.width), height: Math.max(0, value.height) };
+  if (
+    !fields.every(
+      (field) => typeof field === 'number' && Number.isFinite(field),
+    )
+  )
+    return null;
+  return {
+    x: value.x,
+    y: value.y,
+    width: Math.max(0, value.width),
+    height: Math.max(0, value.height),
+  };
 }
 
 function selector(value: any): value is string {
@@ -67,19 +88,39 @@ function selector(value: any): value is string {
 
 function passage(value: any): PagePassage | undefined {
   const [quote, prefix, suffix] = [value?.exact, value?.prefix, value?.suffix];
-  if (typeof quote !== 'string' || !quote.trim() || typeof prefix !== 'string' || typeof suffix !== 'string') return undefined;
-  return { quote: quote.slice(0, 2000), prefix: prefix.slice(-32), suffix: suffix.slice(0, 32) };
+  if (
+    typeof quote !== 'string' ||
+    !quote.trim() ||
+    typeof prefix !== 'string' ||
+    typeof suffix !== 'string'
+  )
+    return undefined;
+  return {
+    quote: quote.slice(0, 2000),
+    prefix: prefix.slice(-32),
+    suffix: suffix.slice(0, 32),
+  };
 }
 
 function lines(value: any): PageRect[] | null {
-  return Array.isArray(value) ? value.slice(0, 64).flatMap((line) => rect(line) ?? []) : null;
+  return Array.isArray(value)
+    ? value.slice(0, 64).flatMap((line) => rect(line) ?? [])
+    : null;
 }
 
 function pointed(value: any): Pointed | null {
   if (typeof value?.x !== 'number' || typeof value?.y !== 'number') return null;
   const part = rect(value.rect);
-  if (!selector(value.selector) || typeof value.quote !== 'string' || !part) return { x: value.x, y: value.y, selector: null };
-  return { x: value.x, y: value.y, selector: value.selector, quote: value.quote.slice(0, 601), rect: part, passage: passage(value.passage) };
+  if (!selector(value.selector) || typeof value.quote !== 'string' || !part)
+    return { x: value.x, y: value.y, selector: null };
+  return {
+    x: value.x,
+    y: value.y,
+    selector: value.selector,
+    quote: value.quote.slice(0, 601),
+    rect: part,
+    passage: passage(value.passage),
+  };
 }
 
 // The client's palette, as the page's --albedo-* variables. The client's own
@@ -116,7 +157,12 @@ function themeVariables(): Record<string, string> {
 /** How many messages a page may send a minute without a click or key press behind each. */
 const UNPROMPTED_PER_MINUTE = 5;
 
-type Request = { jsonrpc: '2.0'; id?: string | number; method?: string; params?: any };
+type Request = {
+  jsonrpc: '2.0';
+  id?: string | number;
+  method?: string;
+  params?: any;
+};
 
 /** A part of a page, in the page's own pixels. */
 export type PageRect = { x: number; y: number; width: number; height: number };
@@ -128,11 +174,30 @@ export type PagePassage = { quote: string; prefix: string; suffix: string };
  * What the page said is under a point of it: the part a note would be tied
  * to, and when that is only a passage of a larger text, the passage.
  */
-export type Pointed = { x: number; y: number; selector: string; quote: string; rect: PageRect; passage?: PagePassage } | { x: number; y: number; selector: null };
+export type Pointed =
+  | {
+      x: number;
+      y: number;
+      selector: string;
+      quote: string;
+      rect: PageRect;
+      passage?: PagePassage;
+    }
+  | { x: number; y: number; selector: null };
 
 /** How a page knows a passage it reports on. */
-function passageKey(target: { selector: string; quote: string; prefix: string; suffix: string }): string {
-  return JSON.stringify([target.selector, target.prefix, target.quote, target.suffix]);
+function passageKey(target: {
+  selector: string;
+  quote: string;
+  prefix: string;
+  suffix: string;
+}): string {
+  return JSON.stringify([
+    target.selector,
+    target.prefix,
+    target.quote,
+    target.suffix,
+  ]);
 }
 
 /** The bridge of each artifact window on the board, by window id, for notes tied into its page. */
@@ -164,7 +229,12 @@ export class PageHost {
 
   constructor(
     private readonly frame: () => HTMLIFrameElement | undefined,
-    private readonly page: () => { title: string; version: number; session: string | null; theme: 'light' | 'dark' },
+    private readonly page: () => {
+      title: string;
+      version: number;
+      session: string | null;
+      theme: 'light' | 'dark';
+    },
   ) {}
 
   /** Starts over for a page that loaded again. */
@@ -187,14 +257,20 @@ export class PageHost {
     const frame = this.frame();
     if (!frame?.isConnected) return null;
     const rect = frame.getBoundingClientRect();
-    return { rect, scale: frame.clientWidth ? rect.width / frame.clientWidth : 1 };
+    return {
+      rect,
+      scale: frame.clientWidth ? rect.width / frame.clientWidth : 1,
+    };
   }
 
   /** Asks the page what is under a point of the screen; the answer lands in `pointed`. */
   point(x: number, y: number) {
     const box = this.frameBox();
     if (!box) return;
-    this.notify('albedo/point', { x: (x - box.rect.left) / box.scale, y: (y - box.rect.top) / box.scale });
+    this.notify('albedo/point', {
+      x: (x - box.rect.left) / box.scale,
+      y: (y - box.rect.top) / box.scale,
+    });
   }
 
   /** Has the page report where the part a selector names is, now and as it moves. */
@@ -209,14 +285,25 @@ export class PageHost {
     const key = passageKey(target);
     if (!this.#passages.some((watched) => watched.key === key)) {
       const { selector, quote, prefix, suffix } = target;
-      this.#passages = [...this.#passages, { key, selector, quote, prefix, suffix }].slice(-64);
+      this.#passages = [
+        ...this.#passages,
+        { key, selector, quote, prefix, suffix },
+      ].slice(-64);
       this.#follow();
     }
     return key;
   }
 
   #follow() {
-    const passages = this.#passages.map(({ key, selector, quote, prefix, suffix }) => ({ key, selector, exact: quote, prefix, suffix }));
+    const passages = this.#passages.map(
+      ({ key, selector, quote, prefix, suffix }) => ({
+        key,
+        selector,
+        exact: quote,
+        prefix,
+        suffix,
+      }),
+    );
     this.notify('albedo/watch', { selectors: this.#watched, passages });
   }
 
@@ -225,14 +312,24 @@ export class PageHost {
     const box = this.frameBox();
     if (!box) return null;
     const { rect, scale } = box;
-    return new DOMRect(rect.left + part.x * scale, rect.top + part.y * scale, part.width * scale, part.height * scale);
+    return new DOMRect(
+      rect.left + part.x * scale,
+      rect.top + part.y * scale,
+      part.width * scale,
+      part.height * scale,
+    );
   }
 
   receive(event: MessageEvent) {
     const frame = this.frame();
     if (!frame || event.source !== frame.contentWindow) return;
     const message = event.data as Request;
-    if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return;
+    if (
+      !message ||
+      message.jsonrpc !== '2.0' ||
+      typeof message.method !== 'string'
+    )
+      return;
     const { id, method, params } = message;
     switch (method) {
       case 'ui/initialize':
@@ -252,7 +349,10 @@ export class PageHost {
         if (typeof params?.height === 'number') this.height = params.height;
         return;
       case 'albedo/error':
-        this.failures = [...this.failures.slice(-19), String(params?.message ?? 'something failed')];
+        this.failures = [
+          ...this.failures.slice(-19),
+          String(params?.message ?? 'something failed'),
+        ];
         return;
       case 'albedo/wheel':
         return this.#wheel(params);
@@ -277,17 +377,20 @@ export class PageHost {
         return;
       case 'albedo/rects':
         for (const [selector, part] of Object.entries(params?.rects ?? {})) {
-          if (this.#watched.includes(selector)) this.rects.set(selector, rect(part));
+          if (this.#watched.includes(selector))
+            this.rects.set(selector, rect(part));
         }
         for (const [key, found] of Object.entries(params?.passages ?? {})) {
-          if (this.#passages.some((watched) => watched.key === key)) this.passages.set(key, lines(found));
+          if (this.#passages.some((watched) => watched.key === key))
+            this.passages.set(key, lines(found));
         }
         return;
       case 'albedo/selected':
         return this.#selected(params);
       default:
         // tools/call among them: a page cannot reach the agent's tools.
-        if (id !== undefined) this.#fail(id, -32601, `${method} is not available to an artifact`);
+        if (id !== undefined)
+          this.#fail(id, -32601, `${method} is not available to an artifact`);
     }
   }
 
@@ -301,16 +404,32 @@ export class PageHost {
       if (selection.current?.page === this) selection.current = null;
       return;
     }
-    selection.current = { target: { kind: 'passage', window, selector: params.selector, version: this.version, ...found }, page: this, lines: spans };
+    selection.current = {
+      target: {
+        kind: 'passage',
+        window,
+        selector: params.selector,
+        version: this.version,
+        ...found,
+      },
+      page: this,
+      lines: spans,
+    };
   }
 
   /** The theme and colours, for a page that has started or when they change. */
   context() {
-    return { theme: this.page().theme, styles: { variables: themeVariables() } };
+    return {
+      theme: this.page().theme,
+      styles: { variables: themeVariables() },
+    };
   }
 
   notify(method: string, params: unknown) {
-    this.frame()?.contentWindow?.postMessage({ jsonrpc: '2.0', method, params }, '*');
+    this.frame()?.contentWindow?.postMessage(
+      { jsonrpc: '2.0', method, params },
+      '*',
+    );
   }
 
   /** Sends what the guard held, as though the person had asked for each. */
@@ -323,8 +442,15 @@ export class PageHost {
   /** Posts to the chat as the person, headed with the artifact it came from. */
   say(text: string) {
     const { title, version, session } = this.page();
-    if (!session) return Promise.reject(new Error('the chat this artifact came from is gone'));
-    return sendMessage(session, uuidv7(), `From the artifact “${title}” (v${version}):\n\n${text}`);
+    if (!session)
+      return Promise.reject(
+        new Error('the chat this artifact came from is gone'),
+      );
+    return sendMessage(
+      session,
+      uuidv7(),
+      `From the artifact “${title}” (v${version}):\n\n${text}`,
+    );
   }
 
   discard() {
@@ -333,16 +459,27 @@ export class PageHost {
 
   async #message(id: string | number | undefined, params: any) {
     const text = Array.isArray(params?.content)
-      ? params.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join('\n')
+      ? params.content
+          .filter(
+            (part: any) =>
+              part?.type === 'text' && typeof part.text === 'string',
+          )
+          .map((part: any) => part.text)
+          .join('\n')
       : '';
     if (!text.trim()) return this.#fail(id, -32602, 'a message needs text');
-    if (!this.page().session) return this.#fail(id, -32002, 'the chat this artifact came from is gone');
+    if (!this.page().session)
+      return this.#fail(id, -32002, 'the chat this artifact came from is gone');
     if (!params?.gesture) {
       const now = Date.now();
       this.#unprompted = this.#unprompted.filter((at) => now - at < 60_000);
       if (this.#unprompted.length >= UNPROMPTED_PER_MINUTE) {
         this.held = [...this.held, text];
-        return this.#fail(id, -32001, 'held: this page sent several messages by itself, so albedo asks the person first');
+        return this.#fail(
+          id,
+          -32001,
+          'held: this page sent several messages by itself, so albedo asks the person first',
+        );
       }
       this.#unprompted.push(now);
     }
@@ -376,10 +513,18 @@ export class PageHost {
   }
 
   #answer(id: string | number | undefined, result: unknown) {
-    if (id !== undefined) this.frame()?.contentWindow?.postMessage({ jsonrpc: '2.0', id, result }, '*');
+    if (id !== undefined)
+      this.frame()?.contentWindow?.postMessage(
+        { jsonrpc: '2.0', id, result },
+        '*',
+      );
   }
 
   #fail(id: string | number | undefined, code: number, message: string) {
-    if (id !== undefined) this.frame()?.contentWindow?.postMessage({ jsonrpc: '2.0', id, error: { code, message } }, '*');
+    if (id !== undefined)
+      this.frame()?.contentWindow?.postMessage(
+        { jsonrpc: '2.0', id, error: { code, message } },
+        '*',
+      );
   }
 }

@@ -16,15 +16,26 @@
 
   const TILES = 6;
   const OFTEN = 3;
-  const shown = $derived(sessions.list.filter((session) => !session.preferences.archived));
-  const found = $derived(query ? rank(shown, query, (session) => [session.name, place(session.workspace)]) : []);
+  const shown = $derived(
+    sessions.list.filter((session) => !session.preferences.archived),
+  );
+  const found = $derived(
+    query
+      ? rank(shown, query, (session) => [
+          session.name,
+          place(session.workspace),
+        ])
+      : [],
+  );
   const tiles = $derived.by(() => {
     const midnight = new Date().setHours(0, 0, 0, 0);
     const pinned = shown.filter((session) => session.preferences.pinned);
     const often = shown
       .filter((session) => (session.preferences.opens ?? 0) >= OFTEN)
       .sort((a, b) => (b.preferences.opens ?? 0) - (a.preferences.opens ?? 0));
-    const today = shown.filter((session) => (Date.parse(session.activity_at ?? '') || 0) >= midnight);
+    const today = shown.filter(
+      (session) => (Date.parse(session.activity_at ?? '') || 0) >= midnight,
+    );
     return [...new Set([...pinned, ...often, ...today])].slice(0, TILES);
   });
   const rest = $derived(shown.filter((session) => !tiles.includes(session)));
@@ -39,11 +50,17 @@
       {#if tiles.length}
         <div class="tiles">
           {#each tiles as session (session.id)}
-            <button class="tile" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
+            <button
+              class="tile"
+              class:current={session.id === layout.session}
+              onclick={() => boards.openSession(session)}
+            >
               <span class="name">{session.name || 'untitled session'}</span>
               <span class="foot">
                 <span class="where">{sessionPlace(session)}</span>
-                {#if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
+                {#if busy(session)}<LiveFace {session} />{:else}<span
+                    class="when">{ago(session.activity_at)}</span
+                  >{/if}
               </span>
             </button>
           {/each}
@@ -51,27 +68,71 @@
       {/if}
       {#if tiles.length && rest.length}<hr class="dots" />{/if}
       {#each rest as session (session.id)}{@render row(session)}{/each}
-      {#if sessions.loaded && !shown.length}<p class="none">no sessions yet (・ω・)ﾉ</p>{/if}
+      {#if sessions.loaded && !shown.length}<p class="none">
+          no sessions yet (・ω・)ﾉ
+        </p>{/if}
     {/if}
   </div>
 
   <div class="bottom">
     <label class="search">
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-      <input bind:value={query} placeholder="search" aria-label="search sessions" spellcheck="false" autocomplete="off" enterkeyhint="go" onkeydown={(event) => event.key === 'Enter' && found[0] && boards.openSession(found[0])} />
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+        ><circle
+          cx="7"
+          cy="7"
+          r="4.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+        /><path
+          d="M10.5 10.5L14 14"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        /></svg
+      >
+      <input
+        bind:value={query}
+        placeholder="search"
+        aria-label="search sessions"
+        spellcheck="false"
+        autocomplete="off"
+        enterkeyhint="go"
+        onkeydown={(event) =>
+          event.key === 'Enter' && found[0] && boards.openSession(found[0])}
+      />
     </label>
     {#if onnew}
       <button class="new" aria-label="new session" onclick={onnew}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+          ><path
+            d="M8 3.5v9M3.5 8h9"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          /></svg
+        >
       </button>
     {/if}
   </div>
 </div>
 
 {#snippet row(session: Session)}
-  <button class="row" class:current={session.id === layout.session} onclick={() => boards.openSession(session)}>
+  <button
+    class="row"
+    class:current={session.id === layout.session}
+    onclick={() => boards.openSession(session)}
+  >
     <span class="name">{session.name || 'untitled session'}</span>
-    {#if session.moved}<span class="when" title={sessionPlace(session)}>↗ {session.moved.host}</span>{:else if session.move_pending}<span class="when" title={sessionPlace(session)}>moving to {session.move_pending.host} · checklist pending</span>{:else if busy(session)}<LiveFace {session} />{:else}<span class="when">{ago(session.activity_at)}</span>{/if}
+    {#if session.moved}<span class="when" title={sessionPlace(session)}
+        >↗ {session.moved.host}</span
+      >{:else if session.move_pending}<span
+        class="when"
+        title={sessionPlace(session)}
+        >moving to {session.move_pending.host} · checklist pending</span
+      >{:else if busy(session)}<LiveFace {session} />{:else}<span class="when"
+        >{ago(session.activity_at)}</span
+      >{/if}
   </button>
 {/snippet}
 
@@ -173,7 +234,12 @@
     width: 36px;
     height: 6px;
     margin: 0 auto 14px;
-    background: radial-gradient(circle, color-mix(in oklab, var(--text) 22%, transparent) 2.5px, transparent 3px) 0 0 / 12px 6px repeat-x;
+    background: radial-gradient(
+        circle,
+        color-mix(in oklab, var(--text) 22%, transparent) 2.5px,
+        transparent 3px
+      )
+      0 0 / 12px 6px repeat-x;
     border: 0;
   }
   .row .name {
@@ -193,7 +259,8 @@
   .bottom {
     display: flex;
     gap: 8px;
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom) * (1 - var(--keyboard, 0)));
+    padding: 10px 12px
+      calc(10px + env(safe-area-inset-bottom) * (1 - var(--keyboard, 0)));
     background: var(--bg);
     border-radius: 18px 18px 0 0;
   }

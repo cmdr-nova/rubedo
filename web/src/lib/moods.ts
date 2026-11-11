@@ -53,18 +53,55 @@ const fastAnimations: string[][] = [
   ['    ┌( •_•)┘', '   ε┌( •_•)┘', '  ε=┌( •_•)┘', 'ε=ε=┌( •_•)┘'],
   ['   ┏( ^o^)┛', '  ≡┏( ^o^)┛', ' =≡┏( ^o^)┛', '─=≡┏( ^o^)┛'],
   ['    ﾍ( ´∀`)ﾉ', '   εﾍ( ´∀`)ﾉ', '  ε≡ﾍ( ´∀`)ﾉ', 'ε≡ε≡ﾍ( ´∀`)ﾉ'],
-  ['      ( つ•̀ω•́)つ', '     ≡( つ•̀ω•́)つ', '   ─=≡( つ•̀ω•́)つ', '─=≡Σ((( つ•̀ω•́)つ'],
+  [
+    '      ( つ•̀ω•́)つ',
+    '     ≡( つ•̀ω•́)つ',
+    '   ─=≡( つ•̀ω•́)つ',
+    '─=≡Σ((( つ•̀ω•́)つ',
+  ],
   ['    (ง •̀_•́)ง', '   ε(ง •̀_•́)ง', '  ε=(ง •̀_•́)ง', 'ε=ε=(ง •̀_•́)ง'],
   ['    ┏( >_<)┛', '   ε┏( >_<)┛', '  ε=┏( >_<)┛', 'ε=ε=┏( >_<)┛'],
 ];
 
 // An outcome owns a pool of faces and each turn shows one of them.
 const faces: Partial<Record<Mood, string[]>> = {
-  done: ['(˶ᵔ ᵕ ᵔ˶)', '(๑˃ᴗ˂)', 'ヽ(・∀・)ﾉ', '(ᵔᴥᵔ)', '(っ˘ω˘ς)', '(◕‿◕)', '(✿◠‿◠)', '(o´ω｀o)', '☻_☻', 'ᶘ ᵒᴥᵒᶅ'],
+  done: [
+    '(˶ᵔ ᵕ ᵔ˶)',
+    '(๑˃ᴗ˂)',
+    'ヽ(・∀・)ﾉ',
+    '(ᵔᴥᵔ)',
+    '(っ˘ω˘ς)',
+    '(◕‿◕)',
+    '(✿◠‿◠)',
+    '(o´ω｀o)',
+    '☻_☻',
+    'ᶘ ᵒᴥᵒᶅ',
+  ],
   quick: ['(・ω・)ノ', '(｀・ω・´)', '(^_−)☆', '(^▽^)'],
   long: ['(ง ˃ᴗ˂)ง', '(๑˃ᴗ˂)✧', '(ˊᗜˋ*)✧', 'o(≧∀≦)o', '(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧'],
-  tired: ['(￣ー￣;)ゞ', '(・ω・;)ゞ', '( ˘ᴗ˘ )ﾌｩ', '(´-ω-`)zzZ', '_(:3 」∠)_', '(︶ω︶)', '(-＿- )ノ', '(n˘v˘•)¬'],
-  failed: ['(╥﹏╥)', '(｡•︿•｡)', '(っ- ‸ – ς)', '(ಥ﹏ಥ)', '(╥_╥)', '☹_☹', '(ಠ~ಠ)', '(ಡ_ಡ)', '(ತಎತ)', '(ತ_ತ)', '(ಥдಥ)'],
+  tired: [
+    '(￣ー￣;)ゞ',
+    '(・ω・;)ゞ',
+    '( ˘ᴗ˘ )ﾌｩ',
+    '(´-ω-`)zzZ',
+    '_(:3 」∠)_',
+    '(︶ω︶)',
+    '(-＿- )ノ',
+    '(n˘v˘•)¬',
+  ],
+  failed: [
+    '(╥﹏╥)',
+    '(｡•︿•｡)',
+    '(っ- ‸ – ς)',
+    '(ಥ﹏ಥ)',
+    '(╥_╥)',
+    '☹_☹',
+    '(ಠ~ಠ)',
+    '(ಡ_ಡ)',
+    '(ತಎತ)',
+    '(ತ_ತ)',
+    '(ಥдಥ)',
+  ],
   stopped: ['(・_・;)', '(°ロ°)', '(￣□￣;)', '(ಠ_ಠ)', '(°Д°)'],
 };
 
@@ -76,13 +113,16 @@ const PRIME = 1099511628211n;
 
 /** 64-bit FNV-1a over the UTF-8 bytes of s, starting from h, as the Go client computes it. */
 function fnv1a(h: bigint, s: string): bigint {
-  for (const byte of new TextEncoder().encode(s)) h = ((h ^ BigInt(byte)) * PRIME) & MASK;
+  for (const byte of new TextEncoder().encode(s))
+    h = ((h ^ BigInt(byte)) * PRIME) & MASK;
   return h;
 }
 
 /** Chooses from n by seed, salted by the mood, so one turn's picks for different moods do not move in step. */
 function pick(mood: Mood, seed: number, n: number): number {
-  return Number(fnv1a(BigInt.asUintN(64, BigInt(Math.trunc(seed))), mood) % BigInt(n));
+  return Number(
+    fnv1a(BigInt.asUintN(64, BigInt(Math.trunc(seed))), mood) % BigInt(n),
+  );
 }
 
 /** A stable face for a finished turn: the same seed always shows the same face. */
@@ -93,18 +133,29 @@ export function face(mood: Mood, seed: number): string {
 
 /** Only active model/tool work gets the running-face pool. */
 export function hasFastAnimation(mood: Mood): boolean {
-  return mood === 'preparing' || mood === 'thinking' || mood === 'responding' || mood === 'working';
+  return (
+    mood === 'preparing' ||
+    mood === 'thinking' ||
+    mood === 'responding' ||
+    mood === 'working'
+  );
 }
 
 /** The frames of the animation a turn plays for a mood. */
 export function frames(mood: Mood, seed: number, fast = false): string[] {
   const speedy = fast && hasFastAnimation(mood);
-  const pool = speedy ? fastAnimations : animations[mood] ?? animations.working!;
+  const pool = speedy
+    ? fastAnimations
+    : (animations[mood] ?? animations.working!);
   return pool[pick(mood, seed, pool.length)];
 }
 
 /** How a finished turn ended and how long it took. */
-export function outcome(failed: boolean, stopped: boolean, elapsedMs: number): Mood {
+export function outcome(
+  failed: boolean,
+  stopped: boolean,
+  elapsedMs: number,
+): Mood {
   if (stopped) return 'stopped';
   if (failed) return 'failed';
   if (elapsedMs > 10 * 60_000) return 'tired';

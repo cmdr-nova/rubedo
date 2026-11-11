@@ -13,12 +13,27 @@ inspect(Home, Sessions) ->
         %% delays eligibility by less than a second instead of marking a newer file old.
         Cutoff = erlang:system_time(second) - 30 * 24 * 60 * 60,
         Known = sets:from_list(Sessions),
-        {Kernels, OldKernels, _, _} = storage_files(filename:join(Home, <<"kernels">>), kernel, Known, Cutoff),
-        {Backups, OldBackups, RecentBytes, RecentCount} = storage_files(filename:join(Home, <<"backups">>), backup, Known, Cutoff),
+        {Kernels, OldKernels, _, _} = storage_files(
+            filename:join(Home, <<"kernels">>), kernel, Known, Cutoff
+        ),
+        {Backups, OldBackups, RecentBytes, RecentCount} = storage_files(
+            filename:join(Home, <<"backups">>), backup, Known, Cutoff
+        ),
         ShellOutput = shell_output(filename:join(Home, <<"shell-output">>)),
-        Excluded = [<<"kernels">>, <<"backups">>, <<"albedo.sqlite">>, <<"albedo.sqlite-wal">>, <<"albedo.sqlite-shm">>],
-        Other = lists:sum([size_if_regular(filename:join(Home, Name)) || Name <- names(Home), not lists:member(Name, Excluded)]),
-        {ok, {filesystem, OldKernels, OldBackups, DbBytes, Wal, Kernels, Backups, Other, ShellOutput, RecentBytes, RecentCount}}
+        Excluded = [
+            <<"kernels">>,
+            <<"backups">>,
+            <<"albedo.sqlite">>,
+            <<"albedo.sqlite-wal">>,
+            <<"albedo.sqlite-shm">>
+        ],
+        Other = lists:sum([
+            size_if_regular(filename:join(Home, Name))
+         || Name <- names(Home), not lists:member(Name, Excluded)
+        ]),
+        {ok,
+            {filesystem, OldKernels, OldBackups, DbBytes, Wal, Kernels, Backups, Other, ShellOutput,
+                RecentBytes, RecentCount}}
     catch
         throw:{storage_error, Reason} -> {error, Reason}
     end.
@@ -68,21 +83,35 @@ names(Path) ->
 
 storage_files(Dir, Kind, Known, Cutoff) ->
     case directory(Dir) of
-        missing -> {0, [], 0, 0};
+        missing ->
+            {0, [], 0, 0};
         ok ->
-            {Total, Old, Recent, Count} = lists:foldl(fun(Name, {Bytes, Candidates, RecentBytes, RecentCount}) ->
-                Path = filename:join(Dir, Name),
-                case entry_info(Path) of
-                    #file_info{type = regular, size = Size, mtime = Mtime} ->
-                        Eligible = eligible(Kind, Name, Known),
-                        case {Eligible, Mtime < Cutoff, Kind} of
-                            {true, true, _} -> {Bytes + Size, [{file_bytes, Path, Size} | Candidates], RecentBytes, RecentCount};
-                            {true, false, backup} -> {Bytes + Size, Candidates, RecentBytes + Size, RecentCount + 1};
-                            _ -> {Bytes + Size, Candidates, RecentBytes, RecentCount}
-                        end;
-                    _ -> {Bytes, Candidates, RecentBytes, RecentCount}
-                end
-            end, {0, [], 0, 0}, names(Dir)),
+            {Total, Old, Recent, Count} = lists:foldl(
+                fun(Name, {Bytes, Candidates, RecentBytes, RecentCount}) ->
+                    Path = filename:join(Dir, Name),
+                    case entry_info(Path) of
+                        #file_info{type = regular, size = Size, mtime = Mtime} ->
+                            Eligible = eligible(Kind, Name, Known),
+                            case {Eligible, Mtime < Cutoff, Kind} of
+                                {true, true, _} ->
+                                    {
+                                        Bytes + Size,
+                                        [{file_bytes, Path, Size} | Candidates],
+                                        RecentBytes,
+                                        RecentCount
+                                    };
+                                {true, false, backup} ->
+                                    {Bytes + Size, Candidates, RecentBytes + Size, RecentCount + 1};
+                                _ ->
+                                    {Bytes + Size, Candidates, RecentBytes, RecentCount}
+                            end;
+                        _ ->
+                            {Bytes, Candidates, RecentBytes, RecentCount}
+                    end
+                end,
+                {0, [], 0, 0},
+                names(Dir)
+            ),
             {Total, lists:reverse(Old), Recent, Count}
     end.
 
@@ -92,20 +121,27 @@ eligible(kernel, Name, Known) ->
         false -> false
     end;
 eligible(backup, Name, _) ->
-    string:prefix(Name, <<"albedo-before-image-store-">>) =/= nomatch andalso has_suffix(Name, <<".sqlite">>).
+    string:prefix(Name, <<"albedo-before-image-store-">>) =/= nomatch andalso
+        has_suffix(Name, <<".sqlite">>).
 
 %% Shell captures, `<session>/<command>` files. A fork's capture is a second
 %% name for its source's file, so each file counts once.
 shell_output(Dir) ->
     case directory(Dir) of
-        missing -> 0;
+        missing ->
+            0;
         ok ->
-            Files = [entry_info(filename:join([Dir, Session, Name]))
-                     || Session <- names(Dir),
-                        directory(filename:join(Dir, Session)) =:= ok,
-                        Name <- names(filename:join(Dir, Session))],
-            Unique = maps:from_list([{{Major, Inode}, Size}
-                                     || #file_info{type = regular, size = Size, major_device = Major, inode = Inode} <- Files]),
+            Files = [
+                entry_info(filename:join([Dir, Session, Name]))
+             || Session <- names(Dir),
+                directory(filename:join(Dir, Session)) =:= ok,
+                Name <- names(filename:join(Dir, Session))
+            ],
+            Unique = maps:from_list([
+                {{Major, Inode}, Size}
+             || #file_info{type = regular, size = Size, major_device = Major, inode = Inode} <-
+                    Files
+            ]),
             lists:sum(maps:values(Unique))
     end.
 

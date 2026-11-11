@@ -17,7 +17,8 @@ fresh(Mirror, WithinMs) ->
     case file:read_file_info(filename:join(Mirror, ".albedo-mirror"), [{time, posix}]) of
         {ok, #file_info{mtime = Mtime}} ->
             erlang:system_time(second) - Mtime < max(1, WithinMs div 1000);
-        {error, _} -> false
+        {error, _} ->
+            false
     end.
 
 %% Files are {RelativePath, Bytes}; a path that would leave the mirror is
@@ -32,15 +33,19 @@ replace(Mirror, Files) ->
         _ = file:del_dir_r(Mirror),
         ok = file:rename(Next, Mirror),
         {ok, nil}
-    catch _:Reason ->
-        _ = file:del_dir_r(Next),
-        {error, unicode:characters_to_binary(io_lib:format("mirroring project files failed: ~p", [Reason]))}
+    catch
+        _:Reason ->
+            _ = file:del_dir_r(Next),
+            {error,
+                unicode:characters_to_binary(
+                    io_lib:format("mirroring project files failed: ~p", [Reason])
+                )}
     end.
 
 safe(Relative) ->
     Parts = filename:split(Relative),
-    Relative =/= <<>> andalso filename:pathtype(Relative) =:= relative
-        andalso not lists:member(<<"..">>, Parts).
+    Relative =/= <<>> andalso filename:pathtype(Relative) =:= relative andalso
+        not lists:member(<<"..">>, Parts).
 
 write(Root, Relative, Data) ->
     Path = filename:join(Root, Relative),

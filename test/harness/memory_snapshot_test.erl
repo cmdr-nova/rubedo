@@ -6,12 +6,18 @@
 merge_retry_test() ->
     fixture(fun(W, Root) ->
         {ok, _} = albedo_memory:save(W, <<"target">>),
-        S = {snapshot, <<"host:/missing/source">>, [
-            {<<"memory.md">>, <<"source">>},
-            {<<"journal/2026-01-01.md">>, <<"day">>}]},
+        S =
+            {snapshot, <<"host:/missing/source">>, [
+                {<<"memory.md">>, <<"source">>},
+                {<<"journal/2026-01-01.md">>, <<"day">>}
+            ]},
         {ok, nil} = import(W, <<"t">>, S),
         {ok, Merged} = albedo_memory:read(W),
-        true = binary:match(Merged, <<"target\n\n## imported from host:/missing/source on 1970-01-01\n\nsource">>) =/= nomatch,
+        true =
+            binary:match(
+                Merged,
+                <<"target\n\n## imported from host:/missing/source on 1970-01-01\n\nsource">>
+            ) =/= nomatch,
         {ok, <<"day">>} = file:read_file(filename:join(Root, <<"journal/2026-01-01.md">>)),
         {ok, nil} = import(W, <<"t">>, S),
         {ok, Merged} = albedo_memory:read(W),
@@ -49,15 +55,26 @@ recovery_test() ->
 validation_test() ->
     fixture(fun(W, Root) ->
         Good = {<<"memory.md">>, <<"first">>},
-        Bad = [[Good, {<<"../escape.md">>, <<"bad">>}],
-               [Good, Good], [{<<"memory.md">>, <<255>>}],
-               [{<<"memory.md">>, binary:copy(<<"x">>, 1048577)}]],
-        lists:foreach(fun(Files) ->
-            {error, _} = import(W, <<"invalid">>, {snapshot, <<"source">>, Files}),
-            false = filelib:is_file(filename:join(Root, <<"memory.md">>))
-        end, Bad),
-        Huge = [{iolist_to_binary(io_lib:format("journal/2026-01-~2..0B.md", [N])),
-                 binary:copy(<<"x">>, 1048576)} || N <- lists:seq(1, 17)],
+        Bad = [
+            [Good, {<<"../escape.md">>, <<"bad">>}],
+            [Good, Good],
+            [{<<"memory.md">>, <<255>>}],
+            [{<<"memory.md">>, binary:copy(<<"x">>, 1048577)}]
+        ],
+        lists:foreach(
+            fun(Files) ->
+                {error, _} = import(W, <<"invalid">>, {snapshot, <<"source">>, Files}),
+                false = filelib:is_file(filename:join(Root, <<"memory.md">>))
+            end,
+            Bad
+        ),
+        Huge = [
+            {
+                iolist_to_binary(io_lib:format("journal/2026-01-~2..0B.md", [N])),
+                binary:copy(<<"x">>, 1048576)
+            }
+         || N <- lists:seq(1, 17)
+        ],
         {error, _} = import(W, <<"huge">>, {snapshot, <<"source">>, Huge}),
         false = filelib:is_file(filename:join(Root, <<"memory.md">>)),
         Full = binary:copy(<<"x">>, 1048576),
@@ -71,19 +88,27 @@ export_test() ->
         {ok, {snapshot, W, []}} = albedo_memory:export_snapshot(W),
         {ok, _} = albedo_memory:journal(W, <<"2026-01-01">>, <<"day">>),
         ok = file:write_file(filename:join(Root, <<"journal/other.md">>), <<"ignore">>),
-        {ok, {snapshot, W, [{<<"journal/2026-01-01.md">>, <<"day\n">>}]}} = albedo_memory:export_snapshot(W),
+        {ok, {snapshot, W, [{<<"journal/2026-01-01.md">>, <<"day\n">>}]}} = albedo_memory:export_snapshot(
+            W
+        ),
         Path = filename:join(Root, <<"journal/2026-01-02.md">>),
         Pending = {1, {pending, [{<<"key">>, <<"digest">>}], <<>>, <<"recovered">>}},
         ok = file:write_file(<<Path/binary, ".imports">>, term_to_binary(Pending)),
-        {ok, {snapshot, W, [_, {<<"journal/2026-01-02.md">>, <<"recovered">>}]}} = albedo_memory:export_snapshot(W)
+        {ok, {snapshot, W, [_, {<<"journal/2026-01-02.md">>, <<"recovered">>}]}} = albedo_memory:export_snapshot(
+            W
+        )
     end).
 
 import(W, Transfer, S) -> albedo_memory:import_snapshot(W, <<"origin">>, Transfer, S, 0).
 
 fixture(Fun) ->
-    W = <<"snapshot-test-host:/missing/", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
+    W =
+        <<"snapshot-test-host:/missing/",
+            (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
     Slug = re:replace(W, <<"[^A-Za-z0-9]">>, <<"-">>, [global, unicode, {return, binary}]),
     Root = filename:join([albedo_extension_settings:home(), <<"memories">>, Slug]),
-    try Fun(W, Root)
-    after file:del_dir_r(Root)
+    try
+        Fun(W, Root)
+    after
+        file:del_dir_r(Root)
     end.

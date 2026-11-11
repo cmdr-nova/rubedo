@@ -6,7 +6,10 @@
   // tiles two to a row, an odd one centred under them), and whose work it is
   // built on (pills in centred rows); or, from `?`, the keys. Like settings,
   // it is not modal; Escape or a click elsewhere closes it.
-  let { view = $bindable('about'), onclose }: { view?: 'about' | 'keys'; onclose: () => void } = $props();
+  let {
+    view = $bindable('about'),
+    onclose,
+  }: { view?: 'about' | 'keys'; onclose: () => void } = $props();
   let pane = $state<HTMLElement>();
 
   const REPO = 'https://tangled.org/okami.mom/albedo';
@@ -21,70 +24,112 @@
   const notices = [
     { name: 'Svelte', url: 'https://svelte.dev', license: 'MIT' },
     { name: 'Svelte Flow', url: 'https://svelteflow.dev', license: 'MIT' },
-    { name: 'Diffs, from Pierre', url: 'https://diffs.com', license: 'Apache-2.0' },
+    {
+      name: 'Diffs, from Pierre',
+      url: 'https://diffs.com',
+      license: 'Apache-2.0',
+    },
     { name: 'Shiki', url: 'https://shiki.style', license: 'MIT' },
     { name: 'KaTeX', url: 'https://katex.org', license: 'MIT' },
     { name: 'Pele', url: 'https://pele.run', license: 'MIT' },
     { name: 'marked', url: 'https://marked.js.org', license: 'MIT' },
     { name: 'Lucide', url: 'https://lucide.dev', license: 'ISC' },
-    { name: 'madoromi', url: 'https://madoromi.moonwit.ch/', license: 'MPL-2.0' },
+    {
+      name: 'madoromi',
+      url: 'https://madoromi.moonwit.ch/',
+      license: 'MPL-2.0',
+    },
     { name: 'Lobe icons', url: 'https://lobehub.com/icons', license: 'MIT' },
   ];
 
-  $effect(() => dismissal((target) => !!pane?.contains(target) || !!target.closest('[data-about-toggle]'), onclose));
+  $effect(() =>
+    dismissal(
+      (target) =>
+        !!pane?.contains(target) || !!target.closest('[data-about-toggle]'),
+      onclose,
+    ),
+  );
 </script>
 
 {#if view === 'keys'}
-<div class="pane keys side-pane" bind:this={pane} role="dialog" aria-label="keys">
-  <header class="row">
-    <h2>keys</h2>
-    <button class="link" onclick={() => (view = 'about')}>about albedo</button>
-  </header>
-  <Keys />
-</div>
+  <div
+    class="pane keys side-pane"
+    bind:this={pane}
+    role="dialog"
+    aria-label="keys"
+  >
+    <header class="row">
+      <h2>keys</h2>
+      <button class="link" onclick={() => (view = 'about')}>about albedo</button
+      >
+    </header>
+    <Keys />
+  </div>
 {:else}
-<div class="pane side-pane" bind:this={pane} role="dialog" aria-label="about albedo">
-  <header>
-    <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
-    <p class="lead">
-      a coding agent that lives in a daemon, with a terminal and a canvas to work with it. free software under the
-      <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU Affero General Public License v3.0</a>,
-      with the classpath exception.
-    </p>
-  </header>
+  <div
+    class="pane side-pane"
+    bind:this={pane}
+    role="dialog"
+    aria-label="about albedo"
+  >
+    <header>
+      <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
+      <p class="lead">
+        a coding agent that lives in a daemon, with a terminal and a canvas to
+        work with it. free software under the
+        <a
+          href="https://www.gnu.org/licenses/agpl-3.0.html"
+          target="_blank"
+          rel="noopener noreferrer">GNU Affero General Public License v3.0</a
+        >, with the classpath exception.
+      </p>
+    </header>
 
-  <section>
-    <h3>made by</h3>
-    <ul class="people">
-      {#each people as person (person.handle)}
-        <li>
-          <span class="name">{person.name}</span>
-          <a href="https://bsky.app/profile/{person.handle}" target="_blank" rel="noopener noreferrer">@{person.handle}</a>
-        </li>
-      {/each}
-    </ul>
-    <p class="note">
-      and with thanks to everyone else whose care, fixes and ideas are in it too:
-      <a href="{REPO}/commits/main" target="_blank" rel="noopener noreferrer">see every contributor on tangled</a>.
-    </p>
-  </section>
+    <section>
+      <h3>made by</h3>
+      <ul class="people">
+        {#each people as person (person.handle)}
+          <li>
+            <span class="name">{person.name}</span>
+            <a
+              href="https://bsky.app/profile/{person.handle}"
+              target="_blank"
+              rel="noopener noreferrer">@{person.handle}</a
+            >
+          </li>
+        {/each}
+      </ul>
+      <p class="note">
+        and with thanks to everyone else whose care, fixes and ideas are in it
+        too:
+        <a href="{REPO}/commits/main" target="_blank" rel="noopener noreferrer"
+          >see every contributor on tangled</a
+        >.
+      </p>
+    </section>
 
-  <section>
-    <h3>built on</h3>
-    <ul class="notices">
-      {#each notices as notice (notice.name)}
-        <li>
-          <a href={notice.url} target="_blank" rel="noopener noreferrer">{notice.name}</a>
-          <span class="license">{notice.license}</span>
-        </li>
-      {/each}
-    </ul>
-    <p class="note">
-      <a href="{REPO}/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">all third party notices</a>
-      · <a href={REPO} target="_blank" rel="noopener noreferrer">source</a>
-    </p>
-  </section>
-</div>
+    <section>
+      <h3>built on</h3>
+      <ul class="notices">
+        {#each notices as notice (notice.name)}
+          <li>
+            <a href={notice.url} target="_blank" rel="noopener noreferrer"
+              >{notice.name}</a
+            >
+            <span class="license">{notice.license}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="note">
+        <a
+          href="{REPO}/blob/main/THIRD_PARTY_NOTICES.md"
+          target="_blank"
+          rel="noopener noreferrer">all third party notices</a
+        >
+        · <a href={REPO} target="_blank" rel="noopener noreferrer">source</a>
+      </p>
+    </section>
+  </div>
 {/if}
 
 <style>

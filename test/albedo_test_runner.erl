@@ -9,16 +9,26 @@
 %% reached in time). With a hundred modules starting at once those windows are
 %% starved, so these run first and alone: each passes under machine load by
 %% itself, and failed only against the rest of the suite.
--define(TIMED, ['daemon@listener_test', 'harness@runtime_test',
-                'harness@antigravity_errors_test',
-                'harness@bedrock_converse_http_test', 'openai_api@transport_test']).
+-define(TIMED, [
+    'daemon@listener_test',
+    'harness@runtime_test',
+    'harness@antigravity_errors_test',
+    'harness@bedrock_converse_http_test',
+    'openai_api@transport_test'
+]).
 
 main() ->
     %% albedo_test.gleam is the executable entrypoint, not a test suite.
-    Modules = [module(Path) || Path <- filelib:wildcard("**/*_test.{erl,gleam}", "test"),
-                              Path =/= "albedo_test.gleam",
-                              not lists:prefix("manual/", Path)],
-    case Modules of [] -> error(no_test_modules); _ -> ok end,
+    Modules = [
+        module(Path)
+     || Path <- filelib:wildcard("**/*_test.{erl,gleam}", "test"),
+        Path =/= "albedo_test.gleam",
+        not lists:prefix("manual/", Path)
+    ],
+    case Modules of
+        [] -> error(no_test_modules);
+        _ -> ok
+    end,
     lists:foreach(fun require_tests/1, Modules),
     Timed = [Module || Module <- ?TIMED, lists:member(Module, Modules)],
     Options = [
@@ -28,20 +38,30 @@ main() ->
         {scale_timeouts, 10}
     ],
     Result = eunit:test(
-        [{inorder, Timed}, {inparallel, workers(), [{inorder, M} || M <- Modules -- Timed]}], Options),
+        [{inorder, Timed}, {inparallel, workers(), [{inorder, M} || M <- Modules -- Timed]}],
+        Options
+    ),
     albedo_test_home:cleanup(),
-    erlang:halt(case Result of ok -> 0; _ -> 1 end).
+    erlang:halt(
+        case Result of
+            ok -> 0;
+            _ -> 1
+        end
+    ).
 
 workers() ->
     list_to_integer(string:trim(os:cmd("python3 test/resources.py --get gleam"))).
 
 require_tests(Module) ->
     {module, Module} = code:ensure_loaded(Module),
-    HasTests = lists:any(fun({Name, Arity}) ->
-        Arity =:= 0 andalso
-        (lists:suffix("_test", atom_to_list(Name)) orelse
-         lists:suffix("_test_", atom_to_list(Name)))
-    end, Module:module_info(exports)),
+    HasTests = lists:any(
+        fun({Name, Arity}) ->
+            Arity =:= 0 andalso
+                (lists:suffix("_test", atom_to_list(Name)) orelse
+                    lists:suffix("_test_", atom_to_list(Name)))
+        end,
+        Module:module_info(exports)
+    ),
     case HasTests of
         true -> ok;
         false -> error({no_tests_in_module, Module})

@@ -27,7 +27,8 @@ export class PtyClient {
 
   #ws: WebSocket | null = null;
   #options: TerminalOptions;
-  #onOutput: ((data: Uint8Array | string, replay: boolean) => void) | null = null;
+  #onOutput: ((data: Uint8Array | string, replay: boolean) => void) | null =
+    null;
   /** Whether the next binary frame is the history `ready` announced. */
   #replay = false;
   #onExit: ((code: number) => void) | null = null;
@@ -55,7 +56,8 @@ export class PtyClient {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const params = new URLSearchParams();
     if (this.#options.cwd) params.set('cwd', this.#options.cwd);
-    if (this.#options.sessionId) params.set('session_id', this.#options.sessionId);
+    if (this.#options.sessionId)
+      params.set('session_id', this.#options.sessionId);
     if (this.#options.cols) params.set('cols', String(this.#options.cols));
     if (this.#options.rows) params.set('rows', String(this.#options.rows));
     if (this.#options.restart) params.set('restart', 'true');
@@ -106,7 +108,8 @@ export class PtyClient {
                 this.#onExit?.(msg.exit_code);
               }
             } else if (msg.type === 'exit') {
-              const code = typeof msg.exit_code === 'number' ? msg.exit_code : 0;
+              const code =
+                typeof msg.exit_code === 'number' ? msg.exit_code : 0;
               this.exitCode = code;
               if (this.ready) this.ready.state = 'exited';
               this.#onExit?.(code);
@@ -144,7 +147,12 @@ export class PtyClient {
       this.#ws.send(new TextEncoder().encode(data));
     } else {
       const bytes = data as Uint8Array;
-      this.#ws.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+      this.#ws.send(
+        bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer,
+      );
     }
   }
 
@@ -159,7 +167,13 @@ export class PtyClient {
     if (this.#ws && this.#ws.readyState === WebSocket.OPEN) {
       this.exitCode = null;
       if (this.ready) this.ready.state = 'running';
-      this.#ws.send(JSON.stringify({ type: 'restart', cols: cols ?? this.#options.cols ?? 80, rows: rows ?? this.#options.rows ?? 24 }));
+      this.#ws.send(
+        JSON.stringify({
+          type: 'restart',
+          cols: cols ?? this.#options.cols ?? 80,
+          rows: rows ?? this.#options.rows ?? 24,
+        }),
+      );
     } else {
       this.#options.restart = true;
       this.connect();
@@ -188,5 +202,7 @@ export class PtyClient {
 }
 
 export async function deleteTerminal(id: string): Promise<void> {
-  await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+  await fetch(`/api/terminals/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  }).catch(() => {});
 }

@@ -14,7 +14,11 @@
   // A board as its layout tree lays it out: a canvas, tiles, tabs, or any of
   // them inside another. Tethers and the trace's tie are drawn once over the
   // whole of it, so they reach between windows wherever each one sits.
-  let { board, onpalette, onnew }: { board: Board; onpalette?: () => void; onnew?: () => void } = $props();
+  let {
+    board,
+    onpalette,
+    onnew,
+  }: { board: Board; onpalette?: () => void; onnew?: () => void } = $props();
 
   let element = $state<HTMLElement>();
   const dock = new Dock(
@@ -72,7 +76,15 @@
   // What was just closed, said where its title bar was (following its canvas
   // as the view moves) until it times out or is taken back. Once the board
   // changes again, ⌘Z would take that back instead.
-  let closed = $state<{ text: string; x: number; y: number; canvas?: string; cx: number; cy: number; shape: string } | null>(null);
+  let closed = $state<{
+    text: string;
+    x: number;
+    y: number;
+    canvas?: string;
+    cx: number;
+    cy: number;
+    shape: string;
+  } | null>(null);
   let fading: ReturnType<typeof setTimeout> | undefined;
   let leaving = $state(false);
   const hold = () => {
@@ -100,12 +112,19 @@
       const left = at ? Math.max(at.left, view.left) : view.left;
       const right = at ? Math.min(at.right, view.right) : view.right;
       const top = at ? Math.max(at.top, view.top) : view.top;
-      const rawX = left < right ? (left + right) / 2 : view.left + view.width / 2;
-      const rawY = at ? top + Math.min(21 * (from?.zoom ?? 1), at.height / 2) : view.top + 32;
+      const rawX =
+        left < right ? (left + right) / 2 : view.left + view.width / 2;
+      const rawY = at
+        ? top + Math.min(21 * (from?.zoom ?? 1), at.height / 2)
+        : view.top + 32;
       const pad = Math.min(140, view.width / 2);
       const x = Math.max(pad, Math.min(view.width - pad, rawX - view.left));
       const y = Math.max(28, Math.min(view.height - 28, rawY - view.top));
-      const pane = told.canvas ? element?.querySelector(`.canvas[data-canvas="${CSS.escape(told.canvas)}"]`)?.getBoundingClientRect() : null;
+      const pane = told.canvas
+        ? element
+            ?.querySelector(`.canvas[data-canvas="${CSS.escape(told.canvas)}"]`)
+            ?.getBoundingClientRect()
+        : null;
       const ox = pane ? pane.left - view.left : 0;
       const oy = pane ? pane.top - view.top : 0;
       closed = {
@@ -121,7 +140,11 @@
     });
   });
   $effect(() => {
-    if (closed && `${shape(board.root)}/${board.floats.length}` !== closed.shape) closed = null;
+    if (
+      closed &&
+      `${shape(board.root)}/${board.floats.length}` !== closed.shape
+    )
+      closed = null;
   });
   $effect(() => () => clearTimeout(fading));
 
@@ -140,13 +163,20 @@
       if (pane) {
         board.select(pane);
         // A field or shell left focused in a window would keep the keys, and take the selection back when focus returns to it.
-        if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.window-slot')) document.activeElement.blur();
+        if (
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.closest('.window-slot')
+        )
+          document.activeElement.blur();
       }
       return false;
     }
     const under = event.target as Element;
     const tab = under.closest<HTMLElement>('[data-dock-window]');
-    const window = tab?.dataset.dockWindow ?? windowOfHost(board.id, under.closest('.window-handle')) ?? (bare(event) ? windowOfHost(board.id, under) : null);
+    const window =
+      tab?.dataset.dockWindow ??
+      windowOfHost(board.id, under.closest('.window-handle')) ??
+      (bare(event) ? windowOfHost(board.id, under) : null);
     const id = window ?? paneAt(under);
     if (!id) return false;
     event.stopPropagation();
@@ -157,14 +187,27 @@
   /** The section, group or canvas whose header is under a press, or the canvas tile whose empty ground is. */
   function paneAt(under: Element): string | undefined {
     if (under.closest('button, input')) return undefined;
-    const head = under.closest<HTMLElement>('.section-head[data-pane]')?.dataset.pane;
-    const ground = under.closest('.svelte-flow__pane, .svelte-flow__node')?.classList.contains('svelte-flow__pane');
-    return head ?? (ground ? under.closest<HTMLElement>('.canvas-tile.nested')?.dataset.tile : undefined);
+    const head = under.closest<HTMLElement>('.section-head[data-pane]')?.dataset
+      .pane;
+    const ground = under
+      .closest('.svelte-flow__pane, .svelte-flow__node')
+      ?.classList.contains('svelte-flow__pane');
+    return (
+      head ??
+      (ground
+        ? under.closest<HTMLElement>('.canvas-tile.nested')?.dataset.tile
+        : undefined)
+    );
   }
 
   /** Whether a press lands on nothing: off any text, field or control. */
   function bare(event: PointerEvent): boolean {
-    if ((event.target as Element).closest('a, button, input, textarea, select, [contenteditable], iframe, img, .xterm')) return false;
+    if (
+      (event.target as Element).closest(
+        'a, button, input, textarea, select, [contenteditable], iframe, img, .xterm',
+      )
+    )
+      return false;
     const caret = document.caretPositionFromPoint(event.clientX, event.clientY);
     const text = caret?.offsetNode;
     if (!caret || !(text instanceof Text)) return true;
@@ -173,15 +216,32 @@
       if (at < 0 || at >= text.length) continue;
       glyph.setStart(text, at);
       glyph.setEnd(text, at + 1);
-      for (const box of glyph.getClientRects()) if (event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) return false;
+      for (const box of glyph.getClientRects())
+        if (
+          event.clientX >= box.left &&
+          event.clientX <= box.right &&
+          event.clientY >= box.top &&
+          event.clientY <= box.bottom
+        )
+          return false;
     }
     return true;
   }
 
   /** Carries a floating note by its header, kept on the board. */
   function carryFloat(event: PointerEvent, float: Float) {
-    const handle = (event.target as Element).closest<HTMLElement>('.note-handle');
-    if (event.button !== 0 || !handle || (event.target as Element).closest('button:not(.about), input, textarea, .nodrag') || !element) return;
+    const handle = (event.target as Element).closest<HTMLElement>(
+      '.note-handle',
+    );
+    if (
+      event.button !== 0 ||
+      !handle ||
+      (event.target as Element).closest(
+        'button:not(.about), input, textarea, .nodrag',
+      ) ||
+      !element
+    )
+      return;
     // A press on the label is still its click until it moves: capturing sooner would take the click from it.
     const label = (event.target as Element).closest('.about');
     let carrying = !label;
@@ -193,13 +253,26 @@
     const bounds = element.getBoundingClientRect();
     const move = (moved: PointerEvent) => {
       if (!carrying) {
-        if (Math.hypot(moved.clientX - event.clientX, moved.clientY - event.clientY) < 4) return;
+        if (
+          Math.hypot(
+            moved.clientX - event.clientX,
+            moved.clientY - event.clientY,
+          ) < 4
+        )
+          return;
         carrying = true;
         handle.setPointerCapture(event.pointerId);
       }
       board.moveFloat(float.tile.window, {
-        x: Math.round(Math.max(0, Math.min(bounds.width - float.width, moved.clientX - start.x))),
-        y: Math.round(Math.max(0, Math.min(bounds.height - 48, moved.clientY - start.y))),
+        x: Math.round(
+          Math.max(
+            0,
+            Math.min(bounds.width - float.width, moved.clientX - start.x),
+          ),
+        ),
+        y: Math.round(
+          Math.max(0, Math.min(bounds.height - 48, moved.clientY - start.y)),
+        ),
       });
     };
     const done = (ended: PointerEvent) => {
@@ -208,8 +281,11 @@
       handle.removeEventListener('pointercancel', done);
       if (!carrying || ended.type !== 'pointerup') return;
       // Let go over a canvas, it joins the canvas there.
-      const under = document.elementsFromPoint(ended.clientX, ended.clientY).find((element) => !element.closest('.float'));
-      const canvas = under?.closest<HTMLElement>('.canvas[data-canvas]')?.dataset.canvas;
+      const under = document
+        .elementsFromPoint(ended.clientX, ended.clientY)
+        .find((element) => !element.closest('.float'));
+      const canvas = under?.closest<HTMLElement>('.canvas[data-canvas]')
+        ?.dataset.canvas;
       if (canvas) board.dockFloat(float.tile.window, canvas);
     };
     handle.addEventListener('pointermove', move);
@@ -222,7 +298,13 @@
   let innerWidth = $state(0);
   let innerHeight = $state(0);
 
-  const arrows: Record<Where, string> = { left: 'M10 4 6 8l4 4', right: 'm6 4 4 4-4 4', top: 'm4 10 4-4 4 4', bottom: 'm4 6 4 4 4-4', tab: 'M3.5 5.5h9v7h-9zM3.5 5.5V3.5h4v2' };
+  const arrows: Record<Where, string> = {
+    left: 'M10 4 6 8l4 4',
+    right: 'm6 4 4 4-4 4',
+    top: 'm4 10 4-4 4 4',
+    bottom: 'm4 6 4 4 4-4',
+    tab: 'M3.5 5.5h9v7h-9zM3.5 5.5V3.5h4v2',
+  };
 </script>
 
 <!-- A keyup can be lost (a focused shell keeps it), so every move reads ⌥ itself. -->
@@ -245,10 +327,16 @@
     <div class="layout"><TileView {board} tile={board.root} /></div>
   {/if}
   {#if board.expanded && board.expandedOver}
-    {@const canvas = board.windows[board.expanded] ? null : find(board.root, board.expanded)}
+    {@const canvas = board.windows[board.expanded]
+      ? null
+      : find(board.root, board.expanded)}
     {#key board.expanded}
       <div class="over">
-        {#if canvas}<TileView {board} tile={canvas} over />{:else}<WindowSlot {board} window={board.expanded} over />{/if}
+        {#if canvas}<TileView {board} tile={canvas} over />{:else}<WindowSlot
+            {board}
+            window={board.expanded}
+            over
+          />{/if}
       </div>
     {/key}
   {/if}
@@ -261,11 +349,16 @@
         <p>open a session and it takes the space; each one after splits it.</p>
       {:else}
         <p class="lead">an empty board</p>
-        <p>open a session to start. windows can sit anywhere; pinch to zoom out and see them all. double-click to leave a note.</p>
+        <p>
+          open a session to start. windows can sit anywhere; pinch to zoom out
+          and see them all. double-click to leave a note.
+        </p>
       {/if}
       {#if onpalette && onnew}
         <div class="empty-actions">
-          <button onclick={onpalette}>open a session <kbd>{shortcut('K')}</kbd></button>
+          <button onclick={onpalette}
+            >open a session <kbd>{shortcut('K')}</kbd></button
+          >
           <button onclick={onnew}>new session <kbd>S</kbd></button>
         </div>
       {/if}
@@ -274,7 +367,15 @@
   {#if board.floats.length}
     <div class="floats">
       {#each board.floats as float (float.tile.window)}
-        <div class="float" style:left="{float.x}px" style:top="{float.y}px" style:width="{float.width}px" style:z-index={float.z} role="presentation" onpointerdown={(event) => carryFloat(event, float)}>
+        <div
+          class="float"
+          style:left="{float.x}px"
+          style:top="{float.y}px"
+          style:width="{float.width}px"
+          style:z-index={float.z}
+          role="presentation"
+          onpointerdown={(event) => carryFloat(event, float)}
+        >
           <WindowSlot {board} window={float.tile.window} />
         </div>
       {/each}
@@ -288,10 +389,20 @@
       class="close-note"
       class:leaving
       role="status"
-      style:left="{shown ? closed.x + shown.x + closed.cx * shown.zoom : closed.x}px"
-      style:top="{shown ? closed.y + shown.y + closed.cy * shown.zoom : closed.y}px"
+      style:left="{shown
+        ? closed.x + shown.x + closed.cx * shown.zoom
+        : closed.x}px"
+      style:top="{shown
+        ? closed.y + shown.y + closed.cy * shown.zoom
+        : closed.y}px"
     >
-      <span class="close-text">{closed.text}</span><kbd>{shortcut('Z')}</kbd><button onpointerenter={hold} onpointermove={hold} onpointerleave={() => fade(1200)} onclick={() => (board.undo(), (closed = null))}>undo</button>
+      <span class="close-text">{closed.text}</span><kbd>{shortcut('Z')}</kbd
+      ><button
+        onpointerenter={hold}
+        onpointermove={hold}
+        onpointerleave={() => fade(1200)}
+        onclick={() => (board.undo(), (closed = null))}>undo</button
+      >
     </div>
   {/if}
 </div>
@@ -301,24 +412,66 @@
   {@const box = drop ? drop.preview : carry.home}
   <div class="docking" aria-hidden="true">
     {#if carry.slot}
-      <div class="slot" style:left="{carry.slot.left}px" style:top="{carry.slot.top}px" style:width="{carry.slot.width}px" style:height="{carry.slot.height}px"></div>
+      <div
+        class="slot"
+        style:left="{carry.slot.left}px"
+        style:top="{carry.slot.top}px"
+        style:width="{carry.slot.width}px"
+        style:height="{carry.slot.height}px"
+      ></div>
     {/if}
     {#each drop?.strips ?? [] as strip, at (at)}
-      <div class="strip" class:lit={strip.lit} style:left="{strip.box.left}px" style:top="{strip.box.top}px" style:width="{strip.box.width}px" style:height="{strip.box.height}px"></div>
+      <div
+        class="strip"
+        class:lit={strip.lit}
+        style:left="{strip.box.left}px"
+        style:top="{strip.box.top}px"
+        style:width="{strip.box.width}px"
+        style:height="{strip.box.height}px"
+      ></div>
     {/each}
     {#if box}
-      <div class="preview" class:refused={drop?.refused} style:left="{box.left}px" style:top="{box.top}px" style:width="{box.width}px" style:height="{box.height}px">
+      <div
+        class="preview"
+        class:refused={drop?.refused}
+        style:left="{box.left}px"
+        style:top="{box.top}px"
+        style:width="{box.width}px"
+        style:height="{box.height}px"
+      >
         {#if drop?.swap}<span class="swap">⇄</span>{/if}
       </div>
     {/if}
     {#if drop?.caret && !drop.refused}
-      <div class="caret" style:left="{drop.caret.left}px" style:top="{drop.caret.top}px" style:width="{drop.caret.width}px" style:height="{drop.caret.height}px"></div>
+      <div
+        class="caret"
+        style:left="{drop.caret.left}px"
+        style:top="{drop.caret.top}px"
+        style:width="{drop.caret.width}px"
+        style:height="{drop.caret.height}px"
+      ></div>
     {/if}
     {#if carry.guides}
       {@const guides = guideBoxes(carry.guides)}
       {#each Object.entries(guides) as [where, rect] (where)}
-        <div class="guide" class:lit={drop?.where === where} style:left="{rect.left}px" style:top="{rect.top}px" style:width="{rect.width}px" style:height="{rect.height}px">
-          <svg viewBox="0 0 16 16" width="14" height="14"><path d={arrows[where as Where]} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <div
+          class="guide"
+          class:lit={drop?.where === where}
+          style:left="{rect.left}px"
+          style:top="{rect.top}px"
+          style:width="{rect.width}px"
+          style:height="{rect.height}px"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14"
+            ><path
+              d={arrows[where as Where]}
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /></svg
+          >
         </div>
       {/each}
     {/if}
@@ -328,17 +481,33 @@
         class="label"
         bind:offsetWidth={labelWidth}
         bind:offsetHeight={labelHeight}
-        style:left="{carry.x + 18 + labelWidth < innerWidth - 6 ? carry.x + 18 : Math.max(6, carry.x - 18 - labelWidth)}px"
-        style:top="{carry.y + 22 + labelHeight < innerHeight - 6 ? carry.y + 22 : Math.max(6, carry.y - 14 - labelHeight)}px"
+        style:left="{carry.x + 18 + labelWidth < innerWidth - 6
+          ? carry.x + 18
+          : Math.max(6, carry.x - 18 - labelWidth)}px"
+        style:top="{carry.y + 22 + labelHeight < innerHeight - 6
+          ? carry.y + 22
+          : Math.max(6, carry.y - 14 - labelHeight)}px"
       >
         {#if !carry.flow}<div class="ghost">{carry.title}</div>{/if}
-        {#if carry.hint}<div class="hint" class:muted={!drop} class:refused={drop?.refused}>{carry.hint}</div>{/if}
+        {#if carry.hint}<div
+            class="hint"
+            class:muted={!drop}
+            class:refused={drop?.refused}
+          >
+            {carry.hint}
+          </div>{/if}
       </div>
     {/if}
   </div>
 {/if}
 
-<svelte:window bind:innerWidth bind:innerHeight onkeydown={(event) => event.key === 'Alt' && (alt = true)} onkeyup={(event) => event.key === 'Alt' && (alt = false)} onblur={() => (alt = false)} />
+<svelte:window
+  bind:innerWidth
+  bind:innerHeight
+  onkeydown={(event) => event.key === 'Alt' && (alt = true)}
+  onkeyup={(event) => event.key === 'Alt' && (alt = false)}
+  onblur={() => (alt = false)}
+/>
 
 <style>
   .board-view {
@@ -469,7 +638,8 @@
     position: fixed;
     background: color-mix(in oklab, var(--accent) 14%, transparent);
     border-radius: 14px;
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--accent) 55%, transparent);
+    box-shadow: inset 0 0 0 2px
+      color-mix(in oklab, var(--accent) 55%, transparent);
     transition:
       left 120ms ease,
       top 120ms ease,
@@ -478,7 +648,8 @@
   }
   .preview.refused {
     background: color-mix(in oklab, var(--danger) 14%, transparent);
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--danger) 60%, transparent);
+    box-shadow: inset 0 0 0 2px
+      color-mix(in oklab, var(--danger) 60%, transparent);
   }
   .swap {
     position: absolute;
@@ -501,7 +672,8 @@
   .strip {
     position: fixed;
     background: color-mix(in oklab, var(--accent) 8%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--accent) 35%, transparent);
   }
   .strip.lit {
     background: color-mix(in oklab, var(--accent) 30%, transparent);
@@ -528,7 +700,11 @@
   /* The place a carry began, while the pointer is still in it and nothing has moved. */
   .slot {
     position: fixed;
-    background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--accent) 10%, transparent) 0 6px, transparent 6px 12px);
+    background: repeating-linear-gradient(
+      45deg,
+      color-mix(in oklab, var(--accent) 10%, transparent) 0 6px,
+      transparent 6px 12px
+    );
     border: 2px dashed color-mix(in oklab, var(--accent) 45%, transparent);
     border-radius: 14px;
   }
@@ -593,7 +769,9 @@
     box-shadow: var(--shadow);
     cursor: pointer;
     pointer-events: auto;
-    transition: transform 120ms ease-out, box-shadow 160ms ease;
+    transition:
+      transform 120ms ease-out,
+      box-shadow 160ms ease;
   }
   .empty button:hover {
     box-shadow: var(--shadow-raised);

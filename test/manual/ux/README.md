@@ -1,12 +1,13 @@
 # UI review kit
 
-Use this kit to inspect the web client through a private daemon, seeded chats,
-a local fake provider, and an owned Chrome browser. Drive it from an Albedo
-Python kernel. It is an opt-in manual workflow, outside the test gate.
+Use this kit to inspect the web client through a private daemon, seeded chats, a
+local fake provider, and an owned Chrome browser. Drive it from an Albedo Python
+kernel. It is an opt-in manual workflow, outside the test gate.
 
 [`seed.py`](seed.py) owns seed creation. [`kit.py`](kit.py) owns each running
-review and its browser. Follow the repository's [private-daemon and UI review
-rules](../../../AGENTS.md#own-private-daemons) and the [web client guide](../../../robot-docs/web.md).
+review and its browser. Follow the repository's
+[private-daemon and UI review rules](../../../AGENTS.md#own-private-daemons) and
+the [web client guide](../../../robot-docs/web.md).
 
 ## Prepare a base
 
@@ -21,11 +22,12 @@ python3 test/manual/ux/seed.py
 ```
 
 Install Chrome separately if it is unavailable. The browser binding finds an
-installed browser, rather than downloading one. Run the Python examples below
-in an Albedo kernel, where the `albedo` tool bindings exist, rather than in
-standalone Python. Set the same `ALBEDO_UX` in that kernel's environment **before
-importing `kit`**. Its base path is fixed at import time. `seed.py --base PATH`
-can also select a base, but does not set the kernel's environment.
+installed browser, rather than downloading one. Run the Python examples below in
+an Albedo kernel, where the `albedo` tool bindings exist, rather than in
+standalone Python. Set the same `ALBEDO_UX` in that kernel's environment
+**before importing `kit`**. Its base path is fixed at import time.
+`seed.py --base PATH` can also select a base, but does not set the kernel's
+environment.
 
 Seeding builds a daemon snapshot in `daemon/`, a web build in `dist/`, two Git
 workspaces in `ws/`, and a home in `seed/`. It creates chats covering markdown,
@@ -68,17 +70,17 @@ a path. Use `show=True` or `show_image(path)` to inspect the image.
 `stop()` attempts browser closure, both CLI stop commands, every owned job, and
 a scan for processes carrying this run's `ALBEDO_HOME`. It waits for observed
 home-matching processes to exit. It raises if a cleanup step or scan fails, or
-processes remain. An empty result means those cleanup steps completed. The
-home scan does not independently discover Chrome; its owned browser handle
-performs that cleanup.
+processes remain. An empty result means those cleanup steps completed. The home
+scan does not independently discover Chrome; its owned browser handle performs
+that cleanup.
 
-A failed cleanup leaves the `.active` marker and retains the base lock while
-the `Review` remains alive. Retry `await ui.stop()` after investigating. If the
+A failed cleanup leaves the `.active` marker and retains the base lock while the
+`Review` remains alive. Retry `await ui.stop()` after investigating. If the
 kernel exited or startup failed without returning a handle, inspect the run's
-processes and stop them under its environment before removing the marker.
-Verify browser shutdown separately. Never remove a marker or run directory
-merely to bypass the guard. Archive or remove old evidence only after verifying
-its resources have stopped.
+processes and stop them under its environment before removing the marker. Verify
+browser shutdown separately. Never remove a marker or run directory merely to
+bypass the guard. Archive or remove old evidence only after verifying its
+resources have stopped.
 
 To inspect a different web build without replacing the base's build:
 
@@ -112,18 +114,18 @@ For a drop preview, use `hold(point)`, `probe(x, y)`, and `release(x, y)`.
 `mark()` followed by `remounted()` reports window elements recreated since the
 mark, which helps inspect whether a move preserved mounted content.
 
-- `key()` sends US keyboard events. `key("!")` and `key("1", kit.SHIFT)`
-  produce Shift-1. Use `type(text)` to insert text and `key("Backspace")` to
-  delete. `key("a", kit.META)` selects all in an editor. `say()` targets the
+- `key()` sends US keyboard events. `key("!")` and `key("1", kit.SHIFT)` produce
+  Shift-1. Use `type(text)` to insert text and `key("Backspace")` to delete.
+  `key("a", kit.META)` selects all in an editor. `say()` targets the
   contenteditable composer.
 - `click()` hovers first and waits 80 ms between press and release. This is the
   kit's gesture timing for controls that ignored a bare CDP click during manual
   review, rather than a browser-wide timing requirement.
-- Scenario builders check for tiles at least 160 px wide and high at
-  1440×900. Preserve that scenario constraint. Production docking refuses
-  splits that would squeeze tiles below their minimum. Tab joins are exempt.
-- A floating note dropped over another float targets that float rather than
-  the canvas beneath it.
+- Scenario builders check for tiles at least 160 px wide and high at 1440×900.
+  Preserve that scenario constraint. Production docking refuses splits that
+  would squeeze tiles below their minimum. Tab joins are exempt.
+- A floating note dropped over another float targets that float rather than the
+  canvas beneath it.
 
 ## Understand resets and errors
 
@@ -133,9 +135,10 @@ Messages already sent remain in the daemon. Start a new run for a fresh home.
 Cookies are separate: a theme chosen in settings or through the palette still
 wins over `media(dark=True)` until `palette("theme: system")`.
 
-`errors()` returns errors, unhandled rejections, console errors, and stale-tether
-records from the **current document load**. Listeners are installed on each new
-document, but the records reset on navigation. Capture them before reloading.
+`errors()` returns errors, unhandled rejections, console errors, and
+stale-tether records from the **current document load**. Listeners are installed
+on each new document, but the records reset on navigation. Capture them before
+reloading.
 
 The kit enables the tether audit. At rest, every 500 ms it compares rendered
 lines with freshly computed geometry and records differences. This checks
@@ -149,9 +152,10 @@ helper before using it to understand which state it changes.
 - [`settings_check.py`](settings_check.py): `await settings_check.check(ui)`
   exercises focus, categories, drafts, saves, resets, stale edits, persistence,
   and phone fallback.
-- [`extensions_check.py`](extensions_check.py): run after the settings check.
-  It exercises global extension toggles, saves, stale writes, and dependency
-  refusal without creating a session. It does not check confirmation cancellation.
+- [`extensions_check.py`](extensions_check.py): run after the settings check. It
+  exercises global extension toggles, saves, stale writes, and dependency
+  refusal without creating a session. It does not check confirmation
+  cancellation.
 - [`tethers_check.py`](tethers_check.py): runs movement and layout flows and
   checks new stale-tether records after each board's initial settle. Inspect
   initial errors and ordinary page errors separately.
@@ -159,10 +163,10 @@ helper before using it to understand which state it changes.
   behavior and changes preferences and boards. Use a disposable run.
 
 [`replies.py`](replies.py) selects fake responses by message content. Examples
-include slow or hung replies, failures, tools, jobs, agents, edits, tables,
-long text, and artifacts. Matching is ordered: the first matching branch wins.
-Read it when choosing a trigger, especially for messages containing several
-keywords. It is the canonical response list.
+include slow or hung replies, failures, tools, jobs, agents, edits, tables, long
+text, and artifacts. Matching is ordered: the first matching branch wins. Read
+it when choosing a trigger, especially for messages containing several keywords.
+It is the canonical response list.
 
 ## Give a reviewer a bounded brief
 
@@ -178,8 +182,8 @@ Write one report artifact and hand back its link. Include:
   screenshot paths, and confidence. Distinguish broken behavior, confusing
   interaction, visual defects, and preference.
 - Reproduction attempts and results. Try to reproduce a finding, but report
-  intermittent failures with the evidence available rather than suppressing
-  them until they happen twice.
+  intermittent failures with the evidence available rather than suppressing them
+  until they happen twice.
 - What worked, what was outside scope, and setup limitations.
 - Cleanup outcome, including errors or remaining resources.
 

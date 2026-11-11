@@ -1,26 +1,62 @@
 # Hooks
 
-Hooks let managed extensions answer turn events. [`hook.gleam`](../src/albedo/harness/hook.gleam) defines the events and merge rules. The [runtime](runtime.md) exposes the composed hook to turns and kernel calls.
+Hooks let managed extensions answer turn events.
+[`hook.gleam`](../src/albedo/harness/hook.gleam) defines the events and merge
+rules. The [runtime](runtime.md) exposes the composed hook to turns and kernel
+calls.
 
 ## Events
 
-`Prompted` carries user text before a turn's first model call. `Calling` carries a tool call before execution. `Called` carries the call, output, and start and finish times. Outer model calls report refusals through `Called`. An inner Python call refused before execution raises without that follow-up report. `Stopping` carries the reply and the number of times hooks have held the turn open. See [`hook.Event` and `hook.Call`](../src/albedo/harness/hook.gleam), [the model loop](../src/albedo/harness/loop.gleam), and [Python reporting](../priv/python/albedo_plugins/hook.py).
+`Prompted` carries user text before a turn's first model call. `Calling` carries
+a tool call before execution. `Called` carries the call, output, and start and
+finish times. Outer model calls report refusals through `Called`. An inner
+Python call refused before execution raises without that follow-up report.
+`Stopping` carries the reply and the number of times hooks have held the turn
+open. See [`hook.Event` and `hook.Call`](../src/albedo/harness/hook.gleam),
+[the model loop](../src/albedo/harness/loop.gleam), and
+[Python reporting](../priv/python/albedo_plugins/hook.py).
 
 ## Combining verdicts
 
-A `Verdict` can block, replace call arguments, add context or notes, or halt the turn. [`hook.ask`](../src/albedo/harness/hook.gleam) calls every hook in order. The first block, argument replacement, and halt each win in the final verdict. Each hook's replacement updates the event passed to the next hook, even if an earlier replacement already won. Context and notes accumulate. A crashed hook adds a note and otherwise proceeds.
+A `Verdict` can block, replace call arguments, add context or notes, or halt the
+turn. [`hook.ask`](../src/albedo/harness/hook.gleam) calls every hook in order.
+The first block, argument replacement, and halt each win in the final verdict.
+Each hook's replacement updates the event passed to the next hook, even if an
+earlier replacement already won. Context and notes accumulate. A crashed hook
+adds a note and otherwise proceeds.
 
-`hook.route` handles kernel inner-call reports and returns a halt as a refusal. Outer notes are published to the user by [the model loop](../src/albedo/harness/loop.gleam). [Python reporting](../priv/python/albedo_plugins/hook.py) prints inner notes and context into cell output, making both model-visible.
+`hook.route` handles kernel inner-call reports and returns a halt as a refusal.
+Outer notes are published to the user by
+[the model loop](../src/albedo/harness/loop.gleam).
+[Python reporting](../priv/python/albedo_plugins/hook.py) prints inner notes and
+context into cell output, making both model-visible.
 
-Synchronous host reporting has a 30-second wait in [`host_now`](../priv/python/albedo_cells.py). Asynchronous reporting waits on its host reply without that deadline. Ordinary reporting errors fail open. Inner output is capped at 65,536 Python string characters, not bytes.
+Synchronous host reporting has a 30-second wait in
+[`host_now`](../priv/python/albedo_cells.py). Asynchronous reporting waits on
+its host reply without that deadline. Ordinary reporting errors fail open. Inner
+output is capped at 65,536 Python string characters, not bytes.
 
 ## Command hooks
 
-The [hooks extension](../src/albedo/harness/extensions/hooks/extension.gleam) reads `$ALBEDO_HOME/hooks.json` and maps events to `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. Inner `run`, `files.edit`, and `files.write` calls are named `Bash`, `Edit`, and `Write` for matchers.
+The [hooks extension](../src/albedo/harness/extensions/hooks/extension.gleam)
+reads `$ALBEDO_HOME/hooks.json` and maps events to `UserPromptSubmit`,
+`PreToolUse`, `PostToolUse`, and `Stop`. Inner `run`, `files.edit`, and
+`files.write` calls are named `Bash`, `Edit`, and `Write` for matchers.
 
-[`albedo_hook_command.py`](../priv/python/albedo_hook_command.py) runs matching command hooks with JSON on stdin. The default timeout is 600 seconds. Exit status 2 blocks. Other failures and invalid output fail open with a note. Commands run in separate process groups, which the helper kills after completion or timeout. The helper merges results in configuration order and limits additional context. Command hooks are therefore not a fail-closed security boundary.
+[`albedo_hook_command.py`](../priv/python/albedo_hook_command.py) runs matching
+command hooks with JSON on stdin. The default timeout is 600 seconds. Exit
+status 2 blocks. Other failures and invalid output fail open with a note.
+Commands run in separate process groups, which the helper kills after completion
+or timeout. The helper merges results in configuration order and limits
+additional context. Command hooks are therefore not a fail-closed security
+boundary.
 
-Commands use the session workspace when it exists as a directory, otherwise the helper's inherited working directory. The [daemon launcher](../src/albedo/harness/extensions/hooks/albedo_hooks.erl) stops waiting for the entire helper after 660 seconds. The helper's normal cleanup path does not establish what happens to command descendants if the helper itself dies.
+Commands use the session workspace when it exists as a directory, otherwise the
+helper's inherited working directory. The
+[daemon launcher](../src/albedo/harness/extensions/hooks/albedo_hooks.erl) stops
+waiting for the entire helper after 660 seconds. The helper's normal cleanup
+path does not establish what happens to command descendants if the helper itself
+dies.
 
 ## Related pages
 

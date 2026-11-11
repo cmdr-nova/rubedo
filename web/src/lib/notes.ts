@@ -33,11 +33,18 @@ function part(board: Board, note: NoteWindow): string {
   if (!target) return text.trim();
   if (target.kind === 'window') {
     const window = board.windows[target.window];
-    return window?.type === 'artifact' ? `On ${artifactOf(board, target.window)}:\n\n${text.trim()}` : text.trim();
+    return window?.type === 'artifact'
+      ? `On ${artifactOf(board, target.window)}:\n\n${text.trim()}`
+      : text.trim();
   }
-  if (target.kind === 'element' || target.kind === 'passage') return `On ${artifactOf(board, target.window, target.version)}, at \`${target.selector}\`:\n${quoted(target.quote)}\n\n${text.trim()}`;
-  if (target.kind === 'entry' || target.kind === 'text') return `On this:\n${quoted(target.quote)}\n\n${text.trim()}`;
-  const lines = target.start === target.end ? `${target.start}` : `${target.start}-${target.end}`;
+  if (target.kind === 'element' || target.kind === 'passage')
+    return `On ${artifactOf(board, target.window, target.version)}, at \`${target.selector}\`:\n${quoted(target.quote)}\n\n${text.trim()}`;
+  if (target.kind === 'entry' || target.kind === 'text')
+    return `On this:\n${quoted(target.quote)}\n\n${text.trim()}`;
+  const lines =
+    target.start === target.end
+      ? `${target.start}`
+      : `${target.start}-${target.end}`;
   return `${target.path}:${lines}${target.side === 'deletions' ? ' (removed lines)' : ''}\n\`\`\`diff\n${target.quote}\n\`\`\`\n${text.trim()}`;
 }
 
@@ -48,19 +55,33 @@ export function windowName(board: Board, window: string): string {
   if (node.type === 'settings') return 'the settings window';
   if (node.type === 'usage') return 'the usage window';
   const sid = node.data.sessionId;
-  const name = (sid ? sessions.byId.get(sid)?.name : undefined) || 'untitled session';
-  if (node.type === 'artifact') return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
+  const name =
+    (sid ? sessions.byId.get(sid)?.name : undefined) || 'untitled session';
+  if (node.type === 'artifact')
+    return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
   if (node.type === 'trace') return `the trace of ${name}`;
   if (node.type === 'agents') return `the agents of ${name}`;
   if (node.type === 'extensions') return `the extensions of ${name}`;
-  if (node.type === 'chip') return `the ${node.data.chip === 'model' ? 'context' : node.data.chip} of ${name}`;
-  if (node.type === 'pty') return node.data.cwd ? `the terminal in ${place(node.data.cwd)}` : `the terminal of ${name}`;
-  return node.type === 'review' ? `the review of ${name}` : node.type === 'terminal' ? `a terminal of ${name}` : name;
+  if (node.type === 'chip')
+    return `the ${node.data.chip === 'model' ? 'context' : node.data.chip} of ${name}`;
+  if (node.type === 'pty')
+    return node.data.cwd
+      ? `the terminal in ${place(node.data.cwd)}`
+      : `the terminal of ${name}`;
+  return node.type === 'review'
+    ? `the review of ${name}`
+    : node.type === 'terminal'
+      ? `a terminal of ${name}`
+      : name;
 }
 
 /** Whether a note can be sent: it has words and is tied into some session. */
 export function sendable(board: Board, note: NoteWindow): boolean {
-  return !!note.data.text.trim() && !!note.data.target && !!board.sessionOf(note.data.target.window);
+  return (
+    !!note.data.text.trim() &&
+    !!note.data.target &&
+    !!board.sessionOf(note.data.target.window)
+  );
 }
 
 /**
@@ -69,20 +90,42 @@ export function sendable(board: Board, note: NoteWindow): boolean {
  * chat itself come first, then each other window's in board order, each
  * window's from the top.
  */
-export function drafts(board: Pick<Board, 'list' | 'sessionOf' | 'placedOf' | 'floats'>, session: string): NoteWindow[] {
+export function drafts(
+  board: Pick<Board, 'list' | 'sessionOf' | 'placedOf' | 'floats'>,
+  session: string,
+): NoteWindow[] {
   const order = (window: string) => {
     const index = board.list.findIndex((node) => node.id === window);
     return board.list[index]?.type === 'session' ? -1 : index;
   };
-  const at = (note: NoteWindow) => board.placedOf(note.id) ?? board.floats.find((float) => float.tile.window === note.id) ?? { x: 0, y: 0 };
+  const at = (note: NoteWindow) =>
+    board.placedOf(note.id) ??
+    board.floats.find((float) => float.tile.window === note.id) ?? {
+      x: 0,
+      y: 0,
+    };
   return board.list
-    .filter((node): node is NoteWindow => node.type === 'note' && !node.data.sent && !!node.data.text.trim() && !!node.data.target && board.sessionOf(node.data.target.window) === session)
-    .sort((a, b) => order(a.data.target!.window) - order(b.data.target!.window) || at(a).y - at(b).y || at(a).x - at(b).x);
+    .filter(
+      (node): node is NoteWindow =>
+        node.type === 'note' &&
+        !node.data.sent &&
+        !!node.data.text.trim() &&
+        !!node.data.target &&
+        board.sessionOf(node.data.target.window) === session,
+    )
+    .sort(
+      (a, b) =>
+        order(a.data.target!.window) - order(b.data.target!.window) ||
+        at(a).y - at(b).y ||
+        at(a).x - at(b).x,
+    );
 }
 
 /** One message: an opening line, then each note with what it is on. */
 export function compose(board: Board, notes: NoteWindow[], lead = ''): string {
-  return [lead.trim(), ...notes.map((note) => part(board, note))].filter(Boolean).join('\n\n');
+  return [lead.trim(), ...notes.map((note) => part(board, note))]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /** Marks sent notes as sent, or closes them when `prefs.closeNotes` is on. */
@@ -94,7 +137,11 @@ export function finishNotes(board: Board, notes: NoteWindow[]): void {
 }
 
 /** Sends notes, one message per session, with an optional opening line; marks them sent. */
-export async function sendNotes(board: Board, notes: NoteWindow[], lead = ''): Promise<void> {
+export async function sendNotes(
+  board: Board,
+  notes: NoteWindow[],
+  lead = '',
+): Promise<void> {
   const bySession = new Map<string, NoteWindow[]>();
   for (const note of notes.filter((candidate) => sendable(board, candidate))) {
     const session = board.sessionOf(note.data.target!.window)!;
@@ -108,6 +155,17 @@ export async function sendNotes(board: Board, notes: NoteWindow[], lead = ''): P
 
 /** Sends every note waiting on the board that is not kept alone, one message per session. */
 export function sendAllNotes(board: Board): Promise<void> {
-  const sessions = new Set(board.list.flatMap((node) => (node.type === 'note' && node.data.target ? (board.sessionOf(node.data.target.window) ?? []) : [])));
-  return sendNotes(board, [...sessions].flatMap((session) => drafts(board, session).filter((note) => !note.data.alone)));
+  const sessions = new Set(
+    board.list.flatMap((node) =>
+      node.type === 'note' && node.data.target
+        ? (board.sessionOf(node.data.target.window) ?? [])
+        : [],
+    ),
+  );
+  return sendNotes(
+    board,
+    [...sessions].flatMap((session) =>
+      drafts(board, session).filter((note) => !note.data.alone),
+    ),
+  );
 }

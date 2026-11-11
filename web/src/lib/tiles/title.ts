@@ -12,7 +12,10 @@ export const shells = new SvelteMap<string, { cwd: string; shell: string }>();
 /** What a tab calls a window, from its record alone: an inactive tab's window is not mounted to ask. */
 export function windowTitle(window: Shown): string {
   const data = window.data;
-  const session = typeof data.sessionId === 'string' ? sessions.byId.get(data.sessionId) : undefined;
+  const session =
+    typeof data.sessionId === 'string'
+      ? sessions.byId.get(data.sessionId)
+      : undefined;
   const name = session?.name || 'untitled session';
   switch (window.type) {
     case 'settings':
@@ -24,9 +27,16 @@ export function windowTitle(window: Shown): string {
     case 'command':
       return `shell command · ${name}`;
     case 'artifact':
-      return (typeof data.artifact === 'string' && artifacts.get(data.artifact)?.title) || 'artifact';
+      return (
+        (typeof data.artifact === 'string' &&
+          artifacts.get(data.artifact)?.title) ||
+        'artifact'
+      );
     case 'pty': {
-      const live = typeof data.terminalId === 'string' ? shells.get(data.terminalId) : undefined;
+      const live =
+        typeof data.terminalId === 'string'
+          ? shells.get(data.terminalId)
+          : undefined;
       const cwd = live?.cwd || (typeof data.cwd === 'string' ? data.cwd : '');
       return `terminal · ${data.title || (cwd ? place(cwd) : live?.shell || 'shell')}`;
     }
@@ -48,7 +58,12 @@ export function windowName(id: string, records: Record<string, Shown>): string {
 export function tileTitle(tile: Tile, records: Record<string, Shown>): string {
   if (tile.name) return tile.name;
   if (tile.kind === 'leaf') return windowName(tile.window, records);
-  if (tile.kind !== 'canvas') return childrenOf(tile).map((child) => tileTitle(child, records)).join(', ');
+  if (tile.kind !== 'canvas')
+    return childrenOf(tile)
+      .map((child) => tileTitle(child, records))
+      .join(', ');
   const count = windows(tile).length;
-  return count ? `canvas · ${count} ${count === 1 ? 'window' : 'windows'}` : 'empty canvas';
+  return count
+    ? `canvas · ${count} ${count === 1 ? 'window' : 'windows'}`
+    : 'empty canvas';
 }

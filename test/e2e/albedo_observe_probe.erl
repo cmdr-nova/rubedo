@@ -22,5 +22,9 @@ trace_start() ->
 trace_stop() ->
     erlang:trace(all, false, [call]),
     albedo_observe_tracer ! {report, self()},
-    {Walks, Links} = receive {counted, W, L} -> {W, L} after 5000 -> error(no_report) end,
+    {Walks, Links} =
+        receive
+            {counted, W, L} -> {W, L}
+        after 5000 -> error(no_report)
+        end,
     json:encode(#{walks => Walks, link_lookups => Links}).

@@ -15,10 +15,26 @@
     open = $bindable(false),
     icon,
     children,
-  }: { label: string; count?: number; live?: boolean; up?: boolean; inline?: boolean; open?: boolean; icon: Snippet; children: Snippet } = $props();
+  }: {
+    label: string;
+    count?: number;
+    live?: boolean;
+    up?: boolean;
+    inline?: boolean;
+    open?: boolean;
+    icon: Snippet;
+    children: Snippet;
+  } = $props();
   let element = $state<HTMLElement>();
 
-  $effect(() => (open && !inline ? dismissal((target) => !!element?.contains(target), () => (open = false)) : undefined));
+  $effect(() =>
+    open && !inline
+      ? dismissal(
+          (target) => !!element?.contains(target),
+          () => (open = false),
+        )
+      : undefined,
+  );
 </script>
 
 {#if inline}
@@ -27,16 +43,20 @@
   </ul>
 {:else}
   <span class="menu nodrag" class:open bind:this={element}>
-    <button class="icon" class:live aria-haspopup="true" aria-expanded={open} aria-label={label} title={label} onclick={() => (open = !open)}>
+    <button
+      class="icon"
+      class:live
+      aria-haspopup="true"
+      aria-expanded={open}
+      aria-label={label}
+      title={label}
+      onclick={() => (open = !open)}
+    >
       {@render icon()}
       {#if count}<span class="count">{count}</span>{/if}
     </button>
     {#if open}
-      <ul
-        class="list nowheel holds-wheel"
-        class:up
-        {@attach fitted(up)}
-      >
+      <ul class="list nowheel holds-wheel" class:up {@attach fitted(up)}>
         {@render children()}
       </ul>
     {/if}
@@ -64,7 +84,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .icon:hover,
   .icon[aria-expanded='true'] {

@@ -8,7 +8,10 @@ const nameCharacter = (char: string) => /^[a-zA-Z0-9_-]$/.test(char);
 
 // The $name the caret is in or just after, where the daemon reads it as a skill
 // mention (src/albedo/harness/extensions/skills/mentions.gleam).
-export function skillMentionAt(text: string, cursor: number): SkillMention | null {
+export function skillMentionAt(
+  text: string,
+  cursor: number,
+): SkillMention | null {
   cursor = Math.max(0, Math.min(cursor, text.length));
   let start = cursor;
   while (start > 0 && nameCharacter(text[start - 1])) start--;
@@ -33,7 +36,8 @@ function prose(prefix: string): boolean {
     indented = line.length - content.length >= 4 || content.startsWith('\t');
     const [marks, info] = indented ? ['', ''] : fenceMarker(content);
     if (fence) {
-      if (marks[0] === fence[0] && marks.length >= fence.length && !info) fence = '';
+      if (marks[0] === fence[0] && marks.length >= fence.length && !info)
+        fence = '';
       continue;
     }
     if (marks && !ticks) {
@@ -42,7 +46,10 @@ function prose(prefix: string): boolean {
     }
     if (indented) continue;
     for (let index = 0; index < line.length; index++) {
-      if (line[index] === '\\' && !ticks) { index++; continue; }
+      if (line[index] === '\\' && !ticks) {
+        index++;
+        continue;
+      }
       if (line[index] !== '`') continue;
       let size = 1;
       while (line[index + size] === '`') size++;

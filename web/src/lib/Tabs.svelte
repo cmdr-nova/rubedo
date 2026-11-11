@@ -4,8 +4,12 @@
 
   let dragging = $state<string | null>(null);
 
-  function finish(event: Event & { currentTarget: HTMLInputElement }, keep: boolean) {
-    if (boards.renaming && keep) boards.rename(boards.renaming, event.currentTarget.value);
+  function finish(
+    event: Event & { currentTarget: HTMLInputElement },
+    keep: boolean,
+  ) {
+    if (boards.renaming && keep)
+      boards.rename(boards.renaming, event.currentTarget.value);
     boards.renaming = null;
   }
 
@@ -23,7 +27,9 @@
       role="tab"
       tabindex={tab.id === boards.active ? 0 : -1}
       aria-selected={tab.id === boards.active}
-      title="{tab.name}{index < 9 ? ` · ${boardJumpKey(String(index + 1))}` : ''} · double-click to rename"
+      title="{tab.name}{index < 9
+        ? ` · ${boardJumpKey(String(index + 1))}`
+        : ''} · double-click to rename"
       draggable={boards.renaming !== tab.id}
       ondragstart={(event) => {
         dragging = tab.id;
@@ -62,14 +68,38 @@
         <span class="label">{tab.name}</span>
       {/if}
       {#if boards.tabs.length > 1}
-        <button class="close" aria-label="Close {tab.name}" title="Close tab (⇧W · the board is kept)" onclick={(event) => (event.stopPropagation(), boards.close(tab.id))}>
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+        <button
+          class="close"
+          aria-label="Close {tab.name}"
+          title="Close tab (⇧W · the board is kept)"
+          onclick={(event) => (event.stopPropagation(), boards.close(tab.id))}
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+            ><path
+              d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            /></svg
+          >
         </button>
       {/if}
     </div>
   {/each}
-  <button class="add" aria-label="New board" title="New board (B)" onclick={() => boards.create()}>
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+  <button
+    class="add"
+    aria-label="New board"
+    title="New board (B)"
+    onclick={() => boards.create()}
+  >
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+      ><path
+        d="M8 3.5v9M3.5 8h9"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+      /></svg
+    >
   </button>
 </div>
 
@@ -99,7 +129,9 @@
     border-radius: 8px 8px 0 0;
     cursor: default;
     user-select: none;
-    transition: background-color 100ms ease, color 100ms ease;
+    transition:
+      background-color 100ms ease,
+      color 100ms ease;
   }
   .tab:only-of-type {
     padding-right: 12px;
@@ -143,7 +175,9 @@
     border: 0;
     border-radius: 5px;
     cursor: pointer;
-    transition: background-color 100ms ease, color 100ms ease;
+    transition:
+      background-color 100ms ease,
+      color 100ms ease;
   }
   .close {
     width: 20px;

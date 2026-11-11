@@ -17,7 +17,8 @@ ssh_user(Host) ->
             User = lookup(Host),
             persistent_term:put(Key, User),
             User;
-        User -> User
+        User ->
+            User
     end.
 
 lookup(Host) ->

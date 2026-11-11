@@ -1,9 +1,9 @@
 # Evaluates the flake for every system and builds the package, which test.sh
 # never does: it runs from the checkout, not the packaged daemon and CLI.
 when:
-  - event: ["push", "pull_request"]
-    branch: ["main"]
-  - event: ["manual"]
+  - event: ['push', 'pull_request']
+    branch: ['main']
+  - event: ['manual']
 
 engine: microvm
 image: nixos

@@ -41,35 +41,135 @@ const labels: Record<string, string> = {
   vertex: 'Google Vertex AI',
 };
 
-export const providerLabel = (extension: string) => labels[extension] ?? extension;
+export const providerLabel = (extension: string) =>
+  labels[extension] ?? extension;
 
 // Sign-ins name their protocol here; the daemon would refuse a wrong one.
-const signInProtocol: Record<string, 'responses' | 'chat_completions'> = { codex: 'responses' };
+const signInProtocol: Record<string, 'responses' | 'chat_completions'> = {
+  codex: 'responses',
+};
 
 /** Extensions whose API keys are saved as accounts rather than on the profile. */
-export const keyAccountExtensions = new Set(['openai', 'opencode-go', 'perplexity', 'mistral']);
+export const keyAccountExtensions = new Set([
+  'openai',
+  'opencode-go',
+  'perplexity',
+  'mistral',
+]);
 
 /** Generic extensions always show their setups by name: each is a different service. */
 export const generic = (extension: string) => extension === 'openai';
 
 const keyForms: ConnectOption[] = [
-  { id: 'anthropic', label: 'Anthropic API', detail: 'API key · Claude models', extension: 'claude', name: 'anthropic', protocol: 'chat_completions' },
-  { id: 'openrouter', label: 'OpenRouter', detail: 'models from many providers', extension: 'openai', name: 'openrouter', endpoint: 'https://openrouter.ai/api/v1', protocol: 'chat_completions' },
-  { id: 'opencode-go-key', label: 'OpenCode Go (API key)', detail: 'Qwen, GLM, Kimi, DeepSeek', extension: 'opencode-go', name: 'opencode-go', endpoint: 'https://opencode.ai/inference/go/v1', protocol: 'chat_completions' },
-  { id: 'opencode-zen', label: 'OpenCode Zen', detail: 'free models need no key', extension: 'opencode-zen', name: 'opencode-zen', endpoint: 'https://opencode.ai/zen/v1', protocol: 'chat_completions', optional: true },
-  { id: 'mistral-key', label: 'Mistral (API key)', detail: 'Mistral, Devstral, Magistral', extension: 'mistral', name: 'mistral', endpoint: 'https://api.mistral.ai/v1', protocol: 'chat_completions' },
-  { id: 'perplexity', label: 'Perplexity', detail: 'agent API and web search', extension: 'perplexity', name: 'perplexity', endpoint: 'https://api.perplexity.ai/v1', protocol: 'responses' },
-  { id: 'ollama', label: 'Ollama Cloud', detail: 'ollama.com cloud models', extension: 'openai', name: 'ollama-cloud', endpoint: 'https://ollama.com/v1', protocol: 'chat_completions' },
-  { id: 'alibaba', label: 'Alibaba', detail: 'Qwen, DeepSeek, GLM', extension: 'openai', name: 'alibaba', endpoint: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', protocol: 'chat_completions' },
-  { id: 'bedrock', label: 'Amazon Bedrock', detail: 'AWS credentials on the daemon host', extension: 'bedrock', name: 'bedrock', protocol: 'chat_completions', optional: true },
-  { id: 'vertex', label: 'Google Vertex AI', detail: 'application default credentials', extension: 'vertex', name: 'vertex', protocol: 'chat_completions', scoped: true },
-  { id: 'openai', label: 'OpenAI-compatible', detail: 'any endpoint, with your own API key', extension: 'openai', name: 'openai', endpoint: 'https://api.openai.com/v1' },
+  {
+    id: 'anthropic',
+    label: 'Anthropic API',
+    detail: 'API key · Claude models',
+    extension: 'claude',
+    name: 'anthropic',
+    protocol: 'chat_completions',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    detail: 'models from many providers',
+    extension: 'openai',
+    name: 'openrouter',
+    endpoint: 'https://openrouter.ai/api/v1',
+    protocol: 'chat_completions',
+  },
+  {
+    id: 'opencode-go-key',
+    label: 'OpenCode Go (API key)',
+    detail: 'Qwen, GLM, Kimi, DeepSeek',
+    extension: 'opencode-go',
+    name: 'opencode-go',
+    endpoint: 'https://opencode.ai/inference/go/v1',
+    protocol: 'chat_completions',
+  },
+  {
+    id: 'opencode-zen',
+    label: 'OpenCode Zen',
+    detail: 'free models need no key',
+    extension: 'opencode-zen',
+    name: 'opencode-zen',
+    endpoint: 'https://opencode.ai/zen/v1',
+    protocol: 'chat_completions',
+    optional: true,
+  },
+  {
+    id: 'mistral-key',
+    label: 'Mistral (API key)',
+    detail: 'Mistral, Devstral, Magistral',
+    extension: 'mistral',
+    name: 'mistral',
+    endpoint: 'https://api.mistral.ai/v1',
+    protocol: 'chat_completions',
+  },
+  {
+    id: 'perplexity',
+    label: 'Perplexity',
+    detail: 'agent API and web search',
+    extension: 'perplexity',
+    name: 'perplexity',
+    endpoint: 'https://api.perplexity.ai/v1',
+    protocol: 'responses',
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama Cloud',
+    detail: 'ollama.com cloud models',
+    extension: 'openai',
+    name: 'ollama-cloud',
+    endpoint: 'https://ollama.com/v1',
+    protocol: 'chat_completions',
+  },
+  {
+    id: 'alibaba',
+    label: 'Alibaba',
+    detail: 'Qwen, DeepSeek, GLM',
+    extension: 'openai',
+    name: 'alibaba',
+    endpoint:
+      'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
+    protocol: 'chat_completions',
+  },
+  {
+    id: 'bedrock',
+    label: 'Amazon Bedrock',
+    detail: 'AWS credentials on the daemon host',
+    extension: 'bedrock',
+    name: 'bedrock',
+    protocol: 'chat_completions',
+    optional: true,
+  },
+  {
+    id: 'vertex',
+    label: 'Google Vertex AI',
+    detail: 'application default credentials',
+    extension: 'vertex',
+    name: 'vertex',
+    protocol: 'chat_completions',
+    scoped: true,
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI-compatible',
+    detail: 'any endpoint, with your own API key',
+    extension: 'openai',
+    name: 'openai',
+    endpoint: 'https://api.openai.com/v1',
+  },
 ];
 
 /** Sign-ins first (what most people want), then key forms; service sign-ins are not providers. */
 export function connectOptions(providers: LoginProvider[]): ConnectOption[] {
   const signIns = providers
-    .filter((provider) => provider.kind === 'model' && provider.flows.some((flow) => flow === 'browser' || flow === 'manual'))
+    .filter(
+      (provider) =>
+        provider.kind === 'model' &&
+        provider.flows.some((flow) => flow === 'browser' || flow === 'manual'),
+    )
     .map((provider): ConnectOption => ({
       id: `login:${provider.id}`,
       label: providerLabel(provider.id),
@@ -89,18 +189,30 @@ export function freeName(base: string, taken: Iterable<string>): string {
   for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-export const validName = (name: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name);
+export const validName = (name: string) =>
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name);
 
 /** The accounts a setup may use: its extension's, and for key accounts the same endpoint. */
 export function accountsFor(profile: Profile, accounts: Account[]): Account[] {
-  return accounts.filter((account) => account.provider === profile.extension && (account.kind !== 'key' || !account.endpoint || !profile.endpoint || account.endpoint === profile.endpoint));
+  return accounts.filter(
+    (account) =>
+      account.provider === profile.extension &&
+      (account.kind !== 'key' ||
+        !account.endpoint ||
+        !profile.endpoint ||
+        account.endpoint === profile.endpoint),
+  );
 }
 
 /** How a setup chooses its account, in the page's words. */
-export type AccountUse = { kind: 'auto' } | { kind: 'pin'; id: string } | { kind: 'rotate'; ids: string[] };
+export type AccountUse =
+  | { kind: 'auto' }
+  | { kind: 'pin'; id: string }
+  | { kind: 'rotate'; ids: string[] };
 
 export function accountUse(profile: Profile): AccountUse {
-  if (profile.account_ids?.length) return { kind: 'rotate', ids: profile.account_ids };
+  if (profile.account_ids?.length)
+    return { kind: 'rotate', ids: profile.account_ids };
   if (profile.account_id) return { kind: 'pin', id: profile.account_id };
   return { kind: 'auto' };
 }

@@ -23,12 +23,18 @@ write(Home, Encoded) ->
 api_key(Home) ->
     case albedo_credentials:config(Home) of
         {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
-            case [Key || {_, #{<<"extension">> := <<"claude">>, <<"apiKey">> := <<_, _/binary>> = Key}}
-                             <- lists:sort(maps:to_list(Providers))] of
+            case
+                [
+                    Key
+                 || {_, #{<<"extension">> := <<"claude">>, <<"apiKey">> := <<_, _/binary>> = Key}} <-
+                        lists:sort(maps:to_list(Providers))
+                ]
+            of
                 [Key | _] -> {ok, Key};
                 [] -> {error, nil}
             end;
-        _ -> {error, nil}
+        _ ->
+            {error, nil}
     end.
 
 path(Home) -> filename:join(text(Home), ?CATALOG).

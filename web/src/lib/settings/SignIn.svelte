@@ -8,9 +8,20 @@
   // login every second, and take a pasted code or callback address when the
   // provider allows it (a browser on another machine). Cancelling, retrying,
   // or leaving the page cancels the login so its listener closes.
-  let { provider, ondone, oncancel }: { provider: LoginProvider; ondone: (accounts: Account[]) => void; oncancel: () => void } = $props();
+  let {
+    provider,
+    ondone,
+    oncancel,
+  }: {
+    provider: LoginProvider;
+    ondone: (accounts: Account[]) => void;
+    oncancel: () => void;
+  } = $props();
 
-  const signIn = new SignInFlow(() => provider, (accounts) => ondone(accounts));
+  const signIn = new SignInFlow(
+    () => provider,
+    (accounts) => ondone(accounts),
+  );
   let code = $state('');
 
   onMount(() => {
@@ -31,19 +42,48 @@
   }
 </script>
 
-<div class="signin" role="group" aria-label={`Signing in to ${providerLabel(provider.id)}`}>
+<div
+  class="signin"
+  role="group"
+  aria-label={`Signing in to ${providerLabel(provider.id)}`}
+>
   {#if signIn.problem}
     <p class="bad" role="alert">{signIn.problem}</p>
-    <div class="actions"><button onclick={() => signIn.start()}>Try again</button><button onclick={cancel}>Cancel</button></div>
+    <div class="actions">
+      <button onclick={() => signIn.start()}>Try again</button><button
+        onclick={cancel}>Cancel</button
+      >
+    </div>
   {:else}
     <p role="status">{signIn.progress}</p>
     <div class="actions">
-      {#if signIn.url}<a class="button" href={signIn.url} target="_blank" rel="noopener noreferrer">Open the sign-in page</a>{/if}
+      {#if signIn.url}<a
+          class="button"
+          href={signIn.url}
+          target="_blank"
+          rel="noopener noreferrer">Open the sign-in page</a
+        >{/if}
       <button onclick={cancel}>Cancel</button>
     </div>
     {#if signIn.id && provider.flows.includes('manual')}
-      <form class="inline" onsubmit={(event) => { event.preventDefault(); paste(); }}>
-        <label class="grow"><span>Signing in on another machine? Paste the code or the address the page ended on</span><input bind:value={code} placeholder="code, or the full address" spellcheck="false" autocomplete="off" /></label>
+      <form
+        class="inline"
+        onsubmit={(event) => {
+          event.preventDefault();
+          paste();
+        }}
+      >
+        <label class="grow"
+          ><span
+            >Signing in on another machine? Paste the code or the address the
+            page ended on</span
+          ><input
+            bind:value={code}
+            placeholder="code, or the full address"
+            spellcheck="false"
+            autocomplete="off"
+          /></label
+        >
         <button type="submit" disabled={!code.trim()}>Send</button>
       </form>
     {/if}
@@ -51,12 +91,78 @@
 </div>
 
 <style>
-  .signin { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); }
-  p { margin: 0; color: var(--muted); line-height: 1.5; } .bad { color: var(--danger); }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; } .inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .grow { flex: 1 1 240px; }
-  label { display: flex; flex-direction: column; gap: 4px; min-width: 0; } label > span { color: var(--muted); font-size: .9em; }
-  button, .button, input { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--selected); border-radius: 6px; padding: 5px 10px; min-width: 0; }
-  button, .button { cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; } button:disabled { opacity: .45; cursor: default; }
-  button:focus-visible, .button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  @media (max-width: 760px) { input { font-size: max(16px, calc(13px * var(--ui-scale, 1))); } }
+  .signin {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  p {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .bad {
+    color: var(--danger);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .grow {
+    flex: 1 1 240px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  label > span {
+    color: var(--muted);
+    font-size: 0.9em;
+  }
+  button,
+  .button,
+  input {
+    font: inherit;
+    color: var(--text);
+    background: var(--field);
+    border: 1px solid var(--selected);
+    border-radius: 6px;
+    padding: 5px 10px;
+    min-width: 0;
+  }
+  button,
+  .button {
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  button:focus-visible,
+  .button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  @media (max-width: 760px) {
+    input {
+      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+    }
+  }
 </style>

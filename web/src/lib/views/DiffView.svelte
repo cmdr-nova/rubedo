@@ -33,7 +33,10 @@
 
   $effect(() => {
     if (!container || near) return;
-    const observer = new IntersectionObserver(([seen]) => (near ||= seen.isIntersecting), { root: scroller(container), rootMargin: '1500px 0px' });
+    const observer = new IntersectionObserver(
+      ([seen]) => (near ||= seen.isIntersecting),
+      { root: scroller(container), rootMargin: '1500px 0px' },
+    );
     observer.observe(container);
     return () => observer.disconnect();
   });
@@ -45,7 +48,14 @@
 
   // A trace's diff may lack git's file headers; give it some so the
   // language is known from the name.
-  const parsed = $derived(processFile(/^(---|diff )/m.test(diff) ? diff : `--- a/${path}\n+++ b/${path}\n${diff}`, { cacheKey: `${path}:${diff.length}:${hash(diff)}` }));
+  const parsed = $derived(
+    processFile(
+      /^(---|diff )/m.test(diff)
+        ? diff
+        : `--- a/${path}\n+++ b/${path}\n${diff}`,
+      { cacheKey: `${path}:${diff.length}:${hash(diff)}` },
+    ),
+  );
 
   $effect(() => {
     if (!container || !near) return;
@@ -101,7 +111,8 @@
 
   /** The nearest ancestor that scrolls, which the diff comes into view in. */
   function scroller(element: HTMLElement): HTMLElement | null {
-    for (let at = element.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+    for (let at = element.parentElement; at; at = at.parentElement)
+      if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
     return null;
   }
 
@@ -112,7 +123,13 @@
   }
 </script>
 
-<div class="diff" data-diff={key} data-waiting={near ? null : ''} style:height={near ? null : `${rows * 19}px`} bind:this={container}></div>
+<div
+  class="diff"
+  data-diff={key}
+  data-waiting={near ? null : ''}
+  style:height={near ? null : `${rows * 19}px`}
+  bind:this={container}
+></div>
 
 <style>
   .diff {

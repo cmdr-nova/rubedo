@@ -1,6 +1,11 @@
 <script lang="ts">
   import { mount, untrack, type Component } from 'svelte';
-  import { windowData, type Board, type Window, type WindowType } from '../board.svelte';
+  import {
+    windowData,
+    type Board,
+    type Window,
+    type WindowType,
+  } from '../board.svelte';
   import ChipNode from '../nodes/ChipNode.svelte';
   import { loaders, type Eager } from '../nodes/loaders';
   import NoteNode from '../nodes/NoteNode.svelte';
@@ -13,15 +18,28 @@
   // keeps its scroll, its page and its shell. A window off a canvas filling
   // the board is shown in BoardView's own slot (`over`), its place on the
   // canvas left empty until it goes back.
-  let { board, window, tile, over = false }: { board: Board; window: string; tile?: string; over?: boolean } = $props();
+  let {
+    board,
+    window,
+    tile,
+    over = false,
+  }: { board: Board; window: string; tile?: string; over?: boolean } = $props();
 
   // A chat, a note and a chip are there from the start; every other window loads on first use (nodes/loaders.ts).
-  const eager: Record<Eager, Component<any>> = { session: SessionNode, note: NoteNode, chip: ChipNode };
+  const eager: Record<Eager, Component<any>> = {
+    session: SessionNode,
+    note: NoteNode,
+    chip: ChipNode,
+  };
 
   const type = $derived(board.windows[window]?.type);
   /** Marked as the one keys act on, unless it is the only tile filling the board; a note marks itself. */
-  const away = $derived(!over && board.expandedOver && board.expanded === window);
-  const marked = $derived(board.selected === window && type !== 'note' && board.root.kind !== 'leaf');
+  const away = $derived(
+    !over && board.expandedOver && board.expanded === window,
+  );
+  const marked = $derived(
+    board.selected === window && type !== 'note' && board.root.kind !== 'leaf',
+  );
 
   function make(owner: Board, id: string) {
     return (target: HTMLElement) =>
@@ -39,14 +57,29 @@
           },
         };
         const kind = owner.windows[id].type;
-        if (kind in eager) return mount(eager[kind as Eager], { target, props });
-        return mount(LazyWindow, { target, props: { load: loaders[kind as Exclude<WindowType, Eager>], props } });
+        if (kind in eager)
+          return mount(eager[kind as Eager], { target, props });
+        return mount(LazyWindow, {
+          target,
+          props: { load: loaders[kind as Exclude<WindowType, Eager>], props },
+        });
       });
   }
 </script>
 
 {#if type}
-  <div class="window-slot" class:picked={board.picked.has(window)} class:selected={marked} data-id={window} data-tile={tile} data-type={type} data-place={over ? 'tile' : board.placeOf(window)} onpointerdowncapture={() => board.select(window)} onfocusin={() => board.selected !== window && board.select(window)} {@attach away ? null : hosted(board.id, window, make(board, window))}></div>
+  <div
+    class="window-slot"
+    class:picked={board.picked.has(window)}
+    class:selected={marked}
+    data-id={window}
+    data-tile={tile}
+    data-type={type}
+    data-place={over ? 'tile' : board.placeOf(window)}
+    onpointerdowncapture={() => board.select(window)}
+    onfocusin={() => board.selected !== window && board.select(window)}
+    {@attach away ? null : hosted(board.id, window, make(board, window))}
+  ></div>
 {/if}
 
 <style>

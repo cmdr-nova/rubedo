@@ -11,36 +11,59 @@ run_json(Id, Cwd, ChangedBundle) ->
     {ok, Spare} = albedo_python:start_spare(Owner),
     true = albedo_python:spare_current(Spare),
     case ChangedBundle of
-        <<>> -> ok;
-        PathToChange -> ok = file:write_file(PathToChange, <<"\n# changed after spare import\n">>, [append])
+        <<>> ->
+            ok;
+        PathToChange ->
+            ok = file:write_file(PathToChange, <<"\n# changed after spare import\n">>, [append])
     end,
     Start = erlang:monotonic_time(microsecond),
     {ok, {Kernel, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
-        Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}),
+        Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}
+    ),
     AdoptUs = erlang:monotonic_time(microsecond) - Start,
     false = albedo_python:spare_current(Spare),
     {ok, nil} = albedo_python:stop_spare(Spare),
     try
-        Defined = execute(Kernel, <<"define">>, <<"import fractions\nanswer=7\nrows=[1,2,3]\ndef helper(x):\n    return fractions.Fraction(x,answer)\nprint('defined')">>),
+        Defined = execute(
+            Kernel,
+            <<"define">>,
+            <<"import fractions\nanswer=7\nrows=[1,2,3]\ndef helper(x):\n    return fractions.Fraction(x,answer)\nprint('defined')">>
+        ),
         Path = <<Cwd/binary, "/namespace.state">>,
         {ok, _} = 'albedo@harness@extensions@python@kernel':snapshot(Kernel, Path, 5000),
         {ok, nil} = albedo_python:stop(Kernel),
         {ok, Spare2} = albedo_python:start_spare(Owner),
         {ok, {Restored, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
-            Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}),
+            Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}
+        ),
         try
             {ok, _} = 'albedo@harness@extensions@python@kernel':restore(Restored, Path, 5000),
-            Recalled = execute(Restored, <<"recall">>, <<"assert helper(21)==3 and rows==[1,2,3]\nprint('SPARE_OK')">>),
-            WaitIdle = fun Again(0) -> error(kernel_not_quiet);
-                           Again(N) -> case albedo_python:live_work(Restored) of
-                               {ok, Count} -> Count;
-                               _ -> receive after 10 -> Again(N - 1) end
-                           end
-                       end,
+            Recalled = execute(
+                Restored,
+                <<"recall">>,
+                <<"assert helper(21)==3 and rows==[1,2,3]\nprint('SPARE_OK')">>
+            ),
+            WaitIdle = fun
+                Again(0) ->
+                    error(kernel_not_quiet);
+                Again(N) ->
+                    case albedo_python:live_work(Restored) of
+                        {ok, Count} -> Count;
+                        _ -> receive
+                            after 10 -> Again(N - 1)
+                            end
+                    end
+            end,
             Idle = WaitIdle(500),
-            json:encode(#{defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs})
-        after albedo_python:stop(Restored) end
-    after albedo_python:stop(Kernel) end.
+            json:encode(#{
+                defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs
+            })
+        after
+            albedo_python:stop(Restored)
+        end
+    after
+        albedo_python:stop(Kernel)
+    end.
 
 replace_json(Id) ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
@@ -62,19 +85,38 @@ stop_failure_json(Id, Cwd) ->
     Watcher = spawn_link(fun() -> watch_owners(Before, []) end),
     Stuck = spawn(fun() -> stuck_spare() end),
     Opened = 'albedo@harness@extensions@python@kernel':open_with_spare(
-        Ledger, Id, Cwd, Host, [<<"run">>], {some, {spare, Stuck}}),
+        Ledger, Id, Cwd, Host, [<<"run">>], {some, {spare, Stuck}}
+    ),
     Watcher ! {done, self()},
-    Booted = receive {seen, Seen} -> Seen after 5000 -> error(watcher_silent) end,
+    Booted =
+        receive
+            {seen, Seen} -> Seen
+        after 5000 -> error(watcher_silent)
+        end,
     Survivors = await_ended(Booted, erlang:monotonic_time(millisecond) + 5000),
-    [try albedo_python:stop(Kernel) catch _:_ -> ok end || Kernel <- Survivors],
-    json:encode(#{failed => element(1, Opened) =:= error, booted => length(Booted),
-                  outlived => length(Survivors)}).
+    [
+        try
+            albedo_python:stop(Kernel)
+        catch
+            _:_ -> ok
+        end
+     || Kernel <- Survivors
+    ],
+    json:encode(#{
+        failed => element(1, Opened) =:= error,
+        booted => length(Booted),
+        outlived => length(Survivors)
+    }).
 
 %% Refuses to be adopted and cannot be stopped.
 stuck_spare() ->
     receive
-        {spare_call, Alias, Mon, {adopt, _}} -> Alias ! {Mon, {error, lost}}, stuck_spare();
-        {spare_call, Alias, Mon, stop} -> Alias ! {Mon, {error, <<"stuck">>}}, stuck_spare()
+        {spare_call, Alias, Mon, {adopt, _}} ->
+            Alias ! {Mon, {error, lost}},
+            stuck_spare();
+        {spare_call, Alias, Mon, stop} ->
+            Alias ! {Mon, {error, <<"stuck">>}},
+            stuck_spare()
     end.
 
 %% Kernels that appeared, even if the open has stopped them again.
@@ -86,34 +128,50 @@ watch_owners(Before, Seen) ->
     end.
 
 kernel_owners() ->
-    [P || P <- processes(), case proc_lib:get_label(P) of
-        {albedo_kernel, _} -> true;
-        _ -> false
-    end].
+    [
+        P
+     || P <- processes(),
+        case proc_lib:get_label(P) of
+            {albedo_kernel, _} -> true;
+            _ -> false
+        end
+    ].
 
 await_ended(Kernels, Deadline) ->
     case [K || K <- Kernels, is_process_alive(K)] of
-        [] -> [];
+        [] ->
+            [];
         Alive ->
             case erlang:monotonic_time(millisecond) >= Deadline of
                 true -> Alive;
-                false -> receive after 20 -> await_ended(Kernels, Deadline) end
+                false -> receive
+                    after 20 -> await_ended(Kernels, Deadline)
+                    end
             end
     end.
 
 stop_json() ->
-    Owner = spawn(fun() -> receive stop -> ok end end),
+    Owner = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
     {ok, Spare} = albedo_python:start_spare(Owner),
     {ok, nil} = albedo_python:stop_spare(Spare),
     false = albedo_python:spare_current(Spare),
     {ok, Spare2} = albedo_python:start_spare(Owner),
     Owner ! stop,
-    Wait = fun Again(0) -> error(spare_outlived_owner);
-               Again(N) -> case albedo_python:spare_current(Spare2) of
-                   false -> ok;
-                   true -> receive after 10 -> Again(N - 1) end
-               end
-           end,
+    Wait = fun
+        Again(0) ->
+            error(spare_outlived_owner);
+        Again(N) ->
+            case albedo_python:spare_current(Spare2) of
+                false -> ok;
+                true -> receive
+                    after 10 -> Again(N - 1)
+                    end
+            end
+    end,
     Wait(500),
     json:encode(#{stopped => true}).
 

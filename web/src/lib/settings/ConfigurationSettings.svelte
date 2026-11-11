@@ -1,11 +1,27 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ApiError, patchSettingsGroup, readSettingsGroup, type DeclaredSetting, type DeclaredSettings, type DeclaredSettingsPatch, type DeclaredSettingsSection } from '../api';
+  import {
+    ApiError,
+    patchSettingsGroup,
+    readSettingsGroup,
+    type DeclaredSetting,
+    type DeclaredSettings,
+    type DeclaredSettingsPatch,
+    type DeclaredSettingsSection,
+  } from '../api';
 
   // The sections extensions and the daemon declare, edited as text. An empty
   // field means the default applies. The daemon owns validation; a 412 keeps
   // the draft until the person chooses to discard it and read again.
-  let { ondirty, onbusy, scrollRoot }: { ondirty?: (dirty: boolean) => void; onbusy?: (busy: boolean) => void; scrollRoot?: HTMLElement } = $props();
+  let {
+    ondirty,
+    onbusy,
+    scrollRoot,
+  }: {
+    ondirty?: (dirty: boolean) => void;
+    onbusy?: (busy: boolean) => void;
+    scrollRoot?: HTMLElement;
+  } = $props();
 
   const CATEGORIES: Record<DeclaredSettingsSection['category'], string> = {
     web_search: 'Web search',
@@ -14,7 +30,9 @@
     models_and_caching: 'Models and caching',
     tools: 'Tools',
   };
-  const ORDER = Object.keys(CATEGORIES) as DeclaredSettingsSection['category'][];
+  const ORDER = Object.keys(
+    CATEGORIES,
+  ) as DeclaredSettingsSection['category'][];
   let form = $state<HTMLFieldSetElement>();
   let activeCategory = $state<DeclaredSettingsSection['category'] | null>(null);
 
@@ -30,22 +48,41 @@
   let loading = $state(false);
   let filter = $state('');
 
-  const id = (section: DeclaredSettingsSection, field: DeclaredSetting) => `${section.name}\u0000${field.key}`;
-  const saved = (field: DeclaredSetting) => (field.value === null ? '' : String(field.value));
+  const id = (section: DeclaredSettingsSection, field: DeclaredSetting) =>
+    `${section.name}\u0000${field.key}`;
+  const saved = (field: DeclaredSetting) =>
+    field.value === null ? '' : String(field.value);
   // Filtering only chooses what is shown; edits live in `drafts` and `entries` ignores it.
   const groups = $derived.by(() => {
     const needle = filter.trim().toLowerCase();
-    const has = (...texts: string[]) => texts.some((text) => text.toLowerCase().includes(needle));
-    const shown: { category: DeclaredSettingsSection['category']; sections: DeclaredSettingsSection[] }[] = [];
+    const has = (...texts: string[]) =>
+      texts.some((text) => text.toLowerCase().includes(needle));
+    const shown: {
+      category: DeclaredSettingsSection['category'];
+      sections: DeclaredSettingsSection[];
+    }[] = [];
     for (const category of ORDER) {
-      const inCategory = (base?.value.sections ?? []).filter((section) => section.category === category);
+      const inCategory = (base?.value.sections ?? []).filter(
+        (section) => section.category === category,
+      );
       const sections: DeclaredSettingsSection[] = [];
       for (const section of inCategory) {
-        if (!needle || has(category, CATEGORIES[category], section.label, section.name, section.description)) {
+        if (
+          !needle ||
+          has(
+            category,
+            CATEGORIES[category],
+            section.label,
+            section.name,
+            section.description,
+          )
+        ) {
           sections.push(section);
           continue;
         }
-        const fields = section.fields.filter((field) => has(field.label, field.key, field.description));
+        const fields = section.fields.filter((field) =>
+          has(field.label, field.key, field.description),
+        );
         if (fields.length) sections.push({ ...section, fields });
       }
       if (sections.length) shown.push({ category, sections });
@@ -53,7 +90,10 @@
     return shown;
   });
 
-  function parse(field: DeclaredSetting, text: string): number | string | null | undefined {
+  function parse(
+    field: DeclaredSetting,
+    text: string,
+  ): number | string | null | undefined {
     const trimmed = text.trim();
     if (!trimmed) return null;
     if (field.kind === 'text') return text;
@@ -63,11 +103,16 @@
   }
 
   const entries = $derived.by(() => {
-    const out: { section: DeclaredSettingsSection; field: DeclaredSetting; value: number | string | null | undefined }[] = [];
+    const out: {
+      section: DeclaredSettingsSection;
+      field: DeclaredSetting;
+      value: number | string | null | undefined;
+    }[] = [];
     for (const section of base?.value.sections ?? []) {
       for (const field of section.fields) {
         const text = drafts[id(section, field)] ?? saved(field);
-        if (text !== saved(field)) out.push({ section, field, value: parse(field, text) });
+        if (text !== saved(field))
+          out.push({ section, field, value: parse(field, text) });
       }
     }
     return out;
@@ -113,9 +158,15 @@
     saveError = '';
     notice = [];
     const values: DeclaredSettingsPatch['values'] = {};
-    for (const entry of entries) (values[entry.section.name] ??= {})[entry.field.key] = entry.value as number | string | null;
+    for (const entry of entries)
+      (values[entry.section.name] ??= {})[entry.field.key] = entry.value as
+        number | string | null;
     try {
-      const result = await patchSettingsGroup<DeclaredSettings>('extension_settings', base.etag, { values });
+      const result = await patchSettingsGroup<DeclaredSettings>(
+        'extension_settings',
+        base.etag,
+        { values },
+      );
       adopt(result);
       notice = result.warnings;
       savedOnce = true;
@@ -134,18 +185,24 @@
     const root = scrollRoot;
     const element = form;
     if (!root || !element) return;
-    const headings = [...element.querySelectorAll<HTMLElement>('[data-category]')];
+    const headings = [
+      ...element.querySelectorAll<HTMLElement>('[data-category]'),
+    ];
     let frame = 0;
     function update() {
       frame = 0;
       if (!root || !element?.checkVisibility() || !categories.length) return;
-      const scale = root.getBoundingClientRect().height / root.offsetHeight || 1;
-      const line = root.getBoundingClientRect().top + (categoryInset() + 8) * scale;
+      const scale =
+        root.getBoundingClientRect().height / root.offsetHeight || 1;
+      const line =
+        root.getBoundingClientRect().top + (categoryInset() + 8) * scale;
       let current = categories[0];
       for (const heading of headings) {
-        if (heading.getBoundingClientRect().top <= line) current = heading.dataset.category as typeof current;
+        if (heading.getBoundingClientRect().top <= line)
+          current = heading.dataset.category as typeof current;
       }
-      if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2) current = categories.at(-1)!;
+      if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2)
+        current = categories.at(-1)!;
       activeCategory = current;
     }
     function schedule() {
@@ -164,99 +221,186 @@
   });
 
   function categoryInset(): number {
-    const outline = form?.parentElement?.querySelector<HTMLElement>('.categories');
-    return outline && scrollRoot && getComputedStyle(outline).flexDirection === 'row'
-      ? outline.offsetHeight + parseFloat(getComputedStyle(scrollRoot).paddingTop) + 16
+    const outline =
+      form?.parentElement?.querySelector<HTMLElement>('.categories');
+    return outline &&
+      scrollRoot &&
+      getComputedStyle(outline).flexDirection === 'row'
+      ? outline.offsetHeight +
+          parseFloat(getComputedStyle(scrollRoot).paddingTop) +
+          16
       : 16;
   }
 
   function jump(category: DeclaredSettingsSection['category']) {
-    const heading = form?.querySelector<HTMLElement>(`[data-category="${category}"]`);
+    const heading = form?.querySelector<HTMLElement>(
+      `[data-category="${category}"]`,
+    );
     if (!scrollRoot || !heading) return;
     const root = scrollRoot.getBoundingClientRect();
     const scale = root.height / scrollRoot.offsetHeight || 1;
     scrollRoot.scrollTo({
-      top: scrollRoot.scrollTop + (heading.getBoundingClientRect().top - root.top) / scale - categoryInset(),
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      top:
+        scrollRoot.scrollTop +
+        (heading.getBoundingClientRect().top - root.top) / scale -
+        categoryInset(),
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'auto'
+        : 'smooth',
     });
   }
 
   function range(field: DeclaredSetting): string {
     if (field.kind === 'text') return '';
-    const bounds = field.minimum !== null && field.maximum !== null ? `${field.minimum} to ${field.maximum}` : '';
-    return field.kind === 'limit' ? `${bounds}${bounds ? ', or ' : ''}-1 for no limit` : bounds;
+    const bounds =
+      field.minimum !== null && field.maximum !== null
+        ? `${field.minimum} to ${field.maximum}`
+        : '';
+    return field.kind === 'limit'
+      ? `${bounds}${bounds ? ', or ' : ''}-1 for no limit`
+      : bounds;
   }
 </script>
 
 <div class="pane">
-  <p class="lede">Settings declared by the daemon and its extensions. Leave a field empty to use its default; changes apply to the next request that reads them.</p>
+  <p class="lede">
+    Settings declared by the daemon and its extensions. Leave a field empty to
+    use its default; changes apply to the next request that reads them.
+  </p>
   {#if loadError}
-    <div class="banner bad" role="alert"><p>Could not read settings: {loadError}</p><button onclick={load} disabled={loading}>Retry</button></div>
+    <div class="banner bad" role="alert">
+      <p>Could not read settings: {loadError}</p>
+      <button onclick={load} disabled={loading}>Retry</button>
+    </div>
   {:else if !base}
     <p class="muted">Loading…</p>
   {:else}
     {#if stale}
       <div class="banner bad" role="alert">
-        <p>These settings changed elsewhere since you read them. Your edits are kept but not saved.</p>
-        <button onclick={load} disabled={loading}>Discard my edits and reload</button>
+        <p>
+          These settings changed elsewhere since you read them. Your edits are
+          kept but not saved.
+        </p>
+        <button onclick={load} disabled={loading}
+          >Discard my edits and reload</button
+        >
       </div>
     {/if}
-    {#if saveError}<div class="banner bad" role="alert"><p>{saveError}</p></div>{/if}
-    {#each notice as warning}<div class="banner"><p>Warning: {warning}</p></div>{/each}
+    {#if saveError}<div class="banner bad" role="alert">
+        <p>{saveError}</p>
+      </div>{/if}
+    {#each notice as warning}<div class="banner">
+        <p>Warning: {warning}</p>
+      </div>{/each}
     <label class="filter">
       <span>Filter extension config</span>
-      <input type="search" bind:value={filter} placeholder="section, setting or description" spellcheck="false" />
+      <input
+        type="search"
+        bind:value={filter}
+        placeholder="section, setting or description"
+        spellcheck="false"
+      />
     </label>
     <div class="configuration-layout">
-    <fieldset bind:this={form} disabled={saving || loading}>
-      {#each groups as group (group.category)}
-        <h3 class="cat" data-category={group.category}>{CATEGORIES[group.category]}</h3>
-        {#each group.sections as section (section.name)}
-          <div class="card">
-            <h4>{section.label}</h4>
-            {#if section.description}<p class="hint">{section.description}</p>{/if}
-            {#if section.problem}<div class="banner bad" role="alert"><p>{section.problem}</p></div>{/if}
-            {#each section.fields as field (field.key)}
-              {@const key = id(section, field)}
-              {@const text = drafts[key] ?? saved(field)}
-              <div class="row">
-                <label>
-                  <span>{field.label}</span>
-                  <input
-                    value={text}
-                    inputmode={field.kind === 'text' || field.kind === 'limit' || (field.minimum ?? 0) < 0 ? 'text' : 'numeric'}
-                    placeholder={field.default === null ? 'unset' : `default ${field.default}`}
-                    spellcheck="false"
-                    aria-invalid={parse(field, text) === undefined}
-                    oninput={(event) => (drafts[key] = event.currentTarget.value)}
-                  />
-                </label>
-                <button onclick={() => (drafts[key] = '')} disabled={text === ''} title="Use the default">Reset</button>
-              </div>
-              <p class="hint">{field.description}{range(field) ? ` (${range(field)})` : ''}{parse(field, text) === undefined ? ' — enter a whole number within safe range' : ''}</p>
-            {/each}
-          </div>
-        {/each}
-      {:else}
-        {#if filter.trim()}
-          <p class="muted">No settings match “{filter.trim()}”. <button type="button" onclick={() => (filter = '')}>Clear filter</button></p>
-        {:else}
-          <p class="muted">Nothing declares settings.</p>
-        {/if}
-      {/each}
-    </fieldset>
-    {#if groups.length}
-      <nav class="categories" aria-label="Extension config categories">
+      <fieldset bind:this={form} disabled={saving || loading}>
         {#each groups as group (group.category)}
-          <button type="button" aria-current={activeCategory === group.category ? 'location' : undefined} onclick={() => jump(group.category)}>{CATEGORIES[group.category]}</button>
+          <h3 class="cat" data-category={group.category}>
+            {CATEGORIES[group.category]}
+          </h3>
+          {#each group.sections as section (section.name)}
+            <div class="card">
+              <h4>{section.label}</h4>
+              {#if section.description}<p class="hint">
+                  {section.description}
+                </p>{/if}
+              {#if section.problem}<div class="banner bad" role="alert">
+                  <p>{section.problem}</p>
+                </div>{/if}
+              {#each section.fields as field (field.key)}
+                {@const key = id(section, field)}
+                {@const text = drafts[key] ?? saved(field)}
+                <div class="row">
+                  <label>
+                    <span>{field.label}</span>
+                    <input
+                      value={text}
+                      inputmode={field.kind === 'text' ||
+                      field.kind === 'limit' ||
+                      (field.minimum ?? 0) < 0
+                        ? 'text'
+                        : 'numeric'}
+                      placeholder={field.default === null
+                        ? 'unset'
+                        : `default ${field.default}`}
+                      spellcheck="false"
+                      aria-invalid={parse(field, text) === undefined}
+                      oninput={(event) =>
+                        (drafts[key] = event.currentTarget.value)}
+                    />
+                  </label>
+                  <button
+                    onclick={() => (drafts[key] = '')}
+                    disabled={text === ''}
+                    title="Use the default">Reset</button
+                  >
+                </div>
+                <p class="hint">
+                  {field.description}{range(field)
+                    ? ` (${range(field)})`
+                    : ''}{parse(field, text) === undefined
+                    ? ' — enter a whole number within safe range'
+                    : ''}
+                </p>
+              {/each}
+            </div>
+          {/each}
+        {:else}
+          {#if filter.trim()}
+            <p class="muted">
+              No settings match “{filter.trim()}”.
+              <button type="button" onclick={() => (filter = '')}
+                >Clear filter</button
+              >
+            </p>
+          {:else}
+            <p class="muted">Nothing declares settings.</p>
+          {/if}
         {/each}
-      </nav>
-    {/if}
+      </fieldset>
+      {#if groups.length}
+        <nav class="categories" aria-label="Extension config categories">
+          {#each groups as group (group.category)}
+            <button
+              type="button"
+              aria-current={activeCategory === group.category
+                ? 'location'
+                : undefined}
+              onclick={() => jump(group.category)}
+              >{CATEGORIES[group.category]}</button
+            >
+          {/each}
+        </nav>
+      {/if}
     </div>
     <div class="bar">
-      <button class="primary" onclick={save} disabled={!dirty || invalid || saving || loading || stale}>{saving ? 'Saving…' : 'Save'}</button>
-      <button onclick={() => { drafts = {}; notice = []; }} disabled={!dirty || saving || loading}>Revert</button>
-      {#if savedOnce && !dirty && !saving && !saveError && !stale}<span class="ok" role="status" aria-label="Settings saved">Saved</span>{/if}
+      <button
+        class="primary"
+        onclick={save}
+        disabled={!dirty || invalid || saving || loading || stale}
+        >{saving ? 'Saving…' : 'Save'}</button
+      >
+      <button
+        onclick={() => {
+          drafts = {};
+          notice = [];
+        }}
+        disabled={!dirty || saving || loading}>Revert</button
+      >
+      {#if savedOnce && !dirty && !saving && !saveError && !stale}<span
+          class="ok"
+          role="status"
+          aria-label="Settings saved">Saved</span
+        >{/if}
     </div>
   {/if}
 </div>
@@ -288,7 +432,7 @@
   .categories button {
     padding: 6px 8px;
     text-align: left;
-    font-size: .85em;
+    font-size: 0.85em;
     line-height: 1.4;
     color: var(--muted);
     background: transparent;
@@ -323,7 +467,9 @@
       white-space: nowrap;
     }
   }
-  .lede, .hint, .muted {
+  .lede,
+  .hint,
+  .muted {
     color: var(--muted);
     margin: 0;
   }
@@ -348,7 +494,8 @@
     border: 1px solid var(--selected);
     border-radius: 8px;
   }
-  .card h4, .cat {
+  .card h4,
+  .cat {
     margin: 0;
     font-size: 1em;
   }
@@ -387,7 +534,8 @@
     font: inherit;
     min-width: 0;
   }
-  input:focus-visible, button:focus-visible {
+  input:focus-visible,
+  button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }

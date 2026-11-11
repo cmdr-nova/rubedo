@@ -6,21 +6,36 @@
 concurrent_registration_test() ->
     Table = albedo_registry_concurrency_test,
     Parent = self(),
-    Workers = [spawn_monitor(fun() ->
-        receive start -> ok end,
-        nil = albedo_registry:register(Table, Id, Id),
-        Parent ! {registered, Id}
-    end) || Id <- lists:seq(1, 64)],
+    Workers = [
+        spawn_monitor(fun() ->
+            receive
+                start -> ok
+            end,
+            nil = albedo_registry:register(Table, Id, Id),
+            Parent ! {registered, Id}
+        end)
+     || Id <- lists:seq(1, 64)
+    ],
     try
         [erlang:trace(Pid, true, [procs, set_on_spawn, {tracer, Parent}]) || {Pid, _} <- Workers],
         [Pid ! start || {Pid, _} <- Workers],
-        [receive {registered, Id} -> ok after 5000 -> error({registration_stalled, Id}) end
-         || Id <- lists:seq(1, 64)],
-        [receive {'DOWN', Ref, process, Pid, normal} -> ok
-         after 5000 -> error({worker_stalled, Pid}) end || {Pid, Ref} <- Workers],
+        [
+            receive
+                {registered, Id} -> ok
+            after 5000 -> error({registration_stalled, Id})
+            end
+         || Id <- lists:seq(1, 64)
+        ],
+        [
+            receive
+                {'DOWN', Ref, process, Pid, normal} -> ok
+            after 5000 -> error({worker_stalled, Pid})
+            end
+         || {Pid, Ref} <- Workers
+        ],
         Owner = ets:info(Table, owner),
         ?assert(is_process_alive(Owner)),
-        [ ?assertEqual({ok, Id}, albedo_registry:lookup(Table, Id)) || Id <- lists:seq(1, 64)],
+        [?assertEqual({ok, Id}, albedo_registry:lookup(Table, Id)) || Id <- lists:seq(1, 64)],
         Delivered = erlang:trace_delivered(all),
         Creators = creators(Delivered, []),
         ?assert(lists:member(Owner, Creators)),
@@ -32,12 +47,15 @@ concurrent_registration_test() ->
     after
         [exit(Pid, kill) || {Pid, _} <- Workers, is_process_alive(Pid)],
         case ets:info(Table, owner) of
-            undefined -> ok;
+            undefined ->
+                ok;
             OwnerToStop ->
                 RefToStop = monitor(process, OwnerToStop),
                 OwnerToStop ! stop,
-                receive {'DOWN', RefToStop, process, OwnerToStop, _} -> ok
-                after 5000 -> error(owner_stop_stalled) end
+                receive
+                    {'DOWN', RefToStop, process, OwnerToStop, _} -> ok
+                after 5000 -> error(owner_stop_stalled)
+                end
         end
     end.
 
@@ -51,5 +69,7 @@ creators(Delivered, Acc) ->
 
 wait_for_exit(Pid) ->
     Ref = monitor(process, Pid),
-    receive {'DOWN', Ref, process, Pid, _} -> ok
-    after 5000 -> error({losing_creator_alive, Pid}) end.
+    receive
+        {'DOWN', Ref, process, Pid, _} -> ok
+    after 5000 -> error({losing_creator_alive, Pid})
+    end.

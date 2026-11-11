@@ -10,7 +10,8 @@ import { rank } from './format';
 // same for the terminal).
 
 type Binding = components['schemas']['Binding'];
-export type Command = components['schemas']['HTTPCommand'] | components['schemas']['InputCommand'];
+export type Command =
+  components['schemas']['HTTPCommand'] | components['schemas']['InputCommand'];
 
 /** What a command answered, for the chat to show; inputs answer in the transcript instead. */
 export interface Outcome {
@@ -29,7 +30,19 @@ export const cdCommand: Command = {
   command_id: 'web:cd',
   slash_name: '/cd',
   description: 'move this session to another folder or ssh host',
-  arguments: [{ name: 'folder', label: 'folder', type: 'text', required: false, default: null, choices: [], minimum: null, maximum: null, description: 'a path, or host:/path' }],
+  arguments: [
+    {
+      name: 'folder',
+      label: 'folder',
+      type: 'text',
+      required: false,
+      default: null,
+      choices: [],
+      minimum: null,
+      maximum: null,
+      description: 'a path, or host:/path',
+    },
+  ],
   caller_permissions: ['human'],
   delivery: 'input',
 };
@@ -44,36 +57,64 @@ export const btwCommand: Command = {
   command_id: 'web:btw',
   slash_name: '/btw',
   description: 'ask a side question about this conversation',
-  arguments: [{ name: 'question', label: 'question', type: 'text', required: false, default: null, choices: [], minimum: null, maximum: null, description: 'what to ask' }],
+  arguments: [
+    {
+      name: 'question',
+      label: 'question',
+      type: 'text',
+      required: false,
+      default: null,
+      choices: [],
+      minimum: null,
+      maximum: null,
+      description: 'what to ask',
+    },
+  ],
   caller_permissions: ['human'],
   delivery: 'input',
 };
 
 /** Human commands from the loaded composition, or native declarations before its first load. */
-export async function catalogue(sessionId: string, signal?: AbortSignal): Promise<Command[]> {
+export async function catalogue(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<Command[]> {
   const commands: Command[] = [];
   let query = 'kind=commands&limit=200';
   let revision: string | null | undefined;
   for (;;) {
-    const response = await fetch(`/api/sessions/${sessionId}/catalog?${query}`, { signal, headers: { accept: 'application/json' } });
+    const response = await fetch(
+      `/api/sessions/${sessionId}/catalog?${query}`,
+      { signal, headers: { accept: 'application/json' } },
+    );
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       const problem = body?.error ?? body ?? {};
-      throw new ApiError(response.status, problem.code ?? 'http_error', problem.detail ?? problem.title ?? response.statusText);
+      throw new ApiError(
+        response.status,
+        problem.code ?? 'http_error',
+        problem.detail ?? problem.title ?? response.statusText,
+      );
     }
     const page: components['schemas']['Catalog'] = await response.json();
     const loaded = page.loaded;
     if (revision === undefined) {
       revision = loaded.revision;
     } else if (loaded.revision !== revision) {
-      throw new ApiError(409, 'catalog_changed', 'the command catalogue changed; try again');
+      throw new ApiError(
+        409,
+        'catalog_changed',
+        'the command catalogue changed; try again',
+      );
     }
     if (revision === null) commands.push(...(page.native_commands ?? []));
     commands.push(...loaded.commands);
     if (!loaded.next) break;
     query = `kind=commands&limit=200&next=${encodeURIComponent(loaded.next)}`;
   }
-  return commands.filter((command) => command.caller_permissions.includes('human'));
+  return commands.filter((command) =>
+    command.caller_permissions.includes('human'),
+  );
 }
 
 /**
@@ -81,14 +122,23 @@ export async function catalogue(sessionId: string, signal?: AbortSignal): Promis
  * be both a read and a change (`/model` shows the model, `/model x` sets it):
  * with nothing after the name the read wins, otherwise the change.
  */
-export function parse(commands: Command[], line: string): { command: Command; rest: string } | null {
+export function parse(
+  commands: Command[],
+  line: string,
+): { command: Command; rest: string } | null {
   const match = /^(\/[\w:.-]+)(?:\s+([\s\S]*))?$/.exec(line.trim());
   if (!match) return null;
-  const candidates = commands.filter((command) => command.slash_name === match[1]);
+  const candidates = commands.filter(
+    (command) => command.slash_name === match[1],
+  );
   const rest = match[2]?.trim() ?? '';
-  const order: Command['delivery'][] = rest ? ['mutation', 'input', 'read'] : ['read', 'input', 'mutation'];
+  const order: Command['delivery'][] = rest
+    ? ['mutation', 'input', 'read']
+    : ['read', 'input', 'mutation'];
   for (const delivery of order) {
-    const command = candidates.find((candidate) => candidate.delivery === delivery);
+    const command = candidates.find(
+      (candidate) => candidate.delivery === delivery,
+    );
     // Trailing prose is not an invocation of a command that takes no arguments.
     if (command) {
       if (rest && command.arguments.length === 0) continue;
@@ -101,8 +151,13 @@ export function parse(commands: Command[], line: string): { command: Command; re
 /** One entry per name for the menu, filtered by what has been typed of it. */
 export function suggest(commands: Command[], typed: string): Command[] {
   const seen = new Set<string>();
-  const unique = commands.filter((command) => !seen.has(command.slash_name) && seen.add(command.slash_name));
-  return rank(unique, typed.slice(1), (command) => [command.slash_name.slice(1), command.description]);
+  const unique = commands.filter(
+    (command) => !seen.has(command.slash_name) && seen.add(command.slash_name),
+  );
+  return rank(unique, typed.slice(1), (command) => [
+    command.slash_name.slice(1),
+    command.description,
+  ]);
 }
 
 /**
@@ -112,16 +167,23 @@ export function suggest(commands: Command[], typed: string): Command[] {
  */
 export function form(command: Command, text: string): Record<string, unknown> {
   let rest = text.trim();
-  if (command.arguments.length > 1 && rest.startsWith('{')) return JSON.parse(rest);
+  if (command.arguments.length > 1 && rest.startsWith('{'))
+    return JSON.parse(rest);
   const fields: Record<string, unknown> = {};
   command.arguments.forEach((argument, index) => {
     let word = rest;
     if (index < command.arguments.length - 1) {
       const end = rest.search(/\s/);
-      [word, rest] = end < 0 ? [rest, ''] : [rest.slice(0, end), rest.slice(end).trim()];
+      [word, rest] =
+        end < 0 ? [rest, ''] : [rest.slice(0, end), rest.slice(end).trim()];
     } else rest = '';
     if (!word && !argument.required) return;
-    fields[argument.name] = argument.type === 'integer' ? Number(word) : argument.type === 'boolean' ? word === 'true' : word;
+    fields[argument.name] =
+      argument.type === 'integer'
+        ? Number(word)
+        : argument.type === 'boolean'
+          ? word === 'true'
+          : word;
   });
   if (rest) throw new Error(`${command.slash_name} takes no arguments`);
   return fields;
@@ -131,27 +193,52 @@ function at(root: unknown, pointer = ''): unknown {
   let value = root;
   for (const token of pointer.split('/').slice(1)) {
     const key = token.replaceAll('~1', '/').replaceAll('~0', '~');
-    value = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+    value =
+      value && typeof value === 'object'
+        ? (value as Record<string, unknown>)[key]
+        : undefined;
   }
   return value;
 }
 
-function resolve(binding: Binding, session: unknown, fields: Record<string, unknown>): unknown {
+function resolve(
+  binding: Binding,
+  session: unknown,
+  fields: Record<string, unknown>,
+): unknown {
   if (binding.source === 'literal') return binding.value;
-  return at(binding.source === 'session' ? session : binding.source === 'form' ? fields : undefined, binding.pointer);
+  return at(
+    binding.source === 'session'
+      ? session
+      : binding.source === 'form'
+        ? fields
+        : undefined,
+    binding.pointer,
+  );
 }
 
 /** Runs a command: an input goes to the session; an operation is called and its answer returned. */
-export async function invoke(sessionId: string, command: Command, text: string, inputId: string): Promise<Outcome | null> {
+export async function invoke(
+  sessionId: string,
+  command: Command,
+  text: string,
+  inputId: string,
+): Promise<Outcome | null> {
   const fields = form(command, text);
   if (command.delivery === 'input') {
     await sendCommand(sessionId, inputId, command.command_id, fields);
     return null;
   }
   const operation = command.operation;
-  const session = await fetch(`/api/sessions/${sessionId}`, { headers: { accept: 'application/json' } }).then((response) => response.json());
+  const session = await fetch(`/api/sessions/${sessionId}`, {
+    headers: { accept: 'application/json' },
+  }).then((response) => response.json());
   let path = operation.path_template;
-  for (const [name, binding] of Object.entries(operation.path)) path = path.replace(`{${name}}`, encodeURIComponent(String(resolve(binding, session, fields))));
+  for (const [name, binding] of Object.entries(operation.path))
+    path = path.replace(
+      `{${name}}`,
+      encodeURIComponent(String(resolve(binding, session, fields))),
+    );
   const query = new URLSearchParams();
   for (const [name, binding] of Object.entries(operation.query)) {
     const value = resolve(binding, session, fields);
@@ -169,16 +256,29 @@ export async function invoke(sessionId: string, command: Command, text: string, 
     body ??= {};
     let target = body;
     const tokens = pointer.split('/').slice(1);
-    for (const token of tokens.slice(0, -1)) target = (target[token] ??= {}) as Record<string, unknown>;
+    for (const token of tokens.slice(0, -1))
+      target = (target[token] ??= {}) as Record<string, unknown>;
     target[tokens.at(-1)!] = value;
   }
   // A conditional PATCH edits a resource in place, as a merge patch.
   if (operation.method !== 'GET') {
     body ??= {};
-    headers['content-type'] = operation.method === 'PATCH' ? 'application/merge-patch+json' : 'application/json';
+    headers['content-type'] =
+      operation.method === 'PATCH'
+        ? 'application/merge-patch+json'
+        : 'application/json';
   }
-  const response = await fetch(`/api${path}${query.size ? `?${query}` : ''}`, { method: operation.method, headers, body: body && JSON.stringify(body) });
+  const response = await fetch(`/api${path}${query.size ? `?${query}` : ''}`, {
+    method: operation.method,
+    headers,
+    body: body && JSON.stringify(body),
+  });
   const result = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, result?.code ?? 'http_error', result?.detail ?? response.statusText);
+  if (!response.ok)
+    throw new ApiError(
+      response.status,
+      result?.code ?? 'http_error',
+      result?.detail ?? response.statusText,
+    );
   return { command: command.slash_name, ok: true, result };
 }

@@ -7,8 +7,20 @@
   // The client on a narrow screen: the session list, or one session's chat
   // filling the screen. A review opens inside the chat.
   // `usageOpen` says the sheet this button opens is up, which is what a screen reader hears.
-  let { onsettings, onusage, onnew, usageOpen = false }: { onsettings: () => void; onusage: () => void; onnew: () => void; usageOpen?: boolean } = $props();
-  const session = $derived(layout.session ? sessions.byId.get(layout.session) : undefined);
+  let {
+    onsettings,
+    onusage,
+    onnew,
+    usageOpen = false,
+  }: {
+    onsettings: () => void;
+    onusage: () => void;
+    onnew: () => void;
+    usageOpen?: boolean;
+  } = $props();
+  const session = $derived(
+    layout.session ? sessions.byId.get(layout.session) : undefined,
+  );
 
   // The way out of a chat is a drawer, not a gesture taken from the browser,
   // and the drawer and the composer are one surface: the handle above the
@@ -32,7 +44,11 @@
   let shell = $state<HTMLElement>();
   let main = $state<HTMLElement>();
   let chat = $state<HTMLElement>();
-  const progress = $derived(raised === null ? 0 : Math.min(1, Math.max(0, (raised - rest) / (height - rest || 1))));
+  const progress = $derived(
+    raised === null
+      ? 0
+      : Math.min(1, Math.max(0, (raised - rest) / (height - rest || 1))),
+  );
   /** The composer and the search trade places over the first half of the way. */
   const swap = $derived(Math.min(1, progress / 0.5));
   const motion = { y: 0, t: 0, v: 0 };
@@ -124,7 +140,8 @@
   function drag(event: PointerEvent) {
     if (!grabbed) return;
     follow(event.clientY, event.timeStamp);
-    if (raised !== null || Math.abs(from - event.clientY) >= 4) hold(start + from - event.clientY);
+    if (raised !== null || Math.abs(from - event.clientY) >= 4)
+      hold(start + from - event.clientY);
   }
 
   function release(event: PointerEvent) {
@@ -179,7 +196,9 @@
       full = Math.max(full, viewport.height);
       const keyboard = full - viewport.height > 80;
       shell.style.height = `${viewport.height}px`;
-      shell.style.transform = viewport.offsetTop ? `translateY(${viewport.offsetTop}px)` : '';
+      shell.style.transform = viewport.offsetTop
+        ? `translateY(${viewport.offsetTop}px)`
+        : '';
       // The keyboard covers the home indicator, so its inset is no longer owed.
       shell.style.setProperty('--keyboard', keyboard ? '1' : '0');
       if (window.scrollY) window.scrollTo(0, 0);
@@ -216,9 +235,15 @@
     const target = event.target as Element;
     if (!target.closest('.composer')) return;
     const field = target.closest('textarea, .editor');
-    if (field && field.scrollTop + field.clientHeight < field.scrollHeight - 1) return;
+    if (field && field.scrollTop + field.clientHeight < field.scrollHeight - 1)
+      return;
     const touch = event.touches[0];
-    pulling = { x: touch.clientX, y: touch.clientY, at: event.timeStamp, on: false };
+    pulling = {
+      x: touch.clientX,
+      y: touch.clientY,
+      at: event.timeStamp,
+      on: false,
+    };
     begin(touch.clientY, event.timeStamp);
   }
 
@@ -229,7 +254,8 @@
     const across = Math.abs(touch.clientX - pulling.x);
     if (!pulling.on) {
       if (up < 8 && across < 8) return;
-      if (up < 8 || across > up || event.timeStamp - pulling.at > SWIPE_WITHIN) return void (pulling = null);
+      if (up < 8 || across > up || event.timeStamp - pulling.at > SWIPE_WITHIN)
+        return void (pulling = null);
       pulling.on = true;
     }
     follow(touch.clientY, event.timeStamp);
@@ -265,34 +291,86 @@
 
 <div class="phone" bind:this={shell}>
   {#if !layout.session}
-  <header>
-      <span class="brand"><span class="spark" aria-hidden="true">✦</span> albedo</span>
+    <header>
+      <span class="brand"
+        ><span class="spark" aria-hidden="true">✦</span> albedo</span
+      >
       <span class="spacer"></span>
-      <button class="icon" data-usage-toggle aria-label="usage and limits" aria-haspopup="dialog" aria-expanded={usageOpen} onclick={onusage}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+      <button
+        class="icon"
+        data-usage-toggle
+        aria-label="usage and limits"
+        aria-haspopup="dialog"
+        aria-expanded={usageOpen}
+        onclick={onusage}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+          ><path
+            d="M3 13V8.5M8 13V3.5M13 13V6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          /></svg
+        >
       </button>
-      <button class="icon" data-settings-toggle aria-label="settings" onclick={onsettings}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
+      <button
+        class="icon"
+        data-settings-toggle
+        aria-label="settings"
+        onclick={onsettings}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+          ><path
+            d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          /><circle
+            cx="8"
+            cy="8"
+            r="2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          /></svg
+        >
       </button>
-  </header>
+    </header>
   {/if}
   <main bind:this={main}>
     {#if layout.session}
       {#key layout.session}
-        <div class="chat" bind:this={chat} class:covered={drawer} style:--composer={raised === null ? undefined : 1 - swap}>
-          <Chat sessionId={layout.session} {session} windowId="phone:{layout.session}" inline onback={() => layout.back()}>
+        <div
+          class="chat"
+          bind:this={chat}
+          class:covered={drawer}
+          style:--composer={raised === null ? undefined : 1 - swap}
+        >
+          <Chat
+            sessionId={layout.session}
+            {session}
+            windowId="phone:{layout.session}"
+            inline
+            onback={() => layout.back()}
+          >
             {#snippet handle()}
               <button
                 class="handle"
                 aria-label="sessions"
                 aria-expanded={drawer}
-                style:transform={raised === null ? undefined : `translateY(${rest - raised}px)`}
+                style:transform={raised === null
+                  ? undefined
+                  : `translateY(${rest - raised}px)`}
                 onpointerdown={grab}
                 onpointermove={drag}
                 onpointerup={release}
-                onpointercancel={() => grabbed && ((grabbed = false), settle(false))}
+                onpointercancel={() =>
+                  grabbed && ((grabbed = false), settle(false))}
                 onclick={(event) => event.detail === 0 && open()}
-              ><span></span></button>
+                ><span></span></button
+              >
             {/snippet}
           </Chat>
         </div>
@@ -317,11 +395,16 @@
             style:--hidden="{Math.max(0, height - raised)}px"
             style:--below="{below}px"
             style:--swap={swap}
-            ontouchstart={(event) => lowerStart(event, !!(event.target as Element).closest('.grip'))}
+            ontouchstart={(event) =>
+              lowerStart(event, !!(event.target as Element).closest('.grip'))}
             ontouchend={lowerEnd}
             ontouchcancel={lowerEnd}
           >
-            <button class="handle grip" aria-label="close sessions" onclick={tapClose}><span></span></button>
+            <button
+              class="handle grip"
+              aria-label="close sessions"
+              onclick={tapClose}><span></span></button
+            >
             <SessionPicker {onnew} />
           </div>
         {/if}
@@ -452,7 +535,11 @@
      turns from the chat's ground to its own tone, and the field fades in. */
   .drawer :global(.bottom) {
     position: relative;
-    background: color-mix(in oklab, var(--surface), var(--bg) calc(var(--swap, 1) * 100%));
+    background: color-mix(
+      in oklab,
+      var(--surface),
+      var(--bg) calc(var(--swap, 1) * 100%)
+    );
     transform: translateY(calc(-1 * var(--hidden, 0px)));
   }
   .drawer :global(.bottom > *) {
@@ -473,7 +560,9 @@
     flex: 1;
     min-height: 0;
     flex-direction: column;
-    padding-bottom: calc(env(safe-area-inset-bottom) * (1 - var(--keyboard, 0)));
+    padding-bottom: calc(
+      env(safe-area-inset-bottom) * (1 - var(--keyboard, 0))
+    );
     background: var(--surface);
   }
 </style>

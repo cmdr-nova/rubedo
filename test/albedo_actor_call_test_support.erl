@@ -11,5 +11,9 @@ mailbox_size() ->
     {message_queue_len, Size} = process_info(self(), message_queue_len),
     Size.
 
-suspend(Pid) -> sys:suspend(Pid), nil.
-resume(Pid) -> sys:resume(Pid), nil.
+suspend(Pid) ->
+    sys:suspend(Pid),
+    nil.
+resume(Pid) ->
+    sys:resume(Pid),
+    nil.

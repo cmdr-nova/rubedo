@@ -2,9 +2,21 @@
   import type { SelectedLineRange } from '@pierre/diffs';
   import { untrack, type Component } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-  import { ApiError, readChanges, type CheckoutChanges, type HistoryEntry } from '../api';
+  import {
+    ApiError,
+    readChanges,
+    type CheckoutChanges,
+    type HistoryEntry,
+  } from '../api';
   import { namer } from '../burst';
-  import { FILE_CHANGE, fromCheckout, fromTurn, partChange, type ChangedFile, type Scope } from '../changeset';
+  import {
+    FILE_CHANGE,
+    fromCheckout,
+    fromTurn,
+    partChange,
+    type ChangedFile,
+    type Scope,
+  } from '../changeset';
   import { busy } from '../live.svelte';
   import { prefs } from '../prefs.svelte';
   import { readTurn, turnChanges } from '../review';
@@ -15,7 +27,15 @@
   // The highlighter is large; it loads with the first diff.
   const DiffView = import('./DiffView.svelte').then((module) => module.default);
   const fileView = lazy(() => import('./FileView.svelte'));
-  let View = $state.raw<Component<{ key: string; path: string; change: number; diff: string; oncomment?: (range: SelectedLineRange) => void }>>();
+  let View = $state.raw<
+    Component<{
+      key: string;
+      path: string;
+      change: number;
+      diff: string;
+      oncomment?: (range: SelectedLineRange) => void;
+    }>
+  >();
 
   // A session's diff client: one turn's changes, or the checkout's against
   // HEAD or its upstream, read top to bottom with the files beside them as
@@ -41,7 +61,11 @@
     onscope: (scope: Scope) => void;
     jump?: { path: string; at: number };
     keyOf: (path: string, change: number) => string;
-    oncomment?: (path: string, change: number, range: SelectedLineRange) => void;
+    oncomment?: (
+      path: string,
+      change: number,
+      range: SelectedLineRange,
+    ) => void;
     count?: (path: string) => number;
     onfiles?: (files: ChangedFile[]) => void;
   } = $props();
@@ -51,7 +75,13 @@
     { scope: 'uncommitted', label: 'uncommitted' },
     { scope: 'upstream', label: 'vs upstream' },
   ];
-  const LETTER: Record<ChangedFile['status'], string> = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'U' };
+  const LETTER: Record<ChangedFile['status'], string> = {
+    modified: 'M',
+    added: 'A',
+    deleted: 'D',
+    renamed: 'R',
+    untracked: 'U',
+  };
   const POLL_MS = 2500;
 
   let files = $state.raw<ChangedFile[] | null>(null);
@@ -71,15 +101,28 @@
   const working = $derived(busy(sessions.byId.get(sessionId)));
   const shown = $derived(files ?? []);
   const unread = $derived(shown.filter((file) => !read.has(file.path)).length);
-  const totals = $derived(shown.reduce((sum, file) => [sum[0] + file.added, sum[1] + file.removed], [0, 0]));
-  const scopes = $derived(SCOPES.filter((item) => item.scope !== 'turn' || turn));
+  const totals = $derived(
+    shown.reduce(
+      (sum, file) => [sum[0] + file.added, sum[1] + file.removed],
+      [0, 0],
+    ),
+  );
+  const scopes = $derived(
+    SCOPES.filter((item) => item.scope !== 'turn' || turn),
+  );
 
   /** A path as the daemon's file routes take it: absolute, or under the checkout's root. */
   function absolute(path: string) {
-    return path.startsWith('/') || /^[^/]+:/.test(path) ? path : `${root}/${path}`;
+    return path.startsWith('/') || /^[^/]+:/.test(path)
+      ? path
+      : `${root}/${path}`;
   }
-  const marks = $derived(new Map(shown.map((file) => [absolute(file.path), LETTER[file.status]])));
-  const changedFile = $derived(new Map(shown.map((file) => [absolute(file.path), file])));
+  const marks = $derived(
+    new Map(shown.map((file) => [absolute(file.path), LETTER[file.status]])),
+  );
+  const changedFile = $derived(
+    new Map(shown.map((file) => [absolute(file.path), file])),
+  );
 
   // What came after the entries already read, for a turn followed while it runs.
   let entries: HistoryEntry[] = [];
@@ -96,16 +139,25 @@
       try {
         if (scope === 'turn' && turn) {
           const after = entries.at(-1)?.position;
-          const arrived = await (after === undefined ? readTurn(sessionId, turn.turnId, turn.from) : readTurn(sessionId, turn.turnId, after + 1, false));
-          if (asked !== generation || (entries.length && !arrived.length)) return;
+          const arrived = await (after === undefined
+            ? readTurn(sessionId, turn.turnId, turn.from)
+            : readTurn(sessionId, turn.turnId, after + 1, false));
+          if (asked !== generation || (entries.length && !arrived.length))
+            return;
           entries = [...entries, ...arrived];
-          const [found, loaded] = await Promise.all([turnChanges(entries, hydrated), DiffView]);
+          const [found, loaded] = await Promise.all([
+            turnChanges(entries, hydrated),
+            DiffView,
+          ]);
           if (asked !== generation) return;
           View = loaded;
           checkout = null;
           files = fromTurn(found);
         } else if (scope !== 'turn') {
-          const [got, loaded] = await Promise.all([readChanges(sessionId, scope, etag), DiffView]);
+          const [got, loaded] = await Promise.all([
+            readChanges(sessionId, scope, etag),
+            DiffView,
+          ]);
           if (asked !== generation) return;
           View = loaded;
           if (got) {
@@ -168,8 +220,11 @@
     rail = false;
     inView = path;
     requestAnimationFrame(() => {
-      const card = stream?.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`);
-      if (card && stream) stream.scrollTo({ top: card.offsetTop, behavior: 'instant' });
+      const card = stream?.querySelector<HTMLElement>(
+        `[data-file="${CSS.escape(path)}"]`,
+      );
+      if (card && stream)
+        stream.scrollTo({ top: card.offsetTop, behavior: 'instant' });
     });
   }
 
@@ -181,7 +236,9 @@
       following = 0;
       if (!stream) return;
       const top = stream.scrollTop + 40;
-      const card = [...stream.querySelectorAll<HTMLElement>('[data-file]')].find((element) => element.offsetTop + element.offsetHeight > top);
+      const card = [
+        ...stream.querySelectorAll<HTMLElement>('[data-file]'),
+      ].find((element) => element.offsetTop + element.offsetHeight > top);
       inView = card?.dataset.file ?? null;
     });
   }
@@ -207,7 +264,9 @@
     // A chat names files as the session saw them, which may spell the
     // checkout's folder differently (/tmp against /private/tmp on a Mac).
     const wanted = absolute(jump.path);
-    const file = files.find((item) => absolute(item.path) === wanted) ?? files.find((item) => wanted.endsWith(`/${item.path}`));
+    const file =
+      files.find((item) => absolute(item.path) === wanted) ??
+      files.find((item) => wanted.endsWith(`/${item.path}`));
     if (!file) return;
     jumped = at;
     untrack(() => goto(file.path));
@@ -221,7 +280,15 @@
   // Keys work while the client has focus (a press anywhere in it gives it focus),
   // and stop there, so the board's own shortcuts (n for a note) don't also fire.
   function keydown(event: KeyboardEvent) {
-    if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input, textarea, [contenteditable]')) return;
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      (event.target as HTMLElement).closest(
+        'input, textarea, [contenteditable]',
+      )
+    )
+      return;
     if (!act(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -236,7 +303,8 @@
     if (key === '[' || key === ']') {
       const order = [null, ...tabs];
       const at = order.indexOf(active);
-      active = order[(at + (key === ']' ? 1 : order.length - 1)) % order.length];
+      active =
+        order[(at + (key === ']' ? 1 : order.length - 1)) % order.length];
       return true;
     }
     if (active !== null) {
@@ -247,13 +315,17 @@
     const at = shown.findIndex((file) => file.path === inView);
     const here = shown[Math.max(0, at)];
     if (key === 'j' || key === 'k') {
-      const next = shown[Math.min(shown.length - 1, Math.max(0, at + (key === 'j' ? 1 : -1)))];
+      const next =
+        shown[
+          Math.min(shown.length - 1, Math.max(0, at + (key === 'j' ? 1 : -1)))
+        ];
       if (next) goto(next.path);
     } else if (key === 'n' || key === 'p') hunk(key === 'n' ? 1 : -1);
     else if (key === 'v' && here) {
       if (read.has(here.path)) read.delete(here.path);
       else read.add(here.path);
-    } else if (key === 'o' && here && here.status !== 'deleted') open(absolute(here.path));
+    } else if (key === 'o' && here && here.status !== 'deleted')
+      open(absolute(here.path));
     else return 'jknpvo'.includes(key);
     return true;
   }
@@ -262,24 +334,42 @@
   function hunk(direction: 1 | -1) {
     if (!stream) return;
     // On a zoomed canvas the window is scaled: measure in its own pixels.
-    const scale = stream.clientHeight ? stream.getBoundingClientRect().height / stream.clientHeight : 1;
+    const scale = stream.clientHeight
+      ? stream.getBoundingClientRect().height / stream.clientHeight
+      : 1;
     const origin = stream.getBoundingClientRect().top;
     const tops: number[] = [];
     for (const host of stream.querySelectorAll('diffs-container')) {
       let before = false;
-      for (const row of host.shadowRoot?.querySelectorAll<HTMLElement>('[data-line]') ?? []) {
+      for (const row of host.shadowRoot?.querySelectorAll<HTMLElement>(
+        '[data-line]',
+      ) ?? []) {
         const changed = /addition|deletion/.test(row.dataset.lineType ?? '');
-        if (changed && !before) tops.push(stream.scrollTop + (row.getBoundingClientRect().top - origin) / scale);
+        if (changed && !before)
+          tops.push(
+            stream.scrollTop +
+              (row.getBoundingClientRect().top - origin) / scale,
+          );
         before = changed;
       }
     }
     // A diff far from the view has not mounted, so its changes are not rows
     // yet: its top stands in for them, and landing there mounts it.
-    for (const waiting of stream.querySelectorAll<HTMLElement>('.diff[data-waiting]')) tops.push(stream.scrollTop + (waiting.getBoundingClientRect().top - origin) / scale);
+    for (const waiting of stream.querySelectorAll<HTMLElement>(
+      '.diff[data-waiting]',
+    ))
+      tops.push(
+        stream.scrollTop +
+          (waiting.getBoundingClientRect().top - origin) / scale,
+      );
     tops.sort((a, b) => a - b);
     const from = stream.scrollTop + 60;
-    const target = direction > 0 ? tops.find((top) => top > from + 1) : tops.findLast((top) => top < from - 1);
-    if (target !== undefined) stream.scrollTo({ top: target - 60, behavior: 'instant' });
+    const target =
+      direction > 0
+        ? tops.find((top) => top > from + 1)
+        : tops.findLast((top) => top < from - 1);
+    if (target !== undefined)
+      stream.scrollTo({ top: target - 60, behavior: 'instant' });
   }
 
   /** The lines of a file this checkout changed, for marking a Markdown document's blocks. */
@@ -291,7 +381,8 @@
       for (const line of part.diff.split('\n')) {
         const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line);
         if (hunk) next = Number(hunk[1]);
-        else if (line.startsWith('+') && !line.startsWith('+++')) lines.add(next++);
+        else if (line.startsWith('+') && !line.startsWith('+++'))
+          lines.add(next++);
         else if (line.startsWith(' ')) next++;
       }
     }
@@ -300,12 +391,31 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the client takes keys while focused) -->
-<div class="client" class:rail-open={rail} tabindex="-1" role="region" aria-label="changes" onkeydown={keydown}>
+<div
+  class="client"
+  class:rail-open={rail}
+  tabindex="-1"
+  role="region"
+  aria-label="changes"
+  onkeydown={keydown}
+>
   <aside class="side" aria-label="files">
     <div class="side-head">
       <div class="seg" role="tablist">
-        <button role="tab" aria-selected={side === 'changes'} class:on={side === 'changes'} onclick={() => (side = 'changes')}>changes {#if files}<span class="num">{shown.length}</span>{/if}</button>
-        <button role="tab" aria-selected={side === 'files'} class:on={side === 'files'} onclick={() => (side = 'files')}>files</button>
+        <button
+          role="tab"
+          aria-selected={side === 'changes'}
+          class:on={side === 'changes'}
+          onclick={() => (side = 'changes')}
+          >changes {#if files}<span class="num">{shown.length}</span
+            >{/if}</button
+        >
+        <button
+          role="tab"
+          aria-selected={side === 'files'}
+          class:on={side === 'files'}
+          onclick={() => (side = 'files')}>files</button
+        >
       </div>
     </div>
     <div class="side-list">
@@ -313,12 +423,29 @@
         <FileTree {root} {marks} {active} onopen={open} />
       {:else}
         {#each shown as file (file.path)}
-          <button class="row" class:on={active === null && inView === file.path} class:read={read.has(file.path)} title={file.path} onclick={() => goto(file.path)}>
-            <span class="badge s-{file.status}">{read.has(file.path) ? '✓' : LETTER[file.status]}</span>
+          <button
+            class="row"
+            class:on={active === null && inView === file.path}
+            class:read={read.has(file.path)}
+            title={file.path}
+            onclick={() => goto(file.path)}
+          >
+            <span class="badge s-{file.status}"
+              >{read.has(file.path) ? '✓' : LETTER[file.status]}</span
+            >
             <span class="fname">{file.path.split('/').pop()}</span>
-            <span class="fdir">{name(absolute(file.path)).split('/').slice(0, -1).join('/')}</span>
-            {#if count(file.path)}<span class="said">{count(file.path)} ✎</span>{/if}
-            <span class="counts"><span class="added">+{file.added}</span> <span class="removed">−{file.removed}</span></span>
+            <span class="fdir"
+              >{name(absolute(file.path))
+                .split('/')
+                .slice(0, -1)
+                .join('/')}</span
+            >
+            {#if count(file.path)}<span class="said">{count(file.path)} ✎</span
+              >{/if}
+            <span class="counts"
+              ><span class="added">+{file.added}</span>
+              <span class="removed">−{file.removed}</span></span
+            >
           </button>
         {/each}
       {/if}
@@ -327,63 +454,147 @@
 
   <section class="main">
     <nav class="tabs" aria-label="open files">
-      <button class="rail-toggle" aria-label="files" aria-expanded={rail} onclick={() => (rail = !rail)}>☰</button>
-      <button class="tab" class:on={active === null} onclick={() => (active = null)}>changes {#if files}<span class="num">{shown.length}</span>{/if}</button>
+      <button
+        class="rail-toggle"
+        aria-label="files"
+        aria-expanded={rail}
+        onclick={() => (rail = !rail)}>☰</button
+      >
+      <button
+        class="tab"
+        class:on={active === null}
+        onclick={() => (active = null)}
+        >changes {#if files}<span class="num">{shown.length}</span>{/if}</button
+      >
       {#each tabs as tab (tab)}
         <div class="tab" class:on={active === tab}>
-          <button class="tab-name" title={tab} onclick={() => (active = tab)}>{tab.split('/').pop()}</button>
-          <button class="tab-close" aria-label="close {tab.split('/').pop()}" onclick={() => close(tab)}>×</button>
+          <button class="tab-name" title={tab} onclick={() => (active = tab)}
+            >{tab.split('/').pop()}</button
+          >
+          <button
+            class="tab-close"
+            aria-label="close {tab.split('/').pop()}"
+            onclick={() => close(tab)}>×</button
+          >
         </div>
       {/each}
       <span class="grow"></span>
-      <button class="wrap" aria-pressed={prefs.wrapCode} title="wrap long lines (w)" onclick={() => (prefs.wrapCode = !prefs.wrapCode)}>wrap</button>
+      <button
+        class="wrap"
+        aria-pressed={prefs.wrapCode}
+        title="wrap long lines (w)"
+        onclick={() => (prefs.wrapCode = !prefs.wrapCode)}>wrap</button
+      >
     </nav>
 
     {#if active === null}
       <div class="toolbar">
         <div class="pills" role="radiogroup" aria-label="which changes">
           {#each scopes as item (item.scope)}
-            <button class="pill" role="radio" aria-checked={scope === item.scope} class:on={scope === item.scope} onclick={() => setScope(item.scope)}>{item.label}</button>
+            <button
+              class="pill"
+              role="radio"
+              aria-checked={scope === item.scope}
+              class:on={scope === item.scope}
+              onclick={() => setScope(item.scope)}>{item.label}</button
+            >
           {/each}
         </div>
         <span class="grow"></span>
-        {#if checkout}<span class="quiet-label" title={checkout.checkout.root}>{checkout.checkout.branch ?? checkout.checkout.head ?? ''} · against {checkout.base.label}</span>{/if}
-        {#if files?.length}<span class="quiet-label num">{shown.length - unread} of {shown.length} read</span>{/if}
+        {#if checkout}<span class="quiet-label" title={checkout.checkout.root}
+            >{checkout.checkout.branch ?? checkout.checkout.head ?? ''} · against
+            {checkout.base.label}</span
+          >{/if}
+        {#if files?.length}<span class="quiet-label num"
+            >{shown.length - unread} of {shown.length} read</span
+          >{/if}
       </div>
       <div class="stream nowheel" bind:this={stream} onscroll={follow}>
         {#if problem}
-          <p class="quiet error">(｡•︿•｡) couldn't read the changes: {problem}</p>
+          <p class="quiet error">
+            (｡•︿•｡) couldn't read the changes: {problem}
+          </p>
         {:else if !files}
           <p class="quiet">(・ω・)ﾉ gathering the changes…</p>
         {:else if !files.length}
-          <p class="quiet">(￣ω￣) nothing changed {scope === 'turn' ? 'in this turn' : `against ${checkout?.base.label ?? 'HEAD'}`}</p>
+          <p class="quiet">
+            (￣ω￣) nothing changed {scope === 'turn'
+              ? 'in this turn'
+              : `against ${checkout?.base.label ?? 'HEAD'}`}
+          </p>
         {:else}
           {#each shown as file (file.path)}
-            <section class="card" class:read={read.has(file.path)} data-file={file.path}>
+            <section
+              class="card"
+              class:read={read.has(file.path)}
+              data-file={file.path}
+            >
               <header>
                 <span class="badge s-{file.status}">{LETTER[file.status]}</span>
-                <span class="fname" title={file.path}>{file.path.split('/').pop()}</span>
-                <span class="fdir">{file.oldPath ? `from ${name(absolute(file.oldPath))}` : name(absolute(file.path)).split('/').slice(0, -1).join('/')}</span>
+                <span class="fname" title={file.path}
+                  >{file.path.split('/').pop()}</span
+                >
+                <span class="fdir"
+                  >{file.oldPath
+                    ? `from ${name(absolute(file.oldPath))}`
+                    : name(absolute(file.path))
+                        .split('/')
+                        .slice(0, -1)
+                        .join('/')}</span
+                >
                 <span class="grow"></span>
-                {#if count(file.path)}<span class="said">{count(file.path)} ✎</span>{/if}
-                <span class="counts"><span class="added">+{file.added}</span> <span class="removed">−{file.removed}</span></span>
-                {#if file.status !== 'deleted'}<button class="small" onclick={() => open(absolute(file.path))}>open ↗</button>{/if}
-                <label class="check"><input type="checkbox" checked={read.has(file.path)} onchange={(event) => (event.currentTarget.checked ? read.add(file.path) : read.delete(file.path))} />read</label>
+                {#if count(file.path)}<span class="said"
+                    >{count(file.path)} ✎</span
+                  >{/if}
+                <span class="counts"
+                  ><span class="added">+{file.added}</span>
+                  <span class="removed">−{file.removed}</span></span
+                >
+                {#if file.status !== 'deleted'}<button
+                    class="small"
+                    onclick={() => open(absolute(file.path))}>open ↗</button
+                  >{/if}
+                <label class="check"
+                  ><input
+                    type="checkbox"
+                    checked={read.has(file.path)}
+                    onchange={(event) =>
+                      event.currentTarget.checked
+                        ? read.add(file.path)
+                        : read.delete(file.path)}
+                  />read</label
+                >
               </header>
               {#if !read.has(file.path)}
                 {#each file.parts as part, index (index)}
                   {#if part.reason}
                     <p class="quiet">no diff to show: {part.reason}</p>
                   {:else if View}
-                    <View key={keyOf(file.path, partChange(scope, index))} path={file.path} change={partChange(scope, index)} diff={part.diff} oncomment={oncomment && ((range) => oncomment(file.path, partChange(scope, index), range))} />
+                    <View
+                      key={keyOf(file.path, partChange(scope, index))}
+                      path={file.path}
+                      change={partChange(scope, index)}
+                      diff={part.diff}
+                      oncomment={oncomment &&
+                        ((range) =>
+                          oncomment(
+                            file.path,
+                            partChange(scope, index),
+                            range,
+                          ))}
+                    />
                   {/if}
                 {/each}
               {/if}
             </section>
           {/each}
-          {#if checkout?.truncated}<p class="quiet">more files changed than one read lists</p>{/if}
+          {#if checkout?.truncated}<p class="quiet">
+              more files changed than one read lists
+            </p>{/if}
           {#if !unread}<p class="quiet">٩(ˊᗜˋ*)و every file read</p>{/if}
-          <p class="keys">j k files · n p changes · v read · o open · [ ] tabs · w wrap</p>
+          <p class="keys">
+            j k files · n p changes · v read · o open · [ ] tabs · w wrap
+          </p>
         {/if}
       </div>
     {:else}
@@ -393,15 +604,31 @@
         <span class="grow"></span>
         {#if active.endsWith('.md')}
           <div class="seg">
-            <button class:on={rendered.get(active)} onclick={() => rendered.set(active!, true)}>rendered</button>
-            <button class:on={!rendered.get(active)} onclick={() => rendered.set(active!, false)}>source</button>
+            <button
+              class:on={rendered.get(active)}
+              onclick={() => rendered.set(active!, true)}>rendered</button
+            >
+            <button
+              class:on={!rendered.get(active)}
+              onclick={() => rendered.set(active!, false)}>source</button
+            >
           </div>
         {/if}
-        {#if file}<button class="small" onclick={() => goto(file.path)}>its diff</button>{/if}
+        {#if file}<button class="small" onclick={() => goto(file.path)}
+            >its diff</button
+          >{/if}
       </div>
       <div class="stream nowheel">
         {#key active}
-          {#await fileView() then FileView}<FileView {sessionId} path={active} key={keyOf(active, FILE_CHANGE)} rendered={!!rendered.get(active)} changed={addedLines(active)} oncomment={oncomment && ((range) => oncomment(active!, FILE_CHANGE, range))} />{/await}
+          {#await fileView() then FileView}<FileView
+              {sessionId}
+              path={active}
+              key={keyOf(active, FILE_CHANGE)}
+              rendered={!!rendered.get(active)}
+              changed={addedLines(active)}
+              oncomment={oncomment &&
+                ((range) => oncomment(active!, FILE_CHANGE, range))}
+            />{/await}
         {/key}
       </div>
     {/if}

@@ -27,7 +27,13 @@ function start(rootId: string): Watch {
   let reading = false;
   let again = false;
   const abort = new AbortController();
-  const watch: Watch = { listeners: new Set(), last: null, signature: '', poke: () => tick(), stop: () => {} };
+  const watch: Watch = {
+    listeners: new Set(),
+    last: null,
+    signature: '',
+    poke: () => tick(),
+    stop: () => {},
+  };
 
   const tick = async () => {
     clearTimeout(timer);
@@ -44,14 +50,21 @@ function start(rootId: string): Watch {
     if (abort.signal.aborted) return;
     if (family) {
       // A session with no live worker (a closed agent) is stamped with the read's own time; that is no change.
-      const signature = JSON.stringify(family, (key, value) => (key === 'observed_at' ? undefined : value));
+      const signature = JSON.stringify(family, (key, value) =>
+        key === 'observed_at' ? undefined : value,
+      );
       if (signature !== watch.signature) {
         watch.signature = signature;
         watch.last = family;
         sessions.refreshAgents(family);
         for (const listener of watch.listeners) listener(family);
       }
-      delay = familyDelay(family, rootId, busy, busy(sessions.byId.get(rootId)));
+      delay = familyDelay(
+        family,
+        rootId,
+        busy,
+        busy(sessions.byId.get(rootId)),
+      );
     } else if (!watch.last) {
       for (const listener of watch.listeners) listener(null);
     }

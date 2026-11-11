@@ -25,13 +25,17 @@
 %% still reading the end of a response, waits up to ?WAIT_MS for one.
 checkout(Key) ->
     case whereis(?MODULE) of
-        undefined -> none;
+        undefined ->
+            none;
         Pool ->
             Ref = erlang:monitor(process, Pool),
             Pool ! {checkout, self(), Ref, Key},
             receive
-                {Ref, Reply} -> erlang:demonitor(Ref, [flush]), Reply;
-                {'DOWN', Ref, process, _, _} -> none
+                {Ref, Reply} ->
+                    erlang:demonitor(Ref, [flush]),
+                    Reply;
+                {'DOWN', Ref, process, _, _} ->
+                    none
             after ?CALL_MS ->
                 erlang:demonitor(Ref, [flush]),
                 none
@@ -54,14 +58,19 @@ pool() ->
             Pid = spawn(fun() -> loop(#{}, []) end),
             try register(?MODULE, Pid) of
                 true -> Pid
-            catch error:badarg -> exit(Pid, kill), pool()
+            catch
+                error:badarg ->
+                    exit(Pid, kill),
+                    pool()
             end;
-        Pid -> Pid
+        Pid ->
+            Pid
     end.
 
 controlling_process(tcp, Socket, Pid) ->
     gen_tcp:controlling_process(Socket, Pid);
-controlling_process(tls, Socket, Pid) -> ssl:controlling_process(Socket, Pid).
+controlling_process(tls, Socket, Pid) ->
+    ssl:controlling_process(Socket, Pid).
 
 %% Conns maps each socket to #{key, transport, phase, since, timer}, where
 %% phase is idle or {draining, Framing, Buffer, Read}: Read counts the body
@@ -73,15 +82,20 @@ loop(Conns, Waiters) ->
             Timer = erlang:start_timer(?WAIT_MS, self(), {give_up, Ref}),
             serve(Conns, Waiters ++ [{From, Ref, Key, Timer}]);
         {checkin, Key, Transport, Socket, Framing, Buffer} ->
-            Conn = #{key => Key, transport => Transport, since => 0,
-                     phase => {draining, Framing, <<>>, 0},
-                     timer => timer(?DRAIN_MS, Socket)},
+            Conn = #{
+                key => Key,
+                transport => Transport,
+                since => 0,
+                phase => {draining, Framing, <<>>, 0},
+                timer => timer(?DRAIN_MS, Socket)
+            },
             serve(settle(Socket, Conn, Buffer, Conns#{Socket => Conn}), Waiters);
         {Tag, Socket, Bytes} when Tag =:= tcp; Tag =:= ssl ->
             case Conns of
                 #{Socket := #{phase := {draining, _, _, _}} = Conn} ->
                     serve(settle(Socket, Conn, Bytes, Conns), Waiters);
-                #{} -> serve(drop(Socket, Conns), Waiters)
+                #{} ->
+                    serve(drop(Socket, Conns), Waiters)
             end;
         {Tag, Socket} when Tag =:= tcp_closed; Tag =:= ssl_closed ->
             serve(drop(Socket, Conns), Waiters);
@@ -96,22 +110,28 @@ loop(Conns, Waiters) ->
             {Gone, Rest} = lists:partition(fun({_, Id, _, _}) -> Id =:= Ref end, Waiters),
             [From ! {Ref, none} || {From, _, _, _} <- Gone],
             loop(Conns, Rest);
-        _ -> loop(Conns, Waiters)
+        _ ->
+            loop(Conns, Waiters)
     end.
 
 %% Answers every waiter that can be answered: with an idle connection to its
 %% host, or none once no connection to its host is draining.
 serve(Conns, Waiters) ->
-    {Next, Waiting} = lists:foldl(fun({From, Ref, Key, Timer} = Waiter, {Acc, Kept}) ->
-        case idle(Key, Acc) =:= [] andalso draining(Key, Acc) of
-            true -> {Acc, [Waiter | Kept]};
-            false ->
-                erlang:cancel_timer(Timer),
-                {Reply, Rest} = take(Key, From, Acc),
-                From ! {Ref, Reply},
-                {Rest, Kept}
-        end
-    end, {Conns, []}, Waiters),
+    {Next, Waiting} = lists:foldl(
+        fun({From, Ref, Key, Timer} = Waiter, {Acc, Kept}) ->
+            case idle(Key, Acc) =:= [] andalso draining(Key, Acc) of
+                true ->
+                    {Acc, [Waiter | Kept]};
+                false ->
+                    erlang:cancel_timer(Timer),
+                    {Reply, Rest} = take(Key, From, Acc),
+                    From ! {Ref, Reply},
+                    {Rest, Kept}
+            end
+        end,
+        {Conns, []},
+        Waiters
+    ),
     loop(Next, lists:reverse(Waiting)).
 
 draining(Key, Conns) ->
@@ -119,18 +139,26 @@ draining(Key, Conns) ->
 
 %% Reads Bytes into a draining connection; it turns idle once its response
 %% ends with nothing after it.
-settle(Socket, #{phase := {draining, Framing, Buffer, Read}, key := Key, timer := Timer} = Conn,
-       Bytes, Conns) ->
+settle(
+    Socket,
+    #{phase := {draining, Framing, Buffer, Read}, key := Key, timer := Timer} = Conn,
+    Bytes,
+    Conns
+) ->
     case albedo_openai_transport:unframe(Framing, <<Buffer/binary, Bytes/binary>>) of
         {_, done, <<>>} ->
             erlang:cancel_timer(Timer),
-            Idle = Conn#{phase := idle, since := erlang:monotonic_time(),
-                         timer := timer(?IDLE_MS, Socket)},
+            Idle = Conn#{
+                phase := idle,
+                since := erlang:monotonic_time(),
+                timer := timer(?IDLE_MS, Socket)
+            },
             arm(Socket, Idle, trim(Key, Conns#{Socket := Idle}));
         {Data, Next, Rest} when Next =/= done ->
             Total = Read + iolist_size(Data),
             case Total > ?DRAIN_BYTES of
-                true -> drop(Socket, Conns);
+                true ->
+                    drop(Socket, Conns);
                 false ->
                     Draining = Conn#{phase := {draining, Next, Rest, Total}},
                     arm(Socket, Draining, Conns#{Socket := Draining})
@@ -153,23 +181,28 @@ trim(Key, Conns) ->
 
 %% Idle sockets to Key, newest first.
 idle(Key, Conns) ->
-    Idle = [{Since, Socket}
-            || Socket := #{key := K, phase := idle, since := Since} <- Conns, K =:= Key],
+    Idle = [
+        {Since, Socket}
+     || Socket := #{key := K, phase := idle, since := Since} <- Conns, K =:= Key
+    ],
     [Socket || {_, Socket} <- lists:reverse(lists:sort(Idle))].
 
 take(Key, From, Conns) ->
     case idle(Key, Conns) of
-        [] -> {none, Conns};
+        [] ->
+            {none, Conns};
         [Socket | _] ->
             #{transport := Transport, timer := Timer} = maps:get(Socket, Conns),
             Rest = maps:remove(Socket, Conns),
             erlang:cancel_timer(Timer),
             Passive = albedo_openai_transport:setopts(Transport, Socket, [{active, false}]),
-            Handed = Passive =:= ok
-                andalso not stirred(Socket)
-                andalso controlling_process(Transport, Socket, From) =:= ok,
+            Handed =
+                Passive =:= ok andalso
+                    not stirred(Socket) andalso
+                    controlling_process(Transport, Socket, From) =:= ok,
             case Handed of
-                true -> {{ok, Socket}, Rest};
+                true ->
+                    {{ok, Socket}, Rest};
                 false ->
                     albedo_openai_transport:close_socket(Transport, Socket),
                     take(Key, From, Rest)
@@ -180,8 +213,13 @@ take(Key, From, Conns) ->
 stirred(Socket) ->
     receive
         {Tag, Socket} when Tag =:= tcp_closed; Tag =:= ssl_closed -> true;
-        {Tag, Socket, _} when Tag =:= tcp; Tag =:= ssl;
-                              Tag =:= tcp_error; Tag =:= ssl_error -> true
+        {Tag, Socket, _} when
+            Tag =:= tcp;
+            Tag =:= ssl;
+            Tag =:= tcp_error;
+            Tag =:= ssl_error
+        ->
+            true
     after 0 -> false
     end.
 
@@ -191,7 +229,8 @@ drop(Socket, Conns) ->
             erlang:cancel_timer(Timer),
             albedo_openai_transport:close_socket(Transport, Socket),
             Rest;
-        error -> Conns
+        error ->
+            Conns
     end.
 
 timer(Ms, Socket) -> erlang:start_timer(Ms, self(), {expire, Socket}).

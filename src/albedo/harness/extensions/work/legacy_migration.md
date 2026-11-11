@@ -9,15 +9,16 @@ you can establish. Leave uncertain rows in the legacy scope.
 
 This procedure applies after storage migration has added `work.cwd`, when rows
 still have the reserved scope. Workspace scoping was introduced in commit
-`f06c6b3bff48f0fc1bb19ea39bf858f4d676fd44`. Use the schema, rather than an assumed
-release number, to decide whether this repair applies.
+`f06c6b3bff48f0fc1bb19ea39bf858f4d676fd44`. Use the schema, rather than an
+assumed release number, to decide whether this repair applies.
 
 1. Identify the affected home and set `ALBEDO_HOME` to its actual path. Stop
    Albedo under that environment and verify every process using the home has
-   stopped. Follow the [daemon ownership guidance](../../../../../AGENTS.md#own-private-daemons).
+   stopped. Follow the
+   [daemon ownership guidance](../../../../../AGENTS.md#own-private-daemons).
 2. Confirm the database exists. Save a SQLite backup to a separate, protected
-   location before upgrading or editing. Replace the backup path below and
-   check that the command succeeds:
+   location before upgrading or editing. Replace the backup path below and check
+   that the command succeeds:
 
    ```sh
    test -f "$ALBEDO_HOME/albedo.sqlite" || exit 1
@@ -38,10 +39,10 @@ release number, to decide whether this repair applies.
 
 ## Inspect and repair selected rows
 
-Use the exact workspace identifier of the intended existing session. For a
-local workspace, this is its canonical local path. A remote workspace can use
-an SSH location. [Linked workspaces](../../../../../robot-docs/workspaces.md)
-can also see the reassigned rows.
+Use the exact workspace identifier of the intended existing session. For a local
+workspace, this is its canonical local path. A remote workspace can use an SSH
+location. [Linked workspaces](../../../../../robot-docs/workspaces.md) can also
+see the reassigned rows.
 
 Open the stopped home's database in an interactive SQLite session:
 
@@ -71,9 +72,9 @@ SELECT id, title, cwd, parent FROM work
 WHERE id IN (12, 13) OR parent IN (12, 13);
 ```
 
-Stop and inspect the result. Confirm the selected rows are still legacy rows
-and that the selection includes their related items. Then apply the guarded
-update in the same SQLite session:
+Stop and inspect the result. Confirm the selected rows are still legacy rows and
+that the selection includes their related items. Then apply the guarded update
+in the same SQLite session:
 
 ```sql
 UPDATE work SET cwd = '/absolute/workspace'
@@ -99,14 +100,14 @@ COMMIT;
 ```
 
 This offline repair bypasses normal revision increments and change notifications
-in [`ledger.gleam`](ledger.gleam). Keep the daemon stopped for the entire repair.
-Do not assign every old row to every workspace.
+in [`ledger.gleam`](ledger.gleam). Keep the daemon stopped for the entire
+repair. Do not assign every old row to every workspace.
 
 ## Verify and recover
 
 After committing and closing SQLite, restart Albedo under the same home. Use
-`/work` in the intended workspace to verify visibility, accounting for its linked
-workspaces.
+`/work` in the intended workspace to verify visibility, accounting for its
+linked workspaces.
 
 If attribution is wrong, stop all processes using that home again before any
 repair or restoration. Preserve the current database with another SQLite backup.
@@ -120,6 +121,6 @@ whole-database rollback is necessary, use SQLite's restore operation against the
 stopped database, after preserving its current state. Verify the restored data
 before restarting.
 
-[`ledger.gleam`](ledger.gleam) owns the table and workspace visibility.
-The [upgrade scenario](../../../../../test/e2e/migrations_test.py) checks legacy
+[`ledger.gleam`](ledger.gleam) owns the table and workspace visibility. The
+[upgrade scenario](../../../../../test/e2e/migrations_test.py) checks legacy
 isolation and schema migration, rather than this manual attribution procedure.

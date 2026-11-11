@@ -10,25 +10,42 @@
   import { tick } from 'svelte';
   import { sessions } from './sessions.svelte';
 
-  let { search = $bindable(), onnew }: { search?: HTMLInputElement; onnew?: () => void } = $props();
+  let {
+    search = $bindable(),
+    onnew,
+  }: { search?: HTMLInputElement; onnew?: () => void } = $props();
   let query = $state('');
 
-  const found = $derived(sessions.list.filter((session) => !query || matches(query, session.name, place(session.workspace))));
-  const visible = $derived(found.filter((session) => !session.preferences.archived));
-  const archived = $derived(found.filter((session) => session.preferences.archived));
+  const found = $derived(
+    sessions.list.filter(
+      (session) =>
+        !query || matches(query, session.name, place(session.workspace)),
+    ),
+  );
+  const visible = $derived(
+    found.filter((session) => !session.preferences.archived),
+  );
+  const archived = $derived(
+    found.filter((session) => session.preferences.archived),
+  );
   let showArchived = $state(false);
   // Grouped as the terminal groups them: pinned, then by when they last moved.
   const DAY = 86_400_000;
   const sections = $derived.by(() => {
     const midnight = new Date().setHours(0, 0, 0, 0);
-    const when = (session: Session) => Date.parse(session.activity_at ?? '') || 0;
+    const when = (session: Session) =>
+      Date.parse(session.activity_at ?? '') || 0;
     const named: [string, (session: Session) => boolean][] = [
       ['pinned', (session) => session.preferences.pinned],
       ['today', (session) => when(session) >= midnight],
       ['this week', (session) => when(session) >= midnight - 6 * DAY],
       ['earlier', () => true],
     ];
-    const left = [...visible].sort((a, b) => (a.preferences.pin_order ?? Infinity) - (b.preferences.pin_order ?? Infinity));
+    const left = [...visible].sort(
+      (a, b) =>
+        (a.preferences.pin_order ?? Infinity) -
+        (b.preferences.pin_order ?? Infinity),
+    );
     return named
       .map(([label, belongs]) => {
         const rows = left.filter(belongs);
@@ -43,14 +60,23 @@
     const window = board?.selected ? board.windows[board.selected] : undefined;
     return window?.type === 'session' ? window.data.sessionId : null;
   });
-  const onBoard = $derived(new Set(boards.board?.list.flatMap((node) => (node.type === 'note' || node.type === 'artifact' ? [] : [node.data.sessionId]))));
+  const onBoard = $derived(
+    new Set(
+      boards.board?.list.flatMap((node) =>
+        node.type === 'note' || node.type === 'artifact'
+          ? []
+          : [node.data.sessionId],
+      ),
+    ),
+  );
 
   // Pinned rows move among themselves: dragged, or with Alt and the arrow keys.
   let dragging = $state<string | null>(null);
   let over = $state<{ id: string; after: boolean } | null>(null);
 
   function pointed(event: DragEvent, session: Session) {
-    if (!dragging || dragging === session.id || !session.preferences.pinned) return;
+    if (!dragging || dragging === session.id || !session.preferences.pinned)
+      return;
     event.preventDefault();
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     over = { id: session.id, after: event.clientY > box.top + box.height / 2 };
@@ -58,7 +84,9 @@
 
   function dropped() {
     if (dragging && over) {
-      const rest = sessions.pins.map((pin) => pin.id).filter((id) => id !== dragging);
+      const rest = sessions.pins
+        .map((pin) => pin.id)
+        .filter((id) => id !== dragging);
       const at = rest.indexOf(over.id);
       sessions.movePin(dragging, over.after ? (rest[at + 1] ?? null) : over.id);
     }
@@ -66,13 +94,21 @@
   }
 
   async function nudge(event: KeyboardEvent, session: Session) {
-    if (!event.altKey || !session.preferences.pinned || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    if (
+      !event.altKey ||
+      !session.preferences.pinned ||
+      (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')
+    )
+      return;
     event.preventDefault();
     const ids = sessions.pins.map((pin) => pin.id);
     const at = ids.indexOf(session.id);
     const button = event.currentTarget as HTMLElement;
     if (event.key === 'ArrowUp' ? at > 0 : at < ids.length - 1) {
-      await sessions.movePin(session.id, event.key === 'ArrowUp' ? ids[at - 1] : (ids[at + 2] ?? null));
+      await sessions.movePin(
+        session.id,
+        event.key === 'ArrowUp' ? ids[at - 1] : (ids[at + 2] ?? null),
+      );
       await tick();
       button.focus();
     }
@@ -103,13 +139,47 @@
 <aside>
   <div class="top">
     <form class="search" onsubmit={submit}>
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-      <input bind:this={search} bind:value={query} placeholder="filter sessions" aria-label="Filter sessions" spellcheck="false" onkeydown={(event) => event.key === 'Escape' && ((query = ''), search?.blur())} />
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+        ><circle
+          cx="7"
+          cy="7"
+          r="4.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+        /><path
+          d="M10.5 10.5L14 14"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        /></svg
+      >
+      <input
+        bind:this={search}
+        bind:value={query}
+        placeholder="filter sessions"
+        aria-label="Filter sessions"
+        spellcheck="false"
+        onkeydown={(event) =>
+          event.key === 'Escape' && ((query = ''), search?.blur())}
+      />
       <kbd>/</kbd>
     </form>
     {#if onnew}
-      <button class="new" aria-label="new session" title="new session (S)" onclick={onnew}>
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+      <button
+        class="new"
+        aria-label="new session"
+        title="new session (S)"
+        onclick={onnew}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+          ><path
+            d="M8 3.5v9M3.5 8h9"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          /></svg
+        >
         <kbd>S</kbd>
       </button>
     {/if}
@@ -119,12 +189,19 @@
     {#each sections as section (section.label)}
       <h3>{section.label}<span class="count">{section.rows.length}</span></h3>
       <div class="rows">
-        {#each section.rows as session (session.id)}{@render row(session)}{/each}
+        {#each section.rows as session (session.id)}{@render row(
+            session,
+          )}{/each}
       </div>
     {/each}
     {#if archived.length}
-      <button class="fold" aria-expanded={showArchived || !!query} onclick={() => (showArchived = !showArchived)}>
-        <span class="chev" class:down={showArchived || !!query}>›</span>archived<span class="count">{archived.length}</span>
+      <button
+        class="fold"
+        aria-expanded={showArchived || !!query}
+        onclick={() => (showArchived = !showArchived)}
+      >
+        <span class="chev" class:down={showArchived || !!query}>›</span
+        >archived<span class="count">{archived.length}</span>
       </button>
       {#if showArchived || query}
         <div class="rows">
@@ -132,9 +209,13 @@
         </div>
       {/if}
     {/if}
-    {#if sessions.problem}<p class="none" role="alert">{sessions.problem}</p>{/if}
+    {#if sessions.problem}<p class="none" role="alert">
+        {sessions.problem}
+      </p>{/if}
     {#if sessions.loaded && visible.length === 0}
-      <p class="none">{query ? 'nothing matches (・_・ )' : 'no sessions yet (・ω・)ﾉ'}</p>
+      <p class="none">
+        {query ? 'nothing matches (・_・ )' : 'no sessions yet (・ω・)ﾉ'}
+      </p>
     {:else if !sessions.loaded && sessions.link === 'connecting'}
       {#each { length: 6 } as _}<div class="ghost"></div>{/each}
     {/if}
@@ -161,9 +242,19 @@
       class="main"
       onclick={() => open(session)}
       onkeydown={(event) => nudge(event, session)}
-      title="{session.name}\n{session.moved ? `moved to ${session.moved.workspace}` : session.move_pending ? `${homePath(session.workspace)}\nmoving to ${session.move_pending.host} · checklist pending` : homePath(session.workspace)}{session.preferences.pinned ? '\nmove: drag, or Alt + ↑ ↓' : ''}"
+      title="{session.name}\n{session.moved
+        ? `moved to ${session.moved.workspace}`
+        : session.move_pending
+          ? `${homePath(session.workspace)}\nmoving to ${session.move_pending.host} · checklist pending`
+          : homePath(session.workspace)}{session.preferences.pinned
+        ? '\nmove: drag, or Alt + ↑ ↓'
+        : ''}"
     >
-      <span class="name">{#if session.preferences.pinned}<span class="star" aria-label="pinned">★</span>{/if}{session.name || 'untitled session'}</span>
+      <span class="name"
+        >{#if session.preferences.pinned}<span class="star" aria-label="pinned"
+            >★</span
+          >{/if}{session.name || 'untitled session'}</span
+      >
       {#if busy(session)}
         <span class="when"><LiveFace {session} /></span>
       {:else}
@@ -172,14 +263,40 @@
       <span class="where">{sessionPlace(session)}</span>
     </button>
     <span class="actions">
-      <button aria-label="open full screen" title="open full screen" onclick={() => focus(session)}>
+      <button
+        aria-label="open full screen"
+        title="open full screen"
+        onclick={() => focus(session)}
+      >
         <ExpandIcon expanded={false} />
       </button>
       {#if !session.preferences.archived}
-        <button aria-label={session.preferences.pinned ? 'unpin' : 'pin'} title={session.preferences.pinned ? 'unpin' : 'pin'} onclick={() => sessions.mark(session.id, { pinned: !session.preferences.pinned })}>{session.preferences.pinned ? '★' : '☆'}</button>
+        <button
+          aria-label={session.preferences.pinned ? 'unpin' : 'pin'}
+          title={session.preferences.pinned ? 'unpin' : 'pin'}
+          onclick={() =>
+            sessions.mark(session.id, { pinned: !session.preferences.pinned })}
+          >{session.preferences.pinned ? '★' : '☆'}</button
+        >
       {/if}
-      <button aria-label={session.preferences.archived ? 'unarchive' : 'archive'} title={session.preferences.archived ? 'unarchive' : 'archive'} onclick={() => sessions.mark(session.id, { archived: !session.preferences.archived })}>
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 4.5h11v2h-11zM3.5 6.5v6h9v-6M6.5 9h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" /></svg>
+      <button
+        aria-label={session.preferences.archived ? 'unarchive' : 'archive'}
+        title={session.preferences.archived ? 'unarchive' : 'archive'}
+        onclick={() =>
+          sessions.mark(session.id, {
+            archived: !session.preferences.archived,
+          })}
+      >
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+          ><path
+            d="M2.5 4.5h11v2h-11zM3.5 6.5v6h9v-6M6.5 9h3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          /></svg
+        >
       </button>
     </span>
   </div>

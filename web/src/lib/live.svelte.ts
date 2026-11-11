@@ -9,7 +9,8 @@ class Clock {
   #users = 0;
 
   use() {
-    if (this.#users++ === 0) this.#timer = setInterval(() => this.tick++, FRAME_MS);
+    if (this.#users++ === 0)
+      this.#timer = setInterval(() => this.tick++, FRAME_MS);
     return () => {
       if (--this.#users === 0) clearInterval(this.#timer);
     };
@@ -40,17 +41,38 @@ export function liveMood(session: Session | undefined): Mood {
     case 'running':
       return 'working';
   }
-  const line = session?.activity?.lines.findLast((candidate) => candidate.text.trim());
-  return line?.kind === 'thinking' || !line ? 'thinking' : line.kind === 'tool' ? 'working' : 'responding';
+  const line = session?.activity?.lines.findLast((candidate) =>
+    candidate.text.trim(),
+  );
+  return line?.kind === 'thinking' || !line
+    ? 'thinking'
+    : line.kind === 'tool'
+      ? 'working'
+      : 'responding';
 }
 
 // Each stretch of one mood draws its animation at random, as the TUI does, and
 // keeps it while the mood holds.
-const stretches = new Map<string, { mood: Mood; fast: boolean; frames: string[] }>();
+const stretches = new Map<
+  string,
+  { mood: Mood; fast: boolean; frames: string[] }
+>();
 
 /** The frames a session's face plays for its current mood. */
-export function liveFrames(sessionId: string, mood: Mood, fast = false): string[] {
+export function liveFrames(
+  sessionId: string,
+  mood: Mood,
+  fast = false,
+): string[] {
   let stretch = stretches.get(sessionId);
-  if (stretch?.mood !== mood || stretch.fast !== fast) stretches.set(sessionId, (stretch = { mood, fast, frames: frames(mood, Math.floor(Math.random() * 2 ** 48), fast) }));
+  if (stretch?.mood !== mood || stretch.fast !== fast)
+    stretches.set(
+      sessionId,
+      (stretch = {
+        mood,
+        fast,
+        frames: frames(mood, Math.floor(Math.random() * 2 ** 48), fast),
+      }),
+    );
   return stretch.frames;
 }

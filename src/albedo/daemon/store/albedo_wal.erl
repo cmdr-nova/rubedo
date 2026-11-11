@@ -11,9 +11,15 @@
 frames(Wal) ->
     case file:open(Wal, [read, raw, binary]) of
         {ok, Fd} ->
-            Result = try count(Fd) after file:close(Fd) end,
+            Result =
+                try
+                    count(Fd)
+                after
+                    file:close(Fd)
+                end,
             Result;
-        {error, _} -> {error, nil}
+        {error, _} ->
+            {error, nil}
     end.
 
 count(Fd) ->
@@ -23,7 +29,8 @@ count(Fd) ->
             Frame = 24 + Page,
             Max = max(0, (Size - 32) div Frame),
             {ok, {Salt, last(Fd, Salt, Frame, 0, Max), Page}};
-        _ -> {error, nil}
+        _ ->
+            {error, nil}
     end.
 
 %% Frames 0..Lo-1 carry Salt; find how many of 0..Hi-1 do.

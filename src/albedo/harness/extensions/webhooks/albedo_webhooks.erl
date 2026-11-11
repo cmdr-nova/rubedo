@@ -15,5 +15,8 @@ verify(Body, Header, Secret, Prefix) when is_binary(Header) ->
         Supplied = binary:decode_hex(Hex),
         Expected = crypto:mac(hmac, sha256, Secret, Body),
         crypto:hash_equals(Supplied, Expected)
-    catch _:_ -> false end;
-verify(_, _, _, _) -> false.
+    catch
+        _:_ -> false
+    end;
+verify(_, _, _, _) ->
+    false.

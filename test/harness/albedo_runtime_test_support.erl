@@ -1,20 +1,37 @@
 -module(albedo_runtime_test_support).
--export([temporary_database/0, cleanup/1, temporary_workspace/0, cleanup_workspace/1,
-         kernel_memory/1, catalog_does_not_block/3, catalog_forget_while_blocked/3,
-         hold_preparation/2, capture_during_preparation/3]).
+-export([
+    temporary_database/0,
+    cleanup/1,
+    temporary_workspace/0,
+    cleanup_workspace/1,
+    kernel_memory/1,
+    catalog_does_not_block/3,
+    catalog_forget_while_blocked/3,
+    hold_preparation/2,
+    capture_during_preparation/3
+]).
 temporary_workspace() ->
-    Path = filename:join(os:getenv("TMPDIR", "/tmp"),
-                         "runtime-workspace-" ++ binary_to_list(albedo_native:new_id())),
+    Path = filename:join(
+        os:getenv("TMPDIR", "/tmp"),
+        "runtime-workspace-" ++ binary_to_list(albedo_native:new_id())
+    ),
     ok = file:make_dir(Path),
     unicode:characters_to_binary(Path).
 cleanup_workspace(Path) ->
     _ = file:del_dir_r(Path),
     nil.
 temporary_database() ->
-    unicode:characters_to_binary(filename:join(os:getenv("TMPDIR", "/tmp"), "albedo-" ++ binary_to_list(albedo_native:new_id()) ++ ".sqlite" )).
+    unicode:characters_to_binary(
+        filename:join(
+            os:getenv("TMPDIR", "/tmp"),
+            "albedo-" ++ binary_to_list(albedo_native:new_id()) ++ ".sqlite"
+        )
+    ).
 cleanup(Path) ->
-    lists:foreach(fun(Suffix) -> file:delete(<<Path/binary, Suffix/binary>>) end,
-                  [<<>>, <<"-wal">>, <<"-shm">>]),
+    lists:foreach(
+        fun(Suffix) -> file:delete(<<Path/binary, Suffix/binary>>) end,
+        [<<>>, <<"-wal">>, <<"-shm">>]
+    ),
     _ = file:del_dir_r(<<Path/binary, ".backup">>),
     nil.
 
@@ -41,16 +58,18 @@ catalog_does_not_block(Runtime, Home, Id) ->
             Loaded = 'albedo@harness@runtime':loaded_sessions(Runtime),
             Parent ! {loaded_complete, self(), Loaded}
         end),
-        Responsive = receive
-            {loaded_complete, Reader, _} -> true
-        after 1000 -> false
-        end,
+        Responsive =
+            receive
+                {loaded_complete, Reader, _} -> true
+            after 1000 -> false
+            end,
         erlang:resume_process(Owner),
-        Completed = receive
-            {catalog_complete, Worker, {ok, _}} -> true;
-            {catalog_complete, Worker, {error, _}} -> false
-        after 10000 -> false
-        end,
+        Completed =
+            receive
+                {catalog_complete, Worker, {ok, _}} -> true;
+                {catalog_complete, Worker, {error, _}} -> false
+            after 10000 -> false
+            end,
         {Responsive, Completed}
     after
         resume(Owner)
@@ -81,15 +100,24 @@ catalog_forget_while_blocked(Runtime, Home, Id) ->
 
 %% A body that already resumed Owner leaves nothing to resume.
 resume(Owner) ->
-    try erlang:resume_process(Owner) catch error:badarg -> false end.
+    try
+        erlang:resume_process(Owner)
+    catch
+        error:badarg -> false
+    end.
 
 await_store_query(Owner, Deadline) ->
     case process_info(Owner, message_queue_len) of
         {message_queue_len, N} when N > 0 -> ok;
         _ ->
             case erlang:monotonic_time(millisecond) < Deadline of
-                true -> receive after 10 -> ok end, await_store_query(Owner, Deadline);
-                false -> error(catalog_did_not_query_store)
+                true ->
+                    receive
+                    after 10 -> ok
+                    end,
+                    await_store_query(Owner, Deadline);
+                false ->
+                    error(catalog_did_not_query_store)
             end
     end.
 
@@ -108,14 +136,20 @@ capture_during_preparation(Runtime, Session, Requests) ->
     Deadline = erlang:monotonic_time(millisecond) + 15000,
     %% Inspect only the public runtime handle's subject, never actor State.
     {ok, Owner} = 'gleam@erlang@process':subject_owner(element(2, Runtime)),
-    Callers = [spawn(fun() ->
-        erlang:trace(self(), true, [send, {tracer, Parent}]),
-        Result = try 'albedo@harness@runtime':peek_commands(Runtime, Id, Workspace)
-                 catch Class:Reason -> {error, {preparation_caller_failed, Class, Reason}}
-                 end,
-        erlang:trace(self(), false, [send]),
-        Parent ! {preparation_complete, self(), Result}
-    end) || {Id, Workspace} <- Requests],
+    Callers = [
+        spawn(fun() ->
+            erlang:trace(self(), true, [send, {tracer, Parent}]),
+            Result =
+                try
+                    'albedo@harness@runtime':peek_commands(Runtime, Id, Workspace)
+                catch
+                    Class:Reason -> {error, {preparation_caller_failed, Class, Reason}}
+                end,
+            erlang:trace(self(), false, [send]),
+            Parent ! {preparation_complete, self(), Result}
+        end)
+     || {Id, Workspace} <- Requests
+    ],
     try
         await_preparation_requests(Callers, Owner, Deadline),
         %% All actual request sends precede this public owner roundtrip.
@@ -124,13 +158,15 @@ capture_during_preparation(Runtime, Session, Requests) ->
         Captured = 'albedo@daemon@session':capture(Session),
         Completed = release_preparations(Callers, true),
         {Captured, Completed}
-    catch Class:Reason:Stack ->
-        %% Failure during setup must also release callbacks and drain callers.
-        _ = release_preparations(Callers, true),
-        erlang:raise(Class, Reason, Stack)
+    catch
+        Class:Reason:Stack ->
+            %% Failure during setup must also release callbacks and drain callers.
+            _ = release_preparations(Callers, true),
+            erlang:raise(Class, Reason, Stack)
     end.
 
-await_preparation_requests([], _Owner, _Deadline) -> ok;
+await_preparation_requests([], _Owner, _Deadline) ->
+    ok;
 await_preparation_requests(Callers, Owner, Deadline) ->
     receive
         {trace, Caller, send, _, Owner} ->
@@ -154,15 +190,21 @@ await_preparation_hold(Deadline) ->
         error(preparation_context_did_not_start_before_call_deadline)
     end.
 
-release_preparations([], Completed) -> Completed;
+release_preparations([], Completed) ->
+    Completed;
 release_preparations(Callers, Completed) ->
     receive
         {preparation_held, Worker, _} ->
             Worker ! release_preparation,
             release_preparations(Callers, Completed);
         {preparation_complete, Caller, Result} ->
-            Successful = case Result of {ok, _} -> true; _ -> false end,
+            Successful =
+                case Result of
+                    {ok, _} -> true;
+                    _ -> false
+                end,
             release_preparations(lists:delete(Caller, Callers), Completed andalso Successful);
-        {trace, _, send, _, _} -> release_preparations(Callers, Completed)
+        {trace, _, send, _, _} ->
+            release_preparations(Callers, Completed)
     after 20000 -> false
     end.

@@ -26,9 +26,15 @@
   let pointerY = 0;
 
   const notes = $derived(boards.board?.notesOn(id) ?? []);
-  const waiting = $derived(notes.filter((note) => !note.data.sent && note.data.text.trim()));
-  const added = $derived(files?.reduce((sum, file) => sum + file.added, 0) ?? 0);
-  const removed = $derived(files?.reduce((sum, file) => sum + file.removed, 0) ?? 0);
+  const waiting = $derived(
+    notes.filter((note) => !note.data.sent && note.data.text.trim()),
+  );
+  const added = $derived(
+    files?.reduce((sum, file) => sum + file.added, 0) ?? 0,
+  );
+  const removed = $derived(
+    files?.reduce((sum, file) => sum + file.removed, 0) ?? 0,
+  );
 
   /** Leaves a note beside the window, level with the lines it is about. */
   function comment(path: string, change: number, range: SelectedLineRange) {
@@ -36,8 +42,23 @@
     const known = diffs.get(diffKey(id, path, change));
     if (!board || !node || !known) return;
     const side = range.endSide ?? range.side ?? 'additions';
-    const [start, end] = range.start <= range.end ? [range.start, range.end] : [range.end, range.start];
-    board.noteBeside({ kind: 'lines', window: id, path, change, side, start, end, quote: quoteLines(known.diff, side, start, end) }, pointerY - 16);
+    const [start, end] =
+      range.start <= range.end
+        ? [range.start, range.end]
+        : [range.end, range.start];
+    board.noteBeside(
+      {
+        kind: 'lines',
+        window: id,
+        path,
+        change,
+        side,
+        start,
+        end,
+        quote: quoteLines(known.diff, side, start, end),
+      },
+      pointerY - 16,
+    );
   }
 
   async function send() {
@@ -46,8 +67,18 @@
     sending = true;
     problem = '';
     try {
-      if (waiting.length) await sendNotes(board, waiting, `Review of your changes:${summary.trim() ? `\n\n${summary.trim()}` : ''}`);
-      else await sendMessage(data.sessionId, uuidv7(), `Review of your changes:\n\n${summary.trim()}`);
+      if (waiting.length)
+        await sendNotes(
+          board,
+          waiting,
+          `Review of your changes:${summary.trim() ? `\n\n${summary.trim()}` : ''}`,
+        );
+      else
+        await sendMessage(
+          data.sessionId,
+          uuidv7(),
+          `Review of your changes:\n\n${summary.trim()}`,
+        );
       summary = '';
     } catch (failure) {
       problem = String((failure as Error).message ?? failure);
@@ -60,7 +91,8 @@
     const byPath = new Map<string, number>();
     for (const note of notes) {
       const target = note.data.target;
-      if (target?.kind === 'lines' && !note.data.sent) byPath.set(target.path, (byPath.get(target.path) ?? 0) + 1);
+      if (target?.kind === 'lines' && !note.data.sent)
+        byPath.set(target.path, (byPath.get(target.path) ?? 0) + 1);
     }
     return byPath;
   });
@@ -70,41 +102,60 @@
   }
 </script>
 
-<div class="review-node" bind:this={node} onpointerdowncapture={(event) => (pointerY = event.clientY)}>
-<WindowFrame {id} selected={!!selected} title="changes · {session?.name || 'untitled session'}">
-  {#snippet meta()}
-    {#if files}
-      <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
-      <span class="counts"><span class="added">+{added}</span> <span class="removed">−{removed}</span></span>
+<div
+  class="review-node"
+  bind:this={node}
+  onpointerdowncapture={(event) => (pointerY = event.clientY)}
+>
+  <WindowFrame
+    {id}
+    selected={!!selected}
+    title="changes · {session?.name || 'untitled session'}"
+  >
+    {#snippet meta()}
+      {#if files}
+        <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
+        <span class="counts"
+          ><span class="added">+{added}</span>
+          <span class="removed">−{removed}</span></span
+        >
+      {/if}
+    {/snippet}
+
+    <div class="review">
+      <DiffClient
+        sessionId={data.sessionId}
+        workspace={session?.workspace ?? ''}
+        turn={data.turnId ? { turnId: data.turnId, from: data.from } : null}
+        scope={data.scope ?? (data.turnId ? 'turn' : 'uncommitted')}
+        onscope={(scope) => boards.board?.setReviewScope(id, scope)}
+        jump={data.jump}
+        keyOf={(path, change) => diffKey(id, path, change)}
+        oncomment={comment}
+        {count}
+        onfiles={(found) => (files = found)}
+      />
+    </div>
+    {#if files?.length || waiting.length}
+      <footer class="send">
+        <textarea
+          bind:value={summary}
+          rows="1"
+          placeholder={waiting.length
+            ? 'overall, optional'
+            : 'overall, or + beside a line to leave a note'}
+          onkeydown={(event) =>
+            event.key === 'Escape' && event.currentTarget.blur()}></textarea>
+        {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
+        <button
+          disabled={sending || (!waiting.length && !summary.trim())}
+          onclick={send}
+        >
+          send review{waiting.length ? ` ${waiting.length}` : ''}
+        </button>
+      </footer>
     {/if}
-  {/snippet}
-
-  <div class="review">
-    <DiffClient
-      sessionId={data.sessionId}
-      workspace={session?.workspace ?? ''}
-      turn={data.turnId ? { turnId: data.turnId, from: data.from } : null}
-      scope={data.scope ?? (data.turnId ? 'turn' : 'uncommitted')}
-      onscope={(scope) => boards.board?.setReviewScope(id, scope)}
-      jump={data.jump}
-      keyOf={(path, change) => diffKey(id, path, change)}
-      oncomment={comment}
-      {count}
-      onfiles={(found) => (files = found)}
-    />
-  </div>
-  {#if files?.length || waiting.length}
-    <footer class="send">
-      <textarea bind:value={summary} rows="1" placeholder={waiting.length ? 'overall, optional' : 'overall, or + beside a line to leave a note'} onkeydown={(event) => event.key === 'Escape' && event.currentTarget.blur()}></textarea>
-      {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
-      <button disabled={sending || (!waiting.length && !summary.trim())} onclick={send}>
-        send review{waiting.length ? ` ${waiting.length}` : ''}
-      </button>
-    </footer>
-  {/if}
-</WindowFrame>
-
-
+  </WindowFrame>
 </div>
 
 <style>

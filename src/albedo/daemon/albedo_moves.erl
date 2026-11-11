@@ -10,23 +10,41 @@
 %% Starts the relay (Argv ends with the target) and waits for its hello.
 open(Argv, Command, AuthSock, TimeoutMs) ->
     [Ssh | Options] = Argv,
-    Env = case AuthSock of
-        {some, Sock} -> [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | albedo_python:clean_environment()];
-        none -> albedo_python:clean_environment()
-    end,
+    Env =
+        case AuthSock of
+            {some, Sock} ->
+                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | albedo_python:clean_environment()];
+            none ->
+                albedo_python:clean_environment()
+        end,
     case os:find_executable(binary_to_list(Ssh)) of
-        false -> {error, <<"ssh not found on PATH">>};
+        false ->
+            {error, <<"ssh not found on PATH">>};
         Exe ->
-            try open_port({spawn_executable, Exe},
-                          [binary, {packet, 4}, exit_status, use_stdio, hide,
-                           {args, [binary_to_list(A) || A <- Options ++ [Command]]},
-                           {env, Env}]) of
+            try
+                open_port(
+                    {spawn_executable, Exe},
+                    [
+                        binary,
+                        {packet, 4},
+                        exit_status,
+                        use_stdio,
+                        hide,
+                        {args, [binary_to_list(A) || A <- Options ++ [Command]]},
+                        {env, Env}
+                    ]
+                )
+            of
                 Port ->
                     case frame(Port, deadline(TimeoutMs)) of
-                        {ok, Hello} -> {ok, {Port, Hello}};
-                        {error, Why} -> close(Port), {error, Why}
+                        {ok, Hello} ->
+                            {ok, {Port, Hello}};
+                        {error, Why} ->
+                            close(Port),
+                            {error, Why}
                     end
-            catch _:Reason -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+            catch
+                _:Reason -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
             end
     end.
 
@@ -39,17 +57,31 @@ call(Port, Header, Body, TimeoutMs) ->
         case frame(Port, Deadline) of
             {ok, Answer} ->
                 case frame(Port, Deadline) of
-                    {ok, Bytes} -> {ok, {Answer, Bytes}};
-                    {error, Why} -> close(Port), {error, Why}
+                    {ok, Bytes} ->
+                        {ok, {Answer, Bytes}};
+                    {error, Why} ->
+                        close(Port),
+                        {error, Why}
                 end;
-            {error, Why} -> close(Port), {error, Why}
+            {error, Why} ->
+                close(Port),
+                {error, Why}
         end
-    catch error:badarg -> {error, <<"the connection to the target is closed">>}
+    catch
+        error:badarg -> {error, <<"the connection to the target is closed">>}
     end.
 
 close(Port) ->
-    _ = try port_close(Port) catch _:_ -> ok end,
-    receive {Port, {exit_status, _}} -> ok after 0 -> ok end,
+    _ =
+        try
+            port_close(Port)
+        catch
+            _:_ -> ok
+        end,
+    receive
+        {Port, {exit_status, _}} -> ok
+    after 0 -> ok
+    end,
     nil.
 
 %% True for the first live process to claim a move; it holds it until it exits.
@@ -60,7 +92,8 @@ deadline(TimeoutMs) -> erlang:monotonic_time(millisecond) + TimeoutMs.
 
 frame(Port, Deadline) ->
     receive
-        {Port, {data, Data}} -> {ok, Data};
+        {Port, {data, Data}} ->
+            {ok, Data};
         {Port, {exit_status, Status}} ->
             {error, iolist_to_binary(io_lib:format("ssh exited with status ~p", [Status]))}
     after max(0, Deadline - erlang:monotonic_time(millisecond)) ->

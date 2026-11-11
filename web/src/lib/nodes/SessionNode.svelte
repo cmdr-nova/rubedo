@@ -31,7 +31,8 @@
   let missing = $state(false);
   $effect(() => {
     if (session) missing = false;
-    else if (sessions.loaded) sessions.ensure(data.sessionId).then((found) => (missing = !found));
+    else if (sessions.loaded)
+      sessions.ensure(data.sessionId).then((found) => (missing = !found));
   });
 </script>
 
@@ -44,12 +45,28 @@
   {/if}
   {#if session && docked('context')}
     <span class="chip-slot nodrag" data-chip="context">
-      <ContextChip {session} usage={reading?.usage ?? null} entries={reading?.entries ?? []} down={!under} />
+      <ContextChip
+        {session}
+        usage={reading?.usage ?? null}
+        entries={reading?.entries ?? []}
+        down={!under}
+      />
     </span>
   {/if}
   {#if docked('artifacts')}
     <span class="chip-slot nodrag" data-chip="artifacts">
-      <ArtifactsButton sessionId={data.sessionId} busy={working} up={under} onopen={(artifact) => boards.board?.openArtifact(artifact.id, data.sessionId, artifact.version, id)} />
+      <ArtifactsButton
+        sessionId={data.sessionId}
+        busy={working}
+        up={under}
+        onopen={(artifact) =>
+          boards.board?.openArtifact(
+            artifact.id,
+            data.sessionId,
+            artifact.version,
+            id,
+          )}
+      />
     </span>
   {/if}
   {#if docked('skills')}
@@ -64,36 +81,75 @@
         {rootId}
         busy={working}
         up={under}
-        onopen={(agent) => (sessions.adopt(agent), boards.board?.openSession(agent.id, id))}
+        onopen={(agent) => (
+          sessions.adopt(agent),
+          boards.board?.openSession(agent.id, id)
+        )}
         ontree={() => boards.board?.openAgents(rootId, id)}
       />
     </span>
   {/if}
   {#if docked('jobs')}
     <span class="chip-slot nodrag" data-chip="jobs">
-      <JobsButton sessionId={data.sessionId} up={under} onopen={(job) => boards.board?.openTerminal(data.sessionId, job, id)} />
+      <JobsButton
+        sessionId={data.sessionId}
+        up={under}
+        onopen={(job) => boards.board?.openTerminal(data.sessionId, job, id)}
+      />
     </span>
   {/if}
   {#if session}
-    <button class="terminal nodrag" aria-label="Open a terminal in {place(session.workspace)}" title="Open a terminal in {session.workspace}" onclick={() => boards.board?.openPty({ cwd: session.workspace, sessionId: data.sessionId, parent: id })}>
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <button
+      class="terminal nodrag"
+      aria-label="Open a terminal in {place(session.workspace)}"
+      title="Open a terminal in {session.workspace}"
+      onclick={() =>
+        boards.board?.openPty({
+          cwd: session.workspace,
+          sessionId: data.sessionId,
+          parent: id,
+        })}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+        ><path
+          d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        /></svg
+      >
     </button>
   {/if}
 {/snippet}
 {#snippet bar()}{@render chips(false)}{/snippet}
 {#snippet menu()}
-  <button class="item" role="menuitem" onclick={() => boards.board?.openExtensions(data.sessionId, id)}>extensions</button>
+  <button
+    class="item"
+    role="menuitem"
+    onclick={() => boards.board?.openExtensions(data.sessionId, id)}
+    >extensions</button
+  >
 {/snippet}
 {#snippet below()}{@render chips(true)}{/snippet}
 
-<WindowFrame {id} selected={!!selected} title={session?.name || 'untitled session'} place={session ? place(session.workspace) : undefined} {menu} meta={prefs.compactBars ? undefined : bar}>
+<WindowFrame
+  {id}
+  selected={!!selected}
+  title={session?.name || 'untitled session'}
+  place={session ? place(session.workspace) : undefined}
+  {menu}
+  meta={prefs.compactBars ? undefined : bar}
+>
   {#if session || !missing}
     <Chat
       sessionId={data.sessionId}
       {session}
       windowId={id}
       chips={prefs.compactBars ? below : undefined}
-      onusage={(next, items) => sessions.recordReading(data.sessionId, next, items)}
+      onusage={(next, items) =>
+        sessions.recordReading(data.sessionId, next, items)}
     />
   {:else}
     <p class="gone">(・_・;) this session is no longer on the daemon</p>
@@ -117,7 +173,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .terminal:hover {
     color: var(--text);

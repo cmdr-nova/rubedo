@@ -2,7 +2,16 @@
   import { onMount, type Snippet } from 'svelte';
   import { parse, suggest, type Command } from '../commands';
   import { skillMentionAt } from '../skill-mentions';
-  import { attachable, marker, MAX_IMAGES, readImage, referenced, resolve, unmark, type Attached } from './attachments';
+  import {
+    attachable,
+    marker,
+    MAX_IMAGES,
+    readImage,
+    referenced,
+    resolve,
+    unmark,
+    type Attached,
+  } from './attachments';
   import type { Draft } from './drafts';
   import Fold from '../Fold.svelte';
 
@@ -72,7 +81,9 @@
   let picker = $state<HTMLInputElement>();
   let dragging = $state(false);
   let notice = $state('');
-  let hovered = $state<{ n: number; left: number; bottom: number } | null>(null);
+  let hovered = $state<{ n: number; left: number; bottom: number } | null>(
+    null,
+  );
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   // svelte-ignore state_referenced_locally
   const images = draft.images;
@@ -83,12 +94,28 @@
   let caret = $state(draft.text.length);
   let selecting = $state(false);
   let dismissed = $state('');
-  const mention = $derived(!text.startsWith('/') ? skillMentionAt(text, caret) : null);
+  const mention = $derived(
+    !text.startsWith('/') ? skillMentionAt(text, caret) : null,
+  );
   const completionKey = $derived(`${caret}:${text}`);
-  const completing = $derived(!!oncommand && !selecting && completionKey !== dismissed && (!!mention || /^\/\S*$/.test(text)));
-  const menu = $derived(completing ? (mention
-    ? commands.filter((command) => command.delivery === 'input' && command.skill_name?.startsWith(mention.prefix))
-    : suggest(commands, text)).slice(0, 8) : []);
+  const completing = $derived(
+    !!oncommand &&
+      !selecting &&
+      completionKey !== dismissed &&
+      (!!mention || /^\/\S*$/.test(text)),
+  );
+  const menu = $derived(
+    completing
+      ? (mention
+          ? commands.filter(
+              (command) =>
+                command.delivery === 'input' &&
+                command.skill_name?.startsWith(mention.prefix),
+            )
+          : suggest(commands, text)
+        ).slice(0, 8)
+      : [],
+  );
   $effect(() => {
     if (completing) oncommands?.();
   });
@@ -98,7 +125,9 @@
     highlighted = 0;
   });
 
-  const ready = $derived(!locked && (text.trim().length > 0 || marked.length > 0 || attached > 0));
+  const ready = $derived(
+    !locked && (text.trim().length > 0 || marked.length > 0 || attached > 0),
+  );
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
   const MARKER_SPLIT = /(\[Image #\d+\])/g;
@@ -238,7 +267,12 @@
 
   function updateCaret() {
     const selection = document.getSelection();
-    if (!editor || !selection?.rangeCount || !editor.contains(selection.anchorNode)) return;
+    if (
+      !editor ||
+      !selection?.rangeCount ||
+      !editor.contains(selection.anchorNode)
+    )
+      return;
     selecting = !selection.isCollapsed;
     const range = selection.getRangeAt(0).cloneRange();
     range.selectNodeContents(editor);
@@ -254,8 +288,11 @@
     const range = document.createRange();
     let remaining = offset;
     for (const node of editor.childNodes) {
-      const image = node instanceof HTMLElement ? Number(node.dataset.image) : 0;
-      const length = image ? marker(image).length : (node.textContent?.length ?? 0);
+      const image =
+        node instanceof HTMLElement ? Number(node.dataset.image) : 0;
+      const length = image
+        ? marker(image).length
+        : (node.textContent?.length ?? 0);
       if (remaining <= length) {
         if (node instanceof Text) range.setStart(node, remaining);
         else if (!remaining) range.setStartBefore(node);
@@ -273,33 +310,60 @@
   }
 
   function commandLabel(command: Command): string {
-    return mention && command.delivery === 'input' ? `$${command.skill_name}` : command.slash_name;
+    return mention && command.delivery === 'input'
+      ? `$${command.skill_name}`
+      : command.slash_name;
   }
 
   function complete(command: Command) {
     if (mention && command.delivery === 'input' && command.skill_name) {
       const replacement = `$${command.skill_name}${mention.end === text.length ? ' ' : ''}`;
       const offset = mention.start + replacement.length;
-      setText(text.slice(0, mention.start) + replacement + text.slice(mention.end));
+      setText(
+        text.slice(0, mention.start) + replacement + text.slice(mention.end),
+      );
       placeCaret(offset);
       return;
     }
-    const next = command.slash_name + (command.arguments.length || commands.some((other) => other.slash_name === command.slash_name && other.arguments.length) ? ' ' : '');
+    const next =
+      command.slash_name +
+      (command.arguments.length ||
+      commands.some(
+        (other) =>
+          other.slash_name === command.slash_name && other.arguments.length,
+      )
+        ? ' '
+        : '');
     setText(next, true);
   }
 
   function send() {
     if (!ready) return;
-    const shell = onshell && !marked.length && text.startsWith('!') ? text.slice(1).trim() : null;
+    const shell =
+      onshell && !marked.length && text.startsWith('!')
+        ? text.slice(1).trim()
+        : null;
     if (shell !== null && onshell) {
-      if (!shell) { notice = "type a command after !"; return; }
-      notice = "";
-      onshell(shell).then((accepted) => { if (accepted) { images.clear(); draft.next = 0; setText("", true); } }).catch((error) => (notice = String((error as Error).message ?? error)));
+      if (!shell) {
+        notice = 'type a command after !';
+        return;
+      }
+      notice = '';
+      onshell(shell)
+        .then((accepted) => {
+          if (accepted) {
+            images.clear();
+            draft.next = 0;
+            setText('', true);
+          }
+        })
+        .catch((error) => (notice = String((error as Error).message ?? error)));
       return;
     }
     const parsed = oncommand ? parse(commands, text) : null;
     if (parsed?.command.id === 'web:btw' && marked.length) {
-      notice = 'side questions use the existing conversation; remove attached images first';
+      notice =
+        'side questions use the existing conversation; remove attached images first';
       return;
     }
     const typed = !marked.length ? parsed : null;
@@ -323,7 +387,10 @@
     const chosen = locked ? [] : [...files].filter(attachable);
     if (!chosen.length) return;
     const room = MAX_IMAGES - marked.length;
-    notice = chosen.length > room ? `a message carries at most ${MAX_IMAGES} images` : '';
+    notice =
+      chosen.length > room
+        ? `a message carries at most ${MAX_IMAGES} images`
+        : '';
     for (const file of chosen.slice(0, Math.max(0, room))) {
       const image = await readImage(file);
       const n = ++draft.next;
@@ -346,9 +413,10 @@
     if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
       const range = sel.getRangeAt(0);
       range.deleteContents();
-      const before = range.startContainer.nodeType === Node.TEXT_NODE
-        ? (range.startContainer.textContent ?? '').slice(0, range.startOffset)
-        : '';
+      const before =
+        range.startContainer.nodeType === Node.TEXT_NODE
+          ? (range.startContainer.textContent ?? '').slice(0, range.startOffset)
+          : '';
       if (before && !/\s$/.test(before)) {
         const lead = document.createTextNode(' ');
         range.insertNode(lead);
@@ -364,7 +432,10 @@
       sel.removeAllRanges();
       sel.addRange(range);
     } else {
-      if (editor.childNodes.length && !(editor.lastChild?.textContent ?? '').endsWith(' ')) {
+      if (
+        editor.childNodes.length &&
+        !(editor.lastChild?.textContent ?? '').endsWith(' ')
+      ) {
         editor.append(document.createTextNode(' '));
       }
       editor.append(tile, after);
@@ -380,7 +451,8 @@
     const sel = document.getSelection();
     if (!sel) return;
     const node = document.createTextNode(plain);
-    if (!sel.rangeCount || !editor.contains(sel.anchorNode)) editor.append(node);
+    if (!sel.rangeCount || !editor.contains(sel.anchorNode))
+      editor.append(node);
     else {
       const range = sel.getRangeAt(0);
       range.deleteContents();
@@ -389,7 +461,8 @@
     // A newline last in the field draws no line until something follows it; a trailing <br> (which serialize skips) does.
     let after = node.nextSibling;
     while (after instanceof Text && !after.length) after = after.nextSibling;
-    if (plain.endsWith('\n') && !after) editor.append(document.createElement('br'));
+    if (plain.endsWith('\n') && !after)
+      editor.append(document.createElement('br'));
     const range = document.createRange();
     range.setStart(node, node.length);
     range.collapse(true);
@@ -406,13 +479,21 @@
 
   function keydown(event: KeyboardEvent) {
     if (menu.length) {
-      const exact = mention ? commandLabel(menu[highlighted]) === text.slice(mention.start, mention.end) : menu[highlighted]?.slash_name === text;
+      const exact = mention
+        ? commandLabel(menu[highlighted]) ===
+          text.slice(mention.start, mention.end)
+        : menu[highlighted]?.slash_name === text;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        highlighted = (highlighted + (event.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length;
+        highlighted =
+          (highlighted + (event.key === 'ArrowDown' ? 1 : menu.length - 1)) %
+          menu.length;
         return;
       }
-      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !exact)) {
+      if (
+        event.key === 'Tab' ||
+        (event.key === 'Enter' && !event.shiftKey && !exact)
+      ) {
         event.preventDefault();
         complete(menu[highlighted]);
         return;
@@ -490,7 +571,13 @@
     <ul class="commands" role="listbox" aria-label="commands">
       {#each menu as command, index (command.slash_name)}
         <li role="option" aria-selected={index === highlighted}>
-          <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => complete(command)} onpointerenter={() => (highlighted = index)}>
+          <button
+            type="button"
+            tabindex="-1"
+            onpointerdown={(event) => event.preventDefault()}
+            onclick={() => complete(command)}
+            onpointerenter={() => (highlighted = index)}
+          >
             <span class="slash">{commandLabel(command)}</span>
             <span class="what">{command.description}</span>
           </button>
@@ -511,8 +598,21 @@
     >
       <img src={images.get(hovered.n)!.preview} alt={marker(hovered.n)} />
       <span class="loupe-num">#{hovered.n}</span>
-      <button type="button" class="loupe-drop" aria-label="remove image {hovered.n}" title="remove" onclick={() => remove(hovered!.n)}>
-        <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+      <button
+        type="button"
+        class="loupe-drop"
+        aria-label="remove image {hovered.n}"
+        title="remove"
+        onclick={() => remove(hovered!.n)}
+      >
+        <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"
+          ><path
+            d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          /></svg
+        >
       </button>
     </div>
   {/if}
@@ -551,10 +651,37 @@
   />
 
   <div class="actions">
-    <button type="button" class="tool" disabled={!!locked} aria-label="attach images" title="attach images (or paste, or drop)" onclick={() => picker?.click()}>
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
+    <button
+      type="button"
+      class="tool"
+      disabled={!!locked}
+      aria-label="attach images"
+      title="attach images (or paste, or drop)"
+      onclick={() => picker?.click()}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+        ><rect
+          x="2"
+          y="3"
+          width="12"
+          height="10"
+          rx="2.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.3"
+        /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path
+          d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linejoin="round"
+        /></svg
+      >
     </button>
-    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold></span>{/if}
+    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}
+        ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
+        ></span
+      >{/if}
     {#if onpopout}
       <button
         type="button"
@@ -566,17 +693,70 @@
           setText('', false);
         }}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 3h4v4M13 3 8 8M11.5 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+          ><path
+            d="M9 3h4v4M13 3 8 8M11.5 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          /></svg
+        >
       </button>
     {/if}
     {#if busy && onstop}
-      <button type="button" class="stop" disabled={stopping} aria-label="Stop" title="stop albedo (Esc)" onclick={stop}>
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor" /></svg>
+      <button
+        type="button"
+        class="stop"
+        disabled={stopping}
+        aria-label="Stop"
+        title="stop albedo (Esc)"
+        onclick={stop}
+      >
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
+          ><rect
+            x="3.5"
+            y="3.5"
+            width="9"
+            height="9"
+            rx="2"
+            fill="currentColor"
+          /></svg
+        >
       </button>
     {/if}
-    <button type="submit" class="send" class:notes={attached > 0} disabled={!ready} aria-label={attached ? `Send with ${notes}` : 'Send'} title={attached ? `send with ${notes} (Enter)` : 'Send (Enter)'}>
-      {#if attached}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><span>{attached}</span>{/if}
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M3.5 8 8 3.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <button
+      type="submit"
+      class="send"
+      class:notes={attached > 0}
+      disabled={!ready}
+      aria-label={attached ? `Send with ${notes}` : 'Send'}
+      title={attached ? `send with ${notes} (Enter)` : 'Send (Enter)'}
+    >
+      {#if attached}<svg
+          viewBox="0 0 16 16"
+          width="12"
+          height="12"
+          aria-hidden="true"
+          ><path
+            d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linejoin="round"
+          /></svg
+        ><span>{attached}</span>{/if}
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+        ><path
+          d="M8 13V3.5M3.5 8 8 3.5 12.5 8"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        /></svg
+      >
     </button>
   </div>
 
@@ -719,14 +899,20 @@
     margin: -3px 5px -3px 2px;
     vertical-align: middle;
     border-radius: 6.5px;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.34), inset 0 0 0 1px rgb(255 255 255 / 0.16);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.34),
+      inset 0 0 0 1px rgb(255 255 255 / 0.16);
     cursor: pointer;
     user-select: none;
-    transition: transform 120ms ease, box-shadow 120ms ease;
+    transition:
+      transform 120ms ease,
+      box-shadow 120ms ease;
   }
   .editor :global(.inline-tile:hover) {
     transform: translateY(-1px);
-    box-shadow: 0 2px 6px rgb(0 0 0 / 0.45), 0 0 0 1.5px var(--accent);
+    box-shadow:
+      0 2px 6px rgb(0 0 0 / 0.45),
+      0 0 0 1.5px var(--accent);
   }
   .editor :global(.inline-tile > img) {
     display: block;
@@ -750,7 +936,9 @@
     text-align: center;
     background: var(--surface);
     border-radius: 4.5px;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 0 0 1px color-mix(in oklab, var(--text) 14%, transparent);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.5),
+      0 0 0 1px color-mix(in oklab, var(--text) 14%, transparent);
     pointer-events: none;
   }
 
@@ -826,7 +1014,9 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .tool:hover {
     color: var(--text);
@@ -843,7 +1033,10 @@
     border: 0;
     border-radius: 8px;
     cursor: pointer;
-    transition: opacity 120ms ease, transform 100ms ease, background-color 120ms ease;
+    transition:
+      opacity 120ms ease,
+      transform 100ms ease,
+      background-color 120ms ease;
   }
   .stop {
     color: var(--danger);

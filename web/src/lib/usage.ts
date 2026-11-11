@@ -9,7 +9,13 @@ import type { UsageDays } from './usageWatch';
 /** What a day or a model used, as `GET /usage` reports it. */
 export type Totals = Pick<
   UsageSummary['days'][number],
-  'calls' | 'errors' | 'input_tokens' | 'cached_input_tokens' | 'cache_creation_tokens' | 'output_tokens' | 'reasoning_tokens'
+  | 'calls'
+  | 'errors'
+  | 'input_tokens'
+  | 'cached_input_tokens'
+  | 'cache_creation_tokens'
+  | 'output_tokens'
+  | 'reasoning_tokens'
 >;
 
 /** The windows the usage window offers. The watcher owns what may be asked for; this is how they are named. */
@@ -20,10 +26,12 @@ export const USAGE_WINDOWS: readonly { days: UsageDays; label: string }[] = [
 ];
 
 /** A window in words, for a heading: "today", "the last 7 days". */
-export const windowText = (days: UsageDays): string => (days === 1 ? 'today' : `the last ${days} days`);
+export const windowText = (days: UsageDays): string =>
+  days === 1 ? 'today' : `the last ${days} days`;
 
 /** What a bar measures: what went in and came out. Cache reads are already inside the input, so they are not added again. */
-export const sizeOf = (totals: Totals): number => totals.input_tokens + totals.output_tokens;
+export const sizeOf = (totals: Totals): number =>
+  totals.input_tokens + totals.output_tokens;
 
 const noTotals = (): Totals => ({
   calls: 0,
@@ -41,14 +49,21 @@ const noTotals = (): Totals => ({
  */
 export function totalsOf(days: readonly Totals[]): Totals {
   const total = noTotals();
-  for (const day of days) for (const key of Object.keys(total) as (keyof Totals)[]) total[key] += day[key] ?? 0;
+  for (const day of days)
+    for (const key of Object.keys(total) as (keyof Totals)[])
+      total[key] += day[key] ?? 0;
   return total;
 }
 
 /** A token count short enough for a row, in three figures at most: 940, 9.8k, 340k, 1.4m, 208m, 2.2b, as the terminal and the context chip write them. */
 export function countText(count: number): string {
   if (count < 1000) return String(count);
-  const [size, unit] = count >= 999_500_000 ? [1e9, 'b'] : count >= 999_500 ? [1e6, 'm'] : [1e3, 'k'];
+  const [size, unit] =
+    count >= 999_500_000
+      ? [1e9, 'b']
+      : count >= 999_500
+        ? [1e6, 'm']
+        : [1e3, 'k'];
   const value = count / size;
   return `${value >= 9.95 ? Math.round(value) : value.toFixed(1).replace(/\.0$/, '')}${unit}`;
 }
@@ -57,7 +72,8 @@ export function countText(count: number): string {
  * A call count: exact under a hundred thousand, because calls are the number a
  * person reconciles against the provider's own dashboard, and short above it.
  */
-export const callsText = (calls: number): string => (calls < 100_000 ? calls.toLocaleString() : countText(calls));
+export const callsText = (calls: number): string =>
+  calls < 100_000 ? calls.toLocaleString() : countText(calls);
 
 /**
  * Failed calls are call counts: they take the same thousands and units as the
@@ -67,7 +83,9 @@ export const failedText = (errors: number): string => callsText(errors);
 
 /** `part` as a whole percent of `whole`, or null when there is nothing to say it of. */
 export function percentOf(part: number, whole: number): number | null {
-  return whole > 0 && part > 0 && part <= whole ? Math.round((part / whole) * 100) : null;
+  return whole > 0 && part > 0 && part <= whole
+    ? Math.round((part / whole) * 100)
+    : null;
 }
 
 /**
@@ -75,9 +93,15 @@ export function percentOf(part: number, whole: number): number | null {
  * day a hundredth of the busiest is drawn a hundredth as tall, and a share too
  * small to see is told as a number beside the chart rather than drawn larger.
  */
-export const fillPercent = (value: number, whole: number): number => (value > 0 && whole > 0 ? Math.min(100, (value / whole) * 100) : 0);
+export const fillPercent = (value: number, whole: number): number =>
+  value > 0 && whole > 0 ? Math.min(100, (value / whole) * 100) : 0;
 
-const dayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const dayFormat = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
 
 /**
  * A day against the clock it was read at: today, yesterday, then its weekday
@@ -95,22 +119,35 @@ function dayName(start: number, now: number, offset: number): string {
 
 /** Whether a day's midnight is the client's own today, on the same shifted clock. */
 export function isToday(start: number, now: number, offset: number): boolean {
-  return Math.floor((start + offset * 60_000) / 86_400_000) === Math.floor((now + offset * 60_000) / 86_400_000);
+  return (
+    Math.floor((start + offset * 60_000) / 86_400_000) ===
+    Math.floor((now + offset * 60_000) / 86_400_000)
+  );
 }
 
 /** A day's weekday and date on the shifted clock, whatever `dayName` calls it ("fri 23 oct"). */
-export const dayDate = (start: number, offset: number): string => dayFormat.format(start + offset * 60_000).replace(',', '').toLowerCase();
+export const dayDate = (start: number, offset: number): string =>
+  dayFormat
+    .format(start + offset * 60_000)
+    .replace(',', '')
+    .toLowerCase();
 
-const weekdayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' });
+const weekdayFormat = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'short',
+  timeZone: 'UTC',
+});
 
 /** A day's weekday, short and lowercase ("wed"), on the same shifted clock as `dayName`. */
-export const weekdayName = (start: number, offset: number): string => weekdayFormat.format(start + offset * 60_000).toLowerCase();
+export const weekdayName = (start: number, offset: number): string =>
+  weekdayFormat.format(start + offset * 60_000).toLowerCase();
 
 /** The day a strip under the chart is about: today while it runs, else its weekday and date ("wed 4 nov"). */
-export const dayLabel = (start: number, now: number, offset: number): string => (isToday(start, now, offset) ? 'today so far' : dayDate(start, offset));
+export const dayLabel = (start: number, now: number, offset: number): string =>
+  isToday(start, now, offset) ? 'today so far' : dayDate(start, offset);
 
 /** The minutes the page's own clock is ahead of UTC, which is what `GET /usage` asks for. */
-export const localOffset = (date = new Date()): number => -date.getTimezoneOffset();
+export const localOffset = (date = new Date()): number =>
+  -date.getTimezoneOffset();
 
 /** An offset as a clock says it: UTC+5:30, UTC−6. */
 export function offsetName(minutes: number): string {
@@ -124,7 +161,8 @@ export function offsetName(minutes: number): string {
 export type Line = UsageSummary['lines'][number];
 
 /** An account label that names nobody: the id or hash a provider falls back to when it has no email. */
-const opaque = (account: string): boolean => /^[0-9a-f]{8,}(-[0-9a-f]{4,})*$/i.test(account);
+const opaque = (account: string): boolean =>
+  /^[0-9a-f]{8,}(-[0-9a-f]{4,})*$/i.test(account);
 
 /** An account as a row says it: an email or a name as it is, an id or hash only when several accounts need telling apart, and then its first six characters. */
 function accountText(account: string, several: boolean): string | null {
@@ -142,10 +180,18 @@ export const lineName = (line: Line): string => line.model;
  * alike.
  */
 export function lineWho(line: Line, lines: Line[] = []): string {
-  const several = new Set(lines.filter((other) => other.profile === line.profile).map((other) => other.account)).size > 1;
+  const several =
+    new Set(
+      lines
+        .filter((other) => other.profile === line.profile)
+        .map((other) => other.account),
+    ).size > 1;
   const account = line.account ? accountText(line.account, several) : null;
-  if (account && account !== line.profile) return `${line.profile} · ${account}`;
-  return several && !line.account ? `${line.profile} · no account` : line.profile;
+  if (account && account !== line.profile)
+    return `${line.profile} · ${account}`;
+  return several && !line.account
+    ? `${line.profile} · no account`
+    : line.profile;
 }
 
 /**
@@ -206,7 +252,10 @@ function providerNames(providers: string[]): Map<string, string> {
     used.set(name, (used.get(name) ?? 0) + 1);
   }
   for (const [provider, name] of names) {
-    const path = (used.get(name) ?? 0) > 1 ? endpointOf(provider)?.pathname.replace(/\/$/, '') : '';
+    const path =
+      (used.get(name) ?? 0) > 1
+        ? endpointOf(provider)?.pathname.replace(/\/$/, '')
+        : '';
     if (path) names.set(provider, `${name}${path}`);
   }
   return names;
@@ -231,12 +280,20 @@ const LIMIT_PROVIDERS: Record<string, string> = {
 };
 
 /** The readable name of the provider a limit belongs to, or its id when it is not one of these. */
-const limitProviderName = (provider: string): string => LIMIT_PROVIDERS[provider] ?? provider;
+const limitProviderName = (provider: string): string =>
+  LIMIT_PROVIDERS[provider] ?? provider;
 
 /** The account part of a scope's name: the account as it is, the profiles that used it when it says nothing, and "no account" for the unlabelled one. */
-function accountName(account: string, profiles: string[], several: boolean): string {
+function accountName(
+  account: string,
+  profiles: string[],
+  several: boolean,
+): string {
   const label = account === '' ? null : accountText(account, several);
-  return label ?? (profiles.join(', ') || (account ? account.slice(0, 6) : 'no account'));
+  return (
+    label ??
+    (profiles.join(', ') || (account ? account.slice(0, 6) : 'no account'))
+  );
 }
 
 /** A UI filter: absent account selects the provider; null selects its no-account rows. */
@@ -247,35 +304,66 @@ export type Scope = { provider: string; account?: string | null };
  * however the totals were filtered (the daemon answers with all of them), less
  * any that cannot be drawn: no pairs at all leaves the window no selector.
  */
-export function scopesOf(summary: UsageSummary | null | undefined): { scopes: Scope[]; truncated: boolean } {
+export function scopesOf(summary: UsageSummary | null | undefined): {
+  scopes: Scope[];
+  truncated: boolean;
+} {
   const sent: unknown = summary?.scopes;
-  const scopes = Array.isArray(sent) ? sent.filter((scope: Scope) => typeof scope?.provider === 'string' && scope.provider !== '' && (scope.account === null || typeof scope.account === 'string')) : [];
+  const scopes = Array.isArray(sent)
+    ? sent.filter(
+        (scope: Scope) =>
+          typeof scope?.provider === 'string' &&
+          scope.provider !== '' &&
+          (scope.account === null || typeof scope.account === 'string'),
+      )
+    : [];
   return { scopes, truncated: summary?.scopes_truncated === true };
 }
 
 /** What a chosen scope is kept as: one string for a provider and account, empty for all of them. */
-export const scopeKey = (scope: Scope | null | undefined): string => (scope?.provider ? JSON.stringify(scope.account === undefined ? [scope.provider] : [scope.provider, scope.account ?? '']) : '');
+export const scopeKey = (scope: Scope | null | undefined): string =>
+  scope?.provider
+    ? JSON.stringify(
+        scope.account === undefined
+          ? [scope.provider]
+          : [scope.provider, scope.account ?? ''],
+      )
+    : '';
 
 /**
  * The scope `GET /usage` takes for a chosen one: nothing for all of them, else
  * the provider and its account, or the empty account that means the provider
  * has none (leaving it out would ask for every account of that provider).
  */
-export function scopeFilter(scope: Scope | null | undefined): { provider?: string; account?: string } {
+export function scopeFilter(scope: Scope | null | undefined): {
+  provider?: string;
+  account?: string;
+} {
   if (!scope?.provider) return {};
-  return scope.account === undefined ? { provider: scope.provider } : { provider: scope.provider, account: scope.account ?? '' };
+  return scope.account === undefined
+    ? { provider: scope.provider }
+    : { provider: scope.provider, account: scope.account ?? '' };
 }
 
 /**
  * A scope as the selector says it: the provider by the name people know its
  * endpoint by, then the account, separated by the " · " every other line uses.
  */
-export function scopeText(scope: Scope, scopes: Scope[] = [], labels: ReadonlyMap<string, string> = new Map()): string {
+export function scopeText(
+  scope: Scope,
+  scopes: Scope[] = [],
+  labels: ReadonlyMap<string, string> = new Map(),
+): string {
   const named = labels.get(scopeKey(scope));
   if (named) return named;
   const name = providerName(scope.provider);
   if (scope.account === undefined) return `${name} · all accounts`;
-  const several = new Set(scopes.filter((other) => other.provider === scope.provider).map((other) => other.account ?? '')).size > 1;
+  const several =
+    new Set(
+      scopes
+        .filter((other) => other.provider === scope.provider)
+        .map((other) => other.account ?? ''),
+    ).size > 1;
   return `${name} · ${accountName(scope.account ?? '', [], several)}`;
 }
 
@@ -285,19 +373,33 @@ export function scopeText(scope: Scope, scopes: Scope[] = [], labels: ReadonlyMa
  * that made its calls. A usage identity is not an account handle, so a scope is
  * never named after a current login, and no name becomes a query key.
  */
-export function scopeLabels(scopes: Scope[], lines: Line[]): Map<string, string> {
+export function scopeLabels(
+  scopes: Scope[],
+  lines: Line[],
+): Map<string, string> {
   const labels = new Map<string, string>();
-  const distinct = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
+  const distinct = (values: string[]) =>
+    [...new Set(values.filter(Boolean))].sort();
   const providers = [...new Set(scopes.map((scope) => scope.provider))];
   const names = providerNames(providers);
   for (const provider of providers) {
     const name = names.get(provider) as string;
     // In the daemon's order, and keeping the empty account: it is the provider's unlabelled one, a filter of its own.
-    const accounts = [...new Set(scopes.filter((scope) => scope.provider === provider).map((scope) => scope.account ?? ''))];
+    const accounts = [
+      ...new Set(
+        scopes
+          .filter((scope) => scope.provider === provider)
+          .map((scope) => scope.account ?? ''),
+      ),
+    ];
     const several = accounts.length > 1;
     const rows = lines.filter((line) => line.provider === provider);
     const named = accounts.map((account) => {
-      const profiles = distinct(rows.filter((line) => (line.account ?? '') === account).map((line) => line.profile));
+      const profiles = distinct(
+        rows
+          .filter((line) => (line.account ?? '') === account)
+          .map((line) => line.profile),
+      );
       return { account, text: accountName(account, profiles, several) };
     });
     // Two accounts that shorten alike are told apart by the whole of them, rather than by a suffix
@@ -305,7 +407,8 @@ export function scopeLabels(scopes: Scope[], lines: Line[]): Map<string, string>
     // instead: those rows were made outside any account the endpoint named, and a blank after the
     // separator names nothing.
     const used = new Map<string, number>();
-    for (const entry of named) used.set(entry.text, (used.get(entry.text) ?? 0) + 1);
+    for (const entry of named)
+      used.set(entry.text, (used.get(entry.text) ?? 0) + 1);
     for (const { account, text } of named) {
       const label = `${name} · ${(used.get(text) ?? 0) > 1 ? account || 'no account' : text}`;
       labels.set(scopeKey({ provider, account }), label);
@@ -339,7 +442,11 @@ export interface ScopeChoices {
 }
 
 /** Everything, which is the only filter with no provider. */
-const ALL_PROVIDERS: ScopeOption = { key: '', text: 'all providers', scope: null };
+const ALL_PROVIDERS: ScopeOption = {
+  key: '',
+  text: 'all providers',
+  scope: null,
+};
 
 /** A scope chosen earlier that this period has nothing to say about, still offered and still selected. */
 const unusedText = (label: string) => `${label} (no use in this period)`;
@@ -352,31 +459,59 @@ const unusedText = (label: string) => `${label} (no use in this period)`;
  * stopped reporting it; it keeps its place in its provider's group, or a group
  * of its own, named as it was rather than by its raw key.
  */
-export function scopeChoices(scopes: Scope[], labels: ReadonlyMap<string, string> = new Map(), kept: Scope | null = null): ScopeChoices {
+export function scopeChoices(
+  scopes: Scope[],
+  labels: ReadonlyMap<string, string> = new Map(),
+  kept: Scope | null = null,
+): ScopeChoices {
   const providers = [...new Set(scopes.map((scope) => scope.provider))];
   const names = providerNames(providers);
   const groups: ScopeGroup[] = providers.map((provider) => {
     const accounts = new Map<string, Scope>();
-    for (const scope of scopes) if (scope.provider === provider && !accounts.has(scope.account ?? '')) accounts.set(scope.account ?? '', scope);
+    for (const scope of scopes)
+      if (scope.provider === provider && !accounts.has(scope.account ?? ''))
+        accounts.set(scope.account ?? '', scope);
     // One account needs one choice for the provider; several need the provider's own choice and each account.
-    const pairs = accounts.size > 1 ? [{ provider }, ...accounts.values()] : [{ provider }];
+    const pairs =
+      accounts.size > 1 ? [{ provider }, ...accounts.values()] : [{ provider }];
     return {
       provider,
       name: names.get(provider) as string,
-      options: pairs.map((scope) => ({ key: scopeKey(scope), text: scopeText(scope, scopes, labels), scope })),
+      options: pairs.map((scope) => ({
+        key: scopeKey(scope),
+        text: scopeText(scope, scopes, labels),
+        scope,
+      })),
     };
   });
   // A choice is kept when the selector no longer offers it, which is not the same as the
   // period not reporting its provider: a provider with one account offers that account, and a
   // provider-wide choice is that same ask.
-  const offered = groups.some((group) => group.options.some((option) => option.key === scopeKey(kept)));
+  const offered = groups.some((group) =>
+    group.options.some((option) => option.key === scopeKey(kept)),
+  );
   if (kept && !offered) {
-    const option = { key: scopeKey(kept), text: unusedText(scopeText(kept, scopes, labels)), scope: kept };
-    const group = groups.find((candidate) => candidate.provider === kept.provider);
+    const option = {
+      key: scopeKey(kept),
+      text: unusedText(scopeText(kept, scopes, labels)),
+      scope: kept,
+    };
+    const group = groups.find(
+      (candidate) => candidate.provider === kept.provider,
+    );
     if (group) group.options.push(option);
-    else groups.push({ provider: kept.provider, name: providerName(kept.provider), options: [option] });
+    else
+      groups.push({
+        provider: kept.provider,
+        name: providerName(kept.provider),
+        options: [option],
+      });
   }
-  return { all: ALL_PROVIDERS, groups, options: [ALL_PROVIDERS, ...groups.flatMap((group) => group.options)] };
+  return {
+    all: ALL_PROVIDERS,
+    groups,
+    options: [ALL_PROVIDERS, ...groups.flatMap((group) => group.options)],
+  };
 }
 
 // A reading older than this was not polled on schedule: the daemon polls at least every ten minutes.
@@ -394,7 +529,8 @@ export function standing(limit: Quota, now: number): Standing {
   const at = Date.parse(limit.observed_at);
   if (limit.used_percent == null || Number.isNaN(at)) return 'unknown';
   const resets = limit.resets_at ? Date.parse(limit.resets_at) : NaN;
-  if (now - at > STALE_MS || (!Number.isNaN(resets) && resets <= now)) return 'old';
+  if (now - at > STALE_MS || (!Number.isNaN(resets) && resets <= now))
+    return 'old';
   return 'fresh';
 }
 
@@ -434,12 +570,17 @@ export function observedAge(limit: Quota, now: number): string | null {
 export function resetText(limit: Quota, now: number): string | null {
   if (!limit.resets_at) return null;
   const resets = Date.parse(limit.resets_at);
-  return Number.isNaN(resets) || resets <= now ? null : `in ${spanText(resets - now)}`;
+  return Number.isNaN(resets) || resets <= now
+    ? null
+    : `in ${spanText(resets - now)}`;
 }
 
 /** What a limit is called: its label, or what happened when it has none. */
 export function limitName(limit: Quota): string {
-  return limit.label || (limit.error ? 'last poll failed' : limit.limit_id || 'no limits reported');
+  return (
+    limit.label ||
+    (limit.error ? 'last poll failed' : limit.limit_id || 'no limits reported')
+  );
 }
 
 /**
@@ -450,11 +591,21 @@ export function limitName(limit: Quota): string {
 export function limitTitle(limit: Quota, now: number): string {
   const parts: string[] = [];
   const at = Date.parse(limit.observed_at);
-  parts.push(Number.isNaN(at) ? 'its reading time cannot be read' : `read ${new Date(at).toLocaleString()} (${sinceText(now - at)})`);
+  parts.push(
+    Number.isNaN(at)
+      ? 'its reading time cannot be read'
+      : `read ${new Date(at).toLocaleString()} (${sinceText(now - at)})`,
+  );
   const resets = limit.resets_at ? Date.parse(limit.resets_at) : NaN;
-  if (!Number.isNaN(resets)) parts.push(`resets ${new Date(resets).toLocaleString()} (${resets <= now ? 'passed' : `in ${spanText(resets - now)}`})`);
+  if (!Number.isNaN(resets))
+    parts.push(
+      `resets ${new Date(resets).toLocaleString()} (${resets <= now ? 'passed' : `in ${spanText(resets - now)}`})`,
+    );
   else if (limit.resets_at) parts.push('its reset time cannot be read');
-  if (limit.error) parts.push(`the last poll failed: ${limit.error.detail ?? limit.error.code}`);
+  if (limit.error)
+    parts.push(
+      `the last poll failed: ${limit.error.detail ?? limit.error.code}`,
+    );
   return parts.join(' · ');
 }
 
@@ -478,11 +629,20 @@ export interface LimitGroup {
 /** The limits grouped by provider and account, each group in the order the daemon gave. */
 export function groupLimits(limits: Quota[]): LimitGroup[] {
   const accounts = new Map<string, Set<string>>();
-  for (const { provider, account_id } of limits) accounts.set(provider, (accounts.get(provider) ?? new Set()).add(account_id));
+  for (const { provider, account_id } of limits)
+    accounts.set(
+      provider,
+      (accounts.get(provider) ?? new Set()).add(account_id),
+    );
   const groups = new Map<string, LimitGroup>();
   for (const limit of limits) {
     const id = `${limit.provider}\n${limit.account_id}`;
-    const group = groups.get(id) ?? { id, provider: limit.provider, name: limitSection(limit, (accounts.get(limit.provider)?.size ?? 0) > 1), limits: [] };
+    const group = groups.get(id) ?? {
+      id,
+      provider: limit.provider,
+      name: limitSection(limit, (accounts.get(limit.provider)?.size ?? 0) > 1),
+      limits: [],
+    };
     group.limits.push(limit);
     groups.set(id, group);
   }
@@ -494,10 +654,15 @@ const WARM = 80;
 export const HOT = 95;
 
 export type Heat = 'cool' | 'warm' | 'hot';
-export const heatOf = (percent: number): Heat => (percent >= HOT ? 'hot' : percent >= WARM ? 'warm' : 'cool');
+export const heatOf = (percent: number): Heat =>
+  percent >= HOT ? 'hot' : percent >= WARM ? 'warm' : 'cool';
 
 /** Whether a group holds a limit that is nearly used up and still current: the one a person must not have to open. */
-export const groupHot = (group: LimitGroup, now: number): boolean => group.limits.some((limit) => standing(limit, now) === 'fresh' && (limit.used_percent ?? 0) >= HOT);
+export const groupHot = (group: LimitGroup, now: number): boolean =>
+  group.limits.some(
+    (limit) =>
+      standing(limit, now) === 'fresh' && (limit.used_percent ?? 0) >= HOT,
+  );
 
 /**
  * A group's highest cap in a few characters, for the summary of a fold. It is
@@ -505,8 +670,13 @@ export const groupHot = (group: LimitGroup, now: number): boolean => group.limit
  * there is no number to give.
  */
 export function accountCap(group: LimitGroup, now: number): string {
-  const readable = group.limits.filter((limit) => standing(limit, now) !== 'failed' && limit.used_percent != null);
-  if (!readable.length) return group.limits.some((limit) => limit.error) ? 'no reading' : 'no percentage';
+  const readable = group.limits.filter(
+    (limit) => standing(limit, now) !== 'failed' && limit.used_percent != null,
+  );
+  if (!readable.length)
+    return group.limits.some((limit) => limit.error)
+      ? 'no reading'
+      : 'no percentage';
   return `${Math.round(Math.max(...readable.map((limit) => limit.used_percent as number)))}%`;
 }
 
@@ -535,7 +705,8 @@ export function foldGroups(groups: LimitGroup[], keep = 3): LimitFold {
 const TROUBLED_ERRORS = 0.05;
 
 /** Whether a window's failures are a real share of its calls, and so worth the alarm colour. */
-export const troubled = (errors: number, calls: number): boolean => errors > 0 && calls > 0 && errors / calls >= TROUBLED_ERRORS;
+export const troubled = (errors: number, calls: number): boolean =>
+  errors > 0 && calls > 0 && errors / calls >= TROUBLED_ERRORS;
 
 /**
  * What the menu, the window and the phone's sheet say about the same reading,
@@ -552,11 +723,13 @@ export const USAGE_COPY = {
   usageFailed: "couldn't read the usage",
   usageStale: "couldn't refresh the usage",
   /** The daemon polls each signed-in provider account; there is no switch for it here. */
-  noLimits: 'no limits reported; they come from each signed-in provider account',
+  noLimits:
+    'no limits reported; they come from each signed-in provider account',
   retry: 'try again',
   details: 'usage details',
   refresh: 'refresh',
 } as const;
 
 /** What the totals cover, under their heading: every session on this machine, in the reader's own day. */
-export const usageNote = (offset: string): string => `all sessions · your local time (${offset})`;
+export const usageNote = (offset: string): string =>
+  `all sessions · your local time (${offset})`;

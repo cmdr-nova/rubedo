@@ -1,7 +1,20 @@
 <script lang="ts">
   import type { Quota } from './api';
   import UsageIcon from './UsageIcon.svelte';
-  import { accountCap, fillPercent, foldGroups, groupHot, heatOf, limitName, limitTitle, observedAge, resetText, standing, sinceText, type LimitGroup } from './usage';
+  import {
+    accountCap,
+    fillPercent,
+    foldGroups,
+    groupHot,
+    heatOf,
+    limitName,
+    limitTitle,
+    observedAge,
+    resetText,
+    standing,
+    sinceText,
+    type LimitGroup,
+  } from './usage';
 
   // The limits the daemon polls, grouped by account: how much the account has
   // used of each cap, when that cap resets, and how old the reading is. A reading
@@ -9,7 +22,11 @@
   // current one, and a stamp that cannot be read is told as unknown rather than
   // fresh. `stale` says the list itself could not be read this time; the caller
   // words that outage, and this only dims what it still shows.
-  let { groups, now, stale = false }: { groups: LimitGroup[]; now: number; stale?: boolean } = $props();
+  let {
+    groups,
+    now,
+    stale = false,
+  }: { groups: LimitGroup[]; now: number; stale?: boolean } = $props();
 
   // Accounts past the third keep their rows behind a summary that says each one's
   // highest cap. The fold follows the daemon's order, never the percentages, so
@@ -18,7 +35,8 @@
   const hotFolded = $derived(fold.folded.some((group) => groupHot(group, now)));
 
   /** A meter's value, which must be a number between its ends whatever the daemon sent. */
-  const clamp = (percent: number): number => (Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0);
+  const clamp = (percent: number): number =>
+    Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
 
   /**
    * Why a limit has no reading, in the row itself: a title tooltip is the one
@@ -38,7 +56,12 @@
 
   /** What a screen reader hears for a meter, including how current the reading is. */
   function metered(state: string, used: number, age: string | null): string {
-    const read = state === 'fresh' ? '' : state === 'old' ? `, last read ${age ?? 'at an unknown time'} ago` : ', read at an unknown time';
+    const read =
+      state === 'fresh'
+        ? ''
+        : state === 'old'
+          ? `, last read ${age ?? 'at an unknown time'} ago`
+          : ', read at an unknown time';
     return `${used}% used${read}`;
   }
 </script>
@@ -46,9 +69,11 @@
 {#snippet row(limit: Quota, who: string)}
   {@const state = standing(limit, now)}
   {@const percent = limit.used_percent}
-  {@const used = percent == null || !Number.isFinite(percent) ? null : Math.round(percent)}
+  {@const used =
+    percent == null || !Number.isFinite(percent) ? null : Math.round(percent)}
   {@const age = observedAge(limit, now)}
-  {@const heat = state === 'fresh' && percent != null ? heatOf(percent) : 'cool'}
+  {@const heat =
+    state === 'fresh' && percent != null ? heatOf(percent) : 'cool'}
   <li
     class="row"
     class:old={state === 'old'}
@@ -74,12 +99,15 @@
         aria-valuenow={clamp(used)}
         aria-valuetext={metered(state, used, age)}
       >
-        <span class="fill {heat}" style:width="{fillPercent(used, 100)}%"></span>
+        <span class="fill {heat}" style:width="{fillPercent(used, 100)}%"
+        ></span>
       </span>
       <span class="state">{used}% used</span>
       <span class="note">
         {#if state === 'fresh'}
-          {resetText(limit, now) ? `resets ${resetText(limit, now)}` : 'no reset time'}
+          {resetText(limit, now)
+            ? `resets ${resetText(limit, now)}`
+            : 'no reset time'}
         {:else if state === 'old'}
           {seen(limit)}
         {:else}
@@ -108,8 +136,17 @@
   {#if fold.folded.length}
     <details class="more" open={hotFolded}>
       <summary>
-        <span class="more-name">{fold.folded.length} more {fold.folded.length === 1 ? 'account' : 'accounts'}</span>
-        <span class="caps">highest cap: {#each fold.folded as group, index (group.id)}{index ? '; ' : ''}{group.name} {accountCap(group, now)}{/each}</span>
+        <span class="more-name"
+          >{fold.folded.length} more {fold.folded.length === 1
+            ? 'account'
+            : 'accounts'}</span
+        >
+        <span class="caps"
+          >highest cap: {#each fold.folded as group, index (group.id)}{index
+              ? '; '
+              : ''}{group.name}
+            {accountCap(group, now)}{/each}</span
+        >
       </summary>
       {#each fold.folded as group (group.id)}
         {@render account(group)}
@@ -167,7 +204,10 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 2.3fr) minmax(0, 1.9fr) 5.4em minmax(0, 7.2em);
+    grid-template-columns: minmax(0, 2.3fr) minmax(0, 1.9fr) 5.4em minmax(
+        0,
+        7.2em
+      );
     gap: 2px 8px;
     align-items: center;
   }
@@ -198,7 +238,9 @@
   /* Mixed toward a dark surface the same alarm turns brown and reads as switched off, so in the dark warm
      is the alarm turned toward amber instead: still the theme's own colour, as light, and plainly warm. */
   :global(:root[data-theme='dark']) .fill.warm {
-    background: oklch(from var(--danger) calc(l - 0.04) calc(c * 0.8) calc(h + 38));
+    background: oklch(
+      from var(--danger) calc(l - 0.04) calc(c * 0.8) calc(h + 38)
+    );
   }
   .fill.hot {
     background: var(--danger);

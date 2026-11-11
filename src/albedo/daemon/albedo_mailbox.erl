@@ -17,16 +17,26 @@ register(Id, Fun) -> albedo_registry:register(?TABLE, Id, Fun).
 forget(Id) -> albedo_registry:forget(?TABLE, Id).
 
 deliver(Id, Letter) ->
-    albedo_registry:call(?TABLE, Id, 1, [Letter],
-                         {error, <<"session unavailable">>},
-                         {error, <<"session unavailable">>}).
+    albedo_registry:call(
+        ?TABLE,
+        Id,
+        1,
+        [Letter],
+        {error, <<"session unavailable">>},
+        {error, <<"session unavailable">>}
+    ).
 
 %% The daemon's dispatcher: woken when a stored letter was not taken, instead
 %% of waiting for its next tick.
-on_waiting(Wake) -> persistent_term:put({?MODULE, dispatcher}, Wake), nil.
+on_waiting(Wake) ->
+    persistent_term:put({?MODULE, dispatcher}, Wake),
+    nil.
 
 waiting() ->
     case persistent_term:get({?MODULE, dispatcher}, undefined) of
-        undefined -> nil;
-        Wake -> Wake(), nil
+        undefined ->
+            nil;
+        Wake ->
+            Wake(),
+            nil
     end.

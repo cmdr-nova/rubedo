@@ -17,11 +17,13 @@ hold_json() ->
         'albedo@daemon@store':snapshot(Ledger, fun(_) ->
             Caller ! held,
             Closed = monitor(process, Lane),
-            receive {'DOWN', Closed, _, _, _} -> timer:sleep(3000)
+            receive
+                {'DOWN', Closed, _, _, _} -> timer:sleep(3000)
             after 60000 -> ok
             end
         end)
     end),
-    receive held -> json:encode(#{held => true})
+    receive
+        held -> json:encode(#{held => true})
     after 10000 -> error(not_held)
     end.

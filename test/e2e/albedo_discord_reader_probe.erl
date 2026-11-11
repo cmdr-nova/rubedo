@@ -10,10 +10,15 @@ hold() ->
     Holder = spawn(fun() ->
         true = erlang:suspend_process(Reader),
         Parent ! held,
-        receive release -> ok end
+        receive
+            release -> ok
+        end
     end),
     register(albedo_discord_reader_holder, Holder),
-    receive held -> <<"held">> after 5000 -> error(not_held) end.
+    receive
+        held -> <<"held">>
+    after 5000 -> error(not_held)
+    end.
 
 release() ->
     albedo_discord_reader_holder ! release,

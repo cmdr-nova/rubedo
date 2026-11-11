@@ -1,7 +1,15 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { ApiError, configureSession, type Choice } from '../api';
 import { sessions } from '../sessions.svelte';
-import { choiceQueue, chooseModel, finishChoice, observeChoice, retryChoice, startChoice, type PendingChoice } from './model-choice-queue';
+import {
+  choiceQueue,
+  chooseModel,
+  finishChoice,
+  observeChoice,
+  retryChoice,
+  startChoice,
+  type PendingChoice,
+} from './model-choice-queue';
 
 // One in-memory configuration lane per session, shared by the docked chip,
 // undocked header and inline meter. Pending/error/inflight survive relocation;
@@ -9,7 +17,10 @@ import { choiceQueue, chooseModel, finishChoice, observeChoice, retryChoice, sta
 const lanes = new SvelteMap<string, ModelChoiceLane>();
 
 /** The model the session is showing: a queued choice when one is waiting, else the session's own. */
-export function shownModelFor(session: { id: string; model: string | null }): string | null {
+export function shownModelFor(session: {
+  id: string;
+  model: string | null;
+}): string | null {
   const pending = lanes.get(session.id)?.queue.pending?.choice;
   return pending ? pending.model : session.model;
 }
@@ -17,9 +28,15 @@ export function shownModelFor(session: { id: string; model: string | null }): st
 class ModelChoiceLane {
   queue = $state.raw(choiceQueue('', false));
   owners = new Set<ModelChoiceBinding>();
-  private completions = new WeakMap<PendingChoice, { owner: ModelChoiceBinding; close: (() => void) | undefined }>();
+  private completions = new WeakMap<
+    PendingChoice,
+    { owner: ModelChoiceBinding; close: (() => void) | undefined }
+  >();
 
-  constructor(readonly sessionId: string, busy: boolean) {
+  constructor(
+    readonly sessionId: string,
+    busy: boolean,
+  ) {
     this.queue = choiceQueue(sessionId, busy);
   }
 
@@ -28,7 +45,12 @@ class ModelChoiceLane {
     this.pump();
   }
 
-  choose(owner: ModelChoiceBinding, choice: Choice, closeAfter: boolean, close?: () => void) {
+  choose(
+    owner: ModelChoiceBinding,
+    choice: Choice,
+    closeAfter: boolean,
+    close?: () => void,
+  ) {
     this.queue = chooseModel(this.queue, choice, closeAfter);
     this.completions.set(this.queue.pending!, { owner, close });
     this.pump();
@@ -62,7 +84,13 @@ class ModelChoiceLane {
     const ownsChoice = this.queue.pending === request;
     this.queue = finishChoice(this.queue, request, failure);
     const completion = this.completions.get(request);
-    if (ownsChoice && request.closeAfter && (!failure || failure.code === 'session_busy') && completion && this.owners.has(completion.owner)) {
+    if (
+      ownsChoice &&
+      request.closeAfter &&
+      (!failure || failure.code === 'session_busy') &&
+      completion &&
+      this.owners.has(completion.owner)
+    ) {
       completion.close?.();
     }
     this.pump();
@@ -73,13 +101,21 @@ class ModelChoiceLane {
     this.owners.delete(owner);
     // Released UI callbacks must not retain or later close the old component.
     for (const request of [this.queue.pending, this.queue.inflight]) {
-      if (request && this.completions.get(request)?.owner === owner) this.completions.delete(request);
+      if (request && this.completions.get(request)?.owner === owner)
+        this.completions.delete(request);
     }
     this.prune();
   }
 
   prune() {
-    if (!this.owners.size && !this.queue.pending && !this.queue.inflight && !this.queue.problem && lanes.get(this.sessionId) === this) lanes.delete(this.sessionId);
+    if (
+      !this.owners.size &&
+      !this.queue.pending &&
+      !this.queue.inflight &&
+      !this.queue.problem &&
+      lanes.get(this.sessionId) === this
+    )
+      lanes.delete(this.sessionId);
   }
 }
 
@@ -92,7 +128,10 @@ export interface ModelChoiceBinding {
   release(): void;
 }
 
-export function acquireModelChoice(sessionId: string, busy: boolean): ModelChoiceBinding {
+export function acquireModelChoice(
+  sessionId: string,
+  busy: boolean,
+): ModelChoiceBinding {
   let lane = lanes.get(sessionId);
   if (!lane) {
     lane = new ModelChoiceLane(sessionId, busy);
@@ -102,9 +141,16 @@ export function acquireModelChoice(sessionId: string, busy: boolean): ModelChoic
   const owner: ModelChoiceBinding = {
     sessionId,
     lane: shared,
-    observe: (nextBusy) => { if (shared.owners.has(owner)) shared.observe(nextBusy); },
-    choose: (choice, closeAfter, close) => { if (shared.owners.has(owner)) shared.choose(owner, choice, closeAfter, close); },
-    retry: () => { if (shared.owners.has(owner)) shared.retry(); },
+    observe: (nextBusy) => {
+      if (shared.owners.has(owner)) shared.observe(nextBusy);
+    },
+    choose: (choice, closeAfter, close) => {
+      if (shared.owners.has(owner))
+        shared.choose(owner, choice, closeAfter, close);
+    },
+    retry: () => {
+      if (shared.owners.has(owner)) shared.retry();
+    },
     release: () => shared.release(owner),
   };
   shared.owners.add(owner);

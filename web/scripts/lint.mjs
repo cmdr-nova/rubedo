@@ -16,7 +16,8 @@ const rules = [
     why: 'where a window sits is board.placeOf, on its slot as data-place; do not read it off its ancestors',
   },
   {
-    pattern: /\{@html\b|\.(inner|outer)HTML\s*=|insertAdjacentHTML|document\.write/,
+    pattern:
+      /\{@html\b|\.(inner|outer)HTML\s*=|insertAdjacentHTML|document\.write/,
     except: ['lib/chat/Markdown.svelte'],
     why: 'transcripts carry text tools fetched; HTML reaches the page only through renderMarkdown (markdown.ts), which sanitizes it',
   },
@@ -27,7 +28,9 @@ const rules = [
 // by a dialog, window body, or viewport edge.
 const fileRules = [
   {
-    test: (text) => /(?:top|bottom):\s*calc\(100%\s*\+/.test(text) && !/\b(?:fit|fitted)\b/.test(text),
+    test: (text) =>
+      /(?:top|bottom):\s*calc\(100%\s*\+/.test(text) &&
+      !/\b(?:fit|fitted)\b/.test(text),
     except: ['lib/chat/Chat.svelte'],
     why: 'anchored popovers (top/bottom: calc(100% + ...)) must use fit or fitted from popover.ts so they stay inside their clipping container and viewport',
   },
@@ -39,7 +42,11 @@ async function* sources(dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) yield* sources(path);
-    else if (/\.(svelte|ts|css)$/.test(entry.name) && !entry.name.endsWith('.gen.d.ts')) yield path;
+    else if (
+      /\.(svelte|ts|css)$/.test(entry.name) &&
+      !entry.name.endsWith('.gen.d.ts')
+    )
+      yield path;
   }
 }
 

@@ -35,7 +35,12 @@
     type Scope,
     type Totals,
   } from '../usage';
-  import { pokeUsage, watchUsage, type Reading, type UsageDays } from '../usageWatch';
+  import {
+    pokeUsage,
+    watchUsage,
+    type Reading,
+    type UsageDays,
+  } from '../usageWatch';
 
   // What the provider calls used (today, the last week by day, the last month
   // when asked) and what is left of each limit (robot-docs/web.md). The top-bar
@@ -68,7 +73,10 @@
   // The scopes are the unfiltered ones, so the selector keeps offering an account
   // that the chosen filter leaves out of the totals; with none to offer there is no
   // selector, and the line under the totals says which scope it shows.
-  let scopeList = $state<ReturnType<typeof scopesOf>>({ scopes: [], truncated: false });
+  let scopeList = $state<ReturnType<typeof scopesOf>>({
+    scopes: [],
+    truncated: false,
+  });
   let nameLines = $state<Line[]>([]);
   $effect(() => {
     if (summary) {
@@ -81,7 +89,12 @@
       const wanted = new Set(nextScopes.scopes.map(scopeKey));
       if (chosen) wanted.add(scopeKey(chosen));
       const fresh = new Set(summary.lines.map((line) => scopeKey(line)));
-      nameLines = [...untrack(() => nameLines).filter((line) => !fresh.has(scopeKey(line)) && wanted.has(scopeKey(line))), ...summary.lines];
+      nameLines = [
+        ...untrack(() => nameLines).filter(
+          (line) => !fresh.has(scopeKey(line)) && wanted.has(scopeKey(line)),
+        ),
+        ...summary.lines,
+      ];
     }
   });
   // The labels are what the window's own rows name, never a mapping from a usage
@@ -89,30 +102,45 @@
   const labels = $derived(scopeLabels(scopeList.scopes, nameLines));
   const choices = $derived(scopeChoices(scopeList.scopes, labels, chosen));
   const scopeLine = $derived.by(() => {
-    const shown = chosen ? scopeText(chosen, scopeList.scopes, labels) : 'every provider and account';
-    return scopeList.truncated ? `${shown} · the selector lists only the first 200 account scopes` : shown;
+    const shown = chosen
+      ? scopeText(chosen, scopeList.scopes, labels)
+      : 'every provider and account';
+    return scopeList.truncated
+      ? `${shown} · the selector lists only the first 200 account scopes`
+      : shown;
   });
 
   const daysData = $derived(summary?.days ?? []);
   const lines = $derived(summary?.lines ?? []);
   const totals = $derived(totalsOf(daysData));
-  const busiest = $derived(daysData.reduce((most, entry) => Math.max(most, sizeOf(entry)), 0));
-  const cachedShare = $derived(percentOf(totals.cached_input_tokens, totals.input_tokens));
-  const shown = $derived(daysData.find((entry) => entry.start === picked) ?? daysData.at(-1));
+  const busiest = $derived(
+    daysData.reduce((most, entry) => Math.max(most, sizeOf(entry)), 0),
+  );
+  const cachedShare = $derived(
+    percentOf(totals.cached_input_tokens, totals.input_tokens),
+  );
+  const shown = $derived(
+    daysData.find((entry) => entry.start === picked) ?? daysData.at(-1),
+  );
   const groups = $derived(groupLimits(limits?.data ?? []));
-  const retrying = $derived(usage?.state === 'error' || usage?.state === 'stale');
+  const retrying = $derived(
+    usage?.state === 'error' || usage?.state === 'stale',
+  );
   const linesCut = $derived(summary?.lines_truncated === true);
 
   const exact = (count: number): string => count.toLocaleString();
 
   function choosePeriod(event: Event) {
-    days = Number((event.currentTarget as HTMLSelectElement).value) as UsageDays;
+    days = Number(
+      (event.currentTarget as HTMLSelectElement).value,
+    ) as UsageDays;
     picked = null;
   }
 
   function chooseScope(event: Event) {
     const key = (event.currentTarget as HTMLSelectElement).value;
-    chosen = choices.options.find((option) => option.key === key)?.scope ?? null;
+    chosen =
+      choices.options.find((option) => option.key === key)?.scope ?? null;
   }
 
   /** One day in words for a column's tooltip and for what a screen reader reads instead of its height. */
@@ -123,7 +151,9 @@
       `${exact(entry.calls)} ${entry.calls === 1 ? 'call' : 'calls'}`,
       `${exact(entry.input_tokens)} input${cached === null ? '' : `, ${cached}% cached`}`,
       `${exact(entry.output_tokens)} output`,
-      entry.reasoning_tokens ? `${exact(entry.reasoning_tokens)} reasoning` : '',
+      entry.reasoning_tokens
+        ? `${exact(entry.reasoning_tokens)} reasoning`
+        : '',
       entry.errors ? `${exact(entry.errors)} failed` : '',
     ];
     return parts.filter(Boolean).join(', ');
@@ -157,14 +187,19 @@
     if (isToday(start, now, offset)) return 'today';
     if (length <= 7) return weekdayName(start, offset);
     const back = length - 1 - index;
-    return back > 0 && back % 7 === 0 ? String(new Date(start + offset * 60_000).getUTCDate()) : '';
+    return back > 0 && back % 7 === 0
+      ? String(new Date(start + offset * 60_000).getUTCDate())
+      : '';
   }
 
   // A chart reads with the arrow keys, Home and End: one column is in the tab order.
   function move(event: KeyboardEvent) {
     const length = daysData.length;
     if (!length) return;
-    const at = Math.max(0, daysData.findIndex((entry) => entry.start === shown?.start));
+    const at = Math.max(
+      0,
+      daysData.findIndex((entry) => entry.start === shown?.start),
+    );
     const next =
       event.key === 'Home'
         ? 0
@@ -179,13 +214,22 @@
     event.preventDefault();
     event.stopPropagation(); // Svelte Flow otherwise moves the containing window with these arrows.
     pick(daysData[next]);
-    (event.currentTarget as HTMLElement).closest('.chart')?.querySelectorAll<HTMLButtonElement>('.col')[next]?.focus();
+    (event.currentTarget as HTMLElement)
+      .closest('.chart')
+      ?.querySelectorAll<HTMLButtonElement>('.col')
+      [next]?.focus();
   }
 </script>
 
 <div class="usage nodrag nowheel">
   <header class="head">
-    <select class="select-control period" value={days} onchange={choosePeriod} onkeydown={(event) => event.stopPropagation()} aria-label="period">
+    <select
+      class="select-control period"
+      value={days}
+      onchange={choosePeriod}
+      onkeydown={(event) => event.stopPropagation()}
+      aria-label="period"
+    >
       {#each USAGE_WINDOWS as option (option.days)}
         <option value={option.days}>{option.label}</option>
       {/each}
@@ -195,7 +239,13 @@
            options name their provider in words. -->
       <div class="scope-row">
         <UsageIcon provider={chosen?.provider ?? ''} />
-        <select class="select-control scope" value={chosen ? scopeKey(chosen) : ''} onchange={chooseScope} onkeydown={(event) => event.stopPropagation()} aria-label="provider and account">
+        <select
+          class="select-control scope"
+          value={chosen ? scopeKey(chosen) : ''}
+          onchange={chooseScope}
+          onkeydown={(event) => event.stopPropagation()}
+          aria-label="provider and account"
+        >
           <option value="">{choices.all.text}</option>
           {#each choices.groups as group (group.provider)}
             <optgroup label={group.name}>
@@ -230,7 +280,10 @@
       <h3>{windowText(days)} in albedo</h3>
       <p class="context">{usageNote(offsetName(offset))} · {scopeLine}</p>
       {#if usage?.state === 'error'}
-        <p class="quiet bad" role="status">(｡•︿•｡) {USAGE_COPY.usageFailed} <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button></p>
+        <p class="quiet bad" role="status">
+          (｡•︿•｡) {USAGE_COPY.usageFailed}
+          <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+        </p>
       {:else}
         <p class="quiet">{USAGE_COPY.readingUsage}</p>
       {/if}
@@ -243,19 +296,37 @@
         <div class="tile" title="{exact(totals.calls)} provider calls">
           <b>{callsText(totals.calls)}</b>
           <span>provider calls</span>
-          {#if totals.errors}<span class="sub" class:bad={troubled(totals.errors, totals.calls)}>{failedText(totals.errors)} failed</span>{/if}
+          {#if totals.errors}<span
+              class="sub"
+              class:bad={troubled(totals.errors, totals.calls)}
+              >{failedText(totals.errors)} failed</span
+            >{/if}
         </div>
-        <div class="tile" title="{exact(totals.input_tokens)} input tokens, {exact(totals.cached_input_tokens)} cached, {exact(totals.cache_creation_tokens)} written to cache">
+        <div
+          class="tile"
+          title="{exact(totals.input_tokens)} input tokens, {exact(
+            totals.cached_input_tokens,
+          )} cached, {exact(totals.cache_creation_tokens)} written to cache"
+        >
           <b>{countText(totals.input_tokens)}</b>
           <span>input tokens</span>
           <span class="sub">
-            {#if cachedShare !== null}{cachedShare}% cached{:else if totals.cached_input_tokens}{countText(totals.cached_input_tokens)} cached{:else if totals.input_tokens}nothing from cache{/if}
+            {#if cachedShare !== null}{cachedShare}% cached{:else if totals.cached_input_tokens}{countText(
+                totals.cached_input_tokens,
+              )} cached{:else if totals.input_tokens}nothing from cache{/if}
           </span>
         </div>
-        <div class="tile" title="{exact(totals.output_tokens)} output tokens, {exact(totals.reasoning_tokens)} reasoning">
+        <div
+          class="tile"
+          title="{exact(totals.output_tokens)} output tokens, {exact(
+            totals.reasoning_tokens,
+          )} reasoning"
+        >
           <b>{countText(totals.output_tokens)}</b>
           <span>output tokens</span>
-          {#if totals.reasoning_tokens}<span class="sub">{countText(totals.reasoning_tokens)} reasoning</span>{/if}
+          {#if totals.reasoning_tokens}<span class="sub"
+              >{countText(totals.reasoning_tokens)} reasoning</span
+            >{/if}
         </div>
       </div>
     </section>
@@ -265,30 +336,47 @@
         <h3>by day</h3>
         {#if busiest > 0 && daysData.length > 1}
           <div class="chart-wrap">
-          <ol class="chart" class:month={daysData.length > 7} aria-label="{windowText(days)}, input plus output">
-            {#each daysData as entry, index (entry.start)}
-              {@const start = Date.parse(entry.start)}
-              {@const mine = shown?.start === entry.start}
-              <li class:today={isToday(start, now, offset)} class:picked={mine}>
-                <button
-                  class="col"
-                  aria-current={mine ? 'true' : undefined}
-                  aria-label={describe(entry)}
-                  title={describe(entry)}
-                  tabindex={mine ? 0 : -1}
-                  onkeydown={move}
-                  onclick={() => pick(entry)}
+            <ol
+              class="chart"
+              class:month={daysData.length > 7}
+              aria-label="{windowText(days)}, input plus output"
+            >
+              {#each daysData as entry, index (entry.start)}
+                {@const start = Date.parse(entry.start)}
+                {@const mine = shown?.start === entry.start}
+                <li
+                  class:today={isToday(start, now, offset)}
+                  class:picked={mine}
                 >
-                  <span class="bar"><span class="fill" style:height="{fillPercent(sizeOf(entry), busiest)}%"></span></span>
-                  <span class="tick" aria-hidden="true">{tick(start, index, daysData.length)}</span>
-                </button>
-              </li>
-            {/each}
-          </ol>
+                  <button
+                    class="col"
+                    aria-current={mine ? 'true' : undefined}
+                    aria-label={describe(entry)}
+                    title={describe(entry)}
+                    tabindex={mine ? 0 : -1}
+                    onkeydown={move}
+                    onclick={() => pick(entry)}
+                  >
+                    <span class="bar"
+                      ><span
+                        class="fill"
+                        style:height="{fillPercent(sizeOf(entry), busiest)}%"
+                      ></span></span
+                    >
+                    <span class="tick" aria-hidden="true"
+                      >{tick(start, index, daysData.length)}</span
+                    >
+                  </button>
+                </li>
+              {/each}
+            </ol>
           </div>
           {#if shown}
             {@const start = Date.parse(shown.start)}
-            {@const cached = percentOf(shown.cached_input_tokens, shown.input_tokens)}
+            {@const cached = percentOf(
+              shown.cached_input_tokens,
+              shown.input_tokens,
+            )}
             <!-- The picked day under its own label, in the tiles' order and units: three groups packed
                  from the left in one fixed gap, so they read as one line however wide the panel is.
                  Each bar's tooltip and aria-label carry the exact figures. -->
@@ -298,25 +386,44 @@
                 <div class="day-figure">
                   <p class="value"><b>{callsText(shown.calls)}</b> calls</p>
                   {#if shown.errors}
-                    <p class="sub" class:bad={troubled(shown.errors, shown.calls)}>{failedText(shown.errors)} failed</p>
+                    <p
+                      class="sub"
+                      class:bad={troubled(shown.errors, shown.calls)}
+                    >
+                      {failedText(shown.errors)} failed
+                    </p>
                   {/if}
                 </div>
                 <div class="day-figure">
-                  <p class="value"><b>{countText(shown.input_tokens)}</b> input</p>
+                  <p class="value">
+                    <b>{countText(shown.input_tokens)}</b> input
+                  </p>
                   {#if cached !== null}<p class="sub">{cached}% cached</p>{/if}
                 </div>
                 <div class="day-figure">
-                  <p class="value"><b>{countText(shown.output_tokens)}</b> output</p>
-                  {#if shown.reasoning_tokens}<p class="sub">{countText(shown.reasoning_tokens)} reasoning</p>{/if}
+                  <p class="value">
+                    <b>{countText(shown.output_tokens)}</b> output
+                  </p>
+                  {#if shown.reasoning_tokens}<p class="sub">
+                      {countText(shown.reasoning_tokens)} reasoning
+                    </p>{/if}
                 </div>
               </div>
             </div>
             <p class="sr" aria-live="polite">{announced}</p>
           {/if}
         {:else if totals.calls > 0}
-          <p class="quiet">no tokens recorded {days === 1 ? 'today' : `in the last ${days} days`}, only calls</p>
+          <p class="quiet">
+            no tokens recorded {days === 1
+              ? 'today'
+              : `in the last ${days} days`}, only calls
+          </p>
         {:else}
-          <p class="quiet">no recorded calls {days === 1 ? 'today' : `in the last ${days} days`}</p>
+          <p class="quiet">
+            no recorded calls {days === 1
+              ? 'today'
+              : `in the last ${days} days`}
+          </p>
         {/if}
       </section>
     {/if}
@@ -326,49 +433,102 @@
       {#if lines.length}
         <ul class="models">
           {#each lines as line (`${line.profile}\n${line.provider}\n${line.account ?? ''}\n${line.model}`)}
-            {@const cached = percentOf(line.cached_input_tokens, line.input_tokens)}
+            {@const cached = percentOf(
+              line.cached_input_tokens,
+              line.input_tokens,
+            )}
             <li title={lineTitle(line)}>
               <span class="who">
-                <span class="model"><UsageIcon model={lineName(line)} /><span>{lineName(line)}</span></span>
+                <span class="model"
+                  ><UsageIcon model={lineName(line)} /><span
+                    >{lineName(line)}</span
+                  ></span
+                >
                 <span class="by">{lineWho(line, lines)}</span>
               </span>
               <span class="figures">
-                <span class="fig"><span class="k">calls</span><span class="v">{exact(line.calls)}</span></span>
-                <span class="fig"><span class="k">input</span><span class="v">{exact(line.input_tokens)}</span></span>
-                <span class="fig"><span class="k">output</span><span class="v">{exact(line.output_tokens)}</span></span>
+                <span class="fig"
+                  ><span class="k">calls</span><span class="v"
+                    >{exact(line.calls)}</span
+                  ></span
+                >
+                <span class="fig"
+                  ><span class="k">input</span><span class="v"
+                    >{exact(line.input_tokens)}</span
+                  ></span
+                >
+                <span class="fig"
+                  ><span class="k">output</span><span class="v"
+                    >{exact(line.output_tokens)}</span
+                  ></span
+                >
                 {#if cached !== null}
-                  <span class="fig"><span class="k">cached</span><span class="v">{cached}%</span></span>
+                  <span class="fig"
+                    ><span class="k">cached</span><span class="v"
+                      >{cached}%</span
+                    ></span
+                  >
                 {:else if line.cached_input_tokens}
-                  <span class="fig"><span class="k">cached</span><span class="v">{exact(line.cached_input_tokens)}</span></span>
+                  <span class="fig"
+                    ><span class="k">cached</span><span class="v"
+                      >{exact(line.cached_input_tokens)}</span
+                    ></span
+                  >
                 {/if}
-                {#if line.reasoning_tokens}<span class="fig"><span class="k">reasoning</span><span class="v">{exact(line.reasoning_tokens)}</span></span>{/if}
-                {#if line.errors}<span class="fig" class:bad={troubled(line.errors, line.calls)}><span class="k">failed</span><span class="v">{exact(line.errors)}</span></span>{/if}
+                {#if line.reasoning_tokens}<span class="fig"
+                    ><span class="k">reasoning</span><span class="v"
+                      >{exact(line.reasoning_tokens)}</span
+                    ></span
+                  >{/if}
+                {#if line.errors}<span
+                    class="fig"
+                    class:bad={troubled(line.errors, line.calls)}
+                    ><span class="k">failed</span><span class="v"
+                      >{exact(line.errors)}</span
+                    ></span
+                  >{/if}
               </span>
             </li>
           {/each}
         </ul>
         {#if linesCut}
-          <p class="note">the busiest hundred model lines of {windowText(days)}; smaller ones are left out</p>
+          <p class="note">
+            the busiest hundred model lines of {windowText(days)}; smaller ones
+            are left out
+          </p>
         {/if}
       {:else}
-        <p class="quiet">nothing recorded {days === 1 ? 'today' : `in the last ${days} days`} yet; the totals move when a call finishes</p>
+        <p class="quiet">
+          nothing recorded {days === 1 ? 'today' : `in the last ${days} days`} yet;
+          the totals move when a call finishes
+        </p>
       {/if}
     </section>
   {/if}
 
   <section aria-label="limits">
     <h3>limits</h3>
-    <p class="context">{USAGE_COPY.limitsNote} · not filtered by period or scope</p>
+    <p class="context">
+      {USAGE_COPY.limitsNote} · not filtered by period or scope
+    </p>
     {#if !limits || (limits.state === 'loading' && !limits.data)}
       <p class="quiet">{USAGE_COPY.readingLimits}</p>
     {:else if !limits.data}
-      <p class="quiet bad" role="status">(｡•︿•｡) {USAGE_COPY.limitsFailed} <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button></p>
+      <p class="quiet bad" role="status">
+        (｡•︿•｡) {USAGE_COPY.limitsFailed}
+        <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+      </p>
     {:else}
       {#if limits.state === 'stale'}
-        <p class="stale" role="status">as of {limits.refreshedAt === null ? 'an unknown time' : sinceText(now - limits.refreshedAt)} · {USAGE_COPY.limitsStale} <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button></p>
+        <p class="stale" role="status">
+          as of {limits.refreshedAt === null
+            ? 'an unknown time'
+            : sinceText(now - limits.refreshedAt)} · {USAGE_COPY.limitsStale}
+          <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+        </p>
       {/if}
       {#if groups.length}
-        <LimitRows groups={groups} {now} stale={limits.state === 'stale'} />
+        <LimitRows {groups} {now} stale={limits.state === 'stale'} />
       {:else}
         <p class="quiet">{USAGE_COPY.noLimits}</p>
       {/if}
@@ -378,18 +538,24 @@
   <details class="about">
     <summary>about these counts</summary>
     <p>
-      totals are hourly counts the daemon keeps beside its request records, and the whole window is cut with the offset this page has now
-      ({offsetName(offset)}). days across a clock change may therefore differ from their historical local boundaries, and in a zone that is
-      not a whole number of hours from UTC the hour that straddles midnight counts in the earlier day.
+      totals are hourly counts the daemon keeps beside its request records, and
+      the whole window is cut with the offset this page has now ({offsetName(
+        offset,
+      )}). days across a clock change may therefore differ from their historical
+      local boundaries, and in a zone that is not a whole number of hours from
+      UTC the hour that straddles midnight counts in the earlier day.
     </p>
     <p>
-      a call is one provider request, so a compaction summary and a warm-up ping count as calls. input tokens include what was served from
-      cache, which is shown beside them and never added to them, and what was written to it. output tokens include reasoning where a provider
-      reports it separately. today's counts are so far.
+      a call is one provider request, so a compaction summary and a warm-up ping
+      count as calls. input tokens include what was served from cache, which is
+      shown beside them and never added to them, and what was written to it.
+      output tokens include reasoning where a provider reports it separately.
+      today's counts are so far.
     </p>
     <p>
-      nothing here is priced: what a call costs depends on the plan it was made under. limits are what the providers report for the account
-      itself, so they may count use outside albedo.
+      nothing here is priced: what a call costs depends on the plan it was made
+      under. limits are what the providers report for the account itself, so
+      they may count use outside albedo.
     </p>
   </details>
 </div>
@@ -563,7 +729,11 @@
     border-radius: 10px;
   }
   .tile b {
-    font-size: clamp(calc(18px * var(--canvas-scale)), 6cqw, calc(22px * var(--canvas-scale)));
+    font-size: clamp(
+      calc(18px * var(--canvas-scale)),
+      6cqw,
+      calc(22px * var(--canvas-scale))
+    );
     font-variant-numeric: tabular-nums;
     font-weight: 620;
     letter-spacing: -0.02em;
@@ -647,7 +817,8 @@
     inset: 0 0 auto;
     height: calc(4px + 64px + 3px);
     border-radius: 5px;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--faint), transparent 40%);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--faint), transparent 40%);
     pointer-events: none;
   }
   /* A column is as wide as its share of the panel, and a month's label is longer than that: it

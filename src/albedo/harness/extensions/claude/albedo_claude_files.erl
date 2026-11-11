@@ -13,14 +13,18 @@
 %% Auth is the {Name, Value} credential header Messages sends.
 ensure(Home, {_, Secret} = Auth, Account, Endpoint, {request, _, _, Input, _, _, _}) ->
     try
-        Cache = maps:filter(fun(_, Entry) -> not expired(Entry) end,
-                            account_cache(Home, Account)),
-        Cache1 = case quarantined(Account) orelse Secret =:= <<>> of
-            true -> Cache;
-            false -> upload_all(Endpoint, Auth, missing(Input, Cache), Cache)
-        end,
+        Cache = maps:filter(
+            fun(_, Entry) -> not expired(Entry) end,
+            account_cache(Home, Account)
+        ),
+        Cache1 =
+            case quarantined(Account) orelse Secret =:= <<>> of
+                true -> Cache;
+                false -> upload_all(Endpoint, Auth, missing(Input, Cache), Cache)
+            end,
         save(Home, Account, Cache1, Cache1 =/= Cache)
-    catch _:_ -> nil
+    catch
+        _:_ -> nil
     end,
     nil.
 
@@ -33,20 +37,29 @@ missing([{image, Mime, Data, _, _, _} | Rest], Cache, Seen) ->
         true -> missing(Rest, Cache, Seen);
         false -> [{Key, Mime, Data} | missing(Rest, Cache, Seen#{Key => true})]
     end;
-missing([], _, _) -> [].
+missing([], _, _) ->
+    [].
 
-upload_all(_Endpoint, _Auth, [], Cache) -> Cache;
+upload_all(_Endpoint, _Auth, [], Cache) ->
+    Cache;
 upload_all(Endpoint, Auth, Missing, Cache) ->
-    Entries = parallel(fun({Key, Mime, Data}) ->
-        case image_bytes(Data) of
-            {ok, Bytes} -> {Key, upload(Endpoint, Auth, Mime, Bytes)};
-            error -> {Key, {error, nil}}
-        end
-    end, Missing),
-    lists:foldl(fun
-        ({Key, {ok, Entry}}, Acc) -> Acc#{Key => Entry};
-        ({_, {error, _}}, Acc) -> Acc
-    end, Cache, Entries).
+    Entries = parallel(
+        fun({Key, Mime, Data}) ->
+            case image_bytes(Data) of
+                {ok, Bytes} -> {Key, upload(Endpoint, Auth, Mime, Bytes)};
+                error -> {Key, {error, nil}}
+            end
+        end,
+        Missing
+    ),
+    lists:foldl(
+        fun
+            ({Key, {ok, Entry}}, Acc) -> Acc#{Key => Entry};
+            ({_, {error, _}}, Acc) -> Acc
+        end,
+        Cache,
+        Entries
+    ).
 
 %% Runs F over Items at most ?CONCURRENCY at once; monitored, so a worker
 %% that dies mid-claim turns its items into inline fallbacks instead of a hang.
@@ -61,16 +74,25 @@ parallel(F, Items) ->
             Index when Index =< Count ->
                 Parent ! {Ref, Index, safe(F, element(Index, Tuple))},
                 Worker();
-            _ -> stop
+            _ ->
+                stop
         end
     end,
-    Monitors = [erlang:monitor(process, Pid)
-                || Pid <- [spawn(Loop)
-                           || _ <- lists:seq(1, min(?CONCURRENCY, Count))]],
+    Monitors = [
+        erlang:monitor(process, Pid)
+     || Pid <- [
+            spawn(Loop)
+         || _ <- lists:seq(1, min(?CONCURRENCY, Count))
+        ]
+    ],
     collect(Ref, Monitors, Count, Count, []).
 
 safe(F, Item) ->
-    try F(Item) of Result -> Result catch _:_ -> {error, nil} end.
+    try F(Item) of
+        Result -> Result
+    catch
+        _:_ -> {error, nil}
+    end.
 
 collect(_, _, _, 0, Acc) ->
     [Value || {_, Value} <- lists:sort(Acc)];
@@ -82,9 +104,11 @@ collect(Ref, Monitors, Count, Left, Acc) ->
             case lists:delete(MRef, Monitors) of
                 [] ->
                     %% A dead worker's claimed items never arrive.
-                    Filled = [{Index, {error, nil}}
-                              || Index <- lists:seq(1, Count),
-                                 not lists:keymember(Index, 1, Acc)],
+                    Filled = [
+                        {Index, {error, nil}}
+                     || Index <- lists:seq(1, Count),
+                        not lists:keymember(Index, 1, Acc)
+                    ],
                     [Value || {_, Value} <- lists:sort(lists:append(Acc, Filled))];
                 Remaining ->
                     collect(Ref, Remaining, Count, Left, Acc)
@@ -98,9 +122,11 @@ input_images(_) -> [].
 %% Content key is sha256 of base64 text, matching stored_data's hash.
 image_key({inline_data, Base64}) ->
     binary:encode_hex(crypto:hash(sha256, Base64), lowercase);
-image_key({stored_data, Hash, _, _}) -> Hash.
+image_key({stored_data, Hash, _, _}) ->
+    Hash.
 
-image_bytes({inline_data, Base64}) -> {ok, base64:decode(Base64)};
+image_bytes({inline_data, Base64}) ->
+    {ok, base64:decode(Base64)};
 image_bytes({stored_data, _, _, Read}) ->
     case Read() of
         {ok, Payload} -> {ok, base64:decode(Payload)};
@@ -111,20 +137,28 @@ image_bytes({stored_data, _, _, Read}) ->
 file_source(Home, Account, Data) ->
     try
         case quarantined(Account) of
-            true -> {error, nil};
+            true ->
+                {error, nil};
             false ->
                 Key = image_key(Data),
                 case account_cache(Home, Account) of
                     #{Key := #{<<"id">> := Id} = Entry} ->
                         case expired(Entry) of
-                            true -> {error, nil};
-                            false -> {ok, [<<"{\"type\":\"file\",\"file_id\":">>,
-                                           json:encode_binary(Id), <<"}">>]}
+                            true ->
+                                {error, nil};
+                            false ->
+                                {ok, [
+                                    <<"{\"type\":\"file\",\"file_id\":">>,
+                                    json:encode_binary(Id),
+                                    <<"}">>
+                                ]}
                         end;
-                    _ -> {error, nil}
+                    _ ->
+                        {error, nil}
                 end
         end
-    catch _:_ -> {error, nil}
+    catch
+        _:_ -> {error, nil}
     end.
 
 %% Quarantines the account and purges handles on 4xx file errors so turns heal inline.
@@ -135,23 +169,36 @@ reject(Home, Account, Body) ->
             true ->
                 put({?MODULE, quarantined, Account}, true),
                 save(Home, Account, #{}, true);
-            false -> nil
+            false ->
+                nil
         end
-    catch _:_ -> nil
+    catch
+        _:_ -> nil
     end,
     nil.
 
 upload(Endpoint, Auth, Mime, Bytes) ->
     Url = <<(unicode:characters_to_binary(Endpoint))/binary, "/v1/files">>,
     Boundary = <<"albedo-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
-    Part = [<<"--">>, Boundary,
-            <<"\r\ncontent-disposition: form-data; name=\"file\"; filename=\"">>,
-            filename(Mime), <<"\"\r\ncontent-type: ">>, Mime, <<"\r\n\r\n">>,
-            Bytes, <<"\r\n--">>, Boundary, <<"--\r\n">>],
-    Headers = [header(Auth),
-               {"anthropic-version", binary_to_list(?VERSION)},
-               {"anthropic-beta", binary_to_list(?BETA)},
-               {"accept", "application/json"}],
+    Part = [
+        <<"--">>,
+        Boundary,
+        <<"\r\ncontent-disposition: form-data; name=\"file\"; filename=\"">>,
+        filename(Mime),
+        <<"\"\r\ncontent-type: ">>,
+        Mime,
+        <<"\r\n\r\n">>,
+        Bytes,
+        <<"\r\n--">>,
+        Boundary,
+        <<"--\r\n">>
+    ],
+    Headers = [
+        header(Auth),
+        {"anthropic-version", binary_to_list(?VERSION)},
+        {"anthropic-beta", binary_to_list(?BETA)},
+        {"accept", "application/json"}
+    ],
     Type = "multipart/form-data; boundary=" ++ binary_to_list(Boundary),
     case albedo_http:post(Url, Headers, Type, Part, ?TIMEOUT_MS, 10000) of
         {ok, {200, _, Response}} ->
@@ -161,9 +208,15 @@ upload(Endpoint, Auth, Mime, Bytes) ->
             end;
         {ok, {Status, _, Response}} ->
             Detail = binary:part(Response, 0, min(byte_size(Response), 2048)),
-            {error, iolist_to_binary(io_lib:format("Anthropic file upload failed (~B): ~s",
-                                                   [Status, Detail]))};
-        _ -> {error, <<"Anthropic file upload failed">>}
+            {error,
+                iolist_to_binary(
+                    io_lib:format(
+                        "Anthropic file upload failed (~B): ~s",
+                        [Status, Detail]
+                    )
+                )};
+        _ ->
+            {error, <<"Anthropic file upload failed">>}
     end.
 
 header({Name, Value}) ->
@@ -178,21 +231,32 @@ metadata(Response, Size) ->
         case json:decode(Response) of
             #{<<"id">> := Id} = Decoded when is_binary(Id), byte_size(Id) > 0 ->
                 Entry = #{<<"id">> => Id, <<"bytes">> => Size},
-                {ok, case maps:get(<<"expires_at">>, Decoded, null) of
-                    Stamp when is_binary(Stamp) -> Entry#{<<"expires_at">> => rfc3339_ms(Stamp)};
-                    _ -> Entry
-                end};
-            _ -> error
+                {ok,
+                    case maps:get(<<"expires_at">>, Decoded, null) of
+                        Stamp when is_binary(Stamp) ->
+                            Entry#{<<"expires_at">> => rfc3339_ms(Stamp)};
+                        _ ->
+                            Entry
+                    end};
+            _ ->
+                error
         end
-    catch _:_ -> error end.
+    catch
+        _:_ -> error
+    end.
 
 rfc3339_ms(Stamp) ->
-    try calendar:rfc3339_to_system_time(binary_to_list(Stamp), [{unit, millisecond}])
-    catch _:_ -> 0 end.
+    try
+        calendar:rfc3339_to_system_time(binary_to_list(Stamp), [{unit, millisecond}])
+    catch
+        _:_ -> 0
+    end.
 
-expired(#{<<"expires_at">> := At}) -> is_integer(At) andalso At =/= 0 andalso
-    At =< erlang:system_time(millisecond);
-expired(_) -> false.
+expired(#{<<"expires_at">> := At}) ->
+    is_integer(At) andalso At =/= 0 andalso
+        At =< erlang:system_time(millisecond);
+expired(_) ->
+    false.
 
 account_cache(Home, Account) ->
     maps:get(Account, state(Home), #{}).
@@ -202,7 +266,8 @@ save(Home, Account, Cache, true) ->
     put({?MODULE, Home}, State),
     _ = albedo_credentials:write(path(Home), State),
     nil;
-save(_, _, _, _) -> nil.
+save(_, _, _, _) ->
+    nil.
 
 state(Home) ->
     case get({?MODULE, Home}) of
@@ -213,10 +278,11 @@ state(Home) ->
 %% Sibling sessions share the handle file, so ensure reads it fresh instead of
 %% trusting this process's earlier turns.
 reload(Home) ->
-    State = case albedo_credentials:read_json(path(Home)) of
-        {ok, Map} when is_map(Map) -> Map;
-        _ -> #{}
-    end,
+    State =
+        case albedo_credentials:read_json(path(Home)) of
+            {ok, Map} when is_map(Map) -> Map;
+            _ -> #{}
+        end,
     put({?MODULE, Home}, State),
     State.
 

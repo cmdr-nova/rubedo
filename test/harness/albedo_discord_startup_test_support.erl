@@ -6,18 +6,25 @@
 %% The production manager is a VM singleton. A separate VM keeps these real
 %% startup faults from competing with other tests' installed extensions.
 run() ->
-    {ok, Peer, _} = peer:start_link(#{connection => standard_io,
-        args => ["+S", "2:2", "-pa" | code:get_path()]}),
-    try peer:call(Peer, ?MODULE, exercise, [])
-    after peer:stop(Peer)
+    {ok, Peer, _} = peer:start_link(#{
+        connection => standard_io,
+        args => ["+S", "2:2", "-pa" | code:get_path()]
+    }),
+    try
+        peer:call(Peer, ?MODULE, exercise, [])
+    after
+        peer:stop(Peer)
     end.
 
 exercise() ->
     Source = 'albedo@harness@extensions@discord@extension',
     Copy = albedo_discord_startup_subject,
     Beam = code:which(Source),
-    Path = filename:join([filename:dirname(filename:dirname(Beam)),
-                          "_gleam_artefacts", atom_to_list(Source) ++ ".abstr"]),
+    Path = filename:join([
+        filename:dirname(filename:dirname(Beam)),
+        "_gleam_artefacts",
+        atom_to_list(Source) ++ ".abstr"
+    ]),
     {ok, Bytes} = file:read_file(Path),
     Forms = patch(binary_to_term(Bytes), Copy),
     {ok, Copy, Binary} = compile:forms(Forms, [binary, export_all, nowarn_export_all]),
@@ -36,14 +43,23 @@ exercise() ->
         persistent_term:put({?MODULE, mode}, gate),
         Parent = self(),
         {Caller, CallerDown} = spawn_monitor(fun() -> Parent ! {startup, Copy:start_manager(Db)} end),
-        Owner = receive {initializing, Pid} -> Pid end,
+        Owner =
+            receive
+                {initializing, Pid} -> Pid
+            end,
         assert_no_startup(),
         Owner ! initialize,
-        receive {registering, Owner} -> ok end,
+        receive
+            {registering, Owner} -> ok
+        end,
         assert_no_startup(),
         Owner ! register_cleanup,
-        receive {startup, {ok, nil}} -> ok end,
-        receive {'DOWN', CallerDown, process, Caller, normal} -> ok end,
+        receive
+            {startup, {ok, nil}} -> ok
+        end,
+        receive
+            {'DOWN', CallerDown, process, Caller, normal} -> ok
+        end,
         Manager = whereis(albedo_discord_manager),
         true = is_pid(Manager),
         {ok, nil} = Copy:start_manager(Db),
@@ -58,9 +74,15 @@ exercise() ->
         OwnerDown = monitor(process, Owner),
         ManagerDown = monitor(process, Manager),
         Store:close(Db),
-        receive {'DOWN', OwnerDown, process, Owner, _} -> ok end,
-        receive {'DOWN', ManagerDown, process, Manager, _} -> ok end,
-        receive {'DOWN', SupervisorDown, process, Supervisor, _} -> ok end,
+        receive
+            {'DOWN', OwnerDown, process, Owner, _} -> ok
+        end,
+        receive
+            {'DOWN', ManagerDown, process, Manager, _} -> ok
+        end,
+        receive
+            {'DOWN', SupervisorDown, process, Supervisor, _} -> ok
+        end,
         undefined = whereis(albedo_discord_owner),
         undefined = whereis(albedo_discord_manager),
         persistent_term:put({?MODULE, mode}, pass),
@@ -77,17 +99,23 @@ exercise() ->
     end.
 
 assert_no_startup() ->
-    receive {startup, Result} -> error({premature_startup, Result})
-    after 0 -> ok end.
+    receive
+        {startup, Result} -> error({premature_startup, Result})
+    after 0 -> ok
+    end.
 
 gated_supervisor(Builder) ->
     case persistent_term:get({?MODULE, mode}) of
-        fail -> {error, {init_failed, <<"injected Discord supervisor failure">>}};
+        fail ->
+            {error, {init_failed, <<"injected Discord supervisor failure">>}};
         gate ->
             persistent_term:get({?MODULE, controller}) ! {initializing, self()},
-            receive initialize -> ok end,
+            receive
+                initialize -> ok
+            end,
             'gleam@otp@static_supervisor':start(Builder);
-        pass -> 'gleam@otp@static_supervisor':start(Builder);
+        pass ->
+            'gleam@otp@static_supervisor':start(Builder);
         _ ->
             {ok, {started, Supervisor, _} = Started} =
                 'gleam@otp@static_supervisor':start(Builder),
@@ -100,8 +128,11 @@ gated_registration(Db, Stop) ->
     case persistent_term:get({?MODULE, mode}) of
         gate ->
             persistent_term:get({?MODULE, controller}) ! {registering, self()},
-            receive register_cleanup -> ok end;
-        _ -> ok
+            receive
+                register_cleanup -> ok
+            end;
+        _ ->
+            ok
     end,
     case persistent_term:get({?MODULE, mode}) of
         registration_error -> {error, <<"injected registration rejection">>};
@@ -114,16 +145,22 @@ failed_attempt(Copy, Db, Mode) ->
     {error, _} = Copy:start_manager(Db),
     receive
         {failed_tree, Owner, Supervisor, Manager} ->
-            lists:foreach(fun(Pid) ->
-                Monitor = monitor(process, Pid),
-                receive {'DOWN', Monitor, process, Pid, _} -> ok end,
-                false = is_process_alive(Pid)
-            end, [Owner, Supervisor, Manager])
+            lists:foreach(
+                fun(Pid) ->
+                    Monitor = monitor(process, Pid),
+                    receive
+                        {'DOWN', Monitor, process, Pid, _} -> ok
+                    end,
+                    false = is_process_alive(Pid)
+                end,
+                [Owner, Supervisor, Manager]
+            )
     end,
     undefined = whereis(albedo_discord_owner),
     undefined = whereis(albedo_discord_manager).
 
-patch({attribute, Line, module, _}, Copy) -> {attribute, Line, module, Copy};
+patch({attribute, Line, module, _}, Copy) ->
+    {attribute, Line, module, Copy};
 patch({remote, Line, {atom, A, 'gleam@otp@static_supervisor'}, {atom, B, start}}, _) ->
     {remote, Line, {atom, A, ?MODULE}, {atom, B, gated_supervisor}};
 patch({remote, Line, {atom, A, 'albedo@daemon@store'}, {atom, B, stop_before_close}}, _) ->
@@ -131,4 +168,5 @@ patch({remote, Line, {atom, A, 'albedo@daemon@store'}, {atom, B, stop_before_clo
 patch(Tuple, Copy) when is_tuple(Tuple) ->
     list_to_tuple([patch(Value, Copy) || Value <- tuple_to_list(Tuple)]);
 patch(List, Copy) when is_list(List) -> [patch(Value, Copy) || Value <- List];
-patch(Value, _) -> Value.
+patch(Value, _) ->
+    Value.

@@ -1,7 +1,9 @@
 %% Preserve boot-time bytecode without eagerly loading the whole code path.
 %% OTP installs can disappear during upgrades; checkout beams can be rebuilt.
 -module(albedo_code).
--export([prepare/1, cleanup/0, start/0, preload/0, load_applications/1, runtime_removed/0, priv_dir/0]).
+-export([
+    prepare/1, cleanup/0, start/0, preload/0, load_applications/1, runtime_removed/0, priv_dir/0
+]).
 
 prepare(Home) ->
     pin_priv(),
@@ -9,26 +11,41 @@ prepare(Home) ->
     Cache = filename:join(unicode:characters_to_list(Home), "code-cache"),
     _ = file:del_dir_r(Cache),
     case os:getenv("ALBEDO_PRELOAD") of
-        "0" -> ok;
-        "1" -> ok;
+        "0" ->
+            ok;
+        "1" ->
+            ok;
         _ ->
             Paths = application_paths(),
             Pins = pin_store(Paths),
             put({?MODULE, store_pins}, Pins),
-            Mutable = [{App, Ebin} || {App, Ebin} <- Paths,
-                not lists:keymember(store_root(Ebin), 1, Pins)],
+            Mutable = [
+                {App, Ebin}
+             || {App, Ebin} <- Paths,
+                not lists:keymember(store_root(Ebin), 1, Pins)
+            ],
             %% The worker drops its file lists before readiness.
             Parent = self(),
             {Pid, Ref} = spawn_monitor(fun() ->
-                Result = try snapshot(Cache, Mutable) catch Class:Reason -> {error, {Class, Reason}} end,
+                Result =
+                    try
+                        snapshot(Cache, Mutable)
+                    catch
+                        Class:Reason -> {error, {Class, Reason}}
+                    end,
                 Parent ! {self(), Result}
             end),
-            Outcome = receive
-                {Pid, Value} -> erlang:demonitor(Ref, [flush]), Value;
-                {'DOWN', Ref, process, Pid, Failure} -> {error, Failure}
-            end,
+            Outcome =
+                receive
+                    {Pid, Value} ->
+                        erlang:demonitor(Ref, [flush]),
+                        Value;
+                    {'DOWN', Ref, process, Pid, Failure} ->
+                        {error, Failure}
+                end,
             case Outcome of
-                ok -> persistent_term:put({?MODULE, cache}, Cache);
+                ok ->
+                    persistent_term:put({?MODULE, cache}, Cache);
                 {error, Reason} ->
                     true = code:set_path(OriginalPaths),
                     _ = file:del_dir_r(Cache),
@@ -43,12 +60,14 @@ prepare(Home) ->
 %% followed once at boot.
 pin_priv() ->
     case code:priv_dir(albedo) of
-        {error, _} -> ok;
+        {error, _} ->
+            ok;
         Priv ->
-            Resolved = case file:read_link(Priv) of
-                {ok, Target} -> filename:absname(Target, filename:dirname(Priv));
-                {error, _} -> Priv
-            end,
+            Resolved =
+                case file:read_link(Priv) of
+                    {ok, Target} -> filename:absname(Target, filename:dirname(Priv));
+                    {error, _} -> Priv
+                end,
             persistent_term:put({?MODULE, priv}, Resolved)
     end.
 
@@ -61,21 +80,32 @@ priv_dir() ->
 
 cleanup() ->
     case persistent_term:get({?MODULE, cache}, undefined) of
-        undefined -> ok;
-        Cache -> _ = file:del_dir_r(Cache), ok
+        undefined ->
+            ok;
+        Cache ->
+            _ = file:del_dir_r(Cache),
+            ok
     end.
 
 start() ->
     case {os:getenv("ALBEDO_PRELOAD"), persistent_term:get({?MODULE, cache}, undefined)} of
-        {"0", _} -> persistent_term:put({?MODULE, preloaded}, {ok, 0});
+        {"0", _} ->
+            persistent_term:put({?MODULE, preloaded}, {ok, 0});
         {_, Cache} when Cache =/= undefined ->
             persistent_term:put({?MODULE, preloaded}, {ok, 0}),
             _ = spawn_opt(fun warm/0, [{priority, low}]);
         _ ->
             _ = spawn(fun() ->
-                Outcome = try preload() catch Class:Reason ->
-                    {error, iolist_to_binary(io_lib:format("preload failed: ~p:~0p", [Class, Reason]))}
-                end,
+                Outcome =
+                    try
+                        preload()
+                    catch
+                        Class:Reason ->
+                            {error,
+                                iolist_to_binary(
+                                    io_lib:format("preload failed: ~p:~0p", [Class, Reason])
+                                )}
+                    end,
                 case Outcome of
                     {ok, _} -> ok;
                     {error, Detail} -> io:format("code preload: ~ts~n", [Detail])
@@ -90,28 +120,36 @@ warm() ->
     Path = filename:join(priv_dir(), "boot-modules.txt"),
     case file:read_file(Path) of
         {ok, Bytes} ->
-            Modules = [binary_to_atom(Name) || Name <- binary:split(Bytes, <<"\n">>, [global]), Name =/= <<>>],
+            Modules = [
+                binary_to_atom(Name)
+             || Name <- binary:split(Bytes, <<"\n">>, [global]), Name =/= <<>>
+            ],
             persistent_term:put({?MODULE, warmed}, warm_batches(Modules, []));
-        _ -> ok
+        _ ->
+            ok
     end.
 
 %% A module that will not load (renamed or removed since the manifest was
 %% recorded) is logged and skipped; the rest of the manifest still loads.
-warm_batches([], Skipped) -> {ok, lists:reverse(Skipped)};
+warm_batches([], Skipped) ->
+    {ok, lists:reverse(Skipped)};
 warm_batches(Modules, Skipped) ->
     {Batch, Rest} = lists:split(min(2, length(Modules)), Modules),
-    Failed = case code:ensure_modules_loaded(Batch) of
-        ok -> [];
-        {error, Errors} -> Errors
-    end,
+    Failed =
+        case code:ensure_modules_loaded(Batch) of
+            ok -> [];
+            {error, Errors} -> Errors
+        end,
     [io:format("code warm: skipped ~ts: ~0p~n", [Module, Reason]) || {Module, Reason} <- Failed],
     erlang:yield(),
     warm_batches(Rest, [Module || {Module, _} <- Failed] ++ Skipped).
 
 application_paths() ->
-    [{list_to_atom(filename:basename(AppFile, ".app")), Ebin}
-        || Ebin <- code:get_path(),
-           AppFile <- filelib:wildcard(filename:join(Ebin, "*.app"))].
+    [
+        {list_to_atom(filename:basename(AppFile, ".app")), Ebin}
+     || Ebin <- code:get_path(),
+        AppFile <- filelib:wildcard(filename:join(Ebin, "*.app"))
+    ].
 
 store_root(Path) ->
     case filename:split(Path) of
@@ -122,46 +160,62 @@ store_root(Path) ->
 %% One open file per store root makes Nix's runtime GC-root scan retain it.
 %% Raw descriptors belong to the daemon's main process, not the copy worker.
 pin_store(Paths) ->
-    Roots = maps:from_list([{Root, filename:join(Ebin, atom_to_list(App) ++ ".app")}
-        || {App, Ebin} <- Paths, Root <- [store_root(Ebin)], Root =/= none]),
-    lists:filtermap(fun({Root, Path}) ->
-        case file:open(Path, [read, raw, binary]) of
-            {ok, File} -> {true, {Root, File}};
-            {error, _} -> false
-        end
-    end, maps:to_list(Roots)).
+    Roots = maps:from_list([
+        {Root, filename:join(Ebin, atom_to_list(App) ++ ".app")}
+     || {App, Ebin} <- Paths, Root <- [store_root(Ebin)], Root =/= none
+    ]),
+    lists:filtermap(
+        fun({Root, Path}) ->
+            case file:open(Path, [read, raw, binary]) of
+                {ok, File} -> {true, {Root, File}};
+                {error, _} -> false
+            end
+        end,
+        maps:to_list(Roots)
+    ).
 
 snapshot(Cache, Paths) ->
     case clone_paths(Cache, Paths) of
-        {ok, Cloned} -> publish_paths(Cloned);
+        {ok, Cloned} ->
+            publish_paths(Cloned);
         error ->
             _ = file:del_dir_r(Cache),
             copy_paths(Cache, Paths)
     end.
 
-clone_paths(_Cache, []) -> {ok, []};
+clone_paths(_Cache, []) ->
+    {ok, []};
 clone_paths(Cache, Paths) ->
     case {os:type(), os:find_executable("python3")} of
         {{unix, darwin}, Python} when Python =/= false ->
             Roots = lists:usort([clone_root(Ebin, Cache) || {_, Ebin} <- Paths]),
             Numbered = lists:zip(lists:seq(1, length(Roots)), Roots),
-            Targets = maps:from_list([{Root,
-                filename:join([Cache, integer_to_list(N), filename:basename(Root)])}
-                || {N, Root} <- Numbered]),
+            Targets = maps:from_list([
+                {Root, filename:join([Cache, integer_to_list(N), filename:basename(Root)])}
+             || {N, Root} <- Numbered
+            ]),
             lists:foreach(fun(Target) -> ok = filelib:ensure_dir(Target) end, maps:values(Targets)),
-            Script = "import ctypes, os, sys\n"
+            Script =
+                "import ctypes, os, sys\n"
                 "clone = ctypes.CDLL('/usr/lib/libSystem.B.dylib').clonefile\n"
                 "for source, destination in zip(sys.argv[1::2], sys.argv[2::2]):\n"
                 "    if clone(os.fsencode(source), os.fsencode(destination), 0) != 0:\n"
                 "        raise SystemExit(1)\n",
             Arguments = lists:append([[Root, maps:get(Root, Targets)] || Root <- Roots]),
-            Port = open_port({spawn_executable, Python}, [binary, exit_status, hide,
-                {args, ["-I", "-S", "-c", Script | Arguments]}, use_stdio, stderr_to_stdout]),
+            Port = open_port({spawn_executable, Python}, [
+                binary,
+                exit_status,
+                hide,
+                {args, ["-I", "-S", "-c", Script | Arguments]},
+                use_stdio,
+                stderr_to_stdout
+            ]),
             case clone_result(Port) of
                 ok -> {ok, [{App, cloned_path(Ebin, Cache, Targets)} || {App, Ebin} <- Paths]};
                 error -> error
             end;
-        _ -> error
+        _ ->
+            error
     end.
 
 cloned_path(Ebin, Cache, Targets) ->
@@ -181,12 +235,15 @@ clone_result(Port) ->
         {Port, {data, _}} -> clone_result(Port);
         {Port, {exit_status, 0}} -> ok;
         {Port, {exit_status, _}} -> error
-    after 60_000 -> port_close(Port), error
+    after 60_000 ->
+        port_close(Port),
+        error
     end.
 
 publish_paths(Paths) ->
     Replacements = maps:from_list([
-        {filename:join(code:lib_dir(App), "ebin"), Ebin} || {App, Ebin} <- Paths
+        {filename:join(code:lib_dir(App), "ebin"), Ebin}
+     || {App, Ebin} <- Paths
     ]),
     true = code:set_path([maps:get(Path, Replacements, Path) || Path <- code:get_path()]),
     ok.
@@ -195,10 +252,13 @@ copy_paths(Cache, Paths) ->
     %% Publish paths only after the complete snapshot exists. A failed copy
     %% leaves every original path intact for the preload fallback.
     Workers = [spawn_monitor(fun() -> snapshot_app(App, Ebin, Cache) end) || {App, Ebin} <- Paths],
-    Outcomes = [receive
-        {'DOWN', Ref, process, Pid, normal} -> ok;
-        {'DOWN', Ref, process, Pid, Reason} -> {error, Reason}
-    end || {Pid, Ref} <- Workers],
+    Outcomes = [
+        receive
+            {'DOWN', Ref, process, Pid, normal} -> ok;
+            {'DOWN', Ref, process, Pid, Reason} -> {error, Reason}
+        end
+     || {Pid, Ref} <- Workers
+    ],
     case [Reason || {error, Reason} <- Outcomes] of
         [] -> ok;
         Errors -> error({snapshot_failed, Errors})
@@ -209,13 +269,17 @@ snapshot_app(App, Ebin, Cache) ->
     Destination = filename:join([Cache, atom_to_list(App), "ebin"]),
     ok = filelib:ensure_dir(filename:join(Destination, ".keep")),
     Installed = lists:prefix(code:root_dir(), Ebin),
-    lists:foreach(fun(Source) ->
-        Target = filename:join(Destination, filename:basename(Source)),
-        case Installed andalso file:make_link(Source, Target) =:= ok of
-            true -> ok;
-            false -> {ok, _} = file:copy({Source, [raw]}, {Target, [raw]})
-        end
-    end, filelib:wildcard(filename:join(Ebin, "*.beam")) ++ filelib:wildcard(filename:join(Ebin, "*.app"))),
+    lists:foreach(
+        fun(Source) ->
+            Target = filename:join(Destination, filename:basename(Source)),
+            case Installed andalso file:make_link(Source, Target) =:= ok of
+                true -> ok;
+                false -> {ok, _} = file:copy({Source, [raw]}, {Target, [raw]})
+            end
+        end,
+        filelib:wildcard(filename:join(Ebin, "*.beam")) ++
+            filelib:wildcard(filename:join(Ebin, "*.app"))
+    ),
     Priv = filename:join(filename:dirname(Ebin), "priv"),
     case filelib:is_dir(Priv) of
         true -> ok = file:make_symlink(Priv, filename:join(filename:dirname(Destination), "priv"));
@@ -227,23 +291,35 @@ snapshot_app(App, Ebin, Cache) ->
 preload() ->
     Index = index(),
     Apps = close([], [albedo], Index),
-    Reachable = beams(filename:join(code:lib_dir(albedo), "ebin"))
-        ++ lists:append([app_modules(App) || App <- Apps]),
-    Modules = lists:usort(case os:getenv("ALBEDO_PRELOAD") of
-        "1" -> Reachable;
-        _ -> Reachable ++ lists:append([beams(Ebin) || {_, Ebin} <- application_paths()])
-    end),
+    Reachable =
+        beams(filename:join(code:lib_dir(albedo), "ebin")) ++
+            lists:append([app_modules(App) || App <- Apps]),
+    Modules = lists:usort(
+        case os:getenv("ALBEDO_PRELOAD") of
+            "1" -> Reachable;
+            _ -> Reachable ++ lists:append([beams(Ebin) || {_, Ebin} <- application_paths()])
+        end
+    ),
     case code:ensure_modules_loaded(Modules) of
-        ok -> {ok, length(Modules)};
+        ok ->
+            {ok, length(Modules)};
         {error, Failed} ->
-            Names = lists:join(<<", ">>, [atom_to_binary(Module) || {Module, _} <- lists:sublist(Failed, 10)]),
-            {error, iolist_to_binary([integer_to_binary(length(Failed)), <<" modules did not preload: ">>, Names])}
+            Names = lists:join(<<", ">>, [
+                atom_to_binary(Module)
+             || {Module, _} <- lists:sublist(Failed, 10)
+            ]),
+            {error,
+                iolist_to_binary([
+                    integer_to_binary(length(Failed)), <<" modules did not preload: ">>, Names
+                ])}
     end.
 
 %% Loads every module of these applications now. A module that will not load
 %% still fails only when it is called, as it would lazily.
 load_applications(Names) ->
-    _ = code:ensure_modules_loaded(lists:append([app_modules(binary_to_atom(Name)) || Name <- Names])),
+    _ = code:ensure_modules_loaded(
+        lists:append([app_modules(binary_to_atom(Name)) || Name <- Names])
+    ),
     nil.
 
 %% True once the Erlang install this node was started from is gone.
@@ -253,20 +329,27 @@ runtime_removed() ->
 %% The applications reachable from the daemon: declared dependencies and the
 %% owners of every module an application's code imports. Build tools on the
 %% code path (Elixir, Mix) stay out unless something calls into them.
-close(Done, [], _Index) -> lists:reverse(Done);
+close(Done, [], _Index) ->
+    lists:reverse(Done);
 close(Done, [App | Rest], Index) ->
     case lists:member(App, Done) of
-        true -> close(Done, Rest, Index);
+        true ->
+            close(Done, Rest, Index);
         false ->
             Declared = app_key(App, applications) ++ app_key(App, included_applications),
-            Called = [Owner || Module <- app_modules(App), Imported <- imports(Module),
-                               {ok, Owner} <- [maps:find(Imported, Index)]],
+            Called = [
+                Owner
+             || Module <- app_modules(App),
+                Imported <- imports(Module),
+                {ok, Owner} <- [maps:find(Imported, Index)]
+            ],
             close([App | Done], Rest ++ lists:usort(Declared ++ Called), Index)
     end.
 
 imports(Module) ->
     case code:where_is_file(atom_to_list(Module) ++ ".beam") of
-        non_existing -> [];
+        non_existing ->
+            [];
         File ->
             case beam_lib:chunks(File, [imports]) of
                 {ok, {_, [{imports, Imports}]}} -> lists:usort([M || {M, _, _} <- Imports]);
@@ -276,10 +359,13 @@ imports(Module) ->
 
 %% Module => application for every application directory on the code path.
 index() ->
-    maps:from_list([{list_to_atom(filename:basename(Beam, ".beam")), App}
-        || Dir <- code:get_path(), AppFile <- filelib:wildcard(filename:join(Dir, "*.app")),
-           App <- [list_to_atom(filename:basename(AppFile, ".app"))],
-           Beam <- filelib:wildcard(filename:join(Dir, "*.beam"))]).
+    maps:from_list([
+        {list_to_atom(filename:basename(Beam, ".beam")), App}
+     || Dir <- code:get_path(),
+        AppFile <- filelib:wildcard(filename:join(Dir, "*.app")),
+        App <- [list_to_atom(filename:basename(AppFile, ".app"))],
+        Beam <- filelib:wildcard(filename:join(Dir, "*.beam"))
+    ]).
 
 app_modules(App) -> app_key(App, modules).
 
@@ -290,4 +376,8 @@ app_key(App, Key) ->
         undefined -> []
     end.
 
-beams(Dir) -> [list_to_atom(filename:basename(Beam, ".beam")) || Beam <- filelib:wildcard(filename:join(Dir, "*.beam"))].
+beams(Dir) ->
+    [
+        list_to_atom(filename:basename(Beam, ".beam"))
+     || Beam <- filelib:wildcard(filename:join(Dir, "*.beam"))
+    ].

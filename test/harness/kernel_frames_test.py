@@ -81,7 +81,7 @@ def daemon_frames() -> tuple[set[str], set[str]]:
     consumed = set(re.findall(r'<<"type">>\s*:=\s*<<"([a-z_]+)">>', erlang))
     consumed |= set(re.findall(r'Kind =:= <<"([a-z_]+)">>', erlang))
     produced = set(re.findall(r'type => <<"([a-z_]+)">>', erlang))
-    produced |= set(re.findall(r'ask\(Pid, <<"([a-z_]+)">>', erlang))
+    produced |= set(re.findall(r'ask\(\s*Pid,\s*<<"([a-z_]+)">>', erlang))
     produced |= set(re.findall(r'\\"type\\":\\"([a-z_]+)\\"', erlang))
     gleam = (NATIVE / "kernel.gleam").read_text()
     produced |= set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', gleam))

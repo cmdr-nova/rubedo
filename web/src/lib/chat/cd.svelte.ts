@@ -1,4 +1,15 @@
-import { browse, finishMove, preflightMove, readMove, startMove, uuidv7, type Move, type MoveBinding, type TransferPreflight, type TransferRunsThere } from '../api';
+import {
+  browse,
+  finishMove,
+  preflightMove,
+  readMove,
+  startMove,
+  uuidv7,
+  type Move,
+  type MoveBinding,
+  type TransferPreflight,
+  type TransferRunsThere,
+} from '../api';
 import { bareHost, splitHost } from '../folderQuery';
 
 // The one question a /cd to another host's folder asks (cli/internal/tui
@@ -8,12 +19,15 @@ import { bareHost, splitHost } from '../folderQuery';
 // armed here is listed, and finishing disarms them all; later leaves this
 // copy live until /cd or the chat's banner opens the checklist again.
 
-export const QUESTION = "Copy memory and move the agent to this machine's daemon?";
-export const NOTE = "No runs only the model's python kernel remotely while its agent loop stays on this machine.";
+export const QUESTION =
+  "Copy memory and move the agent to this machine's daemon?";
+export const NOTE =
+  "No runs only the model's python kernel remotely while its agent loop stays on this machine.";
 
 const POLL_MS = 500;
 
-export type Phase = 'asking' | 'moving' | 'checklist' | 'finishing' | 'moved' | 'failed';
+export type Phase =
+  'asking' | 'moving' | 'checklist' | 'finishing' | 'moved' | 'failed';
 
 export class CdQuestion {
   /** The folder, host:/absolute once the daemon has named it. */
@@ -52,7 +66,10 @@ export class CdQuestion {
   }
 
   get host(): string {
-    return this.preflight?.target_daemon.host || bareHost(splitHost(this.target)[0] ?? '');
+    return (
+      this.preflight?.target_daemon.host ||
+      bareHost(splitHost(this.target)[0] ?? '')
+    );
   }
 
   get checking(): boolean {
@@ -66,20 +83,29 @@ export class CdQuestion {
   /** The moving sessions that run on the target only on another of its profiles, each to pick one for. */
   get picks(): TransferRunsThere[] {
     if (!this.canMove) return [];
-    return this.preflight!.runs_there.filter((r) => !r.ok && r.alternatives.length > 0);
+    return this.preflight!.runs_there.filter(
+      (r) => !r.ok && r.alternatives.length > 0,
+    );
   }
 
   /** Every pick's profile lines, in the order the box shows them. */
   get options(): { session: string; profile: string }[] {
-    return this.picks.flatMap((r) => r.alternatives.map((profile) => ({ session: r.session_id, profile })));
+    return this.picks.flatMap((r) =>
+      r.alternatives.map((profile) => ({ session: r.session_id, profile })),
+    );
   }
 
   /** Why yes cannot be chosen, once that is known. */
   get unavailable(): string {
     const reason = this.preflight?.reason;
-    const blocking = this.preflight?.runs_there.find((r) => !r.ok && !r.alternatives.length);
-    if (reason && blocking && blocking.session_id !== this.sessionId) return `${blocking.name}: ${reason}`;
-    return reason || this.failure || `no albedo daemon answered on ${this.host}`;
+    const blocking = this.preflight?.runs_there.find(
+      (r) => !r.ok && !r.alternatives.length,
+    );
+    if (reason && blocking && blocking.session_id !== this.sessionId)
+      return `${blocking.name}: ${reason}`;
+    return (
+      reason || this.failure || `no albedo daemon answered on ${this.host}`
+    );
   }
 
   /** What yes moves: the sessions, the bytes, and where it lands. */
@@ -100,7 +126,8 @@ export class CdQuestion {
   get progress(): string {
     const m = this.move;
     let state: string = !m || m.state === 'checking' ? 'checking' : m.state;
-    if (m?.state === 'copying' && m.progress.bytes_total > 0) state = `copying ${size(m.progress.bytes_done)} of ${size(m.progress.bytes_total)}`;
+    if (m?.state === 'copying' && m.progress.bytes_total > 0)
+      state = `copying ${size(m.progress.bytes_done)} of ${size(m.progress.bytes_total)}`;
     return m?.reason ? `${state} · ${m.reason}` : state;
   }
 
@@ -108,7 +135,9 @@ export class CdQuestion {
   get share(): number | null {
     const p = this.move?.progress;
     if (!p || !p.bytes_total) return null;
-    return this.move!.state === 'activating' ? 1 : Math.min(1, p.bytes_done / p.bytes_total);
+    return this.move!.state === 'activating'
+      ? 1
+      : Math.min(1, p.bytes_done / p.bytes_total);
   }
 
   /** Moves the highlight by delta through yes, the profile lines and no, wrapping round; it stays on no while yes is unavailable. */
@@ -116,7 +145,8 @@ export class CdQuestion {
     this.touched = true;
     if (!this.canMove) return;
     const n = this.options.length + 2;
-    const at = (((this.option || (this.yes ? 0 : n - 1)) + delta) % n + n) % n;
+    const at =
+      ((((this.option || (this.yes ? 0 : n - 1)) + delta) % n) + n) % n;
     this.yes = at === 0;
     this.option = at > 0 && at < n - 1 ? at : 0;
   }
@@ -126,7 +156,10 @@ export class CdQuestion {
     this.touched = true;
     this.profiles[session] = profile;
     this.yes = false;
-    this.option = this.options.findIndex((o) => o.session === session && o.profile === profile) + 1;
+    this.option =
+      this.options.findIndex(
+        (o) => o.session === session && o.profile === profile,
+      ) + 1;
   }
 
   /** Starts the move, or follows it again after a failure: a failed move takes a new transfer id, a failed request asks again under the same one. */
@@ -138,7 +171,14 @@ export class CdQuestion {
     this.phase = 'moving';
     this.failure = '';
     try {
-      this.#took(await startMove(this.sessionId, this.#transferId, this.target, this.profiles));
+      this.#took(
+        await startMove(
+          this.sessionId,
+          this.#transferId,
+          this.target,
+          this.profiles,
+        ),
+      );
     } catch (error) {
       this.#failed(`could not move this session: ${message(error)}`);
     }
@@ -153,7 +193,11 @@ export class CdQuestion {
       if (this.#controller.signal.aborted) return;
       this.move = move;
       this.phase = move.state === 'active' ? 'moved' : 'checklist';
-      if (move.state !== 'active') this.failure = move.error?.detail || move.error?.code || 'some bindings could not be disarmed';
+      if (move.state !== 'active')
+        this.failure =
+          move.error?.detail ||
+          move.error?.code ||
+          'some bindings could not be disarmed';
     } catch (error) {
       if (this.#controller.signal.aborted) return;
       this.phase = 'checklist';
@@ -173,18 +217,29 @@ export class CdQuestion {
   }
 
   async #check() {
-    const signal = AbortSignal.any([this.#controller.signal, AbortSignal.timeout(30_000)]);
+    const signal = AbortSignal.any([
+      this.#controller.signal,
+      AbortSignal.timeout(30_000),
+    ]);
     try {
       const [host, path] = splitHost(this.target);
       if (!path.startsWith('/')) {
         const listed = await browse(this.target);
-        this.target = splitHost(listed.directory)[0] ? listed.directory : `${host}:${listed.directory}`;
+        this.target = splitHost(listed.directory)[0]
+          ? listed.directory
+          : `${host}:${listed.directory}`;
       }
-      const preflight = await preflightMove(this.sessionId, this.target, signal);
+      const preflight = await preflightMove(
+        this.sessionId,
+        this.target,
+        signal,
+      );
       this.preflight = preflight;
       this.yes = preflight.available && (this.yes || !this.touched);
       this.option = 0;
-      this.profiles = Object.fromEntries(this.picks.map((r) => [r.session_id, r.alternatives[0]]));
+      this.profiles = Object.fromEntries(
+        this.picks.map((r) => [r.session_id, r.alternatives[0]]),
+      );
     } catch (error) {
       if (this.#controller.signal.aborted) return;
       this.failure = `could not check ${this.host}: ${message(error)}`;
@@ -196,7 +251,10 @@ export class CdQuestion {
     if (this.#controller.signal.aborted) return;
     this.move = move;
     this.target = move.target;
-    if (move.state === 'failed') return this.#failed(move.error?.detail || move.error?.code || 'the move failed');
+    if (move.state === 'failed')
+      return this.#failed(
+        move.error?.detail || move.error?.code || 'the move failed',
+      );
     if (move.state === 'active' || move.state === 'checklist') {
       this.phase = move.state === 'active' ? 'moved' : 'checklist';
       this.hidden = false;
@@ -206,12 +264,17 @@ export class CdQuestion {
   }
 
   async #poll() {
-    if (this.#controller.signal.aborted || (this.phase !== 'moving' && this.phase !== 'checklist')) return;
+    if (
+      this.#controller.signal.aborted ||
+      (this.phase !== 'moving' && this.phase !== 'checklist')
+    )
+      return;
     try {
       this.#took(await readMove(this.#transferId, this.#controller.signal));
     } catch (error) {
       if (this.#controller.signal.aborted) return;
-      if (this.phase === 'checklist') this.failure = `could not read the checklist: ${message(error)}`;
+      if (this.phase === 'checklist')
+        this.failure = `could not read the checklist: ${message(error)}`;
       else this.#failed(`could not move this session: ${message(error)}`);
     }
   }

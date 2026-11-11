@@ -14,7 +14,9 @@ export const NEAR = 90;
 export type EffortTone = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
 
 /** Maps a provider effort identifier to one of the five visual effort tiers. */
-export function effortTone(level: string | null | undefined): EffortTone | null {
+export function effortTone(
+  level: string | null | undefined,
+): EffortTone | null {
   switch (level) {
     case 'none':
     case 'off':
@@ -57,7 +59,8 @@ const entryIdCostCache = new Map<string, EntryCost>();
 
 /** What the context holds after a reply: the total, or the prompt and completion when no total was reported. */
 export function contextTokens(usage: Usage): number | null {
-  if (usage.total_tokens !== null && usage.total_tokens >= 0) return usage.total_tokens;
+  if (usage.total_tokens !== null && usage.total_tokens >= 0)
+    return usage.total_tokens;
   if (usage.prompt_tokens === null || usage.prompt_tokens < 0) return null;
   return usage.prompt_tokens + Math.max(0, usage.completion_tokens ?? 0);
 }
@@ -100,7 +103,11 @@ export function cacheExpiryAt(usage: Usage): number | null {
 export function isCacheWarm(usage: Usage, now: number): boolean {
   const current = cachedNow(usage, now);
   if (current !== null && current > 0) return true;
-  if (!usage.cache_fade.length) return (usage.cached_prompt_tokens ?? 0) > 0 || (usage.cache_write_tokens ?? 0) > 0;
+  if (!usage.cache_fade.length)
+    return (
+      (usage.cached_prompt_tokens ?? 0) > 0 ||
+      (usage.cache_write_tokens ?? 0) > 0
+    );
   return false;
 }
 
@@ -189,20 +196,32 @@ function jsonValueBytes(val: unknown): number {
 function shellCommandBytes(value: unknown): number | null {
   if (!value || typeof value !== 'object') return null;
   const receipt = value as Record<string, unknown>;
-  if (typeof receipt.command !== 'string' || typeof receipt.status !== 'string' || typeof receipt.output !== 'string') return null;
+  if (
+    typeof receipt.command !== 'string' ||
+    typeof receipt.status !== 'string' ||
+    typeof receipt.output !== 'string'
+  )
+    return null;
   const id = typeof receipt.id === 'string' ? receipt.id : '';
-  const exit = typeof receipt.exit_code === 'number' ? ` (exit ${receipt.exit_code})` : '';
+  const exit =
+    typeof receipt.exit_code === 'number' ? ` (exit ${receipt.exit_code})` : '';
   // Match shell_commands.model_text's fixed text and a UUID-sized session id.
   const metadata = `[Human shell command; not a model tool call]\n$ ${receipt.command}\nStatus: ${receipt.status}${exit}\n\nRead full retained output with await output.read_shell("${id}", offset=0, limit=4000). Continue with next_offset (UTF-8 bytes). Resource: /sessions/${'0'.repeat(36)}/shell-commands/${id}/output${receipt.truncated === true ? '\n[Output truncated at the 16 MiB capture limit.]' : ''}`;
   const prefix = new Uint8Array(16_384);
-  const previewBytes = new TextEncoder().encodeInto(receipt.output, prefix).written;
+  const previewBytes = new TextEncoder().encodeInto(
+    receipt.output,
+    prefix,
+  ).written;
   return new TextEncoder().encode(metadata).byteLength + previewBytes;
 }
 
 function measureEntry(entry: HistoryEntry): EntryCost {
-  const incompleteShell = entry.kind === 'shell_command' && entry.content.some(
-    (part) => part.kind === 'reference' && part.reference.field === 'shell_command',
-  );
+  const incompleteShell =
+    entry.kind === 'shell_command' &&
+    entry.content.some(
+      (part) =>
+        part.kind === 'reference' && part.reference.field === 'shell_command',
+    );
   const byRef = incompleteShell ? undefined : entryCostCache.get(entry);
   if (byRef) return byRef;
   if (!incompleteShell && entry.id) {
@@ -217,14 +236,24 @@ function measureEntry(entry: HistoryEntry): EntryCost {
   let toolBytes = 0;
   let imgTokens = 0;
   const isTool = entry.kind === 'tool_call' || entry.kind === 'tool_result';
-  const isMsg = entry.kind === 'user' || entry.kind === 'assistant' || entry.kind === 'thinking' || entry.kind === 'compaction' || entry.kind === 'continuation' || entry.kind === 'shell_command';
+  const isMsg =
+    entry.kind === 'user' ||
+    entry.kind === 'assistant' ||
+    entry.kind === 'thinking' ||
+    entry.kind === 'compaction' ||
+    entry.kind === 'continuation' ||
+    entry.kind === 'shell_command';
 
   if (isTool || isMsg) {
     for (const part of entry.content) {
       if (part.kind === 'image') {
-        imgTokens += estimateImageTokens(part.image.width, part.image.height) + 20;
+        imgTokens +=
+          estimateImageTokens(part.image.width, part.image.height) + 20;
       } else if (part.kind === 'reference') {
-        if (entry.kind === 'shell_command' && part.reference.field === 'shell_command') {
+        if (
+          entry.kind === 'shell_command' &&
+          part.reference.field === 'shell_command'
+        ) {
           // Shell receipts are selectively hydrated by transcript loading. Their
           // reference byte count is serialized receipt size, not model preview size.
         } else if (part.reference.field.startsWith('image-')) {
@@ -237,9 +266,10 @@ function measureEntry(entry: HistoryEntry): EntryCost {
         if (isTool) toolBytes += part.text.length;
         else msgBytes += part.text.length;
       } else if (part.kind === 'json') {
-        const len = entry.kind === 'shell_command' && part.field === 'shell_command'
-          ? shellCommandBytes(part.value) ?? jsonValueBytes(part.value)
-          : jsonValueBytes(part.value);
+        const len =
+          entry.kind === 'shell_command' && part.field === 'shell_command'
+            ? (shellCommandBytes(part.value) ?? jsonValueBytes(part.value))
+            : jsonValueBytes(part.value);
         if (isTool) toolBytes += len;
         else msgBytes += len;
       }
@@ -271,7 +301,11 @@ export function computeSegments(
   let sysEst = 0;
   if (summary && summary.state === 'ready') {
     for (const sec of summary.sections) {
-      if (sec.kind === 'instructions' || sec.kind === 'tools' || sec.kind === 'extension_context') {
+      if (
+        sec.kind === 'instructions' ||
+        sec.kind === 'tools' ||
+        sec.kind === 'extension_context'
+      ) {
         sysEst += Math.ceil(sec.utf8_bytes / 4);
       }
     }
@@ -279,7 +313,10 @@ export function computeSegments(
   if (sysEst === 0) {
     sysEst = Math.min(Math.round(totalTokens * 0.18), 18_000);
   }
-  const sysTokens = Math.min(sysEst, Math.max(1, Math.round(totalTokens * 0.85)));
+  const sysTokens = Math.min(
+    sysEst,
+    Math.max(1, Math.round(totalTokens * 0.85)),
+  );
   const historyBudget = Math.max(0, totalTokens - sysTokens);
 
   let msgBytes = 0;
@@ -300,14 +337,33 @@ export function computeSegments(
   }
 
   const histRawSum = msgRaw + toolRaw + imgRaw || 1;
-  const msgTokens = historyBudget > 0 && msgRaw > 0 ? Math.max(1, Math.round((msgRaw / histRawSum) * historyBudget)) : 0;
-  const toolTokens = historyBudget > 0 && toolRaw > 0 ? Math.max(1, Math.round((toolRaw / histRawSum) * historyBudget)) : 0;
-  const imgScaled = historyBudget > 0 && imgRaw > 0 ? Math.max(1, Math.round((imgRaw / histRawSum) * historyBudget)) : 0;
+  const msgTokens =
+    historyBudget > 0 && msgRaw > 0
+      ? Math.max(1, Math.round((msgRaw / histRawSum) * historyBudget))
+      : 0;
+  const toolTokens =
+    historyBudget > 0 && toolRaw > 0
+      ? Math.max(1, Math.round((toolRaw / histRawSum) * historyBudget))
+      : 0;
+  const imgScaled =
+    historyBudget > 0 && imgRaw > 0
+      ? Math.max(1, Math.round((imgRaw / histRawSum) * historyBudget))
+      : 0;
 
-  const rawList: { key: SegmentKey; label: string; tokens: number; color: string }[] = [
+  const rawList: {
+    key: SegmentKey;
+    label: string;
+    tokens: number;
+    color: string;
+  }[] = [
     { key: 'sys', label: 'system', tokens: sysTokens, color: 'var(--c-sys)' },
     { key: 'msg', label: 'messages', tokens: msgTokens, color: 'var(--c-msg)' },
-    { key: 'tool', label: 'tool output', tokens: toolTokens, color: 'var(--c-tool)' },
+    {
+      key: 'tool',
+      label: 'tool output',
+      tokens: toolTokens,
+      color: 'var(--c-tool)',
+    },
     { key: 'img', label: 'images', tokens: imgScaled, color: 'var(--c-img)' },
   ];
 

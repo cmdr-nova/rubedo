@@ -4,8 +4,11 @@
 
   // `changed` renders a whole document opened as a file: its blocks carry
   // their lines, and the ones with a changed line are marked.
-  let { text, changed }: { text: string; changed?: ReadonlySet<number> } = $props();
-  const html = $derived(changed ? renderDocument(text, changed) : renderMarkdown(text));
+  let { text, changed }: { text: string; changed?: ReadonlySet<number> } =
+    $props();
+  const html = $derived(
+    changed ? renderDocument(text, changed) : renderMarkdown(text),
+  );
   let element = $state<HTMLElement>();
 
   $effect(() => {
@@ -123,7 +126,10 @@
     cursor: pointer;
     user-select: none;
     opacity: 0;
-    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+    transition:
+      opacity 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .markdown :global(.codeblock:hover .code-copy),
   .markdown :global(.code-copy:focus-visible),

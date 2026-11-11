@@ -1,7 +1,18 @@
 <script lang="ts">
-  import { MiniMap, SvelteFlow, SvelteFlowProvider, type NodeTypes } from '@xyflow/svelte';
+  import {
+    MiniMap,
+    SvelteFlow,
+    SvelteFlowProvider,
+    type NodeTypes,
+  } from '@xyflow/svelte';
   import { untrack } from 'svelte';
-  import { clamp, nodeIdOf, ZOOM, type Board, type SlotNode as Slot } from './board.svelte';
+  import {
+    clamp,
+    nodeIdOf,
+    ZOOM,
+    type Board,
+    type SlotNode as Slot,
+  } from './board.svelte';
   import { prefs } from './prefs.svelte';
   import Dots from './Dots.svelte';
   import FlowBinder from './FlowBinder.svelte';
@@ -53,17 +64,25 @@
     if (!framed || over) show();
   });
   $effect(() => () => clearTimeout(linger));
-  const onMap = (target: EventTarget | null) => !!(target as Element | null)?.closest?.('.svelte-flow__minimap');
+  const onMap = (target: EventTarget | null) =>
+    !!(target as Element | null)?.closest?.('.svelte-flow__minimap');
 
   /** A note let go of outside this canvas goes onto the canvas it was let go over, or over the rest of the layout floats there. */
   function dropped(event: MouseEvent | TouchEvent, id: string) {
     if (board.windows[id]?.type !== 'note' || !element) return;
     const at = 'changedTouches' in event ? event.changedTouches[0] : event;
-    const node = element.querySelector(`.svelte-flow__node[data-id="${CSS.escape(id)}"]`);
-    const under = document.elementsFromPoint(at.clientX, at.clientY).find((found) => !node?.contains(found));
+    const node = element.querySelector(
+      `.svelte-flow__node[data-id="${CSS.escape(id)}"]`,
+    );
+    const under = document
+      .elementsFromPoint(at.clientX, at.clientY)
+      .find((found) => !node?.contains(found));
     const onto = under?.closest<HTMLElement>('.canvas[data-canvas]');
     if (onto === element) return;
-    if (onto?.dataset.canvas) board.move(id, onto.dataset.canvas, 'tab', { at: { x: at.clientX, y: at.clientY } });
+    if (onto?.dataset.canvas)
+      board.move(id, onto.dataset.canvas, 'tab', {
+        at: { x: at.clientX, y: at.clientY },
+      });
     else board.floatOut(id);
   }
 
@@ -77,21 +96,38 @@
    * asking this one to pan after it, and the node it sits in on the outer
    * flow (marked nopan there) is not one of this flow's.
    */
-  const framed = $derived(board.expanded !== canvas.id && !!canvasOf(board.root, canvas.id));
+  const framed = $derived(
+    board.expanded !== canvas.id && !!canvasOf(board.root, canvas.id),
+  );
 
   // The flow keeps the nodes it was given, with what it measured, and hands
   // back each drag and resize, which goes to the board. A child the board
   // left as it was keeps its node, so nothing is measured again.
   let nodes = $state.raw<Slot[]>([]);
-  const same = (a: Tile, b: Tile) => a === b || (a.kind !== 'leaf' && JSON.stringify(a) === JSON.stringify(b));
+  const same = (a: Tile, b: Tile) =>
+    a === b || (a.kind !== 'leaf' && JSON.stringify(a) === JSON.stringify(b));
   $effect.pre(() => {
-    const previous = new Map(untrack(() => nodes).map((node) => [node.id, node]));
+    const previous = new Map(
+      untrack(() => nodes).map((node) => [node.id, node]),
+    );
     let changed = previous.size !== canvas.children.length;
     const next = canvas.children.map((placed): Slot => {
       const id = nodeIdOf(placed);
-      const type = placed.tile.kind === 'leaf' ? board.windows[placed.tile.window]?.type : undefined;
+      const type =
+        placed.tile.kind === 'leaf'
+          ? board.windows[placed.tile.window]?.type
+          : undefined;
       const old = previous.get(id);
-      if (old && old.position.x === placed.x && old.position.y === placed.y && old.width === placed.width && old.height === placed.height && old.zIndex === placed.z && same(old.data.tile, placed.tile)) return old;
+      if (
+        old &&
+        old.position.x === placed.x &&
+        old.position.y === placed.y &&
+        old.width === placed.width &&
+        old.height === placed.height &&
+        old.zIndex === placed.z &&
+        same(old.data.tile, placed.tile)
+      )
+        return old;
       changed = true;
       return {
         ...old,
@@ -101,8 +137,18 @@
         width: placed.width,
         height: placed.height,
         zIndex: placed.z,
-        dragHandle: placed.tile.kind === 'canvas' ? '.canvas-handle' : placed.tile.kind !== 'leaf' ? '.group-handle' : type === 'note' ? '.note-handle' : '.window-handle',
-        data: old && same(old.data.tile, placed.tile) ? old.data : { tile: placed.tile, board },
+        dragHandle:
+          placed.tile.kind === 'canvas'
+            ? '.canvas-handle'
+            : placed.tile.kind !== 'leaf'
+              ? '.group-handle'
+              : type === 'note'
+                ? '.note-handle'
+                : '.window-handle',
+        data:
+          old && same(old.data.tile, placed.tile)
+            ? old.data
+            : { tile: placed.tile, board },
       };
     });
     if (changed) nodes = next;
@@ -118,7 +164,10 @@
     if (hand) {
       event.stopPropagation();
       board.centreOn(at, JUMP_ZOOM, canvas.id);
-    } else if ((event.target as HTMLElement).classList.contains('svelte-flow__pane')) board.noteAt(at, canvas.id);
+    } else if (
+      (event.target as HTMLElement).classList.contains('svelte-flow__pane')
+    )
+      board.noteAt(at, canvas.id);
   }
   /**
    * How tall, in physical pixels, a window's text must be on this screen for the
@@ -132,18 +181,33 @@
   function readableAt(under: Element | null): boolean {
     const id = under?.closest<HTMLElement>('.window-slot')?.dataset.id;
     const text = prefs.text.own ? prefs.text.canvas : prefs.text.ui;
-    return text * drawn.zoom * (id ? board.windowZoom(id) : 1) * devicePixelRatio >= LEGIBLE_PX;
+    return (
+      text * drawn.zoom * (id ? board.windowZoom(id) : 1) * devicePixelRatio >=
+      LEGIBLE_PX
+    );
   }
 
   /** What an up-down scroll over `under` moves: the innermost box with room that way, else the window's own scroller. */
-  function scrollerAt(under: HTMLElement | null, dy: number): HTMLElement | null {
+  function scrollerAt(
+    under: HTMLElement | null,
+    dy: number,
+  ): HTMLElement | null {
     if (!readableAt(under)) return null;
     let fallback: HTMLElement | null = null;
-    for (let box = under; box && !box.classList.contains('window-slot'); box = box.parentElement) {
+    for (
+      let box = under;
+      box && !box.classList.contains('window-slot');
+      box = box.parentElement
+    ) {
       if (box.scrollHeight <= box.clientHeight + 1) continue;
       const overflow = getComputedStyle(box).overflowY;
       if (overflow !== 'auto' && overflow !== 'scroll') continue;
-      if (dy < 0 ? box.scrollTop > 0 : box.scrollTop + box.clientHeight < box.scrollHeight - 1) return box;
+      if (
+        dy < 0
+          ? box.scrollTop > 0
+          : box.scrollTop + box.clientHeight < box.scrollHeight - 1
+      )
+        return box;
       if (box.classList.contains('nowheel')) fallback ??= box;
     }
     return fallback;
@@ -153,16 +217,28 @@
   function scrollsSideways(event: WheelEvent, under: Element | null) {
     if (!readableAt(under)) return false;
     for (const target of event.composedPath()) {
-      if (!(target instanceof HTMLElement) || target.classList.contains('window-slot')) break;
+      if (
+        !(target instanceof HTMLElement) ||
+        target.classList.contains('window-slot')
+      )
+        break;
       const overflow = getComputedStyle(target).overflowX;
-      if ((overflow === 'auto' || overflow === 'scroll') && target.scrollWidth > target.clientWidth + 1) return true;
+      if (
+        (overflow === 'auto' || overflow === 'scroll') &&
+        target.scrollWidth > target.clientWidth + 1
+      )
+        return true;
     }
     return false;
   }
 
   let hand = $state(false);
   let panning = $state<{ x: number; y: number } | null>(null);
-  let carrying = $state<{ id: string; pointer: { x: number; y: number }; from: { x: number; y: number } } | null>(null);
+  let carrying = $state<{
+    id: string;
+    pointer: { x: number; y: number };
+    from: { x: number; y: number };
+  } | null>(null);
   // Flow caches edge layers by edge/node identity. Refresh the edges with the
   // flag too: ending an Alt-drag changes no node, but must lower its links.
   const connectors = $derived({
@@ -179,11 +255,20 @@
   }
 
   function typing(target: EventTarget | null) {
-    return !!(target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+    return !!(target as HTMLElement | null)?.closest(
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+    );
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.key !== ' ' || typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.key !== ' ' ||
+      typing(event.target) ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
     // Held, not typed: no scrolling the page or pressing the focused button.
     event.preventDefault();
     hand = true;
@@ -195,12 +280,22 @@
 
   function grab(event: PointerEvent) {
     if (!here(event.target)) return;
-    const hit = event.button === 0 ? (event.target as Element | null)?.closest<HTMLElement>('.svelte-flow__node') : null;
+    const hit =
+      event.button === 0
+        ? (event.target as Element | null)?.closest<HTMLElement>(
+            '.svelte-flow__node',
+          )
+        : null;
     const frame = hit && event.altKey && !hand ? hit : null;
-    const node = frame && nodes.find((candidate) => candidate.id === frame.dataset.id);
+    const node =
+      frame && nodes.find((candidate) => candidate.id === frame.dataset.id);
     // The middle button over a card belongs to the card (its links, the
     // browser's autoscroll), so only the empty canvas pans from it.
-    if (event.button === 1 && (event.target as Element).closest('.svelte-flow__node')) return;
+    if (
+      event.button === 1 &&
+      (event.target as Element).closest('.svelte-flow__node')
+    )
+      return;
     if (!(event.button === 1 || (hand && event.button === 0) || node)) return;
     // Taken before Svelte Flow or a window sees it, so nothing drags, selects or autoscrolls.
     event.preventDefault();
@@ -215,12 +310,22 @@
     if (carrying) {
       const { pointer, from } = carrying;
       const zoom = drawn.zoom;
-      board.place(carrying.id, { x: from.x + (event.clientX - pointer.x) / zoom, y: from.y + (event.clientY - pointer.y) / zoom });
+      board.place(carrying.id, {
+        x: from.x + (event.clientX - pointer.x) / zoom,
+        y: from.y + (event.clientY - pointer.y) / zoom,
+      });
       return;
     }
     if (!panning) return;
     const { x, y, zoom } = drawn;
-    board.setView({ x: x + event.clientX - panning.x, y: y + event.clientY - panning.y, zoom }, canvas.id);
+    board.setView(
+      {
+        x: x + event.clientX - panning.x,
+        y: y + event.clientY - panning.y,
+        zoom,
+      },
+      canvas.id,
+    );
     panning = { x: event.clientX, y: event.clientY };
   }
 
@@ -246,7 +351,8 @@
     const wheel = (event: WheelEvent) => {
       if (!here(event.target)) return;
       const rect = element!.getBoundingClientRect();
-      const under = (document.elementFromPoint(event.clientX, event.clientY) ?? event.target) as HTMLElement | null;
+      const under = (document.elementFromPoint(event.clientX, event.clientY) ??
+        event.target) as HTMLElement | null;
       if (event.altKey) {
         const slot = under?.closest<HTMLElement>('.window-slot');
         if (slot?.dataset.id) {
@@ -260,7 +366,11 @@
         // A readable window that zooms itself (a trace's timeline) takes the pinch.
         if (readable && under?.closest('.zooms-itself')) return;
         event.preventDefault();
-        board.zoomAt(zoomFactor(event), { x: event.clientX - rect.left, y: event.clientY - rect.top }, canvas.id);
+        board.zoomAt(
+          zoomFactor(event),
+          { x: event.clientX - rect.left, y: event.clientY - rect.top },
+          canvas.id,
+        );
         return;
       }
       // A menu floating over the canvas, or a view that pans and zooms itself (the agents tree), keeps
@@ -270,13 +380,23 @@
       lastWheel = event.timeStamp;
       const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
       if (!vertical && readable && under?.closest('.zooms-itself')) return;
-      if (!vertical && gesture !== 'canvas' && scrollsSideways(event, under)) return;
-      const scroller = gesture === 'canvas' ? null : scrollerAt(under, event.deltaY);
+      if (!vertical && gesture !== 'canvas' && scrollsSideways(event, under))
+        return;
+      const scroller =
+        gesture === 'canvas' ? null : scrollerAt(under, event.deltaY);
       // A two-finger scroll over a window often starts with a 1-2 px sideways wobble as
       // both fingers land; calling preventDefault on that first event cancels native
       // scrolling of the window for the whole gesture.
-      if (scroller && (gesture === 'scroller' || gesture === 'stuck' || vertical || Math.abs(event.deltaX) <= 6)) {
-        const scale = scroller.clientHeight ? scroller.getBoundingClientRect().height / scroller.clientHeight : 1;
+      if (
+        scroller &&
+        (gesture === 'scroller' ||
+          gesture === 'stuck' ||
+          vertical ||
+          Math.abs(event.deltaX) <= 6)
+      ) {
+        const scale = scroller.clientHeight
+          ? scroller.getBoundingClientRect().height / scroller.clientHeight
+          : 1;
         const by = pixels(event, event.deltaY) / scale;
         if (gesture === 'stuck') {
           event.preventDefault();
@@ -289,7 +409,10 @@
         // moves; when a frame passes with room to scroll and no movement, the rest of that
         // gesture is moved here, by the fingers' own deltas.
         const from = scroller.scrollTop;
-        const room = by < 0 ? from > 0 : from + scroller.clientHeight < scroller.scrollHeight - 1;
+        const room =
+          by < 0
+            ? from > 0
+            : from + scroller.clientHeight < scroller.scrollHeight - 1;
         if (room && by)
           requestAnimationFrame(() =>
             requestAnimationFrame(() => {
@@ -303,7 +426,10 @@
       gesture = 'canvas';
       event.preventDefault();
       const { x, y, zoom } = board.shownOf(canvas.id);
-      board.setView({ x: x - event.deltaX, y: y - event.deltaY, zoom }, canvas.id);
+      board.setView(
+        { x: x - event.deltaX, y: y - event.deltaY, zoom },
+        canvas.id,
+      );
     };
     // Two fingers on a touch screen, over the canvas or a window: the spot between them
     // stays under them while their spread zooms the view and their travel pans it. One
@@ -311,18 +437,29 @@
     // Until every finger lifts, moves go no further, so the finger left behind when the
     // other lifts does not start a drag. Lifts still do: Svelte Flow saw the first finger
     // land, and must see it go.
-    let pinch: { distance: number; mid: { x: number; y: number }; view: { x: number; y: number; zoom: number } } | null = null;
+    let pinch: {
+      distance: number;
+      mid: { x: number; y: number };
+      view: { x: number; y: number; zoom: number };
+    } | null = null;
     const spread = (touches: TouchList) => {
       const [a, b] = [touches[0], touches[1]];
       const rect = element!.getBoundingClientRect();
       return {
         distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
-        mid: { x: (a.clientX + b.clientX) / 2 - rect.left, y: (a.clientY + b.clientY) / 2 - rect.top },
+        mid: {
+          x: (a.clientX + b.clientX) / 2 - rect.left,
+          y: (a.clientY + b.clientY) / 2 - rect.top,
+        },
       };
     };
     const touch = (event: TouchEvent) => {
       if (!pinch && !here(event.target)) return;
-      if (event.type === 'touchstart' && event.touches.length === 2) pinch = { ...spread(event.touches), view: { ...board.shownOf(canvas.id) } };
+      if (event.type === 'touchstart' && event.touches.length === 2)
+        pinch = {
+          ...spread(event.touches),
+          view: { ...board.shownOf(canvas.id) },
+        };
       if (!pinch) return;
       if (event.type === 'touchstart' || event.type === 'touchmove') {
         if (event.cancelable) event.preventDefault();
@@ -331,22 +468,38 @@
       if (event.type === 'touchmove' && event.touches.length >= 2) {
         const now = spread(event.touches);
         const { view } = pinch;
-        const zoom = clamp((view.zoom * now.distance) / pinch.distance, { min: ZOOM.min * scale, max: ZOOM.max * scale });
-        const at = { x: (pinch.mid.x - view.x) / view.zoom, y: (pinch.mid.y - view.y) / view.zoom };
-        board.setView({ x: now.mid.x - at.x * zoom, y: now.mid.y - at.y * zoom, zoom }, canvas.id);
+        const zoom = clamp((view.zoom * now.distance) / pinch.distance, {
+          min: ZOOM.min * scale,
+          max: ZOOM.max * scale,
+        });
+        const at = {
+          x: (pinch.mid.x - view.x) / view.zoom,
+          y: (pinch.mid.y - view.y) / view.zoom,
+        };
+        board.setView(
+          { x: now.mid.x - at.x * zoom, y: now.mid.y - at.y * zoom, zoom },
+          canvas.id,
+        );
       }
       if (event.touches.length === 0) pinch = null;
     };
     // Safari's own pinch would zoom the whole page instead, from the top bar or the sidebar too.
     const noPageZoom = (event: Event) => event.preventDefault();
-    const touchTypes = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
-    for (const type of touchTypes) element.addEventListener(type, touch, { passive: false, capture: true });
+    const touchTypes = [
+      'touchstart',
+      'touchmove',
+      'touchend',
+      'touchcancel',
+    ] as const;
+    for (const type of touchTypes)
+      element.addEventListener(type, touch, { passive: false, capture: true });
     document.addEventListener('gesturestart', noPageZoom);
     document.addEventListener('gesturechange', noPageZoom);
     element.addEventListener('wheel', wheel, { passive: false, capture: true });
     element.addEventListener('pointerdown', grab, { capture: true });
     return () => {
-      for (const type of touchTypes) element?.removeEventListener(type, touch, { capture: true });
+      for (const type of touchTypes)
+        element?.removeEventListener(type, touch, { capture: true });
       document.removeEventListener('gesturestart', noPageZoom);
       document.removeEventListener('gesturechange', noPageZoom);
       element?.removeEventListener('wheel', wheel, { capture: true });
@@ -355,7 +508,11 @@
   });
 </script>
 
-<svelte:window onkeydown={keydown} onkeyup={keyup} onblur={() => (hand = false)} />
+<svelte:window
+  onkeydown={keydown}
+  onkeyup={keyup}
+  onblur={() => (hand = false)}
+/>
 
 <div
   class="canvas"
@@ -377,19 +534,22 @@
   onpointerenter={() => nested && ((over = true), hold())}
   onpointerleave={() => {
     if (board.pointed === canvas.id) board.pointed = null;
-    if (over) (over = false), show();
+    if (over) ((over = false), show());
   }}
   onpointerover={(event) => {
     if (here(event.target)) board.pointed = canvas.id;
     if (onMap(event.target)) hold();
   }}
-  onpointerout={(event) => onMap(event.target) && !onMap(event.relatedTarget) && show()}
+  onpointerout={(event) =>
+    onMap(event.target) && !onMap(event.relatedTarget) && show()}
   role="presentation"
 >
   <!-- Its own provider: a flow on a canvas would otherwise find the outer flow's, and fail as it goes. -->
   <SvelteFlowProvider>
     <SvelteFlow
-      bind:nodes={() => nodes, (next) => ((nodes = next), board.arrange(canvas.id, next))}
+      bind:nodes={
+        () => nodes, (next) => ((nodes = next), board.arrange(canvas.id, next))
+      }
       edges={connectors.edges}
       {nodeTypes}
       colorMode={prefs.resolved}
@@ -410,18 +570,36 @@
       elevateEdgesOnSelect={connectors.elevateEdgesOnSelect}
       proOptions={{ hideAttribution: true }}
       onmove={(_, viewport) => board.moved(canvas.id, viewport)}
-      onnodedragstop={({ event, targetNode }) => targetNode && dropped(event, targetNode.id)}
+      onnodedragstop={({ event, targetNode }) =>
+        targetNode && dropped(event, targetNode.id)}
     >
       {#if prefs.dots}
         <Dots gap={36} size={3} />
       {/if}
       {#if canvas.map}
-        <MiniMap position="bottom-right" pannable zoomable={false} width={mapWidth} height={Math.round((mapWidth * 104) / 168)} nodeBorderRadius={6} bgColor="var(--surface)" nodeColor="var(--minimap-window)" maskColor="var(--minimap-mask)" />
+        <MiniMap
+          position="bottom-right"
+          pannable
+          zoomable={false}
+          width={mapWidth}
+          height={Math.round((mapWidth * 104) / 168)}
+          nodeBorderRadius={6}
+          bgColor="var(--surface)"
+          nodeColor="var(--minimap-window)"
+          maskColor="var(--minimap-mask)"
+        />
       {/if}
       <FlowBinder {board} canvas={canvas.id} />
     </SvelteFlow>
   </SvelteFlowProvider>
-  <CanvasControls {board} {canvas} {shown} bind:width={mapWidth} onenter={hold} onleave={show} />
+  <CanvasControls
+    {board}
+    {canvas}
+    {shown}
+    bind:width={mapWidth}
+    onenter={hold}
+    onleave={show}
+  />
 </div>
 
 <style>
@@ -449,12 +627,16 @@
     user-select: none;
   }
   .canvas :global(.svelte-flow__minimap) {
-    transition: opacity 160ms ease, visibility 0s;
+    transition:
+      opacity 160ms ease,
+      visibility 0s;
   }
   .quiet :global(.svelte-flow__minimap) {
     visibility: hidden;
     opacity: 0;
-    transition: opacity 600ms ease, visibility 0s linear 600ms;
+    transition:
+      opacity 600ms ease,
+      visibility 0s linear 600ms;
   }
   @media (prefers-reduced-motion: reduce) {
     .canvas :global(.svelte-flow__minimap) {

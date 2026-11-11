@@ -4,6 +4,8 @@
 -export([run/1]).
 
 run(Fun) ->
-    try {ok, Fun()}
-    catch Class:Reason -> {error, iolist_to_binary(io_lib:format("~p: ~P", [Class, Reason, 12]))}
+    try
+        {ok, Fun()}
+    catch
+        Class:Reason -> {error, iolist_to_binary(io_lib:format("~p: ~P", [Class, Reason, 12]))}
     end.

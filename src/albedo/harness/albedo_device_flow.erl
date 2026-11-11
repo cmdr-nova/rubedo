@@ -38,12 +38,27 @@ start(Spec) ->
     case request(Spec, maps:get(code_path, Spec), maps:get(code_form, Spec)) of
         {ok, 200, Response} ->
             case decode(Response) of
-                #{<<"device_code">> := <<_, _/binary>> = DeviceCode,
-                  <<"user_code">> := <<_, _/binary>> = UserCode} = Started ->
-                    ExpiresIn = positive_int(maps:get(<<"expires_in">>, Started,
-                                                    ?DEFAULT_EXPIRES_S), ?DEFAULT_EXPIRES_S),
-                    Interval = positive_int(maps:get(<<"interval">>, Started,
-                                                    ?DEFAULT_INTERVAL_S), ?DEFAULT_INTERVAL_S) * 1000,
+                #{
+                    <<"device_code">> := <<_, _/binary>> = DeviceCode,
+                    <<"user_code">> := <<_, _/binary>> = UserCode
+                } = Started ->
+                    ExpiresIn = positive_int(
+                        maps:get(
+                            <<"expires_in">>,
+                            Started,
+                            ?DEFAULT_EXPIRES_S
+                        ),
+                        ?DEFAULT_EXPIRES_S
+                    ),
+                    Interval =
+                        positive_int(
+                            maps:get(
+                                <<"interval">>,
+                                Started,
+                                ?DEFAULT_INTERVAL_S
+                            ),
+                            ?DEFAULT_INTERVAL_S
+                        ) * 1000,
                     Deadline = erlang:system_time(millisecond) + ExpiresIn * 1000,
                     Url = verification_url(Started, Server),
                     Instructions = (maps:get(instructions, Spec))(UserCode, Url),
@@ -75,13 +90,15 @@ verification_url(Started, Server) ->
 
 absolute(Url, Server) ->
     case uri_string:parse(Url) of
-        #{scheme := Scheme, host := Host}
-          when (Scheme =:= <<"http">> orelse Scheme =:= <<"https">>), Host =/= <<>> ->
+        #{scheme := Scheme, host := Host} when
+            (Scheme =:= <<"http">> orelse Scheme =:= <<"https">>), Host =/= <<>>
+        ->
             Url;
         _ ->
             case {uri_string:parse(Server), uri_string:parse(Url)} of
-                {#{scheme := Scheme, host := Host} = Base, Rel}
-                  when (Scheme =:= <<"http">> orelse Scheme =:= <<"https">>), Host =/= <<>> ->
+                {#{scheme := Scheme, host := Host} = Base, Rel} when
+                    (Scheme =:= <<"http">> orelse Scheme =:= <<"https">>), Host =/= <<>>
+                ->
                     join_base(Base, Rel);
                 _ ->
                     Server
@@ -91,24 +108,27 @@ absolute(Url, Server) ->
 join_base(Base, Rel) ->
     Scheme = maps:get(scheme, Base),
     Host = maps:get(host, Base),
-    Port = case maps:find(port, Base) of
-        {ok, Number} when is_integer(Number) -> [":", integer_to_binary(Number)];
-        _ -> []
-    end,
+    Port =
+        case maps:find(port, Base) of
+            {ok, Number} when is_integer(Number) -> [":", integer_to_binary(Number)];
+            _ -> []
+        end,
     BasePath = maps:get(path, Base, <<>>),
     RelPath = maps:get(path, Rel, <<>>),
-    Path = case RelPath of
-        <<"/", _/binary>> ->
-            RelPath;
-        <<>> ->
-            BasePath;
-        _ ->
-            <<BasePath/binary, "/", RelPath/binary>>
-    end,
-    Query = case maps:find(query, Rel) of
-        {ok, Value} when is_binary(Value), Value =/= <<>> -> ["?", Value];
-        _ -> []
-    end,
+    Path =
+        case RelPath of
+            <<"/", _/binary>> ->
+                RelPath;
+            <<>> ->
+                BasePath;
+            _ ->
+                <<BasePath/binary, "/", RelPath/binary>>
+        end,
+    Query =
+        case maps:find(query, Rel) of
+            {ok, Value} when is_binary(Value), Value =/= <<>> -> ["?", Value];
+            _ -> []
+        end,
     iolist_to_binary([Scheme, "://", Host, Port, Path, Query]).
 
 %% Poll until the person approves. GitHub answers 200 with an error code; RFC
@@ -128,8 +148,15 @@ poll(Spec, DeviceCode, IntervalMs, Deadline, Progress) ->
                 {ok, 200, Response} ->
                     answered(Spec, Response, DeviceCode, IntervalMs, Deadline, Progress);
                 {ok, Status, Response} when Status =:= 400; Status =:= 428 ->
-                    answered(Spec, Response, DeviceCode, IntervalMs, Deadline, Progress,
-                             Status);
+                    answered(
+                        Spec,
+                        Response,
+                        DeviceCode,
+                        IntervalMs,
+                        Deadline,
+                        Progress,
+                        Status
+                    );
                 {ok, Status, Response} ->
                     {error, albedo_http:failure(<<"Device token exchange">>, Status, Response)};
                 {error, Reason} ->
@@ -151,10 +178,11 @@ answered(Spec, Response, DeviceCode, IntervalMs, Deadline, Progress, Status) ->
             poll(Spec, DeviceCode, IntervalMs, Deadline, Progress);
         #{<<"error">> := <<"slow_down">>} = Slow ->
             Next = positive_int(maps:get(<<"interval">>, Slow, 0), 0),
-            Wait = case Next of
-                0 -> IntervalMs + ?SLOW_DOWN_MS;
-                Seconds -> max(Seconds * 1000, IntervalMs + ?SLOW_DOWN_MS)
-            end,
+            Wait =
+                case Next of
+                    0 -> IntervalMs + ?SLOW_DOWN_MS;
+                    Seconds -> max(Seconds * 1000, IntervalMs + ?SLOW_DOWN_MS)
+                end,
             poll(Spec, DeviceCode, Wait, Deadline, Progress);
         #{<<"error">> := <<"expired_token">>} ->
             {error, <<"The device code expired; start the sign-in again.">>};
@@ -173,10 +201,16 @@ request(Spec, Path, Fields) ->
     Headers = maps:get(headers, Spec),
     case maps:get(encoding, Spec) of
         json ->
-            albedo_http:fetch(post, Url, Headers, {"application/json", json:encode(maps:from_list(Fields))});
+            albedo_http:fetch(
+                post, Url, Headers, {"application/json", json:encode(maps:from_list(Fields))}
+            );
         _ ->
-            albedo_http:fetch(post, Url, Headers,
-                              {"application/x-www-form-urlencoded", urlencode(Fields)})
+            albedo_http:fetch(
+                post,
+                Url,
+                Headers,
+                {"application/x-www-form-urlencoded", urlencode(Fields)}
+            )
     end.
 
 urlencode(Pairs) ->
@@ -189,7 +223,11 @@ trim(Url) ->
     string:trim(binary(Url), trailing, "/").
 
 decode(Body) ->
-    try json:decode(iolist_to_binary(Body)) catch _:_ -> invalid end.
+    try
+        json:decode(iolist_to_binary(Body))
+    catch
+        _:_ -> invalid
+    end.
 
 positive_int(Value, _) when is_integer(Value), Value > 0 -> Value;
 positive_int(Value, _) when is_float(Value), Value > 0 -> round(Value);

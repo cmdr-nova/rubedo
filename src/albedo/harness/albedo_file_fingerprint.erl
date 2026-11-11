@@ -14,12 +14,19 @@ fingerprint(Path, MaximumBytes) ->
     case file:read_file_info(Path) of
         {ok, #file_info{type = regular} = Info} ->
             {file_identity(Info), hash_contents(Path, MaximumBytes)};
-        Other -> Other
+        Other ->
+            Other
     end.
 
 %% Reading a catalog must not change its revision through access time.
-file_identity(#file_info{type = Type, size = Size, mtime = Modified,
-                         ctime = Changed, inode = Inode, mode = Mode}) ->
+file_identity(#file_info{
+    type = Type,
+    size = Size,
+    mtime = Modified,
+    ctime = Changed,
+    inode = Inode,
+    mode = Mode
+}) ->
     {Type, Size, Modified, Changed, Inode, Mode}.
 
 hash_contents(Path, MaximumBytes) ->
@@ -31,5 +38,6 @@ hash_contents(Path, MaximumBytes) ->
             after
                 file:close(Io)
             end;
-        Error -> Error
+        Error ->
+            Error
     end.

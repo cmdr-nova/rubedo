@@ -1,4 +1,5 @@
-/* Counts bytes written to regular files, per file, for test/perf/measurement.py.
+/* Counts bytes written to regular files, per file, for
+ * test/perf/measurement.py.
  *
  * Preloaded into a measured daemon (LD_PRELOAD), it adds the bytes each write
  * call returns to a slot in a table shared by every process of the tree: a
@@ -32,22 +33,27 @@ static struct slot *table;
 
 __attribute__((constructor)) static void attach(void) {
   const char *name = getenv("ALBEDO_PERF_WRITES");
-  if (!name || table) return;
+  if (!name || table)
+    return;
   int fd = open(name, O_RDWR | O_CLOEXEC);
-  if (fd < 0) return;
+  if (fd < 0)
+    return;
   void *map = mmap(NULL, SLOTS * sizeof(struct slot), PROT_READ | PROT_WRITE,
                    MAP_SHARED, fd, 0);
   close(fd);
-  if (map != MAP_FAILED) table = map;
+  if (map != MAP_FAILED)
+    table = map;
 }
 
 static void count(int fd, ssize_t written) {
   struct stat st;
-  if (!table || written <= 0 || fstat(fd, &st) || !S_ISREG(st.st_mode)) return;
+  if (!table || written <= 0 || fstat(fd, &st) || !S_ISREG(st.st_mode))
+    return;
   unsigned long long key =
       (unsigned long long)st.st_ino ^
       ((unsigned long long)st.st_dev * 0x9E3779B97F4A7C15ULL);
-  if (!key) key = 1; /* 0 marks a free slot */
+  if (!key)
+    key = 1; /* 0 marks a free slot */
   for (unsigned i = 0; i < SLOTS; i++) {
     struct slot *slot = &table[(key + i) % SLOTS];
     unsigned long long seen = __atomic_load_n(&slot->key, __ATOMIC_ACQUIRE);
@@ -75,9 +81,10 @@ static void count(int fd, ssize_t written) {
   }
 }
 
-#define REAL(name) \
-  static __typeof__(name) *real; \
-  if (!real) real = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
+#define REAL(name)                                                             \
+  static __typeof__(name) *real;                                               \
+  if (!real)                                                                   \
+  real = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
 
 ssize_t write(int fd, const void *buffer, size_t size) {
   REAL(write);
