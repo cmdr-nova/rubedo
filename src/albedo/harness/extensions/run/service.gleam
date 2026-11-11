@@ -33,18 +33,6 @@ pub fn operation() -> client_api.Operation {
   )
 }
 
-pub fn handle(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon.home, path, req) {
-    Ok(value) -> value
-    Error(error) -> api.fail(error)
-  }
-}
-
 fn failure(detail: String) -> api.Failure {
   case detail {
     "session unavailable" -> api.failure("session not found")
@@ -88,16 +76,12 @@ fn from_book(
   }
 }
 
-fn dispatch(
-  home: String,
+pub fn dispatch(
+  daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use events <- result.try(api.wants_events(req))
-  use _ <- result.try(case events {
-    True -> Error(api.Failure(406, "not_acceptable", "jobs use JSON"))
-    False -> Ok(Nil)
-  })
+  let home = daemon.home
   use parameters <- result.try(
     api.parameters(req, case path {
       ["sessions", _, "jobs", _, "output"] -> ["offset", "limit"]

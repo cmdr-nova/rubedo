@@ -8,6 +8,7 @@ import gleam/http
 
 import albedo/harness/command.{Argument}
 import albedo/harness/extension
+import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence.{type Presence, Gone}
 import albedo/harness/extensions/links/service
@@ -60,10 +61,7 @@ pub fn extension() -> extension.Extension {
           ),
         ),
       ]),
-      extension.ServicePlugin(extension.Service(
-        fn(_, _) { extension.Admission(extension.DaemonToken, 65_536) },
-        service.handle,
-      )),
+      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.ManagedPlugin(fn(storage, _, workspace) {
         Ok(
           extension.Managed(

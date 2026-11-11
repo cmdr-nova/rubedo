@@ -2,6 +2,7 @@ import albedo/daemon/store
 import albedo/harness/client_api
 import albedo/harness/command.{Argument}
 import albedo/harness/extension as harness_extension
+import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/migrations/cwd
 import albedo/harness/extensions/work/rpc
@@ -58,11 +59,9 @@ pub fn extension() -> harness_extension.Extension {
         ),
       ]),
       harness_extension.GlancePlugin(service.sidebar, service.resource_url),
-      harness_extension.ServicePlugin(harness_extension.Service(
-        fn(_, _) {
-          harness_extension.Admission(harness_extension.DaemonToken, 65_536)
-        },
-        service.handle,
+      harness_extension.ServicePlugin(http_service.json(
+        65_536,
+        service.dispatch,
       )),
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
         cwd.apply,

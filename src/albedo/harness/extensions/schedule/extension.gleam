@@ -2,6 +2,7 @@ import albedo/daemon/store
 import albedo/harness/client_api
 import albedo/harness/command.{Argument, Command, Data}
 import albedo/harness/extension
+import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/schedule/ledger
 import albedo/harness/extensions/schedule/migrations/revision
 import albedo/harness/page
@@ -42,10 +43,7 @@ pub fn extension() -> extension.Extension {
       ]),
       extension.GlancePlugin(service.sidebar, service.resource_url),
       extension.MigrationPlugin(extension.SchemaMigration(revision.apply)),
-      extension.ServicePlugin(extension.Service(
-        fn(_, _) { extension.Admission(extension.DaemonToken, 65_536) },
-        service.handle,
-      )),
+      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.CleanPlugin(fn(db, session) {
         store.forget_session(db, ["schedules"], session)
       }),

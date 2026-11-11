@@ -14,6 +14,7 @@ import albedo/daemon/note
 import albedo/daemon/session_notes
 import albedo/daemon/store
 import albedo/harness/extension
+import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/agents/resources
 import albedo/harness/extensions/agents/service
 import albedo/harness/extensions/agents/sessions
@@ -42,10 +43,7 @@ pub fn extension() -> extension.Extension {
     "Spawn child agents, watch your family, and close children you are done with.",
     ["python", "mail"],
     [
-      extension.ServicePlugin(extension.Service(
-        fn(_, _) { extension.Admission(extension.DaemonToken, 65_536) },
-        service.handle,
-      )),
+      extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.ToolPlugin(instructions, [], ["agents"], [
         #("agents", fn(context: host.Context, method, args) {
           handle(

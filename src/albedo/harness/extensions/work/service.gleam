@@ -20,18 +20,6 @@ import gleam/string
 import gleam/uri
 import mist
 
-pub fn handle(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(reply) -> reply
-    Error(failure) -> api.fail(failure)
-  }
-}
-
 fn failure(error: work.Error) -> api.Failure {
   case error {
     work.Invalid("remove its sub-items first" as detail) ->
@@ -44,16 +32,11 @@ fn failure(error: work.Error) -> api.Failure {
   }
 }
 
-fn dispatch(
+pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use events <- result.try(api.wants_events(req))
-  use _ <- result.try(case events {
-    True -> Error(api.Failure(406, "not_acceptable", "work resources use JSON"))
-    False -> Ok(Nil)
-  })
   use query <- result.try(
     api.parameters(req, case req.method, path {
       Get, ["items"] -> ["workspace", "limit", "next"]

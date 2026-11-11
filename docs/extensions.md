@@ -34,6 +34,18 @@ For calls inside Python cells, use [`albedo_plugins.hook`](../priv/python/albedo
 
 For command-hook configuration, inspect the parser in [`albedo_hook_command.py`](../priv/python/albedo_hook_command.py). The [hook reference](../robot-docs/hooks.md#command-hooks) describes command execution and failure behavior. Command hooks are not a fail-closed security boundary.
 
+## Expose a JSON service
+
+For a buffered JSON API authenticated with the daemon token, import [`harness/extension/service`](../src/albedo/harness/extension/service.gleam) as `http_service`. Add its result to the extension's plugin list:
+
+```gleam
+extension.ServicePlugin(http_service.json(65_536, service.dispatch))
+```
+
+Choose a body limit for the service's operations. Implement `service.dispatch(daemon, path, request)` with a `Result(Response(mist.ResponseData), http_api.Failure)` return value. Keep route matching, query and body decoding, and domain error mapping there. Follow the [work service](../src/albedo/harness/extensions/work/service.gleam) and reuse the decoders in [`http_api`](../src/albedo/daemon/http_api.gleam).
+
+Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for negotiation and admission behavior. Use `extension.Service` directly when routes need streaming, non-JSON responses, different authentication, or different body limits per route.
+
 ## Register and check the extension
 
 Add the constructor to [`extensions.declared`](../src/albedo/harness/extensions.gleam). Set its default selection there only if the feature should be enabled by default. Keep discovery read-only and ensure failed preparation leaves no callable contributions from the rejected bundle.

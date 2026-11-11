@@ -14,19 +14,7 @@ import gleam/result
 import gleam/uri
 import mist
 
-pub fn handle(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(response) -> response
-    Error(error) -> api.fail(error)
-  }
-}
-
-fn dispatch(
+pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),

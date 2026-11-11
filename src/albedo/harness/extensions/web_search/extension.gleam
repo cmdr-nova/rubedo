@@ -5,6 +5,7 @@
 import albedo/harness/client_api
 import albedo/harness/command
 import albedo/harness/extension
+import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/web_search/order
 import albedo/harness/extensions/web_search/service
 import albedo/harness/host
@@ -49,14 +50,7 @@ pub fn extension() -> extension.Extension {
           ),
         ),
       ]),
-      extension.ServicePlugin(
-        extension.Service(
-          fn(_, _) { extension.Admission(extension.DaemonToken, 4096) },
-          fn(daemon, path, req, _) {
-            service.handle(daemon.searches(), path, req)
-          },
-        ),
-      ),
+      extension.ServicePlugin(http_service.json(4096, service.dispatch)),
     ],
     extension.no_initialise,
   )

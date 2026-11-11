@@ -22,24 +22,12 @@ import gleam/option.{None, Some}
 import gleam/result
 import mist
 
-pub fn handle(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(value) -> http_api.reply(200, value)
-    Error(failure) -> http_api.fail(failure)
-  }
-}
-
 /// `POST /sessions/{id}/{op}` with a handle call's own arguments.
-fn dispatch(
+pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
-) -> Result(json.Json, http_api.Failure) {
+) -> Result(response.Response(mist.ResponseData), http_api.Failure) {
   case req.method, path {
     Post, ["sessions", target, op] -> {
       use args <- result.try(
@@ -50,6 +38,7 @@ fn dispatch(
         |> result.replace_error(http_api.invalid("the body must be JSON")),
       )
       act(daemon.ledger, "", target, op, args)
+      |> result.map(http_api.reply(200, _))
       |> result.map_error(http_api.Failure(422, "agents_refused", _))
     }
     _, _ -> Error(http_api.Failure(404, "not_found", "no such agents route"))

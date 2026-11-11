@@ -18,18 +18,6 @@ import gleam/result
 import gleam/string
 import mist
 
-pub fn handle(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(response) -> response
-    Error(error) -> api.fail(error)
-  }
-}
-
 fn failure(error: ledger.Error) -> api.Failure {
   case error {
     ledger.Invalid(detail) -> api.invalid(detail)
@@ -47,16 +35,11 @@ fn identifier(text: String) -> Result(Int, api.Failure) {
   }
 }
 
-fn dispatch(
+pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use events <- result.try(api.wants_events(req))
-  use _ <- result.try(case events {
-    True -> Error(api.Failure(406, "not_acceptable", "paperclips use JSON"))
-    False -> Ok(Nil)
-  })
   use query <- result.try(
     api.parameters(req, case req.method, path {
       Get, ["items"] -> ["limit", "next"]

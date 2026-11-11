@@ -10,6 +10,7 @@ import albedo/daemon/store
 import albedo/harness/capabilities
 import albedo/harness/command
 import albedo/harness/extension as harness_extension
+import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/skills/catalog
 import albedo/harness/extensions/skills/loads
 import albedo/harness/extensions/skills/rpc
@@ -41,11 +42,9 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     [
       harness_extension.TransferPlugin(transfer.adapter()),
       harness_extension.GlancePlugin(service.sidebar, service.resource_url),
-      harness_extension.ServicePlugin(harness_extension.Service(
-        fn(_, _) {
-          harness_extension.Admission(harness_extension.DaemonToken, 65_536)
-        },
-        service.handle,
+      harness_extension.ServicePlugin(http_service.json(
+        65_536,
+        service.dispatch,
       )),
       harness_extension.CleanPlugin(fn(db, session) {
         store.forget_session(db, ["skill_loads"], session)

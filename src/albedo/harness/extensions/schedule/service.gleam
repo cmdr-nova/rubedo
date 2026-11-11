@@ -20,18 +20,6 @@ import gleam/string
 import gleam/uri
 import mist
 
-pub fn handle(
-  daemon: extension.Daemon,
-  path: List(String),
-  req: request.Request(BitArray),
-  _live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon, path, req) {
-    Ok(response) -> response
-    Error(error) -> api.fail(error)
-  }
-}
-
 fn failure(error: String) -> api.Failure {
   case error {
     "schedule not found" -> api.Failure(404, "not_found", error)
@@ -47,16 +35,11 @@ fn identifier(text: String) -> Result(Int, api.Failure) {
   }
 }
 
-fn dispatch(
+pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  use events <- result.try(api.wants_events(req))
-  use _ <- result.try(case events {
-    True -> Error(api.Failure(406, "not_acceptable", "schedules use JSON"))
-    False -> Ok(Nil)
-  })
   use query <- result.try(
     api.parameters(req, case req.method, path {
       Get, ["jobs"] -> ["session_id", "limit", "next"]

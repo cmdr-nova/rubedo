@@ -4,8 +4,8 @@
 import albedo/daemon/bus
 import albedo/daemon/http_api as api
 import albedo/harness/client_api
+import albedo/harness/extension
 import albedo/harness/extensions/web_search/order
-import albedo/harness/web_search
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/http.{Get, Post}
@@ -20,31 +20,15 @@ import mist
 
 pub const collection = "/extensions/web-search/providers"
 
-pub fn handle(
-  providers: Result(List(web_search.Provider), String),
-  path: List(String),
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  let response = {
-    use providers <- result.try(
-      providers
-      |> result.map_error(fn(error) {
-        api.Failure(503, "settings_failed", error)
-      }),
-    )
-    dispatch(providers, path, req)
-  }
-  case response {
-    Ok(response) -> response
-    Error(error) -> api.fail(error)
-  }
-}
-
-fn dispatch(
-  providers: List(web_search.Provider),
+pub fn dispatch(
+  daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use providers <- result.try(
+    daemon.searches()
+    |> result.map_error(api.Failure(503, "settings_failed", _)),
+  )
   use ranked <- result.try(
     order.load()
     |> result.map(order.ranked(providers, _))
