@@ -175,6 +175,23 @@ await asyncio.to_thread(fan_out)
 # could interrupt the cell before any thread held it. Allocate only the cap
 # itself: the existing kernel footprint takes RSS over the cap, while leaving
 # room below the allocation limit for imports and the worker stack.
+# Grows past the cap a MiB at a time while most of its time goes to a slice
+# copy, which checks for no signal, so the interrupt lands in the `del` right
+# after it. `del` runs the namespace's own __delitem__, and CPython reports
+# anything raised there as a NameError.
+DELETE_HOG = """
+held = []
+copy = bytearray(4 << 20)
+source = bytes(4 << 20)
+x = 0
+while True:
+    held.append(bytearray(1 << 20))
+    for _ in range(20):
+        copy[:] = source
+        del x
+        x = 0
+"""
+
 STUCK_THREAD = f"""
 import asyncio, mmap, os, threading, time
 print("pid", os.getpid())
@@ -265,6 +282,8 @@ class CellLimitsTests(unittest.TestCase):
                 return python(ODD_SIZE)
             if "oddafter" in user:
                 return python(ODD_AFTER)
+            if "namedrop" in user:
+                return python(DELETE_HOG)
             if "fanout" in user:
                 return python(THREAD_HOG)
             if "stuckthread" in user:
@@ -358,6 +377,11 @@ class CellLimitsTests(unittest.TestCase):
         # recycled when its session rests, and the namespace comes back.
         if "stays above the cap" not in hog["output"]:
             self.assertEqual(before, after, out)
+
+    def test_a_cell_stopped_while_it_deletes_a_name_is_interrupted(self):
+        hog = self.cell("namedrop")
+        self.assertEqual(hog["status"], "interrupted", hog)
+        self.assertIn("kernel memory passed its cap", hog["output"])
 
     def test_a_cell_whose_threads_cannot_be_stopped_restarts_the_kernel(self):
         stuck = self.cell("stuckthread")

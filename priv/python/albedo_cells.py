@@ -760,6 +760,25 @@ def native_output(fd: int) -> None:
         return
 
 
+def interrupt_after(caller: FrameType) -> None:
+    """Raises KeyboardInterrupt in `caller` once the statement it runs has
+    finished: at its next line, or as it returns. A trace that fires once,
+    and then puts back whatever trace the cell had."""
+    previous = sys.gettrace()
+
+    def once(frame: FrameType, event: str, _arg: object) -> object:
+        if frame is not caller:
+            return None
+        if event in ("line", "return"):
+            caller.f_trace = None
+            sys.settrace(previous)
+            raise KeyboardInterrupt()
+        return once
+
+    caller.f_trace = once
+    sys.settrace(lambda *_: None)
+
+
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
     # A job's supervising task inherits the cell's context; the interrupt is
     # for the cell, which the queued cancellation reaches either way.
@@ -779,6 +798,11 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
         if task is not None and not task.cancelling():
             cur = _frame
             while cur is not None:
+                if cur.f_code is Namespace.__delitem__.__code__ and cur.f_back:
+                    # `del name` reports anything __delitem__ raises as a
+                    # NameError and drops it: let the delete finish.
+                    interrupt_after(cur.f_back)
+                    return
                 if cur.f_code is Namespace.__setitem__.__code__:
                     ns = cur.f_locals.get("self")
                     key = cur.f_locals.get("key")
