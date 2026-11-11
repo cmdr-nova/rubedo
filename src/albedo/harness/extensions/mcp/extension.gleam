@@ -265,28 +265,7 @@ fn open_editor(
     extension.preparer(owner),
     extension.runtime_owner(owner),
   ))
-  case decode_definitions(native_definitions(handle)) {
-    Error(error) -> {
-      native_close(handle)
-      Error(error)
-    }
-    Ok(_) -> {
-      let closer = native_closer(handle)
-      Ok(
-        extension.Managed(
-          ..extension.empty(),
-          context: native_context(handle),
-          instructions: binding_instructions,
-          python_modules: ["mcp"],
-          routes: [
-            #("editor_mcp", fn(_, method, args) { route(handle, method, args) }),
-          ],
-          close: fn() { native_close(closer) },
-          adopt: fn() { native_adopt(closer) },
-        ),
-      )
-    }
-  }
+  finish_preparation(handle, "editor_mcp")
 }
 
 fn encode_editor(servers: List(acp.McpServer)) -> String {
@@ -380,15 +359,46 @@ fn prepare(
     extension.preparer(owner),
     extension.runtime_owner(owner),
   ))
+  use prepared <- result.map(finish_preparation(handle, "mcp"))
+  let observer = native_observer(handle)
+  extension.Managed(
+    ..prepared,
+    warnings: list.append(
+      list.map(native_offline(handle), fn(name) {
+        "MCP server '"
+        <> name
+        <> "' is unavailable; its tools join the session once it connects"
+      }),
+      list.map(native_sign_in(handle), fn(name) {
+        "MCP server '"
+        <> name
+        <> "' needs you to sign in; sign in from /mcp and its tools join the session"
+      }),
+    ),
+    observe: fn(session: extension.Session, event) {
+      case event {
+        extension.Stirred -> native_observe(observer, False, session.refresh)
+        extension.TurnEnded(_) ->
+          native_observe(observer, True, session.refresh)
+        _ -> Nil
+      }
+    },
+  )
+}
+
+/// Validates the catalogue before exposing either MCP binding. Failed
+/// validation closes the handle; accepted contributions share its lifecycle.
+fn finish_preparation(
+  handle: Handle,
+  route_name: String,
+) -> Result(extension.Managed, String) {
   case decode_definitions(native_definitions(handle)) {
     Error(error) -> {
       native_close(handle)
       Error(error)
     }
     Ok(_) -> {
-      // A closure that held the whole handle would carry the catalogue into
-      // every process holding the composition.
-      let observer = native_observer(handle)
+      // Lifecycle callbacks need only the process handles, not the catalogue.
       let closer = native_closer(handle)
       Ok(
         extension.Managed(
@@ -397,29 +407,8 @@ fn prepare(
           instructions: binding_instructions,
           python_modules: ["mcp"],
           routes: [
-            #("mcp", fn(_, method, args) { route(handle, method, args) }),
+            #(route_name, fn(_, method, args) { route(handle, method, args) }),
           ],
-          warnings: list.append(
-            list.map(native_offline(handle), fn(name) {
-              "MCP server '"
-              <> name
-              <> "' is unavailable; its tools join the session once it connects"
-            }),
-            list.map(native_sign_in(handle), fn(name) {
-              "MCP server '"
-              <> name
-              <> "' needs you to sign in; sign in from /mcp and its tools join the session"
-            }),
-          ),
-          observe: fn(session: extension.Session, event) {
-            case event {
-              extension.Stirred ->
-                native_observe(observer, False, session.refresh)
-              extension.TurnEnded(_) ->
-                native_observe(observer, True, session.refresh)
-              _ -> Nil
-            }
-          },
           close: fn() { native_close(closer) },
           adopt: fn() { native_adopt(closer) },
         ),
