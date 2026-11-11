@@ -27,7 +27,8 @@ responsibility.
 ## Host route context
 
 [`host.Context`](../src/albedo/harness/host.gleam) supplies the store, session
-ID, workspace, search providers, and worktree providers to kernel host routes.
+ID, workspace, and the loaded search, worktree, and image generation providers
+to kernel host routes.
 [`kernels.kernel_routes`](../src/albedo/harness/runtime/kernels.gleam) builds it
 from the same loaded `Cached` snapshot as the route composition. Reloads replace
 the callback for later calls. Calls already running keep their captured context,
@@ -38,6 +39,19 @@ in [work](../src/albedo/harness/extensions/work/extension.gleam) and
 [paperclips](../src/albedo/harness/extensions/paperclips/extension.gleam). Use
 `context.workspace` for their loaded workspace. The database's desired workspace
 and the process working directory can differ from it.
+
+## Image generation drivers
+
+`ImagegenPlugin` contributes a named
+[`imagegen.Provider`](../src/albedo/harness/imagegen.gleam). Its `generate`
+callback receives validated reference images and the session, profile, and call
+identities. It returns encoded image data and optional request and generation
+identifiers. The shared [image generation extension](imagegen.md) owns driver
+selection and admission; Python owns local publication.
+
+Run the request once. Do not retry an uncertain outcome or fall back to another
+service. The callback runs in a cancellable worker, so keep sockets there and
+ensure any resource-owning child terminates when that worker dies.
 
 ## Owned worker helper
 

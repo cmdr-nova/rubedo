@@ -42,6 +42,7 @@ and the [repository agent instructions](../AGENTS.md).
 - [Files](files.md): reading, editing, and searching files.
 - [Artifacts](artifacts.md): versioned content, previews, and client
   communication.
+- [Image generation](imagegen.md): drivers, references, output, and recovery.
 - [Command shims](shims.md): Nix and Cargo wrappers on job `PATH`.
 - [Direnv](direnv.md): workspace environment updates.
 

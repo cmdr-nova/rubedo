@@ -85,3 +85,4 @@ rather than adding another pool in daemon handlers. See
 - [Change guidance](contributing.md)
 - [Python kernel state](kernel-state.md)
 - [Files extension](files.md)
+- [Image generation](imagegen.md)

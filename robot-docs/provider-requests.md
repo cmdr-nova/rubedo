@@ -49,6 +49,15 @@ include all matching aggregate rows, including rows omitted from those lists.
 These are totals of recorded usage, not an independent measurement of provider
 billing.
 
+## Image generation
+
+The [Codex image driver](../src/albedo/harness/extensions/codex/imagegen.gleam)
+does not record its calls through `requests.record`. Image generation is
+therefore absent from these request listings, recorded spend, and usage totals.
+Missing image usage does not establish that a call consumed no quota or incurred
+no charge. See [image generation](imagegen.md) for request identifiers and
+recovery rules.
+
 ## Transport
 
 [`openai_api`](../src/albedo/openai_api.gleam) validates client header values

@@ -48,3 +48,4 @@ periods. Consumers must handle a missing or unavailable list. The
 - [Change guidance](contributing.md)
 - [Model authentication](auth.md)
 - [Compaction](compaction.md)
+- [Image generation](imagegen.md): driver selection and image model settings.

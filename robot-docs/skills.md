@@ -52,6 +52,11 @@ command invocation returns activation data. See `command_name` in
 
 ## Trust and execution
 
+The built-in [image generation skill](../priv/skills/imagegen/SKILL.md)
+describes the [imagegen binding](imagegen.md) and links its prompting guidance,
+source attribution, and license. Discovering or reading it does not enable a
+driver or establish that an account is signed in.
+
 Reading or activating a skill does not run its scripts, import modules, fetch
 links, or grant tools. `allowed-tools` metadata is descriptive. Resolve relative
 paths from the installed skill directory. The extension attempts to record
@@ -67,3 +72,4 @@ the activation preamble in
 - [Change guidance](contributing.md)
 - [Commands](commands.md)
 - [Extensions](extensions.md)
+- [Image generation](imagegen.md)

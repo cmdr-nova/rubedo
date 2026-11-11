@@ -50,9 +50,9 @@ crashed operation. Tool output can contain text and images. Consumers must use
 the provider's image limits. See
 [extension.gleam](../src/albedo/harness/extension.gleam).
 
-Extensions can expose Python bindings, such as [MCP](mcp.md) and
-[skills](skills.md). A binding is an interface to its host routes, not a
-separate permission grant.
+Extensions can expose Python bindings, such as [MCP](mcp.md),
+[skills](skills.md), and [image generation](imagegen.md). A binding is an
+interface to its host routes, not a separate permission grant.
 
 An extension owns the tables it creates. Keep SQL that names those tables inside
 the owning extension and expose operations through its interfaces. The
