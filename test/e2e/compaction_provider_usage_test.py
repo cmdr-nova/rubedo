@@ -148,7 +148,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
     def test_missing_usage_falls_back_to_estimate(self):
         self.exercise(
             {"input_tokens": 10, "output_tokens": 2},
-            40000,
+            60000,
             True,
             missing_after_low=True,
         )
