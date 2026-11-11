@@ -238,10 +238,7 @@ fn project(
   let estimated = context.pinned_tokens + compaction.estimate_inputs(inputs)
   let scale = compaction.scale(context.reported, estimated)
   let #(measured, measure) = case context.reported {
-    Some(tokens) -> #(
-      tokens,
-      "reported by the provider for the previous request",
-    )
+    Some(tokens) -> #(tokens, compaction.reported_method)
     None -> #(estimated, "estimated from current request projection")
   }
   let fold_at = fold_at(config, context, history)

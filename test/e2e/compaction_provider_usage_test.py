@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, text
+from harness import Albedo, Provider, Reply, error, text
 
 
 class CompactionProviderUsageTest(unittest.TestCase):
@@ -107,7 +107,8 @@ class CompactionProviderUsageTest(unittest.TestCase):
             self.assertEqual(bool(summaries), expect_compaction)
             if not expect_compaction:
                 self.assertTrue(observations)
-                self.assertEqual(observations[-1]["estimated_input_tokens"], 12)
+                self.assertGreater(observations[-1]["estimated_input_tokens"], 12)
+                self.assertLess(observations[-1]["estimated_input_tokens"], 1000)
                 self.assertIn("provider-reported", observations[-1]["estimate_method"])
                 request = provider.requests[-1]["request"]
                 replay = [
@@ -158,3 +159,68 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 json.dumps(app.history(session)),
             )
             self.assertEqual(len(provider.requests), 2)
+
+    def test_new_tool_results_are_counted_before_the_next_request(self):
+        armed = False
+        summaries = []
+        summaries_before_tools = []
+
+        def reply(request):
+            if request.get("tool_choice") == "none":
+                summaries.append(request)
+                return text("older history summarized")
+            if not armed:
+                return text("ready")
+            results = [
+                item
+                for item in request["input"]
+                if item.get("type") == "function_call_output"
+            ]
+            if results:
+                if not summaries:
+                    return error(400, "new tool results exceed the remaining context")
+                return text("continued after making room for the tool results")
+            summaries_before_tools.append(len(summaries))
+            calls = [
+                {
+                    "type": "function_call",
+                    "id": f"call-{index}",
+                    "call_id": f"call-{index}",
+                    "name": "python",
+                    "arguments": json.dumps({"code": "print('x' * 32000)"}),
+                    "status": "completed",
+                }
+                for index in range(2)
+            ]
+            return Reply(
+                "raw",
+                events=[
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "response",
+                            "status": "completed",
+                            "output": calls,
+                            "usage": {"input_tokens": 35000, "output_tokens": 2},
+                        },
+                    }
+                ],
+            )
+
+        provider = Provider(reply, chunk_size=64000)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = self.session_with_window(app)
+            for prompt in ("older one", "older two", "older three"):
+                app.prompt(session, prompt + " history" * 4000).close()
+                app.idle(session)
+            summaries.clear()
+            armed = True
+            app.prompt(session, "run both tools").close()
+            app.idle(session)
+            self.assertTrue(summaries)
+            self.assertEqual(summaries_before_tools, [0])
+            self.assertIn(
+                "continued after making room for the tool results",
+                json.dumps(app.history(session)),
+            )

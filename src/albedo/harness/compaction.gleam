@@ -145,8 +145,8 @@ pub type Context {
     /// The images the provider carrying the request accepts, so a strategy
     /// that renders any makes them fit rather than be refused.
     images: types.ImageLimits,
-    /// The input and output tokens the provider reported for this run's
-    /// previous request, which the next request carries forward.
+    /// A reusable provider count plus estimates for inputs appended since its
+    /// response. None when no matching measurement is available.
     reported: Option(Int),
     /// Live stage and completion updates for whoever waits on the request.
     compacting: fn(ProgressUpdate) -> Nil,
@@ -588,8 +588,8 @@ pub fn observation(
   )
 }
 
-/// Use the previous request's provider count when this run has one. The count
-/// includes its input and output, not material added since that response. Keep
+/// Use the previous request's provider count when it is reusable. The count
+/// includes its input and output plus estimates of newly appended inputs. Keep
 /// the local estimate only as the fallback, never as a floor for opaque replay
 /// bytes. The loop clears reported usage on selection changes and missing usage;
 /// preparation clears it when projecting a newly compacted request.
@@ -605,13 +605,14 @@ pub fn reported_observation(
       Observation(
         ..observation,
         estimated_input_tokens: Some(tokens),
-        estimate_method: Some(
-          "provider-reported input plus output tokens of the previous request",
-        ),
+        estimate_method: Some(reported_method),
       )
     None -> observation
   }
 }
+
+pub const reported_method =
+  "provider-reported input plus output tokens of the previous request plus estimated new inputs"
 
 /// Whether this request reached the configured share of the window. Integer
 /// arithmetic keeps the threshold stable without floats.

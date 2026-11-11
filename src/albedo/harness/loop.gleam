@@ -96,9 +96,8 @@ pub type Loop {
     /// The saved profile those calls went through.
     profile: String,
     run_id: String,
-    /// The input and output tokens the provider reported for this run's
-    /// previous request; `None` before its first.
-    reported: Option(Int),
+    /// A measured baseline and how much history its count already covers.
+    reported: Option(ReportedUsage),
     /// Updates compaction progress until the prepared request clears it.
     report_compacting: fn(compaction.ProgressUpdate) -> Nil,
     /// Whether this run already told the session its window is too small
@@ -121,6 +120,10 @@ pub type Loop {
     /// the same code.
     repeats: repetition.Watch,
   )
+}
+
+pub type ReportedUsage {
+  ReportedUsage(tokens: Int, history_items: Int)
 }
 
 /// Dependencies shared by turn, summarizer, and background provider calls.
@@ -398,7 +401,10 @@ fn converse(
       ..state,
       spent: 0,
       reported: option.map(turn.usage, fn(usage) {
-        usage.input_tokens + usage.output_tokens
+        ReportedUsage(
+          tokens: usage.input_tokens + usage.output_tokens,
+          history_items: list.length(inputs) + list.length(replay),
+        )
       }),
     )
   case turn.tool_calls {
@@ -1015,7 +1021,7 @@ fn prepare(
     original,
     force,
     state.upstream.images,
-    state.reported,
+    reported_tokens(state.reported, original),
     state.report_compacting,
     fn(rows) {
       rows
@@ -1029,6 +1035,18 @@ fn prepare(
     },
     fn() { cached(state) },
   )
+}
+
+/// Estimate only inputs appended after the measured response. Its replay,
+/// including opaque reasoning, is already covered by the provider's count.
+fn reported_tokens(
+  reported: Option(ReportedUsage),
+  history: List(types.Input),
+) -> Option(Int) {
+  option.map(reported, fn(usage) {
+    usage.tokens
+    + compaction.estimate_inputs(list.drop(history, usage.history_items))
+  })
 }
 
 /// Newest-first `inputs` with each newest-first batch unshifted ahead of it,

@@ -287,10 +287,7 @@ fn project(
   let scale = compaction.scale(context.reported, estimated)
   // The provider's count for the previous request, once this run has one.
   let #(measured, measure) = case context.reported {
-    Some(tokens) -> #(
-      tokens,
-      "reported by the provider for the previous request",
-    )
+    Some(tokens) -> #(tokens, compaction.reported_method)
     None -> #(estimated, "estimated from current request projection")
   }
   case window {
@@ -797,9 +794,7 @@ fn view(
     True ->
       compaction.Observation(
         ..observation,
-        estimate_method: Some(
-          "provider-reported tokens of the previous request",
-        ),
+        estimate_method: Some(compaction.reported_method),
       )
     False -> observation
   }

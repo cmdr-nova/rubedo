@@ -184,7 +184,7 @@ fn project(
     context.pinned_tokens + compaction.estimate_inputs(current.inputs)
   let measured = option.unwrap(context.reported, estimated)
   let measure = case context.reported {
-    Some(_) -> "reported by the provider for the previous request"
+    Some(_) -> compaction.reported_method
     None -> "estimated from current request projection"
   }
   // A saved projection this history still matches is already a compaction.
