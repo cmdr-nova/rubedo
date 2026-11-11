@@ -137,34 +137,9 @@ export async function changeWebSearchProvider(name: string, change: WebSearchCha
 
 /** Installed extensions and resolved global defaults; no session is selected or changed. */
 async function listGlobalExtensions(signal?: AbortSignal): Promise<GlobalExtension[]> {
-  try {
-    const server = await get<components['schemas']['Server']>('/server?include=extensions', signal);
-    if (server.extension_inventory) return server.extension_inventory;
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 400)) throw error;
-  }
-  // Older daemons expose inventory only through the read-only session catalog.
-  // This compatibility path never reads overrides into the UI or mutates a session.
-  const [session] = await listSessions(signal);
-  if (!session) throw new Error('Update the daemon to load the global extension inventory.');
-  const sessionId = session.id;
-  const items: GlobalExtension[] = [];
-  let next: string | null = null;
-  let revision: string | undefined;
-  do {
-    const query = new URLSearchParams({ kind: 'extensions', limit: '200' });
-    if (next) query.set('next', next);
-    const catalog = await get<components['schemas']['Catalog']>(`/sessions/${sessionId}/catalog?${query}`, signal);
-    if (!catalog.discovery) throw new Error(catalog.discovery_failure?.detail ?? 'Extension discovery is unavailable.');
-    if (revision !== undefined && revision !== catalog.discovery.revision) throw new Error('The extension catalog changed. Refresh to inspect it again.');
-    revision = catalog.discovery.revision;
-    items.push(...catalog.discovery.candidates.filter((candidate) => candidate.kind === 'extension').map((candidate) => ({
-      id: candidate.id, description: candidate.description, requires: candidate.dependencies, enabled: candidate.global_preference ?? true,
-      quarantined: candidate.quarantined, diagnostic: candidate.diagnostic?.detail ?? null,
-    })));
-    next = catalog.discovery.next;
-  } while (next);
-  return items;
+  const server = await get<components['schemas']['Server']>('/server?include=extensions', signal);
+  if (!Array.isArray(server.extension_inventory)) throw new Error('The daemon sent a malformed global extension inventory.');
+  return server.extension_inventory;
 }
 
 /** The compaction strategy extensions installed on the daemon, with which one is active on the session. */
