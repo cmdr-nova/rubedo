@@ -59,6 +59,35 @@ const emsign_c3 =
   <> "WEBaLd4gTCKDypOofu4SQMfWh0/434UCMBwUZOR8loMRnLDRWmFLpg9J0wD8ofzkpf9/rdcw"
   <> "0Md3f76BB1UwUCAU9Vc4CqgxUQ=="
 
+// emSign C3 with its issuer countryName re-tagged as a UTF8String, which
+// the strict PKIX decoder rejects.
+const emsign_c3_utf8_country =
+  "MIICKzCCAbGgAwIBAgIKe3G2gla4EnycqDAKBggqhkjOPQQDAzBaMQswCQYDVQQGDAJVUzET"
+  <> "MBEGA1UECxMKZW1TaWduIFBLSTEUMBIGA1UEChMLZU11ZGhyYSBJbmMxIDAeBgNVBAMTF2Vt"
+  <> "U2lnbiBFQ0MgUm9vdCBDQSAtIEMzMB4XDTE4MDIxODE4MzAwMFoXDTQzMDIxODE4MzAwMFow"
+  <> "WjELMAkGA1UEBhMCVVMxEzARBgNVBAsTCmVtU2lnbiBQS0kxFDASBgNVBAoTC2VNdWRocmEg"
+  <> "SW5jMSAwHgYDVQQDExdlbVNpZ24gRUNDIFJvb3QgQ0EgLSBDMzB2MBAGByqGSM49AgEGBSuB"
+  <> "BAAiA2IABP2lYa57JhAd6bciMK4G9IGzsUJxlTm801Ljr6/58pc1kjZGDoeVjbk5Wum739D+"
+  <> "yAdBPLtVb4OjavtisIGJAnB9SMVK4+kiVCJNk7tCDK93nCOmfddhEc5lx/h//vXyqaNCMEAw"
+  <> "HQYDVR0OBBYEFPtaSNCAIEDyqOkAB2kZd6fmw/TPMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMB"
+  <> "Af8EBTADAQH/MAoGCCqGSM49BAMDA2gAMGUCMQC02C8Cif22TGK6Q04ThHK1rt0c3ta13FaP"
+  <> "WEBaLd4gTCKDypOofu4SQMfWh0/434UCMBwUZOR8loMRnLDRWmFLpg9J0wD8ofzkpf9/rdcw"
+  <> "0Md3f76BB1UwUCAU9Vc4CqgxUQ=="
+
+// emSign G3, blocked, with the same re-tag.
+const emsign_g3_utf8_country =
+  "MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQGDAJJTjET"
+  <> "MBEGA1UECxMKZW1TaWduIFBLSTElMCMGA1UEChMcZU11ZGhyYSBUZWNobm9sb2dpZXMgTGlt"
+  <> "aXRlZDEgMB4GA1UEAxMXZW1TaWduIEVDQyBSb290IENBIC0gRzMwHhcNMTgwMjE4MTgzMDAw"
+  <> "WhcNNDMwMjE4MTgzMDAwWjBrMQswCQYDVQQGEwJJTjETMBEGA1UECxMKZW1TaWduIFBLSTEl"
+  <> "MCMGA1UEChMcZU11ZGhyYSBUZWNobm9sb2dpZXMgTGltaXRlZDEgMB4GA1UEAxMXZW1TaWdu"
+  <> "IEVDQyBSb290IENBIC0gRzMwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQjpQy4LRL1KPOxst3i"
+  <> "AhKAnjlfSU2fySU0WXTsuwYc58Byr+iuL+FBVIcUqEqy6HyC5ltqtdyzdc6LBtCGI79G1Y4P"
+  <> "PwT01xySfvalY8L1X44uT6EYGQIrMgqCZH0Wk9GjQjBAMB0GA1UdDgQWBBR8XQKEE9TMipuB"
+  <> "zhccLikenEhjQjAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQD"
+  <> "AwNpADBmAjEAvvNhzwIQHWSVB7gYboiFBS+DCBeQyh+KTOgNG3qxrdWBCUfvO6wIBHxcmbHt"
+  <> "RwfSAjEAnbpV/KlK6O3t5nYBQnvI+GDZjVGLVTv7jHvrZQnD+JbNR6iC8hZVdyR+EhCVBCyj"
+
 fn der(base64: String) -> BitArray {
   let assert Ok(der) = bit_array.base64_decode(base64)
   der
@@ -74,4 +103,15 @@ pub fn store_records_are_matched_by_their_der_test() -> Nil {
   let record = fn(base64) { #(atom.create("cert"), der(base64), Nil) }
   without_blocked([record(emsign_g3), record(emsign_c3)])
   |> should.equal([record(emsign_c3)])
+}
+
+// One store cert the strict decoder rejects must not fail every TLS client.
+pub fn malformed_store_certs_are_kept_test() -> Nil {
+  let certs = [der(emsign_c3_utf8_country), der(emsign_g3)]
+  without_blocked(certs) |> should.equal([der(emsign_c3_utf8_country)])
+}
+
+pub fn malformed_blocked_roots_are_dropped_test() -> Nil {
+  without_blocked([der(emsign_g3_utf8_country), der(emsign_c3)])
+  |> should.equal([der(emsign_c3)])
 }

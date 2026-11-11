@@ -62,9 +62,13 @@ cached(Key, Make) ->
 
 spki_hash(#cert{der = Der}) -> spki_hash(Der);
 spki_hash(Der) ->
-    #'Certificate'{tbsCertificate = Tbs} = public_key:pkix_decode_cert(Der, plain),
-    Spki = Tbs#'TBSCertificate'.subjectPublicKeyInfo,
-    crypto:hash(sha256, public_key:der_encode('SubjectPublicKeyInfo', Spki)).
+    %% The lenient decoder TLS uses, so malformed certs are matched too.
+    try public_key:pkix_decode_cert(Der, otp) of
+        #'OTPCertificate'{tbsCertificate = Tbs} ->
+            Spki = Tbs#'OTPTBSCertificate'.subjectPublicKeyInfo,
+            crypto:hash(sha256, public_key:pkix_encode('OTPSubjectPublicKeyInfo', Spki, otp))
+    catch _:_ -> undecodable
+    end.
 
 bundle() ->
     try
