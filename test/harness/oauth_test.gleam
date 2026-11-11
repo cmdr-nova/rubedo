@@ -84,6 +84,19 @@ fn field(flow: String, key: String) -> String {
   value
 }
 
+fn failure(flow: String) -> #(String, String) {
+  let assert Ok(value) =
+    json.parse(
+      flow,
+      decode.at(["failure"], {
+        use code <- decode.field("code", decode.string)
+        use detail <- decode.field("detail", decode.string)
+        decode.success(#(code, detail))
+      }),
+    )
+  value
+}
+
 fn settle(
   home: String,
   id: String,
@@ -146,7 +159,8 @@ pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
     ])
   let failed = settle(home, id, login, 100)
   assert field(failed, "state") == "failed"
-  assert field(failed, "failure") == "Provider authorization failed."
+  assert failure(failed)
+    == #("sign_in_failed", "Provider authorization failed.")
   assert oauth.accounts(home, login) == []
   cleanup(root)
 }
@@ -216,7 +230,7 @@ pub fn a_busy_fixed_port_fails_instead_of_moving_test() -> Nil {
   let fixed = fake(oauth.Callback("127.0.0.1", port, "/cb", True))
   let #(_, failed) = start(home, fixed)
   assert field(failed, "state") == "failed"
-  assert string.contains(field(failed, "failure"), "callback listener")
+  assert string.contains(failure(failed).1, "callback listener")
   let login = fake(oauth.Callback("127.0.0.1", port, "/cb", False))
   let #(id, flow) = start(home, login)
   let assert Ok(redirect) =
