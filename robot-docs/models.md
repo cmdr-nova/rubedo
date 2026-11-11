@@ -229,6 +229,14 @@ and OpenCode's reserved `bash`, `glob`, `grep`, and `read` fingerprint tools.
 Other requests retain the resolved profile credential and their own tools.
 Session and project identity remain stable across these requests.
 
+Zen Chat Completions and Responses use the same OpenCode cost reader.
+Positive `usage.cost` reports money charged. A zero cost with
+`usage.opencode.list_cost` reports the list price of a covered call, shown as
+`listed`, without treating it as a charge. The ledger retains these figures
+separately. These fields are covered by synthetic offline fixtures based on the
+[OpenCode inference cost schema](https://opencode.ai/docs/console/api/inference/#cost),
+not captured live Zen billing responses.
+
 ## contribute another catalog
 
 `extension.ModelsPlugin(ModelCatalog(lookup, list, reload))` is the catalog contract. `lookup(model, endpoint)` returns facts for one model; `list(provider, endpoint)` returns a `Listing` of the ids one catalog provider owns: `Local(ids)` for ids at hand, or `Remote(key, fetch, fallback)` for a list to ask a provider for, which the host caches (see [model lists](#model-lists)). `reload` refetches a file the catalog keeps besides its list, or is `None`. The first enabled catalog with an answer wins, so a private or offline catalog can be installed ahead of models.dev. A lookup for a profile (efforts, `/compact-at`, the picker's details) asks the catalog of the profile's own extension first: a claude profile has no base url, and Antigravity's catalog, earlier in the order, also lists Claude ids with fewer efforts and smaller limits.

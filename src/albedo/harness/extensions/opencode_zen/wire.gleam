@@ -2,7 +2,6 @@
 
 import albedo/harness/extensions/opencode_go/wire as gateway
 import albedo/openai_api
-import albedo/openai_api/cost
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
 import gleam/json
@@ -94,7 +93,7 @@ pub fn stream(
       ))
       openai_api.exchange(
         openai_api.Exchange(..prepared, headers: headers(client)),
-        reducer.reducer_with(client.connection.protocol, cost.gateway),
+        reducer.reducer_with(client.connection.protocol, gateway.cost),
         on_event,
       )
     }

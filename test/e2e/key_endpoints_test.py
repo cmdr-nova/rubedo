@@ -14,7 +14,7 @@ import time
 import unittest
 from contextlib import ExitStack, closing
 
-from harness import Albedo, Provider, exclusive, operation_id, text
+from harness import Albedo, Provider, Reply, exclusive, operation_id, text
 
 # A rotation spreads sessions over its members, so each profile runs a few.
 SESSIONS = 4
@@ -66,7 +66,28 @@ class KeyEndpointTests(unittest.TestCase):
                 self.assertEqual(len(provider.requests), SESSIONS)
 
     def test_zen_keeps_its_identity_on_chat_and_responses_routes(self):
-        with closing(Provider(lambda _request: text("ok"))) as provider:
+        # OpenCode's cost fields, which both routes carry in their own usage.
+        billing: dict[str, object] = {}
+
+        def script(request: dict) -> Reply:
+            if request["model"].startswith("muse-spark-"):
+                return text(
+                    "ok", usage={"input_tokens": 10, "output_tokens": 20, **billing}
+                )
+            usage = {"prompt_tokens": 10, "completion_tokens": 20, **billing}
+            return Reply(
+                "text",
+                "ok",
+                events=[
+                    {"choices": [{"index": 0, "delta": {"content": "ok"}}]},
+                    {
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        "usage": usage,
+                    },
+                ],
+            )
+
+        with closing(Provider(script)) as provider:
             profiles = {
                 name: {
                     "extension": "opencode-zen",
@@ -88,9 +109,22 @@ class KeyEndpointTests(unittest.TestCase):
                     app.profile = profile
                     session = app.session()
                     before = len(provider.requests)
-                    for _ in range(2):
+                    for charge, basis, usd in (
+                        (0, "listed", 0.00412),
+                        (0.002, "charged", 0.002),
+                    ):
+                        billing["cost"] = charge
+                        billing["opencode"] = {
+                            "billing_source": "balance" if charge else "free",
+                            "list_cost": 0.00412,
+                        }
                         app.prompt(session, "say ok").close()
                         app.idle(session)
+                        with app.api(f"/sessions/{session}?tail=0") as response:
+                            spent = json.load(response)["usage"]["spent"]
+                        self.assertIsNotNone(spent)
+                        self.assertEqual(spent["basis"], basis)
+                        self.assertAlmostEqual(spent["usd"], usd)
                     sent = provider.requests[before:]
                     self.assertEqual(len(sent), 2)
                     self.assertTrue(
