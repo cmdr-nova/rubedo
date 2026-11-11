@@ -14,8 +14,16 @@ partially started resources before returning an error. An extension that owns a
 long-lived worker ties that worker to the store's lifetime itself. Discord uses
 this callback for its manager, registers the manager's stop with
 `store.stop_before_close`, and must not read uncommitted tables.
-Discord's startup callback does not wait for manager initialization or shutdown
-registration, so install success does not establish manager readiness.
+Discord's startup callback returns only after the manager has initialised under
+its supervisor and the store has accepted the shutdown registration.
+`store.stop_before_close` reports success only after the store's writer has
+accepted the registration, so a Discord install that succeeds has a manager
+ready to reconcile bots and a stop registered for store close. Ready does not
+mean any bot is online. Bots connect after the manager is ready, and
+`discord.status()` reports each bot's own state.
+This guarantee covers a startup callback that returns an error. It does not
+cover the process running the callback, or the runtime, dying abruptly. The
+host has no general startup rollback.
 
 an extension is a named bundle of plugins. it can contribute any number of context, tool, command, managed (with an optional [hook](hooks.md)), models, provider, login, service, migration, compaction, notes, clean, fold, or [search](web-search.md) plugins, and one settings plugin. `python`, `run`, `work`, `mail`, [`worktrees`](worktrees.md), `jj`, `git`, `agents`, `schedule`, `paperclips`, [`artifacts`](artifacts.md), `files`, `memory`, `links`, `instructions`, `commands`, `skills`, `models`, `openai`, `codex`, `antigravity`, `opencode-go`, `opencode-zen`, `github-copilot`, `bedrock`, `claude`, `vertex`, `rolling`, `snapcompact-memory`, `lcm-memory`, `notes`, `remote`, `browser`, [`warm`](cache-warming.md), `exa`, [`perplexity`](auth.md#perplexity), [`mistral`](auth.md#mistral), [`web-search`](web-search.md), and [`editor-mcp`](mcp.md#editor-servers-over-acp) are enabled by default; `cua` ([`cua.md`](cua.md)), `mcp`, `view`, [`proxy`](proxy.md), `webhooks`, [`discord`](discord.md), [`hooks`](hooks.md), and the `snapcompact`, `coding-lcm` and `persistent-agent` compaction strategies are installed and disabled until enabled. plugin contributions compose inside them.
 

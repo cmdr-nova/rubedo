@@ -631,6 +631,26 @@ class DiscordTests(unittest.TestCase):
             patched = json.load(response)
         self.assertEqual((patched["enabled"], patched["state"]), (False, "disabled"))
 
+    def test_the_manager_restarts_with_the_store_after_a_daemon_restart(self):
+        # A graceful restart closes the store, which stops the manager it
+        # registered with, and boots a new store whose startup registers a
+        # new manager. The saved bot comes back online on the new manager
+        # and keeps delivering, as the same single bot.
+        bot = self.create_bot()
+        self.app.restart()
+        self.wait_state("online")
+        self.fake.wait_for_gateway(timeout=10)
+        with self.app.api("/extensions/discord/bots") as response:
+            listed = json.load(response)["items"]
+        self.assertEqual([item["id"] for item in listed], [bot["id"]])
+        self.assertNotIn(self.fake.token, json.dumps(listed))
+        self.post(self.fake.dm_channel(OWNER), OWNER_PING)
+        self.wait_seen(OWNER_PING)
+        sent = self.fake.wait_for_sent(1, timeout=40)[0]
+        self.assertEqual(sent["content"], "pong")
+        self.app.idle(self.session, timeout=40)
+        self.assertIn("SENT c1 online albedo-bot", visible(self.requests()[-1]))
+
     def test_a_line_in_flight_cannot_undo_a_disable(self):
         bot = self.create_bot()
         probe = Inspection(self.app, ROOT / "test/e2e/albedo_discord_reader_probe.erl")

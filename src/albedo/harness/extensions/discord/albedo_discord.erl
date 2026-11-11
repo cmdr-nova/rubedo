@@ -1,5 +1,5 @@
 -module(albedo_discord).
--export([open/2, call/3, close/1, manager_name/0, token_user/1, local_stamp/2]).
+-export([open/2, call/3, close/1, manager_name/0, token_user/1, local_stamp/2, start_owned/3]).
 
 %% The Python bot helper under priv/python runs as one port per enabled bot.
 %% This owns the port, its line framing, and the request ids a bot's replies
@@ -188,3 +188,91 @@ zone(Minutes) ->
 
 month(Mo) ->
     element(Mo, {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}).
+
+%% The fixed lock covers readiness, registration and failed-attempt cleanup.
+%% Ownership metadata belongs to the existing owner, and disappears with it.
+start_owned(Store, _Start, _Register) when Store =:= self() ->
+    {error, <<"discord startup cannot run on the store writer">>};
+start_owned(Store, Start, Register) ->
+    case albedo_lock:trans(discord_startup, fun() ->
+        case whereis(albedo_discord_owner) of
+            undefined ->
+                case whereis(manager_name()) of
+                    undefined -> start_owner(Store, Start, Register);
+                    _ -> {error, <<"discord manager has no completed startup owner">>}
+                end;
+            Owner ->
+                case process_info(Owner, dictionary) of
+                    {dictionary, Entries} ->
+                        case proplists:get_value(discord_ready, Entries) of
+                            Store -> {ok, nil};
+                            undefined -> {error, <<"discord startup is not complete">>};
+                            _ -> {error, <<"discord manager belongs to another store">>}
+                        end;
+                    undefined -> {error, <<"discord owner stopped">>}
+                end
+        end
+    end, infinity) of
+        {ok, Outcome} -> Outcome;
+        busy -> {error, <<"discord startup lock stopped">>}
+    end.
+
+start_owner(Store, Start, Register) ->
+    Caller = self(),
+    Reply = make_ref(),
+    {Owner, Monitor} = spawn_monitor(fun() ->
+        process_flag(trap_exit, true),
+        true = register(albedo_discord_owner, self()),
+        Closed = monitor(process, Store),
+        case Start() of
+            {ok, Supervisor} ->
+                try
+                    Owner = self(),
+                    case Register(fun() -> stop_owner(Owner) end) of
+                        {ok, nil} ->
+                            case is_process_alive(Supervisor) andalso is_process_alive(Store) of
+                                true ->
+                                    put(discord_ready, Store),
+                                    Caller ! {Reply, {ok, nil}},
+                                    receive
+                                        stop -> ok;
+                                        {'DOWN', Closed, process, Store, _} -> ok;
+                                        {'EXIT', Supervisor, _} -> ok
+                                    end;
+                                false ->
+                                    stop_supervisor(Supervisor),
+                                    Caller ! {Reply, {error, <<"discord stopped during startup">>}}
+                            end;
+                        {error, Reason} ->
+                            stop_supervisor(Supervisor),
+                            Caller ! {Reply, {error, <<"discord shutdown registration failed: ", Reason/binary>>}}
+                    end
+                after
+                    erase(discord_ready),
+                    stop_supervisor(Supervisor)
+                end;
+            {error, Reason} -> Caller ! {Reply, {error, Reason}}
+        end
+    end),
+    receive
+        {Reply, {ok, nil}} ->
+            demonitor(Monitor, [flush]),
+            {ok, nil};
+        {Reply, {error, _} = Error} ->
+            receive {'DOWN', Monitor, process, Owner, _} -> Error end;
+        {'DOWN', Monitor, process, Owner, Reason} ->
+            {error, <<"discord startup owner stopped: ", (detail(Reason))/binary>>}
+    end.
+
+stop_owner(Owner) ->
+    Monitor = monitor(process, Owner),
+    Owner ! stop,
+    receive {'DOWN', Monitor, process, Owner, _} -> nil end.
+
+%% A shutdown signal lets OTP terminate its children before supervisor DOWN.
+%% The Discord child specification uses a zero shutdown allowance: a blocked
+%% store read must not prevent the writer from running this close callback.
+stop_supervisor(Supervisor) ->
+    Monitor = monitor(process, Supervisor),
+    exit(Supervisor, shutdown),
+    receive {'DOWN', Monitor, process, Supervisor, _} -> nil end.
