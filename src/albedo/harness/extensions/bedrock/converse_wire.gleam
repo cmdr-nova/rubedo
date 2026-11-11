@@ -2,6 +2,8 @@
 //// precedence over the portable chat projection, so signatures and opaque
 //// reasoning survive tool steps and process restarts.
 
+import albedo/harness/extensions/bedrock/converse_http
+import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/sigv4
@@ -23,6 +25,23 @@ import gleam/string_tree.{type StringTree}
 
 type Message {
   Message(role: String, blocks: List(Json))
+}
+
+/// Send Converse with binary framing and the model's matching reducer.
+pub fn stream_for_mode(
+  auth: wire.Auth,
+  base_url: String,
+  now: Int,
+  request: types.Request,
+  fast: Bool,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  use exchange <- result.try(encode_for_mode(auth, base_url, now, request, fast))
+  converse_http.exchange(
+    exchange,
+    converse_stream.reducer_for_model(request.model),
+    on_event,
+  )
 }
 
 pub fn encode(

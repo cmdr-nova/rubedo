@@ -12,8 +12,6 @@ import albedo/clock
 import albedo/daemon/configuration
 import albedo/harness/extension
 import albedo/harness/extensions/bedrock/aws_profile
-import albedo/harness/extensions/bedrock/converse_http
-import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/profiles
@@ -133,16 +131,12 @@ fn resolve(
             use auth <- result.try(
               authenticate(config) |> result.map_error(types.InvalidRequest),
             )
-            use exchange <- result.try(converse_wire.encode_for_mode(
+            converse_wire.stream_for_mode(
               auth,
               base_url,
               clock.system_seconds(),
               request,
               context.fast,
-            ))
-            converse_http.exchange(
-              exchange,
-              converse_stream.reducer_for_model(request.model),
               on_event,
             )
           }
