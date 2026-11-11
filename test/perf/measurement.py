@@ -49,8 +49,11 @@ def tree(app, others=False):
         # libpython's text is not private just because nothing else maps it.
         # Swapped-out pages still belong to the process: a runner short of
         # memory moves them to swap, and resident counts alone then fall.
-        item["pss_anon"] = sizes.get("Pss_Anon:", 0) + sizes.get("SwapPss:", 0)
-        item["uss"] = sum(
+        # SwapPss stands in for private swap, which smaps_rollup does not
+        # report; it differs only for anonymous pages shared with a fork.
+        swapped = sizes.get("SwapPss:", 0)
+        item["pss_anon"] = sizes.get("Pss_Anon:", 0) + swapped
+        item["uss"] = swapped + sum(
             sizes.get(key, 0)
             for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
         )
