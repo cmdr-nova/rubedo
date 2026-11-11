@@ -1,31 +1,22 @@
 # Context inspector
 
-`/context` opens a read-only view of the most recently prepared model request for the current session. It does not prepare history, compact the transcript, invoke a tool, or contact the provider. Before the first provider request, and after a model, workspace, or extension reload changes request composition, the inspector remains explicitly pending until the next request is prepared.
-
-The daemon records the same `Request` value passed to the provider on every model/tool-loop iteration. Recording occurs after extension context and any selected compaction strategy have prepared history, immediately before the provider call. A refresh therefore observes the last actual request; it does not predict the next one.
+The context inspector describes a prepared model request. [`context_snapshot.from_request`](../src/albedo/daemon/context_snapshot.gleam) builds sections for present instructions, conversation history, and encoded tool schemas. The snapshot identifies the provider, model, protocol, and available compaction observation. See [compaction](compaction.md) for how a strategy prepares the conversation.
 
 ## Request composition
 
-Sections appear in provider request order:
+The instructions section contains the request instructions. The history section represents the prepared inputs, and the tools section uses the provider's tool encoding. Section metadata includes item and byte counts. History inspection renders user text, assistant text, and tool output, but replaces images with metadata and opaque provider replay items with a marker. The inspector does not expose those payloads. See [`inspection_entry` and `input_omission`](../src/albedo/daemon/context_snapshot.gleam).
 
-1. system instructions
-2. one section per enabled extension context item
-3. prepared conversation history
-4. enabled tool schemas
-
-Each section names its source and reports exact item and byte counts for its underlying prepared request value. Byte counts measure UTF-8 request content or the exact encoded provider tool schema, not displayed terminal width. The compaction observation keeps its trigger count in `estimated_input_tokens`. Its method identifies a local estimate or a reusable provider measurement plus estimates for newly added inputs. Once the provider completes that prepared request, `/context` also reports `provider_input_tokens` and, when available, `provider_cached_input_tokens`; the inspector displays the measured input instead of the estimate. Cached tokens are a subset of the reported input, not an amount to add. A provider that omits usage leaves the trigger count as the fallback. A new snapshot starts without measured input for that request; its trigger count can still reuse the preceding request's usage under the [compaction measurement rules](compaction.md#automatic-trigger-measurements). The configured context-window limit is shown only when it is known.
-
-The summary endpoint returns only bounded previews. Full inspectable text is available in bounded 8,000-character pages. Image base64 bodies and opaque provider replay bodies are never copied into inspector pages; the page names each omission while preserving its position and available image metadata. Provider credentials are not part of the recorded request.
+A snapshot can be pending before a request has been prepared. A ready snapshot has an identity, section previews, and compaction information. Usage metadata can update the snapshot. [`session_run.gleam`](../src/albedo/daemon/session_run.gleam) captures the prepared request, and [`session.gleam`](../src/albedo/daemon/session.gleam) reads and can rebuild the snapshot.
 
 ## Local API
 
-Authenticated local clients use GET requests only:
+The session request handler in [`http_sessions.gleam`](../src/albedo/daemon/http_sessions.gleam) supports `summary` and `section` views. A section request requires `snapshot_id`, `section_id`, and `page`. A changed snapshot returns HTTP 410 with `context_changed`. An unknown section or page returns HTTP 404 with `context_section_unknown`. Request-list pagination parameters are rejected for these views.
 
-- `GET /sessions/{session_id}/context?view=summary` returns pending state or request metadata and ordered section summaries.
-- `GET /sessions/{session_id}/context?view=section&snapshot_id={snapshot_id}&section_id={section_id}&page={page}` returns one bounded, zero-based content page.
+[`context_snapshot.page`](../src/albedo/daemon/context_snapshot.gleam) numbers pages from zero and caps each page at 8,000 Unicode scalars. A pending snapshot cannot provide a page. The terminal inspector consumes this interface in [`context_inspector.go`](../cli/internal/tui/context_inspector.go).
 
-The session actor owns the immutable prepared snapshot and returns it to the caller. Summary and page rendering run in the calling process, so rendering does not occupy the session actor. Section reads pin the observed snapshot ID; replacement returns `410 context_changed`.
+## Related pages
 
-The `context: 1` server capability indicates support. Invalid section or page identifiers return an error without changing session state.
-
-The skills and instructions management catalog at `GET /sessions/{session_id}/catalog` is a fresh discovery view, separate from this prepared request snapshot. A candidate can appear there before a session reload makes it available at runtime; reloads can also update live commands while the cached system prompt remains pinned until compaction.
+- [All topics](README.md)
+- [Change guidance](contributing.md)
+- [Compaction](compaction.md)
+- [Provider requests](provider-requests.md)

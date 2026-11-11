@@ -1,76 +1,32 @@
-# worktrees
+# Worktrees
 
-Isolated version-control checkouts for the model and for spawned agents. The
-`worktrees` extension owns the model-facing API; the VCS work is done by
-whichever extensions contribute a `WorktreePlugin` (`jj`, `git`, and any other
-that registers one: darcs, pijul, ...). Core logic lives in
-`src/albedo/harness/worktree.gleam`; this extension only exposes it.
+The worktrees extension creates and tracks version-control checkouts for sessions and agents. Its [extension](../src/albedo/harness/extensions/worktrees/extension.gleam) registers host calls and managed context. [`worktree.gleam`](../src/albedo/harness/worktree.gleam) owns the common record and lifecycle.
 
 ## Layout
 
-A worktree lives at `$ALBEDO_HOME/wt/<repo-slug>/<name>` (`~/.albedo/wt/...`;
-short on purpose, so unix socket paths stay under the AF_UNIX limit).
-`<repo-slug>` is `<basename>-<8 hex of sha256(repo root)>`; `<name>` is 1-48
-characters of `a-z A-Z 0-9 - _`. The id is `<repo-slug>/<name>`. Rows live in
-the `worktrees` SQLite table (created by `worktree.initialise`), so origin,
-path, and owning session stay known even when the VCS does not record paths.
+`worktree.base_dir` places managed checkouts under `$ALBEDO_HOME/wt`. `worktree_path` adds a repository slug and a chosen name. The record distinguishes the checkout `path` from `workspace`, which preserves the origin's subdirectory within the checkout. `origin` records the originating workspace. Creation rejects remote SSH locations.
 
-`path` is the worktree root. `workspace` is the directory inside it matching the
-subdirectory the worktree was made from (the same as `path` when made at the
-repository root); a session or agent working "in" the worktree uses `workspace`
-as its cwd. `origin` is the main-checkout workspace it came from; worktrees
-made from inside a worktree trace back to the main origin, so origins never
-chain. Links, memory, and the work ledger treat a worktree as its origin.
+## Worktree providers
 
-## WorktreePlugin
-
-A provider is `worktree.Provider(kind, detect, create, list, remove)`:
-`detect(dir)` returns a `Repo` when it owns `dir`; `create(repo, spec)` makes
-the checkout at `spec.path` and returns `(revision, branch)`; `list(repo)`
-reports the VCS's own worktrees; `remove(repo, name, path, force)` forgets one.
-Providers are tried in registry order, first `detect` wins. The host collects
-them into `host.Context.worktrees`.
+A `worktree.Provider` detects a repository and implements creation, listing, and removal for its version-control system. `worktree.detect` selects a matching enabled provider. `worktree.create` creates the checkout and records it. If recording fails, it attempts to remove the checkout. The extension can select a provider by `kind`. See [`worktree.gleam`](../src/albedo/harness/worktree.gleam) and the [extension dispatch](../src/albedo/harness/extensions/worktrees/extension.gleam).
 
 ## Python
 
-```python
-wt = await worktrees.create("scout", revision="main")   # Worktree
-await worktrees.get("scout")             # id, name, path, or a Worktree
-await worktrees.list(kind="jj")          # list[Worktree]
-await worktrees.query("fix", session="self", all=True)  # Record(worktrees, count)
-await worktrees.remove(wt, force=False)  # True; also `await wt.remove()`
-```
+The [Python binding](../priv/python/albedo_plugins/worktrees.py) exposes asynchronous `worktrees.create`, `get`, `query`, `list`, and `remove`. A `Worktree` record includes its ID, repository, workspace, kind, revision, branch, session, and existence state. `query` supports filters. `list` returns the matching records.
 
-- `create(name=None, *, revision=None, branch=None, kind=None, cwd=None)`: from the
-  repository enclosing `cwd` (default: the calling session's workspace).
-  In a colocated `.jj` + `.git` repo jj wins; `kind="git"` picks the git
-  provider instead (error when no enabled provider has that kind).
-- `query` / `list` filters: `query` (case-insensitive substring over id, name,
-  path, workspace, repo, kind, revision, branch, session id, and owning
-  session name), `repo` (a path: absolute, `~` or relative, expanded in the kernel; or any other text as a substring of a repo root), `kind`,
-  `session` (`"self"`, `"parent"`, a name, a session id, or an `Agent`), and
-  `all` (every known repo instead of the caller's). `session` filtering is done
-  by the daemon; the rest in Python over the host's `{worktrees, sessions}` reply.
-- `Worktree` is frozen: `id name path workspace repo origin kind revision
-  branch session exists`. `session` is the session that works in it, if any.
-  `exists` is false when the directory is gone.
-- `remove` refuses while a session in the worktree is mid-turn unless
-  `force=True`. Nothing deletes a worktree automatically.
-- Failures raise `WorktreeError` (the host error), e.g. no enabled provider
-  recognises the directory.
-
-Host routes: `worktrees.create|get|list|remove`, all taking an optional `cwd`.
+`worktree.remove` refuses the main checkout and paths outside the managed base. Without `force`, it refuses a worktree occupied by a running session. Removal deletes the checkout and reattributes work-ledger entries before deleting the record. Closing an agent does not automatically delete its worktree. See [`remove`](../src/albedo/harness/worktree.gleam) and the [extension instructions](../src/albedo/harness/extensions/worktrees/extension.gleam).
 
 ## Agents
 
-`agents.self.spawn(..., worktree=wt)` and `agents.start(..., worktree=wt)` take
-a `Worktree` (never a string); `worktree=True` makes a fresh one named after
-the agent. The child's kernel and cwd are the worktree's `workspace`, the
-session is attached to it (`wt.session`), and the handle exposes `agent.worktree`.
-Closing an agent keeps its worktree and says so. See `agents.md`.
+The extension accepts a worktree for agent creation, or a request to create one for the agent. The agent's workspace then points into that checkout. See the [worktrees extension](../src/albedo/harness/extensions/worktrees/extension.gleam) and [agents](agents.md).
 
 ## Managed context
 
-A session whose workspace is a worktree is told so (kind, name, path, origin) and
-that memory and the work ledger are shared with the origin. Deleting a session
-clears its worktree rows' `session` (`CleanPlugin`); the checkout stays.
+For a session associated with a worktree, the [extension](../src/albedo/harness/extensions/worktrees/extension.gleam) adds context naming the checkout and origin. Its context identifies the origin as the shared scope for memory and the work ledger. See [workspaces](workspaces.md) for locations and links.
+
+## Related pages
+
+- [All topics](README.md)
+- [Change guidance](contributing.md)
+- [Agents](agents.md)
+- [Files extension](files.md)

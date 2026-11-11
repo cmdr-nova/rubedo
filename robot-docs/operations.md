@@ -1,73 +1,24 @@
 # Durable operation admission
 
-Session creation and input admission use client-generated UUIDv7 identities.
-Each intended action keeps one ID and its encoded request until its outcome is
-resolved. Acceptance means durable storage, not assistant completion or
-exactly-once external tool effects.
-
-The [HTTP contract](../docs/http-api-design.md#creation-forks-and-children) defines creation;
-[input admission](../docs/http-api-design.md#input-admission-and-outcomes)
-defines input variants, duplicate detection, recovery, and retention.
-[OpenAPI](../docs/openapi.yaml) defines request and response fields.
+Session creation and input admission use identified operations and durable receipts. Acceptance records a decision. It does not mean that a turn completed or that external tool effects happened exactly once. The request and response contract is in [`openapi.yaml`](../docs/openapi.yaml) and [`http-api-design.md`](../docs/http-api-design.md).
 
 ## Ownership and atomicity
 
-`daemon/operations.gleam` owns receipts and pending inputs in the core store.
-`daemon/conversation.gleam` commits creation with its decision, and consumes
-pending input with transcript rows, images, display metadata, turn membership,
-and pending removal. Transactions run on the store owner's connection.
-A failed admission leaves neither its mutation nor an accepted receipt. A
-failed consumption leaves the input pending and writes no transcript input.
+[`operations.gleam`](../src/albedo/daemon/operations.gleam) owns receipt lookup, duplicate checks, pending input, and operation outcomes. `check_in` returns an existing matching receipt before checking a new ID. A different fingerprint, kind, or target returns `operation_conflict`. `admit_pending_then` submits a transaction to the store writer. `admit_pending_in` records both the receipt and pending payload in that transaction.
 
-The session actor decides an input (duplicate, refusal, queue room) and answers
-its caller at once; the receipt commits off the actor (`admit_pending_then`,
-`reject_then`). The HTTP caller then waits for the receipt for as long as the
-session and the store live, never on a deadline, and the input joins the queue
-only once its receipt has committed, unless a cancellation that ran after that
-commit already removed it. Inputs still committing count against the queue
-limit.
-
-Display metadata retains text, source, echo identity, input identity, and
-original image dimensions without duplicating image content. Transcript and
-image storage own payloads. A continuation commits its prompt as a transcript
-row, a system notice the history view leaves out, since the model read it and
-later requests must repeat it; its marker keeps where the user asked. Forks preserve
-copied display facts, continuation markers, and recorded traces independently
-of the original session.
-
-Child creation commits family membership, creation provenance, its initial task
-letter, and identified pending input together. That task has one delivery owner:
-the identified input queue. Ordinary letters remain owned by the mail dispatcher.
-Cancellation cannot make the dispatcher resurrect the initial task.
+[`conversation.gleam`](../src/albedo/daemon/conversation.gleam) commits identified session creation and its receipt together. `create_child_identified` also commits family membership, the initial task letter, and identified pending input in the same transaction. The task letter is marked `IdentifiedInput` so it has an identified input delivery owner. The transaction fails if any part fails.
 
 ## Recovery
 
-Creation recovery reads the chosen session URI. Input recovery reads the same
-input URI, including after session deletion. Duplicate checks precede mutable
-workspace, provider, catalog, and queue validation. Changed intent conflicts;
-echo-only metadata does not change intent. Accepted pending input and unfinished
-turn receipts do not expire. Terminal decisions and deletion tombstones remain
-for the contract's recovery window.
-
-The Go adapter retains an operation handle with its immutable identity and
-encoded request. Recovery stays within the caller's deadline and uses the same
-identity. Canceling a client request stops waiting, rather than undoing accepted
-work. Targeted input cancellation is a separate operation; one that arrives
-while the turn taking that input is still committing it waits for that commit:
-`cancelled` if it failed and put the input back, `interrupt_requested` if the
-turn opened. Uncertain UI rows remain until a matching receipt or durable event
-resolves them.
+Clients retain the operation ID and request while resolving an uncertain result. The HTTP contract describes lookup, duplicate behavior, retention, and cancellation in [`http-api-design.md`](../docs/http-api-design.md). [`operations.gleam`](../src/albedo/daemon/operations.gleam) stores delivery state and provides pending input recovery and cancellation. A client stopping its wait does not itself undo an accepted operation. Session state and transcript ownership are described in [sessions](sessions.md).
 
 ## Human shell identity
 
-Shell commands use their own UUIDv7 resource, not the input queue. The session
-actor calls `shell_commands.admit` on the core writer before starting a helper.
-New shell commands are refused in ACP-owned sessions (`409 acp_owned`).
-Repeated immutable intent returns the durable original; changed command bytes
-conflict. Status/output settle independently of model delivery. `history_seq`
-records transcript attachment; `delivery` is `unknown` for legacy records,
-`pending` until acknowledged, `delivered` when the provider emits `Started` for
-a request containing that receipt, or `detached` after rewind. Idle attachment
-does not itself prove a model read. Durable running records become interrupted on
-cold boot, never restarted.
-See [session shell commands](sessions.md#human-shell-commands) for limits and lifetime.
+Human shell commands have their own durable identity and are separate from the input queue. [`shell_commands.gleam`](../src/albedo/daemon/shell_commands.gleam) admits commands, records output and completion, and tracks transcript attachment and delivery. Its `interrupt_orphans_in` marks orphaned running commands interrupted during recovery. Attachment to history alone does not establish provider delivery. `mark_delivered_in` records that state separately. See also [sessions](sessions.md).
+
+## Related pages
+
+- [All topics](README.md)
+- [Change guidance](contributing.md)
+- [Session attachment](sessions.md)
+- [Provider requests](provider-requests.md)

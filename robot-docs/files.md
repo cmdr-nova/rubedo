@@ -1,42 +1,28 @@
-# files extension
+# Files extension
 
-`files` gives the model file vocabulary inside the Python session: bounded reads, one directory listing, exact edits, and search. It is enabled by default and depends on `python` and `run`.
+The [Python files plugin](../priv/python/albedo_plugins/files.py) provides bounded reads, exact edits, directory listings, and searches in the kernel's environment. Relative paths resolve in that environment's working directory. See [workspaces](workspaces.md).
 
-Nothing here spawns a process directly. When ripgrep is installed, search runs as a supervised `run` job, so every child belongs to a job's process group and is ended with it. Without ripgrep the same calls fall back to pure Python. The internal search job is awaited and forgotten when it finishes; it does not appear in `jobs` or wake the session. If the cell is cancelled mid-search, its job is stopped before the cancellation continues.
+## Read
 
-```python
-files.read("src/app.py", start_line=40, end_line=80)
-files.ls("src")
-files.edit("src/app.py", "def handler(request):", "def handler(request, *, trace):")
-await files.find("prepare_history", "src", glob="*.gleam")
-await files.paths("integration")
-files.write("notes/plan.md", "...")
-```
+`files.read(path, start_line=1, end_line=None, limit=None, max_chars=16000)` returns numbered lines. `limit` counts lines and `max_chars` bounds output. The maximum character budget is 200,000. If the budget stops the read, the result identifies where to resume. `files.ls` lists one directory and excludes hidden entries by default. The implementation is in [`Files.read` and `Files.ls`](../priv/python/albedo_plugins/files.py).
 
-## read
+## Edit
 
-`read(path, start_line=1, end_line=None, *, limit=None, max_chars=16000)` returns numbered lines. `limit` is a number of lines; `max_chars` is a separate character budget that keeps a huge window out of the context. A window stopped by either ends with which one stopped it and the line to resume from, so a large file is read in explicit steps rather than truncated silently. Lines are never shortened, and the numbers are the ones `edit(line_hint=)` accepts.
+`files.edit` replaces an exact string or applies an ordered list of replacement pairs. A missing or ambiguous match fails before publication. A list is evaluated in memory before the file is replaced. `line_hint` can select among occurrences for a single edit. `files.write` creates or replaces the entire file and creates parent directories.
 
-`read` and `find` refuse `$ALBEDO_HOME/creds.json` however the path is spelled (relative, `~`, through a symlink), and a `find` over a directory holding it skips it, because its OAuth refresh tokens would land in the transcript; `commands.accounts()` lists the accounts without secrets. `edit` and `write` still reach it, since an exact edit never echoes the file.
+[`_snapshot` and `_replace`](../priv/python/albedo_plugins/files.py) compare the file before replacement and refuse a detected concurrent change. The comparison and `os.replace` are separate operations, so another writer can still change the file between them. The temporary file is synced and retains the original mode.
 
-Reads decode UTF-8 with replacement and recognize Python line boundaries, including CRLF and Unicode separators. Scanning uses 64 KiB chunks and bounds memory by the chunk size and `max_chars`, even for giant lines. An open-ended read scans to EOF to report exact remaining line counts; an explicit `end_line` can stop scanning after that line.
+## Search
 
-## edit
+`files.find` searches contents and `files.paths` searches names. Both return work that must be awaited. The plugin uses ripgrep when available and has a Python fallback. `find` excludes hidden and ignored files by default, accepts literal or regular-expression searches, and returns bounded results. External search commands run as supervised [jobs](kernel.md) with a 30-second timeout. See [`Files.find`, `Files.paths`, and `_run`](../priv/python/albedo_plugins/files.py).
 
-`edit(path, old_str, new_str, line_hint=None)` replaces one exact, unique occurrence:
+## Credential boundary
 
-- The file is read with its identity (device, inode, mode, size, mtime), written to a temporary file with the same mode, and published with `os.replace` only while that identity still matches. A concurrent change fails the edit instead of overwriting it.
-- A string that does not appear reports the closest candidates with line numbers and a similarity score. When the text is there and only whitespace differs (indentation, tabs, trailing spaces, line endings) the message says so first. `cells.run` replacements say the same.
-- A string that appears several times changes nothing and lists every occurrence's line range with numbered context. Retry with `line_hint=<a line inside the range you want>`, or widen `old_str`. A hint only chooses between exact occurrences; it never moves the edit elsewhere.
+`files.read` and content search refuse the configured credentials file, and search filters that path from results. This is a boundary of those operations, not a filesystem sandbox. Other processes and operations have their own permissions. See [`_secret` and `_refuse_secrets`](../priv/python/albedo_plugins/files.py) and [settings](settings.md).
 
-`edit(path, [(old, new), ...])` applies several replacements to one file in order, each against the text the ones before it left, under the same identity check and one write. Each `old` must occur exactly once; the first that misses or repeats fails the whole call with `edit N of M failed, so none were made:` and the message a single edit would give, and nothing is written. A list takes no `new_str` or `line_hint`. Hooks see the list as `old_string`.
+## Related pages
 
-`write(path, content)` replaces a whole file and creates parent directories, for new files rather than edits.
-
-## search
-
-`await find(pattern, path=".", glob=..., context=0, max_results=50, literal=False, case_sensitive=None, hidden=False)` searches contents and returns rows that print as `path:line: text`. `path` may be a list of paths. `context=N` adds up to N lines around each match, printed grep-style as `path-line- text` and marked `context=True`; `max_results` counts matches, not context lines. Slicing or indexing before the await applies to the rows, so `await find(...)[:10]` reads as intended. `await paths(pattern=None, path=".", glob=...)` searches file names; like `find`, `path` and `glob` may each be a list. A pattern with `*`, `?` or `[` globs the file name, or the path from the search root when it has a `/` (`src/*/*_test.go`; a leading `./` is optional). Returned paths carry no leading `./`. Both bound their results and say when the list was cut. A search whose bounded ripgrep output is clipped also returns a truncated result rather than failing.
-
-## await
-
-`read`, `ls`, `edit`, and `write` return their result immediately, and that result may also be awaited: `files.read(path)` and `await files.read(path)` are the same call. `find` and `paths` run a background search, so they must be awaited; using one without `await` prints, or raises on iteration, a message saying so rather than a coroutine.
+- [All topics](README.md)
+- [Change guidance](contributing.md)
+- [The detached kernel](kernel.md)
+- [Workspaces](workspaces.md)

@@ -42,36 +42,42 @@ slow kernel starts cannot occupy every read slot.
 
 ### Settings crash recovery
 
-Provider and MCP changes publish public settings and `creds.json` atomically.
+Provider and MCP changes coordinate public settings and `creds.json` through a
+per-home lock and a durable recovery record. Participating readers finish
+committed recovery before reading destination files. Replacement is sequential,
+so external filesystem readers do not receive an atomic snapshot across files.
+See [persisted settings](../robot-docs/settings.md#persistence-and-recovery).
 
-The settings owner uses the per-home lock and a private recovery record for
-a pending group replacement:
+[`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) owns
+the recovery sequence:
 
-1. Recover any prior replacement before reading or changing settings. All
-   credential writers, refreshes, and readers that can observe these files
-   participate in this boundary.
-2. Read the current group, check `If-Match`, and construct the complete candidate
-   while retaining unrelated sections. Resolve conflicting secret sources and
-   validate the candidate before changing authoritative files.
-3. Write the complete replacement documents into private temporary files.
-   Set mode `0600` before writing secrets. Sync the files.
-4. Publish a private recovery record containing the complete replacement
-   documents and their allowed destination names. Sync the record and its
-   directory. Publication is the durable commit decision.
-   Before this point, failure leaves the old group authoritative.
-5. Replace the affected files and sync their directory. After the commit
-   decision, recovery completes those replacements; it does not undo them.
-   Recovery can regenerate a consumed temporary file from the record, so a
-   crash after the first rename does not lose the remaining replacement data.
-6. Remove the recovery record and temporary files only after replacement is
-   durable. Then expose the new group and validator to readers.
+1. Recover any prior committed replacement under the home lock before reading
+   or changing settings. Keep credential writers, refreshes, and readers within
+   that boundary.
+2. Check `If-Match` and construct the complete candidate while retaining
+   unrelated sections. Resolve conflicting secret sources and validate the
+   candidate before publication. The [settings adapter](../src/albedo/daemon/albedo_settings_http.erl)
+   owns this step.
+3. Encode and validate the destination documents. Write their replacement bytes
+   into the private `.settings-recovery` record, then sync the home directory.
+   This is the commit decision, before any destination replacement.
+4. Recover the committed record by replacing destination files sequentially.
+   Each write uses a private temporary file with mode `0600`, syncs its bytes,
+   and renames it through [`albedo_credentials.write`](../src/albedo/harness/albedo_credentials.erl).
+   Sync the home directory after replacing the destinations.
+5. Remove the recovery record and sync the directory. Only then return the
+   completed change to the caller.
 
-Crash before the commit decision keeps the old group. Crash after it completes
-the new group on restart. An inability to finish recovery fails startup or the
-settings operation with an actionable storage error; it cannot expose a mixed
-snapshot. Keep old runtime composition usable until candidate application
-succeeds. A post-commit application failure reports the persisted desired state
-and failed application, without claiming persistence rolled back.
+Before the durable commit decision, destination files remain unchanged.
+After it, recovery completes the replacements rather than undoing them. The
+record holds replacement bytes, so recovery does not depend on an earlier
+temporary file surviving. Recovery errors fail the settings operation or
+startup. A participating reader must not read destination files after failed
+recovery. The lock and recovery boundary give those readers a consistent group.
+
+Keep old runtime composition usable until candidate application succeeds.
+A post-commit application failure reports the persisted desired state and failed
+application, without claiming persistence rolled back.
 
 Scope this mechanism to the existing settings owner. Do not create a generic
 file transaction library. Bound each replacement by its existing file limit

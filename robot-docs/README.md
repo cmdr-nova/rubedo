@@ -1,6 +1,69 @@
-# humans.md
-these docs are entirely LLM written and are model facing.
+# Robot documentation
 
-Gleam commit-check rules and manual audit commands are in [gleam-lint.md](gleam-lint.md).
+Implementation references for models and engineers working on Albedo. The pages link related topics and the code that owns each contract.
 
-Before changing extensions, plugins, or their daemon integration, read the [extension boundary rules](extensions.md#boundaries-to-preserve).
+[Change Albedo](contributing.md) collects the project rules for ownership, runtime helpers, lifecycle, storage, providers, and testing. Topic pages add guidance specific to their interfaces.
+
+For documentation changes, follow the [wiki authoring instructions](AGENTS.md) and the [repository agent instructions](../AGENTS.md).
+
+## Runtime and sessions
+
+- [Runtime](runtime.md): startup, preparation, tool calls, and kernel ownership.
+- [Sessions](sessions.md): input, live output, cancellation, and history.
+- [Operations](operations.md): durable admission, receipts, and recovery.
+- [Agents](agents.md): child sessions, mail, and verification.
+- [Workspaces](workspaces.md): locations, linked workspaces, and session moves.
+- [Worktrees](worktrees.md): checkout providers and session attachments.
+- [Settings](settings.md): configuration, preferences, and persistence.
+
+## Kernel and tools
+
+- [Kernel](kernel.md): Python execution, jobs, and kernel lifecycle.
+- [Kernel state](kernel-state.md): saved variables and restoration.
+- [Context](context.md): request inspection and accounting.
+- [Compaction](compaction.md): projections, strategies, and retained history.
+- [Files](files.md): reading, editing, and searching files.
+- [Artifacts](artifacts.md): versioned content, previews, and client communication.
+- [Command shims](shims.md): Nix and Cargo wrappers on job `PATH`.
+- [Direnv](direnv.md): workspace environment updates.
+
+## Extensions and commands
+
+- [Extensions](extensions.md): installation, selection, and composition.
+- [Plugins](plugins.md): extension contribution contracts.
+- [Commands](commands.md): command catalogs, invocation, and clients.
+- [Hooks](hooks.md): model and Python call hooks, verdicts, and command helpers.
+- [Skills](skills.md): discovery, activation, and resource reads.
+- [MCP](mcp.md): configured servers, editor servers, and Python calls.
+- [Web search](web-search.md): search bindings and provider selection.
+- [Paperclips](paperclips.md): model reports and user review.
+
+## Providers and usage
+
+- [Authentication](auth.md): provider credentials and sign-in.
+- [Models](models.md): catalogs, model selection, and limits.
+- [Provider requests](provider-requests.md): transport, recorded attempts, and usage.
+- [Proxy](proxy.md): the OpenAI-compatible endpoint and request translation.
+- [Quota](quota.md): account readings and polling.
+- [Usage feed](usage-feed.md): the usage-core driver and consumers.
+- [Cache TTL](cache-ttl.md): policy data, precedence, and refresh.
+- [Cache warming](cache-warming.md): background requests and stop conditions.
+
+## Clients and integrations
+
+- [TUI](tui.md): terminal client state, views, and rendering.
+- [Change a terminal screen](tui-contributing.md): shared components, keys, confirmations, and asynchronous requests.
+- [Web client](web.md): browser state and the local web server.
+- [ACP](acp.md): editor attachment, prompts, output, and MCP overlays.
+- [Webhooks](webhooks.md): signed intake and session delivery.
+- [Discord](discord.md): bot configuration, messages, and delivery.
+- [Computer use](cua.md): the CUA binding and driver lifecycle.
+- [Colab](colab.md): runtime management and remote connections.
+
+## Development and release
+
+- [Testing](testing.md): concurrency, fixtures, and cleanup.
+- [Gleam checks](gleam-lint.md): lint rules and review profiles.
+- [Migrations](migrations.md): storage changes and startup order.
+- [Performance](perf.md): measurement commands, metrics, and gates.
+- [Release](release.md): builds, packages, and smoke tests.

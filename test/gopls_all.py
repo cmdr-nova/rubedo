@@ -1,7 +1,7 @@
 """Run gopls over changed Go files with staticcheck and every analyzer on.
 
 `gopls check` cannot enable analyses, so this speaks LSP to `gopls serve`
-with the settings agents.md asks for. Run it inside `nix develop` so the
+with the settings AGENTS.md asks for. Run it inside `nix develop` so the
 pinned gopls matches the pinned Go:
 
     python3 test/gopls_all.py                 # Go files changed against origin/main

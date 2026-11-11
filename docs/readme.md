@@ -1,21 +1,26 @@
-# Overview
-Albedo is an agentic coding harness that can act on your device and soon able to manage sessions on other devices with agents that can act remotely on different machines or within containers. Our hope is that it being built on BEAM allows it to maintain low memory usage while running many concurrent agents and subagents across devices.
+# Documentation
 
-Albedo is daemonized with the CLI and (future) WebUI being clients of this daemon. This ensures the agents can be programatically created, controlled, and even stopped all while still providing an experience similar to other harnesses like Claude Code and Codex. Albedo provides a Python REPL for the agents to use as a scratchpad and data manipulation allowing them to experiment, reason, and play with code before actually writing it down. This is similar to what other harnesses call CodeMode and is based on [prime-agent's](https://github.com/PrimeIntellect-ai/prime-agent/)'s Python REPL and design.
+Start with the [project README](../README.md) for installation and usage.
 
-[Daemon attachment and local startup](daemon-lifecycle.md) explains how clients
-discover, attach to, start, and explicitly restart a daemon.
+## Contribute to Albedo
 
-[Client API ownership](client-api.md) explains how named operations separate
-daemon requests from application commands and TUI screens.
+- [Repository instructions](../AGENTS.md): tools, tests, UI review, and contribution workflow.
+- [Change Albedo](../robot-docs/contributing.md): ownership, lifecycle, storage, and provider rules.
+- [Robot documentation](../robot-docs/README.md): subsystem behavior and links to its implementation.
+- [Add an extension](extensions.md): contribution types, host routes, and preparation.
 
-[HTTP API design](http-api-design.md) defines protocol 3, resource
-contracts, SSE recovery, extension routes, and existing TUI feature coverage.
-[OpenAPI contract](openapi.yaml) defines the exact request, response, and stream
-payload shapes for that API.
-Generate a searchable HTML reference with `python3 scripts/api-reference.py`
-from the repository root, then open `docs/api-reference.html` in a browser.
-The page embeds the current contract and loads Scalar 1.72.4 from a CDN,
-so viewing it requires an internet connection. Generated HTML is ignored by Git.
-[API architecture](http-api-architecture.md) explains state ownership and crash
-recovery.
+## Operate the daemon
+
+- [Daemon attachment and local startup](daemon-lifecycle.md): discovery, startup, restart, and login services.
+- [Manage Albedo with home-manager](home-manager.md): declarative installation and user services.
+
+## Develop API clients
+
+- [OpenAPI contract](openapi.yaml): request, response, and stream shapes.
+- [HTTP API design](http-api-design.md): resource behavior, ordering, retries, and recovery.
+- [API architecture](http-api-architecture.md): state ownership and persistence boundaries.
+- [Client API ownership](client-api.md): named operations, typed results, and transport recovery.
+
+## Read the generated API reference
+
+Run `python3 scripts/api-reference.py` from the repository root, then open `docs/api-reference.html` in a browser. The [generator](../scripts/api-reference.py) embeds the current contract and pins the Scalar version. Viewing the page requires JavaScript and access to its CDN. The generated HTML is ignored by Git.
