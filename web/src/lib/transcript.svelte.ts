@@ -248,6 +248,20 @@ const BATCH = 200;
 const named = /^\/sessions\/([^/]+)\/history\/([^/?]+)$/;
 
 /**
+ * A stored JSON field as its part, or as its text when it does not parse (a
+ * reference the batch read left out reads as ''): one bad field must not keep
+ * the rest of the page from showing.
+ */
+function stored(field: string, raw: string): ContentPart {
+  try {
+    const value = JSON.parse(raw);
+    return field === 'trace' ? { kind: 'trace', trace: value } : { kind: 'json', field, value };
+  } catch {
+    return { kind: 'text', text: raw };
+  }
+}
+
+/**
  * Replaces the entries' references with the content they name, in order:
  * every reference is read through the batch content route, one walk per session and 200 entries, rather than one
  * request per entry. A reference the route cannot name is read on its own.
@@ -279,9 +293,7 @@ export async function hydrateAll(entries: HistoryEntry[]): Promise<HistoryEntry[
       if (part.kind !== 'reference' || part.reference.field.startsWith('image-')) return part;
       const { url, field } = part.reference;
       const raw = loaded.get(url)?.[field] ?? '';
-      if (field === 'text') return { kind: 'text', text: raw };
-      if (field === 'trace') return { kind: 'trace', trace: JSON.parse(raw) };
-      return { kind: 'json', field, value: JSON.parse(raw) };
+      return field === 'text' ? { kind: 'text', text: raw } : stored(field, raw);
     });
     return { ...entry, content, content_complete: true };
   });
