@@ -913,6 +913,12 @@ class ExtensionTests(unittest.TestCase):
     # exclusive: changes global compaction settings and restarts the daemon
     @exclusive
     def test_auto_compaction_releases_pin_on_first_turn_after_restart(self):
+        def reply(request):
+            response = scripted(request)
+            response.usage = {"input_tokens": 48000, "output_tokens": 2}
+            return response
+
+        self.provider.script = reply
         for index in range(4):
             self.turn(f"older turn {index}: " + "history " * 8000)
         self.skill.write_text(

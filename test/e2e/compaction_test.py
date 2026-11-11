@@ -314,7 +314,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 return python(
                     "show_image(__import__('base64').b64decode('" + SHOWN + "'))"
                 )
-            return text("done")
+            return text("done", usage={"input_tokens": 48000, "output_tokens": 2})
 
         provider = Provider(reply)
         try:
