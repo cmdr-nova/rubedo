@@ -1,14 +1,11 @@
 //// OpenCode Go subscription provider over Chat Completions, Responses,
 //// Anthropic Messages, and Gemini wire formats.
 
-import albedo/anthropic_api/stream as messages_stream
-import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/extension
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/oauth
 import albedo/harness/rotation
-import albedo/openai_api
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -91,48 +88,9 @@ pub fn pool(
       limited(home, profile, client, body) |> rotation.mark_limit
     },
     same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
-    stream: stream,
+    stream: wire.stream,
     reject: fn(client) { native_expire(home, client.connection.api_key) },
   )
-}
-
-pub fn stream(
-  client: wire.Client,
-  request: types.Request,
-  on_event: fn(types.Event) -> types.Control,
-) -> Result(types.Turn, types.Error) {
-  use _ <- result.try(wire.validate(client))
-  case wire.route(request.model) {
-    wire.ChatRoute -> wire.stream_chat(client, request, on_event)
-    wire.ResponsesRoute -> {
-      use exchange <- result.try(wire.encode_responses(
-        client.connection,
-        wire.headers(client),
-        request,
-      ))
-      openai_api.exchange(exchange, wire.responses_reducer(), on_event)
-    }
-    wire.MessagesRoute -> {
-      use exchange <- result.try(wire.encode_messages(
-        client.connection,
-        wire.headers(client),
-        request,
-      ))
-      openai_api.exchange(
-        exchange,
-        messages_stream.reducer(request.model, request.tools, wire.cost),
-        on_event,
-      )
-    }
-    wire.GeminiRoute -> {
-      use exchange <- result.try(wire.encode_gemini(
-        client.connection,
-        wire.headers(client),
-        request,
-      ))
-      openai_api.exchange(exchange, gemini_stream.reducer(), on_event)
-    }
-  }
 }
 
 fn connect(

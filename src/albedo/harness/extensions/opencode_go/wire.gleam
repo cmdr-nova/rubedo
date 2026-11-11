@@ -5,7 +5,9 @@
 //// shared OpenAI, Anthropic Messages, and Gemini encoders and reducers.
 
 import albedo/anthropic_api/request as messages_request
+import albedo/anthropic_api/stream as messages_stream
 import albedo/gemini_api/request as gemini_request
+import albedo/gemini_api/stream as gemini_stream
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
@@ -79,6 +81,46 @@ pub fn route(model: String) -> Route {
     _, True, _ -> MessagesRoute
     _, _, True -> ResponsesRoute
     False, False, False -> ChatRoute
+  }
+}
+
+/// Send a request using the route and reducer selected for its model.
+pub fn stream(
+  client: Client,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  use _ <- result.try(validate(client))
+  case route(request.model) {
+    ChatRoute -> stream_chat(client, request, on_event)
+    ResponsesRoute -> {
+      use exchange <- result.try(encode_responses(
+        client.connection,
+        headers(client),
+        request,
+      ))
+      openai_api.exchange(exchange, responses_reducer(), on_event)
+    }
+    MessagesRoute -> {
+      use exchange <- result.try(encode_messages(
+        client.connection,
+        headers(client),
+        request,
+      ))
+      openai_api.exchange(
+        exchange,
+        messages_stream.reducer(request.model, request.tools, cost),
+        on_event,
+      )
+    }
+    GeminiRoute -> {
+      use exchange <- result.try(encode_gemini(
+        client.connection,
+        headers(client),
+        request,
+      ))
+      openai_api.exchange(exchange, gemini_stream.reducer(), on_event)
+    }
   }
 }
 
