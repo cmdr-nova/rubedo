@@ -5,7 +5,7 @@
 -export([access/1, access/2, access/3, access/4, limited/4, limited/5, limit/1, limit/2,
          meter_of/1, meter_of/2, heal/3, encode/1, session_number/1, uuid/1,
          call_id/0, user_agent/1, discovered/1, refresh/1, reload/1, expire/2,
-         exchange/4, discover/3, account/1, client_id/0, accounts/1, offered/1]).
+         exchange/4, discover/3, account_id/1, client_id/0, accounts/1, offered/1]).
 
 -define(KEY, <<"google-antigravity">>).
 -define(CLIENT_ID, <<"MTA3MTAwNjA2MDU5MS10bWhzc2luMmgyMWxjcmUyMzV2dG9sb2poNGc0MDNlcC5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbQ==">>).
@@ -417,37 +417,6 @@ verification(Link, Email) ->
     <<"Account verification required", For/binary, ". Visit ", Url/binary, " to continue, then sign in again.">>.
 
 %% How /login lists a stored Antigravity account.
-account(Credential) when is_map(Credential) ->
-    Id = account_id(Credential),
-    Label = case maps:get(<<"email">>, Credential, <<>>) of
-        <<_, _/binary>> = Email0 -> Email0;
-        _ -> <<"antigravity account">>
-    end,
-    Selected = maps:get(<<"selected">>, Credential, false) =:= true,
-    Now = erlang:system_time(millisecond),
-    Detail = string:trim(iolist_to_binary(account_limit_detail(Credential, Now)), leading, " ·"),
-    {account, Id, Label, Detail, Selected};
-account(_) -> {account, <<>>, <<"invalid antigravity account">>, <<>>, false}.
-
-account_limit_detail(Credential, Now) ->
-    case maps:get(<<"limitedMeters">>, Credential, undefined) of
-        Meters when is_map(Meters), map_size(Meters) > 0 ->
-            Active = [{M, U} || {M, U} <- maps:to_list(Meters), is_integer(U), U > Now],
-            case Active of
-                [] -> [];
-                _ ->
-                    [begin
-                        [<<" · limited on "/utf8>>, meter_title(M), <<" until ">>, albedo_accounts:local_time(U)]
-                    end || {M, U} <- Active]
-            end;
-        _ ->
-            case maps:get(<<"limitedUntil">>, Credential, 0) of
-                Until when is_integer(Until), Until > Now ->
-                    [<<" · limited until "/utf8>>, albedo_accounts:local_time(Until)];
-                _ -> []
-            end
-    end.
-
 %% Reconciles one account's recorded limits with the provider's own quota
 %% view, which a poll carries as [{Meter, UsedPercent, ResetsAt}] with the
 %% readings it did not state left out. The report is the authority on its own

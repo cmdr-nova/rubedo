@@ -2,6 +2,7 @@
 //// albedo requests and replay to Gemini's wire format over the OpenAI
 //// transport, so history, projection, and tools stay provider-neutral.
 
+import albedo/clock
 import albedo/harness/extension
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/errors
@@ -16,6 +17,7 @@ import albedo/openai_api
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -90,7 +92,7 @@ pub fn login(endpoints: Endpoints) -> oauth.Login {
     fn(grant, code, progress) {
       native_exchange(code, grant.redirect, progress, endpoints)
     },
-    native_account,
+    account,
   )
 }
 
@@ -454,9 +456,6 @@ fn native_exchange(
   endpoints: Endpoints,
 ) -> Result(Dict(String, Dynamic), String)
 
-@external(erlang, "albedo_antigravity", "account")
-fn native_account(credential: Dynamic) -> oauth.Account
-
 @external(erlang, "albedo_antigravity", "client_id")
 fn client_id() -> String
 
@@ -476,3 +475,62 @@ fn native_limited(
   body: String,
   fallback_meter: Option(String),
 ) -> Result(Limited, String)
+
+/// How /login names a stored Google account, with any limit still running.
+fn account(credential: Dynamic) -> oauth.Account {
+  case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
+    Error(_) -> oauth.Account("", "invalid antigravity account", "", False)
+    Ok(_) -> {
+      let label = case
+        decode.run(credential, decode.at(["email"], decode.string))
+      {
+        Ok("") | Error(_) -> "antigravity account"
+        Ok(email) -> email
+      }
+      oauth.Account(
+        native_account_id(credential),
+        label,
+        limit_detail(credential, clock.system_ms()),
+        oauth.selected(credential),
+      )
+    }
+  }
+}
+
+/// Each meter still limited, by meter name; or, for a credential without
+/// per-meter marks, its legacy `limitedUntil`.
+fn limit_detail(credential: Dynamic, now: Int) -> String {
+  let meters =
+    decode.run(
+      credential,
+      decode.at(["limitedMeters"], decode.dict(decode.string, decode.dynamic)),
+    )
+    |> result.unwrap(dict.new())
+  case dict.is_empty(meters) {
+    True ->
+      case decode.run(credential, decode.at(["limitedUntil"], decode.int)) {
+        Ok(until) if until > now -> "limited until " <> oauth.local_time(until)
+        _ -> ""
+      }
+    False ->
+      meters
+      |> dict.to_list
+      |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+      |> list.filter_map(fn(meter) {
+        case decode.run(meter.1, decode.int) {
+          Ok(until) if until > now ->
+            Ok(
+              "limited on "
+              <> meter_title(meter.0)
+              <> " until "
+              <> oauth.local_time(until),
+            )
+          _ -> Error(Nil)
+        }
+      })
+      |> string.join(" · ")
+  }
+}
+
+@external(erlang, "albedo_antigravity", "account_id")
+fn native_account_id(credential: Dynamic) -> String
