@@ -55,7 +55,7 @@ pub fn login() -> oauth.Login {
     oauth.Device(native_device_start),
     fn(_) { Ok("") },
     fn(_, _, _) { Error("Mistral uses browser sign-in") },
-    native_account,
+    account,
   )
 }
 
@@ -193,8 +193,7 @@ fn list_models(
       })
     })
   case native_listing(home, url) {
-    Ok(key) ->
-      extension.Remote(key, fn() { native_models(home, url) }, fallback)
+    Ok(key) -> extension.Remote(key, fn() { models(home, url) }, fallback)
     Error(Nil) -> extension.Local(fallback)
   }
 }
@@ -209,8 +208,24 @@ fn native_device_start() -> Result(
   String,
 )
 
-@external(erlang, "albedo_mistral", "account")
-fn native_account(credential: Dynamic) -> oauth.Account
+/// How /login names a saved key: its label, else its masked key.
+fn account(credential: Dynamic) -> oauth.Account {
+  case credential_text(credential, "apiKey") {
+    "" -> oauth.Account("", "invalid Mistral account", "", False)
+    key -> {
+      let id = rotation.key_label(key)
+      let label = case credential_text(credential, "label") {
+        "" -> id
+        label -> label
+      }
+      oauth.Account(id, label, "", oauth.selected(credential))
+    }
+  }
+}
+
+fn credential_text(credential: Dynamic, field: String) -> String {
+  decode.run(credential, decode.at([field], decode.string)) |> result.unwrap("")
+}
 
 @external(erlang, "albedo_mistral", "access")
 fn native_access(
@@ -231,10 +246,59 @@ fn native_limited(
 fn native_label(home: String, profile: String, key: String) -> String
 
 @external(erlang, "albedo_mistral", "models")
-fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+fn native_models(
+  home: String,
+  endpoint: String,
+) -> Result(#(Int, BitArray), String)
 
 @external(erlang, "albedo_mistral", "listing")
 fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
 
 @external(erlang, "albedo_mistral", "serves")
 fn native_serves(home: String, endpoint: String) -> Bool
+
+fn models(home: String, endpoint: String) -> Result(List(String), String) {
+  use #(status, body) <- result.try(native_models(home, endpoint))
+  case status {
+    200 -> chat_model_ids(body)
+    401 -> Error("Mistral refused the API key")
+    _ -> Error("endpoint returned HTTP " <> int.to_string(status))
+  }
+}
+
+/// The ids that chat and call tools, sorted and deduplicated. Invalid JSON and
+/// a body without a `data` list are both refused as the wrong shape.
+fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
+  use rows <- result.try(
+    json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+    |> result.replace_error("unexpected /models response shape"),
+  )
+  case
+    list.filter_map(rows, model_id) |> list.sort(string.compare) |> list.unique
+  {
+    [] -> Error("endpoint listed no chat models")
+    ids -> Ok(ids)
+  }
+}
+
+fn model_id(row: Dynamic) -> Result(String, Nil) {
+  // Embedding, OCR, moderation and audio models cannot run a session.
+  let chats =
+    decode.run(row, decode.at(["capabilities", "completion_chat"], decode.bool))
+    == Ok(True)
+  let calls_tools =
+    decode.run(
+      row,
+      decode.at(["capabilities", "function_calling"], decode.bool),
+    )
+    == Ok(True)
+  use <- bool.guard(!chats || !calls_tools, Error(Nil))
+  use id <- result.try(
+    decode.run(row, decode.at(["id"], decode.string))
+    |> result.replace_error(Nil),
+  )
+  case id {
+    "" -> Error(Nil)
+    _ -> Ok(id)
+  }
+}

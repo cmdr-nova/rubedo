@@ -10,7 +10,7 @@
 %% MISTRAL_API_KEY in the daemon's environment.
 
 -export([access/3, label/3, limited/4, models/2, listing/2, serves/2, default_base_url/0,
-         device_start/0, device_start/1, account/1,
+         device_start/0, device_start/1,
          chunk/1, replay/2, tool_id/1]).
 
 -define(STORE, <<"mistral">>).
@@ -251,17 +251,6 @@ exchange(Api, Process, Token, Verifier) ->
         {error, Reason} -> {error, Reason}
     end.
 
-%% How /login names a saved Mistral account.
-account(#{<<"apiKey">> := <<_, _/binary>> = Key} = Credential) ->
-    Label = case maps:get(<<"label">>, Credential, <<>>) of
-        <<_, _/binary>> = Named -> Named;
-        _ -> albedo_key_accounts:label(Key)
-    end,
-    Selected = maps:get(<<"selected">>, Credential, false) =:= true,
-    {account, albedo_key_accounts:label(Key), Label, <<>>, Selected};
-account(_) ->
-    {account, <<>>, <<"invalid Mistral account">>, <<>>, false}.
-
 post_json(Url, Body) ->
     albedo_http:fetch(post, Url, [{"accept", "application/json"}, {"user-agent", "albedo"}],
                       {"application/json", Body}).
@@ -302,26 +291,9 @@ fetch(Endpoint, Key) ->
     Headers = [{"authorization", ["Bearer ", Key]}, {"accept", "application/json"},
                {"user-agent", "albedo"}],
     case albedo_http:get(<<Endpoint/binary, "/models">>, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {200, _, Body}} -> chat_models(Body);
-        {ok, {401, _, _}} -> {error, <<"Mistral refused the API key">>};
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("endpoint returned HTTP ~B", [Status]))};
+        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
-    end.
-
-%% Only models that chat and call tools can run a session; the list also
-%% carries embedding, OCR, moderation and audio models.
-chat_models(Body) ->
-    case decode(Body) of
-        #{<<"data">> := List} when is_list(List) ->
-            case lists:usort([Id || #{<<"id">> := <<_, _/binary>> = Id,
-                                      <<"capabilities">> := #{<<"completion_chat">> := true,
-                                                              <<"function_calling">> := true}} <- List]) of
-                [] -> {error, <<"endpoint listed no chat models">>};
-                Ids -> {ok, Ids}
-            end;
-        _ -> {error, <<"unexpected /models response shape">>}
     end.
 
 %% ---- wire ---------------------------------------------------------------
