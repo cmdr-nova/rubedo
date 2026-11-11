@@ -51,53 +51,62 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
         store.forget_session(db, ["skill_loads"], session)
       }),
       harness_extension.ManagedPlugin(fn(ledger, session, workspace) {
-        use discovered <- result.try(catalog.scan_at(
-          workspace,
-          home(),
-          catalog.native_builtin(),
-        ))
-        use preferences <- result.try(
-          capabilities.load(settings.home(), case discovered.skills {
-            [] -> None
-            _ -> Some(#(ledger, session))
-          }),
-        )
-        use names <- result.try(
-          list.try_fold(discovered.skills, [], fn(acc, skill) {
-            use enabled <- result.try(capabilities.enabled(
-              preferences,
-              "skills",
-              skill.name,
-            ))
-            Ok(case enabled {
-              True -> [skill.name, ..acc]
-              False -> acc
-            })
-          }),
-        )
-        let snapshot = catalog.only(discovered, names)
-        let loaded = fn(load) { record(ledger, session, load) }
-        Ok(
-          harness_extension.Managed(
-            ..harness_extension.empty(),
-            context: catalog.context(snapshot),
-            instructions: instructions,
-            python_modules: ["skills"],
-            routes: [
-              #("skills", fn(_, method, args) {
-                rpc.handle(snapshot, loaded, method, args)
-              }),
-            ],
-            commands: list.map(catalog.commands(snapshot), skill_command(
-              snapshot,
-              loaded,
-              _,
-            )),
-          ),
-        )
+        prepare(home, ledger, session, workspace)
       }),
     ],
     loads.initialise,
+  )
+}
+
+fn prepare(
+  home: fn() -> String,
+  ledger: store.Store,
+  session: String,
+  workspace: String,
+) -> Result(harness_extension.Managed, String) {
+  use discovered <- result.try(catalog.scan_at(
+    workspace,
+    home(),
+    catalog.native_builtin(),
+  ))
+  use preferences <- result.try(
+    capabilities.load(settings.home(), case discovered.skills {
+      [] -> None
+      _ -> Some(#(ledger, session))
+    }),
+  )
+  use names <- result.try(
+    list.try_fold(discovered.skills, [], fn(acc, skill) {
+      use enabled <- result.try(capabilities.enabled(
+        preferences,
+        "skills",
+        skill.name,
+      ))
+      Ok(case enabled {
+        True -> [skill.name, ..acc]
+        False -> acc
+      })
+    }),
+  )
+  let snapshot = catalog.only(discovered, names)
+  let loaded = fn(load) { record(ledger, session, load) }
+  Ok(
+    harness_extension.Managed(
+      ..harness_extension.empty(),
+      context: catalog.context(snapshot),
+      instructions: instructions,
+      python_modules: ["skills"],
+      routes: [
+        #("skills", fn(_, method, args) {
+          rpc.handle(snapshot, loaded, method, args)
+        }),
+      ],
+      commands: list.map(catalog.commands(snapshot), skill_command(
+        snapshot,
+        loaded,
+        _,
+      )),
+    ),
   )
 }
 

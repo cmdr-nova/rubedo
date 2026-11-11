@@ -58,27 +58,32 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       // The hook is cheap for roots with no requests and keeps prompt context stable.
-      extension.ManagedPlugin(fn(db, session, workspace) {
-        let context = case family.get(db, session) {
-          Ok(Some(member)) -> doctrine(db, member, workspace)
-          _ ->
-            case family.started_by(db, session) {
-              Ok(Some(starter)) ->
-                peer_doctrine(db, session, starter, workspace)
-              _ -> ""
-            }
-        }
-        Ok(
-          extension.Managed(
-            ..extension.empty(),
-            context: context,
-            hook: Some(answered(db, session, _)),
-          ),
-        )
-      }),
+      extension.ManagedPlugin(prepare),
     ],
     // Its tables, whether or not the daemon made them first.
     family.initialise,
+  )
+}
+
+fn prepare(
+  db: store.Store,
+  session: String,
+  workspace: String,
+) -> Result(extension.Managed, String) {
+  let context = case family.get(db, session) {
+    Ok(Some(member)) -> doctrine(db, member, workspace)
+    _ ->
+      case family.started_by(db, session) {
+        Ok(Some(starter)) -> peer_doctrine(db, session, starter, workspace)
+        _ -> ""
+      }
+  }
+  Ok(
+    extension.Managed(
+      ..extension.empty(),
+      context: context,
+      hook: Some(answered(db, session, _)),
+    ),
   )
 }
 
