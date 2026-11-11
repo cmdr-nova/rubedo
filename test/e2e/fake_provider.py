@@ -1,4 +1,4 @@
-"""A scripted fake model provider that serves four streaming wire formats.
+"""A scripted fake model provider for real-daemon tests.
 
 A provider's script receives each decoded request and returns ``text(...)``,
 ``python(...)``, ``error(...)``, or a custom ``Reply``; ``Provider(catalog=...)``
@@ -16,8 +16,9 @@ review)::
     python3 test/e2e/fake_provider.py script.py [--port N]
 
 ``script.py`` defines ``script(request)`` and may define ``catalog``. The base
-URL printed is what the daemon's provider ``baseUrl`` takes. Cloud Code Assist
-envelopes, Bedrock binary streams, and Mistral thinking chunks are unsupported.
+URL printed is what the daemon's provider ``baseUrl`` takes. Antigravity Cloud
+Code Assist envelopes are also supported. Bedrock binary streams and Mistral
+thinking chunks are unsupported.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import time
 from typing import Literal
 
 from provider_events import (
+    antigravity_events,
     chat_events,
     gemini_events,
     messages_events,
@@ -46,6 +48,7 @@ from provider_events import (
 # format: its chunks are wrapped in a service envelope.
 GEMINI_PATH = re.compile(r"/models/([^/:]+):streamGenerateContent$")
 EVENTS = {
+    "antigravity": antigravity_events,
     "chat": chat_events,
     "responses": responses_events,
     "messages": messages_events,
@@ -63,9 +66,16 @@ def gemini_model(path: str) -> str | None:
     return match.group(1) if match else None
 
 
-def wire_format(path: str) -> Literal["chat", "messages", "gemini", "responses"]:
+def wire_format(
+    path: str,
+) -> Literal["chat", "messages", "gemini", "responses", "antigravity"]:
     """The stream format of the endpoint a request reached."""
-    route = path.partition("?")[0]
+    route, _, query = path.partition("?")
+    if (
+        re.fullmatch(r"/t/[0-9]+/v1internal:streamGenerateContent", route)
+        and query == "alt=sse"
+    ):
+        return "antigravity"
     if route.endswith("chat/completions"):
         return "chat"
     if route.endswith("/messages"):
@@ -236,7 +246,9 @@ class Provider:
             "model": gemini_model(self.path) or request.get("model"),
             "request": request,
         }
-        title = title_input(request)
+        title = title_input(
+            request.get("request", {}) if wire == "antigravity" else request
+        )
         with owner._lock:
             recorded = owner.title_requests if title is not None else owner.requests
             recorded.append(record)

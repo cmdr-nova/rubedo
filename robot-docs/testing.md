@@ -12,6 +12,14 @@
 
 [test/e2e/harness.py](../test/e2e/harness.py) owns test daemons and fixtures. `peer_daemon(name, prepare=None)` starts a separate daemon for a test. `finish_test` cleans up peers and registered resources. Use the shared harness for daemon scenarios. See [storage migrations](migrations.md) for upgrade coverage.
 
+## Offline Antigravity scenarios
+
+[`antigravity_test.py`](../test/e2e/antigravity_test.py) drives the real adapter through a private copy of the runner's sealed daemon. The [fixture](../test/e2e/antigravity_support.py) replaces native transport modules in that copy and reseals it before boot. Production endpoints and profile settings remain unchanged.
+
+The [route guard](../test/e2e/albedo_antigravity_offline.erl) accepts only the exact inference URL, the dummy bearer token, and the fixture's marked home. The compiled destination is a numeric route on the loopback fake provider. Other streaming destinations and non-streaming provider HTTP calls are refused. The [safety probe](../test/harness/antigravity_offline_test.py) checks refusals before socket acquisition, including malformed headers.
+
+Run `nix develop -c python3 test/e2e/run.py antigravity_test.py` for adapter scenarios. They cover tool execution, title-request separation, usage, restart replay, cancellation, and conditional signature fallback. Fixture signatures check preservation, not Google's cryptographic validation. OAuth, Google TLS, live quotas and acceptance of genuine signatures require separate live checks.
+
 ## Related pages
 
 - [All topics](README.md)

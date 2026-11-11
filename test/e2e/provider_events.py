@@ -1,6 +1,13 @@
 """Scripted upstream events for real-daemon workflows. No daemon wire fixtures."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator
 import json
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from fake_provider import Reply
 
 
 def chat_events(reply, arguments, call_id, chunk_size):
@@ -264,3 +271,18 @@ def gemini_events(reply, arguments, call_id, chunk_size):
             "totalTokenCount": prompt + answer,
         }
     yield last
+
+
+def antigravity_events(
+    reply: Reply, arguments: str, call_id: str, chunk_size: int
+) -> Iterator[dict[str, Any]]:
+    """Cloud Code Assist wraps Gemini chunks and carries service identity."""
+    for chunk in gemini_events(reply, arguments, call_id, chunk_size):
+        yield {
+            "response": {
+                **chunk,
+                "responseId": "fixture-response",
+                "modelVersion": "fixture-served",
+            },
+            "traceId": "fixture-trace",
+        }
