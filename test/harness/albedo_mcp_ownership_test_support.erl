@@ -4,7 +4,7 @@
 -define(NATIVE, albedo_mcp_ownership_copy).
 
 cold_ownership() ->
-    lists:foreach(fun cold/1, [between_clients, during_save, before_adoption, runtime_before, runtime_after]),
+    lists:foreach(fun cold/1, [between_clients, during_save, runtime_during_save, before_adoption, runtime_before, runtime_after]),
     true.
 
 cold(Mode) ->
@@ -35,6 +35,9 @@ cold(Mode) ->
                 true = length(Clients2) =:= 2,
                 case Mode of
                     during_save -> kill_wait(Preparer), assert_down(Resources2);
+                    runtime_during_save ->
+                        kill_wait(Runtime), assert_down(Resources2),
+                        true = is_process_alive(Preparer);
                     _ ->
                         Preparer ! continue,
                         Handle = receive {prepared, Preparer, {ok, H}} -> H
@@ -93,7 +96,7 @@ connector_attempts() ->
     try
         lists:foreach(fun attempt/1, [dial_crash, close_dial, close_refresh, stale_result, late_result, owner_close]),
         lists:foreach(fun interrupted_links/1, [first, second]),
-        interrupted_discovery(),
+        lists:foreach(fun interrupted_discovery/1, [preparer, runtime]),
         true
     after code:purge(?NATIVE), code:delete(?NATIVE) end.
 
@@ -115,7 +118,7 @@ gate_discover(Server) ->
     end,
     albedo_mcp_catalogue:discover(Server).
 
-interrupted_discovery() ->
+interrupted_discovery(Owner) ->
     Controller = self(), Runtime = spawn(fun runtime/0),
     {Preparer, PM} = spawn_monitor(fun() ->
         put(mcp_discovery_controller, Controller),
@@ -129,7 +132,9 @@ interrupted_discovery() ->
         Second = receive {discovery_gate, Preparer, Client2} -> Client2
                  after 10000 -> error(no_second_discovery) end,
         Resources = resources([First, Second]),
-        kill_wait(Preparer), assert_down(Resources)
+        case Owner of preparer -> kill_wait(Preparer); runtime -> kill_wait(Runtime) end,
+        assert_down(Resources),
+        case Owner of runtime -> true = is_process_alive(Preparer); preparer -> ok end
     after kill_wait(Preparer), kill_wait(Runtime), demonitor(PM, [flush]) end.
 
 gate_link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners) ->

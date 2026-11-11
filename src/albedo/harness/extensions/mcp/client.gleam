@@ -210,7 +210,7 @@ type State {
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
-    owner_monitor: process.Monitor,
+    owner_monitors: List(process.Monitor),
     /// POST workers carrying no request id; they end in `shut` too.
     anonymous_workers: List(Pid),
   )
@@ -226,9 +226,27 @@ pub fn start(
   startup_ms: Int,
   owner: Pid,
 ) -> Result(Client, StartError) {
+  start_with_owners(transport, startup_ms, [owner])
+}
+
+/// Cold preparation watches both owners until transfer to an owned connector.
+pub fn start_owned(
+  transport: Transport,
+  startup_ms: Int,
+  preparer: Pid,
+  runtime: Pid,
+) -> Result(Client, StartError) {
+  start_with_owners(transport, startup_ms, list.unique([preparer, runtime]))
+}
+
+fn start_with_owners(
+  transport: Transport,
+  startup_ms: Int,
+  owners: List(Pid),
+) -> Result(Client, StartError) {
   let started = process.new_subject()
   let pid =
-    process.spawn_unlinked(fn() { run(transport, startup_ms, started, owner) })
+    process.spawn_unlinked(fn() { run(transport, startup_ms, started, owners) })
   let monitor = process.monitor(pid)
   let outcome =
     process.new_selector()
@@ -401,10 +419,10 @@ fn run(
   transport: Transport,
   startup_ms: Int,
   started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
-  owner: Pid,
+  owners: List(Pid),
 ) -> Nil {
-  let owner_monitor = process.monitor(owner)
-  case process.is_alive(owner) {
+  let owner_monitors = list.map(owners, process.monitor)
+  case list.all(owners, process.is_alive) {
     False ->
       process.send(started, Error(Unreachable("the MCP client owner exited")))
     True -> {
@@ -432,7 +450,7 @@ fn run(
               changed: None,
               listener: Silent,
               last_event: "",
-              owner_monitor: owner_monitor,
+              owner_monitors: owner_monitors,
               anonymous_workers: [],
             )
           case probe(state) {
@@ -477,9 +495,13 @@ fn update_opening(state: State, change: fn(Opening) -> Opening) -> State {
 
 fn loop(state: State) -> Nil {
   let selector =
-    process.new_selector()
-    |> process.select(state.subject)
-    |> process.select_specific_monitor(state.owner_monitor, fn(_) { OwnerDown })
+    list.fold(
+      state.owner_monitors,
+      process.new_selector() |> process.select(state.subject),
+      fn(selector, monitor) {
+        process.select_specific_monitor(selector, monitor, fn(_) { OwnerDown })
+      },
+    )
   let selector = case state.link {
     Pipe(port, ..) ->
       process.select_other(selector, fn(message) {
@@ -517,9 +539,9 @@ fn transfer_owner(
       Ok(state)
     }
     True -> {
-      process.demonitor_process(state.owner_monitor)
+      list.each(state.owner_monitors, process.demonitor_process)
       process.send(reply, Ok(Nil))
-      Ok(State(..state, owner_monitor: new_monitor))
+      Ok(State(..state, owner_monitors: [new_monitor]))
     }
   }
 }

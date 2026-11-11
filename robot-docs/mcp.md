@@ -8,7 +8,7 @@ The `mcp` settings section accepts `stdio` and `http` servers. Stdio requires `c
 
 ## Tools and lifecycle
 
-The configured extension requires `python` and prepares an owned managed contribution. It saves the last catalogue by server name and configuration fingerprint. An unavailable server produces a warning. The session can refresh when its catalogue changes. The host closes the connection when the contribution closes. See `prepare` and `initialise_catalogues` in [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam).
+The configured extension requires `python` and prepares an owned managed contribution. It saves the last catalogue by server name and configuration fingerprint. An unavailable server produces a warning. The session can refresh when its catalogue changes. The host closes the connection when the contribution closes. Cold clients monitor both the preparer and runtime before opening their transport, through discovery and catalogue saving. Ownership transfers to a connector before preparation returns. See `prepare` and `initialise_catalogues` in [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam).
 
 Server names, descriptions, and results are untrusted data. A failed or interrupted call may have had effects, so inspect those effects before retrying. A server-reported error appears in `isError`. A host failure raises `McpError`. See [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam) and [mcp.py](../priv/python/albedo_plugins/mcp.py).
 

@@ -45,7 +45,7 @@ prepare_overlay(ServersJson, Workspace, Lookup, Save, Preparer, Runtime) ->
         Servers = json:decode(ServersJson),
         true = is_list(Servers),
         Candidates = [overlay_candidate(Server, Workspace) || Server <- Servers],
-        case join_overlay(Candidates, [], {Lookup, Save}) of
+        case join_overlay(Candidates, [], {Lookup, Save}, {Preparer, Runtime}) of
             {ok, Joined} -> finish(Joined, [], ?DEFAULT_RETRY_MS, <<"The editor's MCP servers">>, {Preparer, Runtime});
             Error -> Error
         end
@@ -68,7 +68,7 @@ probe_overlay(ServersJson, Workspace) ->
     try
         Candidates = [overlay_candidate(Server, Workspace) || Server <- json:decode(ServersJson)],
         Cache = {fun(_, _) -> none end, fun(_, _, _) -> nil end},
-        case join_overlay(Candidates, [], Cache) of
+        case join_overlay(Candidates, [], Cache, self()) of
             {ok, Joined} ->
                 try
                     {ok, [{Name, fingerprint(Config, Secrets), albedo_mcp_catalogue:encode_catalogue(Catalogue)}
@@ -78,10 +78,10 @@ probe_overlay(ServersJson, Workspace) ->
         end
     catch _:_ -> {error, <<"editor MCP servers are invalid">>} end.
 
-join_overlay([], Joined, _) -> {ok, lists:reverse(Joined)};
-join_overlay([{Name, Config, Secrets} | Rest], Joined, Cache) ->
-    case join_with_secrets(Name, Config, Secrets, Cache) of
-        {ok, Joining} -> join_overlay(Rest, [Joining | Joined], Cache);
+join_overlay([], Joined, _, _) -> {ok, lists:reverse(Joined)};
+join_overlay([{Name, Config, Secrets} | Rest], Joined, Cache, Owners) ->
+    case join_with_secrets(Name, Config, Secrets, Cache, Owners) of
+        {ok, Joining} -> join_overlay(Rest, [Joining | Joined], Cache, Owners);
         _ -> close_joined(Joined), {error, <<"editor MCP server ", Name/binary, " did not start">>}
     end.
 
@@ -97,7 +97,7 @@ open_servers([{Name, Config} | Rest], Joined, Offline, Preferences, Retry, Cache
     case {maps:get(<<"enabled">>, Config, true),
           'albedo@harness@capabilities':enabled(Preferences, <<"mcp">>, Name)} of
         {true, {ok, true}} ->
-            case join(Name, Config, Cache) of
+            case join(Name, Config, Cache, Owners) of
                 {ok, Server} -> open_servers(Rest, [Server | Joined], Offline, Preferences, Retry, Cache, Owners);
                 {unavailable, _} -> open_servers(Rest, Joined, [{Name, Config, unavailable} | Offline], Preferences, Retry, Cache, Owners);
                 {needs_sign_in, _, Reason} ->
@@ -111,25 +111,25 @@ open_servers([{Name, Config} | Rest], Joined, Offline, Preferences, Retry, Cache
 
 %% A joined server is its catalogue and how its connector starts: from the
 %% client this preparation connected, or by dialling to check a saved one.
-join(Name, Config, {Lookup, Save}) when is_binary(Name), is_map(Config) ->
+join(Name, Config, {Lookup, Save}, Owners) when is_binary(Name), is_map(Config) ->
     case valid_name(Name) of
         false -> {error, <<"MCP server name is invalid">>};
         true ->
             case albedo_mcp_credentials:server(Name) of
                 {ok, Secrets} ->
-                    join_with_secrets(Name, Config, Secrets, {Lookup, Save});
+                    join_with_secrets(Name, Config, Secrets, {Lookup, Save}, Owners);
                 Error -> Error
             end
     end;
-join(_, _, _) -> {error, <<"MCP server configuration is invalid">>}.
+join(_, _, _, _) -> {error, <<"MCP server configuration is invalid">>}.
 
-join_with_secrets(Name, Config, Secrets, {Lookup, Save}) ->
+join_with_secrets(Name, Config, Secrets, {Lookup, Save}, Owners) ->
     Fingerprint = fingerprint(Config, Secrets),
     case albedo_mcp_catalogue:saved(Lookup(Name, Fingerprint)) of
         {ok, Catalogue} ->
             {ok, {Name, Config, Secrets, Catalogue, {check, Catalogue, Fingerprint, Save}}};
         none ->
-            case connect(Name, Config, Secrets) of
+            case connect(Name, Config, Secrets, Owners) of
                 {ok, Server, Catalogue} ->
                     try Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)) of
                         _ -> {ok, {Name, Config, Secrets, Catalogue, {connected, Server, Fingerprint, Save}}}
@@ -195,7 +195,12 @@ open_server_with_secrets(Name, Config, Secrets, Owner) ->
     try
         Startup = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS)),
         Call = positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
-        case ?CLIENT:start(transport(Name, Config, Secrets), Startup, Owner) of
+        Transport = transport(Name, Config, Secrets),
+        Started = case Owner of
+            {Preparer, Runtime} -> ?CLIENT:start_owned(Transport, Startup, Preparer, Runtime);
+            _ -> ?CLIENT:start(Transport, Startup, Owner)
+        end,
+        case Started of
             {ok, Client} ->
                 {ok, #{name => Name, client => Client, pid => ?CLIENT:pid(Client),
                        call_timeout => Call, config => Config}};
@@ -207,9 +212,6 @@ open_server_with_secrets(Name, Config, Secrets, Owner) ->
     end.
 
 %% Starts the server and discovers what it offers.
-connect(Name, Config, Secrets) ->
-    connect(Name, Config, Secrets, self()).
-
 connect(Name, Config, Secrets, Owner) ->
     case open_server_with_secrets(Name, Config, Secrets, Owner) of
         {ok, Server} ->
