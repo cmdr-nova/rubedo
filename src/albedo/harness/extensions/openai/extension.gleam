@@ -9,8 +9,11 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -63,7 +66,10 @@ fn list_models(
 fn listing_key(home: String, endpoint: String) -> Result(String, Nil)
 
 @external(erlang, "albedo_openai", "models")
-fn models(home: String, endpoint: String) -> Result(List(String), String)
+fn fetch_models(
+  home: String,
+  endpoint: String,
+) -> Result(#(Int, BitArray), String)
 
 fn resolve(
   context: extension.ModelContext,
@@ -242,4 +248,42 @@ fn config_decoder() -> decode.Decoder(Config) {
     decode.optional(decode.int),
   )
   decode.success(Config(option.unwrap(image_edge, types.max_image_edge)))
+}
+
+fn models(home: String, endpoint: String) -> Result(List(String), String) {
+  use #(status, body) <- result.try(fetch_models(home, endpoint))
+  case status {
+    200 -> model_ids(body)
+    _ -> Error("endpoint returned HTTP " <> int.to_string(status))
+  }
+}
+
+/// A body without a `data` list is refused; rows without a string id are
+/// skipped.
+fn model_ids(body: BitArray) -> Result(List(String), String) {
+  case json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic))) {
+    Ok(rows) -> Ok(listed_ids(rows))
+    Error(json.UnableToDecode(_)) -> Error("unexpected /models response shape")
+    Error(_) -> Error("invalid JSON from /models")
+  }
+}
+
+fn listed_ids(rows: List(Dynamic)) -> List(String) {
+  rows
+  |> list.filter_map(fn(row) {
+    decode.run(row, decode.at(["id"], decode.string))
+  })
+  |> list.filter(is_chat_model)
+  |> list.sort(string.compare)
+  |> list.unique
+}
+
+// Keep non-chat entitlements out of every compatible endpoint's picker.
+fn is_chat_model(id: String) -> Bool {
+  let lowered = string.lowercase(id)
+  id != "auto"
+  && !list.any(
+    ["audio", "tts", "realtime", "image", "wan", "asr", "livetranslate"],
+    fn(marker) { string.contains(lowered, marker) },
+  )
 }

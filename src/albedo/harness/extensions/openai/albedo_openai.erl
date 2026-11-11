@@ -19,8 +19,9 @@ listing(Home, Endpoint0) ->
         false -> {ok, <<Endpoint/binary, 0, (key(Home, Endpoint))/binary>>}
     end.
 
-%% The ids ${Endpoint}/models lists, sent with the key of the saved openai
-%% profile at that endpoint (none when no profile has one).
+%% The status and body of ${Endpoint}/models, asked with the key of the saved
+%% openai profile at that endpoint (none when no profile has one). The
+%% extension reads the ids from it.
 models(Home, Endpoint0) ->
     Endpoint = trimmed(Endpoint0),
     fetch(Endpoint, key(Home, Endpoint)).
@@ -45,19 +46,9 @@ fetch(Endpoint, Key) ->
     Headers = Auth ++ [{"accept", "application/json"}, {"user-agent", "albedo"}],
     case albedo_http:get(<<Endpoint/binary, "/models">>, Headers,
                          ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {200, _, Body}} -> ids(Body);
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("endpoint returned HTTP ~B", [Status]))};
+        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
-    end.
-
-ids(Body) ->
-    try json:decode(iolist_to_binary(Body)) of
-        #{<<"data">> := List} when is_list(List) ->
-            {ok, lists:usort([Id || #{<<"id">> := Id} <- List, is_binary(Id), is_chat_model(Id)])};
-        _ -> {error, <<"unexpected /models response shape">>}
-    catch _:_ -> {error, <<"invalid JSON from /models">>}
     end.
 
 key(Home, Endpoint) ->
@@ -77,12 +68,6 @@ key(Home, Endpoint) ->
     end,
     EnvKeys = [maps:get(<<"apiKey">>, V) || V <- albedo_key_accounts:env(Home, <<"openai">>, Endpoint)],
     hd(ConfigKeys ++ AccountKeys ++ EnvKeys ++ [<<>>]).
-
-%% Keep non-chat entitlements out of every compatible endpoint's picker.
-is_chat_model(<<"auto">>) -> false;
-is_chat_model(Id) ->
-    binary:match(string:lowercase(Id), [<<"audio">>, <<"tts">>, <<"realtime">>,
-        <<"image">>, <<"wan">>, <<"asr">>, <<"livetranslate">>]) =:= nomatch.
 
 access(Home, Profile, Session) ->
     case albedo_key_accounts:resolve(Home, <<"openai">>, Profile) of
