@@ -424,7 +424,7 @@ identity(Credential) ->
         maps:get(<<"accountId">>, Claims, undefined),
         maps:get(<<"accountId">>, Credential, undefined),
         lower(maps:get(<<"email">>, Credential, undefined)),
-        maps:get(<<"refresh">>, Credential, <<>>)
+        short_hash(maps:get(<<"refresh">>, Credential, <<>>))
     ]).
 
 account_id(Credential) ->

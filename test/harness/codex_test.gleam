@@ -1,11 +1,14 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
+// The login callback identity is internal; /auth replaces it with a public id.
 import albedo/clock
+import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/rotation
 import albedo/openai_api
 import albedo/openai_api/types
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -26,6 +29,29 @@ const account_2_access =
 
 const reversed_credentials =
   "{\"accounts\":{\"openai-codex\":[{\"type\":\"oauth\",\"access\":\"h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0yIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTIifX0.s\",\"refresh\":\"refresh-2\",\"expires\":9999999999999,\"accountId\":\"account-2\",\"accountUserId\":\"seat-2\"},{\"type\":\"oauth\",\"access\":\"h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0xIiwiY2hhdGdwdF9hY2NvdW50X3VzZXJfaWQiOiJzZWF0LTEifX0.s\",\"refresh\":\"refresh-1\",\"expires\":9999999999999,\"accountId\":\"account-1\",\"accountUserId\":\"seat-1\"}]}}"
+
+pub fn unidentified_login_accounts_never_use_tokens_as_identities_test() -> Nil {
+  let assert Ok(login) =
+    codex.extension().plugins
+    |> list.find_map(fn(plugin) {
+      case plugin {
+        extension.LoginPlugin(login) -> Ok(login)
+        _ -> Error(Nil)
+      }
+    })
+  let assert Ok(first) =
+    json.parse(
+      "{\"refresh\":\"secret-refresh-one\",\"access\":\"secret-access\"}",
+      decode.dynamic,
+    )
+  let assert Ok(second) =
+    json.parse("{\"refresh\":\"secret-refresh-two\"}", decode.dynamic)
+  let first_id = login.account(first).id
+  string.is_empty(first_id) |> should.be_false
+  string.contains(first_id, "secret") |> should.be_false
+  login.account(first).id |> should.equal(first_id)
+  { login.account(second).id == first_id } |> should.be_false
+}
 
 pub fn sessions_stick_to_and_distribute_across_codex_accounts_test() -> Nil {
   let #(root, _, home) = fixture()
