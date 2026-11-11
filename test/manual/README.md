@@ -1,7 +1,6 @@
 # Manual checks
 
-These tools are opt-in. The full test gate excludes them because they require
-credentials, a real SSH host, an installed package, or benchmark artifacts.
+These tools are opt-in and excluded from the full test gate. Their prerequisites differ: some run offline, while others need credentials, a real SSH host, an installed package, or benchmark artifacts.
 Run commands from the repository root inside `nix develop`.
 
 | Tool | Invocation and prerequisites | Result |
@@ -10,7 +9,7 @@ Run commands from the repository root inside `nix develop`.
 | Load | `python3 test/manual/stress.py python3 test/e2e/run.py <selector>` | Runs a command (the Python e2e suite by default) while two processes hash and one rewrites and fsyncs a 1 MiB file, to reproduce a test that only fails on a busy machine. Exits with the command's code. |
 | Packaged binary | `python3 test/manual/nix_package_smoke.py /absolute/path/to/bin/albedo` | Checks the installed client and daemon outside the checkout with a restricted PATH. Fails on an invalid package. |
 | Remote kernel | `python3 test/manual/remote_ssh.py user@host` | Requires key authentication and remote Python 3.11 or newer. Exercises staging, kernel boot, tool calls, and connection reuse. |
-| Performance CI | `python3 test/perf/run.py --mode replay --runs 5 --out /tmp/perf.json` | Linux PSS/USS, major-GC BEAM memory, provider and client HTTP bytes from real bonsai recordings. See [perf](../../robot-docs/perf.md) for replay, recording, and comparison rules. |
+| Performance replay | `python3 test/perf/run.py --mode replay --runs 5 --out /tmp/perf.json` | Linux PSS/USS, major-GC BEAM memory, provider and client HTTP bytes from real bonsai recordings. See [perf](../../robot-docs/perf.md) for measurement definitions and recording, and [reporting](../perf/report/README.md) for the full CI and publication flow. |
 | Kernel memory | `python3 test/manual/kernel_memory_benchmark.py --scale 1 10 --output /tmp/kernel-memory.json` | Measures boot and workload memory. Writes measurements for comparison, rather than imposing a universal memory threshold. |
 | Active output | `python3 test/manual/active_output_benchmark.py --baseline /tmp/baseline/albedo-daemon --candidate /tmp/candidate/albedo-daemon --output /tmp/active-output-results.json` | Requires two exported daemon builds and Linux `/proc` for memory measurements. Compares attachment and hydration performance using a gated local provider. |
 | Interval implementation | `python3 test/manual/verify_intervals.py /directory/containing/interval_set.py` | Runs five unittest scenarios, including randomized interval algebra. Exits unsuccessfully when the candidate violates the contract. |

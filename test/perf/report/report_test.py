@@ -4,6 +4,7 @@ The daemon's E2E path never builds the perf site; these run in the perf gate.
 Route tests run routes.js under node, the code the site itself runs.
 """
 
+import contextlib
 import json
 from pathlib import Path
 import shutil
@@ -13,6 +14,8 @@ import tomllib
 import unittest
 from unittest import mock
 
+import ci
+import isolation
 import publish
 from records import baseline, run_url
 from render import build_site, page, write_file
@@ -50,6 +53,87 @@ def run_record(commit, **gated):
         for name, (value, verdict) in gated.items()
     }
     return {"commit": commit, "summary": json.dumps({"gated": metrics})}
+
+
+class PublicationIsolationTest(unittest.TestCase):
+    def test_cleanup_is_checked_and_idempotent(self):
+        sandbox = isolation.Sandbox(Path("/tmp/fixture-perf-agent"))
+        responses = [
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 1),
+            subprocess.CompletedProcess([], 0),
+        ]
+        with (
+            mock.patch.object(isolation, "sudo", side_effect=responses) as sudo,
+            mock.patch.object(isolation.time, "sleep"),
+        ):
+            sandbox.close()
+            sandbox.close()
+        self.assertEqual(sudo.call_count, 4)
+        self.assertTrue(sandbox.closed)
+        self.assertTrue(sudo.call_args.kwargs["check"])
+
+    def test_failed_process_observation_prevents_cleanup_success(self):
+        sandbox = isolation.Sandbox(Path("/tmp/fixture-perf-agent"))
+        with mock.patch.object(
+            isolation,
+            "sudo",
+            side_effect=[
+                subprocess.CompletedProcess([], 0),
+                subprocess.CompletedProcess([], 2),
+            ],
+        ) as sudo:
+            with self.assertRaises(isolation.IsolationError):
+                sandbox.close()
+        self.assertFalse(sandbox.closed)
+        self.assertEqual(sudo.call_count, 2)
+
+    def test_publication_follows_verified_cleanup_and_failure_blocks_it(self):
+        for failed in (False, True):
+            with self.subTest(cleanup_failed=failed):
+                events = []
+                sandbox = mock.Mock()
+
+                def close():
+                    events.append("cleanup")
+                    if failed:
+                        raise isolation.IsolationError("fixture cleanup failure")
+
+                sandbox.close.side_effect = close
+
+                @contextlib.contextmanager
+                def measuring():
+                    yield Path("/tmp/fixture-report"), None, sandbox, {}
+
+                def run(argv, **kwargs):
+                    if argv[0] == "nix":
+                        self.assertEqual(events, ["cleanup"])
+                        events.append("publish")
+                    return subprocess.CompletedProcess(argv, 0)
+
+                with (
+                    mock.patch.object(ci, "measuring", measuring),
+                    mock.patch.object(ci, "replay", return_value=0),
+                    mock.patch.object(
+                        ci,
+                        "read_result",
+                        return_value={"gated": {"boot": {}}, "verdict": "pass"},
+                    ),
+                    mock.patch.object(ci, "build_site"),
+                    mock.patch.object(ci.subprocess, "run", side_effect=run),
+                    mock.patch.dict(ci.os.environ, {"WISP_APP_PASSWORD": "fixture"}),
+                ):
+                    if failed:
+                        with self.assertRaises(isolation.IsolationError):
+                            ci.main()
+                    else:
+                        with self.assertRaises(SystemExit) as stopped:
+                            ci.main()
+                        self.assertEqual(stopped.exception.code, 0)
+                self.assertEqual(
+                    events, ["cleanup"] if failed else ["cleanup", "publish"]
+                )
 
 
 class BaselineTest(unittest.TestCase):

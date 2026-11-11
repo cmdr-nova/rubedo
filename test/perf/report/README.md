@@ -1,51 +1,133 @@
-# performance report
+# Performance reporting
 
-`perf.yml` measures albedo's memory and wire bytes.
+The [performance workflow](../../../.tangled/workflows/perf.yml) measures Albedo's memory, HTTP traffic, and disk writes using recorded bonsai responses. [Performance checks](../../../robot-docs/perf.md) defines the measurements and replay commands. This guide covers CI, publication, and interpretation.
 
-- `perf.yml` (push to main, pull requests to main, manual) is the gate. `ci.py` runs the report tests, builds the CLI and a snapshot daemon, replays the recorded bonsai scenarios once (five fresh-home samples each), publishes the run, and exits with the gate status after publication. It never repeats a measurement. The replay result is printed as JSON in the pipeline log, so fork PRs without secrets still show it. A replay that crashed leaves a partial result with no gated numbers; `ci.py` publishes nothing then.
+## Run the CI gate
 
-Replay is the only mode; the recordings it replays are made on valefar with `test/perf/record_container.py` (robot-docs/perf.md).
+The workflow declares pushes and pull requests to `main`, plus manual runs. [`ci.py`](ci.py) runs the performance and report tests, builds the CLI and a snapshot daemon, and replays each scenario with five fresh-home samples. It invokes measurement once, without retrying a failed measurement. CI reporting uses replay. The runner also supports recording.
 
-Pipeline secret, under repository Settings -> Pipelines -> Secrets:
+The orchestration has separate outcomes:
 
-- `WISP_APP_PASSWORD`: an app password for `okami.mom`, used to write records and deploy sites.
+- Tests, build, isolation probes, baseline lookup, or timeouts can fail before a completed result exists.
+- A failed replay can leave a partial result. A failure before its first completed scenario can leave no result. CI does not publish results without gated metrics.
+- A completed result is printed as JSON and the site is built even without publishing credentials. This keeps fork-PR logs useful when secrets are unavailable.
+- Without `WISP_APP_PASSWORD`, publication is skipped. Public baseline reads still require network access.
+- With credentials, CI publishes before returning the gate verdict. Measurement failure, a failed verdict, or publication failure makes the job fail. A green measurement can therefore have a failed job because publication failed.
 
-## isolation
+The deployment setup uses `WISP_APP_PASSWORD`, an app password for `okami.mom`, under repository **Settings → Pipelines → Secrets**. It authorizes record writes and site deployment. Repository secret settings and external scheduler behavior are deployment configuration, not properties proved by this code.
 
-The daemon, CLI and kernels run model output, so `ci.py` runs `run.py` as the `perf-agent` user through `sudo -n -u perf-agent env -i`, passing only the variables in `isolation.py`, with writable directories under a 0700 directory perf-agent creates in `/tmp`. Before anything runs, `Sandbox.open` checks that the sudo rule exists, that perf-agent can read the checkout, and that perf-agent cannot read the CI processes' `/proc/<pid>/environ` or `mem`; any failure stops the job. All perf-agent processes are killed before a site is deployed, because `wispctl` takes its password in argv. The spindle guest gets the user and the sudo rule from ark `ec75712`.
+## Isolate measurement from publication
 
-## where results live
+Model-controlled code runs as `perf-agent` through `sudo -n -u perf-agent env -i`. [`isolation.py`](isolation.py) owns the environment allowlist and creates a mode-0700 directory under `/tmp` with private home and temporary directories.
 
-Records are the store. Each run writes atproto records in okami.mom's repo; records hold only strings and integers, because the atproto data model has no floats, so numbers travel as JSON text.
+Before starting measurement, `Sandbox.open` checks that the sudo invocation works, that the UID can read `test/perf/run.py`, and that it cannot read nonempty `environ` or `mem` data for the supplied CI process and parent PIDs. Tests and the CLI build happen before those probes. The probes do not inspect every CI process, every checkout file, or the complete sudo policy.
 
-- A replay run is a `pet.nekomimi.albedo.perf.run` record, rkey = the commit sha (`<sha>-2` and so on when a commit runs again). `summary` holds the gated numbers and per-scenario memory and wire values; the full results.json is the `result` blob; `committedAt` orders main's history; `url` is the run's page. CI logs it as `perf report: https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/` (with the rkey's `-N` suffix for a rerun).
+After copying the result, CI kills processes under the measurement UID, checks that none remain, and removes its directory before starting publication. Cleanup failure prevents publication. This ordering matters because [`publish.py`](publish.py) passes the password in `wispctl`'s argv. The UID must be dedicated to this runner's measurement work. Concurrent measurements sharing it would interfere with cleanup.
 
-`publish.py replay` uploads the blob and claims the record (createRecord with an explicit rkey fails if it exists, so two runs never share a record), then updates the site. It refuses a replay result without gated numbers.
+The recorded infrastructure setup provisions the spindle guest's user and sudo rule through ark `ec75712`. Retain that deployment reference when investigating the host. The local probes check the current host's selected boundaries, not that external revision or every possible process-visibility channel.
 
-One site, `albedo-perf`, serves every run. It is a static app deployed with `wispctl --spa`, so every path answers `index.html` and the page reads the route itself; nothing per run is deployed, so runs never race a deploy, the site's manifest does not grow and nothing needs pruning. `publish.py` builds it, hashes everything it serves into `version.json`, reads the served `version.json` back and deploys only when the hashes differ and the run is a push or a manual run on main, so another branch never rolls the app back and a pull request never deploys. After a deploy it waits until the site serves the new version. `publish.py site --event push --ref refs/heads/main` does only that step.
+## Select a baseline
 
-Before this, every run deployed its own `albedo-perf-<sha7>` site with its results in `data/run.json`. Those sites still exist; their records are drawn by the new site, so the old sites can be deleted with `wispctl site delete okami.mom --site albedo-perf-<sha7> --yes`.
+[`ci.baseline`](ci.py) reads public records, unshallows the clone when needed, excludes the candidate SHA, and selects main-push ancestors. It orders them by commit instant, then record creation time.
 
-The gate's baseline is chosen per gated number among main-push run records whose commit is an ancestor of the commit under test (`git merge-base --is-ancestor`, after unshallowing the clone): the newest record that passed that number (`pass` or `improved`), or that `test/perf/accepted.toml` names for it with the value it measured. A regressed number therefore stays red on later pushes until someone accepts it in the repo. `ci.py` composes the chosen numbers from the records' summaries, logs where each came from, and passes them to `run.py --baseline`; each compared number carries its `base_commit`. With no such record, only budgets apply. For each regressed number the result carries `accept`, the accepted.toml line that would accept it; the CI log prints those lines at the end and the run page shows them under its header.
+[`records.baseline`](records.py) selects each metric independently. A composite baseline can draw metrics from different commits. A metric is eligible when:
 
-## the site
+- Its verdict is `pass`.
+- Its verdict is `improved` and the next newer encountered verdict for that metric is also `improved`. The older of those consecutive improvements becomes eligible.
+- [`accepted.toml`](../accepted.toml) names its commit and exact measured value, with an acceptance reason.
 
-`/` lists runs newest first (main pushes tagged, failures red), each linked to its page and to its record on pdsls.dev, 40 at a time. `/<sha7>/` (or any longer prefix of the sha, plus `-N` for a rerun) is a run's page, `/main/` the latest main push by commit time. A short sha that names two commits lists both; a record without gated numbers (a replay that crashed) has no page and is left out of the index.
+A single low measurement must not tighten the baseline and fail later normal measurements. The [baseline tests](report_test.py) cover that noise defense, per-metric selection, and exact-value acceptance.
 
-Every route reads okami.mom's PDS at view time: `com.atproto.repo.listRecords` for the run records (100 a page; rkeys are shas, not times, so the index needs every page to sort, and stops after 20 pages) and `com.atproto.sync.getBlob` for the run's own result blob only; the compared run needs only the summary in its record. The PDS (the reference PDS, 0.5.38, behind Cloudflare) sends `Access-Control-Allow-Origin: *` on both, checked from a page on sites.wisp.place, and sends no rate-limit headers; the reference PDS's own limit, when enabled, is 3000 requests per five minutes per IP. Its fetches bypass the browser's HTTP cache: the PDS sends CORS headers only to requests that carry an Origin (with `Vary: Origin`), and Chrome reused a copy cached for another origin and failed the fetch. The page keeps answers in its own Cache API store instead: records for a minute, blobs (content-addressed, about 1 MB each) until twelve newer ones push them out. A cold run page makes three requests (plc.directory, one listRecords page, the blob), a warm one none. Records of the retired live runs stay in the repo under their own collection; the site no longer reads them.
+An unaccepted regression does not become a baseline automatically. A later fix can still pass. Acceptance changes baseline eligibility, not the absolute ceilings in [`budgets.toml`](../budgets.toml).
 
-## the run page
+CI logs each selected metric's source and passes the composite to the runner. Compared metrics retain `base_commit`. With no eligible ancestor baseline, only budgets apply. Regressed metrics carry suggested `accept` entries, printed in CI and shown on the run page. Review the measurement and add a reason before accepting it.
 
-Each run's page answers whether the commit made albedo heavier and where. A header bar holds the gate chip, a one-sentence verdict, the commit and a picker for the run to compare with (default: its baseline main run). Tiles show the headline numbers (six, plus kernel at rest, kernel memory per cell and the kernel pool when the result carries them; the per-turn tile is the BEAM leak gate with process memory as a secondary line) in decimal units with their change against the compared run, a budget bar, and a sparkline once main has three runs; exact bytes and noise are in tooltips. A number measured once is labelled as such and only counts as moved at 5% or more. Arrows are red only when the gate failed that metric. "What moved" lists changes larger than three times the noise. Each scenario card charts the private memory kept after each step with each turn's peak, and bytes per model request; its raw numbers are behind a disclosure. The history chart covers every main push, with metric tabs, a ±3×MAD noise band and the budget when it is near the data.
+## Publish records and shared assets
 
-The page draws the run from its result blob and compares it with the summaries in the other records, so an old run compares against runs made after it. Charts use Apache ECharts 6.1.0 from jsDelivr, pinned with an SRI hash of `dist/echarts.min.js` taken from the npm tarball (verified against the registry's sha512), with the canvas renderer and the built-in `default` and `dark` themes switched at runtime with `prefers-color-scheme`. Without JavaScript the page says it needs it.
+[`records.py`](records.py) writes `pet.nekomimi.albedo.perf.run` records in `okami.mom`'s ATProto repository. The record key starts with the commit SHA. Reruns try suffixed keys such as `<sha>-2`. Record creation uses explicit keys and relies on the PDS rejecting collisions.
 
-## local use
+`summary` stores numeric summaries as JSON text because ATProto has no floating-point scalar type. `result` is a structured blob reference to the full results JSON. `committedAt` orders commit history, while `url` identifies the report page. A typical URL is `https://sites.wisp.place/okami.mom/albedo-perf/<sha7>/`, with the rerun suffix when applicable.
 
-With `wispctl` on PATH and `WISP_APP_PASSWORD` in the environment:
+Publication uploads the result and claims the record before updating the site. A later deployment failure does not roll back the record. Inspect the record and deployment state before retrying publication. There is no need to repeat measurement just because publication failed.
+
+The shared `albedo-perf` site is deployed with `wispctl --spa`. Its hosting setup serves `index.html` for run paths, and the app resolves the route. Per-run records do not require per-run assets or a growing deployment manifest.
+
+[`publish.should_deploy`](publish.py) permits changed assets only for push or manual events on `main`. The publisher hashes served assets into `version.json`, compares the hosted version, and waits for the new version after deployment. PRs and other branches do not satisfy that predicate. This is a local deployment rule, not a substitute for credential or hosting permissions.
+
+The code has no deployment lock or commit-freshness check. Two eligible jobs can race, and an older job can deploy after a newer one unless external orchestration prevents it.
+
+Earlier runs used separate `albedo-perf-<sha7>` sites with `data/run.json`. The deployment history records those legacy sites as still present, with records readable by the shared app. Before removing one, verify its current existence, ownership, and replacement record. The removal command is:
+
+```sh
+wispctl site delete okami.mom --site albedo-perf-<sha7> --yes
+```
+
+That command deletes a hosted site. It is not part of normal report publication.
+
+## Find a report
+
+[`routes.js`](routes.js) defines the routes and ambiguity handling:
+
+- `/` lists fetched runs newest first, 40 per displayed page, with main-push and failure markers and links to PDS records.
+- `/<sha-prefix>/` opens a run, including a rerun suffix when present. An ambiguous commit prefix shows choices.
+- `/main/` selects the newest main-push commit among fetched records.
+
+The browser loads up to 20 record pages of 100 records each. All routes and charts resolve against that fetched set. Records outside it can be absent even when addressed by full SHA. Record keys are SHA-based, so omitted records are not necessarily the oldest. `/main/` and history do not guarantee complete repository history. The truncation message marks this limit explicitly.
+
+The app reads summaries for comparisons and fetches the selected run's result blob. Records of retired live runs stay in their own collection and are not read by this app.
+
+## Interpret a report
+
+[`app.js`](app.js) renders the gate verdict, metric tiles, scenario details, comparisons, and history. Its metric definitions are canonical for which tiles appear, including conditional kernel, forked-kernel, and disk metrics. Tiles use decimal units, show budget bars, and expose exact values and noise in tooltips. Sparklines appear once at least three fetched main runs are available. The per-turn tile uses retained BEAM growth as its gate and process-memory growth as a secondary observation. Scenario cards show retained memory, per-turn peaks, and request bytes, with raw values available separately.
+
+The recorded gate verdict uses the composite per-metric baseline. The comparison picker instead selects another run's summary. Its default is a listed main record matching the result's top-level `baseCommit`, when available. That record can be a rerun with different values and cannot represent every component of a composite baseline. Changing the picker changes displayed comparisons, not the gate decision.
+
+The `change` function controls displayed movement:
+
+- A single-sample comparison needs at least a 5% move.
+- With zero noise, any nonzero change counts.
+- Otherwise the change must exceed three times the larger noise and reach at least 1%.
+
+"What moved" uses that rule. Red arrows indicate a failed gate metric. The history chart uses fetched main records, metric tabs, a three-MAD noise band, and nearby budgets. It does not recover records omitted by the listing cap.
+
+[`render.py`](render.py) pins Apache ECharts 6.1.0 from jsDelivr with an SRI hash. The recorded provenance is the `dist/echarts.min.js` npm-tarball asset, checked against the registry's SHA-512. That provenance records the original verification, not a new check of current CDN bytes. Charts use canvas and the built-in default and dark themes, following `prefers-color-scheme`. Without JavaScript, the page explains that it is required.
+
+## Browser caching and deployment observations
+
+The app bypasses the browser HTTP cache for PDS fetches and uses its own Cache API storage. DID resolution is cached for one day, record listings for one minute, and content-addressed blobs until newer blobs displace them from the 12-entry cache. Those constants and cache-failure behavior live in [`app.js`](app.js).
+
+The recorded deployment observation used reference PDS 0.5.38 behind Cloudflare. From `sites.wisp.place`, both `listRecords` and `getBlob` returned `Access-Control-Allow-Origin: *` and no rate-limit headers. The recorded reference-PDS limit, when enabled, was 3,000 requests per five minutes per IP. These are observations of that deployment, not guarantees made by the report application.
+
+The cache-bypass rationale comes from a Chrome observation: the PDS sent CORS headers only with an Origin request and `Vary: Origin`, while Chrome reused an answer cached for another origin and the fetch failed. Keep that rationale when changing caching. It does not establish identical behavior across browser or PDS versions.
+
+With one record page, a cold run view needs three data requests: DID resolution, listing, and blob retrieval. Fresh working caches can reduce those to zero. These counts exclude HTML, assets, and CDN requests. More record pages, expired or unavailable caches, and an explicit PDS endpoint change the count.
+
+## Preview locally
+
+Run from the repository root:
+
+```sh
+python3 test/perf/report/render.py /tmp/albedo-perf-site --serve 8765
+```
+
+Open `http://127.0.0.1:8765/`. The local server uses the same SPA fallback. By default, the page reads real public records. `--did` and `--pds` select another repository or a local mock PDS. Local serving does not itself publish records or deploy assets.
+
+## Publish an existing result
+
+With `wispctl` on `PATH` and `WISP_APP_PASSWORD` in the environment:
 
 ```sh
 python3 test/perf/report/publish.py replay /path/to/replay-results.json
 ```
 
-`python3 test/perf/report/render.py SITE_DIRECTORY --serve 8765` builds the site and serves it at http://127.0.0.1:8765/ with the same SPA fallback, reading the real records. `--did` and `--pds` point it at another repo, for example a local mock PDS.
+This writes a blob and record. Shared-site deployment depends on the event and ref embedded in the result. Inspect that metadata before running it. Incomplete results without gated metrics are refused.
+
+To update only shared assets for the main deployment:
+
+```sh
+python3 test/perf/report/publish.py site --event push --ref refs/heads/main
+```
+
+## Verify changes
+
+The [report tests](report_test.py) cover baseline selection, publication guards, safe generated content, and routing. The [measurement contract tests](../contract_test.py) cover metric comparisons and output-secret scanning. Use those owners when changing behavior. Do not add tests that assert this document's wording.

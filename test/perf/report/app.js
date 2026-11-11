@@ -1175,10 +1175,10 @@
   <ul class="runs" id="runs"></ul><button type="button" id="more" hidden></button>
   <p class="note" id="index-note"></p></section></main>`;
     const sorted = newestFirst(runs);
-    $("count").textContent = `${sorted.length} runs, ${sorted.filter(isMain).length} on main. Memory and wire bytes of every gated commit.`;
+    $("count").textContent = `${sorted.length} runs, ${sorted.filter(isMain).length} on main. Memory, wire bytes, and disk writes from fetched gated runs.`;
     if (truncated)
       $("index-note").textContent =
-        `Showing the first ${MAX_PAGES * 100} records the PDS lists; older runs are still reachable by their address.`;
+        `Showing the first ${MAX_PAGES * 100} records the PDS lists. Runs outside this set are unavailable here, including by direct address.`;
     let shown = 0;
     const more = $("more");
     const reveal = () => {

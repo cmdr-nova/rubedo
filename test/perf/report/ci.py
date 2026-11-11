@@ -145,6 +145,9 @@ def main():
             )
         # Logs remain useful on fork PRs where no site can be published.
         print(json.dumps(result, indent=2), flush=True)
+        # Publication can expose a password in argv. End the model-controlled
+        # uid before starting the publisher, even when scenario teardown succeeded.
+        sandbox.close()
         # Build here too, so a site that cannot be built fails without secrets.
         build_site(root / "site")
         publication = 0
