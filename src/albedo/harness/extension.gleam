@@ -698,6 +698,14 @@ fn started(
   sift(installed, fn(_, extension) {
     store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
+      use _ <- result.try(
+        list.try_each(extension.plugins, fn(plugin) {
+          case plugin {
+            ClientPlugin(commands) -> client_api.validate_commands(commands)
+            _ -> Ok(Nil)
+          }
+        }),
+      )
       use _ <- result.try(extension.initialise(ledger))
       list.try_each(extension.plugins, fn(plugin) {
         case plugin {

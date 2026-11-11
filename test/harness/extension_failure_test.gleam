@@ -8,6 +8,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/store
+import albedo/harness/client_api
 import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extensions
@@ -17,6 +18,7 @@ import albedo/harness/tool
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/http
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -954,4 +956,34 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
   resource_down(resource) |> should.be_true
   process.receive(adopted, 0) |> should.equal(Error(Nil))
   store.close(ledger)
+}
+
+pub fn malformed_client_commands_quarantine_the_owner_before_initialisation_test() -> Nil {
+  let invalid =
+    extension.Extension(
+      "bad_form",
+      "broken client command",
+      [],
+      [
+        extension.ClientPlugin([
+          client_api.Command(
+            "/broken",
+            client_api.Mutation,
+            [client_api.choice_field("mode", True, [])],
+            client_api.operation_defaults("broken", http.Post, "/broken", 200),
+          ),
+        ]),
+      ],
+      fn(_) { panic as "initializer must not run" },
+    )
+  let #(host, session) = host([invalid, healthy("working")])
+  tool_names(session) |> should.equal(["working"])
+  let assert Ok(extension.Summary(quarantined: Some(reason), enabled: False, ..)) =
+    summary(host, "bad_form")
+  string.contains(
+    reason,
+    "command /broken: field mode: a choice field needs choices",
+  )
+  |> should.be_true
+  runtime.stop(host)
 }

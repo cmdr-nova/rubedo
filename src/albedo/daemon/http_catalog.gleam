@@ -102,8 +102,8 @@ fn argument(argument: command.Argument) -> json.Json {
     argument.name,
     argument.name,
     case argument.choices {
-      [] -> "text"
-      _ -> "choice"
+      [] -> client_api.Text
+      _ -> client_api.Choice
     },
     argument.required,
     json.null(),

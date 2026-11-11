@@ -22,6 +22,14 @@ Startup callbacks run after the schema transaction commits. The host does not ro
 
 Route dispatch, query and body decoding, and domain error mapping remain extension-owned. Services that stream, serve non-JSON content, or need different admission policies use [`extension.Service`](../src/albedo/harness/extension.gleam) directly. See [Expose a JSON service](../docs/extensions.md#expose-a-json-service) for registration steps.
 
+## Client declarations
+
+[`client_api`](../src/albedo/harness/client_api.gleam) owns typed field kinds, declarative request bindings, and resource pages. `ClientPlugin` commands are validated during installation, before the extension initializer runs. A malformed command quarantines its extension with the command and field in the error. Installation behavior is owned by [`extension.install`](../src/albedo/harness/extension.gleam).
+
+Build page actions with `client_api.actions`, which returns validated `Actions` or an error naming the action. `Page` requires this validated value. JSON services return declaration failures as `500 invalid_client_declaration` instead of sending malformed controls to clients.
+
+Validation rejects repeated or empty field names, action names, and binding keys, choices on other field kinds, empty choice lists, incompatible defaults, malformed JSON pointers, undeclared form inputs, and unmatched path placeholders. A null default means no preset value. Displayed defaults may bind only to row or session data. Actual row and session values are resolved and checked by the clients when the user opens a form. These declaration checks do not authorize requests or validate submitted domain values.
+
 ## Related pages
 
 - [All topics](README.md)

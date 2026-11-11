@@ -76,12 +76,16 @@ pub fn dispatch(
           supplied == limit || list.length(items) < supplied,
           list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
         )
+      use client_page <- result.try(
+        descriptor(encoded, workspace)
+        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+      )
       Ok(api.reply(
         200,
         json.object([
           #("items", json.array(encoded, fn(item) { item.1 })),
           #("next", next),
-          #("page", descriptor(encoded, workspace)),
+          #("page", client_page),
         ]),
       ))
     }
@@ -393,26 +397,29 @@ fn notify(target: Option(String), item: work.Item, verb: String) -> json.Json {
 fn descriptor(
   encoded: List(#(work.Item, json.Json)),
   workspace: String,
-) -> json.Json {
+) -> Result(json.Json, String) {
   let items = list.map(encoded, fn(item) { item.0 })
-  client_api.page(client_api.Page(
-    title: "work",
-    summary: int.to_string(list.length(items)) <> " items",
-    empty_state: "nothing tracked yet",
-    glance: Some(glance(items, workspace)),
-    actions: actions(workspace),
-    rows: list.map(encoded, fn(entry) {
-      let item = entry.0
-      client_api.PageRow(
-        id: int.to_string(item.id),
-        text: item.title,
-        badge: Some(work.status_name(item.status)),
-        tone: "plain",
-        detail: Some(api.content_preview(item.notes, 4000)),
-        resource: entry.1,
-      )
-    }),
-  ))
+  use declared_actions <- result.try(client_api.actions(actions(workspace)))
+  Ok(
+    client_api.page(client_api.Page(
+      title: "work",
+      summary: int.to_string(list.length(items)) <> " items",
+      empty_state: "nothing tracked yet",
+      glance: Some(glance(items, workspace)),
+      actions: declared_actions,
+      rows: list.map(encoded, fn(entry) {
+        let item = entry.0
+        client_api.PageRow(
+          id: int.to_string(item.id),
+          text: item.title,
+          badge: Some(work.status_name(item.status)),
+          tone: "plain",
+          detail: Some(api.content_preview(item.notes, 4000)),
+          resource: entry.1,
+        )
+      }),
+    )),
+  )
 }
 
 fn actions(workspace: String) -> List(client_api.Action) {

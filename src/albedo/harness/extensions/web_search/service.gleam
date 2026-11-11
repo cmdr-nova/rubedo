@@ -37,6 +37,10 @@ pub fn dispatch(
   case req.method, path {
     Get, ["providers"] -> {
       let entries = list.index_map(ranked, fn(entry, index) { #(entry, index) })
+      use client_page <- result.try(
+        page(entries)
+        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+      )
       Ok(api.reply(
         200,
         json.object([
@@ -45,7 +49,7 @@ pub fn dispatch(
             json.array(entries, fn(entry) { resource(entry.0, entry.1) }),
           ),
           #("next", json.null()),
-          #("page", page(entries)),
+          #("page", client_page),
         ]),
       ))
     }
@@ -122,35 +126,40 @@ fn resource(entry: order.Ranked, index: Int) -> json.Json {
   ])
 }
 
-fn page(entries: List(#(order.Ranked, Int))) -> json.Json {
-  client_api.page(client_api.Page(
-    title: "web search",
-    summary: "the top provider searches; each one below is a fallback for when those above fail",
-    empty_state: "no extension offers web search",
-    glance: None,
-    actions: [
+fn page(entries: List(#(order.Ranked, Int))) -> Result(json.Json, String) {
+  use declared_actions <- result.try(
+    client_api.actions([
       change("up", "move up", "alt+up"),
       change("down", "move down", "alt+down"),
       change("toggle", "turn on or off", "ctrl+t"),
-    ],
-    rows: list.map(entries, fn(entry) {
-      let #(ranked, index) = entry
-      client_api.PageRow(
-        id: ranked.provider.name,
-        text: ranked.provider.label,
-        badge: Some(case ranked.on {
-          True -> int.to_string(index + 1)
-          False -> "off"
-        }),
-        tone: case ranked.on {
-          True -> "active"
-          False -> "muted"
-        },
-        detail: None,
-        resource: resource(ranked, index),
-      )
-    }),
-  ))
+    ]),
+  )
+  Ok(
+    client_api.page(client_api.Page(
+      title: "web search",
+      summary: "the top provider searches; each one below is a fallback for when those above fail",
+      empty_state: "no extension offers web search",
+      glance: None,
+      actions: declared_actions,
+      rows: list.map(entries, fn(entry) {
+        let #(ranked, index) = entry
+        client_api.PageRow(
+          id: ranked.provider.name,
+          text: ranked.provider.label,
+          badge: Some(case ranked.on {
+            True -> int.to_string(index + 1)
+            False -> "off"
+          }),
+          tone: case ranked.on {
+            True -> "active"
+            False -> "muted"
+          },
+          detail: None,
+          resource: resource(ranked, index),
+        )
+      }),
+    )),
+  )
 }
 
 fn change(id: String, label: String, key: String) -> client_api.Action {

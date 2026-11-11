@@ -20,7 +20,7 @@ Resolve providers from the supplied context. Do not capture the installation reg
 
 ## Declare client operations
 
-Use `ClientPlugin` for human commands that read or change an HTTP resource. Start with [`client_api.operation_defaults`](../src/albedo/harness/client_api.gleam), then override the bindings and result constraints the operation needs. Reuse `text_field`, `integer_field`, `choice_field`, and `form_body` when their defaults fit. Preserve custom labels, defaults, validators, and success statuses.
+Use `ClientPlugin` for human commands that read or change an HTTP resource. Start with [`client_api.operation_defaults`](../src/albedo/harness/client_api.gleam), then override the bindings and result constraints the operation needs. Reuse `text_field`, `integer_field`, `choice_field`, and `form_body` when their defaults fit. Preserve custom labels, defaults, validators, and success statuses. Use a `FieldKind` variant when constructing a field directly. Build resource-page actions with `client_api.actions` and propagate its error before encoding the page. See [client declaration checks](../robot-docs/plugins.md#client-declarations).
 
 Follow the [work declaration](../src/albedo/harness/extensions/work/extension.gleam) and its [page actions](../src/albedo/harness/extensions/work/service.gleam). Keep model host routes separate from HTTP operations. Read [client API ownership](client-api.md) for transport, recovery, and authorization boundaries.
 

@@ -133,11 +133,19 @@ pub fn dispatch(
                 }),
               ])
             })
+          use client_page <- result.try(
+            descriptor(group, members)
+            |> result.map_error(api.Failure(
+              500,
+              "invalid_client_declaration",
+              _,
+            )),
+          )
           Ok(api.reply(
             200,
             json.object([
               #("configuration_resource", resource(group, members, next)),
-              #("page", descriptor(group, members)),
+              #("page", client_page),
               #("presence", json.array(rows, fn(row) { row })),
               #("next", next),
             ]),
@@ -343,22 +351,24 @@ fn change(
 @external(erlang, "albedo_memory", "linked")
 fn linked_memory(workspaces: List(String)) -> String
 
-fn descriptor(group: ledger.Group, members: List(String)) -> json.Json {
-  client_api.page(page(group, members))
+fn descriptor(
+  group: ledger.Group,
+  members: List(String),
+) -> Result(json.Json, String) {
+  page(group, members) |> result.map(client_api.page)
 }
 
-pub fn page(group: ledger.Group, members: List(String)) -> client_api.Page {
+pub fn page(
+  group: ledger.Group,
+  members: List(String),
+) -> Result(client_api.Page, String) {
   let etag = ledger.etag(group)
   let query = [
     #("workspace", client_api.Literal(json.string(group.workspace))),
     #("view", client_api.Literal(json.string("configuration"))),
   ]
-  client_api.Page(
-    title: "links",
-    summary: int.to_string(group.total - 1) <> " linked",
-    empty_state: "not linked",
-    glance: None,
-    actions: [
+  use declared_actions <- result.try(
+    client_api.actions([
       client_api.Action(
         id: "merge",
         label: "link",
@@ -407,7 +417,14 @@ pub fn page(group: ledger.Group, members: List(String)) -> client_api.Page {
           headers: [#("If-Match", client_api.Row("/resource/etag"))],
         ),
       ),
-    ],
+    ]),
+  )
+  Ok(client_api.Page(
+    title: "links",
+    summary: int.to_string(group.total - 1) <> " linked",
+    empty_state: "not linked",
+    glance: None,
+    actions: declared_actions,
     rows: list.map(members, fn(member) {
       client_api.PageRow(
         id: api.etag(member) |> string.replace("\"", ""),
@@ -422,5 +439,5 @@ pub fn page(group: ledger.Group, members: List(String)) -> client_api.Page {
         ]),
       )
     }),
-  )
+  ))
 }

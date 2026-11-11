@@ -178,7 +178,7 @@ pub fn commands() -> List(client.Command) {
         client.Field(
           "target",
           "Reload",
-          "choice",
+          client.Choice,
           False,
           json.string("both"),
           [

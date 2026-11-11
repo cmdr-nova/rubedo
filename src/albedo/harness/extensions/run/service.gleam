@@ -88,11 +88,15 @@ pub fn dispatch(
   )
   case req.method, path {
     Get, ["sessions", id, "jobs"] -> {
+      use declared_actions <- result.try(
+        actions(id)
+        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+      )
       use observed <- result.try(
         command.context(id).state(
           command.KernelJobs(fn(jobs, live_job_count) {
             json.object([
-              #("page", descriptor(id, jobs)),
+              #("page", descriptor(declared_actions, jobs)),
               ..kernel.jobs_fields(jobs, live_job_count)
             ])
           }),
@@ -181,7 +185,10 @@ pub fn dispatch(
   }
 }
 
-fn descriptor(id: String, jobs: List(kernel.Job)) -> json.Json {
+fn descriptor(
+  declared_actions: client_api.Actions,
+  jobs: List(kernel.Job),
+) -> json.Json {
   client_api.page(client_api.Page(
     title: "jobs",
     summary: case list.length(jobs) {
@@ -190,27 +197,7 @@ fn descriptor(id: String, jobs: List(kernel.Job)) -> json.Json {
     },
     empty_state: "no background jobs running",
     glance: None,
-    actions: [
-      client_api.Action(
-        id: "stop",
-        label: "stop",
-        keyboard_hint: "ctrl+x",
-        confirmation: Some("stop this background job?"),
-        fields: [],
-        operation: client_api.Operation(
-          ..client_api.operation_defaults(
-            "stopJob",
-            Post,
-            "/extensions/run/sessions/{session_id}/jobs/{job_id}/stop",
-            200,
-          ),
-          path: [
-            #("session_id", client_api.Literal(json.string(id))),
-            #("job_id", client_api.Row("/id")),
-          ],
-        ),
-      ),
-    ],
+    actions: declared_actions,
     rows: list.map(jobs, fn(job) {
       client_api.PageRow(
         id: job.id,
@@ -228,4 +215,28 @@ fn descriptor(id: String, jobs: List(kernel.Job)) -> json.Json {
       )
     }),
   ))
+}
+
+fn actions(id: String) -> Result(client_api.Actions, String) {
+  client_api.actions([
+    client_api.Action(
+      id: "stop",
+      label: "stop",
+      keyboard_hint: "ctrl+x",
+      confirmation: Some("stop this background job?"),
+      fields: [],
+      operation: client_api.Operation(
+        ..client_api.operation_defaults(
+          "stopJob",
+          Post,
+          "/extensions/run/sessions/{session_id}/jobs/{job_id}/stop",
+          200,
+        ),
+        path: [
+          #("session_id", client_api.Literal(json.string(id))),
+          #("job_id", client_api.Row("/id")),
+        ],
+      ),
+    ),
+  ])
 }

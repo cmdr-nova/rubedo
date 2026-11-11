@@ -79,12 +79,16 @@ pub fn dispatch(
           supplied == limit || list.length(items) < supplied,
           list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
         )
+      use client_page <- result.try(
+        descriptor(encoded, session)
+        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+      )
       Ok(api.reply(
         200,
         json.object([
           #("items", json.array(encoded, fn(item) { item.1 })),
           #("next", next),
-          #("page", descriptor(encoded, session)),
+          #("page", client_page),
         ]),
       ))
     }
@@ -350,25 +354,28 @@ fn span(seconds: Int) -> String {
 fn descriptor(
   items: List(#(ledger.Job, json.Json)),
   session: String,
-) -> json.Json {
-  client_api.page(client_api.Page(
-    title: "schedule",
-    summary: int.to_string(list.length(items)) <> " jobs",
-    empty_state: "no scheduled prompts",
-    glance: None,
-    actions: actions(session),
-    rows: list.map(items, fn(entry) {
-      let item = entry.0
-      client_api.PageRow(
-        id: int.to_string(item.id),
-        text: api.content_preview(item.prompt, 1000),
-        badge: Some(item.kind),
-        tone: "plain",
-        detail: None,
-        resource: entry.1,
-      )
-    }),
-  ))
+) -> Result(json.Json, String) {
+  use declared_actions <- result.try(client_api.actions(actions(session)))
+  Ok(
+    client_api.page(client_api.Page(
+      title: "schedule",
+      summary: int.to_string(list.length(items)) <> " jobs",
+      empty_state: "no scheduled prompts",
+      glance: None,
+      actions: declared_actions,
+      rows: list.map(items, fn(entry) {
+        let item = entry.0
+        client_api.PageRow(
+          id: int.to_string(item.id),
+          text: api.content_preview(item.prompt, 1000),
+          badge: Some(item.kind),
+          tone: "plain",
+          detail: None,
+          resource: entry.1,
+        )
+      }),
+    )),
+  )
 }
 
 fn actions(session: String) -> List(client_api.Action) {

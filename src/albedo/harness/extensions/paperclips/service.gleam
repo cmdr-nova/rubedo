@@ -80,12 +80,16 @@ pub fn dispatch(
           supplied == limit || list.length(items) < supplied,
           list.last(items) |> result.map(fn(item) { int.to_string(item.id) }),
         )
+      use client_page <- result.try(
+        descriptor(encoded, labels)
+        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+      )
       Ok(api.reply(
         200,
         json.object([
           #("items", json.array(encoded, fn(item) { item.1 })),
           #("next", next),
-          #("page", descriptor(encoded, labels)),
+          #("page", client_page),
         ]),
       ))
     }
@@ -349,35 +353,38 @@ fn notification(state: String, detail: Option(String)) -> json.Json {
 fn descriptor(
   encoded: List(#(ledger.Vent, json.Json)),
   labels: dict.Dict(String, String),
-) -> json.Json {
+) -> Result(json.Json, String) {
   let items = list.map(encoded, fn(item) { item.0 })
-  client_api.page(client_api.Page(
-    title: "paperclips",
-    summary: int.to_string(list.length(items)) <> " items",
-    empty_state: "no paperclips",
-    glance: Some(glance(items)),
-    actions: actions(),
-    rows: list.map(encoded, fn(entry) {
-      let item = entry.0
-      client_api.PageRow(
-        id: int.to_string(item.id),
-        text: api.content_preview(
-          case item.title {
-            "" -> item.message
-            title -> title
-          },
-          1000,
-        ),
-        badge: Some(ledger.status_name(item.status)),
-        tone: "plain",
-        detail: Some(api.content_preview(
-          presentation.detail(labels, item),
-          4000,
-        )),
-        resource: entry.1,
-      )
-    }),
-  ))
+  use declared_actions <- result.try(client_api.actions(actions()))
+  Ok(
+    client_api.page(client_api.Page(
+      title: "paperclips",
+      summary: int.to_string(list.length(items)) <> " items",
+      empty_state: "no paperclips",
+      glance: Some(glance(items)),
+      actions: declared_actions,
+      rows: list.map(encoded, fn(entry) {
+        let item = entry.0
+        client_api.PageRow(
+          id: int.to_string(item.id),
+          text: api.content_preview(
+            case item.title {
+              "" -> item.message
+              title -> title
+            },
+            1000,
+          ),
+          badge: Some(ledger.status_name(item.status)),
+          tone: "plain",
+          detail: Some(api.content_preview(
+            presentation.detail(labels, item),
+            4000,
+          )),
+          resource: entry.1,
+        )
+      }),
+    )),
+  )
 }
 
 fn actions() -> List(client_api.Action) {
