@@ -1,15 +1,23 @@
-"""A scripted fake model provider that serves both OpenAI streaming protocols.
+"""A scripted fake model provider that serves four streaming wire formats.
 
 A provider's script receives each decoded request and returns ``text(...)``,
 ``python(...)``, ``error(...)``, or a custom ``Reply``; ``Provider(catalog=...)``
-also serves a models catalog. Every provider is a route on one shared local
-server. The e2e harness uses it through ``harness``; run on its own it serves
-one script for a private daemon (a manual check, a UI review)::
+also serves a models catalog. The path a request arrives on names its format,
+as it does on a real server: ``/chat/completions``, ``/messages`` (Anthropic
+Messages), ``/models/<id>:streamGenerateContent`` (Gemini), and OpenAI
+Responses on any other path. A ``Reply`` is written in that format, so one
+script serves every route an adapter picks. ``Reply(events=...)`` sends its
+events as given, for anything a ``Reply`` cannot say: a second tool call, an
+error or a cut inside the stream, a provider's own fields. Every provider is a
+route on one shared local server. The e2e harness uses it through ``harness``;
+run on its own it serves one script for a private daemon (a manual check, a UI
+review)::
 
     python3 test/e2e/fake_provider.py script.py [--port N]
 
 ``script.py`` defines ``script(request)`` and may define ``catalog``. The base
-URL printed is what the daemon's provider ``baseUrl`` takes.
+URL printed is what the daemon's provider ``baseUrl`` takes. Cloud Code Assist
+envelopes, Bedrock binary streams, and Mistral thinking chunks are unsupported.
 """
 
 from __future__ import annotations
@@ -21,10 +29,50 @@ import http.server
 import importlib.util
 import itertools
 import json
+import re
 import threading
 import time
+from typing import Literal
 
-from provider_events import chat_events, responses_events
+from provider_events import (
+    chat_events,
+    gemini_events,
+    messages_events,
+    responses_events,
+)
+
+# Gemini names the model in the path. Cloud Code Assist's
+# `/v1internal:streamGenerateContent` has no model segment and is not this
+# format: its chunks are wrapped in a service envelope.
+GEMINI_PATH = re.compile(r"/models/([^/:]+):streamGenerateContent$")
+EVENTS = {
+    "chat": chat_events,
+    "responses": responses_events,
+    "messages": messages_events,
+    "gemini": gemini_events,
+}
+# Chat Completions ends on this sentinel. Scripted Responses streams have
+# always carried it too. Messages and Gemini streams have no sentinel, and
+# Gemini's reducer reads every payload as a chunk.
+DONE_FORMATS = {"chat", "responses"}
+
+
+def gemini_model(path: str) -> str | None:
+    """The model a Gemini path names, or None on any other path."""
+    match = GEMINI_PATH.search(path.partition("?")[0])
+    return match.group(1) if match else None
+
+
+def wire_format(path: str) -> Literal["chat", "messages", "gemini", "responses"]:
+    """The stream format of the endpoint a request reached."""
+    route = path.partition("?")[0]
+    if route.endswith("chat/completions"):
+        return "chat"
+    if route.endswith("/messages"):
+        return "messages"
+    if gemini_model(path):
+        return "gemini"
+    return "responses"
 
 
 @dataclass
@@ -129,11 +177,11 @@ def title_input(request):
     """Recognize the title task envelope without matching its instruction prose."""
     if request.get("tools"):
         return None
-    inputs = request.get("messages", request.get("input", []))
+    inputs = request.get("messages", request.get("input", request.get("contents", [])))
     for item in inputs:
         if item.get("role") != "user":
             continue
-        content = item.get("content", "")
+        content = item.get("content", item.get("parts", ""))
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content)
         try:
@@ -180,11 +228,12 @@ class Provider:
 
     def _post(owner, self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        wire = wire_format(self.path)
         record = {
             "path": self.path,
             "authorization": self.headers.get("Authorization"),
             "headers": {key.lower(): value for key, value in self.headers.items()},
-            "model": request.get("model"),
+            "model": gemini_model(self.path) or request.get("model"),
             "request": request,
         }
         title = title_input(request)
@@ -214,37 +263,33 @@ class Provider:
         def emit(value):
             if reply.delay:
                 time.sleep(reply.delay)
-            self.wfile.write(("data: " + json.dumps(value) + "\n\n").encode())
+            # Anthropic names each event, and repeats the name as its type.
+            named = wire == "messages" and "type" in value
+            name = f"event: {value['type']}\n" if named else ""
+            self.wfile.write((name + "data: " + json.dumps(value) + "\n\n").encode())
             self.wfile.flush()
 
         try:
             if reply.hang:
                 owner._closed.wait(60)
                 return
-            if reply.events is not None:
-                for event in reply.events:
-                    emit(event)
-                self.wfile.write(b"data: [DONE]\n\n")
-                self.wfile.flush()
-                return
-            call_id = reply.call_id or f"fixture-call-{index + 1}"
-            arguments = json.dumps(
-                reply.tool_arguments
-                if reply.tool_arguments is not None
-                else {
-                    "code": reply.value,
-                    "timeout_ms": reply.timeout_ms or 60000,
-                }
-            )
-            events = (
-                chat_events(reply, arguments, call_id, owner.chunk_size)
-                if self.path.endswith("chat/completions")
-                else responses_events(reply, arguments, call_id, owner.chunk_size)
-            )
+            events = reply.events
+            if events is None:
+                call_id = reply.call_id or f"fixture-call-{index + 1}"
+                arguments = json.dumps(
+                    reply.tool_arguments
+                    if reply.tool_arguments is not None
+                    else {
+                        "code": reply.value,
+                        "timeout_ms": reply.timeout_ms or 60000,
+                    }
+                )
+                events = EVENTS[wire](reply, arguments, call_id, owner.chunk_size)
             for event in events:
                 emit(event)
-            self.wfile.write(b"data: [DONE]\n\n")
-            self.wfile.flush()
+            if wire in DONE_FORMATS:
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
 
