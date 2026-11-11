@@ -1,47 +1,90 @@
-# memory snapshots
+# Memory snapshots
 
-`extension.gleam` exposes `export_snapshot(workspace)` and
+[`extension.gleam`](extension.gleam) exposes `export_snapshot(workspace)` and
 `import_snapshot(target, origin, transfer_id, snapshot)` for daemon transfer.
-Its transfer adapter carries the files as `memory/<relative path>` and, at
-activation, imports them into the destination workspace under the source
-workspace's label, keyed by the origin daemon and transfer id, so a resumed
-activation installs nothing twice.
 A `Snapshot` holds the source workspace label and relative UTF-8 file contents.
-Only this workspace's `memory.md` and `journal/YYYY-MM-DD.md` are exported;
-linked workspaces are not included. Empty memory is omitted. Empty journal
-files are retained. Missing or remote working directories do not matter:
-memory is keyed by the workspace string on the daemon's disk.
+The transfer adapter stages files as `memory/<relative path>` and imports them
+into the destination workspace at activation. Retries use the origin daemon,
+transfer ID, and source workspace to identify files already imported.
 
-Each source file and merged target file is limited to 1 MiB, and snapshot
-contents to 16 MiB. Unreadable or oversized files fail rather than being
-skipped. Import validates every path, duplicate path, UTF-8 body and snapshot
-limit before writing anything. The target `.transfers/<digest>` manifest binds
-origin and transfer id to the source label and sorted file contents. Reusing
-that identity with any changed snapshot fails before merging files, including
-adding or removing files. File order does not change snapshot identity.
+## Contents and workspace identity
 
-`albedo_memory.erl` owns workspace locks and receipts. Export holds the source
-lock and recovers pending imports; import holds only the target lock. Ordinary
-save, append and journal operations recover a pending file import before
-writing. No operation holds both workspace locks.
+Export includes this workspace's `memory.md` and `journal/YYYY-MM-DD.md`, without
+following workspace links. Empty memory is omitted. Empty journal files are
+retained. The working directory need not exist locally: memory lives on the
+daemon's disk under `$ALBEDO_HOME/memories`.
 
-An empty target receives the source bytes unchanged. A nonempty target keeps
-its bytes and receives the source under
-`## imported from <workspace> on <utc-date>`. Missing journal days are copied;
-overlapping days are appended. Empty source memory is skipped.
+[`albedo_memory.erl`](albedo_memory.erl) derives the directory and lock key by
+replacing each non-ASCII-alphanumeric character in the workspace string with
+`-`. This is a lossy slug. Distinct workspace strings can share memory storage
+and a lock. Do not assume collision-free workspace isolation.
 
-Each target file has a `<file>.imports` receipt, with committed origin,
-transfer and source-workspace identities and content digests. A retry skips
-committed files, including after `memory.save` replaces the content. A new
-transfer id permits importing later source edits. Receipts and transfer
-manifests remain until their workspace memory is removed; removing them loses
-duplicate protection.
+## Validation and transfer identity
 
-A file import writes a pending receipt containing the before and after bytes,
-replaces the payload, then commits the receipt. Atomic writes sync a temporary
-file before renaming it in the same directory. Recovery applies pending bytes
-if the target still equals the before bytes, or commits the receipt if it
-equals the after bytes. A corrupt receipt, unreadable receipt or external edit
-fails without discarding the receipt. A retry resumes each file independently;
-there is no transaction across files. The protocol covers daemon interruption
-between operations, not power-loss guarantees for directory metadata.
+Each source file and merged target file is limited to 1 MiB. Snapshot contents
+are limited to 16 MiB. Export fails on unreadable or oversized files rather than
+skipping them. Import validates paths, duplicates, UTF-8 bodies, and snapshot
+limits before writing. Journal paths must match the date-shaped filename
+pattern, which does not check calendar validity.
+
+The target `.transfers/<digest>` manifest binds the origin and transfer ID to
+the source label and sorted file contents. Reusing that identity with a changed
+snapshot fails before merging, including when files were added or removed.
+File order does not change snapshot identity. Target merge sizes are checked
+later, per file, so input validation does not guarantee every merge will succeed.
+
+Direct import binds even an empty snapshot. The transfer adapter instead
+returns success for an empty staged list without checking or creating a
+manifest. See `install` in [`extension.gleam`](extension.gleam).
+
+## Locks and merge behavior
+
+The Erlang owner serializes cooperating callers with `global:trans`. This is
+not a filesystem lock. External writers do not participate, and the lock is
+not a basis for independent daemons to share a home.
+
+Export holds the source lock and recovers pending imports for the files it
+exports, so export can write recovery state. Import holds only the target lock.
+No operation holds both workspace locks. Ordinary save, append, and journal
+operations recover the pending import for the file they will modify before
+writing. Reads do not trigger recovery.
+
+An empty target receives source bytes unchanged. A nonempty target keeps its
+bytes and receives the source under `## imported from <workspace> on <utc-date>`.
+Missing journal days are copied and overlapping days are appended. Empty source
+memory is skipped. The date comes from that import invocation. On a later retry,
+files not yet started can receive a later date, while pending files retain their
+recorded after bytes.
+
+## Receipts, retries, and recovery
+
+Each target file has a `<file>.imports` receipt containing hashed origin,
+transfer, and source-workspace identities paired with content digests. A retry
+skips committed files, including after `memory.save` replaces their content.
+Committed receipts do not compare the current payload with the imported bytes.
+Use a new transfer ID to import later source edits.
+
+Receipts and manifests are retained without pruning. Saving empty memory or
+removing `memory.md` does not remove their duplicate protection. Removing the
+workspace memory directory and its metadata does. Do not delete metadata to
+force a retry.
+
+A file import writes a pending receipt with the before and after bytes,
+replaces the payload, then commits the receipt. Each replacement syncs and closes
+a temporary file before renaming it in the same directory. Recovery applies the
+after bytes if the target still matches the before bytes, or commits the receipt
+if it already matches the after bytes.
+
+An unreadable or invalid receipt fails recovery. While a receipt is pending,
+target bytes matching neither recorded state cause a conflict and retain the
+receipt. Receipt validation checks the encoded structure, not arbitrary
+tampering. A retry with the same identity and unchanged snapshot resumes files
+independently. Earlier files can be committed while later files remain untouched.
+There is no transaction across files. The protocol handles daemon interruption
+between operations, without a power-loss guarantee for directory metadata.
+
+The owner is [`albedo_memory.erl`](albedo_memory.erl). Supporting scenarios live
+in the [snapshot tests](../../../../../test/harness/memory_snapshot_test.erl)
+and [transfer-owner tests](../../../../../test/harness/transfer_owners_test.gleam).
+See [workspaces](../../../../../robot-docs/workspaces.md) for transfer ownership
+and linked-workspace behavior.
