@@ -1,16 +1,19 @@
 //// Hard process death cannot execute callback cleanup; real socket ownership,
 //// receive deadlines, responses split at every byte, connection reuse, and
 //// certificate verification require native transport probes beyond daemon
-//// output.
+//// output. Header probes also observe refusal before connection acquisition
+//// and the exact signed bytes, which daemon output cannot establish.
 
+import albedo/harness/extensions/mcp/http as mcp_http
 import albedo/openai_api
 import albedo/openai_api/stream as reducer
+import albedo/openai_api/stream_http
 import albedo/openai_api/transport
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/string_tree
 import gleeunit/should
@@ -20,6 +23,7 @@ type Fixture
 type Owner
 
 type Mode {
+  HeaderProbe
   CloseDelimited
   ChunkedTrickle
   ContentLength
@@ -58,6 +62,111 @@ fn await_closed(fixture: Fixture) -> Bool
 
 @external(erlang, "albedo_openai_transport_test_server", "stop")
 fn stop(fixture: Fixture) -> Nil
+
+// HeaderProbe leaves accept under explicit fixture control so unopened checks
+// inspect the listener backlog after open returns, without an acceptor race.
+@external(erlang, "albedo_openai_transport_test_server", "unopened")
+fn unopened(fixture: Fixture) -> Bool
+
+@external(erlang, "albedo_openai_transport_test_server", "await_headers")
+fn await_headers(fixture: Fixture) -> String
+
+pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
+  let invalid = [
+    #("x-probe", "secret\rvalue"),
+    #("x-probe", "secret\nvalue"),
+    #("x-probe", "secret\r\nx-injected: yes"),
+    #("x-\rprobe", "value"),
+    #("x-\nprobe", "value"),
+    #("x-first: ok\r\nx-injected", "value"),
+    #("", "value"),
+    #("x probe", "value"),
+    #("x:probe", "value"),
+  ]
+  use header <- list.each(invalid)
+  let fixture = start(HeaderProbe)
+  transport.open(url(fixture), [header], string_tree.new(), 1000)
+  |> should.equal(Error(transport.InvalidHeaders))
+  unopened(fixture) |> should.be_true
+  transport.open_method("GET", url(fixture), [header], string_tree.new(), 1000)
+  |> should.equal(Error(transport.InvalidHeaders))
+  unopened(fixture) |> should.be_true
+  stop(fixture)
+}
+
+pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
+  use method <- list.each(["POST", "GET"])
+  let fixture = start(HeaderProbe)
+  let headers = [
+    #("Host", "signed.example:8443"),
+    #("X-Signed", "  a\tb  "),
+    #("Authorization", "Fixture SignedHeaders=host;x-signed,Signature=dummy"),
+    #("X-Empty", ""),
+  ]
+  let opened = case method {
+    "POST" -> transport.open(url(fixture), headers, string_tree.new(), 1000)
+    _ ->
+      transport.open_method(
+        method,
+        url(fixture),
+        headers,
+        string_tree.new(),
+        1000,
+      )
+  }
+  let assert Ok(connection) = opened
+  let captured = await_headers(fixture)
+  list.each(headers, fn(header) {
+    let #(name, value) = header
+    string.contains(captured, "\r\n" <> name <> ": " <> value <> "\r\n")
+    |> should.be_true
+  })
+  // A signed Host must also suppress the generated destination Host.
+  string.split(string.lowercase(captured), "\r\nhost:")
+  |> list.length
+  |> should.equal(2)
+  transport.close(connection)
+  stop(fixture)
+}
+
+pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
+  let fixture = start(HeaderProbe)
+  let headers = [#("Authorization", "fixture-secret\r\nx-injected: yes")]
+  let expected = Error(types.InvalidRequest("invalid HTTP headers"))
+  openai_api.exchange(
+    openai_api.Exchange(
+      url(fixture),
+      headers,
+      string_tree.new(),
+      timeout_ms: 1000,
+      first_event_timeout_ms: None,
+      max_event_bytes: 65_536,
+      require_event_stream: True,
+    ),
+    reducer.reducer(types.Responses),
+    fn(_) { types.Continue },
+  )
+  |> should.equal(expected)
+  stream_http.with_body(
+    stream_http.Exchange(
+      url(fixture),
+      headers,
+      string_tree.new(),
+      1000,
+      None,
+      65_536,
+    ),
+    65_536,
+    True,
+    fn(_) { types.Continue },
+    fn(_) { Ok(Nil) },
+  )
+  |> should.equal(Error(types.InvalidRequest("invalid HTTP headers")))
+  unopened(fixture) |> should.be_true
+  stop(fixture)
+  mcp_http.describe(transport.InvalidHeaders)
+  |> should.equal("the MCP request headers are invalid")
+}
 
 pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
   let killed = start(CloseDelimited)

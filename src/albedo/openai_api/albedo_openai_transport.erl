@@ -31,6 +31,34 @@ open(URL, Headers, Body, Timeout) ->
 %% A GET sends no body and no content-length.
 open(Method, URL, Headers, Body, Timeout)
         when is_binary(Method), is_binary(URL), is_list(Headers), is_integer(Timeout), Timeout > 0 ->
+    case valid_headers(Headers) of
+        true -> open_valid_headers(Method, URL, Headers, Body, Timeout);
+        false -> {error, invalid_headers}
+    end;
+open(_, _, _, _, _) ->
+    {error, invalid_url}.
+
+%% Validate before pool checkout or connect, without rewriting signed bytes.
+valid_headers([]) -> true;
+valid_headers([{Name, Value} | Rest]) when is_binary(Name), is_binary(Value) ->
+    Name =/= <<>> andalso header_token(Name)
+        andalso binary:match(Value, [<<"\r">>, <<"\n">>]) =:= nomatch
+        andalso valid_headers(Rest);
+valid_headers(_) -> false.
+
+%% HTTP field names use the ASCII token alphabet.
+header_token(<<>>) -> true;
+header_token(<<Byte, Rest/binary>>)
+        when Byte >= $a, Byte =< $z; Byte >= $A, Byte =< $Z;
+             Byte >= $0, Byte =< $9;
+             Byte =:= $!; Byte =:= $#; Byte =:= $$; Byte =:= $%;
+             Byte =:= $&; Byte =:= $'; Byte =:= $*; Byte =:= $+;
+             Byte =:= $-; Byte =:= $.; Byte =:= $^; Byte =:= $_;
+             Byte =:= $`; Byte =:= $|; Byte =:= $~ ->
+    header_token(Rest);
+header_token(_) -> false.
+
+open_valid_headers(Method, URL, Headers, Body, Timeout) ->
     case parse_url(URL) of
         {ok, Request} ->
             Guard = get({?MODULE, request_guard}),
@@ -45,9 +73,7 @@ open(Method, URL, Headers, Body, Timeout)
                 {error, _} = Error -> Error
             end;
         error -> {error, invalid_url}
-    end;
-open(_, _, _, _, _) ->
-    {error, invalid_url}.
+    end.
 
 %% Only the calling process sees this scope. try/after restores nesting even
 %% when Run raises; the request captures its check before acquiring a socket.

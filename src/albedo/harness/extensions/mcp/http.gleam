@@ -541,6 +541,7 @@ fn stream_headers(
 pub fn describe(error: transport.Error) -> String {
   case error {
     transport.InvalidUrl -> "the MCP server URL is invalid"
+    transport.InvalidHeaders -> "the MCP request headers are invalid"
     transport.TransportError(reason) -> reason
     transport.RequestRefused(reason) -> reason
     transport.TimedOut -> "the MCP server timed out"

@@ -5,6 +5,8 @@ pub type Connection
 
 pub type Error {
   InvalidUrl
+  /// Caller-supplied header names or values are invalid; nothing was sent.
+  InvalidHeaders
   TransportError(String)
   /// The trusted host's pre-write admission check refused this request.
   RequestRefused(String)
@@ -31,6 +33,9 @@ pub fn with_request_guard(
 ) -> value
 
 /// Open a POST request and begin its streaming response.
+/// Header names must be nonempty HTTP tokens and values must contain no CR/LF.
+/// Invalid headers are refused before socket acquisition. Valid values retain
+/// their exact bytes, including caller-supplied signed Host headers.
 @external(erlang, "albedo_openai_transport", "open")
 pub fn open(
   url: String,

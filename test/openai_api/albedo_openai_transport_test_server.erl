@@ -3,7 +3,7 @@
 -include_lib("public_key/include/public_key.hrl").
 
 -export([start/1, start_tls/1, url/1, trust/1, distrust/0, await_body/1, await_closed/1,
-    stop/1, owner_after_headers/1, kill_owner/1]).
+    stop/1, owner_after_headers/1, kill_owner/1, unopened/1, await_headers/1]).
 
 start(Mode) ->
     {ok, Listen} = gen_tcp:listen(0, [binary, {active, false},
@@ -11,6 +11,10 @@ start(Mode) ->
     {ok, {_Address, Port}} = inet:sockname(Listen),
     Owner = self(),
     Pid = spawn(fun() -> serve({gen_tcp, Listen}, Owner, Mode) end),
+    case Mode of
+        header_probe -> ok = gen_tcp:controlling_process(Listen, Pid);
+        _ -> ok
+    end,
     URL = iolist_to_binary(io_lib:format("http://127.0.0.1:~B/v1/chat?fixture=yes", [Port])),
     {fixture, Pid, URL, none}.
 
@@ -51,6 +55,20 @@ await_body({fixture, Pid, _URL, _}) ->
         {fixture_body, Pid, Body} -> Body
     after 10000 ->
         timeout
+    end.
+
+unopened({fixture, Pid, _URL, _}) ->
+    Ref = make_ref(),
+    Pid ! {unopened, self(), Ref},
+    receive {Ref, Unopened} -> Unopened
+    after 10000 -> false
+    end.
+
+await_headers({fixture, Pid, _URL, _}) ->
+    Ref = make_ref(),
+    Pid ! {headers, self(), Ref},
+    receive {Ref, Headers} -> Headers
+    after 10000 -> error(header_probe_timeout)
     end.
 
 await_closed({fixture, Pid, _URL, _}) ->
@@ -99,6 +117,12 @@ kill_owner(Owner) ->
 
 %% Every mode but drop_second takes one connection and closes the listener,
 %% so a second request can only arrive on a kept-alive connection.
+%% header_probe accepts only on command, so unopened checks the backlog
+%% after open returns rather than racing a separate acceptor.
+serve({gen_tcp, Listen} = Listener, Owner, header_probe) ->
+    try header_probe(Listen, Owner)
+    after close(Listener)
+    end;
 serve(Listen, Owner, drop_second) ->
     case accept(Listen) of
         {ok, First} ->
@@ -123,6 +147,30 @@ serve(Listen, Owner, Mode) ->
             end;
         _ ->
             close(Listen)
+    end.
+
+header_probe(Listen, Owner) ->
+    receive
+        {unopened, From, Ref} ->
+            Unopened = case gen_tcp:accept(Listen, 0) of
+                {error, timeout} -> true;
+                {ok, Socket} -> gen_tcp:close(Socket), false;
+                _ -> false
+            end,
+            From ! {Ref, Unopened},
+            header_probe(Listen, Owner);
+        {headers, From, Ref} ->
+            {ok, Socket} = gen_tcp:accept(Listen, 10000),
+            From ! {Ref, read_headers(Socket, <<>>)},
+            respond({gen_tcp, Socket}, content_length, Owner)
+    end.
+
+read_headers(Socket, Acc) ->
+    case binary:match(Acc, <<"\r\n\r\n">>) of
+        {End, 4} -> binary:part(Acc, 0, End + 4);
+        nomatch ->
+            {ok, Bytes} = gen_tcp:recv(Socket, 0, 10000),
+            read_headers(Socket, <<Acc/binary, Bytes/binary>>)
     end.
 
 accept({gen_tcp, Listen}) ->

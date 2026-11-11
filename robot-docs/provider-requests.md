@@ -8,6 +8,20 @@ A timeout says where the request was (`types.Timeout(phase, waited_ms)`): connec
 
 A completed turn with no visible reply and no tool call (Gemini routes sometimes stop after thinking alone) is not committed. The loop sends the request once more with a nudge appended as a trailing user input (`loop.speechless_nudge`, never stored in the transcript), instead of re-sending it unchanged: oh-my-pi refuses to replay a thought-only stop because it buys another full reasoning pass, and gemini-cli nudges the same way. The first call's row stays `ok` with a null `seq`. If the nudged call is speechless too, it is committed and the turn fails with `<model> ended its turn without a reply or a tool call, even when asked again`.
 
+## HTTP header validation
+
+The native `openai_api/albedo_openai_transport.open/5` validates supplied headers
+before acquiring a pooled socket or opening a connection. Header names must be
+nonempty HTTP tokens. Values must contain no carriage return or line feed.
+The transport preserves valid names and values, including signed `Host` and
+custom header values, without trimming or rewriting them.
+
+Both `transport.open` and `transport.open_method` return `InvalidHeaders` for
+invalid headers. The shared `stream_http` pump maps this to the nonretryable
+`InvalidRequest("invalid HTTP headers")` for streaming and synchronous bodies.
+The message contains no header names or values. MCP uses the same validation
+and reports `"the MCP request headers are invalid"`.
+
 ## What a row holds
 
 - `session`, `seq` — the conversation, and the transcript row the call produced: the first assistant row of the response that turn committed (for a tool-call turn, the row carrying the call itself, not the tool output after it). The row is written when the call ends; its `seq` and the session's usage are saved in the transaction that commits the response, so a response costs one commit beyond the request row. `seq` is null when the call produced no transcript row: a failed call, or a compaction summary, which writes strategy state instead of the transcript.
