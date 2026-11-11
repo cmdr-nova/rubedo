@@ -15,11 +15,7 @@ import {
   type ShellCommand,
 } from './api';
 import type { Trace } from './burst';
-import {
-  displayAttachments,
-  type Attached,
-  type AttachedFile,
-} from './chat/attachments';
+import type { Attached, AttachedFile } from './chat/attachments';
 import type { Usage } from './context';
 import { follow, type Batch } from './stream';
 import { formatGap, outcome, type Mood } from './moods';
@@ -37,7 +33,8 @@ export type Block =
       key: string;
       text: string;
       images: Picture[];
-      files: { name: string }[];
+      /** Cards for the generic files sent, from the payload or the entry's metadata. */
+      files: { name: string; size: number }[];
       from: string | null;
       gap: string | null;
       at: number;
@@ -216,7 +213,7 @@ interface Pending {
   id: string;
   text: string;
   images: Attached[];
-  files?: AttachedFile[];
+  files: AttachedFile[];
   at: number;
   continuation?: boolean;
   /** The daemon has it, waiting for the loop to take it into the conversation. */
@@ -242,8 +239,10 @@ const picturesOf = perEntry((entry: HistoryEntry): Picture[] =>
 const textOf = perEntry((content: ContentPart[]): string =>
   content.map((part) => (part.kind === 'text' ? part.text : '')).join(''),
 );
-const attachmentsOf = perEntry((entry: HistoryEntry) =>
-  displayAttachments(textOf(entry.content), picturesOf(entry).length),
+/** File cards come only from the entry's metadata; text that looks like a label is prose. */
+const filesOf = perEntry(
+  (entry: HistoryEntry): { name: string; size: number }[] =>
+    (entry.files ?? []).map(({ name, size }) => ({ name, size })),
 );
 
 /** The value of a JSON field of an entry, if the page carried it inline. */
@@ -923,7 +922,7 @@ export class Transcript {
   /** Removes the sends the daemon cancelled and returns them in the order they were sent. */
   take(
     ids: string[],
-  ): { text: string; images: Attached[]; files?: AttachedFile[] }[] {
+  ): { text: string; images: Attached[]; files: AttachedFile[] }[] {
     const taken = this.pending.filter(
       (send) => ids.includes(send.id) && !send.continuation,
     );
@@ -991,7 +990,7 @@ export class Transcript {
           send.id,
           send.text,
           send.images.map(({ mime_type, data }) => ({ mime_type, data })),
-          send.files?.map(({ name, data }) => ({ name, data })),
+          send.files.map(({ name, data }) => ({ name, data })),
         );
       this.pending = this.pending.map((candidate) =>
         candidate.id === send.id ? { ...candidate, accepted: true } : candidate,
@@ -1089,13 +1088,12 @@ export class Transcript {
               ? entry.turn_type
               : null);
           const skill = jsonField(entry, 'skill') as SkillLoad | undefined;
-          const message = attachmentsOf(entry);
           blocks.push({
             kind: 'user',
             key: entry.id,
-            text: message.text,
-            files: message.files,
+            text,
             images: picturesOf(entry),
+            files: filesOf(entry),
             from,
             gap,
             at: at(entry),
@@ -1255,13 +1253,13 @@ export class Transcript {
     for (const send of this.pending) {
       if (send.continuation && !send.error) continue;
       const images = send.images.map((image) => ({ src: image.preview }));
-      const message = displayAttachments(send.text, images.length);
       blocks.push({
         kind: 'user',
         key: `pending:${send.id}`,
-        text: message.text,
-        files: message.files,
+        text: send.text,
         images,
+        // The payload itself, so an unchanged pending block stays the same object.
+        files: send.files,
         from: null,
         gap: null,
         at: send.at,

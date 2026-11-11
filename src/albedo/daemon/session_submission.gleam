@@ -64,6 +64,7 @@ pub fn display(submission: Submission) -> operations.Display {
       operations.ImageMetadata(mime_type, width, height, bytes)
     }),
     submission.title_text,
+    submission.files,
   )
 }
 

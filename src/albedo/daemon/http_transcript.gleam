@@ -751,24 +751,27 @@ fn history_entry(
         marker,
         http_api.Failure(404, "entry_unknown", "history entry was not found"),
       ))
-      Ok(http_history.Entry(
-        entry_id,
-        marker.position,
-        "continuation",
-        marker.turn_id,
-        Some(marker.input_id),
-        marker.timestamp,
-        [http_history.Text("text", marker.display.text)],
-        None,
-        None,
-        None,
-        None,
-        False,
-        None,
-        "continue",
-        None,
-        None,
-      ))
+      Ok(
+        http_history.Entry(
+          entry_id,
+          marker.position,
+          "continuation",
+          marker.turn_id,
+          Some(marker.input_id),
+          marker.timestamp,
+          [http_history.Text("text", marker.display.text)],
+          None,
+          None,
+          None,
+          None,
+          False,
+          None,
+          "continue",
+          None,
+          None,
+          [],
+        ),
+      )
     }
     _ -> {
       use position <- result.try(

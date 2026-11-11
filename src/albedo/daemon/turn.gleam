@@ -6,6 +6,7 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/mail
+import albedo/daemon/operations
 import albedo/harness/compaction
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
@@ -51,6 +52,8 @@ pub type Submission {
     operation_id: Option(String),
     /// Original human text for naming, excluding ACP resource metadata.
     title_text: Option(String),
+    /// Names and sizes of attached files; `text` alone carries their paths.
+    files: List(operations.FileMetadata),
   )
 }
 

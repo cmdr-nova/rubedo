@@ -45,18 +45,7 @@ const moodsURL = moduleURL(
     await readFile(new URL('../src/lib/moods.ts', import.meta.url), 'utf8'),
   ),
 );
-const attachmentsURL = moduleURL(
-  stripTypeScriptTypes(
-    (
-      await readFile(
-        new URL('../src/lib/chat/attachments.ts', import.meta.url),
-        'utf8',
-      )
-    ).replace(/^import .*;$/gm, ''),
-  ),
-);
 const imports = new Map([
-  ['./chat/attachments', attachmentsURL],
   ['./api', apiURL],
   ['./stream', streamURL],
   ['./moods', moodsURL],
@@ -124,51 +113,57 @@ test('retry keeps file bytes and input identity; cancellation hands both attachm
     preview: 'data:image/png;base64,AA==',
   };
   const file = { name: 'binary.dat', data: 'AP8=', size: 2 };
-  await transcript.send(
-    'inspect [Image #1] [File #1: binary.dat]',
-    [image],
-    [file],
-  );
+  const text = 'inspect [Image #1], as in [File #1: example.txt]';
+  await transcript.send(text, [image], [file]);
   assert.match(transcript.pending[0].error, /offline/);
   const pending = transcript.blocks.find((block) => block.kind === 'user');
-  assert.equal(pending.text, 'inspect');
-  assert.deepEqual(pending.files, [{ name: 'binary.dat' }]);
+  assert.equal(pending.text, text, 'typed words are shown as typed');
+  assert.deepEqual(
+    pending.files.map(({ name, size }) => ({ name, size })),
+    [{ name: 'binary.dat', size: 2 }],
+  );
   assert.equal(pending.images.length, 1);
   const id = transcript.pending[0].id;
   api.failInput(null);
   await transcript.retry(id);
   assert.deepEqual(api.inputs[0], api.inputs[1]);
-  assert.deepEqual(api.inputs[1].files, [{ name: 'binary.dat', data: 'AP8=' }]);
-  assert.deepEqual(api.inputs[1].images, [
-    { mime_type: 'image/png', data: 'AA==' },
-  ]);
+  assert.deepEqual(api.inputs[1], {
+    session: 'session',
+    id,
+    text,
+    images: [{ mime_type: 'image/png', data: 'AA==' }],
+    files: [{ name: 'binary.dat', data: 'AP8=' }],
+  });
   assert.deepEqual(
     transcript
       .take([id])
       .map(({ text, images, files }) => ({ text, images, files })),
-    [
-      {
-        text: 'inspect [Image #1] [File #1: binary.dat]',
-        images: [image],
-        files: [file],
-      },
-    ],
+    [{ text, images: [image], files: [file] }],
   );
   assert.equal(transcript.pending.length, 0);
 });
 
-test('committed mixed attachments retain cards and images without marker text after history reload', async () => {
-  const item = entry('user', 1, 1, 'one', [
-    { kind: 'text', text: 'inspect [Image #1]\n\n[File #1: report.pdf]' },
-    { kind: 'image', image: { reference: { url: '/image-one' } } },
-  ]);
-  api.reset([item]);
+test('history shows file cards only from entry metadata and keeps label-like words', async () => {
+  const literal = message('user', 1, 1, 'Explain [File #1: example.txt]');
+  const attached = {
+    ...message('user', 2, 2, 'inspect [Image #1]'),
+    files: [{ name: 'report.pdf', size: 12 }],
+  };
+  attached.content.push({
+    kind: 'image',
+    image: { reference: { url: '/image-one' } },
+  });
+  api.reset([literal, attached]);
   const transcript = new Transcript('session');
   await transcript.load();
-  const shown = transcript.blocks.find((block) => block.kind === 'user');
-  assert.equal(shown.text, 'inspect');
-  assert.deepEqual(shown.files, [{ name: 'report.pdf' }]);
-  assert.deepEqual(shown.images, [
+  const [first, second] = transcript.blocks.filter(
+    (block) => block.kind === 'user',
+  );
+  assert.equal(first.text, 'Explain [File #1: example.txt]');
+  assert.deepEqual(first.files, []);
+  assert.equal(second.text, 'inspect [Image #1]');
+  assert.deepEqual(second.files, [{ name: 'report.pdf', size: 12 }]);
+  assert.deepEqual(second.images, [
     { src: '/api/image-one', width: undefined, height: undefined },
   ]);
 });

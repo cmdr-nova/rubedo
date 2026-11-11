@@ -237,6 +237,11 @@ pub type ImageMetadata {
   ImageMetadata(mime_type: String, width: Int, height: Int, bytes: Int)
 }
 
+/// An attached file as people see it: never its saved path or bytes.
+pub type FileMetadata {
+  FileMetadata(name: String, bytes: Int)
+}
+
 pub type Display {
   Display(
     text: String,
@@ -245,6 +250,7 @@ pub type Display {
     operation_id: Option(String),
     images: List(ImageMetadata),
     title_text: Option(String),
+    files: List(FileMetadata),
   )
 }
 

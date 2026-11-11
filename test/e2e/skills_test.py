@@ -400,11 +400,10 @@ class SkillLoadTests(unittest.TestCase):
             [("demo", 2), ("late", 1), ("second", 1)],
         )
 
-    def test_attachment_labels_do_not_activate_skills_but_prose_still_does(self):
-        label = "[File #1: report $demo.txt]"
+    def test_attached_filenames_do_not_activate_skills_but_prose_still_does(self):
         for message, expected in [
-            (f"Read {label}.", []),
-            (f"Use $demo to read {label}.", [("demo", 1)]),
+            ("Read the report.", []),
+            ("Use $demo to read the report.", [("demo", 1)]),
         ]:
             with self.subTest(message=message):
                 before = len(self.provider.requests)

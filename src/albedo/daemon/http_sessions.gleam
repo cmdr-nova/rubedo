@@ -875,6 +875,16 @@ fn prepare_input(
           False -> Error("message is empty")
         },
       )
+      // Refuse files before saving any paste. The session checks the
+      // workspace again when it admits the input.
+      use checked <- result.try(case files {
+        [] -> Ok([])
+        _ -> {
+          use capture <- result.try(session.capture(worker))
+          use workspace <- result.try(location.parse(capture.info.cwd))
+          uploads.check(files, workspace)
+        }
+      })
       use expanded <- result.try(pastes.expand(
         text,
         pasted,
@@ -884,24 +894,16 @@ fn prepare_input(
       ))
       use expanded <- result.try(expand_skill_mentions(
         worker,
-        mentions.names(uploads.prose(text, files)),
+        mentions.names(text),
         expanded,
       ))
-      use expanded <- result.try(case files {
-        [] -> Ok(expanded)
-        _ -> {
-          use capture <- result.try(session.capture(worker))
-          use workspace <- result.try(location.parse(capture.info.cwd))
-          uploads.expand(
-            expanded,
-            files,
-            config.home,
-            session_id,
-            input_id,
-            workspace,
-          )
-        }
-      })
+      use #(expanded, attached) <- result.try(uploads.expand(
+        expanded,
+        checked,
+        config.home,
+        session_id,
+        input_id,
+      ))
       Ok(turn.Submission(
         text,
         expanded,
@@ -911,29 +913,33 @@ fn prepare_input(
         Some(input_id),
         Some(input_id),
         None,
+        attached,
       ))
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
     http_api.AcpPromptInput(blocks) -> {
       let text = acp.render(blocks)
-      Ok(turn.Submission(
-        text,
-        text,
-        client,
-        turn.Acp,
-        [],
-        Some(input_id),
-        Some(input_id),
-        Some(string.join(
-          list.filter_map(blocks, fn(block) {
-            case block {
-              acp.TextBlock(text:, ..) -> Ok(text)
-              _ -> Error(Nil)
-            }
-          }),
-          "\n",
-        )),
-      ))
+      Ok(
+        turn.Submission(
+          text,
+          text,
+          client,
+          turn.Acp,
+          [],
+          Some(input_id),
+          Some(input_id),
+          Some(string.join(
+            list.filter_map(blocks, fn(block) {
+              case block {
+                acp.TextBlock(text:, ..) -> Ok(text)
+                _ -> Error(Nil)
+              }
+            }),
+            "\n",
+          )),
+          [],
+        ),
+      )
     }
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {
       use capture <- result.try(session.capture(worker))
@@ -970,16 +976,19 @@ fn prepare_input(
         "skill is not a turn input",
       ))
       use activation <- result.try(activate(arguments))
-      Ok(turn.Submission(
-        skills.activation_display(activation),
-        skills.activation_prompt(activation),
-        client,
-        turn.Chat,
-        [],
-        Some(input_id),
-        Some(input_id),
-        None,
-      ))
+      Ok(
+        turn.Submission(
+          skills.activation_display(activation),
+          skills.activation_prompt(activation),
+          client,
+          turn.Chat,
+          [],
+          Some(input_id),
+          Some(input_id),
+          None,
+          [],
+        ),
+      )
     }
     http_api.CommandInput(command_id, supplied, _) -> {
       use #(commands, context) <- result.try(session.commands(worker))
@@ -996,16 +1005,19 @@ fn prepare_input(
         context,
         arguments,
       ))
-      Ok(turn.Submission(
-        display,
-        text,
-        client,
-        turn.Chat,
-        [],
-        Some(input_id),
-        Some(input_id),
-        None,
-      ))
+      Ok(
+        turn.Submission(
+          display,
+          text,
+          client,
+          turn.Chat,
+          [],
+          Some(input_id),
+          Some(input_id),
+          None,
+          [],
+        ),
+      )
     }
   }
 }

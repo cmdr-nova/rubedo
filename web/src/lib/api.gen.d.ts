@@ -3863,6 +3863,12 @@ export interface components {
             mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
             data: string;
         };
+        /** @description An attached file's name and decoded size; never its saved path. */
+        FileAttachment: {
+            name: string;
+            /** @description Decoded bytes. */
+            size: number;
+        };
         /** @description A file for a local workspace, saved under the daemon home and exposed to the model by path. At most 20 MiB of decoded files per input. Remote workspaces refuse file uploads. */
         FileUpload: {
             /** @description Plain filename, without path separators, NUL, CR or LF; not dot or dot-dot. */
@@ -3882,7 +3888,7 @@ export interface components {
             text: string;
             /** @description Attached in order; the text's numbered image markers say where each was attached. */
             images?: components["schemas"]["ImageUpload"][];
-            /** @description Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only; display text is unchanged. At most 20 MiB decoded in total. */
+            /** @description Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only. The text stays as sent; history reports each file's name and size in HistoryEntry.files. At most 20 MiB decoded in total. */
             files?: components["schemas"]["FileUpload"][];
             /** @description Pasted text the text marks by number; a long one is saved to a file the model reads. */
             pastes?: string[];
@@ -4188,6 +4194,8 @@ export interface components {
             phase: ("commentary" | "final") | null;
             /** @description Observed thinking duration, when recorded. */
             thinking_duration_ms?: components["schemas"]["Counter"] | null;
+            /** @description Files attached to a user entry, in upload order, as recorded when the input was admitted. Absent when the entry has none, including entries recorded before file uploads. Text that resembles a file label is prose, not attachment metadata. Attached bytes may be pruned while this metadata remains. */
+            files?: components["schemas"]["FileAttachment"][];
         };
         /**
          * @example {

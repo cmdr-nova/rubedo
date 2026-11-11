@@ -6,6 +6,7 @@ import albedo/daemon/mail
 import albedo/daemon/message_content as events
 import albedo/daemon/note
 import albedo/daemon/notice
+import albedo/daemon/operations
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
 import albedo/daemon/transcript
@@ -47,6 +48,8 @@ pub type Entry {
     turn_type: String,
     letter: Option(mail.Letter),
     phase: Option(String),
+    /// Attached files a person sent with a user entry, as recorded at admission.
+    files: List(operations.FileMetadata),
   )
 }
 
@@ -96,6 +99,7 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
         "continue",
         None,
         None,
+        [],
       )
     })
   list.append(entries, continuations)
@@ -124,6 +128,7 @@ pub fn shell_entry(
     "user",
     None,
     None,
+    [],
   )
 }
 
@@ -168,6 +173,10 @@ fn project_row(
       case kind {
         "assistant" -> item.phase
         _ -> None
+      },
+      case kind, ownership.display {
+        "user", Some(display) -> display.files
+        _, _ -> []
       },
     )
   }
@@ -433,6 +442,20 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
     ),
     #("thinking_duration_ms", json.nullable(entry.thinking_ms, json.int)),
     #("phase", json.nullable(entry.phase, json.string)),
+    ..case entry.files {
+      [] -> []
+      files -> [
+        #(
+          "files",
+          json.array(files, fn(file) {
+            json.object([
+              #("name", json.string(file.name)),
+              #("size", json.int(file.bytes)),
+            ])
+          }),
+        ),
+      ]
+    }
   ])
 }
 

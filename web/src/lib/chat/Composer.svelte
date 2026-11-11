@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, type Snippet } from 'svelte';
+  import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import { parse, suggest, type Command } from '../commands';
   import { skillMentionAt } from '../skill-mentions';
   import {
@@ -9,12 +9,12 @@
     filenameParts,
     formatSize,
     marker,
+    MAX_BYTES,
     readFile,
     readImage,
     referenced,
     REMOTE_FILES_NOTICE,
     resolve,
-    resolveFiles,
     splitForNote,
     unmark,
     type Attached,
@@ -25,9 +25,10 @@
   import { fitted } from '../popover';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
-  // sent, in `draft`, which outlives this composer. Images come by paste,
-  // drop or the picker; each sits inline in the sentence as a 36×28 tile
-  // that serializes back to `[Image #n]`.
+  // sent, in `draft`, which outlives this composer. Images and files come by
+  // paste, a drop anywhere on the chat, or the picker. Each image sits inline
+  // in the sentence as a 36×28 tile that serializes back to `[Image #n]`;
+  // files are cards above the field and never appear in the prose.
   let {
     draft,
     onsend,
@@ -108,17 +109,22 @@
   const images = draft.images;
   // svelte-ignore state_referenced_locally
   const files = draft.files;
+  // Reads, restores and notices may finish after another composer replaced
+  // this one; the draft tells whichever is mounted. The first call runs inside
+  // this effect, so it is untracked to subscribe once per draft, not per keystroke.
   $effect(() => {
     const source = draft;
-    return source.subscribe(() => {
-      if (!mounted) return;
-      if (text !== source.text) {
-        text = source.text;
-        renderToDom(text, false);
-      }
-      notice = source.notice;
-      reading = source.reading;
-    });
+    return untrack(() =>
+      source.subscribe(() => {
+        if (!mounted) return;
+        if (text !== source.text) {
+          text = source.text;
+          renderToDom(text, false);
+        }
+        notice = source.notice;
+        reading = source.reading;
+      }),
+    );
   });
 
   const marked = $derived(referenced(text, images));
@@ -127,6 +133,21 @@
   const attachmentBytes = $derived(
     marked.reduce((sum, n) => sum + attachmentSize(images.get(n)!), 0) +
       markedFiles.reduce((sum, n) => sum + files.get(n)!.size, 0),
+  );
+  // The draft judges its whole selection, restored cancellations included.
+  // Reading `text` here re-runs it after edits that drop an image tile.
+  const problem = $derived.by(() => {
+    void text;
+    return draft.problem;
+  });
+  /** Why Send is held: bytes stay in the draft until the user removes or splits them. */
+  const held = $derived(
+    problem ?? (remote && markedFiles.length ? REMOTE_FILES_NOTICE : null),
+  );
+  const feedback = $derived(
+    reading
+      ? 'picking up your files…'
+      : [...new Set([held, notice].filter(Boolean))].join(' · '),
   );
   // While the name is being typed, the commands it could be.
   // svelte-ignore state_referenced_locally
@@ -165,8 +186,7 @@
   });
 
   const ready = $derived(
-    !locked &&
-      (text.trim().length > 0 || attachmentCount > 0 || attached > 0),
+    !locked && (text.trim().length > 0 || attachmentCount > 0 || attached > 0),
   );
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
@@ -383,12 +403,11 @@
   }
 
   function send() {
-    if (!ready || reading) return;
     const destination = draft;
-    if (remote && markedFiles.length) {
-      destination.notice = REMOTE_FILES_NOTICE;
-      return;
-    }
+    // Checked again here, not only on the button: Enter and programmatic
+    // submits reach this handler, and nothing below may clear an unsendable draft.
+    if (!ready || destination.reading || destination.problem) return;
+    if (remote && destination.files.size) return;
     const submitted = text;
     const runShell = onshell;
     const shell =
@@ -405,11 +424,7 @@
         .then((accepted) => {
           // A read, restore or edit made during admission belongs to the next send.
           if (accepted && destination.text === submitted)
-            setText(
-              '',
-              mounted && document.activeElement === editor,
-              destination,
-            );
+            setText('', true, destination);
         })
         .catch((error) => {
           destination.notice = String((error as Error).message ?? error);
@@ -430,9 +445,9 @@
       hovered = null;
       return;
     }
+    // Prose goes out as typed; files travel beside it, never as labels in it.
     const message = resolve(text, images);
-    const documents = resolveFiles(message.text, files);
-    onsend(documents.text, message.images, documents.files);
+    onsend(message.text, message.images, [...files.values()]);
     images.clear();
     files.clear();
     destination.next = 0;
@@ -776,7 +791,9 @@
         >{attachmentCount}
         {attachmentCount === 1 ? 'attachment' : 'attachments'}</span
       >
-      <span>{formatSize(attachmentBytes)} / 20 MiB</span>
+      <span class:over={attachmentBytes > MAX_BYTES}
+        >{formatSize(attachmentBytes)} / {formatSize(MAX_BYTES)}</span
+      >
     </div>
   {/if}
   {#if markedFiles.length}
@@ -813,10 +830,8 @@
       {/each}
     </ul>
   {/if}
-  {#if reading || notice}<span
-      class="hint"
-      class:reading={reading > 0}
-      role="status">{reading ? 'picking up your files…' : notice}</span
+  {#if feedback}<span class="hint" class:reading={reading > 0} role="status"
+      >{feedback}</span
     >{/if}
 
   <div
@@ -898,7 +913,7 @@
         onclick={() => {
           const destination = draft;
           collectAttachments(destination.text, images, files);
-          const moved = splitForNote(destination.text, images, files);
+          const moved = splitForNote(destination.text, images);
           onpopout(moved.note);
           setText(moved.text, false, destination);
         }}
@@ -940,7 +955,7 @@
       type="submit"
       class="send"
       class:notes={attached > 0}
-      disabled={!ready || reading > 0}
+      disabled={!ready || reading > 0 || !!held}
       aria-label={attached ? `Send with ${notes}` : 'Send'}
       title={attached ? `send with ${notes} (Enter)` : 'Send (Enter)'}
     >
@@ -969,7 +984,6 @@
       >
     </button>
   </div>
-
 </form>
 
 <style>
@@ -981,6 +995,9 @@
     color: var(--muted);
     font-size: calc(10.5px * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
+  }
+  .attachment-summary .over {
+    color: var(--danger);
   }
   .files {
     display: grid;

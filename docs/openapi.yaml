@@ -11565,6 +11565,23 @@ components:
         before admission.
       required: [mime_type, data]
       additionalProperties: false
+    FileAttachment:
+      type: object
+      description:
+        An attached file's name and decoded size; never its saved path.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          x-max-utf8-bytes: 255
+        size:
+          type: integer
+          minimum: 0
+          maximum: 20971520
+          description: Decoded bytes.
+      required: [name, size]
+      additionalProperties: false
     FileUpload:
       type: object
       description:
@@ -11605,8 +11622,9 @@ components:
           type: array
           description:
             Local-workspace files, appended as quoted filename and saved-path
-            pairs to the model's text only; display text is unchanged. At most
-            20 MiB decoded in total.
+            pairs to the model's text only. The text stays as sent; history
+            reports each file's name and size in HistoryEntry.files. At most 20
+            MiB decoded in total.
           items:
             $ref: '#/components/schemas/FileUpload'
           maxItems: 10
@@ -12430,6 +12448,18 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Counter'
             - type: 'null'
+        files:
+          type: array
+          description:
+            Files attached to a user entry, in upload order, as recorded when
+            the input was admitted. Absent when the entry has none, including
+            entries recorded before file uploads. Text that resembles a file
+            label is prose, not attachment metadata. Attached bytes may be
+            pruned while this metadata remains.
+          items:
+            $ref: '#/components/schemas/FileAttachment'
+          minItems: 1
+          maxItems: 10
       required:
         [
           id,

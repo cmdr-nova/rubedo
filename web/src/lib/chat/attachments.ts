@@ -1,14 +1,16 @@
 import type { FileUpload, ImageUpload } from '../api';
 
-// Image tiles keep numbered references internally so editing a tile also
-// edits its attachment. Files belong to the draft cards, independently of prose.
-// Named file labels remain a wire/history format, never editable marker text.
+// Images in the composer, as the terminal client keeps them
+// (cli/internal/tui/attachments.go): each attached image puts a numbered
+// marker in the text at the cursor, deleting the marker drops the image, and
+// sending numbers the images still marked 1..n in reading order.
+// Generic files are cards beside the prose and never put text in it, so any
+// `[File #n: name]` a person types stays their words.
 
 export const MAX_IMAGES = 10;
 export const MAX_FILES = 10;
 export const MAX_BYTES = 20 * 1024 * 1024;
 const MARKER = /\[Image #(\d+)\]/g;
-const FILE_MARKER = /\[File #(\d+)(?:: ([^\]\n]*))?\]/g;
 const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
 export interface Attached extends ImageUpload {
@@ -31,23 +33,47 @@ export interface AttachmentSelection {
 export const REMOTE_FILES_NOTICE =
   'files need a local workspace; images still work here';
 
+/** What a send would carry: the images the text still marks, and every file card. */
+export function attachmentSelection(
+  text: string,
+  images: Map<number, Attached>,
+  files: Map<number, AttachedFile>,
+): AttachmentSelection {
+  const marked = referenced(text, images);
+  return {
+    imageCount: marked.length,
+    fileCount: files.size,
+    bytes:
+      marked.reduce((sum, n) => sum + attachmentSize(images.get(n)!), 0) +
+      [...files.values()].reduce((sum, file) => sum + file.size, 0),
+  };
+}
+
 /** Deleting an image tile frees its bytes; file cards own their bytes until removed. */
 export function collectAttachments(
   text: string,
   images: Map<number, Attached>,
   files: Map<number, AttachedFile>,
 ): AttachmentSelection {
-  const keptImages = new Set(referenced(text, images));
-  for (const n of images.keys()) if (!keptImages.has(n)) images.delete(n);
-  return {
-    imageCount: keptImages.size,
-    fileCount: files.size,
-    bytes:
-      [...keptImages].reduce(
-        (sum, n) => sum + attachmentSize(images.get(n)!),
-        0,
-      ) + [...files.values()].reduce((sum, file) => sum + file.size, 0),
-  };
+  const marked = new Set(referenced(text, images));
+  for (const n of images.keys()) if (!marked.has(n)) images.delete(n);
+  return attachmentSelection(text, images, files);
+}
+
+/**
+ * Why a selection cannot be sent as one message, or null. A restored draft can
+ * hold more than one message allows; its bytes stay until the person removes some.
+ */
+export function attachmentProblem(
+  selection: AttachmentSelection,
+): string | null {
+  if (selection.imageCount > MAX_IMAGES)
+    return `${selection.imageCount} images attached — remove some to send at most ${MAX_IMAGES}`;
+  if (selection.fileCount > MAX_FILES)
+    return `${selection.fileCount} files attached — remove some to send at most ${MAX_FILES}`;
+  if (selection.bytes > MAX_BYTES)
+    return `attachments total ${formatSize(selection.bytes)} — remove some to send at most 20 MiB`;
+  return null;
 }
 
 /** Admission uses browser metadata; reading the accepted file happens later. */
@@ -81,10 +107,6 @@ export function chooseAttachment(
     };
   }
   return { kind: image ? 'image' : 'file' };
-}
-
-export function fileMarker(n: number, name?: string): string {
-  return `[File #${n}${name ? `: ${name.replace(/[\[\]\r\n]/g, '_')}` : ''}]`;
 }
 
 /** Keep a short extension visible while a long filename's stem ellipsizes. */
@@ -178,13 +200,12 @@ export async function readImage(file: File): Promise<Attached> {
 }
 
 /** The numbers of the images the text still marks, in reading order, each once. */
-export function referenced<T>(
+export function referenced(
   text: string,
-  images: Map<number, T>,
-  pattern = MARKER,
+  images: Map<number, Attached>,
 ): number[] {
   const numbers: number[] = [];
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(MARKER)) {
     const n = Number(match[1]);
     if (images.has(n) && !numbers.includes(n)) numbers.push(n);
   }
@@ -194,49 +215,6 @@ export function referenced<T>(
 export async function readFile(file: File): Promise<AttachedFile> {
   const encoded = await readDataURL(file);
   return { name: file.name, data: encoded.data, size: file.size };
-}
-
-/** The wire labels preserve filenames in history; the editor contains only prose. */
-export function resolveFiles(
-  text: string,
-  files: Map<number, AttachedFile>,
-): { text: string; files: AttachedFile[] } {
-  const attached = [...files.values()];
-  const labels = attached
-    .map((file, index) => fileMarker(index + 1, file.name))
-    .join('\n');
-  return {
-    text: labels ? `${text}${text.trim() ? '\n\n' : ''}${labels}` : text,
-    files: attached,
-  };
-}
-
-/** Turn wire/history attachment references into cards, keeping unbacked image examples as prose. */
-export function displayAttachments(
-  text: string,
-  imageCount: number,
-): { text: string; files: { name: string }[] } {
-  const names = new Map<number, string>();
-  for (const match of text.matchAll(FILE_MARKER)) {
-    const n = Number(match[1]);
-    if (n > 0 && n <= MAX_FILES && match[2] && !names.has(n))
-      names.set(n, match[2]);
-  }
-  return {
-    text: text
-      .replaceAll(
-        new RegExp(` ?(?:${MARKER.source}|${FILE_MARKER.source})`, 'g'),
-        (found, image, file) =>
-          (image !== undefined &&
-            Number(image) > 0 &&
-            Number(image) <= imageCount) ||
-          names.has(Number(file))
-            ? ''
-            : found,
-      )
-      .trimEnd(),
-    files: [...names.values()].map((name) => ({ name })),
-  };
 }
 
 /** Renumbers the marked images 1..n and returns the text to match with the images in order. */
@@ -256,30 +234,24 @@ export function resolve(
 
 /** The text with every image marker (and the space before it) taken out, for text kept without its images. */
 export function withoutMarkers(text: string): string {
-  return text.replaceAll(
-    new RegExp(` ?(?:${MARKER.source}|${FILE_MARKER.source})`, 'g'),
-    '',
-  );
+  return text.replaceAll(new RegExp(` ?${MARKER.source}`, 'g'), '');
 }
 
-/** A canvas note carries prose; its actual attachments stay in the composer. */
+/** A canvas note carries the prose; the images it marks stay in the composer. */
 export function splitForNote(
   text: string,
   images: Map<number, Attached>,
-  files: Map<number, AttachedFile>,
 ): { note: string; text: string } {
-  const retained: string[] = [];
+  const retained = new Set<string>();
   const note = text.replaceAll(
-    new RegExp(` ?(?:${MARKER.source}|${FILE_MARKER.source})`, 'g'),
-    (found, imageNumber, fileNumber) => {
-      const image = Number(imageNumber);
-      const file = Number(fileNumber);
-      if (images.has(image)) retained.push(marker(image));
-      else if (!files.has(file)) return found;
+    new RegExp(` ?${MARKER.source}`, 'g'),
+    (found, n) => {
+      if (!images.has(Number(n))) return found;
+      retained.add(marker(Number(n)));
       return '';
     },
   );
-  const markers = [...new Set(retained)];
+  const markers = [...retained];
   return { note, text: markers.join(' ') + (markers.length ? ' ' : '') };
 }
 
@@ -288,21 +260,12 @@ export function unmark(text: string, n: number): string {
   return text.replaceAll(` ${marker(n)}`, '').replaceAll(marker(n), '');
 }
 
-/** Restore image tiles with fresh IDs and strip backed file labels back out of prose. */
+/** The text with each image marker it backs renumbered; other text is left alone. */
 export function remapMarkers(
   text: string,
   images: Map<number, number>,
-  files: Map<number, number>,
 ): string {
-  return text
-    .replaceAll(
-      new RegExp(` ?(?:${MARKER.source}|${FILE_MARKER.source})`, 'g'),
-      (found, image, file) => {
-        if (image !== undefined && images.has(Number(image)))
-          return found.replace(MARKER, marker(images.get(Number(image))!));
-        if (file !== undefined && files.has(Number(file))) return '';
-        return found;
-      },
-    )
-    .trimEnd();
+  return text.replace(MARKER, (found, n) =>
+    images.has(Number(n)) ? marker(images.get(Number(n))!) : found,
+  );
 }

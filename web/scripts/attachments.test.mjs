@@ -1,6 +1,6 @@
-// Browser file cards must survive prose edits and serialize back into readable
-// history without duplicate marker text. Daemon E2E cannot reach admission budgets, image tile GC,
-// note pop-out or FileReader results before submission.
+// File cards live beside the prose, never in it. Daemon E2E cannot reach the
+// browser's admission budgets, image tile GC, note pop-out or FileReader
+// results before submission.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
@@ -17,55 +17,11 @@ const source = stripTypeScriptTypes(
 const {
   chooseAttachment,
   collectAttachments,
-  fileMarker,
   readFile: readAttachedFile,
-  resolve,
-  resolveFiles,
   splitForNote,
-  displayAttachments,
-  withoutMarkers,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
-
-test('file cards send in selection order even when the prose is empty or edited', () => {
-  const first = { name: 'first.txt', data: 'first', size: 5 };
-  const second = { name: 'second.txt', data: 'second', size: 6 };
-  const files = new Map([
-    [8, first],
-    [2, second],
-  ]);
-  for (const text of ['', 'a completely rewritten request']) {
-    const message = resolveFiles(text, files);
-    assert.deepEqual(message.files, [first, second]);
-    assert.deepEqual(displayAttachments(message.text, 0), {
-      text,
-      files: [{ name: 'first.txt' }, { name: 'second.txt' }],
-    });
-  }
-});
-
-test('mixed history hides attachment references, keeps file cards and preserves unbacked image examples', () => {
-  const shown = displayAttachments(
-    'inspect [Image #1] and [File #1: report.pdf] again [File #1: report.pdf]\nexample [Image #2] and [File #99]',
-    1,
-  );
-  assert.deepEqual(shown, {
-    text: 'inspect and again\nexample [Image #2] and [File #99]',
-    files: [{ name: 'report.pdf' }],
-  });
-  assert.deepEqual(displayAttachments('[Image #1]', 0), {
-    text: '[Image #1]',
-    files: [],
-  });
-  const file = { name: 'résumé [draft].txt', data: '', size: 0 };
-  const message = resolveFiles('read this', new Map([[4, file]]));
-  assert.deepEqual(message.files, [file]);
-  assert.deepEqual(displayAttachments(message.text, 0), {
-    text: 'read this',
-    files: [{ name: 'résumé _draft_.txt' }],
-  });
-});
 
 test('image and file slots have independent caps while both kinds share the message', () => {
   const images = new Map(
@@ -85,11 +41,7 @@ test('image and file slots have independent caps while both kinds share the mess
     images,
     new Map(),
   );
-  const fileSelection = collectAttachments(
-    [...files.keys()].map((n) => fileMarker(n)).join(' '),
-    new Map(),
-    files,
-  );
+  const fileSelection = collectAttachments('', new Map(), files);
   const picture = { name: 'new.png', type: 'image/png', size: 1 };
   const document = { name: 'new.txt', type: 'text/plain', size: 1 };
   assert.ok('problem' in chooseAttachment(picture, imageSelection));
@@ -108,7 +60,7 @@ test('the combined byte budget counts padded legacy image bytes exactly', () => 
     [4, { name: 'big.bin', data: '', size: 20 * 1024 * 1024 - 7 }],
   ]);
   const selected = collectAttachments(
-    '[Image #1] [Image #2] [Image #3] [File #4]',
+    '[Image #1] [Image #2] [Image #3]',
     images,
     files,
   );
@@ -203,37 +155,18 @@ test('plain filenames use the daemon UTF-8 byte boundary before any read', () =>
   }
 });
 
-test('popping prose into a note keeps real attachments ready for the next send', () => {
+test('popping prose into a note keeps marked images in the composer and every literal label in the note', () => {
   const image = { mime_type: 'image/png', data: 'YQ==', preview: '' };
-  const file = { name: 'report.pdf', data: 'Yg==', size: 1 };
   const images = new Map([[5, image]]);
-  const files = new Map([[2, file]]);
   const moved = splitForNote(
-    'compare [Image #5] before editing',
+    'compare [Image #5] with [File #1: example.txt] and [Image #99]',
     images,
-    files,
   );
-  assert.equal(moved.note, 'compare before editing');
-  assert.equal(moved.text, '[Image #5] ');
-  const message = resolve(moved.text, images);
-  const documents = resolveFiles(message.text, files);
-  assert.deepEqual(message.images, [image]);
-  assert.deepEqual(documents.files, [file]);
-  assert.deepEqual(displayAttachments(documents.text, 1), {
-    text: '',
-    files: [{ name: 'report.pdf' }],
+  assert.deepEqual(moved, {
+    note: 'compare with [File #1: example.txt] and [Image #99]',
+    text: '[Image #5] ',
   });
   assert.equal(images.get(5), image);
-  assert.equal(files.get(2), file);
-  assert.deepEqual(splitForNote('a note on its own', new Map(), new Map()), {
-    note: 'a note on its own',
-    text: '',
-  });
-  const literal = 'the docs say [File #99] and [Image #99]';
-  assert.deepEqual(splitForNote(literal, new Map(), new Map()), {
-    note: literal,
-    text: '',
-  });
 });
 
 test('reader results preserve empty files and reject malformed or incomplete payloads before send', async () => {

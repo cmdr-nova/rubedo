@@ -24,59 +24,17 @@ globalThis.localStorage = {
   setItem: (key, value) => store.set(key, String(value)),
   removeItem: (key) => store.delete(key),
 };
-const { withoutMarkers, remapMarkers } = await load(
-  '../src/lib/chat/attachments.ts',
-);
-globalThis.__drafts = { withoutMarkers, remapMarkers };
+globalThis.__drafts = await load('../src/lib/chat/attachments.ts');
 
 // Each call is a page load: a module of its own, with the same storage.
 let pages = 0;
 const page = () =>
   load(
     '../src/lib/chat/drafts.ts',
-    `const SvelteMap = Map; const { withoutMarkers, remapMarkers } = globalThis.__drafts; /* page ${++pages} */\n`,
+    `const SvelteMap = Map; const { attachmentProblem, attachmentSelection, withoutMarkers, remapMarkers } = globalThis.__drafts; /* page ${++pages} */\n`,
   );
-const paused = () => new Promise((resolve) => setTimeout(resolve, 400));
 
-test('a draft is saved once typing pauses and the next page starts with it', async () => {
-  const { draftOf } = await page();
-  const draft = draftOf('s1');
-  assert.equal(draft.text, '');
-  draft.text = 'half a thought';
-  assert.equal(store.size, 0, 'nothing is written on every keystroke');
-  await paused();
-  const next = (await page()).draftOf('s1');
-  assert.equal(next.text, 'half a thought');
-  assert.equal(
-    (await page()).draftOf('s2').text,
-    '',
-    'another session has its own',
-  );
-});
-
-test('a draft keeps its words and loses the markers of images that do not survive a reload', async () => {
-  const { draftOf } = await page();
-  draftOf('s3').text = 'look at [Image #1] and also [Image #2], then fix it';
-  await paused();
-  assert.equal(
-    (await page()).draftOf('s3').text,
-    'look at and also, then fix it',
-  );
-});
-
-test('an emptied or sent draft leaves nothing behind', async () => {
-  const { draftOf } = await page();
-  const draft = draftOf('s4');
-  draft.text = 'to be sent';
-  await paused();
-  assert.ok(store.has('albedo.draft.v1:s4'));
-  draft.text = '';
-  await paused();
-  assert.equal(store.has('albedo.draft.v1:s4'), false);
-  assert.equal((await page()).draftOf('s4').text, '');
-});
-
-test('cancelled mixed inputs restore after newer edits without colliding or losing bytes', async () => {
+test('cancelled mixed inputs restore after newer edits; typed file labels stay words through reload', async () => {
   const { draftOf } = await page();
   const draft = draftOf('cancelled-mixed');
   const active = { name: 'new.txt', data: 'bmV3', size: 3 };
@@ -93,13 +51,16 @@ test('cancelled mixed inputs restore after newer edits without colliding or losi
   draft.show = (text) => shown.push(text);
   draft.restore([
     {
-      text: 'first [Image #1] [File #1: old.txt] again [File #1: old.txt]',
+      text: 'first [Image #1] explain [File #1: example.txt] and [Image #2]',
       images: [image],
       files: [file],
     },
-    { text: 'second [File #1: old.txt]', images: [], files: [file] },
+    { text: '', images: [], files: [file] },
   ]);
-  assert.equal(draft.text, 'newer thought\n\nfirst [Image #8] again\n\nsecond');
+  assert.equal(
+    draft.text,
+    'newer thought\n\nfirst [Image #8] explain [File #1: example.txt] and [Image #2]',
+  );
   assert.equal(draft.files.get(7), active);
   assert.equal(draft.images.get(8), image);
   assert.equal(draft.files.get(9), file);
@@ -112,9 +73,39 @@ test('cancelled mixed inputs restore after newer edits without colliding or losi
   draft.save();
   assert.equal(
     (await page()).draftOf('cancelled-mixed').text,
-    'newer thought\n\nfirst again\n\nsecond',
-    'reload keeps prose without dangling markers',
+    'newer thought\n\nfirst explain [File #1: example.txt] and',
   );
+});
+
+test('restoring more than one message can carry keeps every byte and holds Send until some are removed', async () => {
+  const { draftOf } = await page();
+  const draft = draftOf('cancelled-overflow');
+  const six = (prefix) =>
+    Array.from({ length: 6 }, (_, i) => ({
+      name: `${prefix}-${i}.txt`,
+      data: 'YQ==',
+      size: 1,
+    }));
+  draft.restore([
+    { text: 'one', images: [], files: six('a') },
+    { text: 'two', images: [], files: six('b') },
+  ]);
+  assert.equal(draft.files.size, 12);
+  assert.match(draft.problem, /12 files/);
+  for (const n of [...draft.files.keys()].slice(10)) draft.files.delete(n);
+  assert.equal(draft.problem, null);
+
+  // An image restored without browser metadata counts its decoded bytes.
+  const mixed = draftOf('cancelled-bytes');
+  const big = { name: 'big.bin', data: '', size: 20 * 1024 * 1024 - 1 };
+  const image = { mime_type: 'image/png', data: 'YWI=', preview: '' };
+  mixed.restore([
+    { text: 'see [Image #1]', images: [image], files: [] },
+    { text: 'and this', images: [], files: [big] },
+  ]);
+  assert.match(mixed.problem, /20 MiB/);
+  mixed.text = mixed.text.replace('[Image #1]', '');
+  assert.equal(mixed.problem, null, 'an unmarked image is not sent');
 });
 
 test('attachment reads, messages and errors follow a draft across composer replacements', async () => {

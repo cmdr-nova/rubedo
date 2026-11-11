@@ -217,7 +217,8 @@ class RemoteKernelTests(unittest.TestCase):
                 f"/sessions/{session}/inputs/{operation_id()}",
                 {
                     "kind": "message",
-                    "text": "read this",
+                    "text": "read this [Paste #1, +150 lines]",
+                    "pastes": ["\n".join(f"line {n}" for n in range(150))],
                     "files": [{"name": "notes.txt", "data": "aGVsbG8="}],
                 },
                 method="PUT",

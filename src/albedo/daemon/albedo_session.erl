@@ -59,10 +59,13 @@ later({subject, Pid, Tag}, Message) ->
     albedo_clock:send_after(100, Pid, {Tag, Message}),
     nil.
 
+%% Submissions saved before title text or attached files lack those fields.
 decode_submission(Payload) ->
     case binary_to_term(Payload, [safe]) of
         Old when tuple_size(Old) =:= 8, element(1, Old) =:= submission ->
-            erlang:append_element(Old, none);
+            erlang:append_element(erlang:append_element(Old, none), []);
+        Old when tuple_size(Old) =:= 9, element(1, Old) =:= submission ->
+            erlang:append_element(Old, []);
         Current ->
             Current
     end.

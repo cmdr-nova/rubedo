@@ -79,6 +79,7 @@
   import { draftOf } from './drafts';
   import {
     filenameParts,
+    formatSize,
     type Attached,
     type AttachedFile,
   } from './attachments';
@@ -916,7 +917,9 @@
 >
   <div class="file-drop" aria-hidden="true">
     <span>drop files here</span><small
-      >images and files join your next message</small
+      >{session?.location.host
+        ? 'images join your next message; files need a local workspace'
+        : 'images and files join your next message'}</small
     >
   </div>
   {#if inline && !full}
@@ -1081,6 +1084,7 @@
                       ><span>{name.stem}</span><span>{name.extension}</span
                       ></span
                     >
+                    <span class="attachment-size">{formatSize(file.size)}</span>
                   </li>
                 {/each}
               </ul>
@@ -2099,6 +2103,12 @@
   }
   .attachment-name > :last-child {
     flex: none;
+  }
+  .attachment-size {
+    flex: none;
+    color: var(--muted);
+    font-size: calc(10.5px * var(--canvas-scale));
+    font-variant-numeric: tabular-nums;
   }
   .pictures {
     display: flex;

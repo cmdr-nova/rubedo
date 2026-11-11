@@ -1,5 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import {
+  attachmentProblem,
+  attachmentSelection,
   remapMarkers,
   withoutMarkers,
   type Attached,
@@ -9,7 +11,8 @@ import {
 // What was typed in a chat's composer and not yet sent. The composer is
 // destroyed with its window when another board is shown or the page goes, so
 // a draft lives here, by session, and in localStorage. Only the text is kept
-// there: images are too big for it, so a reload drops them and their markers.
+// there: images and files are too big for it, so a reload drops them and the
+// image markers. Text a person typed, `[File #n: name]` included, stays.
 
 const KEY = 'albedo.draft.v1:';
 /** A draft untouched this long is not worth keeping; the session may be gone. */
@@ -114,6 +117,13 @@ export class Draft {
     for (const listener of this.#listeners) listener();
   }
 
+  /** Why the attachments cannot go as one message, or null; restored overflow keeps its bytes. */
+  get problem(): string | null {
+    return attachmentProblem(
+      attachmentSelection(this.#text, this.images, this.files),
+    );
+  }
+
   /** Shows the draft in an upstream composer; subscribers also survive replacements. */
   show: ((text: string) => void) | null = null;
 
@@ -121,26 +131,27 @@ export class Draft {
   focus: (() => void) | null = null;
   focusRequested = false;
 
-  /** Restores cancelled prose, image tiles and file cards without colliding with newer attachments. */
+  /**
+   * Appends cancelled messages after what is typed, each a paragraph, their
+   * images renumbered after the draft's and their files added as cards. Every
+   * byte is kept even past one message's limits; `problem` then holds Send.
+   */
   restore(
     sends: { text: string; images: Attached[]; files?: AttachedFile[] }[],
   ) {
     const parts = this.#text.trim() ? [this.#text.trimEnd()] : [];
     for (const send of sends) {
-      const imageNumbers = new Map<number, number>();
-      const fileNumbers = new Map<number, number>();
+      const numbers = new Map<number, number>();
       send.images.forEach((image, index) => {
-        imageNumbers.set(index + 1, ++this.next);
+        numbers.set(index + 1, ++this.next);
         this.images.set(this.next, image);
       });
-      (send.files ?? []).forEach((file, index) => {
-        fileNumbers.set(index + 1, ++this.next);
-        this.files.set(this.next, file);
-      });
-      const text = remapMarkers(send.text, imageNumbers, fileNumbers);
+      for (const file of send.files ?? []) this.files.set(++this.next, file);
+      const text = remapMarkers(send.text, numbers);
       if (text.trim()) parts.push(text);
     }
     this.text = parts.join('\n\n');
+    this.#notify();
     this.show?.(this.#text);
   }
 

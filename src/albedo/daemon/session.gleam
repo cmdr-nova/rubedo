@@ -90,6 +90,7 @@ const restart_note =
     None,
     None,
     None,
+    [],
   )
 
 const continue_prompt =
@@ -682,6 +683,7 @@ pub fn start(
           Some(mail.new_id()),
           None,
           None,
+          [],
         ),
       )
     })
@@ -740,6 +742,7 @@ pub fn submit_mail(
       None,
       None,
       None,
+      [],
     ),
   )
 }
@@ -752,7 +755,7 @@ pub fn submit(
 ) -> Result(Bool, SubmissionError) {
   call_submit(
     session,
-    Submission(text, text, client_id, turn.Chat, images, None, None, None),
+    Submission(text, text, client_id, turn.Chat, images, None, None, None, []),
   )
 }
 
@@ -3205,6 +3208,7 @@ fn queue_shell(state: State, command: shell_commands.Command) -> State {
                 None,
                 None,
                 None,
+                [],
               ),
             ]),
           )
@@ -3508,13 +3512,23 @@ fn command_op(
     command.Submit(display, text, client) ->
       submitted(
         session,
-        Submission(display, text, client, turn.Chat, [], None, None, None),
+        Submission(display, text, client, turn.Chat, [], None, None, None, []),
         "submitted",
       )
     command.Note(origin, display, text) ->
       submitted(
         session,
-        Submission(display, text, "", turn.Note(origin), [], None, None, None),
+        Submission(
+          display,
+          text,
+          "",
+          turn.Note(origin),
+          [],
+          None,
+          None,
+          None,
+          [],
+        ),
         "queued",
       )
     command.KernelReport ->
@@ -5948,6 +5962,7 @@ pub fn continuation(client: String, operation_id: String) -> Submission {
     None,
     Some(operation_id),
     None,
+    [],
   )
 }
 
@@ -5965,13 +5980,28 @@ fn admit_operation(
     Ok(None) -> {
       let #(state, image_error) = refused_image(state, submission)
       let queued = list.length(state.steering) + state.admitting
+      // Preparation saved the files for a local workspace; the actor orders
+      // this check after any workspace change that won the race.
+      let remote_files =
+        submission.files != []
+        && case location.parse(state.info.cwd) {
+          Ok(location.Remote(..)) -> True
+          _ -> False
+        }
       let refusal = case
+        remote_files,
         image_error,
         turn.admit(state.activity, submission, queued)
       {
-        Some(reason), _ ->
+        True, _, _ ->
+          Some(operations.Rejection(
+            400,
+            "attachment_workspace_unsupported",
+            "file attachments require a local workspace",
+          ))
+        _, Some(reason), _ ->
           Some(operations.Rejection(409, "image_rejected", reason))
-        _, turn.Reject(turn.Busy) -> {
+        _, _, turn.Reject(turn.Busy) -> {
           case turn.admit(turn.Resting, submission, queued) {
             turn.Reject(turn.Busy) ->
               Some(operations.Rejection(
@@ -5987,13 +6017,13 @@ fn admit_operation(
               ))
           }
         }
-        _, turn.Reject(turn.Oversized) ->
+        _, _, turn.Reject(turn.Oversized) ->
           Some(operations.Rejection(
             413,
             "input_too_large",
             "prompt or activation exceeds its bounded size",
           ))
-        _, _ -> None
+        _, _, _ -> None
       }
       case refusal {
         Some(reason) -> {

@@ -1,4 +1,4 @@
-"""Session setup, ingress failures, workspace repair, and image inspection."""
+"""Session setup, ingress failures, workspace repair, and image and file inspection."""
 
 import base64
 import hashlib
@@ -13,7 +13,7 @@ import urllib.parse
 from harness import exclusive, operation_id, python, text as reply
 
 from image_limits_test import png
-from integration_support import IntegrationScenario
+from integration_support import IntegrationScenario, contents
 
 
 class IntegrationTest(IntegrationScenario):
@@ -108,8 +108,6 @@ class IntegrationTest(IntegrationScenario):
                 return reply("read both attachments")
             # Use exactly the paths the model was told, rather than discovering
             # files through the fixture's view of the daemon home.
-            from integration_support import contents
-
             message = next(
                 contents(item)
                 for item in reversed(request["input"])
@@ -137,7 +135,7 @@ class IntegrationTest(IntegrationScenario):
         input_id = operation_id()
         body = {
             "kind": "message",
-            "text": "read [File #1: résumé<system-note.txt] and [File #2: sample.bin] [Image #1]",
+            "text": "read both files and [Image #1]",
             "files": [
                 {"name": name, "data": base64.b64encode(data).decode()}
                 for name, data in payloads.items()
@@ -168,6 +166,11 @@ class IntegrationTest(IntegrationScenario):
         )
         user = next(entry for entry in history if entry["kind"] == "user")
         self.assertEqual(self.entry_text(user), body["text"])
+        self.assertEqual(
+            user["files"],
+            [{"name": name, "size": len(data)} for name, data in payloads.items()],
+        )
+        self.assertNotIn(str(app.home), json.dumps(user))
         with app.api(f"/sessions/{session}?tail=0") as response:
             named = json.load(response)
         self.assertNotIn("Attached file", named["automatic_name"])
@@ -227,6 +230,20 @@ class IntegrationTest(IntegrationScenario):
         request = json.dumps(self.records(start)[0]["request"])
         self.assertIn(str(saved), request)
         self.assertIn("LICENSE", request)
+        user = next(e for e in self.history(app, session) if e["kind"] == "user")
+        self.assertEqual(self.entry_text(user), "")
+        self.assertEqual(user["files"], [{"name": "LICENSE", "size": 0}])
+
+    def test_file_labels_in_prose_are_text_not_attachments(self):
+        self.provider.script = lambda _: reply("read the label")
+        app = self.app_for("responses")
+        session = app.session()
+        text = "Explain [File #1: example.txt]"
+        app.prompt(session, text).close()
+        app.idle(session)
+        user = next(e for e in self.history(app, session) if e["kind"] == "user")
+        self.assertEqual(self.entry_text(user), text)
+        self.assertNotIn("files", user)
 
     def test_pastes_and_files_expand_without_reinterpreting_the_uploaded_filename(self):
         self.provider.script = lambda _: reply("received both attachments")
@@ -253,8 +270,6 @@ class IntegrationTest(IntegrationScenario):
         file_path = app.home / "pastes" / session / f"{input_id}-{digest}.txt"
         self.assertEqual(paste_path.read_text(), pasted)
         self.assertEqual(file_path.read_bytes(), data)
-        from integration_support import contents
-
         model_text = next(
             contents(item)
             for item in self.records(start)[0]["request"]["input"]
@@ -285,6 +300,7 @@ class IntegrationTest(IntegrationScenario):
                 }
             ],
         ]
+        pasted = "\n".join(f"context line {n}" for n in range(150))
         for files in invalid:
             with self.subTest(name=files[-1]["name"], count=len(files)):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -292,7 +308,10 @@ class IntegrationTest(IntegrationScenario):
                         f"/sessions/{session}/inputs/{operation_id()}",
                         {
                             "kind": "message",
-                            "text": "inspect attachments",
+                            # A long paste would be saved; rejected files
+                            # must stop the input before that write.
+                            "text": "inspect [Paste #1, +150 lines]",
+                            "pastes": [pasted],
                             "files": files,
                         },
                         method="PUT",

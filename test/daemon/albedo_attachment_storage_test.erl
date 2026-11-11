@@ -5,15 +5,18 @@
 -include_lib("eunit/include/eunit.hrl").
 
 replacement_keeps_open_readers_on_complete_snapshot_test() ->
-    Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
-        "albedo-attachment-storage-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Dir = filename:join(
+        os:getenv("TMPDIR", "/tmp"),
+        "albedo-attachment-storage-" ++ os:getpid() ++ "-" ++
+            integer_to_list(erlang:unique_integer([positive]))
+    ),
     Path = unicode:characters_to_binary(filename:join(Dir, "attachment.txt")),
-    {ok,nil} = albedo_pastes:write(Path, <<"original bytes">>),
-    {ok,Reader} = file:open(Path, [read,binary,raw]),
+    {ok, nil} = albedo_pastes:write(Path, <<"original bytes">>),
+    {ok, Reader} = file:open(Path, [read, binary, raw]),
     try
-        ?assertEqual({ok,nil}, albedo_pastes:write(Path, <<"replacement bytes">>)),
-        ?assertEqual({ok,<<"replacement bytes">>}, file:read_file(Path)),
-        ?assertEqual({ok,<<"original bytes">>}, file:read(Reader, 64))
+        ?assertEqual({ok, nil}, albedo_pastes:write(Path, <<"replacement bytes">>)),
+        ?assertEqual({ok, <<"replacement bytes">>}, file:read_file(Path)),
+        ?assertEqual({ok, <<"original bytes">>}, file:read(Reader, 64))
     after
         file:close(Reader),
         file:del_dir_r(Dir)

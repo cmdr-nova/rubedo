@@ -1256,6 +1256,14 @@ type FastMode struct {
 	} `json:"support"`
 }
 
+// FileAttachment An attached file's name and decoded size; never its saved path.
+type FileAttachment struct {
+	Name string `json:"name"`
+
+	// Size Decoded bytes.
+	Size int64 `json:"size"`
+}
+
 // FileDiff defines model for FileDiff.
 type FileDiff struct {
 	Added Counter `json:"added"`
@@ -1424,6 +1432,9 @@ type HistoryEntry struct {
 	Content         []json.RawMessage `json:"content"`
 	ContentComplete bool              `json:"content_complete"`
 	CreatedAt       *Timestamp        `json:"created_at" nullable:"true"`
+
+	// Files Files attached to a user entry, in upload order, as recorded when the input was admitted. Absent when the entry has none, including entries recorded before file uploads. Text that resembles a file label is prose, not attachment metadata. Attached bytes may be pruned while this metadata remains.
+	Files []FileAttachment `json:"files,omitempty"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID      ID           `json:"id"`
@@ -2067,7 +2078,7 @@ type MailMetadata struct {
 type MessageInputRequest struct {
 	ClientID *string `json:"client_id,omitempty"`
 
-	// Files Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only; display text is unchanged. At most 20 MiB decoded in total.
+	// Files Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only. The text stays as sent; history reports each file's name and size in HistoryEntry.files. At most 20 MiB decoded in total.
 	Files []FileUpload `json:"files,omitempty"`
 
 	// Images Attached in order; the text's numbered image markers say where each was attached.
