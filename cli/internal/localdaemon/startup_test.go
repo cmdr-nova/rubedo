@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -34,8 +35,8 @@ func TestStartupHelperProcess(t *testing.T) {
 		fmt.Println("controlled startup failure")
 		os.Exit(42)
 	}
-	if mode == "reused-port" || mode == "reused-port-same-token" {
-		serveOnRecordedPort(home, mode == "reused-port-same-token")
+	if strings.HasPrefix(mode, "reused-port") {
+		serveOnRecordedPort(home, mode)
 	}
 	if mode == "progress" {
 		for range 62 {
@@ -68,7 +69,9 @@ func TestStartupHelperProcess(t *testing.T) {
 
 // serveOnRecordedPort is a daemon that binds the port a dead daemon's
 // daemon.json names before it publishes its own record.
-func serveOnRecordedPort(home string, sameToken bool) {
+func serveOnRecordedPort(home string, mode string) {
+	sameToken := mode == "reused-port-same-token"
+	webhook := mode == "reused-port-webhook"
 	data, err := os.ReadFile(filepath.Join(home, "daemon.json"))
 	if err != nil {
 		panic(err)
@@ -82,12 +85,22 @@ func serveOnRecordedPort(home string, sameToken bool) {
 		panic(err)
 	}
 	probed := make(chan struct{}, 1)
+	var ready atomic.Bool
 	body := readyServer
 	if sameToken {
 		body = fmt.Sprintf(`{"pid":%d,`, os.Getpid()) + readyServer[1:]
 	}
 	go func() {
 		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if webhook && !ready.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"status":404,"code":"not_found","detail":"route is not on the webhook intake"}`)
+				select {
+				case probed <- struct{}{}:
+				default:
+				}
+				return
+			}
 			if r.Header.Get("Authorization") != "Bearer token" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
@@ -99,11 +112,12 @@ func serveOnRecordedPort(home string, sameToken bool) {
 			}
 		}))
 	}()
-	if sameToken {
+	if sameToken || webhook {
 		<-probed
 	} else {
 		time.Sleep(startupDelay(time.Second))
 	}
+	ready.Store(true)
 	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
 	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
 		panic(err)
@@ -183,7 +197,7 @@ func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
 // bind the same port before it publishes a record of its own. The old record
 // then reaches a replacement with either a different token or a different pid.
 func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
-	for _, mode := range []string{"reused-port", "reused-port-same-token"} {
+	for _, mode := range []string{"reused-port", "reused-port-same-token", "reused-port-webhook"} {
 		t.Run(mode, func(t *testing.T) {
 			scaleStartup(t)
 			home := startupHelper(t, mode)

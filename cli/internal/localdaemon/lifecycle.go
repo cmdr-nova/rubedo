@@ -129,7 +129,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 			if api.StatusCode == http.StatusNotFound && snapshot.Version != daemon.ProtocolVersion {
 				return fail(IncompatibleDaemon, &daemon.CompatibilityError{Version: snapshot.Version})
 			}
-			return fail(UnhealthyDaemon, err)
+			return Discovery{Snapshot: snapshot}, &LocalError{Kind: UnhealthyDaemon, HomeDir: homeDir, Cause: err}
 		}
 		if _, ok := errors.AsType[*daemon.ProtocolError](err); ok {
 			return fail(UnhealthyDaemon, err)
@@ -497,8 +497,11 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 			var local *LocalError
 			var api *daemon.APIError
 			unreachable := errors.As(err, &local) && local.Kind == UnreachableDaemon
-			// The replacement may already hold the dead daemon's port.
-			unreachable = unreachable || local != nil && (local.Kind == AuthenticationFailed || local.Kind == InvalidDiscovery) && dead.Pid != 0 && discovery.Snapshot == dead
+			// The replacement or its webhook intake may already hold the dead
+			// daemon's port before the replacement publishes its own record.
+			unreachable = unreachable || local != nil &&
+				(local.Kind == AuthenticationFailed || local.Kind == InvalidDiscovery || local.Kind == UnhealthyDaemon) &&
+				dead.Pid != 0 && discovery.Snapshot == dead
 			starting := errors.As(err, &api) && api.DaemonRestarting()
 			if !unreachable && !starting {
 				return nil, err
