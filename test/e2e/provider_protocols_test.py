@@ -22,7 +22,8 @@ from harness import Albedo, Provider, Reply, cell_output, exclusive_class, pytho
 MESSAGES_MODEL = "claude-go-fixture"
 GEMINI_MODEL = "gemini-go-fixture"
 RESPONSES_MODEL = "gpt-go-fixture"
-MODELS = [MESSAGES_MODEL, GEMINI_MODEL, RESPONSES_MODEL]
+CHAT_MODEL = "glm-go-fixture"
+MODELS = [MESSAGES_MODEL, GEMINI_MODEL, RESPONSES_MODEL, CHAT_MODEL, "minimax-m2.7"]
 
 # A ceiling no wire would pick by itself.
 CEILING = 12345
@@ -202,6 +203,29 @@ class ProviderProtocolTests(unittest.TestCase):
         self.assertTrue(call["call_id"])
         self.assertEqual(result["call_id"], call["call_id"])
         self.assertEqual(cell_output(result["output"]), "42\n")
+
+    def test_request_ledger_marks_only_explicit_messages_cache_breakpoints(
+        self,
+    ) -> None:
+        app, provider = self.start(MESSAGES_MODEL, lambda _request: [text("ok")])
+        session = app.session(name="cache accounting")
+        for model in MODELS:
+            with self.subTest(model=model):
+                self.use(app, session, model)
+                self.turn(app, session, "say ok")
+                sent = provider.requests[-1]
+                with app.api(f"/sessions/{session}/context?view=requests") as response:
+                    rows = json.load(response)["items"]
+                row = [item for item in rows if item["kind"] == "turn"][-1]
+                self.assertEqual(row["model"], model)
+                if sent["path"].endswith("/messages"):
+                    self.assertTrue(row["cache_marks"], row)
+                    self.assertTrue(
+                        all(mark["ttl_seconds"] == 300 for mark in row["cache_marks"])
+                    )
+                    self.assertIn("cache_control", sent["request"]["system"][-1])
+                else:
+                    self.assertEqual(row["cache_marks"], [], row)
 
     def assert_gemini_replays_the_call(self, sent: dict[str, Any]) -> None:
         """Gemini pairs a result with its call by name and order, not by id."""

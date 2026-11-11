@@ -161,9 +161,12 @@ pub fn encode_responses(
 /// five-minute entries, so that is what a request asks for.
 pub const cache_ttl_seconds = 300
 
-/// What `encode_messages` marks, as the request ledger records it.
+/// Explicit breakpoints sent by the selected route, as recorded in the ledger.
 pub fn cache_marks(request: Request) -> List(types.CacheMark) {
-  messages_request.cache_marks(request, cache_ttl_seconds)
+  case route(request.model) {
+    MessagesRoute -> messages_request.cache_marks(request, cache_ttl_seconds)
+    _ -> []
+  }
 }
 
 /// Encodes a ChatCompletions-projected request into an Anthropic `/messages`
