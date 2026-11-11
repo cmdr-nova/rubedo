@@ -28,6 +28,16 @@ function clean(svg: string): SVGElement | null {
   return drawn?.nodeName.toLowerCase() === 'svg' ? (drawn as SVGElement) : null;
 }
 
+// Pele reads anything shaped like a tag in a label as markup, and keeps only
+// <b>, <i>, <strong>, <em> and <br>: `Vec<String>` would draw as "Vec". Any
+// other tag-shaped text is written with Mermaid's own escapes, which every
+// diagram kind reads as the characters; `<<interface>>` annotations are left.
+const KEPT_TAGS = new Set(['b', 'i', 'strong', 'em', 'br']);
+
+function escapeTags(source: string): string {
+  return source.replace(/(?<!<)<(\/?)([A-Za-z][\w-]*)([^<>\n]*)>(?!>)/g, (tag, close, name, rest) => (KEPT_TAGS.has(name.toLowerCase()) ? tag : `#lt;${close}${name}${rest}#gt;`));
+}
+
 // The placeholders under root not drawn yet, each with its source, marked as
 // taken now: a later call could otherwise give a diagram's code block its
 // copy button, and that button's label, while this one waits for Pele.
@@ -53,7 +63,7 @@ export async function enhance(root: HTMLElement) {
     const { renderAsync } = await loadPele();
     for (const [element, source] of diagrams) {
       try {
-        const { svg } = await renderAsync(source);
+        const { svg } = await renderAsync(escapeTags(source));
         const drawn = clean(svg);
         if (drawn) element.replaceChildren(drawn);
       } catch {}
