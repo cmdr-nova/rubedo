@@ -60,6 +60,21 @@ def scripted(request):
             "assert hot_marker == 'kernel-kept-running', 'kernel was restarted'\n"
             "print('AFTER_RELOAD_OK')"
         )
+    if "discord status probe" in prompt:
+        return python(
+            "try:\n"
+            "    await discord.status()\n"
+            "except DiscordError as error:\n"
+            "    assert error.code == 'not_found', error\n"
+            "    print('DISCORD_NO_BOT_OK')\n"
+            "else:\n"
+            "    raise AssertionError('discord.status() must refuse with no bot')\n"
+        )
+    if "discord binding absence probe" in prompt:
+        return python(
+            "assert 'discord' not in globals(), 'discord binding survived disable'\n"
+            "print('DISCORD_BINDING_ABSENT_OK')"
+        )
     if "hold a cell across a crash" in prompt:
         return python(
             "import asyncio\nfrom pathlib import Path\n"
@@ -466,6 +481,49 @@ class ExtensionTests(unittest.TestCase):
             ("demo", "slash argument", str(self.skill.resolve())),
         )
         self.assertIn("BODY_MUST_NOT_AUTOLOAD", activation["instructions"])
+
+    def test_discord_binding_is_discoverable_and_follows_reloads(self):
+        # Native discovery is lazy: before any turn or prepared kernel it
+        # already reports Discord's Python module. A managed declaration
+        # would only expose that module after preparation, so this fails
+        # while Discord is declared that way.
+        catalog = self.get(f"/sessions/{self.sid}/catalog?kind=extensions&limit=200")
+        discord = next(
+            row
+            for row in catalog["discovery"]["candidates"]
+            if row["kind"] == "extension" and row["preference_key"] == "discord"
+        )
+        self.assertIn("discord", discord["extension"]["python_modules"])
+        self.assertFalse(self.provider.requests)
+        self.assertIsNone(catalog["loaded"]["revision"])
+        self.assertEqual(self.snapshot()["kernel"]["state"], "none")
+        self.assertFalse(self.extensions()["discord"])
+
+        # Saving the choice is desired state only; nothing is loaded yet.
+        self.change({"selection": {"extensions": {"discord": True}}})
+        self.assertTrue(self.extensions()["discord"])
+        pending = self.snapshot()["composition"]
+        self.assertFalse(pending["availability"]["discord"], pending)
+        self.assertIsNone(pending["loaded_revision"], pending)
+
+        self.assertEqual(self.reload()["session"]["state"], "applied")
+        applied = self.snapshot()["composition"]
+        self.assertTrue(applied["availability"]["discord"], applied)
+
+        # No bot is configured for this session, so the routed call refuses
+        # through the binding as DiscordError with the no-bot error code.
+        requests = self.turn("discord status probe", expected=2)
+        self.assertIn("DISCORD_NO_BOT_OK", self.output(requests[-1]))
+
+        # Disabling is likewise saved first and applied only by the reload.
+        self.change({"selection": {"extensions": {"discord": False}}})
+        self.assertFalse(self.extensions()["discord"])
+        self.assertTrue(self.snapshot()["composition"]["availability"]["discord"])
+        self.assertEqual(self.reload()["session"]["state"], "applied")
+        self.assertFalse(self.snapshot()["composition"]["availability"]["discord"])
+
+        requests = self.turn("discord binding absence probe", expected=2)
+        self.assertIn("DISCORD_BINDING_ABSENT_OK", self.output(requests[-1]))
 
     # exclusive: writes models.json and /model saves global defaults
     # exclusive: model catalog seeded on disk
