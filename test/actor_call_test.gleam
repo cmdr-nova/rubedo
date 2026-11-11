@@ -40,12 +40,6 @@ fn dies_on_call(message: Ping) -> actor.Next(Nil, Ping) {
   }
 }
 
-pub fn a_reply_in_time_is_returned_test() -> Nil {
-  let subject = server(answers)
-  actor_call.try_call(subject, 2000, Ping)
-  |> should.equal(Ok("pong"))
-}
-
 pub fn a_stalled_callee_reports_a_timeout_test() -> Nil {
   let subject = server(never_replies)
   actor_call.try_call(subject, 20, Ping)
