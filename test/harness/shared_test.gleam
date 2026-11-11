@@ -12,12 +12,6 @@ import gleeunit/should
 @external(erlang, "albedo_copy_test_support", "captured_words")
 fn captured_words(term: a) -> Int
 
-pub fn read_answers_the_published_value_test() -> Nil {
-  let handle = shared.publish(#("catalog", [1, 2, 3]))
-  shared.read(handle) |> should.equal(#("catalog", [1, 2, 3]))
-  shared.release(handle)
-}
-
 pub fn captured_shared_value_copies_nothing_test() -> Nil {
   let baseline = captured_words(Nil)
   // Built at runtime: a string literal would already be one.
@@ -26,6 +20,7 @@ pub fn captured_shared_value_copies_nothing_test() -> Nil {
   should.be_true(captured_words(value) > baseline + 60_000)
   let handle = shared.publish(value)
   let read = shared.read(handle)
+  read |> should.equal(value)
   captured_words(read) |> should.equal(baseline)
   // A selection over a shared list copies its cells, never its elements.
   should.be_true(captured_words(list.take(read, 10_000)) < baseline + 30_000)
