@@ -4,7 +4,7 @@
 %% verifier and leave it in the store OTP reads (macOS revokes during trust
 %% evaluation), so OTP keeps trusting it until it is listed here.
 -include_lib("public_key/include/public_key.hrl").
--export([cacerts/0, environment/0, without_blocked/1]).
+-export([cacerts/0, environment/0, without_blocked/1, certificates/1]).
 
 %% SHA-256 of each root's SubjectPublicKeyInfo, so every certificate for the
 %% key is caught however a store encodes it.
@@ -48,8 +48,30 @@ environment() ->
             end
     end.
 
+%% A certificate OTP cannot decode is dropped too: nothing can tell whether
+%% it holds a blocked key, and OpenSSL might still read it from the bundle.
 without_blocked(Certs) ->
-    [Cert || Cert <- Certs, not lists:member(spki_hash(Cert), ?BLOCKED)].
+    [Cert || Cert <- Certs, trusted(spki_hash(Cert))].
+
+trusted(undecodable) -> false;
+trusted(Hash) -> not lists:member(Hash, ?BLOCKED).
+
+%% The certificates of a PEM bundle, each block decoded on its own: one block
+%% that does not decode would otherwise fail the whole bundle, and the
+%% programs albedo starts would get the unfiltered file back.
+certificates(Pem) ->
+    Blocks = case re:run(Pem, <<"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----">>, [global, dotall, {capture, first, binary}]) of
+        {match, Found} -> Found;
+        nomatch -> []
+    end,
+    [Der || [Block] <- Blocks, {'Certificate', Der, not_encrypted} <- decoded(Block)].
+
+decoded(Block) ->
+    try public_key:pem_decode(Block) of
+        Entries when is_list(Entries) -> Entries;
+        _ -> []
+    catch _:_ -> []
+    end.
 
 cached(Key, Make) ->
     case persistent_term:get({?MODULE, Key}, undefined) of
@@ -76,7 +98,7 @@ bundle() ->
             false -> [Der || #cert{der = Der} <- cacerts()];
             Given ->
                 {ok, Bundle} = file:read_file(Given),
-                without_blocked([Der || {'Certificate', Der, not_encrypted} <- public_key:pem_decode(Bundle)])
+                without_blocked(certificates(Bundle))
         end,
         true = Ders =/= [],
         Pem = public_key:pem_encode([{'Certificate', Der, not_encrypted} || Der <- Ders]),

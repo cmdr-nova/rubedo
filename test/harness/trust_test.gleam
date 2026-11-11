@@ -8,6 +8,9 @@ import gleeunit/should
 @external(erlang, "albedo_trust", "without_blocked")
 fn without_blocked(certs: List(a)) -> List(a)
 
+@external(erlang, "albedo_trust", "certificates")
+fn certificates(pem: BitArray) -> List(BitArray)
+
 // emSign ECC Root CA - G3, which signed the leaked eMudhra intermediates.
 const emsign_g3 =
   "MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQGEwJJTjET"
@@ -113,5 +116,24 @@ pub fn malformed_store_certs_are_kept_test() -> Nil {
 
 pub fn malformed_blocked_roots_are_dropped_test() -> Nil {
   without_blocked([der(emsign_g3_utf8_country), der(emsign_c3)])
+  |> should.equal([der(emsign_c3)])
+}
+
+// SSL_CERT_FILE is read block by block: one block that does not decode is
+// skipped, so the blocked roots are still left out of the bundle the kernel
+// and its jobs get, instead of the whole file passing through unfiltered.
+pub fn a_bundle_with_a_broken_block_is_still_filtered_test() -> Nil {
+  let block = fn(base64) {
+    "-----BEGIN CERTIFICATE-----\n" <> base64 <> "\n-----END CERTIFICATE-----\n"
+  }
+  let pem = block(emsign_c3) <> block("not base64 at all!!") <> block(emsign_g3)
+  certificates(bit_array.from_string(pem))
+  |> without_blocked
+  |> should.equal([der(emsign_c3)])
+}
+
+// A certificate nothing can decode cannot be shown not to hold a blocked key.
+pub fn undecodable_certificates_are_dropped_test() -> Nil {
+  without_blocked([<<"not a certificate">>, der(emsign_c3)])
   |> should.equal([der(emsign_c3)])
 }
