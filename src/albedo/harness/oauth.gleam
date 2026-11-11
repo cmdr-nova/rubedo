@@ -5,6 +5,7 @@
 
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option}
 import gleam/uri
@@ -61,6 +62,33 @@ pub type Grant {
 pub type Account {
   Account(id: String, label: String, detail: String, selected: Bool)
 }
+
+/// Whether the user selected a stored credential: `"selected": true`.
+pub fn selected(credential: Dynamic) -> Bool {
+  decode.run(credential, decode.at(["selected"], decode.bool)) == Ok(True)
+}
+
+/// "limited until <time>" while a stored credential is inside a recorded
+/// limit, read from its `limitedUntil`; empty otherwise. A credential limited
+/// only per meter has no single time to show, so it shows nothing.
+pub fn limit_detail(credential: Dynamic, now_ms: Int) -> String {
+  case
+    limited(credential, now_ms),
+    decode.run(credential, decode.at(["limitedUntil"], decode.int))
+  {
+    True, Ok(until) -> "limited until " <> local_time(until)
+    _, _ -> ""
+  }
+}
+
+/// Whether a stored credential map is inside a recorded rate limit at
+/// `now_ms`, by its legacy `limitedUntil` or any per-meter mark.
+@external(erlang, "albedo_accounts", "limited")
+fn limited(credential: Dynamic, now_ms: Int) -> Bool
+
+/// A limit's end as /login shows it: `HH:MM` today, else with the date.
+@external(erlang, "albedo_accounts", "local_time")
+pub fn local_time(ms: Int) -> String
 
 /// Durable identified login operations. The owner stores only a keyed digest
 /// of the submitted intent and safe flow metadata, never submitted values.
