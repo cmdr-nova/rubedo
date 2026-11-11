@@ -87,6 +87,26 @@ pub fn start(
   }
 }
 
+/// Starts a worker like `start` and packages it as a `Managed` whose
+/// `observe` forwards each session event through `observed` to the worker.
+/// Adoption and close are the started worker's own. A startup failure is
+/// `Error(Nil)`; callers attach their own message with `replace_error`.
+pub fn observer(
+  owner: extension.PreparationOwner,
+  run: fn(Running(message)) -> Nil,
+  observed: fn(extension.Session, extension.SessionEvent) -> message,
+  wait_ms: Int,
+) -> Result(extension.Managed, Nil) {
+  use started <- result.map(start(owner, run, wait_ms))
+  let inbox = started.inbox
+  extension.Managed(
+    ..extension.empty(),
+    observe: fn(handle, event) { process.send(inbox, observed(handle, event)) },
+    adopt: started.adopt,
+    close: started.close,
+  )
+}
+
 fn adopt(control: Subject(Control)) -> Result(Nil, String) {
   let caller = process.self()
   actor_call.try_call(control, adopt_ms, fn(reply) { Adopt(caller, reply) })

@@ -8,6 +8,12 @@ Plugins are contributions declared by an [extension](extensions.md), not indepen
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam) collects these contributions in registry order. Managed contributions can observe session events, provide a hook, and define adoption and close callbacks. Observers run inside the session actor and must only send and return. Resource close callbacks must be idempotent.
 
+## Owned worker helper
+
+[`worker.observer(owner, run, observed, wait_ms)`](../src/albedo/harness/extension/worker.gleam) starts an owned worker with `worker.start` and returns its `extension.Managed` contribution. The contribution starts from `extension.empty()`. Its `observe` sends `observed(handle, event)` to the worker inbox. Its `adopt` and `close` are the started worker callbacks.
+
+`observer` returns `Error(Nil)` when the worker does not start. The caller maps that error to its own startup message with `result.replace_error`. `wait_ms` is the startup wait passed to `worker.start`.
+
 ## Daemon contributions
 
 The same `Plugin` type declares provider and model catalogs, login, services, startup, migrations, settings, cleanup, and state transfer. `ServicePlugin` defines an admission policy and a body limit for its routes. `MigrationPlugin` distinguishes schema migrations from data migrations. `CleanPlugin` runs for installed extensions when a session is deleted, including extensions that are disabled. See [extension.gleam](../src/albedo/harness/extension.gleam).

@@ -28,6 +28,15 @@ Follow the [work declaration](../src/albedo/harness/extensions/work/extension.gl
 
 Follow the [schedule extension](../src/albedo/harness/extensions/schedule/extension.gleam) for a managed contribution that builds a command from the supplied store and session ID. Start from `extension.empty()` and fill the contribution fields you need.
 
+For an `OwnedManagedPlugin` whose worker only observes session events, use [`worker.observer`](../src/albedo/harness/extension/worker.gleam). Pass the preparation owner, the worker loop, the message constructor that wraps a session handle and event, and the startup wait in milliseconds. Map its `Error(Nil)` to the extension startup message:
+
+```gleam
+worker.observer(owner, run, Observed, 5000)
+|> result.replace_error("the worker did not start")
+```
+
+`observer` builds the managed contribution from `extension.empty()`. Use `worker.start` and build the contribution directly when other callbacks need the worker inbox. See the [owned worker helper reference](../robot-docs/plugins.md#owned-worker-helper).
+
 Keep event observers short. They run inside the session actor, so send work to its owner and return instead of blocking. Run command handlers outside the actor whose state operations they call. See [plugin contracts](../robot-docs/plugins.md) and [commands](../robot-docs/commands.md).
 
 Give allocated resources an explicit cleanup owner. Make close callbacks idempotent. For owned preparation, establish lifecycle monitors before readiness and complete adoption before publication. Preserve saved selection when applying it fails. The [shared lifecycle rules](../robot-docs/contributing.md#preserve-extension-lifecycle-boundaries) describe the required failure boundaries.

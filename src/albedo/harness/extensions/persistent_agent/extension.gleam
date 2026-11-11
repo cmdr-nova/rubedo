@@ -31,7 +31,6 @@ import albedo/text_scalars
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
-import gleam/erlang/process
 import gleam/int
 import gleam/io
 import gleam/list
@@ -825,21 +824,13 @@ fn prepare_former(
   session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  use started <- result.map(
-    worker.start(
-      owner,
-      fn(running) { listen(running, Former(ledger, session, None)) },
-      5000,
-    )
-    |> result.replace_error("the memory former did not start"),
+  worker.observer(
+    owner,
+    fn(running) { listen(running, Former(ledger, session, None)) },
+    Heard,
+    5000,
   )
-  let inbox = started.inbox
-  extension.Managed(
-    ..extension.empty(),
-    observe: fn(handle, event) { process.send(inbox, Heard(handle, event)) },
-    close: started.close,
-    adopt: started.adopt,
-  )
+  |> result.replace_error("the memory former did not start")
 }
 
 fn listen(running: worker.Running(Heard), former: Former) -> Nil {

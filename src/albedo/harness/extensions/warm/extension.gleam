@@ -74,21 +74,13 @@ fn prepare(
   _session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  use started <- result.map(
-    worker.start(
-      owner,
-      fn(running) { serve(running, Warmer(None, 0, 0)) },
-      5000,
-    )
-    |> result.replace_error("the warmer did not start"),
+  worker.observer(
+    owner,
+    fn(running) { serve(running, Warmer(None, 0, 0)) },
+    Observed,
+    5000,
   )
-  let inbox = started.inbox
-  extension.Managed(
-    ..extension.empty(),
-    observe: fn(handle, event) { process.send(inbox, Observed(handle, event)) },
-    close: started.close,
-    adopt: started.adopt,
-  )
+  |> result.replace_error("the warmer did not start")
 }
 
 fn serve(running: worker.Running(Message), warmer: Warmer) -> Nil {
