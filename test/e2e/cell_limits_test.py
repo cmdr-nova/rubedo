@@ -145,9 +145,11 @@ PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
 # Eight worker threads grow memory while the cell awaits them, as a cell that
 # fans HTTP calls out over a thread pool does, and retry whatever fails, so
 # they sit at the allocation limit. Cancelling the cell's await does not stop
-# them; they must be stopped too or the kernel starves and is lost.
+# them; they must be stopped too or the kernel starves and is lost. Small
+# stacks leave allocation headroom for the heap to cross the sampled RSS cap.
 THREAD_HOG = """
-import asyncio, concurrent.futures, time
+import asyncio, concurrent.futures, threading, time
+threading.stack_size(256 * 1024)
 held, grown = [], [0]
 def grow(_):
     deadline = time.monotonic() + 30
@@ -168,15 +170,17 @@ await asyncio.to_thread(fan_out)
 # A worker blocked in a C call (a lock nobody releases) holds memory past the
 # cap: the stop raised into it never lands, so the kernel must restart rather
 # than stay past its cap. It blocks before the memory is touched, so no
-# interrupt can reach it first; the namespace holds none of it.
-STUCK_THREAD = """
+# interrupt can reach it first; the namespace holds none of it. Allocate only
+# the cap itself: the existing kernel footprint takes RSS over the cap, while
+# leaving room below the allocation limit for imports and the worker stack.
+STUCK_THREAD = f"""
 import asyncio, os, threading, time
 print("pid", os.getpid())
 gate = threading.Lock()
 gate.acquire()
 def hold(chunk):
     gate.acquire()
-chunk = bytearray(128 * 1024 * 1024)  # zero pages count once touched
+chunk = bytearray({CAP})  # zero pages count once touched
 threading.Thread(target=hold, args=(chunk,), daemon=True).start()
 time.sleep(0.2)
 chunk[::4096] = b"\\1" * len(chunk[::4096])
