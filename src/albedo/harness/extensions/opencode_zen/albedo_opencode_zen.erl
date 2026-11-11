@@ -124,8 +124,8 @@ resolve_base_url(Url) when is_binary(Url) ->
 
 %% ---- models catalog -----------------------------------------------------
 
-%% The model IDs Zen lists at Endpoint. The host caches them
-%% (albedo_model_lists).
+%% The status and body of Zen's /models at Endpoint; catalog.gleam reads the
+%% ids from it and the host caches them (albedo_model_lists).
 models(_Home, Endpoint) ->
     fetch_models(binary(Endpoint), <<>>).
 
@@ -143,30 +143,10 @@ fetch_models(BaseUrl0, ApiKey0) ->
         {"user-agent", binary_to_list(user_agent())}
     ],
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {200, _, Body}} ->
-            try json:decode(Body) of
-                #{<<"data">> := List} when is_list(List) ->
-                    Ids = [Id || #{<<"id">> := Id} <- List, is_binary(Id), is_chat_model(Id)],
-                    {ok, lists:usort(Ids)};
-                _ -> {error, <<"unexpected /models response shape">>}
-            catch _:_ -> {error, <<"invalid JSON from /models">>}
-            end;
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("endpoint returned HTTP ~B", [Status]))};
+        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
     end.
-
-%% Non-chat entitlement filter: skips image generation, TTS, audio, realtime,
-%% and speech routes, and the gateway's own placeholder entry.
-is_chat_model(<<"auto">>) -> false;
-is_chat_model(<<"test">>) -> false;
-is_chat_model(Id) when is_binary(Id) ->
-    case binary:match(Id, [<<"audio">>, <<"tts">>, <<"realtime">>, <<"image">>, <<"asr">>]) of
-        nomatch -> true;
-        _ -> false
-    end;
-is_chat_model(_) -> false.
 
 text(Val) when is_binary(Val) -> unicode:characters_to_list(Val);
 text(Val) when is_list(Val) -> Val.
