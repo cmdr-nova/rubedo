@@ -68,17 +68,23 @@ def baseline(records, accepted):
     """Each gated metric's baseline: the metric from the newest of `records`
     (main ancestors, newest first) that passed it, or that accepted.toml names
     for it with the value it measured. A regressed metric never becomes a
-    baseline by itself. None when no record has a usable metric."""
-    gated, base, wanted = {}, None, None
+    baseline by itself, and an improved one only once the next newer record
+    improved on the same baseline too: a one-off low reading would otherwise
+    fail every commit after it. None when no record has a usable metric."""
+    gated, base, wanted, newer = {}, None, None, {}
     for record in records:
         metrics = json.loads(record["summary"])["gated"]
         wanted = wanted or set(metrics)
         for name, metric in metrics.items():
             entry = accepted.get(name, {}).get(record["commit"])
-            if name in gated or not (
-                metric.get("verdict") in ("pass", "improved")
+            verdict = metric.get("verdict")
+            usable = (
+                verdict == "pass"
+                or (verdict == "improved" and newer.get(name) == "improved")
                 or (entry and entry["value"] == metric["value"])
-            ):
+            )
+            newer[name] = verdict
+            if name in gated or not usable:
                 continue
             gated[name] = {**metric, "commit": record["commit"]}
             base = base or record["commit"]

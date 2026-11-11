@@ -81,6 +81,26 @@ class BaselineTest(unittest.TestCase):
         accepted = {"boot": {B: {"value": 200, "reason": "a rerun measured 201"}}}
         self.assertEqual(baseline(records, accepted)["gated"]["boot"]["value"], 100)
 
+    def test_an_improvement_only_one_run_measured_is_not_the_next_baseline(self):
+        # 3f97c9e9 measured kernel_cell_slope at -259 KB per cell, against 5.6 KB
+        # on every run before and after it, and failed the next push.
+        records = [
+            run_record(B, turn=(5705, "regressed")),
+            run_record(A, turn=(-259189, "improved")),
+            run_record("d" * 40, turn=(5647, "pass")),
+        ]
+        chosen = baseline(records, {})["gated"]["turn"]
+        self.assertEqual((chosen["value"], chosen["commit"]), (5647, "d" * 40))
+        self.assertIsNone(baseline(records[1:2], {}))
+
+    def test_an_improvement_the_next_run_repeats_is_the_baseline(self):
+        records = [
+            run_record(B, turn=(3010, "improved")),
+            run_record(A, turn=(3000, "improved")),
+            run_record("d" * 40, turn=(5647, "pass")),
+        ]
+        self.assertEqual(baseline(records, {})["gated"]["turn"]["value"], 3000)
+
     def test_the_printed_accept_line_accepts_that_measurement(self):
         result = {
             "commit": B,
