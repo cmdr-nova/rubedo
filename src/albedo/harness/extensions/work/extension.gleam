@@ -7,8 +7,6 @@ import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/migrations/cwd
 import albedo/harness/extensions/work/rpc
 import gleam/http
-import gleam/json
-import gleam/option.{Some}
 
 import albedo/harness/extensions/work/service
 import albedo/harness/extensions/work/transfer
@@ -46,15 +44,13 @@ pub fn extension() -> harness_extension.Extension {
           client_api.Read,
           [],
           client_api.Operation(
-            "listWork",
-            http.Get,
-            "/extensions/work/items",
-            [],
-            [#("workspace", client_api.Session("/workspace"))],
-            [],
-            [],
-            json.object([]),
-            Some(200),
+            ..client_api.operation_defaults(
+              "listWork",
+              http.Get,
+              "/extensions/work/items",
+              200,
+            ),
+            query: [#("workspace", client_api.Session("/workspace"))],
           ),
         ),
       ]),

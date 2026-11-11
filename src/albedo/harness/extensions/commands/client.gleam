@@ -4,7 +4,6 @@
 import albedo/harness/client_api as client
 import gleam/http.{Get, Patch, Post}
 import gleam/json
-import gleam/list
 import gleam/option.{None, Some}
 
 fn object_schema(required: List(String)) -> json.Json {
@@ -21,19 +20,11 @@ fn field(
   choices: List(String),
   description: String,
 ) -> client.Field {
-  client.Field(
-    name,
-    label,
-    case choices {
-      [] -> "text"
-      _ -> "choice"
-    },
-    required,
-    json.null(),
-    list.map(choices, fn(value) { #(json.string(value), value) }),
-    description,
-    None,
-  )
+  let base = case choices {
+    [] -> client.text_field(name, required)
+    _ -> client.choice_field(name, required, choices)
+  }
+  client.Field(..base, label: label, description: description)
 }
 
 fn configuration_read(slash_name: String) -> client.Command {
@@ -42,15 +33,15 @@ fn configuration_read(slash_name: String) -> client.Command {
     client.Read,
     [],
     client.Operation(
-      "getSession",
-      Get,
-      "/sessions/{session_id}",
-      [#("session_id", client.Session("/id"))],
-      [#("view", client.Literal(json.string("configuration")))],
-      [],
-      [],
-      object_schema(["id", "model", "effort", "revision"]),
-      Some(200),
+      ..client.operation_defaults(
+        "getSession",
+        Get,
+        "/sessions/{session_id}",
+        200,
+      ),
+      path: [#("session_id", client.Session("/id"))],
+      query: [#("view", client.Literal(json.string("configuration")))],
+      result_schema: object_schema(["id", "model", "effort", "revision"]),
     ),
   )
 }
@@ -100,11 +91,7 @@ pub fn commands() -> List(client.Command) {
           "Choose a level supported by this model.",
         ),
       ],
-      [
-        #("/model", client.Form("/model")),
-        #("/provider_profile", client.Form("/provider_profile")),
-        #("/effort", client.Form("/effort")),
-      ],
+      client.form_body(["model", "provider_profile", "effort"]),
     ),
     client.Command(
       "/fast",
@@ -134,61 +121,54 @@ pub fn commands() -> List(client.Command) {
           "Choose a level supported by this model.",
         ),
       ],
-      [#("/effort", client.Form("/effort"))],
+      client.form_body(["effort"]),
     ),
     client.Command(
       "/retitle",
       client.Mutation,
       [],
       client.Operation(
-        "generateSessionTitle",
-        Post,
-        "/sessions/{session_id}/title-generation",
-        [#("session_id", client.Session("/id"))],
-        [],
-        [],
-        [],
-        object_schema(["message"]),
-        Some(200),
+        ..client.operation_defaults(
+          "generateSessionTitle",
+          Post,
+          "/sessions/{session_id}/title-generation",
+          200,
+        ),
+        path: [#("session_id", client.Session("/id"))],
+        result_schema: object_schema(["message"]),
       ),
     ),
     configuration_read("/rename"),
     configuration_edit(
       "/rename",
       [field("name", "Name", True, [], "What to call this session.")],
-      [#("/name", client.Form("/name"))],
+      client.form_body(["name"]),
     ),
     configuration_read("/compact-at"),
     configuration_edit(
       "/compact-at",
       [
         client.Field(
-          "context_window",
-          "Context window",
-          "integer",
-          False,
-          json.null(),
-          [],
-          "Tokens this session compacts against; omit to restore the model's window.",
-          None,
+          ..client.integer_field("context_window", False),
+          label: "Context window",
+          description: "Tokens this session compacts against; omit to restore the model's window.",
         ),
       ],
-      [#("/context_window", client.Form("/context_window"))],
+      client.form_body(["context_window"]),
     ),
     client.Command(
       "/context",
       client.Read,
       [],
       client.Operation(
-        "getContext",
-        Get,
-        "/sessions/{session_id}/context",
-        [#("session_id", client.Session("/id"))],
-        [],
-        [],
-        [],
-        object_schema(["state", "snapshot_id", "sections"]),
-        Some(200),
+        ..client.operation_defaults(
+          "getContext",
+          Get,
+          "/sessions/{session_id}/context",
+          200,
+        ),
+        path: [#("session_id", client.Session("/id"))],
+        result_schema: object_schema(["state", "snapshot_id", "sections"]),
       ),
     ),
     client.Command(
@@ -211,15 +191,15 @@ pub fn commands() -> List(client.Command) {
         ),
       ],
       client.Operation(
-        "reloadSession",
-        Post,
-        "/sessions/{session_id}/reload",
-        [#("session_id", client.Session("/id"))],
-        [],
-        [],
-        [#("/target", client.Form("/target"))],
-        object_schema(["session", "models"]),
-        Some(200),
+        ..client.operation_defaults(
+          "reloadSession",
+          Post,
+          "/sessions/{session_id}/reload",
+          200,
+        ),
+        path: [#("session_id", client.Session("/id"))],
+        body: client.form_body(["target"]),
+        result_schema: object_schema(["session", "models"]),
       ),
     ),
     client.Command(
@@ -235,21 +215,21 @@ pub fn commands() -> List(client.Command) {
         ),
       ],
       client.Operation(
-        "compactSession",
-        Post,
-        "/sessions/{session_id}/compaction",
-        [#("session_id", client.Session("/id"))],
-        [],
-        [],
-        [#("/strategy", client.Form("/strategy"))],
-        object_schema([
+        ..client.operation_defaults(
+          "compactSession",
+          Post,
+          "/sessions/{session_id}/compaction",
+          200,
+        ),
+        path: [#("session_id", client.Session("/id"))],
+        body: client.form_body(["strategy"]),
+        result_schema: object_schema([
           "selection_applied",
           "effective_strategy",
           "state",
           "observation",
           "failure",
         ]),
-        Some(200),
       ),
     ),
     client.Command(
@@ -257,15 +237,9 @@ pub fn commands() -> List(client.Command) {
       client.Read,
       [],
       client.Operation(
-        "getModels",
-        Get,
-        "/models",
-        [],
-        [#("provider_profile", client.Session("/provider_profile"))],
-        [],
-        [],
-        object_schema(["items", "next"]),
-        Some(200),
+        ..client.operation_defaults("getModels", Get, "/models", 200),
+        query: [#("provider_profile", client.Session("/provider_profile"))],
+        result_schema: object_schema(["items", "next"]),
       ),
     ),
   ]

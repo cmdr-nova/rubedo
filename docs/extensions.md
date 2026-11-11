@@ -18,6 +18,12 @@ Follow the current route in the [run extension](../src/albedo/harness/extensions
 
 Resolve providers from the supplied context. Do not capture the installation registry as a substitute for the active session composition. Keep HTTP service admission separate from session host routes.
 
+## Declare client operations
+
+Use `ClientPlugin` for human commands that read or change an HTTP resource. Start with [`client_api.operation_defaults`](../src/albedo/harness/client_api.gleam), then override the bindings and result constraints the operation needs. Reuse `text_field`, `integer_field`, `choice_field`, and `form_body` when their defaults fit. Preserve custom labels, defaults, validators, and success statuses.
+
+Follow the [work declaration](../src/albedo/harness/extensions/work/extension.gleam) and its [page actions](../src/albedo/harness/extensions/work/service.gleam). Keep model host routes separate from HTTP operations. Read [client API ownership](client-api.md) for transport, recovery, and authorization boundaries.
+
 ## Prepare session contributions
 
 Follow the [schedule extension](../src/albedo/harness/extensions/schedule/extension.gleam) for a managed contribution that builds a command from the supplied store and session ID. Start from `extension.empty()` and fill the contribution fields you need.

@@ -196,18 +196,18 @@ pub fn extension() -> extension.Extension {
           client_api.Read,
           [],
           client_api.Operation(
-            "getSession",
-            Get,
-            "/sessions/{session_id}",
-            [#("session_id", client_api.Session("/id"))],
-            [#("tail", client_api.Literal(json.int(0)))],
-            [],
-            [],
-            json.object([
+            ..client_api.operation_defaults(
+              "getSession",
+              Get,
+              "/sessions/{session_id}",
+              200,
+            ),
+            path: [#("session_id", client_api.Session("/id"))],
+            query: [#("tail", client_api.Literal(json.int(0)))],
+            result_schema: json.object([
               #("type", json.string("object")),
               #("required", json.array(["kernel", "cursor"], json.string)),
             ]),
-            Some(200),
           ),
         ),
         // `{action}` names the route: kernel/upgrade or kernel/restart.
@@ -221,21 +221,20 @@ pub fn extension() -> extension.Extension {
             ),
           ],
           client_api.Operation(
-            "kernelAction",
-            Post,
-            "/sessions/{session_id}/kernel/{action}",
-            [
+            ..client_api.operation_defaults(
+              "kernelAction",
+              Post,
+              "/sessions/{session_id}/kernel/{action}",
+              200,
+            ),
+            path: [
               #("session_id", client_api.Session("/id")),
               #("action", client_api.Form("/action")),
             ],
-            [],
-            [],
-            [],
-            json.object([
+            result_schema: json.object([
               #("type", json.string("object")),
               #("required", json.array(["old_kernel_id"], json.string)),
             ]),
-            Some(200),
           ),
         ),
       ]),

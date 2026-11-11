@@ -11,8 +11,6 @@ import albedo/harness/extensions/paperclips/migrations/title
 import albedo/harness/extensions/paperclips/rpc
 import albedo/harness/host
 import gleam/http
-import gleam/json
-import gleam/option.{Some}
 
 import albedo/harness/extensions/paperclips/service
 import albedo/harness/extensions/paperclips/transfer
@@ -46,16 +44,11 @@ pub fn extension() -> harness_extension.Extension {
           "/paperclips",
           client_api.Read,
           [],
-          client_api.Operation(
+          client_api.operation_defaults(
             "listPaperclips",
             http.Get,
             "/extensions/paperclips/items",
-            [],
-            [],
-            [],
-            [],
-            json.object([]),
-            Some(200),
+            200,
           ),
         ),
       ]),

@@ -373,13 +373,7 @@ fn descriptor(
 
 fn actions(session: String) -> List(client_api.Action) {
   let fields = [
-    client_api.Field(
-      ..client_api.text_field("kind", True),
-      kind: "choice",
-      choices: list.map(["once", "recurring", "heartbeat"], fn(value) {
-        #(json.string(value), value)
-      }),
-    ),
+    client_api.choice_field("kind", True, ["once", "recurring", "heartbeat"]),
     client_api.text_field("prompt", True),
     client_api.integer_field("delay_seconds", False),
     client_api.integer_field("every_seconds", False),
@@ -416,11 +410,11 @@ fn actions(session: String) -> List(client_api.Action) {
       confirmation: None,
       fields: [
         client_api.Field(
-          ..client_api.text_field("kind", False),
-          kind: "choice",
-          choices: list.map(["once", "recurring", "heartbeat"], fn(value) {
-            #(json.string(value), value)
-          }),
+          ..client_api.choice_field("kind", False, [
+            "once",
+            "recurring",
+            "heartbeat",
+          ]),
           default_binding: Some(client_api.Row("/resource/value/" <> "kind")),
         ),
         client_api.Field(

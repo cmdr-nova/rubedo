@@ -21,15 +21,13 @@ import mist
 
 pub fn operation() -> client_api.Operation {
   client_api.Operation(
-    "listJobs",
-    Get,
-    "/extensions/run/sessions/{session_id}/jobs",
-    [#("session_id", client_api.Session("/id"))],
-    [],
-    [],
-    [],
-    json.object([]),
-    Some(200),
+    ..client_api.operation_defaults(
+      "listJobs",
+      Get,
+      "/extensions/run/sessions/{session_id}/jobs",
+      200,
+    ),
+    path: [#("session_id", client_api.Session("/id"))],
   )
 }
 
@@ -200,18 +198,16 @@ fn descriptor(id: String, jobs: List(kernel.Job)) -> json.Json {
         confirmation: Some("stop this background job?"),
         fields: [],
         operation: client_api.Operation(
-          "stopJob",
-          Post,
-          "/extensions/run/sessions/{session_id}/jobs/{job_id}/stop",
-          [
+          ..client_api.operation_defaults(
+            "stopJob",
+            Post,
+            "/extensions/run/sessions/{session_id}/jobs/{job_id}/stop",
+            200,
+          ),
+          path: [
             #("session_id", client_api.Literal(json.string(id))),
             #("job_id", client_api.Row("/id")),
           ],
-          [],
-          [],
-          [],
-          json.object([]),
-          Some(200),
         ),
       ),
     ],

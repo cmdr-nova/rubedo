@@ -14,9 +14,7 @@ import albedo/harness/extensions/links/presence.{type Presence, Gone}
 import albedo/harness/extensions/links/service
 import albedo/harness/extensions/links/transfer
 import albedo/harness/links
-import gleam/json
 import gleam/list
-import gleam/option.{Some}
 import gleam/string
 
 pub fn extension() -> extension.Extension {
@@ -49,15 +47,13 @@ pub fn extension() -> extension.Extension {
           client_api.Read,
           [],
           client_api.Operation(
-            "listLinks",
-            http.Get,
-            "/extensions/links/groups",
-            [],
-            [#("workspace", client_api.Session("/workspace"))],
-            [],
-            [],
-            json.object([]),
-            Some(200),
+            ..client_api.operation_defaults(
+              "listLinks",
+              http.Get,
+              "/extensions/links/groups",
+              200,
+            ),
+            query: [#("workspace", client_api.Session("/workspace"))],
           ),
         ),
       ]),
