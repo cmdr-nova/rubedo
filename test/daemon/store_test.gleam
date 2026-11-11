@@ -1,6 +1,7 @@
 //// Snapshot isolation and connection-owner death need gates inside store callbacks.
 //// HTTP tests cannot stop an individual connection owner or interleave snapshot reads,
-//// nor read at the moment a store closes.
+//// nor read at the moment a store closes. Shutdown registration ordering needs a
+//// suspended writer with queued runs and registrations, which HTTP cannot arrange.
 
 import albedo/daemon/store
 import gleam/dynamic/decode
@@ -16,6 +17,24 @@ fn temporary_database() -> String
 
 @external(erlang, "albedo_runtime_test_support", "cleanup")
 fn cleanup(path: String) -> Nil
+
+@external(erlang, "albedo_actor_call_test_support", "suspend")
+fn suspend(pid: process.Pid) -> Nil
+
+@external(erlang, "albedo_actor_call_test_support", "resume")
+fn resume(pid: process.Pid) -> Nil
+
+@external(erlang, "albedo_store_test_support", "trace_sends")
+fn trace_sends(pid: process.Pid) -> Nil
+
+@external(erlang, "albedo_store_test_support", "await_sends")
+fn await_sends(pid: process.Pid, to: process.Pid, count: Int) -> Nil
+
+@external(erlang, "albedo_store_test_support", "checkpoint_pid")
+fn checkpoint_pid(writer: process.Pid) -> process.Pid
+
+@external(erlang, "albedo_store_test_support", "with_store_cleanup")
+fn with_store_cleanup(writer: process.Pid, path: String, run: fn() -> a) -> a
 
 const schema =
   "CREATE TABLE samples(value INTEGER); INSERT INTO samples VALUES(1);"
@@ -131,6 +150,7 @@ pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
     let assert Ok(answer) = process.receive(done, 5000)
     process.send(seen, answer)
   })
+  |> should.equal(Ok(Nil))
   store.close(database)
   process.receive(seen, 0) |> should.equal(Ok(Ok([1])))
   read() |> should.be_error
@@ -227,4 +247,200 @@ pub fn schema_batch_rolls_back_a_failed_owner_and_nested_transaction_test() -> N
     })
   store.query(database, count) |> should.equal(Ok(2))
   store.close(database)
+}
+
+/// Starts `body` when the caller sends to the returned subject. The worker
+/// owns that subject, so a test can trace its sends before releasing it.
+fn spawn_gated(body: fn() -> Nil) -> #(process.Pid, process.Subject(Nil)) {
+  let ready = process.new_subject()
+  let pid =
+    process.spawn_unlinked(fn() {
+      let go = process.new_subject()
+      process.send(ready, go)
+      let assert Ok(Nil) = process.receive(go, 30_000)
+      body()
+    })
+  let assert Ok(go) = process.receive(ready, 30_000)
+  #(pid, go)
+}
+
+pub fn registration_behind_a_batch_runs_before_close_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let writer = store.owner(database)
+  let events = process.new_subject()
+  let registered = process.new_subject()
+  let #(registrar, registrar_go) =
+    spawn_gated(fn() {
+      store.query_then(
+        database,
+        fn(connection) {
+          store.exec(connection, "INSERT INTO samples VALUES(2)")
+        },
+        fn(_) { process.send(events, "first") },
+      )
+      let result =
+        store.stop_before_close(database, fn() { process.send(events, "stop") })
+      process.send(registered, result)
+    })
+  let closed = process.new_subject()
+  let #(closer, closer_go) =
+    spawn_gated(fn() {
+      store.close(database)
+      process.send(closed, Nil)
+    })
+  suspend(writer)
+  trace_sends(registrar)
+  process.send(registrar_go, Nil)
+  await_sends(registrar, writer, 2)
+  process.receive(registered, 0) |> should.be_error
+  store.query_then(
+    database,
+    fn(connection) { store.exec(connection, "INSERT INTO samples VALUES(3)") },
+    fn(_) { process.send(events, "second") },
+  )
+  trace_sends(closer)
+  process.send(closer_go, Nil)
+  await_sends(closer, writer, 1)
+  resume(writer)
+  process.receive(registered, 30_000) |> should.equal(Ok(Ok(Nil)))
+  process.receive(closed, 30_000) |> should.equal(Ok(Nil))
+  process.receive(events, 30_000) |> should.equal(Ok("first"))
+  process.receive(events, 30_000) |> should.equal(Ok("second"))
+  process.receive(events, 30_000) |> should.equal(Ok("stop"))
+}
+
+pub fn stop_callbacks_run_newest_first_when_one_raises_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let events = process.new_subject()
+  store.stop_before_close(database, fn() { process.send(events, "oldest") })
+  |> should.equal(Ok(Nil))
+  store.stop_before_close(database, fn() {
+    process.send(events, "middle")
+    panic as "stop callback failed"
+  })
+  |> should.equal(Ok(Nil))
+  store.stop_before_close(database, fn() { process.send(events, "newest") })
+  |> should.equal(Ok(Nil))
+  store.close(database)
+  process.receive(events, 30_000) |> should.equal(Ok("newest"))
+  process.receive(events, 30_000) |> should.equal(Ok("middle"))
+  process.receive(events, 30_000) |> should.equal(Ok("oldest"))
+}
+
+pub fn registration_queued_behind_close_is_refused_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let writer = store.owner(database)
+  let stopped = process.new_subject()
+  let closed = process.new_subject()
+  let #(closer, closer_go) =
+    spawn_gated(fn() {
+      store.close(database)
+      process.send(closed, Nil)
+    })
+  let registered = process.new_subject()
+  let #(registrar, registrar_go) =
+    spawn_gated(fn() {
+      let result =
+        store.stop_before_close(database, fn() { process.send(stopped, Nil) })
+      process.send(registered, result)
+    })
+  suspend(writer)
+  trace_sends(closer)
+  process.send(closer_go, Nil)
+  await_sends(closer, writer, 1)
+  trace_sends(registrar)
+  process.send(registrar_go, Nil)
+  await_sends(registrar, writer, 1)
+  process.receive(registered, 0) |> should.be_error
+  resume(writer)
+  process.receive(registered, 30_000)
+  |> should.equal(Ok(Error("the store stopped")))
+  process.receive(closed, 30_000) |> should.equal(Ok(Nil))
+  process.receive(stopped, 0) |> should.be_error
+}
+
+pub fn registration_waiting_on_a_store_that_dies_is_released_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let writer = store.owner(database)
+  let stopped = process.new_subject()
+  let registered = process.new_subject()
+  let #(registrar, registrar_go) =
+    spawn_gated(fn() {
+      let result =
+        store.stop_before_close(database, fn() { process.send(stopped, Nil) })
+      process.send(registered, result)
+    })
+  suspend(writer)
+  trace_sends(registrar)
+  process.send(registrar_go, Nil)
+  await_sends(registrar, writer, 1)
+  let writer_down = process.monitor(writer)
+  process.unlink(writer)
+  process.kill(writer)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(writer_down, fn(down) { down })
+    |> process.selector_receive(30_000)
+    as "the store writer is still running"
+  process.receive(registered, 30_000)
+  |> should.equal(Ok(Error("the store stopped")))
+  process.receive(stopped, 0) |> should.be_error
+}
+
+pub fn registration_from_the_writer_is_refused_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let stopped = process.new_subject()
+  store.query(database, fn(_) {
+    store.stop_before_close(database, fn() { process.send(stopped, Nil) })
+  })
+  |> should.equal(Error(
+    "the store writer cannot register its own stop callback",
+  ))
+  store.query(database, count) |> should.equal(Ok(1))
+  store.close(database)
+  process.receive(stopped, 0) |> should.be_error
+}
+
+pub fn a_connection_owner_death_stops_the_store_with_work_pending_test() -> Nil {
+  list.each([False, True], fn(kill_checkpoint) {
+    let path = temporary_database()
+    let assert Ok(database) = store.start(path, schema)
+    let writer = store.owner(database)
+    let writer_down = process.monitor(writer)
+    process.unlink(writer)
+    use <- with_store_cleanup(writer, path)
+    let entered = process.new_subject()
+    process.spawn_unlinked(fn() {
+      store.query(database, fn(_) {
+        let gate = process.new_subject()
+        process.send(entered, gate)
+        let assert Ok(Nil) = process.receive(gate, 30_000)
+        Nil
+      })
+    })
+    let assert Ok(gate) = process.receive(entered, 30_000)
+    store.query_then(
+      database,
+      fn(connection) { store.exec(connection, "INSERT INTO samples VALUES(2)") },
+      fn(_) { Nil },
+    )
+    case kill_checkpoint {
+      False -> {
+        process.spawn_unlinked(fn() {
+          store.snapshot(database, fn(_) { process.send_exit(process.self()) })
+        })
+        Nil
+      }
+      True -> {
+        process.kill(checkpoint_pid(writer))
+        Nil
+      }
+    }
+    process.send(gate, Nil)
+    let assert Ok(_) =
+      process.new_selector()
+      |> process.select_specific_monitor(writer_down, fn(down) { down })
+      |> process.selector_receive(30_000)
+      as "the store writer survived a connection owner death"
+  })
 }

@@ -1,5 +1,6 @@
 //// One ordered writer and a fixed pool of read-only snapshot connections.
 
+import albedo/actor_call
 import albedo/clock
 import albedo/daemon/store/checkpoint
 import albedo/daemon/store/readers
@@ -47,9 +48,18 @@ type Message {
     run: fn(sqlight.Connection) -> fn() -> Nil,
   )
   Close(Subject(Nil))
-  StopBeforeClose(fn() -> Nil)
+  StopBeforeClose(reply: Subject(Nil), stop: fn() -> Nil)
   ReaderStopped
   CheckpointStopped
+}
+
+type State {
+  State(
+    db: sqlight.Connection,
+    resources: Option(FileConnections),
+    subject: Subject(Message),
+    users: List(fn() -> Nil),
+  )
 }
 
 /// What `read` and `write` answer once the store has closed or stopped.
@@ -101,7 +111,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
             )
         }
         Ok(
-          actor.initialised(#(db, resources, subject, []))
+          actor.initialised(State(db, resources, subject, []))
           |> actor.selecting(selector)
           |> actor.returning(Store(
             subject,
@@ -112,23 +122,31 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
       }
     }
   })
-  |> actor.on_message(fn(state, message) {
-    let #(db, resources, subject, users) = state
-    case message {
-      Run(..) as first ->
-        case group(db, subject, first) {
-          Some(reply) -> close_connections(db, resources, users, reply)
-          None -> actor.continue(state)
-        }
-      StopBeforeClose(stop) ->
-        actor.continue(#(db, resources, subject, [stop, ..users]))
-      ReaderStopped -> actor.stop_abnormal("storage reader stopped")
-      CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
-      Close(reply) -> close_connections(db, resources, users, reply)
-    }
-  })
+  |> actor.on_message(handle_message)
   |> actor.start
   |> result.map(fn(started) { started.data })
+}
+
+fn handle_message(
+  state: State,
+  message: Message,
+) -> actor.Next(State, Message) {
+  let State(db, resources, subject, users) = state
+  case message {
+    Run(..) as first ->
+      case group(db, subject, first) {
+        None -> actor.continue(state)
+        Some(leftover) -> handle_message(state, leftover)
+      }
+    StopBeforeClose(reply, stop) -> {
+      let updated = State(db, resources, subject, [stop, ..users])
+      process.send(reply, Nil)
+      actor.continue(updated)
+    }
+    ReaderStopped -> actor.stop_abnormal("storage reader stopped")
+    CheckpointStopped -> actor.stop_abnormal("storage checkpoint stopped")
+    Close(reply) -> close_connections(db, resources, users, reply)
+  }
 }
 
 /// Most runs in a batch: enough that a burst shares a commit, few enough
@@ -141,7 +159,7 @@ fn close_connections(
   resources: Option(FileConnections),
   users: List(fn() -> Nil),
   reply: Subject(Nil),
-) -> actor.Next(state, Message) {
+) -> actor.Next(State, Message) {
   list.each(users, fn(stop) {
     let _ = protect.guarded(fn() { Ok(stop()) })
     Nil
@@ -159,13 +177,14 @@ fn close_connections(
 /// Runs `first` and every run already queued behind it in one transaction,
 /// then delivers their results: a burst of writes pays for one commit, and
 /// nothing is acknowledged before that commit. A lone run, or one that must
-/// manage its own transaction, runs as it is. Answers a close request met
-/// while gathering, for the caller to honour after the batch.
+/// manage its own transaction, runs as it is. Returns the first message met
+/// while gathering that could not join the batch, for the caller to handle
+/// in mailbox order after the batch.
 fn group(
   db: sqlight.Connection,
   subject: Subject(Message),
   first: Message,
-) -> Option(Subject(Nil)) {
+) -> Option(Message) {
   let queued = case first, autocommit(db) {
     Run(alone: False, ..), True -> gather(subject, [], batch_runs - 1)
     _, _ -> #([], None)
@@ -173,7 +192,7 @@ fn group(
   case queued {
     #([], leftover) -> {
       deliver([run_one(db, first)])
-      after(db, leftover)
+      leftover
     }
     #(rest, leftover) -> {
       let batch = [first, ..rest]
@@ -202,13 +221,13 @@ fn group(
         }
       }
       deliver(delivered)
-      after(db, leftover)
+      leftover
     }
   }
 }
 
 /// Takes runs already in the mailbox, without waiting, up to `room`; stops
-/// at a run that must be alone or at a close, and hands that back.
+/// at the first message that cannot join the batch, and hands that back.
 fn gather(
   subject: Subject(Message),
   taken: List(Message),
@@ -223,20 +242,6 @@ fn gather(
           gather(subject, [run, ..taken], room - 1)
         Ok(other) -> #(list.reverse(taken), Some(other))
       }
-  }
-}
-
-fn after(
-  db: sqlight.Connection,
-  leftover: Option(Message),
-) -> Option(Subject(Nil)) {
-  case leftover {
-    Some(Close(reply)) -> Some(reply)
-    Some(Run(..) as run) -> {
-      deliver([run_one(db, run)])
-      None
-    }
-    _ -> None
   }
 }
 
@@ -357,10 +362,29 @@ pub fn close(store: Store) -> Nil {
 /// Runs `stop` when the store closes, before its connections close, so a
 /// process that reads the store on its own schedule is gone first. `stop` runs
 /// in the store's process: it must not use the store, and every `stop` shares
-/// the close's five seconds.
-pub fn stop_before_close(store: Store, stop: fn() -> Nil) -> Nil {
+/// the close's five seconds. Returns `Ok(Nil)` only once the writer has stored
+/// the callback; it returns an error when the store closes or stops before
+/// storing it, and when the caller is the writer itself, which could not wait
+/// for its own answer. Callbacks run newest first when the store closes.
+pub fn stop_before_close(
+  store: Store,
+  stop: fn() -> Nil,
+) -> Result(Nil, String) {
   let Store(subject, _, _) = store
-  process.send(subject, StopBeforeClose(stop))
+  let caller = process.self()
+  case process.subject_owner(subject) {
+    Ok(owner) if owner == caller ->
+      Error("the store writer cannot register its own stop callback")
+    _ ->
+      case
+        actor_call.await_reply(subject, fn(reply) {
+          StopBeforeClose(reply, stop)
+        })
+      {
+        Ok(Nil) -> Ok(Nil)
+        Error(_) -> Error(closed)
+      }
+  }
 }
 
 /// The result of `run` in the store. A queued `run` executes even after its
