@@ -7,7 +7,8 @@ model's own ceiling: OpenCode Go and GitHub Copilot turns stopped at exactly
 catalogue said 128000. The ceiling is filled once for every provider, so each
 one the fake provider can drive is checked here with a ceiling no wire would
 pick by itself. GitHub Copilot is checked in github_copilot_test.py (its
-sign-in needs a fake GitHub); Claude, Codex, Bedrock, Vertex and Antigravity
+sign-in needs a fake GitHub) and Gemini's nested limit in
+provider_protocols_test.py; Claude, Codex, Bedrock, Vertex and Antigravity
 reach fixed or signed endpoints the fake cannot stand in for.
 
 The catalogue is daemon-wide, so the class is exclusive.
@@ -119,42 +120,6 @@ MODELS_DEV = {
 }
 
 
-def anthropic_events(answer, stop="end_turn"):
-    """An Anthropic Messages stream carrying `answer` as text."""
-    return [
-        {
-            "type": "message_start",
-            "message": {
-                "id": "msg_fixture",
-                "usage": {"input_tokens": 10, "output_tokens": 1},
-            },
-        },
-        {
-            "type": "content_block_start",
-            "index": 0,
-            "content_block": {"type": "text", "text": ""},
-        },
-        {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "text_delta", "text": answer},
-        },
-        {"type": "content_block_stop", "index": 0},
-        {
-            "type": "message_delta",
-            "delta": {"stop_reason": stop, "stop_sequence": None},
-            "usage": {"output_tokens": 5},
-        },
-        {"type": "message_stop"},
-    ]
-
-
-def answer(request):
-    if request.get("model", "").startswith("claude"):
-        return Reply("text", events=anthropic_events("ok"))
-    return text("ok")
-
-
 def cut_off(_request):
     """A Chat Completions answer that stops at its output limit."""
     chunk = {"id": "fixture", "choices": [{"index": 0, "delta": {"content": "half"}}]}
@@ -167,7 +132,7 @@ def cut_off(_request):
 
 @exclusive_class
 class OutputCeilingTests(unittest.TestCase):
-    def start(self, profiles, script=answer):
+    def start(self, profiles, script=lambda _request: text("ok")):
         """Profiles `(name, extension, protocol, model)`, one fake provider per
         extension: OpenCode Go pools its profiles' keys, so two of its profiles
         may send to either one's base url."""

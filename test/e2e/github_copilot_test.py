@@ -311,7 +311,7 @@ class GithubCopilotTests(unittest.TestCase):
     def test_claude_models_stream_on_the_anthropic_messages_route(self):
         app, provider = self.start(
             MESSAGES_MODEL,
-            [Reply("text", events=anthropic_events("from messages"))],
+            [text("from messages")],
             token="github-fixture-messages",
         )
         session = app.session()
