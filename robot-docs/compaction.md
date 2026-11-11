@@ -12,26 +12,26 @@ A strategy has two halves. `project` returns the request its saved state makes o
 
 ## automatic trigger measurements
 
-Rolling, visual snapcompact, and coding-lcm use the input plus output tokens the
-provider reported for the previous successful request in the same run. That
-count takes precedence over the local byte-based estimate: encrypted reasoning
-replay bytes are transport data, not text to tokenize at four bytes per token.
-`/context` labels the trigger count as provider-reported when it uses that count.
-Replay payloads themselves are unchanged and still go to the provider.
+Rolling, visual snapcompact, coding-lcm, and persistent-agent prefer the
+provider's input plus output tokens for the last successful request, plus local
+estimates of tool results, steering, and other inputs added since that response.
+Opaque replay already covered by that measurement is not estimated again.
+`/context` labels this combined trigger count as provider-reported plus estimated
+new inputs. Replay payloads themselves are unchanged and still go to the provider.
 
-This is a previous-request measurement, not an exact count for the request about
-to be sent: newly added tool results and steering are not in it. The trigger's
-free share leaves room for ordinary additions, but is not a guarantee that a
-large new result will fit. Local estimates still determine chunk and tail
-budgets. The first request of a run, a response without usage, and a changed
-model/profile selection have no reusable run-local measurement and fall back to
-the estimate. Reprojecting after compaction also drops the old measurement;
-`/compact` remains forced regardless of either count. Saved session usage is not
-reused across runs, because compaction may already have replaced its projection.
+A new turn can reuse the last successful request's measurement, including after
+a daemon restart, only when the model, profile, endpoint, effort, request head,
+history prefix, and saved compaction projection still match. A missing measurement
+or a changed request falls back to the local estimate. Compaction also clears the
+old measurement when it reprojects the request. Local estimates still determine
+rolling's chunk and tail budgets. `/compact` remains forced regardless of the
+count. Rolling skips automatic compaction when no whole history unit can leave
+the verbatim tail, reports `window_too_small`, and continues the turn instead of
+failing an unproductive compaction.
 
-Rolling skips automatic compaction when no whole history unit can leave the
-verbatim tail. It reports `window_too_small` and continues the turn instead of
-failing an unproductive compaction. Forced `/compact` keeps its existing behavior.
+This remains an approximation, not an exact token count for the request about
+to be sent. The new-content estimate and trigger's free share leave room for
+ordinary additions but cannot guarantee that an indivisible result fits.
 
 ## live progress
 

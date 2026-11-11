@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, error, text
+from harness import Albedo, Provider, Reply, error, exclusive, text
 
 
 class CompactionProviderUsageTest(unittest.TestCase):
@@ -20,8 +20,14 @@ class CompactionProviderUsageTest(unittest.TestCase):
         ).close()
         return session
 
-
-    def exercise(self, usage, payload_size, expect_compaction, missing_after_low=False):
+    def exercise(
+        self,
+        usage,
+        payload_size,
+        expect_compaction,
+        missing_after_low=False,
+        between_turns=lambda _app: None,
+    ):
         opaque = "opaque:" + "x" * payload_size
         summaries = []
         followups = []
@@ -79,16 +85,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
         provider = Provider(reply, chunk_size=64000)
         self.addCleanup(provider.close)
         with Albedo(provider, protocol="responses") as app:
-            session = app.session()
-            route = f"/sessions/{session}?view=configuration"
-            with app.api(route) as response:
-                etag = response.headers["ETag"]
-            app.api(
-                route,
-                {"context_window": 50000},
-                method="PATCH",
-                headers={"If-Match": etag},
-            ).close()
+            session = self.session_with_window(app)
             for prompt in ("older one", "older two", "older three"):
                 prompt += " history" * 4000
                 app.prompt(session, prompt).close()
@@ -123,9 +120,27 @@ class CompactionProviderUsageTest(unittest.TestCase):
                         for item in request["input"]
                     )
                 )
+                requests_before = len(provider.requests)
+                between_turns(app)
+                app.prompt(session, "keep going in a new turn").close()
+                app.idle(session)
+                self.assertFalse(
+                    summaries, "the new turn discarded usable provider usage"
+                )
+                self.assertGreater(len(provider.requests), requests_before)
+                self.assertIn("done", json.dumps(app.history(session)))
 
     def test_low_usage_preserves_large_opaque_replay(self):
         self.exercise({"input_tokens": 10, "output_tokens": 2}, 400000, False)
+
+    @exclusive
+    def test_low_usage_survives_a_daemon_restart(self):
+        self.exercise(
+            {"input_tokens": 10, "output_tokens": 2},
+            400000,
+            False,
+            between_turns=lambda app: app.restart(),
+        )
 
     def test_high_usage_compacts_small_projection(self):
         self.exercise({"input_tokens": 50000, "output_tokens": 2}, 10, True)
@@ -224,3 +239,43 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 "continued after making room for the tool results",
                 json.dumps(app.history(session)),
             )
+
+    def test_a_changed_projection_or_model_discards_the_saved_measurement(self):
+        observations = []
+        inspect = False
+
+        def reply(_request):
+            if inspect:
+                with app.api(f"/sessions/{session}/context") as response:
+                    observations.append(json.load(response)["compaction"])
+            return text("ready", usage={"input_tokens": 10, "output_tokens": 2})
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = self.session_with_window(app)
+            for prompt in ("older one", "older two", "older three"):
+                app.prompt(session, prompt).close()
+                app.idle(session)
+            with app.api(f"/sessions/{session}/compaction", {}) as response:
+                self.assertEqual(json.load(response)["state"], "compacted")
+            app.idle(session)
+            inspect = True
+            app.prompt(session, "after compaction").close()
+            app.idle(session)
+            self.assertIn("local byte-based", observations[-1]["estimate_method"])
+            app.prompt(session, "same projection again").close()
+            app.idle(session)
+            self.assertIn("provider-reported", observations[-1]["estimate_method"])
+            route = f"/sessions/{session}?view=configuration"
+            with app.api(route) as response:
+                etag = response.headers["ETag"]
+            app.api(
+                route,
+                {"model": "changed-model"},
+                method="PATCH",
+                headers={"If-Match": etag},
+            ).close()
+            app.prompt(session, "after model change").close()
+            app.idle(session)
+            self.assertIn("local byte-based", observations[-1]["estimate_method"])

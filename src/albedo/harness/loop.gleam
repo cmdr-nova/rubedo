@@ -25,6 +25,7 @@ import albedo/harness/repetition
 import albedo/harness/runtime
 import albedo/openai_api/types
 import albedo/text_scalars
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -255,8 +256,86 @@ pub fn run(
   use prompted <- result.try(prompted(state, inputs, step))
   case prompted {
     None -> Ok(Nil)
-    Some(inputs) -> converse(state, id, inputs, step)
+    Some(inputs) -> {
+      let state = case step {
+        0 -> Loop(..state, reported: restored_usage(state, inputs))
+        _ -> state
+      }
+      converse(state, id, inputs, step)
+    }
   }
+}
+
+/// Reuse a completed request only while its head, history prefix and saved
+/// compaction projection still match. This also works after a daemon restart.
+fn restored_usage(
+  state: Loop,
+  inputs: List(types.Input),
+) -> Option(ReportedUsage) {
+  let restored = {
+    use last <- result.try(
+      requests.last_turn(runtime.ledger(state.host), state.session)
+      |> result.replace_error(Nil),
+    )
+    use #(previous, _) <- result.try(option.to_result(last, Nil))
+    use usage <- result.try(option.to_result(requests.row_usage(previous), Nil))
+    use <- bool.guard(
+      previous.model != state.model
+        || previous.profile != state.profile
+        || previous.effort != state.effort
+        || previous.provider
+        != types.protocol_name(state.upstream.protocol)
+        <> ":"
+        <> state.upstream.endpoint,
+      Error(Nil),
+    )
+    use #(request, prefix, _) <- result.try(
+      rebuild_observed(
+        state.host,
+        state.prepared,
+        state.model,
+        state.effort,
+        state.pin,
+        state.upstream,
+        list.reverse(inputs),
+      )
+      |> result.replace_error(Nil),
+    )
+    let before = requests.row_prefix(previous)
+    use <- bool.guard(
+      prefix.head_hash != before.head_hash
+        || prefix.replaced != before.replaced
+        || prefix.projection_hash != before.projection_hash
+        || prefix.strategy != before.strategy
+        || prefix.inputs < before.inputs,
+      Error(Nil),
+    )
+    let chain =
+      requests.input_chain(
+        option.unwrap(request.instructions, ""),
+        request.tools,
+        list.take(request.input, before.inputs),
+      )
+    use <- bool.guard(previous.input_chain != Some(chain), Error(Nil))
+    let appended = list.drop(request.input, before.inputs)
+    let after_response =
+      list.drop_while(appended, fn(input) {
+        case input {
+          types.Replay(_) -> True
+          _ -> False
+        }
+      })
+    // The completed response is already priced by its output usage. Without
+    // its replay here, this is no longer a continuation of that request.
+    use <- bool.guard(appended == after_response, Error(Nil))
+    Ok(ReportedUsage(
+      usage.input_tokens
+        + usage.output_tokens
+        + compaction.estimate_inputs(after_response),
+      list.length(inputs),
+    ))
+  }
+  option.from_result(restored)
 }
 
 fn converse(
