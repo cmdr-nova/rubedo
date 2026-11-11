@@ -163,12 +163,6 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(colab.ColabError):
                 await colab.status("missing-instance")
 
-    def test_notebook_hash(self):
-        nbh = colab._notebook_hash()
-        self.assertEqual(len(nbh), 44)
-        self.assertNotIn("-", nbh)
-        self.assertTrue(nbh.endswith("."))
-
     async def test_launch_provisions_with_the_xsrf_token(self):
         xsrf = b')]}\'\n{"token": "xsrf-token-123"}'
         assigned = json.dumps(
@@ -198,6 +192,12 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             "shape=hm",
         ):
             self.assertIn(part, u1)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(u1).query)
+        self.assertEqual(len(query.get("nbh", [])), 1)
+        nbh = query["nbh"][0]
+        self.assertEqual(len(nbh), 44)
+        self.assertNotIn("-", nbh)
+        self.assertTrue(nbh.endswith("."))
         self.assertIsNone(b1)
         self.assertEqual(m2, "POST")
         self.assertIn("/tun/m/assign", u2)
