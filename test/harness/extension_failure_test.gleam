@@ -604,3 +604,167 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
   |> should.equal(Ok(0))
   store.close(ledger)
 }
+
+/// A startup callback runs after its extension's schema commits, so a
+/// startup failure cannot roll that schema back. The daemon only loads its
+/// own registry, whose startups do not fail on demand, so E2E cannot reach
+/// this: install must quarantine the failed extension and its dependents,
+/// keep an earlier independent startup, and keep the committed schema.
+pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let started = process.new_subject()
+  let early =
+    extension.Extension(
+      "early",
+      "starts first",
+      [],
+      [
+        extension.StartupPlugin(fn(_) {
+          process.send(started, "early")
+          Ok(Nil)
+        }),
+      ],
+      fn(ledger) {
+        store.query(ledger, store.exec(_, "CREATE TABLE early_schema(value)"))
+      },
+    )
+  let broken =
+    extension.Extension(
+      "broken",
+      "will not start",
+      [],
+      [
+        extension.StartupPlugin(fn(_) { Error("manager refused to start") }),
+      ],
+      fn(ledger) {
+        store.query(ledger, store.exec(_, "CREATE TABLE broken_schema(value)"))
+      },
+    )
+  let dependent =
+    extension.Extension(
+      "dependent",
+      "needs the broken one",
+      ["broken"],
+      [
+        extension.ToolPlugin("", [answering("dependent")], [], []),
+        extension.StartupPlugin(fn(_) {
+          process.send(started, "dependent")
+          Ok(Nil)
+        }),
+      ],
+      extension.no_initialise,
+    )
+  let assert Ok(#(installed, quarantined)) =
+    extension.install(
+      [early, broken, dependent, healthy("working")],
+      [],
+      ledger,
+    )
+  list.map(installed, fn(extension) { extension.name })
+  |> should.equal(["early", "working"])
+  let assert Ok(failed) =
+    list.find(quarantined, fn(item) { item.name == "broken" })
+  string.contains(failed.reason, "manager refused to start") |> should.be_true
+  let assert Ok(cascaded) =
+    list.find(quarantined, fn(item) { item.name == "dependent" })
+  string.contains(cascaded.reason, "it requires broken") |> should.be_true
+  // Startup callbacks run in registry order before dependency filtering, so
+  // the dependent's startup has already run when it is quarantined. The host
+  // does not roll it back; the callback owns what it started.
+  process.receive(started, 100) |> should.equal(Ok("early"))
+  process.receive(started, 100) |> should.equal(Ok("dependent"))
+  store.query(ledger, fn(db) {
+    store.one(
+      db,
+      "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('early_schema','broken_schema')",
+      [],
+      decode.field(0, decode.int, decode.success),
+      "missing",
+    )
+  })
+  |> should.equal(Ok(2))
+  store.close(ledger)
+}
+
+/// An explicit reload that cannot prepare a selected extension must fail
+/// without closing the composition already loaded, and the saved selection
+/// must stay in place so the same reload succeeds once the extension can
+/// prepare again. No built-in extension fails preparation on its second
+/// attempt, so the daemon API cannot reach this with its own registry.
+pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
+  let closed = process.new_subject()
+  let flaky =
+    plugin_only(
+      "flaky",
+      extension.ManagedPlugin(fn(ledger, _, _) {
+        let refused =
+          store.query(ledger, fn(db) {
+            store.one(
+              db,
+              "SELECT COUNT(*) FROM reload_flag",
+              [],
+              decode.field(0, decode.int, decode.success),
+              "missing",
+            )
+          })
+        case refused {
+          Ok(0) ->
+            Ok(
+              extension.Managed(
+                ..extension.empty(),
+                tools: [answering("flaky")],
+                close: fn() { process.send(closed, "flaky") },
+              ),
+            )
+          Ok(_) -> Error("flaky refused to prepare")
+          Error(reason) -> Error(reason)
+        }
+      }),
+    )
+  let partner =
+    plugin_only(
+      "partner",
+      extension.ManagedPlugin(fn(_, _, _) {
+        Ok(
+          extension.Managed(
+            ..extension.empty(),
+            tools: [answering("partner")],
+            close: fn() { process.send(closed, "partner") },
+          ),
+        )
+      }),
+    )
+  let with_schema =
+    extension.Extension(..flaky, initialise: fn(ledger) {
+      store.query(ledger, store.exec(_, "CREATE TABLE reload_flag(value)"))
+    })
+  let #(host, session) = host([with_schema, partner, healthy("working")])
+  tool_names(session) |> should.equal(["working", "flaky", "partner"])
+  let ledger = runtime.ledger(host)
+  store.query(ledger, fn(db) {
+    store.exec(db, "INSERT INTO reload_flag VALUES(1)")
+  })
+  |> should.equal(Ok(Nil))
+  let assert Error(reason) =
+    runtime.reload_desired(host, "broken-extension-test", "/tmp")
+  string.contains(reason, "flaky") |> should.be_true
+  // The failed attempt's own allocations close exactly once. The loaded
+  // composition stays open and callable.
+  process.receive(closed, 100) |> should.equal(Ok("partner"))
+  process.receive(closed, 0) |> should.equal(Error(Nil))
+  answer(host, session, "flaky") |> should.equal("answered")
+  answer(host, session, "partner") |> should.equal("answered")
+  store.query(ledger, fn(db) { store.exec(db, "DELETE FROM reload_flag") })
+  |> should.equal(Ok(Nil))
+  // The saved selection still names flaky, so the retry prepares it again.
+  let assert Ok(Some(retried)) =
+    runtime.reload_desired(host, "broken-extension-test", "/tmp")
+  tool_names(retried) |> should.equal(["working", "flaky", "partner"])
+  answer(host, retried, "flaky") |> should.equal("answered")
+  // The successful retry replaces the loaded composition and closes it,
+  // newest first.
+  process.receive(closed, 100) |> should.equal(Ok("partner"))
+  process.receive(closed, 100) |> should.equal(Ok("flaky"))
+  process.receive(closed, 0) |> should.equal(Error(Nil))
+  runtime.stop(host)
+}
