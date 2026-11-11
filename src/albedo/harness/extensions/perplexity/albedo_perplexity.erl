@@ -192,8 +192,8 @@ matching(Home, Profile, Key) ->
 
 %% ---- models catalog -----------------------------------------------------
 
-%% The model ids the Agent API lists. The host caches the list
-%% (albedo_model_lists).
+%% The status and body of the Agent API's /models; the extension reads the
+%% ids from it and the host caches them (albedo_model_lists).
 models(Home, Endpoint0) ->
     Endpoint = resolve_base_url(Endpoint0),
     case key(text(Home), Endpoint) of
@@ -225,28 +225,9 @@ fetch(Endpoint, Key) ->
     ],
     Url = binary_to_list(Endpoint) ++ "/models",
     case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {200, _, Body}} ->
-            ids(Body);
-        {ok, {401, _, _}} ->
-            {error, <<"Perplexity refused the API key">>};
-        {ok, {Status, _, _}} ->
-            {error, iolist_to_binary(io_lib:format("endpoint returned HTTP ~B", [Status]))};
+        {ok, {Status, _, Body}} -> {ok, {Status, Body}};
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
-    end.
-
-ids(Body) ->
-    try json:decode(iolist_to_binary(Body)) of
-        #{<<"data">> := List} when is_list(List) ->
-            Names = [Id || #{<<"id">> := Id} <- List, is_binary(Id), Id =/= <<>>],
-            case Names of
-                [] -> {error, <<"endpoint listed no models">>};
-                _ -> {ok, lists:usort(Names)}
-            end;
-        _ ->
-            {error, <<"unexpected /models response shape">>}
-    catch
-        _:_ -> {error, <<"invalid JSON from /models">>}
     end.
 
 %% ---- text ---------------------------------------------------------------

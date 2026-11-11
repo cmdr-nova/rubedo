@@ -17,7 +17,11 @@ import albedo/harness/web_search
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/int
+import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -206,7 +210,7 @@ fn list_models(
     "perplexity", Some(url) -> {
       let home = settings.home()
       case native_listing(home, url) {
-        Ok(key) -> extension.Remote(key, fn() { native_models(home, url) }, [])
+        Ok(key) -> extension.Remote(key, fn() { models(home, url) }, [])
         Error(Nil) -> extension.Unlisted
       }
     }
@@ -233,10 +237,46 @@ fn native_limited(
 fn native_label(home: String, profile: String, key: String) -> String
 
 @external(erlang, "albedo_perplexity", "models")
-fn native_models(home: String, endpoint: String) -> Result(List(String), String)
+fn fetch_models(
+  home: String,
+  endpoint: String,
+) -> Result(#(Int, BitArray), String)
 
 @external(erlang, "albedo_perplexity", "serves")
 fn native_serves(home: String, endpoint: String) -> Bool
 
 @external(erlang, "albedo_perplexity", "listing")
 fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
+
+fn models(home: String, endpoint: String) -> Result(List(String), String) {
+  use #(status, body) <- result.try(fetch_models(home, endpoint))
+  case status {
+    200 -> model_ids(body)
+    401 -> Error("Perplexity refused the API key")
+    _ -> Error("endpoint returned HTTP " <> int.to_string(status))
+  }
+}
+
+/// A body without a `data` list is refused; rows without a string id are
+/// skipped.
+fn model_ids(body: BitArray) -> Result(List(String), String) {
+  case json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic))) {
+    Ok(rows) ->
+      case listed_ids(rows) {
+        [] -> Error("endpoint listed no models")
+        ids -> Ok(ids)
+      }
+    Error(json.UnableToDecode(_)) -> Error("unexpected /models response shape")
+    Error(_) -> Error("invalid JSON from /models")
+  }
+}
+
+fn listed_ids(rows: List(Dynamic)) -> List(String) {
+  rows
+  |> list.filter_map(fn(row) {
+    decode.run(row, decode.at(["id"], decode.string))
+  })
+  |> list.filter(fn(id) { id != "" })
+  |> list.sort(string.compare)
+  |> list.unique
+}
