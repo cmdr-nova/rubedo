@@ -41,6 +41,25 @@ pub fn gemini_thoughts_reach_the_summarizer_test() -> Nil {
   ])
 }
 
+pub fn copilot_gemini_reasoning_text_reaches_the_summarizer_test() -> Nil {
+  replay(
+    types.ChatCompletions,
+    "{\"role\":\"assistant\",\"content\":null,\"reasoning_text\":\"keep the relative import\"}",
+  )
+  |> reads(["keep the relative import"], [])
+}
+
+pub fn a_summary_keeps_distinct_alias_text_without_repeating_duplicates_test() -> Nil {
+  let text =
+    replay(
+      types.ChatCompletions,
+      "{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"shared thought\",\"reasoning\":\"shared thought\",\"reasoning_text\":\"another thought\"}",
+    )
+    |> compaction.render_summary_input
+  string.split(text, "shared thought") |> list.length |> should.equal(2)
+  string.split(text, "another thought") |> list.length |> should.equal(2)
+}
+
 pub fn a_responses_reasoning_summary_reaches_the_summarizer_test() -> Nil {
   replay(
     types.Responses,

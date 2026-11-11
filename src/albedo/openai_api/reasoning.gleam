@@ -75,6 +75,18 @@ pub fn text_decoder() -> decode.Decoder(String) {
   strings(text_fields) |> decode.map(canonical)
 }
 
+/// A summary keeps distinct text from each alias without repeating duplicates.
+pub fn summary_text_decoder() -> decode.Decoder(String) {
+  strings(text_fields)
+  |> decode.map(fn(fields) {
+    text_fields
+    |> list.filter_map(fn(name) { dict.get(fields, name) })
+    |> list.filter(fn(text) { text != "" })
+    |> list.unique
+    |> string.join("\n")
+  })
+}
+
 fn detail_decoder() -> decode.Decoder(DetailDelta) {
   use fields <- decode.then(decode.dict(decode.string, decode.dynamic))
   use index <- decode.field("index", decode.int)

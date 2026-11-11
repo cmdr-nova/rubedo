@@ -2,6 +2,7 @@
 
 import albedo/daemon/note
 import albedo/daemon/store
+import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dynamic/decode
@@ -409,34 +410,15 @@ fn responses_parts_decoder() -> decode.Decoder(#(String, List(types.ToolCall))) 
   }
 }
 
-/// The readable reasoning an assistant output item carries: chat-completions
-/// `reasoning_content` or `reasoning`, or a Responses reasoning item's summary
-/// and reasoning text. Encrypted reasoning and signatures are opaque outside
-/// their own provider request and contribute nothing.
+/// Reasoning text for the summary-size estimate: Chat Completions text fields,
+/// or a Responses reasoning item's summary and text. Encrypted reasoning and
+/// signatures contribute nothing; native summarizer requests retain them.
 pub fn assistant_thinking(item: types.ReplayItem) -> String {
   let decoder = case types.replay_protocol(item) {
-    types.ChatCompletions -> chat_thinking_decoder()
+    types.ChatCompletions -> reasoning.summary_text_decoder()
     types.Responses -> responses_thinking_decoder()
   }
   types.inspect_item(item, decoder) |> result.unwrap("")
-}
-
-fn chat_thinking_decoder() -> decode.Decoder(String) {
-  let text = fn(key) {
-    decode.optional_field(
-      key,
-      "",
-      decode.optional(decode.string) |> decode.map(option.unwrap(_, "")),
-      decode.success,
-    )
-  }
-  use content <- decode.then(text("reasoning_content"))
-  use reasoning <- decode.then(text("reasoning"))
-  decode.success(case content, reasoning {
-    "", other | other, "" -> other
-    content, reasoning if content == reasoning -> content
-    content, reasoning -> content <> "\n" <> reasoning
-  })
 }
 
 fn responses_thinking_decoder() -> decode.Decoder(String) {

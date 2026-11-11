@@ -125,6 +125,8 @@ The shared Gemini codec in `gemini_api/` owns the `generateContent` body and its
 
 The shared OpenAI request codec encodes standard Responses and Chat Completions fields without provider identities. Codex, Mistral and Copilot apply their request rules in their own `wire.gleam`; OpenCode Go and Zen share gateway encoding there. Adapters pass an encoder to `openai_api.stream_encoded`, or use their encoded body in an `Exchange`. The shared client carries only endpoint, bearer credential, replay protocol and transport limits.
 
+`openai_api/reasoning.text_fields` lists Chat Completions reasoning text fields, including Copilot Gemini's `reasoning_text`. Stream decoding, portable replay, history display, and LCM's summary-size estimate share that list. Native replay and summarizer requests keep these text fields under their original names. Display chooses the first nonempty text field; the size estimate includes distinct text once. `reasoning_details` remains a separate carrier for provider-specific blocks.
+
 ### provider contract
 
 Keep `ModelProviderPlugin`, `ModelContext`, and `Upstream` as the provider boundary. Shared request, event, turn, and replay types stay under `openai_api`.
