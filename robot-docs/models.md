@@ -125,7 +125,7 @@ Mistral's wire preparation drops empty portable assistant inputs, as well as rep
 
 ## model lists
 
-A catalog's `list` answers `Unlisted` (not its provider), `Local(ids)` (ids it already holds, such as models.dev's), or `Remote(key, fetch, fallback)` for a list a provider must be asked for. The host owns the cache for every remote list (`harness/model_lists.gleam`, `albedo_model_lists.erl`); a catalog keeps no list cache of its own.
+A catalog's `list` answers `Unlisted` (not its provider), `Local(ids)` (ids it already holds, such as models.dev's), or `Remote(key, fetch, fallback)` for a list a provider must be asked for. The host owns the cache for every remote list (`harness/model_lists.gleam`, `albedo_model_lists.erl`); a catalog keeps no list cache of its own. A provider's native module finds the credential and makes the request, returning the status and body; the provider's Gleam catalog or extension turns that answer into ids or the error to report, with its own filter (the openai catalog's non-chat exclusions, Copilot's disabled and tool-less models, Mistral's chat-and-tools capabilities). Claude's catalog pages through the Anthropic Models API itself (1000 models a page, at most 10 pages).
 
 - Each list is saved per catalog and `key` in `$ALBEDO_HOME/model-lists/<sha256>.json` with the time it was fetched. `key` names everything the list depends on (the openai catalog uses the endpoint and its API key; Codex the account id); it is hashed, never written.
 - A saved list answers at once, also after a restart. Once it is 5 minutes old the next listing starts a fetch in the background, so the listing after that sees the new list. One fetch runs per list.
