@@ -382,8 +382,12 @@ class SettingsTest(unittest.TestCase):
             outcomes = [future.result(timeout=10) for future in futures]
         self.assertEqual(sorted(status for status, _ in outcomes), [200, 412])
         winner = next(body for status, body in outcomes if status == 200)
-        saved = self.read(route)
-        self.assertEqual(saved, winner["session"]["configuration_resource"]["value"])
+        with self.app.api(route) as response:
+            saved = json.load(response)
+            observed = response.headers["ETag"]
+        resource = winner["session"]["configuration_resource"]
+        self.assertEqual(saved, resource["value"])
+        self.assertEqual((resource["url"], resource["etag"]), (route, observed))
         self.assertNotIn("resource", winner)
         self.assertTrue(saved["preferences"]["pinned"])
         self.assertTrue(saved["preferences"]["archived"])

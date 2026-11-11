@@ -570,7 +570,15 @@ class ExtensionTests(unittest.TestCase):
         added = self.post(
             route, {"title": "write the release notes", "session_id": self.sid}
         )
-        self.assertEqual(added["notification"]["state"], "queued")
+        self.assertEqual(
+            added["notification"], {"state": "queued", "code": None, "detail": None}
+        )
+        failed = self.post(
+            route, {"title": "notify nobody", "notify_session_id": "missing-session"}
+        )
+        self.assertEqual(failed["notification"]["state"], "failed")
+        self.assertEqual(failed["notification"]["code"], "notification_failed")
+        self.assertTrue(failed["notification"]["detail"])
         self.assertEqual(len(self.provider.requests), before)
         (request,) = self.turn("anything new on the ledger?")
         context = json.dumps(request["input"])
@@ -588,12 +596,8 @@ class ExtensionTests(unittest.TestCase):
             context.index("The user added work item"),
             context.index("anything new on the ledger?"),
         )
-        self.assertTrue(
-            any(
-                resource["value"]["title"] == "write the release notes"
-                for resource in self.get(route)["items"]
-            )
-        )
+        titles = {item["value"]["title"] for item in self.get(route)["items"]}
+        self.assertTrue({"write the release notes", "notify nobody"} <= titles)
 
     def test_work_resources_are_scoped_to_each_workspace(self):
         workspaces = [self.app.root / "work-one", self.app.root / "work-two"]
@@ -1151,14 +1155,24 @@ class ExtensionTests(unittest.TestCase):
             ),
         ]
         before = len(self.provider.requests)
+        not_requested = {"state": "not_requested", "code": None, "detail": None}
         for collection, creation, field, oversize in cases:
             with self.subTest(collection=collection):
-                created = self.post(collection, creation)["resource"]
+                body = self.post(collection, creation)
+                created = body["resource"]
                 route = created["url"]
                 try:
+                    self.assertEqual(body["notification"], not_requested)
+                    listing = (
+                        f"{collection}?session_id={self.sid}"
+                        if "session_id" in creation
+                        else collection
+                    )
+                    self.assertIn(created, self.get(listing)["items"])
                     with self.app.api(route) as response:
                         original = json.load(response)
                         observed = response.headers["ETag"]
+                    self.assertEqual(observed, created["etag"])
                     self.assertEqual(original, created["value"])
                     for patch, status in (({field: "unguarded"}, 428),):
                         with self.assertRaises(urllib.error.HTTPError) as error:
@@ -1225,9 +1239,11 @@ class ExtensionTests(unittest.TestCase):
                     with self.app.api(
                         route, method="DELETE", headers={"If-Match": current}
                     ) as response:
-                        self.assertEqual(
-                            json.load(response)["id"], created["value"]["id"]
-                        )
+                        deleted = json.load(response)
+                    self.assertEqual(
+                        (deleted["id"], deleted["notification"]),
+                        (created["value"]["id"], not_requested),
+                    )
         self.assertEqual(len(self.provider.requests), before)
 
     def test_links_validator_does_not_reappear_after_link_and_unlink(self):

@@ -163,11 +163,9 @@ class LinkTests(unittest.TestCase):
             {item["session_id"] for item in added["notifications"]},
             {on_laptop, here, beside},
         )
-        self.assertTrue(
-            all(
-                item["notification"]["state"] == "queued"
-                for item in added["notifications"]
-            )
+        self.assertEqual(
+            [item["notification"] for item in added["notifications"]],
+            [{"state": "queued", "code": None, "detail": None}] * 3,
         )
 
         def next_request(session):

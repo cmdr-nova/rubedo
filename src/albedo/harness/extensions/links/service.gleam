@@ -249,11 +249,11 @@ fn resource(
   members: List(String),
   next: json.Json,
 ) -> json.Json {
-  json.object([
-    #("url", json.string(url(group.workspace))),
-    #("etag", json.string(ledger.etag(group))),
-    #("value", configuration(group, members, next)),
-  ])
+  api.resource(
+    url(group.workspace),
+    ledger.etag(group),
+    configuration(group, members, next),
+  )
 }
 
 fn joined(
@@ -301,24 +301,11 @@ fn change(
           #("session_id", json.string(target.0)),
           #(
             "notification",
-            json.object([
-              #(
-                "state",
-                json.string(case outcome {
-                  Ok(_) -> "queued"
-                  Error(_) -> "failed"
-                }),
-              ),
-              #("code", case outcome {
-                Ok(_) -> json.null()
-                Error(_) -> json.string("notification_failed")
-              }),
-              #("detail", case outcome {
-                Ok(_) -> json.null()
-                Error(_) ->
-                  json.string("the session could not accept the links note")
-              }),
-            ]),
+            api.notification(case outcome {
+              Ok(_) -> api.Queued
+              Error(_) ->
+                api.Failed("the session could not accept the links note")
+            }),
           ),
         ])
       case state.1 < 200 {
@@ -432,11 +419,11 @@ pub fn page(
         badge: None,
         tone: "plain",
         detail: None,
-        resource: json.object([
-          #("url", json.string(url(group.workspace))),
-          #("etag", json.string(etag)),
-          #("value", json.object([#("member", json.string(member))])),
-        ]),
+        resource: api.resource(
+          url(group.workspace),
+          etag,
+          json.object([#("member", json.string(member))]),
+        ),
       )
     }),
   ))
