@@ -13,7 +13,7 @@ import gleam/http/response
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import mist
@@ -148,7 +148,7 @@ pub fn dispatch(
         |> result.map_error(failure),
       )
       Ok(
-        api.reply(201, change(item, notification("not_requested", None)))
+        api.reply(201, change(item, api.NotRequested))
         |> response.set_header("location", url(item.id)),
       )
     }
@@ -221,21 +221,14 @@ pub fn dispatch(
         |> result.map_error(failure),
       )
       let notification = case fields.1, current.session {
-        None, _ -> notification("not_requested", None)
+        None, _ -> api.NotRequested
         Some(reply), Some(_) ->
           case notifications.reply(current, reply) {
-            Ok(_) -> notification("queued", None)
-            Error(_) ->
-              notification(
-                "failed",
-                Some("the session could not accept the reply"),
-              )
+            Ok(_) -> api.Queued
+            Error(_) -> api.Failed("the session could not accept the reply")
           }
         Some(_), None ->
-          notification(
-            "failed",
-            Some("the paperclip records no session to answer"),
-          )
+          api.Failed("the paperclip records no session to answer")
       }
       Ok(api.reply(200, change(changed, notification)))
     }
@@ -254,7 +247,7 @@ pub fn dispatch(
         200,
         json.object([
           #("id", json.string(int.to_string(id))),
-          #("notification", notification("not_requested", None)),
+          #("notification", api.notification(api.NotRequested)),
         ]),
       ))
     }
@@ -291,11 +284,7 @@ fn url(id: Int) -> String {
 }
 
 fn etag(item: ledger.Vent) -> String {
-  "\"paperclip-"
-  <> int.to_string(item.id)
-  <> "-"
-  <> int.to_string(item.revision)
-  <> "\""
+  api.revision_etag("paperclip", item.id, item.revision)
 }
 
 fn value(item: ledger.Vent) -> json.Json {
@@ -327,26 +316,14 @@ fn value(item: ledger.Vent) -> json.Json {
 }
 
 fn resource(item: ledger.Vent) -> json.Json {
-  json.object([
-    #("url", json.string(url(item.id))),
-    #("etag", json.string(etag(item))),
-    #("value", value(item)),
-  ])
+  api.resource(url(item.id), etag(item), value(item))
 }
 
-fn change(item: ledger.Vent, notification: json.Json) -> json.Json {
+fn change(item: ledger.Vent, notification: api.Notification) -> json.Json {
   bus.invalidate([url(item.id), "/extensions/paperclips/items"], [], True)
-  json.object([#("resource", resource(item)), #("notification", notification)])
-}
-
-fn notification(state: String, detail: Option(String)) -> json.Json {
   json.object([
-    #("state", json.string(state)),
-    #("code", case detail {
-      None -> json.null()
-      Some(_) -> json.string("notification_failed")
-    }),
-    #("detail", json.nullable(detail, json.string)),
+    #("resource", resource(item)),
+    #("notification", api.notification(notification)),
   ])
 }
 

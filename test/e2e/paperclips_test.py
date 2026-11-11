@@ -265,7 +265,10 @@ class PaperclipsTests(unittest.TestCase):
                 self.assertIn("vent-filer", row["workspace"])
 
                 replied = reply_to_vent(app, vent_id, "the reader answers")
-                self.assertEqual(replied["notification"]["state"], "queued")
+                self.assertEqual(
+                    replied["notification"],
+                    {"state": "queued", "code": None, "detail": None},
+                )
                 self.assertEqual(replied["resource"]["value"]["status"], "acknowledged")
 
                 # the note lands on the filer's next turn...
@@ -342,12 +345,16 @@ class PaperclipsTests(unittest.TestCase):
                     ids[text_label] = int(row["id"])
 
                 gone = reply_to_vent(app, ids["ghost vent"], "for the ghost")
-                self.assertNotEqual(gone["notification"]["state"], "queued")
+                self.assertEqual(gone["notification"]["state"], "failed")
+                self.assertEqual(gone["notification"]["code"], "notification_failed")
+                self.assertTrue(gone["notification"]["detail"])
                 self.assertEqual(gone["resource"]["value"]["status"], "acknowledged")
                 self.assertEqual(gone["resource"]["value"]["reply"], "for the ghost")
 
                 nobody = reply_to_vent(app, ids["sessionless vent"], "for nobody")
-                self.assertNotEqual(nobody["notification"]["state"], "queued")
+                self.assertEqual(nobody["notification"]["state"], "failed")
+                self.assertEqual(nobody["notification"]["code"], "notification_failed")
+                self.assertTrue(nobody["notification"]["detail"])
                 self.assertEqual(nobody["resource"]["value"]["status"], "acknowledged")
                 self.assertEqual(nobody["resource"]["value"]["reply"], "for nobody")
 

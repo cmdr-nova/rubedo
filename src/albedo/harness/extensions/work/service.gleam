@@ -265,11 +265,11 @@ pub fn dispatch(
           #("id", json.string(int.to_string(id))),
           #(
             "notification",
-            notify(
+            api.notification(notify(
               option_target(requested, deleted.session),
               deleted,
               "removed",
-            ),
+            )),
           ),
         ]),
       ))
@@ -319,11 +319,7 @@ fn url(id: Int, workspace: String) -> String {
 }
 
 fn etag(item: work.Item) -> String {
-  "\"work-"
-  <> int.to_string(item.id)
-  <> "-"
-  <> int.to_string(item.revision)
-  <> "\""
+  api.revision_etag("work", item.id, item.revision)
 }
 
 fn value(item: work.Item) -> json.Json {
@@ -346,17 +342,13 @@ fn value(item: work.Item) -> json.Json {
 }
 
 fn resource(item: work.Item, workspace: String) -> json.Json {
-  json.object([
-    #("url", json.string(url(item.id, workspace))),
-    #("etag", json.string(etag(item))),
-    #("value", value(item)),
-  ])
+  api.resource(url(item.id, workspace), etag(item), value(item))
 }
 
 fn change(
   item: work.Item,
   workspace: String,
-  notification: json.Json,
+  notification: api.Notification,
 ) -> json.Json {
   bus.invalidate(
     [
@@ -368,30 +360,23 @@ fn change(
   )
   json.object([
     #("resource", resource(item, workspace)),
-    #("notification", notification),
+    #("notification", api.notification(notification)),
   ])
 }
 
-fn notify(target: Option(String), item: work.Item, verb: String) -> json.Json {
-  let outcome = case target {
-    None -> #("not_requested", None)
+fn notify(
+  target: Option(String),
+  item: work.Item,
+  verb: String,
+) -> api.Notification {
+  case target {
+    None -> api.NotRequested
     Some(session) ->
       case notifications.queue(item, verb, command.context(session).state) {
-        Ok(_) -> #("queued", None)
-        Error(_) -> #(
-          "failed",
-          Some("the session could not accept the work note"),
-        )
+        Ok(_) -> api.Queued
+        Error(_) -> api.Failed("the session could not accept the work note")
       }
   }
-  json.object([
-    #("state", json.string(outcome.0)),
-    #("code", case outcome.1 {
-      None -> json.null()
-      Some(_) -> json.string("notification_failed")
-    }),
-    #("detail", json.nullable(outcome.1, json.string)),
-  ])
 }
 
 fn descriptor(
