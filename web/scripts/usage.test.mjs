@@ -376,10 +376,8 @@ test('a scope with no rows, no account, or an account that names nobody still re
 
 // A share beside the calls it is a share of, so "1,294 failed" never sits next to "66,418 provider calls".
 test('failed calls are counted as calls are', () => {
-  assert.equal(failedText(1294), '1,294');
-  assert.equal(failedText(0), '0');
-  assert.equal(failedText(120_000), '120k');
-  assert.deepEqual([7, 2987, 66_418, 100_000].map(failedText), [7, 2987, 66_418, 100_000].map(callsText));
+  const inputs = [0, 7, 1294, 2987, 66_418, 100_000, 120_000];
+  assert.deepEqual(inputs.map(failedText), inputs.map(callsText));
 });
 
 // A colour that says "this went wrong" means nothing if it is spent on a handful of retried calls.
