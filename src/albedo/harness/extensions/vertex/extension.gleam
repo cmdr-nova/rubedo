@@ -5,12 +5,10 @@
 //// default path).
 
 import albedo/daemon/configuration
-import albedo/gemini_api/stream
 import albedo/harness/extension
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
-import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -66,14 +64,14 @@ fn resolve(
         use token <- result.try(
           auth.access_token(creds) |> result.map_error(types.InvalidRequest),
         )
-        use exchange <- result.try(wire.encode_for_mode(
+        wire.stream_for_mode(
           token,
           project,
           location,
           request,
           context.fast,
-        ))
-        openai_api.exchange(exchange, stream.reducer(), on_event)
+          on_event,
+        )
       },
       explain,
       fn() { None },

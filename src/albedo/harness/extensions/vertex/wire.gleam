@@ -3,6 +3,7 @@
 //// Priority PayGo headers are Vertex's own.
 
 import albedo/gemini_api/request as gemini_request
+import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/fast as vertex_fast
 import albedo/openai_api
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
@@ -10,6 +11,25 @@ import gleam/bool
 import gleam/option.{None}
 import gleam/result
 import gleam/string
+
+/// Send with the selected credential and endpoint; acquisition stays in the extension.
+pub fn stream_for_mode(
+  token: String,
+  project: String,
+  location: String,
+  request: Request,
+  fast: Bool,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, Error) {
+  use exchange <- result.try(encode_for_mode(
+    token,
+    project,
+    location,
+    request,
+    fast,
+  ))
+  openai_api.exchange(exchange, stream.reducer(), on_event)
+}
 
 pub fn encode(
   token: String,
