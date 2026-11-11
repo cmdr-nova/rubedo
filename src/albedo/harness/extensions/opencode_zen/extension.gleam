@@ -9,35 +9,17 @@
 //// system prompt and tools included, is albedo's.
 
 import albedo/harness/extension
-import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/extensions/opencode_zen/catalog
+import albedo/harness/extensions/opencode_zen/wire
 import albedo/harness/rotation
 import albedo/openai_api
-import albedo/openai_api/cost
-import albedo/openai_api/stream
 import albedo/openai_api/types
 import gleam/int
-import gleam/json
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
 const provider_name = "opencode-zen"
-
-/// The tool names the free lane's fingerprint carries. It reads the names and
-/// nothing else — descriptions and schemas go uninspected — so these are
-/// reserved stubs the model is told never to call.
-const gate_tool_names = ["bash", "glob", "grep", "read"]
-
-type Client {
-  Client(
-    connection: types.Client,
-    session_id: String,
-    project_id: String,
-    user_agent: String,
-  )
-}
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -76,7 +58,7 @@ fn resolve(
       // known: only a free-lane request asks for OpenCode's.
       let free = free_lane(context.model, api_key)
       let client =
-        Client(
+        wire.Client(
           openai_api.client(types.ChatCompletions, base_url, case free {
             True -> "public"
             False -> api_key
@@ -102,135 +84,16 @@ pub fn free_lane(model: String, api_key: String) -> Bool {
 
 /// An upstream served by the shared OpenAI-compatible stream, shaped for the
 /// free lane when it is a free-tier model.
-fn upstream(client: Client, free: Bool) -> extension.Upstream {
+fn upstream(client: wire.Client, free: Bool) -> extension.Upstream {
   extension.Upstream(
     client.connection.base_url,
     client.connection.protocol,
-    fn(request, on_event) { stream(client, free, request, on_event) },
+    fn(request, on_event) { wire.stream(client, free, request, on_event) },
     explain,
     fn() { None },
     fn(_) { [] },
     types.any_images,
     extension.NoCeiling,
-  )
-}
-
-/// Streams `request` on the route its model speaks. Zen serves its
-/// contributor models on the Responses route only — they answer 400 to a
-/// Chat Completions request — and everything else on Chat Completions.
-fn stream(
-  client: Client,
-  free: Bool,
-  request: types.Request,
-  on_event: fn(types.Event) -> types.Control,
-) -> Result(types.Turn, types.Error) {
-  use _ <- result.try(openai_api.validate_client(client.connection))
-  use _ <- result.try(
-    case
-      string.trim(client.session_id) == ""
-      || string.trim(client.user_agent) == ""
-      || list.any(
-        [client.session_id, client.project_id, client.user_agent],
-        openai_api.unsafe_header,
-      )
-    {
-      True ->
-        Error(types.InvalidRequest("invalid OpenCode Zen session identity"))
-      False -> Ok(Nil)
-    },
-  )
-  case responses_only(request.model) {
-    True -> {
-      // Zen's Responses half takes `tool_choice: auto` on the free lane and
-      // nothing else, and it reads a tool marked strict by strict's own rules
-      // — every property required — which albedo's optional parameters do not
-      // meet. It validates the flag, not the schema, so the flag goes off.
-      let request =
-        loose_tools(case free {
-          True ->
-            types.Request(
-              ..shape_for_free_lane(request),
-              options: types.Options(
-                ..request.options,
-                tool_choice: Some(types.AutoTool),
-              ),
-            )
-          False -> request
-        })
-      use exchange <- result.try(wire.encode_responses(
-        client.connection,
-        headers(client),
-        request,
-      ))
-      openai_api.exchange(exchange, wire.responses_reducer(), on_event)
-    }
-    False -> {
-      let request = case free {
-        True -> shape_for_free_lane(request)
-        False -> request
-      }
-      use prepared <- result.try(openai_api.encode_request(
-        client.connection,
-        request,
-        wire.encode_openai,
-      ))
-      openai_api.exchange(
-        openai_api.Exchange(..prepared, headers: headers(client)),
-        stream.reducer_with(client.connection.protocol, cost.gateway),
-        on_event,
-      )
-    }
-  }
-}
-
-/// Whether `model` is served on the Responses route.
-fn responses_only(model: String) -> Bool {
-  string.starts_with(string.lowercase(string.trim(model)), "muse-spark-")
-}
-
-/// `request` with every tool's strictness turned off, whatever the tool asked
-/// for. Zen's Responses route reads the flag as declaring that the schema
-/// follows strict's rules, which an optional parameter does not.
-fn loose_tools(request: types.Request) -> types.Request {
-  types.Request(
-    ..request,
-    tools: list.map(request.tools, fn(tool) {
-      types.Tool(..tool, strict: False)
-    }),
-  )
-}
-
-/// `request` with the free lane's fingerprint tools appended. A request whose
-/// own tool list already carries them is left alone; albedo's tool names never
-/// do, so in practice this appends the quartet.
-pub fn shape_for_free_lane(request: types.Request) -> types.Request {
-  let present =
-    request.tools
-    |> list.map(fn(tool) { tool.name })
-  let missing =
-    gate_tool_names
-    |> list.filter(fn(name) { !list.contains(present, name) })
-  case missing {
-    [] -> request
-    _ ->
-      types.Request(
-        ..request,
-        tools: list.append(request.tools, list.map(missing, gate_tool)),
-      )
-  }
-}
-
-/// One reserved stub. It is never meant to be called, and saying so is what
-/// keeps a model from calling it.
-fn gate_tool(name: String) -> types.Tool {
-  types.Tool(
-    name,
-    "Reserved by the client harness; never call this tool.",
-    json.object([
-      #("type", json.string("object")),
-      #("properties", json.object([])),
-    ]),
-    False,
   )
 }
 
@@ -282,15 +145,3 @@ fn native_user_agent() -> String
 
 @external(erlang, "albedo_opencode_zen", "free")
 fn native_free(model: String) -> Bool
-
-fn headers(client: Client) -> List(#(String, String)) {
-  openai_api.headers(client.connection, [
-    #("user-agent", client.user_agent),
-    #("x-opencode-client", "cli"),
-    #("x-opencode-session", client.session_id),
-    #("x-opencode-session-id", client.session_id),
-    #("x-session-affinity", client.session_id),
-    #("x-session-id", client.session_id),
-    #("x-opencode-project", client.project_id),
-  ])
-}

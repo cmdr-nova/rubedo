@@ -1,0 +1,157 @@
+//// OpenCode Zen request shaping, identity headers, and route selection.
+
+import albedo/harness/extensions/opencode_go/wire as gateway
+import albedo/openai_api
+import albedo/openai_api/cost
+import albedo/openai_api/stream as reducer
+import albedo/openai_api/types
+import gleam/json
+import gleam/list
+import gleam/option.{Some}
+import gleam/result
+import gleam/string
+
+/// The tool names the free lane's fingerprint carries. It reads the names and
+/// nothing else — descriptions and schemas go uninspected — so these are
+/// reserved stubs the model is told never to call.
+const gate_tool_names = ["bash", "glob", "grep", "read"]
+
+pub type Client {
+  Client(
+    connection: types.Client,
+    session_id: String,
+    project_id: String,
+    user_agent: String,
+  )
+}
+
+/// Streams `request` on the route its model speaks. Zen serves its
+/// contributor models on the Responses route only — they answer 400 to a
+/// Chat Completions request — and everything else on Chat Completions.
+pub fn stream(
+  client: Client,
+  free: Bool,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(
+    case
+      string.trim(client.session_id) == ""
+      || string.trim(client.user_agent) == ""
+      || list.any(
+        [client.session_id, client.project_id, client.user_agent],
+        openai_api.unsafe_header,
+      )
+    {
+      True ->
+        Error(types.InvalidRequest("invalid OpenCode Zen session identity"))
+      False -> Ok(Nil)
+    },
+  )
+  case responses_only(request.model) {
+    True -> {
+      // Zen's Responses half takes `tool_choice: auto` on the free lane and
+      // nothing else, and it reads a tool marked strict by strict's own rules
+      // — every property required — which albedo's optional parameters do not
+      // meet. It validates the flag, not the schema, so the flag goes off.
+      let request =
+        loose_tools(case free {
+          True ->
+            types.Request(
+              ..shape_for_free_lane(request),
+              options: types.Options(
+                ..request.options,
+                tool_choice: Some(types.AutoTool),
+              ),
+            )
+          False -> request
+        })
+      use exchange <- result.try(gateway.encode_responses(
+        client.connection,
+        headers(client),
+        request,
+      ))
+      openai_api.exchange(exchange, gateway.responses_reducer(), on_event)
+    }
+    False -> {
+      let request = case free {
+        True -> shape_for_free_lane(request)
+        False -> request
+      }
+      use prepared <- result.try(openai_api.encode_request(
+        client.connection,
+        request,
+        gateway.encode_openai,
+      ))
+      openai_api.exchange(
+        openai_api.Exchange(..prepared, headers: headers(client)),
+        reducer.reducer_with(client.connection.protocol, cost.gateway),
+        on_event,
+      )
+    }
+  }
+}
+
+/// Whether `model` is served on the Responses route.
+fn responses_only(model: String) -> Bool {
+  string.starts_with(string.lowercase(string.trim(model)), "muse-spark-")
+}
+
+/// `request` with every tool's strictness turned off, whatever the tool asked
+/// for. Zen's Responses route reads the flag as declaring that the schema
+/// follows strict's rules, which an optional parameter does not.
+fn loose_tools(request: types.Request) -> types.Request {
+  types.Request(
+    ..request,
+    tools: list.map(request.tools, fn(tool) {
+      types.Tool(..tool, strict: False)
+    }),
+  )
+}
+
+/// `request` with the free lane's fingerprint tools appended. A request whose
+/// own tool list already carries them is left alone; albedo's tool names never
+/// do, so in practice this appends the quartet.
+pub fn shape_for_free_lane(request: types.Request) -> types.Request {
+  let present =
+    request.tools
+    |> list.map(fn(tool) { tool.name })
+  let missing =
+    gate_tool_names
+    |> list.filter(fn(name) { !list.contains(present, name) })
+  case missing {
+    [] -> request
+    _ ->
+      types.Request(
+        ..request,
+        tools: list.append(request.tools, list.map(missing, gate_tool)),
+      )
+  }
+}
+
+/// One reserved stub. It is never meant to be called, and saying so is what
+/// keeps a model from calling it.
+fn gate_tool(name: String) -> types.Tool {
+  types.Tool(
+    name,
+    "Reserved by the client harness; never call this tool.",
+    json.object([
+      #("type", json.string("object")),
+      #("properties", json.object([])),
+    ]),
+    False,
+  )
+}
+
+fn headers(client: Client) -> List(#(String, String)) {
+  openai_api.headers(client.connection, [
+    #("user-agent", client.user_agent),
+    #("x-opencode-client", "cli"),
+    #("x-opencode-session", client.session_id),
+    #("x-opencode-session-id", client.session_id),
+    #("x-session-affinity", client.session_id),
+    #("x-session-id", client.session_id),
+    #("x-opencode-project", client.project_id),
+  ])
+}

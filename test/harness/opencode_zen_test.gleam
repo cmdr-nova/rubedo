@@ -8,6 +8,7 @@
 //// pinned here instead.
 
 import albedo/harness/extensions/opencode_zen/extension
+import albedo/harness/extensions/opencode_zen/wire
 import albedo/openai_api/types
 import gleam/json
 import gleam/list
@@ -98,7 +99,7 @@ pub fn zen_free_lane_request_carries_opencode_s_tool_names_test() -> Nil {
   // The free lane answers an agent request only when its tool list carries the
   // names OpenCode's own agent sends. albedo's names are not among them, so
   // the quartet is appended after them.
-  let shaped = extension.shape_for_free_lane(request([named_tool("python")]))
+  let shaped = wire.shape_for_free_lane(request([named_tool("python")]))
   let names = tool_names(shaped)
   ["bash", "glob", "grep", "read"]
   |> list.each(fn(name) { names |> list.contains(name) |> should.be_true })
@@ -107,9 +108,7 @@ pub fn zen_free_lane_request_carries_opencode_s_tool_names_test() -> Nil {
 
 pub fn zen_free_lane_request_adds_only_the_missing_fingerprint_tools_test() -> Nil {
   let shaped =
-    extension.shape_for_free_lane(
-      request([named_tool("bash"), named_tool("read")]),
-    )
+    wire.shape_for_free_lane(request([named_tool("bash"), named_tool("read")]))
   // The pair it already carried stays first; the rest of the quartet follows.
   tool_names(shaped) |> should.equal(["bash", "read", "glob", "grep"])
 }
@@ -118,7 +117,7 @@ pub fn zen_free_lane_request_without_tools_becomes_an_agent_request_test() -> Ni
   // A tool-free request is the utility lane, which wants OpenCode's own prompt
   // instead. albedo never sends one on a free model, and the reserved stubs
   // move it to the lane that takes any prompt.
-  let shaped = extension.shape_for_free_lane(request([]))
+  let shaped = wire.shape_for_free_lane(request([]))
   tool_names(shaped) |> should.equal(["bash", "glob", "grep", "read"])
 }
 
