@@ -153,11 +153,9 @@ const delta_fields = [
   "role",
   "content",
   "refusal",
-  "reasoning",
-  "reasoning_content",
-  "reasoning_text",
   "tool_calls",
-  ..opaque_delta_fields
+  "reasoning_opaque",
+  ..reasoning.text_fields
 ]
 
 /// Delta fields a provider may send that carry state albedo cannot use: GitHub

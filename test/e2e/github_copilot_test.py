@@ -308,6 +308,67 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from responses"}]
         )
 
+    def test_gemini_reasoning_text_with_usage_is_saved_and_replayed_to_compaction(self):
+        thought = "compare the two routes"
+        frame = {
+            "id": "copilot-thinking",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "role": "assistant",
+                        "content": "first answer",
+                        "reasoning_text": thought,
+                    },
+                    "finish_reason": None,
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+        app, provider = self.start(
+            CHAT_MODEL,
+            [
+                Reply(
+                    "raw",
+                    events=[
+                        frame,
+                        {
+                            "id": "copilot-thinking",
+                            "choices": [
+                                {"index": 0, "delta": {}, "finish_reason": "stop"}
+                            ],
+                        },
+                    ],
+                ),
+                text("second answer"),
+            ],
+        )
+        session = app.session()
+        self.ask(app, session, "first question")
+        self.assertIn("first answer", json.dumps(app.history(session)))
+        self.ask(app, session, "second question")
+        provider.script = lambda _: text("older conversation summary")
+        before = len(provider.requests)
+        with app.api(f"/sessions/{session}/compaction", {}) as response:
+            self.assertEqual(json.load(response)["state"], "compacted")
+        self.assertTrue(
+            any(
+                message.get("reasoning_text") == thought
+                for summary in provider.requests[before:]
+                for message in summary["request"]["messages"]
+            )
+        )
+        provider.script = lambda _: text("after compaction")
+        self.ask(app, session, "keep going")
+        history = app.history(session)["items"]
+        self.assertTrue(
+            any(
+                entry["kind"] == "thinking" and thought in json.dumps(entry["content"])
+                for entry in history
+            )
+        )
+        self.assertIn("after compaction", json.dumps(history))
+
     def test_claude_models_stream_on_the_anthropic_messages_route(self):
         app, provider = self.start(
             MESSAGES_MODEL,

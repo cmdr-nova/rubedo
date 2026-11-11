@@ -135,3 +135,49 @@ class ChatStreamTest(unittest.TestCase):
                 if entry["kind"] == "assistant"
             ]
             self.assertEqual(answers, [[{"kind": "text", "text": "answer"}]])
+
+    def test_reasoning_text_remains_portable_after_a_profile_change(self):
+        first = Reply(
+            "raw",
+            events=[
+                chunk(
+                    {
+                        "role": "assistant",
+                        "content": "answer",
+                        "reasoning_text": "weigh it",
+                    }
+                ),
+                chunk({}, "stop"),
+            ],
+        )
+        replies = iter([first, text("continued")])
+        self.provider.script = lambda _: next(replies, text("summary"))
+        profile = {
+            "extension": "openai",
+            "baseUrl": self.provider.url,
+            "apiKey": "fixture",
+            "model": "fixture",
+            "protocol": "chat_completions",
+        }
+        with Albedo(providers={"first": profile, "second": profile}) as app:
+            session = app.session()
+            app.prompt(session, "think").close()
+            app.idle(session)
+            route = f"/sessions/{session}?view=configuration"
+            with app.api(route) as response:
+                etag = response.headers["ETag"]
+            app.api(
+                route,
+                {"provider_profile": "second"},
+                method="PATCH",
+                headers={"If-Match": etag},
+            ).close()
+            app.prompt(session, "continue under another profile").close()
+            app.idle(session)
+            self.assertIn("continued", json.dumps(app.history(session)))
+            assistant = [
+                message["content"]
+                for message in self.provider.requests[-1]["request"]["messages"]
+                if message.get("role") == "assistant"
+            ]
+            self.assertIn("weigh it", "\n".join(assistant))

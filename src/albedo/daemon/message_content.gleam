@@ -1,5 +1,6 @@
 //// Provider replay content inspection shared by durable projections and workers.
 
+import albedo/openai_api/reasoning
 import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -101,14 +102,7 @@ fn optional_text(item: types.ReplayItem, name: String) -> Option(String) {
 }
 
 fn chat_thinking(item: types.ReplayItem) -> String {
-  case
-    optional_text(item, "reasoning_content"),
-    optional_text(item, "reasoning")
-  {
-    Some(value), _ if value != "" -> value
-    _, Some(value) if value != "" -> value
-    _, _ -> ""
-  }
+  types.inspect_item(item, reasoning.text_decoder()) |> result.unwrap("")
 }
 
 fn item_kind(item: types.ReplayItem) -> String {

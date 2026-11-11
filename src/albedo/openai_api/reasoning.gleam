@@ -11,6 +11,10 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
+/// Chat Completions reasoning text fields, in display preference order.
+/// Replay and text readers share this list so saved output stays readable.
+pub const text_fields = ["reasoning_content", "reasoning", "reasoning_text"]
+
 pub opaque type State {
   State(text: Dict(String, List(String)), details: Dict(Int, Detail))
 }
@@ -41,7 +45,7 @@ pub fn new() -> State {
 }
 
 pub fn decoder() -> decode.Decoder(Delta) {
-  use text <- decode.then(strings(["reasoning", "reasoning_content"]))
+  use text <- decode.then(strings(text_fields))
   use details <- decode.optional_field(
     "reasoning_details",
     [],
@@ -54,22 +58,21 @@ pub fn decoder() -> decode.Decoder(Delta) {
 /// What `decoder` reads from an object without `reasoning_details`, read
 /// directly; Error(Nil) when a text field is neither a string nor null.
 pub fn read_text(object: Dynamic) -> Result(Delta, Nil) {
-  use reasoning <- result.try(fields.optional_string(object, "reasoning"))
-  use content <- result.try(fields.optional_string(object, "reasoning_content"))
-  use text <- result.map(fields.optional_string(object, "reasoning_text"))
-  let text =
-    [
-      #("reasoning", reasoning),
-      #("reasoning_content", content),
-      #("reasoning_text", text),
-    ]
-    |> list.fold(dict.new(), fn(text, field) {
-      case field {
-        #(key, Some(value)) -> dict.insert(text, key, value)
-        #(_, None) -> text
+  use text <- result.map(
+    list.try_fold(text_fields, dict.new(), fn(text, key) {
+      use value <- result.map(fields.optional_string(object, key))
+      case value {
+        Some(value) -> dict.insert(text, key, value)
+        None -> text
       }
-    })
+    }),
+  )
   Delta(text, [])
+}
+
+/// The first nonempty reasoning text field, in `text_fields` order.
+pub fn text_decoder() -> decode.Decoder(String) {
+  strings(text_fields) |> decode.map(canonical)
 }
 
 fn detail_decoder() -> decode.Decoder(DetailDelta) {
@@ -188,16 +191,15 @@ pub fn stream_text(delta: Delta) -> String {
 }
 
 fn canonical(text: Dict(String, String)) -> String {
-  case
-    dict.get(text, "reasoning_content"),
-    dict.get(text, "reasoning"),
-    dict.get(text, "reasoning_text")
-  {
-    Ok(value), _, _ if value != "" -> value
-    _, Ok(value), _ if value != "" -> value
-    _, _, Ok(value) if value != "" -> value
-    _, _, _ -> ""
-  }
+  text_fields
+  |> list.find_map(fn(name) {
+    use value <- result.try(dict.get(text, name))
+    case value {
+      "" -> Error(Nil)
+      _ -> Ok(value)
+    }
+  })
+  |> result.unwrap("")
 }
 
 fn detail_text(details: List(DetailDelta)) -> String {

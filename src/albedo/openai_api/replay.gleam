@@ -1,18 +1,20 @@
-//// The fields a portable chat-shaped assistant message may carry. A new
-//// an assistant turn, with room for provider detail blocks, that a provider
-//// reads back verbatim on replay.
+//// Assistant replay messages, tool calls, and provider detail blocks.
 
-/// compatible-provider reasoning field must be added here and to reasoning's
-/// decoders, or replayed messages that carry it are rejected as non-portable.
-pub const portable_fields = [
-  "role", "content", "refusal", "tool_calls", "reasoning", "reasoning_content",
-  "reasoning_details",
-]
-
+import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/option.{type Option, None, Some}
+
+/// Fields allowed in portable assistant replay and Chat Completions deltas.
+pub const portable_fields = [
+  "role",
+  "content",
+  "refusal",
+  "tool_calls",
+  "reasoning_details",
+  ..reasoning.text_fields
+]
 
 /// A chat-completions tool call: id, type, and its function envelope.
 pub fn tool_call(call: types.ToolCall) -> Json {
