@@ -1,4 +1,4 @@
-"""The kernel's memory cap: a sampled physical footprint, and an allocation limit.
+"""The kernel's memory cap: a sampled memory footprint and an allocation limit.
 
 A cell that pushes the process past the cap is interrupted within an
 interval. One allocation can still jump past a sample, so the kernel also
@@ -47,11 +47,11 @@ READ_CHUNK = max(1024 * 1024, LIMIT // 8)
 
 
 def footprint() -> int | None:
-    """Bytes this process holds: on Linux its anonymous and shared memory,
-    resident or swapped out (file pages, which Linux can drop and read back,
-    do not count); on Darwin its physical footprint, what vmmap and Activity
-    Monitor report. Where /proc lacks those counters, the resident set from
-    statm. None where nothing can tell."""
+    """Sampled memory in bytes. Linux counts resident anonymous and shared
+    memory plus private anonymous swap, excluding swapped shared memory and
+    resident regular-file mappings. Without split counters, use statm's RSS.
+    Darwin uses its physical footprint. None where nothing can tell.
+    """
     try:
         with open("/proc/self/status", "rb") as status:
             held = status_held(status.read())

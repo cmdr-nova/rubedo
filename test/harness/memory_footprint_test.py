@@ -56,7 +56,8 @@ class FootprintTest(unittest.TestCase):
             self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
 
     def test_a_malformed_counter_counts_as_missing(self):
-        self.assertIsNone(albedo_memory.status_held(FULL.replace(b"  300 kB", b"")))
+        with proc(FULL.replace(b"  300 kB", b"")):
+            self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
 
 
 if __name__ == "__main__":

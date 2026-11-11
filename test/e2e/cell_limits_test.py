@@ -146,16 +146,18 @@ PID = 'import os\nprint("pid", os.getpid(), "keep" in globals())'
 # fans HTTP calls out over a thread pool does, and retry whatever fails, so
 # they sit at the allocation limit. Cancelling the cell's await does not stop
 # them; they must be stopped too or the kernel starves and is lost. Small
-# stacks leave allocation headroom for the heap to cross the sampled RSS cap.
+# stacks leave allocation headroom for the heap to cross the sampled cap.
 # They grow only once the pool has started all eight: a thread started at the
 # allocation limit can die before it reports that it started, and
 # Thread.start() then waits for it forever, past any stop.
 THREAD_HOG = """
 import asyncio, concurrent.futures, threading, time
 threading.stack_size(256 * 1024)
-held, grown, started = [], [0], threading.Event()
+held, grown, started, aborted = [], [0], threading.Event(), threading.Event()
 def grow(_):
     started.wait()
+    if aborted.is_set():
+        return
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
@@ -167,8 +169,13 @@ def grow(_):
         time.sleep(0.01)
 def fan_out():
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        results = pool.map(grow, range(8))  # submits all eight first
-        started.set()
+        try:
+            results = pool.map(grow, range(8))  # submits all eight first
+        except BaseException:
+            aborted.set()
+            raise
+        finally:
+            started.set()
         list(results)
 await asyncio.to_thread(fan_out)
 """
