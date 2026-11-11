@@ -37,28 +37,12 @@
       };
     })
     (lib.filter (p: p.source == "hex") manifest.packages);
-  # Git dependencies (forks carrying fixes not yet released) are pinned to a
-  # commit in manifest.toml, which is what makes this fetch pure.
-  gitPackages =
-    map (p: {
-      inherit (p) name version commit;
-      src = builtins.fetchGit {
-        url = p.repo;
-        rev = p.commit;
-        allRefs = true;
-      };
-    })
-    (lib.filter (p: p.source == "git") manifest.packages);
   # Path dependencies (patched copies under vendor/) build from the source
   # tree; gleam only needs them named in the package index.
   localPackages = lib.filter (p: p.source == "local") manifest.packages;
-  packageIndex = builtins.toFile "packages.toml" ("[packages]\n"
-    + lib.concatMapStrings
-    (p: "${p.name} = \"${p.version}\"\n")
-    (hexPackages ++ gitPackages ++ localPackages)
-    + lib.concatMapStrings
-    (p: "\n[git.${p.name}]\ncommit = \"${p.commit}\"\n")
-    gitPackages);
+  packageIndex =
+    builtins.toFile "packages.toml" ("[packages]\n"
+      + lib.concatMapStrings (p: "${p.name} = \"${p.version}\"\n") (hexPackages ++ localPackages));
 in
   stdenv.mkDerivation {
     pname = "albedo-server";
@@ -75,7 +59,6 @@ in
           tar -xzf "$TMPDIR/hex-${p.name}/contents.tar.gz" -C build/packages/${p.name}
         '')
         hexPackages}
-      ${lib.concatMapStringsSep "\n" (p: "cp -R ${p.src} build/packages/${p.name}") gitPackages}
       cp ${packageIndex} build/packages/packages.toml
       # A path dependency whose gleam.toml is newer than its fingerprint file
       # makes gleam resolve versions again, which needs the network. Store
