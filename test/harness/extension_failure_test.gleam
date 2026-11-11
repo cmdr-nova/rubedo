@@ -9,6 +9,7 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/store
 import albedo/harness/client_api
+import albedo/harness/command
 import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extensions
@@ -985,5 +986,74 @@ pub fn malformed_client_commands_quarantine_the_owner_before_initialisation_test
     "command /broken: field mode: a choice field needs choices",
   )
   |> should.be_true
+  runtime.stop(host)
+}
+
+fn client_binding(name: String) -> extension.Plugin {
+  extension.ClientPlugin([
+    client_api.Command(
+      name,
+      client_api.Read,
+      [],
+      client_api.operation_defaults("read", http.Get, "/resource", 200),
+    ),
+  ])
+}
+
+pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
+  let closed = process.new_subject()
+  let peer = healthy("peer")
+  let peer =
+    extension.Extension(..peer, plugins: [
+      extension.CommandPlugin([command.resource("/shared", "peer command", [])]),
+      ..peer.plugins
+    ])
+  let broken =
+    extension.Extension(
+      "broken",
+      "missing its own command",
+      [],
+      [
+        client_binding("/shared"),
+        extension.ManagedPlugin(fn(_, _, _) {
+          Ok(
+            extension.Managed(
+              ..extension.empty(),
+              tools: [answering("broken")],
+              close: fn() { process.send(closed, Nil) },
+            ),
+          )
+        }),
+      ],
+      extension.no_initialise,
+    )
+  let dynamic =
+    extension.Extension(
+      "dynamic",
+      "prepared command",
+      [],
+      [
+        client_binding("/prepared"),
+        extension.ManagedPlugin(fn(_, _, _) {
+          Ok(
+            extension.Managed(..extension.empty(), commands: [
+              command.resource("/prepared", "prepared command", []),
+            ]),
+          )
+        }),
+      ],
+      extension.no_initialise,
+    )
+  let #(host, session) = host([peer, broken, dynamic])
+  tool_names(session) |> should.equal(["peer"])
+  runtime.warnings(session)
+  |> list.any(fn(warning) {
+    string.contains(warning, "broken") && string.contains(warning, "/shared")
+  })
+  |> should.be_true
+  composition.client_commands(session.composition)
+  |> list.map(fn(entry) { #(entry.0, entry.1.slash_name) })
+  |> should.equal([#("dynamic", "/prepared")])
+  process.receive(closed, 1000) |> should.equal(Ok(Nil))
   runtime.stop(host)
 }

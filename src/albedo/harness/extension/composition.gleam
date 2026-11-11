@@ -58,13 +58,20 @@ pub fn compose(
         [] ->
           case
             extension.module_clash(claimed),
-            extension.duplicate_capabilities(list.map(claimed, value))
+            extension.duplicate_capabilities(list.map(claimed, value)),
+            unbound_client_command(candidate, list.append(static, managed))
           {
-            option.Some(reason), _ -> [broken(candidate.name, reason)]
-            option.None, True -> [
+            option.Some(reason), _, _ -> [broken(candidate.name, reason)]
+            option.None, True, _ -> [
               broken(candidate.name, "it duplicates tools, commands, or routes"),
             ]
-            option.None, False -> []
+            option.None, False, option.Some(name) -> [
+              broken(
+                candidate.name,
+                "client binding " <> name <> " has no command in this extension",
+              ),
+            ]
+            option.None, False, option.None -> []
           }
         _ -> failures
       }
@@ -120,6 +127,28 @@ pub fn compose(
     managed: managed,
     failures: list.append(composed.failures, failures),
   )
+}
+
+/// Only this extension's completed contributions can satisfy its bindings.
+fn unbound_client_command(
+  candidate: extension.Extension,
+  prepared: List(extension.Prepared),
+) -> option.Option(String) {
+  let names =
+    list.flat_map(prepared, fn(item) {
+      list.map(item.value.commands, fn(command) { command.name })
+    })
+  let bindings =
+    list.flat_map(candidate.plugins, fn(plugin) {
+      case plugin {
+        extension.ClientPlugin(bindings) -> bindings
+        _ -> []
+      }
+    })
+  bindings
+  |> list.find(fn(binding) { !list.contains(names, binding.slash_name) })
+  |> result.map(fn(binding) { binding.slash_name })
+  |> option.from_result
 }
 
 /// Remove dependents until every remaining requirement is active.
@@ -352,11 +381,13 @@ pub fn client_commands(
       case plugin {
         extension.ClientPlugin(bindings) ->
           bindings
-          |> list.filter_map(fn(binding) {
-            list.find(commands, fn(entry) {
-              entry.0 == item.name && entry.1.name == binding.slash_name
-            })
-            |> result.map(fn(entry) { #(item.name, binding, entry.1) })
+          |> list.map(fn(binding) {
+            // Composition validates this owner/name relationship before publication.
+            let assert Ok(entry) =
+              list.find(commands, fn(entry) {
+                entry.0 == item.name && entry.1.name == binding.slash_name
+              })
+            #(item.name, binding, entry.1)
           })
         _ -> []
       }

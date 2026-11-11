@@ -38,7 +38,7 @@ Route dispatch, query and body decoding, and domain error mapping remain extensi
 
 ## Client declarations
 
-[`client_api`](../src/albedo/harness/client_api.gleam) owns typed field kinds, declarative request bindings, and resource pages. `ClientPlugin` commands are validated during installation, before the extension initializer runs. A malformed command quarantines its extension with the command and field in the error. Installation behavior is owned by [`extension.install`](../src/albedo/harness/extension.gleam).
+[`client_api`](../src/albedo/harness/client_api.gleam) owns typed field kinds, declarative request bindings, and resource pages. `ClientPlugin` commands are validated during installation, before the extension initializer runs. A malformed command quarantines its extension with the command and field in the error. Installation behavior is owned by [`extension.install`](../src/albedo/harness/extension.gleam). After preparation, [composition](../src/albedo/harness/extension/composition.gleam) requires each client binding to name a command contributed by the same extension. A missing command makes that extension inactive for the session, closes its prepared contributions, and reports the extension and command names. Commands prepared by managed plugins are checked at this stage.
 
 Build page actions with `client_api.actions`, which returns validated `Actions` or an error naming the action. `Page` requires this validated value. JSON services return declaration failures as `500 invalid_client_declaration` instead of sending malformed controls to clients.
 
