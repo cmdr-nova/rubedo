@@ -1,45 +1,41 @@
 ---
 name: complexity-review
-description: Review a change for time and space complexity and for unbounded growth. Use when the user asks whether a diff is efficient, what an operation's complexity is, why something is slow or large, or to speed up or shrink something that scales with history, file size, session length, or stored data.
+description: Review time and space complexity and unbounded growth. Use when assessing a diff's efficiency, explaining slow or large operations, or improving work that scales with history, file size, session length, or stored data.
 ---
 
 # Complexity review
 
-State the cost of what changed, in terms of the sizes that actually grow, and fix only what scales badly on a path that matters. A cold path that is O(n) once is fine; an O(n) rebuild on every click is not.
+Assess costs that matter at expected sizes. For a review-only request, recommend
+changes without applying them.
 
-## Find the sizes and the frequency
+## Inspect cost and growth
 
-For each new or changed operation, write down:
+Name the growing quantities, execution frequency, and whether work blocks a
+request, render, or shared owner. State time and space, typical and worst cases,
+and assumptions behind amortized bounds. A linear scan may be fine for small
+data or infrequent work.
 
-- **What grows**: history length, rows rendered, file or payload size, session count, stored bytes. Use the real quantity, not "n".
-- **How often it runs**: per token, per keystroke or click, per turn, per request, per startup, per day. Frequency decides whether a cost matters.
-- **Where it runs**: on the request or render path, or in the background. Work off the hot path can afford more.
+Look for whole-collection work after local changes, nested searches, N+1 queries,
+repeated sorting, string concatenation, copying, and validation. For incremental
+updates, identify invalidation inputs and when full rebuilding remains necessary.
+Include those inputs in cache keys and weigh invalidation cost against benefit.
 
-Then state time and space per operation. Say worst case and typical case when they differ, and say when an amortized claim holds.
+Identify retained data, its owner, and lifetime. Check stream buffers, duplicate
+payloads, whole-file reads, and eviction. For durable records, assess growth,
+storage cost, and retention requirements. Do not delete history merely to impose
+a cap. Identify unresolved retention policy as a product decision.
 
-## What to look for
+## Choose evidence and report
 
-- **Whole-collection work for a local change**: rebuilding or rescanning all history to change one item. Prefer rendering only the affected item and splicing it in; keep a fallback rebuild for when the splice cannot be trusted.
-- **Repeated scans**: a regex or search over every row each time, a lookup in a list inside a loop (quadratic), N+1 queries, sorting inside a loop, string concatenation in a loop.
-- **Placement**: per-turn work that only needs to happen when something changes (for example on commit or on compaction, not every turn), and work that can be cached by a key that includes everything it depends on.
-- **Space**: what is retained and for how long. Look for unbounded caches, buffers that grow with a stream, whole-file reads where streaming works, duplicated copies of large payloads, and per-session state with no cap.
-- **Persisted growth**: anything written per session or per event needs a cap, and a way to expire or reap it. Say what removes it and when.
-- **Hidden costs of correctness**: validation or copying that scales with payload size on every call.
+Distinguish source-derived costs from measurements. Measure representative sizes
+when uncertainty could change the recommendation. Record revision, workload,
+and environment. Two sizes reveal a trend, not proof of an asymptotic bound.
 
-## Prove it
+Reuse checks of incremental equivalence, limits, and failures. Add tests only
+for consequential behavior without adequate coverage, following project policy.
+Consider empty input, limits, and partial failure. Read-only review need not
+launch experiments or add tests.
 
-Do not rely on reading alone for a claim that matters.
-
-- Measure at two sizes (for example 1x and 10x) and check the cost scales the way you said. Report numbers.
-- When you replace a full recompute with an incremental update, add a test that the incremental result equals the full one, after each kind of change.
-- When you claim a bound (O(1) memory, at most N bytes), add a test that fails if it is exceeded.
-- Check the failure path too: what happens at the cap, on an error halfway, with empty input.
-
-## Report
-
-```text
-Operation   Cost (time / space)   Runs        Verdict
-<what>      <in real sizes>       <frequency> <fine | fix: smallest change>
-```
-
-Lead with the operations that scale badly on a hot path. For each, give the smallest fix that removes the growth, and say what you left alone because it is cold or small. Do not add complexity to the code to save cost that no path pays.
+Lead with the affected operation, cost, frequency, evidence, and smallest useful
+fix. Explain correctness obligations and which costs are acceptable. Avoid extra
+machinery for costs no relevant path pays.
