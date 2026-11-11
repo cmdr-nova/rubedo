@@ -2083,7 +2083,7 @@ export interface components {
         };
         TransferRunsThere: {
             session_id: components["schemas"]["ID"];
-            /** @description The session's family name */
+            /** @description The session's family name, else its name or title. */
             name: string;
             /** @description The target has this profile and it offers this model. */
             ok: boolean;
@@ -2199,7 +2199,7 @@ export interface components {
                 columns: string[];
                 rows: number;
                 bytes: number;
-                /** @description SHA-256 */
+                /** @description SHA-256, lowercase hex. */
                 digest: string;
             }[];
         };
@@ -2215,7 +2215,7 @@ export interface components {
                 done: number;
                 total: number;
             };
-            /** @description The root session */
+            /** @description The root session, the same id as on the source. */
             session_id: string;
             /** @description This daemon's home. */
             home: string;

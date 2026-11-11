@@ -3903,7 +3903,7 @@ type TransferManifest struct {
 		Bytes   int64    `json:"bytes"`
 		Columns []string `json:"columns"`
 
-		// Digest SHA-256
+		// Digest SHA-256, lowercase hex.
 		Digest  string `json:"digest"`
 		Kind    string `json:"kind"`
 		Name    string `json:"name"`
@@ -3960,7 +3960,7 @@ type TransferRunsThere struct {
 	Alternatives []string `json:"alternatives"`
 	Model        string   `json:"model"`
 
-	// Name The session's family name
+	// Name The session's family name, else its name or title.
 	Name string `json:"name"`
 
 	// Ok The target has this profile and it offers this model.
@@ -4011,7 +4011,7 @@ type TransferStatus struct {
 		Total int64 `json:"total"`
 	} `json:"rows"`
 
-	// SessionID The root session
+	// SessionID The root session, the same id as on the source.
 	SessionID string `json:"session_id"`
 
 	// State importing and installing are still inert; active is live.

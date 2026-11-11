@@ -7029,7 +7029,7 @@ components:
       properties:
         session_id:
           $ref: '#/components/schemas/ID'
-        name: {type: string, description: The session's family name, else its name or title.}
+        name: {type: string, description: "The session's family name, else its name or title."}
         ok: {type: boolean, description: The target has this profile and it offers this model.}
         profile: {type: string}
         model: {type: string}
@@ -7215,7 +7215,7 @@ components:
                 items: {type: string}
               rows: {type: integer}
               bytes: {type: integer}
-              digest: {type: string, description: SHA-256, lowercase hex.}
+              digest: {type: string, description: 'SHA-256, lowercase hex.'}
     TransferStatus:
       type: object
       required: [state, bytes, received, rows, session_id, home, lost, error]
@@ -7234,7 +7234,7 @@ components:
           properties:
             done: {type: integer}
             total: {type: integer}
-        session_id: {type: string, description: The root session, the same id as on the source.}
+        session_id: {type: string, description: 'The root session, the same id as on the source.'}
         home: {type: string, description: This daemon's home.}
         lost:
           type: array
@@ -11056,7 +11056,6 @@ components:
           $ref: '#/components/schemas/Counter'
       required: [id, key, title, version, versions, entry, session_id, session_name, session_deleted, workspace,
         created_at, updated_at, bytes]
-      additionalProperties: false
     ArtifactPage:
       type: object
       properties:
