@@ -15,7 +15,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 import mist
 
 fn failure(error: ledger.Error) -> api.Failure {
@@ -128,7 +127,6 @@ pub fn dispatch(
           },
         ),
       )
-      use _ <- result.try(text_limits(fields.1, fields.2, fields.3))
       use topic <- result.try(
         ledger.parse_topic(fields.0) |> result.map_error(failure),
       )
@@ -199,15 +197,6 @@ pub fn dispatch(
         None -> current.reply
         Some(reply) -> reply
       }
-      use _ <- result.try(
-        case
-          string.byte_size(reply) <= 16_384
-          && string.byte_size(fields.2) <= 16_384
-        {
-          True -> Ok(Nil)
-          False -> Error(api.invalid("paperclip text exceeds its byte limit"))
-        },
-      )
       use changed <- result.try(
         ledger.patch(
           daemon.ledger,
@@ -259,23 +248,6 @@ pub fn dispatch(
       ))
     _, _ ->
       Error(api.Failure(404, "not_found", "paperclips resource not found"))
-  }
-}
-
-fn text_limits(
-  title: String,
-  message: String,
-  suggestion: String,
-) -> Result(Nil, api.Failure) {
-  case
-    string.byte_size(title) <= 4096
-    && string.byte_size(message) <= 32_768
-    && string.byte_size(suggestion) <= 16_384
-    && string.trim(message) != ""
-  {
-    True -> Ok(Nil)
-    False ->
-      Error(api.invalid("paperclip text exceeds its limit or message is empty"))
   }
 }
 

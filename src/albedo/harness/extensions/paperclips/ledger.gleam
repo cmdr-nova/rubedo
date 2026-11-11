@@ -385,6 +385,15 @@ pub fn page(
 
 /// Compare and change in the durable owner's single serialized call.
 pub fn patch(store: Store, candidate: Vent) -> Result(Vent, Error) {
+  use _ <- result.try(
+    case
+      string.byte_size(candidate.reply) <= 16_384
+      && string.byte_size(candidate.resolution) <= 16_384
+    {
+      True -> Ok(Nil)
+      False -> Error(Invalid("paperclip text exceeds its byte limit"))
+    },
+  )
   storage.query(store, fn(db) {
     use found <- result.try(
       rows(db, "SELECT " <> columns <> " FROM paperclips WHERE id=?", [

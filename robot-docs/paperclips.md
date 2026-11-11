@@ -12,7 +12,7 @@
 
 ## Storage
 
-[The ledger](../src/albedo/harness/extensions/paperclips/ledger.gleam) stores vents across sessions, including their workspace, status, reply, and resolution. The extension contributes schema migrations for older tables. See [storage migrations](migrations.md). [RPC handling](../src/albedo/harness/extensions/paperclips/rpc.gleam) connects the Python calls to the ledger.
+[The ledger](../src/albedo/harness/extensions/paperclips/ledger.gleam) stores vents across sessions, including their workspace, status, reply, and resolution. It validates creation text and reply and resolution sizes on updates before writing. The extension contributes schema migrations for older tables. See [storage migrations](migrations.md). [RPC handling](../src/albedo/harness/extensions/paperclips/rpc.gleam) connects the Python calls to the ledger.
 
 ## Related pages
 
