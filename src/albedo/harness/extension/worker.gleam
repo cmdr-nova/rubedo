@@ -18,8 +18,8 @@ pub opaque type Running(message) {
   )
 }
 
-/// What the preparation returns in its `Managed`: where events go, the
-/// runtime's adoption call, and a close that confirms the worker is gone.
+/// Worker inbox and callbacks for explicit lifecycle attachment. Close
+/// confirms the exact worker process is gone.
 pub type Started(message) {
   Started(
     inbox: Subject(message),
@@ -87,7 +87,7 @@ pub fn start(
   }
 }
 
-/// Starts a worker like `start` and packages it as a `Managed` whose
+/// Starts a worker like `start` and packages an owned contribution whose
 /// `observe` forwards each session event through `observed` to the worker.
 /// Adoption and close are the started worker's own. A startup failure is
 /// `Error(Nil)`; callers attach their own message with `replace_error`.
@@ -96,14 +96,15 @@ pub fn observer(
   run: fn(Running(message)) -> Nil,
   observed: fn(extension.Session, extension.SessionEvent) -> message,
   wait_ms: Int,
-) -> Result(extension.Managed, Nil) {
+) -> Result(extension.Owned, Nil) {
   use started <- result.map(start(owner, run, wait_ms))
   let inbox = started.inbox
-  extension.Managed(
-    ..extension.empty(),
-    observe: fn(handle, event) { process.send(inbox, observed(handle, event)) },
-    adopt: started.adopt,
-    close: started.close,
+  extension.owned(
+    extension.Managed(..extension.empty(), observe: fn(handle, event) {
+      process.send(inbox, observed(handle, event))
+    }),
+    started.adopt,
+    started.close,
   )
 }
 

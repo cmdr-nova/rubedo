@@ -216,13 +216,14 @@ fn prepare_editor(
   ledger: store.Store,
   session: String,
   workspace: String,
-) -> Result(extension.Managed, String) {
+) -> Result(Option(extension.Owned), String) {
   use marker <- result.try(conversation.acp_marker(ledger, session))
-  use <- bool.guard(option.is_none(marker), Ok(extension.empty()))
+  use <- bool.guard(option.is_none(marker), Ok(None))
   use overlay <- result.try(acp_session.resolve_overlay(marker, session, True))
   case overlay {
-    None -> Ok(extension.empty())
-    Some(overlay) -> open_editor(owner, session, overlay, workspace)
+    None -> Ok(None)
+    Some(overlay) ->
+      open_editor(owner, session, overlay, workspace) |> result.map(Some)
   }
 }
 
@@ -245,7 +246,7 @@ fn open_editor(
   session: String,
   overlay: acp_attachments.Overlay,
   workspace: String,
-) -> Result(extension.Managed, String) {
+) -> Result(extension.Owned, String) {
   use handle <- result.try(native_prepare_overlay(
     encode_editor(overlay.servers),
     workspace,
@@ -265,7 +266,7 @@ fn open_editor(
     extension.preparer(owner),
     extension.runtime_owner(owner),
   ))
-  finish_preparation(handle, "editor_mcp")
+  finish_preparation(handle, "editor_mcp", [], fn(_, _) { Nil })
 }
 
 fn encode_editor(servers: List(acp.McpServer)) -> String {
@@ -347,7 +348,7 @@ fn prepare(
   ledger: store.Store,
   session: String,
   _workspace: String,
-) -> Result(extension.Managed, String) {
+) -> Result(Option(extension.Owned), String) {
   use handle <- result.try(native_prepare(
     encode_config(config),
     ledger,
@@ -359,11 +360,8 @@ fn prepare(
     extension.preparer(owner),
     extension.runtime_owner(owner),
   ))
-  use prepared <- result.map(finish_preparation(handle, "mcp"))
-  let observer = native_observer(handle)
-  extension.Managed(
-    ..prepared,
-    warnings: list.append(
+  let warnings =
+    list.append(
       list.map(native_offline(handle), fn(name) {
         "MCP server '"
         <> name
@@ -374,8 +372,13 @@ fn prepare(
         <> name
         <> "' needs you to sign in; sign in from /mcp and its tools join the session"
       }),
-    ),
-    observe: fn(session: extension.Session, event) {
+    )
+  let observer = native_observer(handle)
+  finish_preparation(
+    handle,
+    "mcp",
+    warnings,
+    fn(session: extension.Session, event) {
       case event {
         extension.Stirred -> native_observe(observer, False, session.refresh)
         extension.TurnEnded(_) ->
@@ -384,6 +387,7 @@ fn prepare(
       }
     },
   )
+  |> result.map(Some)
 }
 
 /// Validates the catalogue before exposing either MCP binding. Failed
@@ -391,7 +395,9 @@ fn prepare(
 fn finish_preparation(
   handle: Handle,
   route_name: String,
-) -> Result(extension.Managed, String) {
+  warnings: List(String),
+  observe: fn(extension.Session, extension.SessionEvent) -> Nil,
+) -> Result(extension.Owned, String) {
   case decode_definitions(native_definitions(handle)) {
     Error(error) -> {
       native_close(handle)
@@ -401,16 +407,20 @@ fn finish_preparation(
       // Lifecycle callbacks need only the process handles, not the catalogue.
       let closer = native_closer(handle)
       Ok(
-        extension.Managed(
-          ..extension.empty(),
-          context: native_context(handle),
-          instructions: binding_instructions,
-          python_modules: ["mcp"],
-          routes: [
-            #(route_name, fn(_, method, args) { route(handle, method, args) }),
-          ],
-          close: fn() { native_close(closer) },
-          adopt: fn() { native_adopt(closer) },
+        extension.owned(
+          extension.Managed(
+            ..extension.empty(),
+            warnings:,
+            observe:,
+            context: native_context(handle),
+            instructions: binding_instructions,
+            python_modules: ["mcp"],
+            routes: [
+              #(route_name, fn(_, method, args) { route(handle, method, args) }),
+            ],
+          ),
+          fn() { native_adopt(closer) },
+          fn() { native_close(closer) },
         ),
       )
     }

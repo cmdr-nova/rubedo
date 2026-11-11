@@ -55,7 +55,7 @@ fn session(id: String) -> extension.Session {
 /// death and wrong-caller adoption; this catches missing forwarding or wiring.
 pub fn observer_forwards_events_and_wires_adopt_and_close_test() -> Nil {
   let notes = process.new_subject()
-  let assert Ok(managed) =
+  let assert Ok(owned) =
     worker.observer(
       extension.preparation_owner(process.self()),
       fn(running) {
@@ -65,6 +65,7 @@ pub fn observer_forwards_events_and_wires_adopt_and_close_test() -> Nil {
       fn(handle, event) { Observed(handle.id, event) },
       5000,
     )
+  let managed = extension.owned_value(owned)
   managed.observe(session("first"), extension.Stirred)
   let assert Ok(Nil) = managed.adopt()
   let assert Ok(WorkerStarted(worker_pid)) = process.receive(notes, 5000)

@@ -10,7 +10,7 @@ Installation makes an extension known to the daemon. Session selection combines 
 
 [`composition.compose`](../src/albedo/harness/extension/composition.gleam) loads static contributions and prepares managed contributions for each selected extension. A failed load, failed preparation, module clash, or duplicate tool, command, or route leaves that extension inactive and adds a warning. Dependents whose requirements are inactive are removed as well.
 
-A composition is immutable. A refresh prepares a replacement, and the host closes the composition that loses. Managed resources close in reverse preparation order. Adoption failure closes the candidate. The ownership contract is defined by `PreparationOwner` and `OwnedManagedPlugin` in [extension.gleam](../src/albedo/harness/extension.gleam).
+A composition is immutable. A refresh prepares a replacement, and the host closes the composition that loses. Managed resources close in reverse preparation order. Adoption failure closes the candidate. Owned callbacks return an optional opaque `Owned` value with explicitly attached adoption and close callbacks. `None` contributes nothing. The ownership contract is defined by `PreparationOwner` and `OwnedManagedPlugin` in [extension.gleam](../src/albedo/harness/extension.gleam).
 
 ## Extension settings
 

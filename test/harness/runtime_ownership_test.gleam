@@ -99,12 +99,11 @@ fn owned(
           }
           None -> Nil
         }
-        extension.Managed(
-          ..extension.empty(),
-          tools: [answering(label)],
-          close: started.close,
-          adopt: started.adopt,
-        )
+        Some(extension.owned(
+          extension.Managed(..extension.empty(), tools: [answering(label)]),
+          started.adopt,
+          started.close,
+        ))
       }),
     ],
     extension.no_initialise,

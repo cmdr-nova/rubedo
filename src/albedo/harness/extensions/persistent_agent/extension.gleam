@@ -823,13 +823,14 @@ fn prepare_former(
   ledger: store.Store,
   session: String,
   _workspace: String,
-) -> Result(extension.Managed, String) {
+) -> Result(Option(extension.Owned), String) {
   worker.observer(
     owner,
     fn(running) { listen(running, Former(ledger, session, None)) },
     Heard,
     5000,
   )
+  |> result.map(Some)
   |> result.replace_error("the memory former did not start")
 }
 

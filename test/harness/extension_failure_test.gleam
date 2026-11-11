@@ -807,14 +807,15 @@ fn owned_plugin(
       start_owned(extension.preparer(owner), extension.runtime_owner(owner))
     process.send(allocated, resource)
     Ok(
-      extension.Managed(
-        ..extension.empty(),
-        tools: [answering(name)],
-        close: fn() { close_owned(resource) },
-        adopt: fn() {
-          process.send(adopted, name)
-          adopt_owned(resource)
-        },
+      Some(
+        extension.owned(
+          extension.Managed(..extension.empty(), tools: [answering(name)]),
+          fn() {
+            process.send(adopted, name)
+            adopt_owned(resource)
+          },
+          fn() { close_owned(resource) },
+        ),
       ),
     )
   })
@@ -938,7 +939,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
                 extension.OwnedManagedPlugin(fn(_, _, _, _) {
                   process.send(gated, Nil)
                   process.receive_forever(gate)
-                  Ok(extension.empty())
+                  Ok(None)
                 }),
               ],
               extension.no_initialise,

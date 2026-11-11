@@ -414,17 +414,27 @@ pub fn prepare(
   extension.plugin_values(installed, fn(name, plugin) {
     case plugin {
       extension.ManagedPlugin(run) ->
-        Ok(#(name, fn() { run(ledger, session, workspace) }))
+        Ok(
+          #(name, fn() {
+            run(ledger, session, workspace) |> result.map(option.Some)
+          }),
+        )
       extension.OwnedManagedPlugin(run) ->
-        Ok(#(name, fn() { run(owner, ledger, session, workspace) }))
+        Ok(
+          #(name, fn() {
+            use owned <- result.map(run(owner, ledger, session, workspace))
+            option.map(owned, extension.owned_value)
+          }),
+        )
       _ -> Error(Nil)
     }
   })
-  |> list.map(fn(item) {
+  |> list.flat_map(fn(item) {
     let #(name, run) = item
     case protect.guarded(run) {
-      Ok(value) -> Ok(extension.Prepared(name, value))
-      Error(error) -> Error(broken(name, "it failed to prepare: " <> error))
+      Ok(option.Some(value)) -> [Ok(extension.Prepared(name, value))]
+      Ok(option.None) -> []
+      Error(error) -> [Error(broken(name, "it failed to prepare: " <> error))]
     }
   })
 }

@@ -73,13 +73,14 @@ fn prepare(
   _db: store.Store,
   _session: String,
   _workspace: String,
-) -> Result(extension.Managed, String) {
+) -> Result(Option(extension.Owned), String) {
   worker.observer(
     owner,
     fn(running) { serve(running, Warmer(None, 0, 0)) },
     Observed,
     5000,
   )
+  |> result.map(Some)
   |> result.replace_error("the warmer did not start")
 }
 

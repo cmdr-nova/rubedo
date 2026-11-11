@@ -132,6 +132,26 @@ pub type Managed {
   )
 }
 
+/// A contribution with explicitly attached lifecycle callbacks. Copies borrow
+/// its resources; only the runtime adopts or closes the accepted composition.
+pub opaque type Owned {
+  Owned(value: Managed)
+}
+
+pub fn owned(
+  contribution: Managed,
+  adopt: fn() -> Result(Nil, String),
+  close: fn() -> Nil,
+) -> Owned {
+  Owned(Managed(..contribution, adopt:, close:))
+}
+
+/// Host projection for composition and lifecycle integration; does not transfer
+/// ownership or change the resource's lifetime.
+pub fn owned_value(owned: Owned) -> Managed {
+  owned.value
+}
+
 /// Whom a resource allocated during session preparation belongs to: the
 /// preparation process until the runtime adopts the composition, then the
 /// runtime alone. A resource watches both from the moment it exists, so it
@@ -421,10 +441,11 @@ pub type Plugin {
   /// observable work. Either owner dying ends the resource before adoption.
   /// Only the runtime may adopt it, through a bounded control call that drops
   /// the preparer monitor and keeps the runtime monitor. Business work waits
-  /// for adoption; repeated adoption by that runtime succeeds.
+  /// for adoption; repeated adoption by that runtime succeeds. Some attaches
+  /// the lifecycle explicitly; None retains no resource or contribution.
   OwnedManagedPlugin(
     prepare: fn(PreparationOwner, store.Store, String, String) ->
-      Result(Managed, String),
+      Result(Option(Owned), String),
   )
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
   CommandPlugin(commands: List(command.Command))
