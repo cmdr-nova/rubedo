@@ -14,16 +14,19 @@
   import { busy } from './lib/live.svelte';
   import About from './lib/About.svelte';
   import { layout } from './lib/layout.svelte';
-  import NewSession from './lib/NewSession.svelte';
-  import FocusChat from './lib/FocusChat.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
-  import SettingsDialog from './lib/SettingsDialog.svelte';
   import { sessions } from './lib/sessions.svelte';
   import { slotOf, type Board } from './lib/board.svelte';
   import Tabs from './lib/Tabs.svelte';
-  import UsageMenu from './lib/UsageMenu.svelte';
-  import UsageSheet from './lib/UsageSheet.svelte';
+  import { lazy } from './lib/lazy';
+  // Opened only on request, so loaded then: zen mode, the usage pane, the
+  // phone's settings and usage sheets, the new session dialog.
+  const focusChat = lazy(() => import('./lib/FocusChat.svelte'));
+  const settingsDialog = lazy(() => import('./lib/SettingsDialog.svelte'));
+  const usageMenu = lazy(() => import('./lib/UsageMenu.svelte'));
+  const usageSheet = lazy(() => import('./lib/UsageSheet.svelte'));
+  const newSession = lazy(() => import('./lib/NewSession.svelte'));
   import { deleteArtifact, listArtifacts, type Artifact } from './lib/api';
   import { artifacts } from './lib/artifacts.svelte';
   import * as popouts from './lib/popouts.svelte';
@@ -638,26 +641,26 @@
     {/if}
   </main>
   {#if usageOpen}
-    <UsageMenu onclose={() => (usageOpen = false)} onwindow={openUsage} />
+    {#await usageMenu() then UsageMenu}<UsageMenu onclose={() => (usageOpen = false)} onwindow={openUsage} />{/await}
   {/if}
 </div>
 
 {/if}
 
 {#if layout.focus && !layout.phone}
-  {#key layout.focus}<FocusChat sessionId={layout.focus} />{/key}
+  {#key layout.focus}{#await focusChat() then FocusChat}<FocusChat sessionId={layout.focus} />{/await}{/key}
 {/if}
 
 {#if settingsOpen}
-  <SettingsDialog onclose={() => (settingsOpen = false)} />
+  {#await settingsDialog() then SettingsDialog}<SettingsDialog onclose={() => (settingsOpen = false)} />{/await}
 {/if}
 
 {#if usageSheetOpen}
-  <UsageSheet onclose={() => (usageSheetOpen = false)} />
+  {#await usageSheet() then UsageSheet}<UsageSheet onclose={() => (usageSheetOpen = false)} />{/await}
 {/if}
 
 {#if newOpen}
-  <NewSession onclose={() => (newOpen = false)} />
+  {#await newSession() then NewSession}<NewSession onclose={() => (newOpen = false)} />{/await}
 {/if}
 
 {#if help}

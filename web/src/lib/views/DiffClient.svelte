@@ -10,10 +10,11 @@
   import { readTurn, turnChanges } from '../review';
   import { sessions } from '../sessions.svelte';
   import FileTree from './FileTree.svelte';
-  import FileView from './FileView.svelte';
+  import { lazy } from '../lazy';
 
   // The highlighter is large; it loads with the first diff.
   const DiffView = import('./DiffView.svelte').then((module) => module.default);
+  const fileView = lazy(() => import('./FileView.svelte'));
   let View = $state.raw<Component<{ key: string; path: string; change: number; diff: string; oncomment?: (range: SelectedLineRange) => void }>>();
 
   // A session's diff client: one turn's changes, or the checkout's against
@@ -400,7 +401,7 @@
       </div>
       <div class="stream nowheel">
         {#key active}
-          <FileView {sessionId} path={active} key={keyOf(active, FILE_CHANGE)} rendered={!!rendered.get(active)} changed={addedLines(active)} oncomment={oncomment && ((range) => oncomment(active!, FILE_CHANGE, range))} />
+          {#await fileView() then FileView}<FileView {sessionId} path={active} key={keyOf(active, FILE_CHANGE)} rendered={!!rendered.get(active)} changed={addedLines(active)} oncomment={oncomment && ((range) => oncomment(active!, FILE_CHANGE, range))} />{/await}
         {/key}
       </div>
     {/if}

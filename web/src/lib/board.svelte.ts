@@ -43,6 +43,7 @@ import {
   VIEW,
 } from './tiles/tree';
 import { command } from './keys';
+import { loaders } from './nodes/loaders';
 import { hosts } from './tiles/hosts';
 import { windowTitle } from './tiles/title';
 
@@ -653,7 +654,8 @@ export class Board {
   openSettings() {
     if (this.expanded && this.expanded !== 'settings') this.collapse();
     this.#open({ id: 'settings', type: 'settings', data: {} }, 940);
-    requestAnimationFrame(() => hosts.slot('settings')?.querySelector<HTMLElement>('[aria-current=page]')?.focus({ preventScroll: true }));
+    // A new settings window mounts once its code has loaded.
+    void loaders.settings().then(() => requestAnimationFrame(() => hosts.slot('settings')?.querySelector<HTMLElement>('[aria-current=page]')?.focus({ preventScroll: true })));
   }
 
   /** Opens the tree of a family's agents beside the window it was asked from. */

@@ -53,7 +53,6 @@
   import { popped } from '../board.svelte';
   import { ApiError, browse, copyText, getShellCommand, interruptSession, moveWorkspace, readMove, sideQuestionsSupported, submitShellCommand, uuidv7, type HistoryEntry, type Session } from '../api';
   import type { Usage } from '../context';
-  import ArtifactView from '../views/ArtifactView.svelte';
   import { sessions } from '../sessions.svelte';
   import { compose, drafts, finishNotes } from '../notes';
   import { draftOf } from './drafts';
@@ -69,15 +68,11 @@
   import WorkSteps from './WorkSteps.svelte';
   import ShellCommand from './ShellCommand.svelte';
   import { pendingShell, resolveShell } from './shellAttempts';
-  import DiffClient from '../views/DiffClient.svelte';
   import type { Scope } from '../changeset';
-  import TerminalView from '../views/TerminalView.svelte';
-  import ShellCommandView from '../views/ShellCommandView.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
-  import ExtensionsView from '../views/ExtensionsView.svelte';
   import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
@@ -87,7 +82,14 @@
   import SideQuestion from './SideQuestion.svelte';
   import { cdTarget, splitHost } from '../folderQuery';
   import { CdQuestion } from './cd.svelte';
-  import CdDialog from './CdDialog.svelte';
+  import { lazy } from '../lazy';
+  // Panels a chat opens on request, loaded the first time.
+  const artifactView = lazy(() => import('../views/ArtifactView.svelte'));
+  const diffClient = lazy(() => import('../views/DiffClient.svelte'));
+  const terminalView = lazy(() => import('../views/TerminalView.svelte'));
+  const shellCommandView = lazy(() => import('../views/ShellCommandView.svelte'));
+  const extensionsView = lazy(() => import('../views/ExtensionsView.svelte'));
+  const cdDialog = lazy(() => import('./CdDialog.svelte'));
   import type { Panel } from './panel';
 
   // On the canvas a chat is a window, whose reviews, artifacts and notes open
@@ -686,7 +688,7 @@
       </button>
       <h1>extensions</h1>
     </header>
-    <ExtensionsView {sessionId} />
+    {#await extensionsView() then ExtensionsView}<ExtensionsView {sessionId} />{/await}
   </div>
 {/if}
 
@@ -867,14 +869,14 @@
             <button onclick={() => (artifact = null)} aria-label="close the artifact">close</button>
           </header>
           {#key artifact.id}
-            <ArtifactView artifactId={artifact.id} sessionId={sessionId} latest={artifact.version} inline />
+            {#await artifactView() then ArtifactView}<ArtifactView artifactId={artifact.id} sessionId={sessionId} latest={artifact.version} inline />{/await}
           {/key}
         </section>
       {/if}
       {#if commandPanel}
         <section class="inline-terminal" aria-label="Shell command">
           <header><span>shell command output</span><button onclick={() => (commandPanel = null)} aria-label="Close command output">close</button></header>
-          {#key commandPanel}<ShellCommandView {sessionId} commandId={commandPanel} />{/key}
+          {#key commandPanel}{#await shellCommandView() then ShellCommandView}<ShellCommandView {sessionId} commandId={commandPanel} />{/await}{/key}
         </section>
       {/if}
       {#if terminal}
@@ -884,7 +886,7 @@
             <button onclick={() => (terminal = null)} aria-label="close the terminal">close</button>
           </header>
           {#key terminal.job}
-            <TerminalView {sessionId} jobId={terminal.job} onjob={(found) => terminal && (terminal.command = found.command)} />
+            {#await terminalView() then TerminalView}<TerminalView {sessionId} jobId={terminal.job} onjob={(found) => terminal && (terminal.command = found.command)} />{/await}
           {/key}
         </section>
       {/if}
@@ -916,21 +918,23 @@
         <span>changes</span>
         <button onclick={closeSheet} aria-label="close the changes">close</button>
       </header>
-      <DiffClient
-        {sessionId}
-        workspace={session?.workspace ?? ''}
-        turn={{ turnId: open.turnId, from: open.from }}
-        scope={open.scope}
-        onscope={(scope) => (shown = { ...open, scope })}
-        jump={open.jump}
-        keyOf={(path, change) => `${windowId}#${path}#${change}`}
-      />
+      {#await diffClient() then DiffClient}
+        <DiffClient
+          {sessionId}
+          workspace={session?.workspace ?? ''}
+          turn={{ turnId: open.turnId, from: open.from }}
+          scope={open.scope}
+          onscope={(scope) => (shown = { ...open, scope })}
+          jump={open.jump}
+          keyOf={(path, change) => `${windowId}#${path}#${change}`}
+        />
+      {/await}
     </section>
   {/if}
 </div>
 
 {#if question}
-  <CdDialog {question} onclose={closeQuestion} onno={answerNo} />
+  {#await cdDialog() then CdDialog}<CdDialog {question} onclose={closeQuestion} onno={answerNo} />{/await}
 {/if}
 
 {#snippet tools()}

@@ -1,20 +1,12 @@
 <script lang="ts">
   import { mount, untrack, type Component } from 'svelte';
   import { windowData, type Board, type Window, type WindowType } from '../board.svelte';
-  import ExtensionsNode from '../nodes/ExtensionsNode.svelte';
-  import AgentsNode from '../nodes/AgentsNode.svelte';
-  import ArtifactNode from '../nodes/ArtifactNode.svelte';
   import ChipNode from '../nodes/ChipNode.svelte';
+  import { loaders, type Eager } from '../nodes/loaders';
   import NoteNode from '../nodes/NoteNode.svelte';
-  import PtyNode from '../nodes/PtyNode.svelte';
-  import SettingsNode from '../nodes/SettingsNode.svelte';
-  import ReviewNode from '../nodes/ReviewNode.svelte';
   import SessionNode from '../nodes/SessionNode.svelte';
-  import ShellCommandNode from '../nodes/ShellCommandNode.svelte';
-  import TerminalNode from '../nodes/TerminalNode.svelte';
-  import TraceNode from '../nodes/TraceNode.svelte';
-  import UsageNode from '../nodes/UsageNode.svelte';
   import { hosted } from './hosts';
+  import LazyWindow from './LazyWindow.svelte';
 
   // Where a window shows: a tile, a tab, a spot on a canvas. The window is
   // mounted once (hosts.ts) and carried from slot to slot, so moving it
@@ -23,21 +15,8 @@
   // canvas left empty until it goes back.
   let { board, window, tile, over = false }: { board: Board; window: string; tile?: string; over?: boolean } = $props();
 
-  const components: Record<WindowType, Component<any>> = {
-    session: SessionNode,
-    review: ReviewNode,
-    terminal: TerminalNode,
-    command: ShellCommandNode,
-    trace: TraceNode,
-    agents: AgentsNode,
-    extensions: ExtensionsNode,
-    usage: UsageNode,
-    artifact: ArtifactNode,
-    chip: ChipNode,
-    note: NoteNode,
-    pty: PtyNode,
-    settings: SettingsNode,
-  };
+  // A chat, a note and a chip are there from the start; every other window loads on first use (nodes/loaders.ts).
+  const eager: Record<Eager, Component<any>> = { session: SessionNode, note: NoteNode, chip: ChipNode };
 
   const type = $derived(board.windows[window]?.type);
   /** Marked as the one keys act on, unless it is the only tile filling the board; a note marks itself. */
@@ -50,18 +29,18 @@
         // A closed window stays mounted until its host is swept, a frame later, still showing what it last held.
         let data: Window['data'] = owner.windows[id].data;
         const current = windowData(owner, id);
-        return mount(components[owner.windows[id].type], {
-          target,
-          props: {
-            id,
-            get data() {
-              return (data = current() ?? data);
-            },
-            get selected() {
-              return owner.selected === id;
-            },
+        const props = {
+          id,
+          get data() {
+            return (data = current() ?? data);
           },
-        });
+          get selected() {
+            return owner.selected === id;
+          },
+        };
+        const kind = owner.windows[id].type;
+        if (kind in eager) return mount(eager[kind as Eager], { target, props });
+        return mount(LazyWindow, { target, props: { load: loaders[kind as Exclude<WindowType, Eager>], props } });
       });
   }
 </script>
