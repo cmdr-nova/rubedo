@@ -36,7 +36,7 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
-      extension.ManagedPlugin(prepare),
+      extension.OwnedManagedPlugin(prepare),
     ],
     extension.no_initialise,
   )
@@ -69,30 +69,33 @@ type Plan {
 /// The warmer runs unlinked: closing it must not take the runtime down, and
 /// a crash in it must not either.
 fn prepare(
+  owner: extension.PreparationOwner,
   _db: store.Store,
   _session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  use #(inbox, close) <- result.map(
+  use started <- result.map(
     worker.start(
-      fn(ready) {
-        let inbox = process.new_subject()
-        process.send(ready, inbox)
-        serve(inbox, Warmer(None, 0, 0))
-      },
+      owner,
+      fn(running) { serve(running, Warmer(None, 0, 0)) },
       5000,
     )
     |> result.replace_error("the warmer did not start"),
   )
+  let inbox = started.inbox
   extension.Managed(
     ..extension.empty(),
     observe: fn(handle, event) { process.send(inbox, Observed(handle, event)) },
-    close: close,
+    close: started.close,
+    adopt: started.adopt,
   )
 }
 
-fn serve(inbox: Subject(Message), warmer: Warmer) -> Nil {
-  serve(inbox, step(inbox, warmer, process.receive_forever(inbox)))
+fn serve(running: worker.Running(Message), warmer: Warmer) -> Nil {
+  case worker.receive(running) {
+    Ok(message) -> serve(running, step(worker.inbox(running), warmer, message))
+    Error(Nil) -> Nil
+  }
 }
 
 fn step(inbox: Subject(Message), warmer: Warmer, message: Message) -> Warmer {

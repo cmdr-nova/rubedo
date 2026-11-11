@@ -416,7 +416,14 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
     ),
     healthy("working"),
   ]
-  let composed = composition.compose(extensions, ledger, "s", "/tmp")
+  let composed =
+    composition.compose(
+      extensions,
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
   |> should.equal(["working"])
@@ -454,6 +461,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
           extension.no_initialise,
         ),
       ],
+      extension.preparation_owner(process.self()),
       ledger,
       "s",
       "/tmp",
@@ -502,6 +510,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
           extension.no_initialise,
         ),
       ],
+      extension.preparation_owner(process.self()),
       ledger,
       "s",
       "/tmp",
@@ -533,6 +542,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
         module("first", "vent"),
         module("copycat", "vent"),
       ],
+      extension.preparation_owner(process.self()),
       ledger,
       "s",
       "/tmp",
@@ -767,4 +777,181 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   process.receive(closed, 100) |> should.equal(Ok("flaky"))
   process.receive(closed, 0) |> should.equal(Error(Nil))
   runtime.stop(host)
+}
+
+@external(erlang, "albedo_composition_ownership_test_support", "start")
+fn start_owned(preparer: process.Pid, runtime: process.Pid) -> process.Pid
+
+@external(erlang, "albedo_composition_ownership_test_support", "adopt")
+fn adopt_owned(resource: process.Pid) -> Result(Nil, String)
+
+@external(erlang, "albedo_composition_ownership_test_support", "close")
+fn close_owned(resource: process.Pid) -> Nil
+
+@external(erlang, "albedo_composition_ownership_test_support", "down")
+fn resource_down(resource: process.Pid) -> Bool
+
+@external(erlang, "albedo_composition_ownership_test_support", "kill")
+fn kill_preparer(preparer: process.Pid) -> Nil
+
+fn owned_plugin(
+  allocated: process.Subject(process.Pid),
+  adopted: process.Subject(String),
+  name: String,
+) -> extension.Plugin {
+  extension.OwnedManagedPlugin(fn(owner, _, _, _) {
+    let resource =
+      start_owned(extension.preparer(owner), extension.runtime_owner(owner))
+    process.send(allocated, resource)
+    Ok(
+      extension.Managed(
+        ..extension.empty(),
+        tools: [answering(name)],
+        close: fn() { close_owned(resource) },
+        adopt: fn() {
+          process.send(adopted, name)
+          adopt_owned(resource)
+        },
+      ),
+    )
+  })
+}
+
+pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let allocated = process.new_subject()
+  let adopted = process.new_subject()
+  let composed =
+    composition.compose(
+      [
+        extension.Extension(
+          "bundle",
+          "two owned plugins",
+          [],
+          [
+            owned_plugin(allocated, adopted, "first"),
+            extension.OwnedManagedPlugin(fn(_, _, _, _) { Error("refused") }),
+          ],
+          extension.no_initialise,
+        ),
+      ],
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
+  let assert Ok(resource) = process.receive(allocated, 1000)
+  resource_down(resource) |> should.be_true
+  composition.adopt(composed) |> should.equal(Ok(Nil))
+  process.receive(adopted, 0) |> should.equal(Error(Nil))
+  store.close(ledger)
+}
+
+pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let allocated = process.new_subject()
+  let adopted = process.new_subject()
+  let composed =
+    composition.compose(
+      [
+        plugin_only("first", owned_plugin(allocated, adopted, "first")),
+        plugin_only(
+          "refuser",
+          extension.ManagedPlugin(fn(_, _, _) {
+            Ok(
+              extension.Managed(..extension.empty(), adopt: fn() {
+                process.send(adopted, "refuser")
+                Error("refused")
+              }),
+            )
+          }),
+        ),
+        plugin_only("last", owned_plugin(allocated, adopted, "last")),
+      ],
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
+  let assert Ok(first) = process.receive(allocated, 1000)
+  let assert Ok(last) = process.receive(allocated, 1000)
+  let assert Error(reason) = composition.adopt(composed)
+  string.contains(reason, "refuser") |> should.be_true
+  process.receive(adopted, 1000) |> should.equal(Ok("first"))
+  process.receive(adopted, 1000) |> should.equal(Ok("refuser"))
+  process.receive(adopted, 0) |> should.equal(Error(Nil))
+  resource_down(first) |> should.be_true
+  resource_down(last) |> should.be_true
+  store.close(ledger)
+}
+
+pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let allocated = process.new_subject()
+  let adopted = process.new_subject()
+  let dependent =
+    plugin_only("dependent", owned_plugin(allocated, adopted, "other"))
+  let composed =
+    composition.compose(
+      [
+        healthy("claimed"),
+        plugin_only("collision", owned_plugin(allocated, adopted, "claimed")),
+        extension.Extension(..dependent, requires: ["missing"]),
+      ],
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
+  let assert Ok(collision) = process.receive(allocated, 1000)
+  let assert Ok(dependent) = process.receive(allocated, 1000)
+  composition.adopt(composed) |> should.equal(Ok(Nil))
+  process.receive(adopted, 0) |> should.equal(Error(Nil))
+  resource_down(collision) |> should.be_true
+  resource_down(dependent) |> should.be_true
+  store.close(ledger)
+}
+
+/// Killing preparation while its next plugin is blocked loses accumulated
+/// values. The resource must end without a returned composition to close.
+pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let allocated = process.new_subject()
+  let adopted = process.new_subject()
+  let gated = process.new_subject()
+  let runtime = process.self()
+  let preparer =
+    process.spawn_unlinked(fn() {
+      let gate = process.new_subject()
+      let _ =
+        composition.compose(
+          [
+            extension.Extension(
+              "bundle",
+              "gated second plugin",
+              [],
+              [
+                owned_plugin(allocated, adopted, "first"),
+                extension.OwnedManagedPlugin(fn(_, _, _, _) {
+                  process.send(gated, Nil)
+                  process.receive_forever(gate)
+                  Ok(extension.empty())
+                }),
+              ],
+              extension.no_initialise,
+            ),
+          ],
+          extension.preparation_owner(runtime),
+          ledger,
+          "s",
+          "/tmp",
+        )
+      Nil
+    })
+  let assert Ok(resource) = process.receive(allocated, 1000)
+  process.receive(gated, 1000) |> should.equal(Ok(Nil))
+  kill_preparer(preparer)
+  resource_down(resource) |> should.be_true
+  process.receive(adopted, 0) |> should.equal(Error(Nil))
+  store.close(ledger)
 }

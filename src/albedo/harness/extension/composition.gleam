@@ -38,6 +38,7 @@ pub opaque type Composition {
 /// composes without it.
 pub fn compose(
   selected: List(extension.Extension),
+  owner: extension.PreparationOwner,
   ledger: store.Store,
   session: String,
   workspace: String,
@@ -47,7 +48,7 @@ pub fn compose(
     list.fold(selected, empty, fn(composed, candidate) {
       let #(static, load_failures) = split(loaded(candidate, workspace))
       let #(managed, prepare_failures) = case load_failures {
-        [] -> split(prepare([candidate], ledger, session, workspace))
+        [] -> split(prepare([candidate], owner, ledger, session, workspace))
         _ -> #([], [])
       }
       let failures = list.append(load_failures, prepare_failures)
@@ -200,6 +201,25 @@ pub fn value(prepared: extension.Prepared) -> extension.Managed {
 /// Release every managed resource, newest first.
 pub fn close(composition: Composition) -> Nil {
   close_prepared(composition.managed)
+}
+
+/// Hand each managed contribution to the runtime in preparation order.
+/// On the first refusal, close the entire composition newest first.
+pub fn adopt(composition: Composition) -> Result(Nil, String) {
+  let adopted =
+    list.try_each(composition.managed, fn(item) {
+      protect.guarded(item.value.adopt)
+      |> result.map_error(fn(reason) {
+        "extension " <> item.extension <> " refused adoption: " <> reason
+      })
+    })
+  case adopted {
+    Ok(Nil) -> Ok(Nil)
+    Error(reason) -> {
+      close_prepared(composition.managed)
+      Error(reason)
+    }
+  }
 }
 
 /// Every contribution's observer, in registry order, each guarded: these run
@@ -355,19 +375,23 @@ pub fn routes(composition: Composition) -> List(extension.Route) {
 /// resources it started itself.
 pub fn prepare(
   installed: List(extension.Extension),
+  owner: extension.PreparationOwner,
   ledger: store.Store,
   session: String,
   workspace: String,
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
   extension.plugin_values(installed, fn(name, plugin) {
     case plugin {
-      extension.ManagedPlugin(run) -> Ok(#(name, run))
+      extension.ManagedPlugin(run) ->
+        Ok(#(name, fn() { run(ledger, session, workspace) }))
+      extension.OwnedManagedPlugin(run) ->
+        Ok(#(name, fn() { run(owner, ledger, session, workspace) }))
       _ -> Error(Nil)
     }
   })
   |> list.map(fn(item) {
     let #(name, run) = item
-    case protect.guarded(fn() { run(ledger, session, workspace) }) {
+    case protect.guarded(run) {
       Ok(value) -> Ok(extension.Prepared(name, value))
       Error(error) -> Error(broken(name, "it failed to prepare: " <> error))
     }

@@ -29,10 +29,12 @@ const base_instructions =
 /// Compose one session. `selected = None` reads the persisted selection; a
 /// reload may supply a selection explicitly. `reload.reload` saves desired
 /// intent before applying it; failed application keeps that intent for retry.
-/// `required` names the extensions that must come out working. The caller owns
-/// the result's lifecycle.
+/// `required` names the extensions that must come out working. Resources the
+/// composition allocates belong to `owner`'s preparer until the runtime adopts
+/// it; the caller closes a result it does not hand to the runtime.
 pub fn build_cached(
   inventory: session_catalog.Inventory,
+  owner: extension.PreparationOwner,
   id: String,
   cwd: String,
   selected: Option(List(extension.Extension)),
@@ -53,7 +55,7 @@ pub fn build_cached(
         id,
       )
   })
-  let composed = composition.compose(selected, inventory.ledger, id, cwd)
+  let composed = composition.compose(selected, owner, inventory.ledger, id, cwd)
   // A session opening on its own composes around whatever is broken, but an
   // extension the caller just asked for, and one a change must not break,
   // fail here instead of going quiet.
@@ -321,7 +323,7 @@ pub fn composed(
           ..state,
           preparing: dict.delete(state.preparing, id),
         )
-      case prepared {
+      case result.try(prepared, adopted) {
         Error(reason) -> {
           preparation_failed(work, reason)
           state
@@ -378,6 +380,18 @@ pub fn composed(
       state
     }
   }
+}
+
+/// The runtime takes the composition's resources from its preparation; a
+/// refused adoption has already closed the whole composition.
+pub fn adopted(
+  cached: runtime_state.Cached,
+) -> Result(runtime_state.Cached, String) {
+  composition.adopt(cached.composition)
+  |> result.replace(cached)
+  |> result.map_error(fn(reason) {
+    "could not take over prepared extensions: " <> reason
+  })
 }
 
 fn preparation_failed(work: runtime_state.PreparedWork, reason: String) -> Nil {

@@ -254,6 +254,7 @@ pub fn start_with_config(
         spare_demand: clock.monotonic_ms(),
         warming: dict.new(),
         retired_spares: [],
+        unconfirmed_spares: 0,
         spare_retry: False,
         stopping: dict.new(),
         failed_stops: dict.new(),
@@ -263,7 +264,14 @@ pub fn start_with_config(
         commands: dict.new(),
         detaching: False,
         deferred: dict.new(),
+        working: dict.new(),
       ))
+      // Admitted workers are monitored; their exits arrive beside messages.
+      |> actor.selecting(
+        process.new_selector()
+        |> process.select(subject)
+        |> process.select_monitors(runtime_state.WorkerExited),
+      )
       |> actor.returning(runtime_state.Runtime(subject, ledger, installed)),
     )
   })
@@ -663,10 +671,10 @@ fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
         && state.observing == 0
         && dict.size(state.warming) == 0
       {
-        True -> {
-          boot.shutdown(state, reply)
-          actor.continue(runtime_state.State(..state, closing: True))
-        }
+        True ->
+          actor.continue(
+            runtime_state.State(..boot.shutdown(state, reply), closing: True),
+          )
         False -> actor.continue(state)
       }
     _ -> actor.continue(state)
@@ -837,6 +845,8 @@ fn serve(
       continue(boot.boot_next(runtime_state.State(..state, spare_retry: False)))
     runtime_state.SpareReady(ticket, result) ->
       continue(boot.spare_ready(state, ticket, result) |> boot.boot_next)
+    runtime_state.SpareAbandoned(ticket) ->
+      continue(boot.spare_abandoned(state, ticket) |> boot.boot_next)
     runtime_state.SpareStopped(ticket, spare, outcome) -> {
       case outcome {
         Error(reason) -> io.println_error("spare stop: " <> reason)
@@ -974,9 +984,22 @@ fn serve(
         )
         |> boot.boot_next,
       )
-    runtime_state.Reloaded(id, generation, previous, outcome, reply) ->
+    runtime_state.Recomposed(id, generation, previous, outcome, reply) ->
       continue(
-        reload.reloaded(state, id, generation, previous, outcome, reply)
+        reload.recomposed(state, id, generation, previous, outcome, reply)
+        |> boot.boot_next,
+      )
+    runtime_state.Rebound(id, generation, candidate, previous, outcome, reply) ->
+      continue(
+        reload.rebound_kernel(
+          state,
+          id,
+          generation,
+          candidate,
+          previous,
+          outcome,
+          reply,
+        )
         |> boot.boot_next,
       )
     runtime_state.ObserveComposition(home, id, reply) ->
@@ -1236,6 +1259,27 @@ fn serve(
         boot.reattached(state, id, generation, cached, result, reply)
         |> boot.boot_next,
       )
+    // The worker waits for `settled` so whatever its result carries always
+    // has an owner: the runtime once handled, else the worker's own release.
+    runtime_state.Finished(ticket, result, settled) ->
+      case boot.finish(state, ticket) {
+        Ok(state) -> {
+          let next = serve(state, result)
+          process.send(settled, Nil)
+          next
+        }
+        Error(Nil) -> {
+          process.send(settled, Nil)
+          continue(state)
+        }
+      }
+    runtime_state.WorkerExited(down) ->
+      case boot.exited(state, down) {
+        Ok(#(state, abandoned)) -> serve(state, abandoned)
+        Error(Nil) -> continue(state)
+      }
+    runtime_state.Abandoned(request, reason) ->
+      continue(boot.abandoned(state, request, reason) |> boot.boot_next)
   }
 }
 

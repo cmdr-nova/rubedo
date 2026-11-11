@@ -198,9 +198,9 @@ pub type BootRequest {
     previous: Option(Session),
     answer: fn(Result(KernelUpgrade, String)) -> Nil,
   )
-  /// Recompose from the saved desired selection, keeping the live kernel
-  /// where its modules allow; `active_strategy` is the compaction the
-  /// running composition has, which the new one must not silently drop.
+  /// Compose the saved desired selection beside the loaded one, touching no
+  /// kernel; `active_strategy` is the compaction the running composition
+  /// has, which the new one must not silently drop.
   RecomposeDesired(
     id: String,
     generation: Reference,
@@ -211,6 +211,22 @@ pub type BootRequest {
   )
   /// Swap the stale kernel an open found; the opener waits in `booting`.
   SwapStale(id: String, generation: Reference, cached: Cached, session: Session)
+  /// Keep, rebind, or swap the live kernel over an adopted reload
+  /// candidate. The worker borrows both compositions; only the runtime
+  /// publishes or closes them.
+  ApplyReload(
+    id: String,
+    generation: Reference,
+    candidate: Cached,
+    previous: Option(Session),
+    reply: Subject(Application),
+  )
+}
+
+/// An admitted worker the runtime monitors. `abandoned` is what the runtime
+/// handles in place of a result if the worker exits without reporting.
+pub type Work {
+  Work(pid: process.Pid, monitor: process.Monitor, abandoned: Message)
 }
 
 pub type StopAction {
@@ -272,6 +288,8 @@ pub type State {
     /// False admits a warmup result; True retires it or tracks cleanup.
     warming: Dict(Reference, Bool),
     retired_spares: List(python.Spare),
+    /// Unknown warmup allocations retain their budget until runtime exit.
+    unconfirmed_spares: Int,
     spare_retry: Bool,
     /// Reserved until stop confirmation; separate from boot admission.
     stopping: Dict(String, Stopping),
@@ -288,6 +306,8 @@ pub type State {
     /// booting, attaching, or being swapped, newest first: each runs once the
     /// kernel settles, so it never races a kernel on its way in.
     deferred: Dict(String, List(Message)),
+    /// Admitted workers by ticket, until their result or exit settles them.
+    working: Dict(Reference, Work),
   )
 }
 
@@ -300,6 +320,7 @@ pub type Message {
   Prepare(String, String, fn(Result(Prepared, python.Error)) -> Nil)
   FillSpares
   SpareReady(Reference, Result(python.Spare, python.Error))
+  SpareAbandoned(ticket: Reference)
   SpareStopped(Reference, python.Spare, Result(Nil, String))
   SpareAvailable(Subject(Bool))
   /// Whether kernels should be released now, answered through the callback.
@@ -328,11 +349,21 @@ pub type Message {
   )
   Reload(String, String, selection.Change, Subject(Application))
   ReloadDesired(String, String, Subject(Application))
-  Reloaded(
+  /// A reload's candidate composition, not yet adopted.
+  Recomposed(
     String,
     Reference,
     Option(Session),
-    Result(#(Cached, Option(Session)), String),
+    Result(Cached, String),
+    Subject(Application),
+  )
+  /// The kernel after a reload applied its adopted candidate.
+  Rebound(
+    String,
+    Reference,
+    Cached,
+    Option(Session),
+    Result(Option(Session), python.Error),
     Subject(Application),
   )
   Summaries(String, Subject(Result(List(extension.Summary), String)))
@@ -372,6 +403,15 @@ pub type Message {
     Result(Option(Session), python.Error),
     Subject(Nil),
   )
+  /// A worker's result under its admission ticket. The worker waits for
+  /// `settled`, sent once the runtime has accepted or released what the
+  /// result carries, before it may exit.
+  Finished(ticket: Reference, result: Message, settled: Subject(Nil))
+  /// A monitored process ended; admitted workers are found by monitor.
+  WorkerExited(process.Down)
+  /// Kernel work whose worker exited without reporting: what it did to the
+  /// session's kernel is unknown.
+  Abandoned(request: BootRequest, reason: String)
 }
 
 /// A kernel's origin is news once: the first session to take it tells the
@@ -454,12 +494,6 @@ pub fn current_waiters(
 pub fn generation_over(state: State, id: String) -> State {
   State(..state, booting: dict.delete(state.booting, id))
   |> replay(id)
-}
-
-pub fn owner_alive(subject: Subject(Message)) -> Bool {
-  process.subject_owner(subject)
-  |> result.map(process.is_alive)
-  |> result.unwrap(False)
 }
 
 pub fn defer(state: State, id: String, message: Message) -> State {

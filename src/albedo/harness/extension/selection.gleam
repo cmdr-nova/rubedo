@@ -546,7 +546,9 @@ pub fn summaries(
         list.contains(defaults, ext.name),
         list.any(ext.plugins, fn(plugin) {
           case plugin {
-            extension.ContextPlugin(_) | extension.ManagedPlugin(_) -> True
+            extension.ContextPlugin(_)
+            | extension.ManagedPlugin(_)
+            | extension.OwnedManagedPlugin(_) -> True
             _ -> False
           }
         }),
@@ -559,7 +561,8 @@ pub fn summaries(
           case plugin {
             extension.ContextPlugin(_) -> "context"
             extension.ToolPlugin(_, _, _, _) -> "tool"
-            extension.ManagedPlugin(_) -> "managed"
+            extension.ManagedPlugin(_) | extension.OwnedManagedPlugin(_) ->
+              "managed"
             extension.CommandPlugin(_) -> "commands"
             extension.CompactionPlugin(_) -> "compaction"
             extension.NotesPlugin(_) -> "notes"

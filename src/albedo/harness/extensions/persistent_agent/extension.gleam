@@ -10,6 +10,9 @@
 //// each answering a note that names its days. When they outgrow
 //// `memoryTokens` the oldest are consolidated, still in the agent's voice.
 //// There is no notes layer: the newest memory ends with what is still open.
+////
+//// The former honours runtime death at its next receive. A synchronous form
+//// call can delay that receive, so owner cleanup has no hard deadline.
 
 import albedo/daemon/conversation
 import albedo/daemon/note
@@ -28,7 +31,7 @@ import albedo/text_scalars
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process
 import gleam/int
 import gleam/io
 import gleam/list
@@ -86,7 +89,7 @@ pub fn extension() -> extension.Extension {
         },
         False,
       )),
-      extension.ManagedPlugin(prepare_former),
+      extension.OwnedManagedPlugin(prepare_former),
       extension.CleanPlugin(graph.forget_session),
     ],
     graph.initialise,
@@ -820,30 +823,33 @@ type Heard {
 /// the session's background call. It runs unlinked: a failure only costs a
 /// memory the fold writes later from the rows.
 fn prepare_former(
+  owner: extension.PreparationOwner,
   ledger: store.Store,
   session: String,
   _workspace: String,
 ) -> Result(extension.Managed, String) {
-  use #(inbox, close) <- result.map(
+  use started <- result.map(
     worker.start(
-      fn(ready) {
-        let inbox = process.new_subject()
-        process.send(ready, inbox)
-        listen(inbox, Former(ledger, session, None))
-      },
+      owner,
+      fn(running) { listen(running, Former(ledger, session, None)) },
       5000,
     )
     |> result.replace_error("the memory former did not start"),
   )
+  let inbox = started.inbox
   extension.Managed(
     ..extension.empty(),
     observe: fn(handle, event) { process.send(inbox, Heard(handle, event)) },
-    close: close,
+    close: started.close,
+    adopt: started.adopt,
   )
 }
 
-fn listen(inbox: Subject(Heard), former: Former) -> Nil {
-  listen(inbox, hear(former, process.receive_forever(inbox)))
+fn listen(running: worker.Running(Heard), former: Former) -> Nil {
+  case worker.receive(running) {
+    Ok(heard) -> listen(running, hear(former, heard))
+    Error(Nil) -> Nil
+  }
 }
 
 fn hear(former: Former, heard: Heard) -> Former {

@@ -249,6 +249,28 @@ pub fn retire(
   })
 }
 
+/// Stop whatever the session's kernel became after kernel work ended without
+/// reporting: the handle that work was given, if any, then the recorded
+/// kernel. `after` runs once the stop has been attempted. An unconfirmed stop
+/// fences the session through `failed_stops` until a later stop confirms.
+pub fn reconcile(
+  state: runtime_state.State,
+  id: String,
+  known: Option(runtime_state.Session),
+  after: fn() -> Nil,
+) -> runtime_state.State {
+  let owner = state.ledger
+  enqueue_stop(state, id, reference.new(), runtime_state.RetireKernel, fn() {
+    case known {
+      Some(session) -> drop_kernel("kernel work without a result", session)
+      None -> Nil
+    }
+    let stopped = python.stop_recorded(owner, id)
+    after()
+    stopped
+  })
+}
+
 fn enqueue_stop(
   state: runtime_state.State,
   id: String,

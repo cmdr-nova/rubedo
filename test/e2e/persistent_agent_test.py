@@ -140,6 +140,46 @@ class PersistentAgentTests(Scenario):
         )
         self.assertEqual(pending, [("MEMORY-1: what i lived",)])
 
+    def test_the_former_survives_a_kernel_restart_and_stops_when_disabled(self):
+        # The former is a BEAM process, so no pid records it; a formed
+        # memory is the observable effect. A kernel restart drops the
+        # kernel and keeps the composition, so forming must continue.
+        # Disabling the extension retires the composition, so no new
+        # memory forms from later turns.
+        self.start(SETTINGS)
+        self.select("persistent-agent")
+        self.turn("first " + LONG)
+        self.await_formations(1)
+
+        with self.app.api(f"/sessions/{self.session}/kernel/restart", {}) as response:
+            json.load(response)
+        self.turn("second " + LONG)
+        self.await_formations(2)
+
+        route = f"/sessions/{self.session}?view=configuration"
+        with self.app.api(route) as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        self.app.api(
+            route,
+            {"selection": {"extensions": {"persistent-agent": False}}},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ).close()
+        with self.app.api(
+            f"/sessions/{self.session}/reload", {"target": "session"}
+        ) as response:
+            self.assertEqual(json.load(response)["session"]["state"], "applied")
+        self.turn("third " + LONG)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            self.assertEqual(
+                len(self.formations()),
+                2,
+                "a memory formed after persistent-agent was disabled",
+            )
+            time.sleep(0.1)
+
     def test_a_fold_shows_memories_as_the_agents_own_turns_without_notes(self):
         self.start(SETTINGS)
         self.select("persistent-agent")

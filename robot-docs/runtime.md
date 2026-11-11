@@ -251,6 +251,16 @@ Do not move projection policy into an opaque Erlang map or reconstruct output
 from replay events. The [session attachment contract](sessions.md) defines
 cursor consistency, commit replacement, and reference lifetimes.
 
+## preparation ownership
+
+Session preparation allocates extension resources in scheduler workers, away from the runtime actor. Owned resources carry their cleanup with them from birth. A resource process monitors the preparation process and the runtime before it reports readiness, opens a port, starts a worker, or calls back into the store. Before adoption, either process exiting for any reason ends the resource, and the resource processes no session events. The runtime adopts a composition through `composition.adopt` before it publishes the composition or records it as a reload candidate. Adoption is a bounded control call to each resource. The resource answers only the runtime that owns it, drops the preparer monitor, and keeps the runtime monitor. The runtime publishes nothing from a composition whose adoption fails. It closes that whole composition, newest first.
+
+After adoption, preparer exit is irrelevant. Runtime death ends each adopted resource at its next lifecycle receive point. Explicit close ends it sooner, and close is safe when repeated or raced with owner death. Release, reset, and reopen keep the composition and its resources. Forget, delete, composition replacement, and runtime stop close them. Kernel ownership does not change: kernels and spares belong to the store and their custodians, not to the preparation process, and a composition closing never ends a kernel by itself.
+
+The guarantee has limits. A resource blocked in a synchronous business call, a background provider call in the warmer or the memory former, notices runtime death when that call returns. There is no hard deadline while such a call blocks. Closing an MCP stdio client closes its port. The contract does not claim that arbitrary OS grandchildren of a server exit, and it does not roll back a remote effect a resource already made. Adoption itself is a local mailbox exchange with a five second bound. It runs before business events, so it never waits on network readiness.
+
+Legacy `ManagedPlugin` callbacks get none of this by default. The host closes only the `Managed` values a callback returns. See [extensions](extensions.md#contribute-plugins) for the two plugin contracts and the converted built-ins.
+
 ## session diagnostics
 
 `daemon/session_diagnostics.gleam` owns named facts from `session_state.State`

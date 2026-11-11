@@ -335,6 +335,55 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
+    def test_the_warmer_survives_a_kernel_restart_and_ends_when_disabled(self):
+        # The warm worker is a BEAM process, so no pid records it; its
+        # pings are the observable effect. A kernel restart drops the
+        # kernel and keeps the composition, so pings must continue.
+        # Disabling warm retires that composition, so they must stop
+        # even though the child still runs.
+        parent, child = self.swarm()
+        wait_for(lambda: self.pings(self.requests("/parent/")) or None)
+
+        self.api(f"/sessions/{parent}/kernel/restart", {})
+        self.app.idle(parent)
+        # A fresh turn after the restart gets a fresh warming budget, so
+        # a ping repeating it proves the worker still runs; the spent
+        # budget of the turn before the restart cannot mask its death.
+        self.app.prompt(parent, "real work now").close()
+        self.app.idle(parent)
+        turn = self.turns("/parent/")[-1]
+        wait_for(
+            lambda: (
+                [
+                    ping
+                    for ping in self.pings(self.requests("/parent/"))
+                    if ping == {**turn, "max_output_tokens": PING_TOKENS}
+                ]
+                or None
+            )
+        )
+
+        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+            json.load(response)
+            revision = response.headers["ETag"]
+        with self.app.api(
+            f"/sessions/{parent}?view=configuration",
+            {"selection": {"extensions": {"warm": False}}},
+            method="PATCH",
+            headers={"If-Match": revision},
+        ) as response:
+            self.assertFalse(
+                json.load(response)["session"]["selection"]["effective"]["extensions"][
+                    "warm"
+                ]
+            )
+        self.api(f"/sessions/{parent}/reload", {"target": "session"})
+        settled = len(self.pings(self.requests("/parent/")))
+        time.sleep(fast_seconds(QUIET_SECONDS))
+        self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
+
+    # exclusive: writes daemon-wide cache TTL and warmer settings
+    @exclusive
     def test_pings_repeat_the_last_request_and_stop_at_the_budget(self):
         parent, child = self.swarm()
         before = self.history(parent)

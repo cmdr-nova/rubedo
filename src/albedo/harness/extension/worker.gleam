@@ -1,38 +1,168 @@
-//// Startup for the warmer and memory former raw workers.
-//// Returned errors and close confirm termination. Abrupt death of the calling
-//// preparation process is outside this contract.
+//// Owned startup for the warmer and memory former raw workers.
+//// Business messages wait for runtime adoption. Runtime death ends the worker
+//// at its next receive. Synchronous form or ping work has no hard deadline.
+//// Returned startup errors and close confirm termination of the exact worker.
 
-import gleam/erlang/process.{type Pid, type Subject}
+import albedo/actor_call
+import albedo/harness/extension
+import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/result
+
+/// The worker process's own view of its inbox and lifetime.
+pub opaque type Running(message) {
+  Running(
+    inbox: Subject(message),
+    control: Subject(Control),
+    runtime: Pid,
+    monitor: Monitor,
+  )
+}
+
+/// What the preparation returns in its `Managed`: where events go, the
+/// runtime's adoption call, and a close that confirms the worker is gone.
+pub type Started(message) {
+  Started(
+    inbox: Subject(message),
+    adopt: fn() -> Result(Nil, String),
+    close: fn() -> Nil,
+  )
+}
+
+type Control {
+  Adopt(Pid, Subject(Result(Nil, String)))
+}
+
+type Lifecycle {
+  Control(Control)
+  OwnerDown
+}
+
+type Next(message) {
+  Business(message)
+  Lifecycle(Lifecycle)
+}
 
 type Startup(message) {
-  Ready(Subject(message))
+  Ready(Subject(message), Subject(Control))
   Stopped
 }
 
-/// `start` sends its inbox once, before entering its existing receive loop.
-/// The worker is unlinked and does not retain its preparation caller as owner.
+/// Adoption is a mailbox round trip to an idle worker, never I/O.
+const adopt_ms = 5000
+
+/// Starts a worker that watches `owner`'s preparer and runtime before it
+/// reports ready, and calls `run` only once the runtime adopts it.
 pub fn start(
-  start: fn(Subject(Subject(message))) -> Nil,
+  owner: extension.PreparationOwner,
+  run: fn(Running(message)) -> Nil,
   wait_ms: Int,
-) -> Result(#(Subject(message), fn() -> Nil), Nil) {
+) -> Result(Started(message), Nil) {
   let ready = process.new_subject()
-  let pid = process.spawn_unlinked(fn() { start(ready) })
+  let pid =
+    process.spawn_unlinked(fn() {
+      let runtime = extension.runtime_owner(owner)
+      let monitor = process.monitor(runtime)
+      let preparer = process.monitor(extension.preparer(owner))
+      let running =
+        Running(process.new_subject(), process.new_subject(), runtime, monitor)
+      process.send(ready, Ready(running.inbox, running.control))
+      await_adoption(running, preparer, run)
+    })
   let monitor = process.monitor(pid)
   let outcome =
     process.new_selector()
-    |> process.select_map(ready, Ready)
+    |> process.select_map(ready, fn(message) { message })
     |> process.select_specific_monitor(monitor, fn(_) { Stopped })
     |> process.selector_receive(wait_ms)
   process.demonitor_process(monitor)
   case outcome {
-    Ok(Ready(inbox)) -> Ok(#(inbox, fn() { close(pid) }))
+    Ok(Ready(inbox, control)) ->
+      Ok(Started(inbox, fn() { adopt(control) }, fn() { close(pid) }))
     _ -> {
       close(pid)
-      // Ready precedes this worker's DOWN, so no reply can arrive after
-      // this drain. The subject belongs only to this startup attempt.
+      // Readiness precedes this worker's DOWN, so this drain is final.
       let _ = process.receive(ready, 0)
       Error(Nil)
     }
+  }
+}
+
+fn adopt(control: Subject(Control)) -> Result(Nil, String) {
+  let caller = process.self()
+  actor_call.try_call(control, adopt_ms, fn(reply) { Adopt(caller, reply) })
+  |> result.replace_error("the worker did not acknowledge adoption")
+  |> result.flatten
+}
+
+fn lifecycle(running: Running(message)) -> process.Selector(Lifecycle) {
+  process.new_selector()
+  |> process.select_map(running.control, Control)
+  |> process.select_specific_monitor(running.monitor, fn(_) { OwnerDown })
+}
+
+fn acknowledge(
+  running: Running(message),
+  caller: Pid,
+  reply: Subject(Result(Nil, String)),
+) -> Bool {
+  case caller == running.runtime && process.is_alive(running.runtime) {
+    True -> True
+    False -> {
+      process.send(reply, Error("only the live runtime may adopt the worker"))
+      False
+    }
+  }
+}
+
+fn await_adoption(
+  running: Running(message),
+  preparer: Monitor,
+  run: fn(Running(message)) -> Nil,
+) -> Nil {
+  case
+    lifecycle(running)
+    |> process.select_specific_monitor(preparer, fn(_) { OwnerDown })
+    |> process.selector_receive_forever
+  {
+    OwnerDown -> Nil
+    Control(Adopt(caller, reply)) ->
+      case acknowledge(running, caller, reply) {
+        False -> await_adoption(running, preparer, run)
+        True -> {
+          process.demonitor_process(preparer)
+          process.send(reply, Ok(Nil))
+          run(running)
+        }
+      }
+  }
+}
+
+pub fn inbox(running: Running(message)) -> Subject(message) {
+  running.inbox
+}
+
+/// Next business message, or Error once the runtime is gone.
+pub fn receive(running: Running(message)) -> Result(message, Nil) {
+  // A queued business message must not hide an already observed owner death.
+  case process.is_alive(running.runtime) {
+    False -> Error(Nil)
+    True ->
+      case
+        lifecycle(running)
+        |> process.map_selector(Lifecycle)
+        |> process.select_map(running.inbox, Business)
+        |> process.selector_receive_forever
+      {
+        Business(message) -> Ok(message)
+        Lifecycle(OwnerDown) -> Error(Nil)
+        Lifecycle(Control(Adopt(caller, reply))) -> {
+          case acknowledge(running, caller, reply) {
+            True -> process.send(reply, Ok(Nil))
+            False -> Nil
+          }
+          receive(running)
+        }
+      }
   }
 }
 

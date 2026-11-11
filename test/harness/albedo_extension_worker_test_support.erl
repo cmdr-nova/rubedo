@@ -1,138 +1,200 @@
-%% Faults operate on renamed copies, never the running application's modules.
+%% Gates hold only renamed compiled copies at process/readiness boundaries.
 -module(albedo_extension_worker_test_support).
--export([failed_preparations/0, gated_spawn/1, timeout/2, send_ready/2, ready_subject/0, remember_monitor/1]).
+-export([ownership/0, startup_failures/0, gated_spawn/1, ready_subject/0,
+         gated_ready/2, startup_receive/2]).
 
-failed_preparations() ->
-    Helper = 'albedo@harness@extension@worker',
-    Copy = albedo_worker_fault_copy,
-    load_copy(Helper, Copy, helper),
-    try
-        lists:foreach(fun({Module, Function, Name}) ->
-            load_copy(Module, Name, caller),
-            try
-                lists:foreach(fun(Mode) -> attempt(Name, Function, Mode) end,
-                              [before_ready, ready_in_flight])
-            after unload(Name) end
-        end, [
-            {'albedo@harness@extensions@warm@extension', prepare,
-             albedo_warm_fault_copy},
-            {'albedo@harness@extensions@persistent_agent@extension', prepare_former,
-             albedo_former_fault_copy}
-        ]),
-        true
-    after unload(Copy) end.
+-define(WORKER, 'albedo@harness@extension@worker').
+-define(PROCESS, 'gleam@erlang@process').
+-define(EXTENSION, 'albedo@harness@extension').
 
-attempt(Module, Function, Mode) ->
-    Controller = self(),
-    {Caller, CallerMonitor} = spawn_monitor(fun() ->
-        put(worker_fault_controller, Controller),
-        put(worker_fault_mode, Mode),
-        {error, _} = apply(Module, Function, [nil, <<"test">>, <<"/tmp">>]),
-        %% Check only this attempt's subject and monitor identities.
-        {error, nil} = 'gleam@erlang@process':'receive'(get(worker_fault_ready), 0),
-        lists:foreach(fun(Ref) ->
-            receive {'DOWN', Ref, process, _, _} -> error(stale_down)
-            after 0 -> ok end
-        end, get(worker_fault_monitors)),
-        Controller ! {finished, self()}
+ownership() ->
+    lists:foreach(fun lifetime/1,
+                  [preparer_normal, preparer_killed, runtime_before,
+                   runtime_after, adopted, wrong_caller, ordered]),
+    with_copy(fun() ->
+        lists:foreach(fun gated_death/1, [before_ready, after_ready])
     end),
-    Worker = receive {worker, Caller, Pid} -> Pid
-             after 1000 -> error(worker_not_spawned) end,
+    true.
+
+lifetime(Mode) ->
+    Controller = self(),
+    Runtime = spawn(fun runtime/0),
+    {Preparer, PreparationMonitor} = spawn_monitor(fun() ->
+        Owner = ?EXTENSION:preparation_owner(Runtime),
+        {ok, Started} = ?WORKER:start(Owner, fun(Running) -> serve(Running, Controller) end, 5000),
+        Controller ! {prepared, self(), Started},
+        receive finish -> ok end
+    end),
+    Started = receive {prepared, Preparer, Value} -> Value after 5000 -> error(no_preparation) end,
+    {started, Inbox, Adopt, Close} = Started,
+    {ok, Worker} = ?PROCESS:subject_owner(Inbox),
+    Monitor = monitor(process, Worker),
+    try
+        case Mode of
+            preparer_normal -> Preparer ! finish, down(PreparationMonitor, Preparer), down_normal(Monitor, Worker);
+            preparer_killed -> kill_wait(Preparer), down_normal(Monitor, Worker);
+            runtime_before -> kill_wait(Runtime), down_normal(Monitor, Worker), {error, _} = Adopt();
+            runtime_after ->
+                ok = adopt(Runtime, Adopt), kill_wait(Runtime), down_normal(Monitor, Worker);
+            adopted ->
+                ok = adopt(Runtime, Adopt),
+                Preparer ! finish, down(PreparationMonitor, Preparer),
+                ok = adopt(Runtime, Adopt),
+                ?PROCESS:send(Inbox, alive),
+                receive {business, Worker, alive} -> ok after 5000 -> error(not_alive) end;
+            wrong_caller ->
+                {error, _} = Adopt(),
+                ok = adopt(Runtime, Adopt);
+            ordered ->
+                ?PROCESS:send(Inbox, first), ?PROCESS:send(Inbox, second),
+                %% A refused lifecycle call proves the unadopted loop has run
+                %% past the queued business messages without consuming them.
+                {error, _} = Adopt(),
+                receive {business, Worker, _} -> error(ran_before_adoption) after 0 -> ok end,
+                ok = adopt(Runtime, Adopt),
+                receive {business, Worker, first} -> ok after 5000 -> error(first_missing) end,
+                receive {business, Worker, second} -> ok after 5000 -> error(second_missing) end
+        end,
+        Close(), false = is_process_alive(Worker), Close(),
+        {error, _} = Adopt()
+    after
+        kill_wait(Worker), kill_wait(Preparer), kill_wait(Runtime),
+        demonitor(Monitor, [flush]), demonitor(PreparationMonitor, [flush])
+    end.
+
+runtime() ->
+    receive
+        {adopt, Caller, Adopt} -> Caller ! {adopted, self(), Adopt()}, runtime()
+    end.
+
+adopt(Runtime, Adopt) ->
+    Runtime ! {adopt, self(), Adopt},
+    receive {adopted, Runtime, {ok, nil}} -> ok
+    after 5000 -> error(adoption_failed) end.
+
+serve(Running, Controller) ->
+    case ?WORKER:'receive'(Running) of
+        {ok, Message} -> Controller ! {business, self(), Message}, serve(Running, Controller);
+        {error, nil} -> nil
+    end.
+
+gated_death(Mode) ->
+    Controller = self(), Runtime = spawn(fun runtime/0),
+    {Preparer, PreparationMonitor} = spawn_monitor(fun() ->
+        put(controller, Controller), put(mode, Mode),
+        Owner = ?EXTENSION:preparation_owner(Runtime),
+        albedo_worker_fault_copy:start(Owner, fun(_) -> error(unadopted_run) end, 5000)
+    end),
+    Worker = receive {worker, Preparer, Pid} -> Pid after 5000 -> error(no_worker) end,
     Monitor = monitor(process, Worker),
     try
         case Mode of
             before_ready -> ok;
-            ready_in_flight ->
-                receive {ready, Worker} -> ok
-                after 1000 -> error(worker_not_ready) end
+            after_ready -> receive {ready, Worker} -> ok after 5000 -> error(no_ready) end
         end,
-        Caller ! settle,
-        receive {finished, Caller} -> ok
-        after 1000 -> error(startup_not_settled) end,
-        false = is_process_alive(Worker),
-        receive {'DOWN', Monitor, process, Worker, _} -> ok
-        after 1000 -> error(worker_not_terminated) end,
-        receive {'DOWN', CallerMonitor, process, Caller, normal} -> ok
-        after 1000 -> error(caller_failed) end
+        kill_wait(Preparer),
+        Worker ! release,
+        down_normal(Monitor, Worker)
     after
-        kill_wait(Worker), kill_wait(Caller),
-        demonitor(Monitor, [flush]), demonitor(CallerMonitor, [flush])
+        kill_wait(Worker), kill_wait(Preparer), kill_wait(Runtime),
+        demonitor(Monitor, [flush]), demonitor(PreparationMonitor, [flush])
+    end.
+
+startup_failures() ->
+    with_copy(fun() ->
+        lists:foreach(fun startup_failure/1, [before_ready, after_ready])
+    end),
+    true.
+
+startup_failure(Mode) ->
+    Controller = self(), Runtime = spawn(fun runtime/0),
+    {Preparer, PreparationMonitor} = spawn_monitor(fun() ->
+        put(controller, Controller), put(mode, Mode), put(fail_startup, true),
+        Owner = ?EXTENSION:preparation_owner(Runtime),
+        {error, nil} = albedo_worker_fault_copy:start(Owner, fun(_) -> error(unadopted_run) end, 5000),
+        {error, nil} = ?PROCESS:'receive'(get(ready_subject), 0),
+        Controller ! {failed_cleanly, self()}
+    end),
+    Worker = receive {worker, Preparer, Pid} -> Pid after 5000 -> error(no_worker) end,
+    Monitor = monitor(process, Worker),
+    try
+        case Mode of
+            before_ready -> ok;
+            after_ready -> receive {ready, Worker} -> ok after 5000 -> error(no_ready) end
+        end,
+        Preparer ! fail,
+        receive {failed_cleanly, Preparer} -> ok after 5000 -> error(startup_not_settled) end,
+        false = is_process_alive(Worker), down(Monitor, Worker), down(PreparationMonitor, Preparer)
+    after
+        kill_wait(Worker), kill_wait(Preparer), kill_wait(Runtime),
+        demonitor(Monitor, [flush]), demonitor(PreparationMonitor, [flush])
     end.
 
 ready_subject() ->
-    Subject = 'gleam@erlang@process':new_subject(),
-    put(worker_fault_ready, Subject),
-    Subject.
-
-remember_monitor(Pid) ->
-    Ref = 'gleam@erlang@process':monitor(Pid),
-    Previous = case get(worker_fault_monitors) of undefined -> []; X -> X end,
-    put(worker_fault_monitors, [Ref | Previous]),
-    Ref.
+    Subject = ?PROCESS:new_subject(), put(ready_subject, Subject), Subject.
 
 gated_spawn(Body) ->
-    Controller = get(worker_fault_controller),
-    Mode = get(worker_fault_mode),
-    Caller = self(),
+    Controller = get(controller), Mode = get(mode), Caller = self(),
     Pid = proc_lib:spawn(fun() ->
-        put(worker_fault_controller, Controller),
-        case Mode of
-            before_ready -> receive release -> Body() end;
-            ready_in_flight -> Body()
-        end
+        put(controller, Controller), put(mode, Mode), Body()
     end),
-    Controller ! {worker, Caller, Pid},
-    Pid.
+    Controller ! {worker, Caller, Pid}, Pid.
 
-timeout(_Selector, _Deadline) ->
-    receive settle -> {error, nil} end.
+gated_ready(Subject, Message) ->
+    case Message of
+        {ready, _, _} ->
+            case get(mode) of
+                before_ready -> receive release -> ok end;
+                after_ready -> ok
+            end,
+            ?PROCESS:send(Subject, Message),
+            get(controller) ! {ready, self()}, nil;
+        _ -> ?PROCESS:send(Subject, Message)
+    end.
 
-send_ready(Subject, Inbox) ->
-    'gleam@erlang@process':send(Subject, Inbox),
-    get(worker_fault_controller) ! {ready, self()},
-    nil.
+startup_receive(Selector, Timeout) ->
+    case get(controller) of
+        undefined -> gleam_erlang_ffi:select(Selector, Timeout);
+        _ ->
+            %% Hold start after readiness and before its returned value.
+            receive fail -> {error, nil} end
+    end.
 
-load_copy(Module, Name, Kind) ->
+with_copy(Run) ->
+    Module = ?WORKER, Name = albedo_worker_fault_copy,
     Beam = code:which(Module),
     Path = filename:join([filename:dirname(filename:dirname(Beam)),
                           "_gleam_artefacts", atom_to_list(Module) ++ ".abstr"]),
     {ok, Binary} = file:read_file(Path),
-    Forms = patch(binary_to_term(Binary), Module, Name, Kind),
+    Forms = patch(binary_to_term(Binary), Module, Name),
     {ok, Name, Code} = compile:forms(Forms, [binary, export_all, nowarn_export_all]),
-    {module, Name} = code:load_binary(Name, "worker-fault-test", Code).
+    {module, Name} = code:load_binary(Name, "worker-fault-test", Code),
+    try Run() after code:purge(Name), code:delete(Name) end.
 
-patch({attribute, Line, module, Module}, Module, Name, _) ->
-    {attribute, Line, module, Name};
-patch({call, L, {remote, R, {atom, A, 'gleam@erlang@process'},
-                          {atom, B, new_subject}}, []}, _, _, helper) ->
+patch({attribute, L, module, Module}, Module, Name) -> {attribute, L, module, Name};
+patch({call, L, {remote, R, {atom, A, ?PROCESS}, {atom, B, new_subject}}, []}, _, _) ->
     {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, ready_subject}}, []};
-patch({call, L, {remote, R, {atom, A, 'gleam@erlang@process'},
-                          {atom, B, monitor}}, Args}, Module, Name, helper) ->
-    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, remember_monitor}},
-     patch(Args, Module, Name, helper)};
-patch({call, L, {remote, R, {atom, A, proc_lib}, {atom, B, spawn}}, Args},
-      Module, Name, helper) ->
-    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gated_spawn}},
-     patch(Args, Module, Name, helper)};
-patch({call, L, {remote, R, {atom, A, gleam_erlang_ffi},
-                          {atom, B, select}}, [_, _] = Args}, Module, Name, helper) ->
-    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, timeout}},
-     patch(Args, Module, Name, helper)};
-patch({call, L, {remote, R, {atom, A, 'gleam@erlang@process'},
-                          {atom, B, send}}, Args}, Module, Name, caller) ->
-    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, send_ready}},
-     patch(Args, Module, Name, caller)};
-patch('albedo@harness@extension@worker', _, _, caller) -> albedo_worker_fault_copy;
-patch(Module, Module, Name, _) -> Name;
-patch(Tuple, Module, Name, Kind) when is_tuple(Tuple) ->
-    list_to_tuple([patch(X, Module, Name, Kind) || X <- tuple_to_list(Tuple)]);
-patch(List, Module, Name, Kind) when is_list(List) ->
-    [patch(X, Module, Name, Kind) || X <- List];
-patch(Value, _, _, _) -> Value.
+patch({call, L, {remote, R, {atom, A, proc_lib}, {atom, B, spawn}}, Args}, Module, Name) ->
+    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gated_spawn}}, patch(Args, Module, Name)};
+patch({call, L, {remote, R, {atom, A, ?PROCESS}, {atom, B, send}}, Args}, Module, Name) ->
+    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gated_ready}}, patch(Args, Module, Name)};
+patch({call, L, {remote, R, {atom, A, gleam_erlang_ffi}, {atom, B, select}}, [_, _] = Args}, Module, Name) ->
+    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, startup_receive}}, patch(Args, Module, Name)};
+patch(Module, Module, Name) -> Name;
+patch(Tuple, Module, Name) when is_tuple(Tuple) ->
+    list_to_tuple([patch(X, Module, Name) || X <- tuple_to_list(Tuple)]);
+patch(List, Module, Name) when is_list(List) -> [patch(X, Module, Name) || X <- List];
+patch(Value, _, _) -> Value.
+
+down_normal(Monitor, Pid) ->
+    receive
+        {'DOWN', Monitor, process, Pid, normal} -> ok;
+        {'DOWN', Monitor, process, Pid, Reason} -> error({worker_crashed, Reason})
+    after 5000 -> error({process_survived, Pid}) end.
+
+down(Monitor, Pid) ->
+    receive {'DOWN', Monitor, process, Pid, _} -> ok
+    after 5000 -> error({process_survived, Pid}) end.
 
 kill_wait(Pid) ->
-    Monitor = monitor(process, Pid),
-    exit(Pid, kill),
-    receive {'DOWN', Monitor, process, Pid, _} -> ok end.
-
-unload(Module) -> code:purge(Module), code:delete(Module).
+    Monitor = monitor(process, Pid), exit(Pid, kill), down(Monitor, Pid).

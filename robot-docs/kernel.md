@@ -787,8 +787,53 @@ reads the prepared one instead of repeating its discovery (a new child's
 creation reply observes its composition while the child prepares it). A handler that
 queues a request ends in `|> boot.boot_next` in `serve`; nothing spawns a
 kernel worker outside `start`. Each worker computes off the actor, then
-`deliver`s its message or, when the runtime stopped meanwhile, releases what
-it made (`work`). `runtime/state` names the generation lifecycle a request
+reports under an admission ticket the runtime recorded before the worker
+started (`work` in `boot.gleam`, `working` in `runtime/state`). The worker
+sends `Finished(ticket, result, settled)`, then waits for `settled` or for
+the runtime to go down. On runtime down it releases what it made itself:
+it closes a fresh composition, drops a booted kernel, or answers a reload
+reply as failed. The runtime handles a tracked `Finished` once, retires
+the ticket and its monitor, and only then sends `settled`. A `Finished`
+with an untracked ticket, a duplicate or a late copy, is acknowledged and
+its payload ignored. It never closes a composition the runtime already
+accepted. The actor receives monitor downs through its selector as
+`WorkerExited`. A tracked worker that exits without a result is settled
+from the `abandoned` message recorded at admission, so no admitted request
+waits on a worker that no longer exists and normal stop does not either.
+
+What an exit without a result means depends on the request. A compose
+worker's exit fails the session's open, prepare, and command waiters with
+an error, and the owned resources it prepared have already ended with
+their preparer. Resources a legacy `ManagedPlugin` allocated in that
+worker are not covered. An observation answers its reply with an error. An
+abandoned spare warmup retains its pool-budget reservation and disables further
+warmups until runtime restart. Its unknown custodian ends with the runtime;
+the reservation does not hold a scheduler slot or block normal stop. Returned
+startup errors retain the existing retry timer. A spare stop keeps the spare in the
+retired accounting. A kernel stop that never confirms becomes the
+failed-stops fence. Kernel boot, stale swap, attach, and upgrade exits are
+`Abandoned`: their effect on the kernel is unknown, so the runtime answers
+the waiters as unavailable, settles commands on the composition that is
+still valid, and reconciles through a recorded kernel stop instead of
+retrying or restoring a handle. A confirmed stop clears the record. A
+failed one fences the session. Shutdown's own worker reports
+`ShutdownComplete` with an error the same way.
+
+A reload runs in two admitted phases. The first composes the candidate
+and touches no kernel. The runtime adopts the candidate's resources,
+records it as the pending candidate, and queues `ApplyReload`. The second
+worker borrows both compositions and only rebinds, swaps, or drops the
+kernel. On success the runtime publishes the candidate and closes the old
+composition. On a recoverable failure it closes the candidate and keeps
+the previous state that actually survived. If the application worker
+exits, the candidate stays published as the loaded composition, the reply
+is `ApplyFailed` with no session, and a recorded kernel stop reconciles
+the kernel before the old composition closes. The old cache is never
+paired with the candidate's routes. A preparation failure in phase one
+changes nothing loaded. The saved desired selection keeps the change in
+both failure shapes, so a later reload retries it.
+
+`runtime/state` names the generation lifecycle a request
 belongs to: `admit` opens one, `current_waiters` says whether a result is
 still for it, `generation_over` ends it and replays what waited.
 

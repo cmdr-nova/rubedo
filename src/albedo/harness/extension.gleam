@@ -108,6 +108,8 @@ pub fn recover(tool: Tool, context: Context) -> Option(Output) {
   }
 }
 
+/// A prepared contribution. Copies borrow its resources; the runtime adopts
+/// and closes the accepted composition. Resource close callbacks must be idempotent.
 pub type Managed {
   Managed(
     context: String,
@@ -122,7 +124,34 @@ pub type Managed {
     /// Asked as each turn goes, and may steer it; see `hook.Event`.
     hook: Option(fn(hook.Event) -> hook.Verdict),
     close: fn() -> Nil,
+    /// Hands the contribution's resources from its preparation to the
+    /// runtime; called only by the runtime, before the composition is
+    /// published. Refusal closes the entire candidate, including contributions
+    /// already adopted. A contribution without resources answers `Ok(Nil)`.
+    adopt: fn() -> Result(Nil, String),
   )
+}
+
+/// Whom a resource allocated during session preparation belongs to: the
+/// preparation process until the runtime adopts the composition, then the
+/// runtime alone. A resource watches both from the moment it exists, so it
+/// ends with whichever goes first, and never depends on its handle reaching
+/// the runtime.
+pub opaque type PreparationOwner {
+  PreparationOwner(preparer: process.Pid, runtime: process.Pid)
+}
+
+/// The calling process preparing a composition for `runtime`.
+pub fn preparation_owner(runtime: process.Pid) -> PreparationOwner {
+  PreparationOwner(preparer: process.self(), runtime:)
+}
+
+pub fn preparer(owner: PreparationOwner) -> process.Pid {
+  owner.preparer
+}
+
+pub fn runtime_owner(owner: PreparationOwner) -> process.Pid {
+  owner.runtime
 }
 
 /// What a session reports to its managed extensions as it works, in order.
@@ -380,13 +409,22 @@ pub type Plugin {
     python_modules: List(String),
     routes: List(Route),
   )
-  /// Prepares a session contribution with the store, session ID, and prepared
-  /// workspace. Use for anything requiring preparation, including a snapshot
-  /// or resource. `empty()` supplies no-op observer and close callbacks.
-  /// A failing prepare must release anything it allocated and did not return.
-  /// The host closes only returned `Managed` values.
+  /// Prepares a session snapshot with the store, session ID, and workspace.
+  /// Legacy resource allocators have only returned-value cleanup: the host
+  /// closes returned values, and a failing callback releases its allocations.
+  /// Use `OwnedManagedPlugin` for resources that must survive preparation
+  /// handoff safely. `empty()` supplies no-op lifecycle callbacks.
   ManagedPlugin(
     prepare: fn(store.Store, String, String) -> Result(Managed, String),
+  )
+  /// Allocates resources that watch both preparer and runtime before any
+  /// observable work. Either owner dying ends the resource before adoption.
+  /// Only the runtime may adopt it, through a bounded control call that drops
+  /// the preparer monitor and keeps the runtime monitor. Business work waits
+  /// for adoption; repeated adoption by that runtime succeeds.
+  OwnedManagedPlugin(
+    prepare: fn(PreparationOwner, store.Store, String, String) ->
+      Result(Managed, String),
   )
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
   CommandPlugin(commands: List(command.Command))
@@ -856,7 +894,19 @@ pub fn plugin_values(
 
 /// A managed contribution with nothing in it, for record updates.
 pub fn empty() -> Managed {
-  Managed("", "", [], [], [], [], [], fn(_, _) { Nil }, None, fn() { Nil })
+  Managed(
+    "",
+    "",
+    [],
+    [],
+    [],
+    [],
+    [],
+    fn(_, _) { Nil },
+    None,
+    fn() { Nil },
+    fn() { Ok(Nil) },
+  )
 }
 
 /// A static plugin's contribution, known without loading or preparing it.
