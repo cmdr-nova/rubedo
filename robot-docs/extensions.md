@@ -92,14 +92,35 @@ Initial session opening tolerates failed bundles and reports their warnings. Exp
 
 Host routes receive `host.Context(store, session, searches)` and the request string. The runtime captures eligible search providers from the loaded active composition; handlers do not read the registry to bypass session selection. Native discovery and composition revision calculation live in `harness/runtime/catalog`; HTTP encoders stay in the daemon.
 
+## provider extensions
+
 `ModelsPlugin` supplies catalogued model facts and provider model lists. A catalog that must ask a provider for its list returns `Remote(key, fetch, fallback)` and the host caches the answer (models.md, "model lists"); it keeps no list cache of its own. `ModelProviderPlugin` declares its models.dev namespace and resolves a tagged saved profile into an `Upstream`: a `stream` function over albedo's request, event, and turn types, plus the endpoint, replay protocol, an `explain` for failures, and its output ceiling, which the runtime fills from the model's catalogue (models.md, "output ceiling"). A provider with its own wire format encodes an `openai_api.Exchange` and passes it with its own `stream.Reducer` to `openai_api.exchange`, which keeps HTTP, SSE framing, limits, and callbacks shared; `antigravity` does this. A wire with its own framing supplies a `stream_http.Wire` to `stream_http.exchange` instead, which keeps the same HTTP, deadline, and callback rules shared and leaves only framing, payloads, and its end-of-body rules to the provider; Bedrock's Converse adapter is this, over AWS binary EventStream frames instead of SSE. `LoginPlugin` supplies a browser sign-in that the daemon runs for every client; see [model authentication](auth.md#sign-in-api).
 
 The shared Anthropic Messages codec in `anthropic_api/` owns schema normalization, portable request bodies and SSE reduction. Claude keeps its identity-bearing request encoder and tool aliases; Bedrock, Copilot and OpenCode Go use raw tool names.
 
 The shared Gemini codec in `gemini_api/` owns the `generateContent` body and its SSE reduction for Vertex and OpenCode Go. Antigravity's Cloud Code Assist encoder and reducer stay in its extension.
 
-The shared OpenAI request codec encodes standard Responses and Chat Completions fields without provider identities. Codex, Mistral and Copilot apply their request rules in their own `wire.gleam`; OpenCode Go and Zen share gateway encoding there. Adapters pass an encoder to `openai_api.stream_encoded`, or use their encoded body in an `Exchange`. The shared client carries only endpoint, bearer credential, replay protocol and transport limits. Provider-owned connection records keep account and session identity. Their wire modules choose URLs, identity headers and provider validation, then submit an `Exchange` to the shared transport.
+The shared OpenAI request codec encodes standard Responses and Chat Completions fields without provider identities. Codex, Mistral and Copilot apply their request rules in their own `wire.gleam`; OpenCode Go and Zen share gateway encoding there. Adapters pass an encoder to `openai_api.stream_encoded`, or use their encoded body in an `Exchange`. The shared client carries only endpoint, bearer credential, replay protocol and transport limits.
 
+### provider contract
+
+Keep `ModelProviderPlugin`, `ModelContext`, and `Upstream` as the provider boundary. Shared request, event, turn, and replay types stay under `openai_api`.
+
+`extension.gleam` registers capabilities and resolves a profile into an `Upstream`. Decline another provider's profile before reading settings or credentials. Account acquisition, renewal, rotation, and attribution belong here or in the provider's existing credential modules.
+
+Use the shared client directly when it implements the provider's API. Otherwise, keep related route selection, headers, encoding, reducer selection, and cost interpretation together. Prefer `wire.stream` when `wire.gleam` already owns those decisions. Extra modules are optional; retain closures when extraction would only move or forward code.
+
+Model-dependent wire choices use `request.model`. Profile-selected APIs, credential scope, and account entitlements retain their own inputs. Keep each decision with the values it depends on.
+
+- `Upstream.protocol` describes accepted and returned replay items, not the HTTP wire format. Bridge other formats into that replay shape.
+- Reuse shared codecs and transport where they fit. Provider identity, signing, file handling, and body repair stay provider-owned.
+- Keep credential recovery separate from encoding. Pooled providers use `rotation.Pool`; others retain their own lifecycle. Preserve error variants used by recovery. The model loop owns ordinary transient retries; existing transport and provider-specific resends keep their narrower rules. One `Upstream.stream` call can send several HTTP requests.
+- Image limits, output policy, and cache marks describe the routes actually served. Cache marks describe explicit breakpoints emitted by the selected encoder. Reject unsupported fast mode rather than silently dropping it.
+- Account labels contain no credentials. Preserve cancellation, usage, and cost reporting. Core evaluates `explain` and `account` in the streaming helper, whose process-local state supplies account attribution. Existing `explain` callbacks can invalidate credentials; preserve their execution order.
+
+This contract defines responsibilities, not a mandatory directory tree. Claude, Bedrock, and Antigravity retain their identity-bearing, signed, and custom-framing code.
+
+## service extensions
 
 `ServicePlugin(Service(admission, handle))` serves HTTP while its extension is
 enabled globally. Sessions do not select services. `admission(path, method)`
