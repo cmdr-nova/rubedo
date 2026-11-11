@@ -57,7 +57,7 @@ export function sessionPlace(session: { workspace: string; moved?: { host: strin
 }
 
 /** Where a moved session went, for a list row: its host, and its folder there with that home as ~. */
-export function movedPlace(moved: { host: string; workspace: string }): string {
+function movedPlace(moved: { host: string; workspace: string }): string {
   const at = moved.workspace.startsWith('[') ? moved.workspace.indexOf(']:') + 1 : moved.workspace.indexOf(':');
   const path = moved.workspace.slice(at + 1);
   return `moved to ${moved.host} · ${homePath(path)}`;

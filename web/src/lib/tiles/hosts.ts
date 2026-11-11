@@ -17,7 +17,7 @@ type Mounted = ReturnType<typeof mount>;
 type Entry = { host: HTMLElement; instance: Mounted | null; slot: HTMLElement | null };
 
 /** The key a window of `board` is hosted under, stamped on its host as `data-window`. */
-export function hostKey(board: string, window: string) {
+function hostKey(board: string, window: string) {
   return `${board}:${window}`;
 }
 

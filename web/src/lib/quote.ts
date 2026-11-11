@@ -4,9 +4,9 @@
 // right one of several alike.
 
 /** How much text either side of a passage is kept to tell it from others like it. */
-export const CONTEXT = 32;
+const CONTEXT = 32;
 /** The longest passage a note keeps. */
-export const LONGEST = 2000;
+const LONGEST = 2000;
 
 export type Quote = { quote: string; prefix: string; suffix: string };
 

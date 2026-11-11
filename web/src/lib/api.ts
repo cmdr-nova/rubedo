@@ -136,7 +136,7 @@ export async function changeWebSearchProvider(name: string, change: WebSearchCha
 }
 
 /** Installed extensions and resolved global defaults; no session is selected or changed. */
-export async function listGlobalExtensions(signal?: AbortSignal): Promise<GlobalExtension[]> {
+async function listGlobalExtensions(signal?: AbortSignal): Promise<GlobalExtension[]> {
   try {
     const server = await get<components['schemas']['Server']>('/server?include=extensions', signal);
     if (server.extension_inventory) return server.extension_inventory;
@@ -588,11 +588,6 @@ export function readMove(transferId: string, signal?: AbortSignal): Promise<Move
 /** Disarms every binding the move's checklist lists and finishes the move; a partial failure answers the move still in checklist, each binding with its status. */
 export function finishMove(transferId: string): Promise<Move> {
   return request('POST', `/transfers/${transferId}/finish`);
-}
-
-/** A session's current choice of profile, model and effort. */
-export function sessionChoice(sessionId: string): Promise<Choice> {
-  return get<Choice>(`/sessions/${sessionId}?view=configuration`);
 }
 
 /** An MCP server and its OAuth sign-in, as the mcp settings group reports them; tokens never reach the page. */

@@ -243,18 +243,13 @@ async function madeBy(entries: HistoryEntry[]): Promise<Made[]> {
   return results.flatMap((entry) => madeIn(traceOf(traced.get(entry.id) ?? entry)));
 }
 
-/** Replaces an entry's references with the content they name. */
-export async function hydrate(entry: HistoryEntry): Promise<HistoryEntry> {
-  return (await hydrateAll([entry]))[0];
-}
-
 /** The batch content route takes at most this many entries a read. */
 const BATCH = 200;
 const named = /^\/sessions\/([^/]+)\/history\/([^/?]+)$/;
 
 /**
- * `hydrate` for many entries, in order: every reference is read through the
- * batch content route, one walk per session and 200 entries, rather than one
+ * Replaces the entries' references with the content they name, in order:
+ * every reference is read through the batch content route, one walk per session and 200 entries, rather than one
  * request per entry. A reference the route cannot name is read on its own.
  */
 export async function hydrateAll(entries: HistoryEntry[]): Promise<HistoryEntry[]> {

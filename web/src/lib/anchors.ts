@@ -353,7 +353,7 @@ export function targetAt(x: number, y: number): Target | undefined {
 }
 
 /** The element a target points at now, when it is on screen. */
-export function anchorOf(target: Target): Element | null {
+function anchorOf(target: Target): Element | null {
   if (!drawing) return findAnchor(target);
   const key = target.kind === 'lines' ? `${target.window}\0${target.path}\0${target.change}\0${target.side}\0${target.end}` : `${target.kind}\0${target.window}\0${'entry' in target ? target.entry : ''}`;
   if (!drawing.anchors.has(key)) drawing.anchors.set(key, findAnchor(target));

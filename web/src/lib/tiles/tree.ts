@@ -374,7 +374,7 @@ export function tileOut(placed: Placed[]): Tile | null {
  * each window's box as last measured; a tabs block or a section stays one,
  * where what it showed was.
  */
-export function spreadOut(tile: Tile, rects: Map<string, Rect>, viewport?: Viewport): Canvas {
+function spreadOut(tile: Tile, rects: Map<string, Rect>, viewport?: Viewport): Canvas {
   const children = pieces(tile).map((piece, z) => {
     const boxes = shownWindows(piece).flatMap((window) => rects.get(window) ?? []);
     const x = Math.min(...boxes.map((box) => box.x));

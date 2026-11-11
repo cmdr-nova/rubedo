@@ -77,7 +77,7 @@ function gamma(c: number): number {
   return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
 }
 
-export function luminance(hex: string): number {
+function luminance(hex: string): number {
   const [r, g, b] = parseHex(hex).map(linear);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }

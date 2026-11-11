@@ -160,7 +160,7 @@ export const costBasis: Record<string, string> = {
 };
 
 /** Same 512px tile formula as `albedo/harness/compaction.image_tokens`. */
-export function estimateImageTokens(width: number, height: number): number {
+function estimateImageTokens(width: number, height: number): number {
   const wTiles = Math.max(1, Math.ceil(width / 512));
   const hTiles = Math.max(1, Math.ceil(height / 512));
   return 85 + 170 * wTiles * hTiles;

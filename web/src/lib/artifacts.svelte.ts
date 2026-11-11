@@ -97,7 +97,7 @@ const COLOURS: Record<string, string> = {
   danger: 'var(--danger)',
 };
 
-export function themeVariables(): Record<string, string> {
+function themeVariables(): Record<string, string> {
   const probe = document.createElement('span');
   probe.style.display = 'none';
   document.body.append(probe);
@@ -114,7 +114,7 @@ export function themeVariables(): Record<string, string> {
 }
 
 /** How many messages a page may send a minute without a click or key press behind each. */
-export const UNPROMPTED_PER_MINUTE = 5;
+const UNPROMPTED_PER_MINUTE = 5;
 
 type Request = { jsonrpc: '2.0'; id?: string | number; method?: string; params?: any };
 
@@ -131,7 +131,7 @@ export type PagePassage = { quote: string; prefix: string; suffix: string };
 export type Pointed = { x: number; y: number; selector: string; quote: string; rect: PageRect; passage?: PagePassage } | { x: number; y: number; selector: null };
 
 /** How a page knows a passage it reports on. */
-export function passageKey(target: { selector: string; quote: string; prefix: string; suffix: string }): string {
+function passageKey(target: { selector: string; quote: string; prefix: string; suffix: string }): string {
   return JSON.stringify([target.selector, target.prefix, target.quote, target.suffix]);
 }
 

@@ -85,7 +85,7 @@ const dayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'num
  * Unix milliseconds, and `offset` the client's minutes ahead of UTC; shifting by
  * it makes the UTC calendar the client's, whatever zone this page runs in.
  */
-export function dayName(start: number, now: number, offset: number): string {
+function dayName(start: number, now: number, offset: number): string {
   const shifted = start + offset * 60_000;
   const today = Math.floor((now + offset * 60_000) / 86_400_000) * 86_400_000;
   if (shifted === today) return 'today';
@@ -197,7 +197,7 @@ export function providerName(provider: string): string {
  * path added where two endpoints share a name and would otherwise read alike
  * (two local servers on one port, say).
  */
-export function providerNames(providers: string[]): Map<string, string> {
+function providerNames(providers: string[]): Map<string, string> {
   const names = new Map<string, string>();
   const used = new Map<string, number>();
   for (const provider of providers) {
@@ -231,7 +231,7 @@ const LIMIT_PROVIDERS: Record<string, string> = {
 };
 
 /** The readable name of the provider a limit belongs to, or its id when it is not one of these. */
-export const limitProviderName = (provider: string): string => LIMIT_PROVIDERS[provider] ?? provider;
+const limitProviderName = (provider: string): string => LIMIT_PROVIDERS[provider] ?? provider;
 
 /** The account part of a scope's name: the account as it is, the profiles that used it when it says nothing, and "no account" for the unlabelled one. */
 function accountName(account: string, profiles: string[], several: boolean): string {
@@ -339,7 +339,7 @@ export interface ScopeChoices {
 }
 
 /** Everything, which is the only filter with no provider. */
-export const ALL_PROVIDERS: ScopeOption = { key: '', text: 'all providers', scope: null };
+const ALL_PROVIDERS: ScopeOption = { key: '', text: 'all providers', scope: null };
 
 /** A scope chosen earlier that this period has nothing to say about, still offered and still selected. */
 const unusedText = (label: string) => `${label} (no use in this period)`;
@@ -403,7 +403,7 @@ export function standing(limit: Quota, now: number): Standing {
  * Anything under a minute is "a minute": a symbol for it reads as a code, and
  * the first minute of a span is a minute either way.
  */
-export function spanText(ms: number): string {
+function spanText(ms: number): string {
   const minutes = Math.max(1, Math.floor(Math.max(ms, 0) / 60_000));
   if (minutes < 2) return 'a minute';
   if (minutes < 60) return `${minutes}m`;
@@ -459,7 +459,7 @@ export function limitTitle(limit: Quota, now: number): string {
 }
 
 /** The provider and account a limit belongs to, which its rows sit under. */
-export function limitSection(limit: Quota, several = false): string {
+function limitSection(limit: Quota, several = false): string {
   const provider = limitProviderName(limit.provider);
   if (limit.account_id === limit.provider) return provider;
   const account = accountText(limit.account_id, several);
@@ -490,7 +490,7 @@ export function groupLimits(limits: Quota[]): LimitGroup[] {
 }
 
 /** From this a bar runs warm, and from `HOT` hot; the daemon polls busier from the same 80. */
-export const WARM = 80;
+const WARM = 80;
 export const HOT = 95;
 
 export type Heat = 'cool' | 'warm' | 'hot';
@@ -532,7 +532,7 @@ export function foldGroups(groups: LimitGroup[], keep = 3): LimitFold {
  * the daemon already recovered from, and colouring those teaches people to
  * ignore the colour.
  */
-export const TROUBLED_ERRORS = 0.05;
+const TROUBLED_ERRORS = 0.05;
 
 /** Whether a window's failures are a real share of its calls, and so worth the alarm colour. */
 export const troubled = (errors: number, calls: number): boolean => errors > 0 && calls > 0 && errors / calls >= TROUBLED_ERRORS;

@@ -8,7 +8,7 @@ export interface Text {
   own: boolean;
 }
 
-export const BASE_SIZE = 13;
+const BASE_SIZE = 13;
 export const SIZE_MIN = 10;
 export const SIZE_MAX = 20;
 

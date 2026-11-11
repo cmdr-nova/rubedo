@@ -322,11 +322,6 @@
     font-weight: 600;
     letter-spacing: -.035em;
   }
-  .section-heading > p {
-    margin: 0;
-    color: var(--muted);
-    font-size: calc(13px * var(--ui-scale));
-  }
   .section-heading {
     margin-bottom: 26px;
   }

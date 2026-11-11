@@ -149,7 +149,7 @@ function load(): Saved {
 }
 
 /** The custom properties app.css derives the theme from. */
-export function seedVariables(palette: Palette): Record<string, string> {
+function seedVariables(palette: Palette): Record<string, string> {
   return {
     '--seed-accent': palette.accent,
     '--seed-bg': palette.background,

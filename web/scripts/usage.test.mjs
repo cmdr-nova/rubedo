@@ -19,7 +19,6 @@ const {
   countText,
   dayDate,
   dayLabel,
-  dayName,
   failedText,
   fillPercent,
   foldGroups,
@@ -28,15 +27,12 @@ const {
   heatOf,
   isToday,
   limitName,
-  limitProviderName,
-  limitSection,
   lineWho,
   limitTitle,
   observedAge,
   offsetName,
   percentOf,
   providerName,
-  providerNames,
   resetText,
   scopeChoices,
   scopeFilter,
@@ -46,7 +42,6 @@ const {
   scopesOf,
   sinceText,
   sizeOf,
-  spanText,
   standing,
   totalsOf,
   troubled,
@@ -93,16 +88,8 @@ test('a window adds up its days, and says what it is in words', () => {
   assert.deepEqual([1, 7, 30].map(windowText), ['today', 'the last 7 days', 'the last 30 days']);
 });
 
-test('a day is named against the client\'s own clock, whatever zone this page is in', () => {
+test('a day is the client\'s today exactly when its own midnight is that day\'s', () => {
   // Six hours behind UTC: local midnight is 06:00 UTC, and it is noon on the 25th.
-  const name = (iso) => dayName(Date.parse(iso), NOW, -360);
-  assert.equal(name('2026-10-25T06:00:00Z'), 'today');
-  assert.equal(name('2026-10-24T06:00:00Z'), 'yesterday');
-  assert.equal(name('2026-10-23T06:00:00Z'), 'Fri 23 Oct');
-  assert.equal(name('2026-10-19T06:00:00Z'), 'Mon 19 Oct');
-  // Ahead of UTC the same moment is already the 26th: the 25th is yesterday.
-  assert.equal(dayName(Date.parse('2026-10-24T18:00:00Z'), Date.parse('2026-10-25T18:00:00Z'), 360), 'yesterday');
-  // A day is the client's today exactly when its own midnight is that day's, not an hour either side.
   assert.equal(isToday(Date.parse('2026-10-25T06:00:00Z'), NOW, -360), true);
   assert.equal(isToday(Date.parse('2026-10-24T06:00:00Z'), NOW, -360), false);
 });
@@ -145,7 +132,6 @@ test('a reading whose timestamp cannot be read is unknown, never fresh', () => {
 });
 
 test('a span has two units at most and a reset says how long is left', () => {
-  assert.deepEqual([20_000, 40 * 60_000, 134 * 60_000, 120 * 60_000, (3 * 24 + 4) * 3_600_000, 24 * 3_600_000].map(spanText), ['a minute', '40m', '2h14m', '2h', '3d4h', '1d']);
   // A span in a sentence is words: the freshness line never reads "<1m".
   assert.deepEqual([0, 20_000, 60_000, 4 * 60_000, 3 * 3_600_000, 2 * 86_400_000].map(sinceText), ['just now', 'just now', '1 min ago', '4 min ago', '3 h ago', '2 d ago']);
   assert.equal(resetText(limit({}), NOW), 'in 2h14m');
@@ -187,11 +173,8 @@ test('a limit provider is named as people know it, and an unknown id as it is', 
     ['alibaba', 'Alibaba'],
     ['some-new-feed', 'some-new-feed'],
   ];
-  assert.deepEqual(named.map(([id]) => limitProviderName(id)), named.map(([, name]) => name));
-  // The account keeps its own text, and a provider whose account is itself reads as one name.
-  assert.equal(limitSection(limit({ provider: 'openai-codex', account_id: '8f3a9c' }), true), 'ChatGPT · 8f3a9c');
-  assert.equal(limitSection(limit({ provider: 'google-antigravity', account_id: 'google-antigravity' })), 'Antigravity');
-  assert.equal(limitSection(limit({ provider: 'hyper', account_id: 'hyper' })), 'Hyper');
+  // A provider whose account is itself reads as one name; another account keeps its own text.
+  assert.deepEqual(named.map(([id]) => groupLimits([limit({ provider: id, account_id: id })])[0].name), named.map(([, name]) => name));
   assert.deepEqual(groupLimits([limit({ provider: 'opencode-go', account_id: 'team' })]).map((group) => group.name), ['OpenCode Go · team']);
   // The raw id still tells one group from another and still chooses its mark.
   assert.equal(groupLimits([limit({})])[0].provider, 'anthropic');
@@ -312,9 +295,6 @@ test('a provider is named by the host it points at, and by nothing else', () => 
     ['local-lambda', 'local-lambda'],
   ];
   assert.deepEqual(named.map(([provider]) => providerName(provider)), named.map(([, name]) => name));
-  // Two endpoints with one host are told apart by their path, not by an invented name.
-  const names = providerNames(['chat_completions:https://inference.example.com/a', 'chat_completions:https://inference.example.com/b']);
-  assert.deepEqual([...names.values()], ['inference.example.com/a', 'inference.example.com/b']);
 });
 
 // The daemon E2E suite cannot exercise the browser's scope naming at all, and

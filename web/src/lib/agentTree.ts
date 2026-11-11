@@ -38,7 +38,7 @@ function childrenOf(family: Session[], rank?: Rank): Map<string, Session[]> {
 }
 
 /** Working agents first, then idle, then closed; within each, the latest turn (its start or end) first. */
-export function agentRank(session: Session, working: boolean): number[] {
+function agentRank(session: Session, working: boolean): number[] {
   return [session.closed ? 2 : working ? 0 : 1, -(Date.parse(session.activity_at ?? session.created_at ?? '') || 0)];
 }
 

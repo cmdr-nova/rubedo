@@ -7,7 +7,7 @@ const MAX_ANSWER_BYTES = 65_536;
 const utf8 = new TextEncoder();
 
 /** A stream or snapshot value as an exchange, or null when it is not one. */
-export function sideQuestionOf(value: unknown): SideQuestion | null {
+function sideQuestionOf(value: unknown): SideQuestion | null {
   if (!value || typeof value !== 'object') return null;
   const exchange = value as Record<string, unknown>;
   if (
