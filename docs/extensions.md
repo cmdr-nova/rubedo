@@ -6,15 +6,15 @@ Use this guide to add capabilities through an extension. Read the [extension ref
 
 Declare the extension's name, description, requirements, plugins, and initializer with [`extension.Extension`](../src/albedo/harness/extension.gleam). Keep declarations free of I/O and environment capture. A sealed build caches them.
 
-Choose plugin types from the current `Plugin` definition instead of copying an old inventory. Use `ToolPlugin` for static instructions, tools, Python modules, and host routes. Use `ManagedPlugin` for contributions prepared with the session's store, ID, and workspace. Use `OwnedManagedPlugin` when allocated resources must survive preparation handoff safely.
+Choose plugin types from the current `Plugin` definition instead of copying an old inventory. Use `ToolPlugin` for static instructions, tools, Python modules, and host routes. Use `ManagedPlugin` when a contribution must be prepared before use. Use `OwnedManagedPlugin` when allocated resources must survive preparation handoff safely. If a route needs only the values on `host.Context`, keep the route in `ToolPlugin` and do not add a managed contribution that only returns routes.
 
 Keep schema, data migrations, deletion cleanup, and transfer behavior with the extension that owns the data. See [migrations](../robot-docs/migrations.md) and [extension lifecycle rules](../robot-docs/contributing.md#preserve-extension-lifecycle-boundaries).
 
 ## Connect host routes
 
-Use [`host.Route`](../src/albedo/harness/host.gleam) for Python-to-host calls. A route receives `host.Context`, a method string, and dynamically typed arguments. It returns JSON or an error pair. The context supplies the store, session ID, and providers from the active composition.
+Use [`host.Route`](../src/albedo/harness/host.gleam) for Python-to-host calls. A route receives `host.Context`, a method string, and dynamically typed arguments. It returns JSON or an error pair. The context supplies the store, the session ID, the loaded workspace, and the providers from the active composition.
 
-Follow the current route in the [run extension](../src/albedo/harness/extensions/run/extension.gleam). Its callback takes `context, method, args` and passes those values to its route handler.
+Declare routes that need only context values in `ToolPlugin`. Follow the [work route](../src/albedo/harness/extensions/work/extension.gleam), which passes `context.store` and `context.workspace` to its handler. [Paperclips](../src/albedo/harness/extensions/paperclips/extension.gleam) also passes `context.session`. Use this loaded workspace instead of querying session settings or reading the process working directory. See the [context snapshot contract](../robot-docs/plugins.md#host-route-context).
 
 Resolve providers from the supplied context. Do not capture the installation registry as a substitute for the active session composition. Keep HTTP service admission separate from session host routes. The [extension HTTP contract](http-extensions.md) describes caller permissions, conditional edits, and notifications.
 

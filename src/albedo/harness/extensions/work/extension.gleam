@@ -6,6 +6,7 @@ import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/migrations/cwd
 import albedo/harness/extensions/work/rpc
+import albedo/harness/host
 import gleam/http
 
 import albedo/harness/extensions/work/service
@@ -69,18 +70,12 @@ pub fn extension() -> harness_extension.Extension {
         "Humans and agents share this revision-checked work ledger; every call is async. await work.list(after=0, limit=50), work.get(id), work.create(title, notes=\"\", parent=None), work.update(id, revision=, title=, notes=, status=), and work.delete(id, revision=) return item records: item.id and item[\"id\"] both work, and so do revision, status, title, notes, and parent. Status is open, active, blocked, done, or cancelled. Pass the revision you last read; a stale one raises WorkError, so get the item again. Keep execution status separate from work status. People manage the same ledger with /work, and their changes reach you as notes.",
         [],
         ["work"],
-        [],
+        [
+          #("work", fn(context: host.Context, method, args) {
+            rpc.handle(context.store, context.workspace, method, args)
+          }),
+        ],
       ),
-      // The prepared workspace scopes both the Python route and /work page.
-      harness_extension.ManagedPlugin(fn(store, _, workspace) {
-        Ok(
-          harness_extension.Managed(..harness_extension.empty(), routes: [
-            #("work", fn(_, method, args) {
-              rpc.handle(store, workspace, method, args)
-            }),
-          ]),
-        )
-      }),
     ],
     work.initialise,
   )

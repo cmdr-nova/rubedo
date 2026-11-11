@@ -237,7 +237,7 @@ fn rebound(
             True ->
               python.rebind(
                 session.kernel,
-                kernels.kernel_routes(inventory.ledger, id, fresh.composition),
+                kernels.kernel_routes(inventory.ledger, id, fresh),
               )
               |> result.map(fn(_) {
                 Some(kernels.session_over(

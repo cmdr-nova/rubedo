@@ -8,6 +8,12 @@ Plugins are contributions declared by an [extension](extensions.md), not indepen
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam) collects these contributions in registry order. Managed contributions can observe session events, provide a hook, and define adoption and close callbacks. Observers run inside the session actor and must only send and return. Resource close callbacks must be idempotent.
 
+## Host route context
+
+[`host.Context`](../src/albedo/harness/host.gleam) supplies the store, session ID, workspace, search providers, and worktree providers to kernel host routes. [`kernels.kernel_routes`](../src/albedo/harness/runtime/kernels.gleam) builds it from the same loaded `Cached` snapshot as the route composition. Reloads replace the callback for later calls. Calls already running keep their captured context, including the old workspace while a family move is deferred.
+
+Routes that need only these values can be static `ToolPlugin` contributions, as in [work](../src/albedo/harness/extensions/work/extension.gleam) and [paperclips](../src/albedo/harness/extensions/paperclips/extension.gleam). Use `context.workspace` for their loaded workspace. The database's desired workspace and the process working directory can differ from it.
+
 ## Owned worker helper
 
 [`worker.observer(owner, run, observed, wait_ms)`](../src/albedo/harness/extension/worker.gleam) starts an owned worker with `worker.start` and returns its `extension.Managed` contribution. The contribution starts from `extension.empty()`. Its `observe` sends `observed(handle, event)` to the worker inbox. Its `adopt` and `close` are the started worker callbacks.

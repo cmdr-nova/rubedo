@@ -1144,6 +1144,11 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         release = threading.Event()
         self.addCleanup(release.set)
         answer = self.provider.script
+        scope = operation_id()
+        held_work_title = f"held work {scope}"
+        held_vent_title = f"held vent {scope}"
+        probe_work_title = f"probe work {scope}"
+        probe_vent_title = f"probe vent {scope}"
 
         def held(request):
             user = latest_user(request)
@@ -1152,16 +1157,35 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                     return text("workspace probe finished")
                 if "hold this turn" in user:
                     release.wait(30)
-                marker = (
-                    "old-child-cwd" if "hold this turn" in user else "new-child-cwd"
+                marker, work_title, vent_title = (
+                    ("old-child-cwd", held_work_title, held_vent_title)
+                    if "hold this turn" in user
+                    else ("new-child-cwd", probe_work_title, probe_vent_title)
                 )
                 return python(
                     "import os\nfrom pathlib import Path\n"
-                    f"Path({marker!r}).write_text(os.getcwd())"
+                    f"Path({marker!r}).write_text(os.getcwd())\n"
+                    f"await work.create(title={work_title!r})\n"
+                    f"await vent('workflow', 'workspace move route scope', "
+                    f"title={vent_title!r})"
                 )
             return answer(request)
 
         self.provider.script = held
+
+        def work_titles(workspace):
+            query = urllib.parse.urlencode({"workspace": str(workspace), "limit": 200})
+            page = self.api(f"/extensions/work/items?{query}")
+            return {item["value"]["title"] for item in page["items"]}
+
+        def filed_vents():
+            page = self.api("/extensions/paperclips/items?limit=200")
+            return {
+                item["value"]["title"]: item["value"]
+                for item in page["items"]
+                if item["value"]["title"] in {held_vent_title, probe_vent_title}
+            }
+
         parent = self.app.session()
         still = self.spawn(parent, "still")["id"]
         away = self.spawn(parent, "away")["id"]
@@ -1205,10 +1229,30 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             (self.app.workspace / "old-child-cwd").read_text(), str(self.app.workspace)
         )
         self.assertFalse((moved / "old-child-cwd").exists())
+        # The held turn's routes kept the workspace loaded when its kernel
+        # booted, even though the family move was already recorded twice.
+        self.assertIn(held_work_title, work_titles(self.app.workspace))
+        self.assertNotIn(held_work_title, work_titles(moved))
+        self.assertNotIn(held_work_title, work_titles(latest))
+        vents_before = filed_vents()
+        self.assertIn(held_vent_title, vents_before)
+        held_vent = vents_before[held_vent_title]
+        self.assertEqual(held_vent["workspace"], str(self.app.workspace))
+        self.assertEqual(held_vent["session_id"], busy)
         self.send(busy, "probe moved child")
         self.app.idle(busy)
         self.assertEqual((latest / "new-child-cwd").read_text(), str(latest))
         self.assertFalse((moved / "new-child-cwd").exists())
+        # After the deferred move applies, the rebuilt kernel's routes use
+        # the new loaded workspace for both scoped and recorded values.
+        self.assertIn(probe_work_title, work_titles(latest))
+        self.assertNotIn(probe_work_title, work_titles(self.app.workspace))
+        self.assertNotIn(probe_work_title, work_titles(moved))
+        vents_after = filed_vents()
+        self.assertIn(probe_vent_title, vents_after)
+        probe_vent = vents_after[probe_vent_title]
+        self.assertEqual(probe_vent["workspace"], str(latest))
+        self.assertEqual(probe_vent["session_id"], busy)
         events = self.app.stream_page(busy, before_move_applied)["events"]
         notes = [
             event["data"]["text"]

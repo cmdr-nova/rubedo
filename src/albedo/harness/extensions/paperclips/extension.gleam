@@ -71,24 +71,19 @@ pub fn extension() -> harness_extension.Extension {
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
         revision.apply,
       )),
-      harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], []),
-      // The prepared workspace records where a new vent was filed; the
-      // ledger itself is global, so /paperclips needs no workspace.
-      harness_extension.ManagedPlugin(fn(_, _, workspace) {
-        Ok(
-          harness_extension.Managed(..harness_extension.empty(), routes: [
-            #("paperclips", fn(context: host.Context, method, args) {
-              rpc.handle(
-                context.store,
-                workspace,
-                context.session,
-                method,
-                args,
-              )
-            }),
-          ]),
-        )
-      }),
+      // The route's workspace records where a new vent was filed; the
+      // ledger itself is global, so listing needs no workspace.
+      harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], [
+        #("paperclips", fn(context: host.Context, method, args) {
+          rpc.handle(
+            context.store,
+            context.workspace,
+            context.session,
+            method,
+            args,
+          )
+        }),
+      ]),
     ],
     paperclips.initialise,
   )

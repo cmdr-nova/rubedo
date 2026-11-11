@@ -47,10 +47,10 @@ pub fn checked_id(id: String) -> Result(String, python.Error) {
 pub fn kernel_routes(
   owner: store.Store,
   id: String,
-  composed: composition.Composition,
+  cached: runtime_state.Cached,
 ) -> fn(String, Dynamic) -> String {
-  // Partial application captures its expressions, not just their results.
-  // Keep only this session's routes: the callback is copied for every RPC.
+  // Each RPC copies this closure. Capture routes and context, not cached.
+  let runtime_state.Cached(cwd: workspace, composition: composed, ..) = cached
   let routes = [
     hook.route(composition.hooks(composed)),
     ..composition.routes(composed)
@@ -59,6 +59,7 @@ pub fn kernel_routes(
     host.Context(
       owner,
       id,
+      workspace,
       extension.searches(composition.extensions(composed)),
       extension.worktrees(composition.extensions(composed)),
     )
@@ -77,7 +78,7 @@ pub fn open_with_spare(
     owner,
     id,
     cached.cwd,
-    kernel_routes(owner, id, cached.composition),
+    kernel_routes(owner, id, cached),
     composition.python_modules(cached.composition),
     spare,
   )
@@ -121,7 +122,7 @@ pub fn stage(
     owner,
     id,
     cached.cwd,
-    kernel_routes(owner, id, cached.composition),
+    kernel_routes(owner, id, cached),
     composition.python_modules(cached.composition),
   )
 }
@@ -138,7 +139,7 @@ pub fn upgrade(
     owner,
     id,
     cached.cwd,
-    kernel_routes(owner, id, cached.composition),
+    kernel_routes(owner, id, cached),
     composition.python_modules(cached.composition),
     kernel,
   )
@@ -161,7 +162,7 @@ pub fn resume_kernel(
     owner,
     id,
     cached.cwd,
-    kernel_routes(owner, id, cached.composition),
+    kernel_routes(owner, id, cached),
     composition.python_modules(cached.composition),
   )
   |> option.map(fn(kernel) {

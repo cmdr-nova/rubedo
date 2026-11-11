@@ -10,6 +10,7 @@ pub type Context {
   Context(
     store: store.Store,
     session: String,
+    workspace: String,
     searches: List(web_search.Provider),
     worktrees: List(worktree.Provider),
   )
