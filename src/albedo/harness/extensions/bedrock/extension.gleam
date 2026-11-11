@@ -8,7 +8,6 @@
 //// `AWS_PROFILE`'s own `credential_process` or static keys. No sign-in
 //// flow: create a profile with `"extension": "bedrock"` directly.
 
-import albedo/anthropic_api/stream as messages_stream
 import albedo/clock
 import albedo/daemon/configuration
 import albedo/harness/extension
@@ -22,8 +21,6 @@ import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/models/extension as models
 import albedo/harness/settings
-import albedo/openai_api
-import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -159,15 +156,11 @@ fn resolve(
             use auth <- result.try(
               authenticate(config) |> result.map_error(types.InvalidRequest),
             )
-            use exchange <- result.try(wire.encode(
+            wire.stream(
               auth,
               base_url,
               clock.system_seconds(),
               request,
-            ))
-            openai_api.exchange(
-              exchange,
-              messages_stream.reducer(request.model, request.tools, cost.none),
               on_event,
             )
           }

@@ -3,8 +3,10 @@
 //// only the host differs, so one encoder covers both.
 
 import albedo/anthropic_api/request as messages
+import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/bedrock/sigv4.{type Credentials}
 import albedo/openai_api
+import albedo/openai_api/cost
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
 import gleam/bool
 import gleam/list
@@ -17,6 +19,22 @@ import gleam/uri
 pub type Auth {
   Bearer(key: String)
   SigV4(credentials: Credentials)
+}
+
+/// Send a signed or bearer-authenticated Messages request with its reducer.
+pub fn stream(
+  auth: Auth,
+  base_url: String,
+  now: Int,
+  request: Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, Error) {
+  use exchange <- result.try(encode(auth, base_url, now, request))
+  openai_api.exchange(
+    exchange,
+    messages_stream.reducer(request.model, request.tools, cost.none),
+    on_event,
+  )
 }
 
 pub fn encode(
