@@ -14,6 +14,7 @@ import albedo/harness/settings
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -151,10 +152,12 @@ pub fn raised_caps() -> List(String) {
 
 /// Raises or restores a model's context cap for every session.
 pub fn raise_cap(model: String, raised: Bool) -> Result(Nil, String) {
-  case raised {
-    True -> set_entry(settings.home(), "raisedCaps", model, True)
-    False -> remove_entry(settings.home(), "raisedCaps", model)
-  }
+  save_choices("raisedCaps", [
+    #(model, case raised {
+      True -> Some(True)
+      False -> None
+    }),
+  ])
 }
 
 /// The window the user saved for a model to compact against, from the
@@ -191,21 +194,6 @@ pub fn window(info: extension.ModelInfo) -> Option(Int) {
     None, model -> model
   }
 }
-
-@external(erlang, "albedo_extension_settings", "set_entry")
-fn set_entry(
-  home: String,
-  section: String,
-  key: String,
-  value: Bool,
-) -> Result(Nil, String)
-
-@external(erlang, "albedo_extension_settings", "remove_entry")
-fn remove_entry(
-  home: String,
-  section: String,
-  key: String,
-) -> Result(Nil, String)
 
 /// How a user changes which extensions a session runs. `SetSession` records a
 /// choice for one session; `SetGlobal` changes the default every session
@@ -312,7 +300,7 @@ pub fn record(
 ) -> Result(Nil, String) {
   case change {
     SetSession(name, value) -> set_enabled(ledger, session, name, value)
-    SetGlobal(name, value) -> set_global(settings.home(), name, value)
+    SetGlobal(name, value) -> save_choices("enabled", [#(name, Some(value))])
     Inherit(name) ->
       store.write(
         ledger,
@@ -321,9 +309,6 @@ pub fn record(
       )
   }
 }
-
-@external(erlang, "albedo_extension_settings", "set_enabled")
-fn set_global(home: String, name: String, enabled: Bool) -> Result(Nil, String)
 
 pub fn is_compaction(ext: extension.Extension) -> Bool {
   list.any(ext.plugins, fn(plugin) {
@@ -374,21 +359,43 @@ pub fn record_selected(
     SetSession(..), True ->
       set_selection_with(ledger, session, previous, selected, #(name, True))
     SetGlobal(..), True ->
-      set_globals(
-        settings.home(),
+      save_choices(
+        "enabled",
         installed
           |> list.filter(is_compaction)
-          |> list.map(fn(other) { #(other.name, other.name == name) }),
+          |> list.map(fn(other) { #(other.name, Some(other.name == name)) }),
       )
     _, _ -> record(ledger, session, change)
   }
 }
 
-@external(erlang, "albedo_extension_settings", "set_enabled_many")
-fn set_globals(
-  home: String,
-  choices: List(#(String, Bool)),
-) -> Result(Nil, String)
+fn save_choices(
+  name: String,
+  changes: List(#(String, Option(Bool))),
+) -> Result(Nil, String) {
+  let section =
+    settings.section(
+      name,
+      name,
+      settings.Tools,
+      [],
+      decode.dict(decode.string, decode.bool),
+      Ok,
+    )
+  settings.update(
+    section,
+    fn(_) {
+      list.map(changes, fn(change) {
+        case change.1 {
+          Some(value) -> settings.Set(change.0, json.bool(value))
+          None -> settings.Remove(change.0)
+        }
+      })
+    },
+    Ok,
+  )
+  |> result.replace(Nil)
+}
 
 fn set_selection_with(
   ledger: store.Store,

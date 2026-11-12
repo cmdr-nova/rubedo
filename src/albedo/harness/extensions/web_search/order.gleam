@@ -6,6 +6,7 @@
 import albedo/harness/settings
 import albedo/harness/web_search
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/result
 
@@ -29,9 +30,12 @@ pub type Change {
   Toggle
 }
 
-pub fn load() -> Result(Preference, String) {
-  settings.load(
+fn section() -> settings.Section(Preference) {
+  settings.section(
     "web-search",
+    "Web search provider order",
+    settings.WebSearch,
+    [],
     {
       use order <- decode.optional_field(
         "order",
@@ -41,8 +45,12 @@ pub fn load() -> Result(Preference, String) {
       use off <- decode.optional_field("off", [], decode.list(decode.string))
       decode.success(Preference(order, off))
     },
-    Preference([], []),
+    Ok,
   )
+}
+
+pub fn load() -> Result(Preference, String) {
+  settings.load_section(section())
 }
 
 pub fn ranked(
@@ -106,14 +114,44 @@ fn swap(ranked: List(Ranked), index: Int) -> List(Ranked) {
 }
 
 fn save(ranked: List(Ranked)) -> Result(Nil, String) {
-  save_selection(
-    settings.home(),
-    list.map(ranked, fn(entry) { #(entry.provider.name, entry.on) }),
-  )
+  let names = list.map(ranked, fn(entry) { entry.provider.name })
+  settings.update(section(), encode, fn(prior) {
+    let order = replace_visible(prior.order, names, names)
+    let hidden_off =
+      list.filter(prior.off, fn(name) { !list.contains(names, name) })
+    let selected_off =
+      ranked
+      |> list.filter(fn(entry) { !entry.on })
+      |> list.map(fn(entry) { entry.provider.name })
+    Ok(Preference(order, list.append(hidden_off, selected_off)))
+  })
+  |> result.replace(Nil)
 }
 
-@external(erlang, "albedo_web_search_settings", "save")
-fn save_selection(
-  home: String,
-  selected: List(#(String, Bool)),
-) -> Result(Nil, String)
+fn encode(preference: Preference) -> List(settings.Edit) {
+  [
+    settings.Set("order", json.array(preference.order, json.string)),
+    settings.Set("off", json.array(preference.off, json.string)),
+  ]
+}
+
+// Replace only visible slots in the fresh saved order. The caller's ranked
+// selection can be stale; hidden providers keep their positions and exclusions.
+fn replace_visible(
+  prior: List(String),
+  remaining: List(String),
+  visible: List(String),
+) -> List(String) {
+  case prior {
+    [] -> remaining
+    [name, ..rest] ->
+      case list.contains(visible, name) {
+        False -> [name, ..replace_visible(rest, remaining, visible)]
+        True ->
+          case remaining {
+            [next, ..tail] -> [next, ..replace_visible(rest, tail, visible)]
+            [] -> replace_visible(rest, [], visible)
+          }
+      }
+  }
+}

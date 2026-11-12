@@ -78,6 +78,16 @@ Startup callbacks run after the schema transaction commits. The host does not
 roll back an earlier successful startup if a later startup or dependency check
 fails. Extensions own the lifetime of long-lived startup resources.
 
+## Persisted extension settings
+
+Use [`settings.Section`](../src/albedo/harness/settings.gleam) for a typed
+section decoder and validation. `settings.update(section, encode, change)`
+performs a locked read-modify-write of that section without extension-owned
+native code. Follow the
+[typed update contract](settings.md#typed-extension-updates) for encoder
+overlays, pure callbacks, defaults, and failure behavior. Credentials and
+multi-document mutations retain specialized owners.
+
 ## HTTP services
 
 `ServicePlugin` serves routes below `/extensions/<name>/` while the extension is
@@ -139,3 +149,4 @@ not authorize requests or validate submitted domain values.
 - [Change guidance](contributing.md)
 - [Extensions](extensions.md)
 - [Commands](commands.md)
+- [Settings](settings.md)

@@ -3,14 +3,49 @@
 -export([
     home/0,
     read/1,
-    set_enabled/3,
-    set_enabled_many/2,
-    set_entry/4,
-    remove_entry/3,
+    update_section/4,
     rename_key/4
 ]).
 
 -define(MAX_BYTES, 1048576).
+
+%% Typed callbacks stay in Gleam. Only the encoded owned fields cross back
+%% into the document, so keys unknown to the section's decoder survive.
+update_section(Home, Name, Prepare, Validate) ->
+    albedo_settings_store:with_lock(Home, fun() ->
+        albedo_settings_store:guarded(fun() ->
+            Read = read_locked(Home),
+            albedo_settings_store:check(Read),
+            {ok, Bytes} = Read,
+            Sections = json:decode(Bytes),
+            true = is_map(Sections),
+            Saved = albedo_settings_store:object(Name, Sections),
+            case Prepare(Saved) of
+                {error, _} = PrepareError ->
+                    PrepareError;
+                {ok, {Encoded, Removed}} ->
+                    Fields = json:decode(Encoded),
+                    true = is_map(Fields),
+                    true = lists:all(fun(Key) -> not maps:is_key(Key, Fields) end, Removed),
+                    Candidate = maps:merge(maps:without(Removed, Saved), Fields),
+                    case Validate(Candidate) of
+                        {error, _} = ValidateError ->
+                            ValidateError;
+                        {ok, Value} ->
+                            Updated = Sections#{Name => Candidate},
+                            case iolist_size(json:encode(Updated)) =< ?MAX_BYTES of
+                                false ->
+                                    {error, <<"extensions.json exceeds 1 MiB">>};
+                                true ->
+                                    ok = albedo_settings_store:commit_group(
+                                        Home, #{<<"extensions.json">> => Updated}
+                                    ),
+                                    {ok, Value}
+                            end
+                    end
+            end
+        end)
+    end).
 
 home() ->
     unicode:characters_to_binary(
@@ -47,73 +82,6 @@ read_locked(Home) ->
             {error, <<"extensions.json exceeds 1 MiB">>};
         _ ->
             {error, <<"extensions.json is not a readable regular file">>}
-    end.
-
-%% Records a global extension default in the `enabled` section.
-set_enabled(Home, Name, Enabled) ->
-    set_entry(Home, <<"enabled">>, Name, Enabled).
-
-%% A strategy selection changes all siblings in one locked rename.
-set_enabled_many(Home, Choices) ->
-    albedo_settings_lock:with_lock(
-        Home,
-        fun() ->
-            try
-                {ok, Bytes} = read_locked(Home),
-                Sections = json:decode(Bytes),
-                Enabled = maps:get(<<"enabled">>, Sections, #{}),
-                Updated = Sections#{<<"enabled">> => maps:merge(Enabled, maps:from_list(Choices))},
-                case
-                    albedo_credentials:write(filename:join(Home, <<"extensions.json">>), Updated)
-                of
-                    ok -> {ok, nil};
-                    _ -> {error, <<"could not save extensions.json">>}
-                end
-            catch
-                _:_ -> {error, <<"extensions.json is not a valid settings object">>}
-            end
-        end,
-        fun() -> {error, <<"settings store is busy">>} end
-    ).
-
-remove_entry(Home, Section, Key) ->
-    set_entry(Home, Section, Key, null).
-
-%% Sets one key of one section, keeping every other section and key as
-%% written; `null` removes the key. The rename is the commit, so readers never
-%% see a partly written file.
-set_entry(Home, Section, Key, Value) ->
-    albedo_settings_lock:with_lock(
-        Home,
-        fun() -> set_entry_locked(Home, Section, Key, Value) end,
-        fun() -> {error, <<"settings store is busy">>} end
-    ).
-
-set_entry_locked(Home, Section, Key, Value) ->
-    try
-        {ok, Bytes} = read(Home),
-        Sections =
-            case Bytes of
-                <<>> -> #{};
-                _ -> json:decode(Bytes)
-            end,
-        true = is_map(Sections),
-        Entries =
-            case maps:get(Section, Sections, #{}) of
-                Map when is_map(Map) -> Map;
-                _ -> erlang:error(invalid_section)
-            end,
-        Updated =
-            case Value of
-                null -> Sections#{Section => maps:remove(Key, Entries)};
-                _ -> Sections#{Section => Entries#{Key => Value}}
-            end,
-        case albedo_credentials:write(filename:join(Home, <<"extensions.json">>), Updated) of
-            ok -> {ok, nil};
-            _ -> {error, <<"could not save extensions.json">>}
-        end
-    catch
-        _:_ -> {error, <<"extensions.json is not a valid settings object">>}
     end.
 
 %% Moves `Old` to `New` in the top-level object (`root`) or in one section

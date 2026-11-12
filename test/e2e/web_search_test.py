@@ -171,13 +171,23 @@ class WebSearchTests(unittest.TestCase):
         app = self.start([])
         self.change(app, "exa", "up")
         self.change(app, "exa", "toggle")
-        before = json.loads((app.home / "extensions.json").read_text())["web-search"]
+        path = app.home / "extensions.json"
+        document = json.loads(path.read_text())
+        document["web-search"]["future-preference"] = {"keep": [True, "value"]}
+        document["unrelated-extension"] = {"nested": {"keep": 42}}
+        path.write_text(json.dumps(document))
+        before = document["web-search"]
         self.patch(app, "/settings?group=extensions", {"defaults": {"exa": False}})
         self.assertNotIn("exa", [entry["name"] for entry in self.providers(app)[0]])
         self.change(app, "codex", "toggle")
         saved = json.loads((app.home / "extensions.json").read_text())["web-search"]
         self.assertEqual(saved["order"], before["order"])
         self.assertIn("exa", saved["off"])
+        self.assertEqual(saved["future-preference"], before["future-preference"])
+        self.assertEqual(
+            json.loads(path.read_text())["unrelated-extension"],
+            document["unrelated-extension"],
+        )
         self.patch(app, "/settings?group=extensions", {"defaults": {"exa": True}})
         exa = next(entry for entry in self.providers(app)[0] if entry["name"] == "exa")
         self.assertFalse(exa["enabled"])

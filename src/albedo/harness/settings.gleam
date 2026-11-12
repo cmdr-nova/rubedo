@@ -252,6 +252,61 @@ pub fn load_section(section: Section(a)) -> Result(a, String) {
   )
 }
 
+/// An explicit edit to one saved section. Omitted keys remain untouched.
+pub type Edit {
+  Set(key: String, value: json.Json)
+  Remove(key: String)
+}
+
+/// Atomically read, change, validate and save one extensions.json section.
+/// Missing settings use the section's defaults. Invalid existing settings or
+/// callback errors leave the document unchanged. Encoded fields overlay the
+/// saved section; Remove deletes a key. Omitted fields, including unknown keys,
+/// survive. Setting and removing the same key in one update is refused.
+///
+/// Both callbacks run under the settings lock. They must be pure and bounded,
+/// must not perform settings I/O, and must not include secrets in errors.
+/// The returned value is decoded and checked from the final saved candidate.
+pub fn update(
+  section: Section(a),
+  encode: fn(a) -> List(Edit),
+  change: fn(a) -> Result(a, String),
+) -> Result(a, String) {
+  update_section(
+    home(),
+    section.name,
+    fn(saved) {
+      use current <- result.try(parse(section, saved))
+      use changed <- result.try(change(current))
+      let edits = encode(changed)
+      let fields =
+        list.filter_map(edits, fn(edit) {
+          case edit {
+            Set(key, value) -> Ok(#(key, value))
+            Remove(_) -> Error(Nil)
+          }
+        })
+      let removed =
+        list.filter_map(edits, fn(edit) {
+          case edit {
+            Remove(key) -> Ok(key)
+            Set(_, _) -> Error(Nil)
+          }
+        })
+      Ok(#(fields |> json.object |> json.to_string, removed))
+    },
+    fn(candidate) { parse(section, candidate) },
+  )
+}
+
+@external(erlang, "albedo_extension_settings", "update_section")
+fn update_section(
+  home: String,
+  name: String,
+  prepare: fn(Dynamic) -> Result(#(String, List(String)), String),
+  validate: fn(Dynamic) -> Result(a, String),
+) -> Result(a, String)
+
 fn parse(section: Section(a), value: Dynamic) -> Result(a, String) {
   use values <- result.try(
     decode.run(value, decode.dict(decode.string, decode.dynamic))

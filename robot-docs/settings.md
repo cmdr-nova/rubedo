@@ -24,6 +24,40 @@ declared extension settings. Provider validation belongs to
 every provider setting is a secret or that a presence indicator returns the
 credential value.
 
+## Typed extension updates
+
+[`settings.update`](../src/albedo/harness/settings.gleam) changes one
+`extensions.json` section using its existing `Section(a)`, an encoder
+`fn(a) -> List(settings.Edit)`, and a callback `fn(a) -> Result(a, String)`. Use
+`load_section` to read the same declaration. A missing document or section uses
+the section's empty-object defaults. List-valued settings can use a section with
+no declared UI fields.
+
+The settings lock covers recovery, a fresh read, field validation, decoding, the
+section check, the change callback, encoding, final validation, and publication.
+The encoder returns `Set(key, value)` and `Remove(key)` edits. Omitted keys,
+including unknown keys, and other sections survive. Setting and removing the
+same key in one update is refused; use `Set(key, json.null())` to store null
+rather than delete a key. Invalid existing data or a callback or validation
+error causes no update write. Success returns the final decoded and checked
+value after publication.
+
+Keep the callback, encoder, and section check pure and bounded. Do not call
+settings I/O from them or perform external effects. Keep secrets out of errors.
+This is a caller contract; the function types do not enforce purity. Use this
+API for single-section extension settings. Credentials and changes spanning
+documents keep their specialized owners and validation. See
+[persistence and recovery](#persistence-and-recovery) for the publication
+boundary and recovery limits.
+
+[`web_search/order.gleam`](../src/albedo/harness/extensions/web_search/order.gleam)
+uses a pure update to save provider order and exclusions. It merges a caller's
+visible selection into the fresh saved values, retaining hidden provider slots
+and exclusions.
+[`selection.gleam`](../src/albedo/harness/extension/selection.gleam) also uses
+this API for global enablement, compaction strategy replacement, and raised
+context caps.
+
 ## Session configuration and catalog
 
 [`session_configuration`](../src/albedo/daemon/session_configuration.gleam) owns
@@ -55,5 +89,6 @@ merges native files under a different procedure.
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
+- [Plugins](plugins.md)
 - [Extensions](extensions.md)
 - [Commands](commands.md)
