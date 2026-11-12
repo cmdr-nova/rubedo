@@ -86,7 +86,8 @@ asking a question that can only fail.
 
 Register relevant states in the [shot gallery](../cli/internal/tui/shot_test.go)
 and inspect the rendered result at wide and narrow sizes. Cover filtering,
-loading, empty results, errors, forms, and confirmations where applicable.
+loading, empty results, errors, forms, and confirmations where applicable. Set
+`ALBEDO_SHOT_DIR` to run the gallery; ordinary test runs skip rendering it.
 Follow the [repository UI review instructions](../AGENTS.md#inspect-ui-changes)
 for commands and cleanup.
 

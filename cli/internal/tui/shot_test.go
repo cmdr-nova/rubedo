@@ -82,10 +82,12 @@ func registerShots(screen string, states ...shotState) {
 }
 
 // TestShotGallery draws every registered state at every size to
-// $ALBEDO_SHOT_DIR/<screen>--<state>--<size>.ans. Without the variable it
-// still draws them, which keeps each state buildable. Run one screen with
+// $ALBEDO_SHOT_DIR/<screen>--<state>--<size>.ans. Run one screen with
 // -run TestShotGallery/<screen>.
 func TestShotGallery(t *testing.T) {
+	if os.Getenv("ALBEDO_SHOT_DIR") == "" {
+		t.Skip("set ALBEDO_SHOT_DIR to render the manual gallery")
+	}
 	shotTerminal(t)
 	for _, screen := range slices.Sorted(maps.Keys(shotScreens)) {
 		t.Run(screen, func(t *testing.T) {
