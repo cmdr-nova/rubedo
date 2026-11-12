@@ -61,6 +61,9 @@ class AntigravityOfflineTests(unittest.TestCase):
                 ok = file:delete(filename:join(binary_to_list(Home), ".antigravity-offline")),
                 <<>> = albedo_antigravity_offline:route(URL, Good, Target, Home),
                 {{error, offline_fixture}} = albedo_http:request(get, URL, [], none, 100, 100),
+                {{error, _}} = albedo_http:get_response(URL, [], 100, 100),
+                {{error, _}} = albedo_http:get_body(URL, [], 100, 100),
+                {{error, _}} = albedo_http:post_body(URL, [], "application/json", <<"{{}}">>, 100, 100),
                 halt().
             """
             result = subprocess.run(

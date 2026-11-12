@@ -3,13 +3,49 @@
 %% verified TLS with SNI derived from the URL for https, plain for http.
 %% Callers keep their own status matching and error strings.
 
--export([get/4, post/6, request/6, fetch/4, failure/3, tls_options/1, locations/2]).
+-export([
+    get_body/4,
+    get_response/4,
+    post_body/6,
+    get/4,
+    post/6,
+    request/6,
+    fetch/4,
+    failure/3,
+    tls_options/1,
+    locations/2
+]).
 
 get(Url, Headers, Timeout, Connect) ->
     request(get, Url, Headers, none, Timeout, Connect).
 
 post(Url, Headers, Type, Body, Timeout, Connect) ->
     request(post, Url, Headers, {Type, Body}, Timeout, Connect).
+
+get_body(Url, Headers, Timeout, Connect) ->
+    body_response(get(Url, Headers, Timeout, Connect)).
+
+get_response(Url, Headers, Timeout, Connect) ->
+    case get(Url, Headers, Timeout, Connect) of
+        {ok, {Status, ResponseHeaders, Body}} ->
+            {ok,
+                {Status,
+                    [
+                        {unicode:characters_to_binary(K), unicode:characters_to_binary(V)}
+                     || {K, V} <- ResponseHeaders
+                    ],
+                    Body}};
+        Error ->
+            body_response(Error)
+    end.
+
+post_body(Url, Headers, Type, Body, Timeout, Connect) ->
+    body_response(post(Url, Headers, Type, Body, Timeout, Connect)).
+
+body_response({ok, {Status, _, Body}}) ->
+    {ok, {Status, Body}};
+body_response({error, Reason}) ->
+    {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}.
 
 request(Method, Url, Headers, Body, Timeout, Connect) ->
     _ = application:ensure_all_started(inets),
