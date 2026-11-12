@@ -59,6 +59,8 @@ export function windowName(board: Board, window: string): string {
     (sid ? sessions.byId.get(sid)?.name : undefined) || 'untitled session';
   if (node.type === 'artifact')
     return `the artifact “${artifacts.get(node.data.artifact)?.title ?? '…'}”`;
+  if (node.type === 'display')
+    return `“${node.data.title || 'display'}” in ${name}`;
   if (node.type === 'trace') return `the trace of ${name}`;
   if (node.type === 'agents') return `the agents of ${name}`;
   if (node.type === 'extensions') return `the extensions of ${name}`;

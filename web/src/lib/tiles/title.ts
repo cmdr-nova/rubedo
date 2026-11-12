@@ -32,6 +32,10 @@ export function windowTitle(window: Shown): string {
           artifacts.get(data.artifact)?.title) ||
         'artifact'
       );
+    case 'display':
+      return (
+        (typeof data.title === 'string' && data.title) || `display · ${name}`
+      );
     case 'pty': {
       const live =
         typeof data.terminalId === 'string'

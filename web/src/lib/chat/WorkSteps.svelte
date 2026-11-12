@@ -2,10 +2,12 @@
   import type { Session } from '../api';
   import { summarize, type Step } from '../burst';
   import {
+    displayedIn,
     jsonField,
     loadedIn,
     madeIn,
     type Block,
+    type Displayed,
     type Made,
     type Transcript,
   } from '../transcript.svelte';
@@ -28,6 +30,7 @@
     session,
     onreview,
     onartifact,
+    ondisplay,
   }: {
     /** The thread's key for this stretch, which the chat finds its place by. */
     block: string;
@@ -37,6 +40,7 @@
     session: Session | undefined;
     onreview: (turnId: string, from: number, path?: string) => void;
     onartifact: (made: Made) => void;
+    ondisplay?: (shown: Displayed) => void;
   } = $props();
 
   let chosen = $state<boolean | null>(null);
@@ -131,6 +135,13 @@
         for (const item of madeIn(step.trace)) newest.set(item.id, item);
     return [...newest.values()];
   });
+
+  // Each block this stretch showed with `display()`, in order.
+  const displayed = $derived(
+    steps.flatMap((step) =>
+      step.kind === 'tool' ? displayedIn(step.entry.id, step.trace) : [],
+    ),
+  );
 
   // Each skill this stretch's cells loaded, once.
   const loaded = $derived([
@@ -247,6 +258,33 @@
         {#if item.version > 1}<span class="version">v{item.version}</span>{/if}
       </button>
       <ArtifactTab artifact={item} />
+    </div>
+  {/each}
+  {#each displayed as item (`${item.entryId}:${item.index}`)}
+    <div class="artifact-row">
+      <button
+        class="artifact"
+        onclick={() => ondisplay?.(item)}
+        title="open {item.title}"
+      >
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+          ><path
+            d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+          /><circle
+            cx="8"
+            cy="8"
+            r="1.8"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+          /></svg
+        >
+        <span class="verb">displayed</span>
+        <span class="title">{item.title}</span>
+      </button>
     </div>
   {/each}
   {#each loaded as name (name)}

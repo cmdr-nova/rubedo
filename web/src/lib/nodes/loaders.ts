@@ -22,6 +22,7 @@ export const loaders: Record<
   extensions: lazy(() => import('./ExtensionsNode.svelte')),
   usage: lazy(() => import('./UsageNode.svelte')),
   artifact: lazy(() => import('./ArtifactNode.svelte')),
+  display: lazy(() => import('./DisplayNode.svelte')),
   pty: lazy(() => import('./PtyNode.svelte')),
   settings: lazy(() => import('./SettingsNode.svelte')),
 };

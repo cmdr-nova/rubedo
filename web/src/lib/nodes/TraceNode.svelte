@@ -23,5 +23,7 @@
     onjob={(sessionId, job) => boards.board?.openTerminal(sessionId, job, id)}
     onreview={(sessionId, turn, from, path) =>
       boards.board?.openReview(sessionId, turn, from, id, path)}
+    ondisplay={(sessionId, entryId, index, title, detail) =>
+      boards.board?.openDisplay(sessionId, entryId, index, title, detail, id)}
   />
 </WindowFrame>

@@ -39,6 +39,7 @@
     onearlier,
     onjob,
     onreview,
+    ondisplay,
   }: {
     sessionId: string;
     from: number;
@@ -51,6 +52,13 @@
       turn: string,
       from: number,
       path: string,
+    ) => void;
+    ondisplay?: (
+      sessionId: string,
+      entryId: string,
+      index: number,
+      title: string,
+      detail?: string,
     ) => void;
   } = $props();
 
@@ -295,6 +303,7 @@
     title: string;
     failed: boolean;
     path?: string;
+    display?: { index: number; detail?: string };
   };
   /** A path's last part, which is what tells files apart in a chip; the title has the rest. */
   const leaf = (path: string) =>
@@ -331,6 +340,7 @@
     did: CallTrace | undefined,
     detail: string,
   ): Chip[] {
+    let displays = 0;
     const chips: Chip[] = (did?.activities ?? []).map((activity) => {
       const text =
         activity.kind === 'read' || activity.kind === 'list'
@@ -340,6 +350,10 @@
             : oneLine(activity.target);
       const verb = VERBS[activity.kind] ?? activity.kind;
       const timing = activity.ms === undefined ? '' : ` · ${span(activity.ms)}`;
+      const display =
+        activity.kind === 'display'
+          ? { index: displays++, detail: activity.detail }
+          : undefined;
       return {
         kind: activity.kind,
         verb,
@@ -348,6 +362,7 @@
         text: text.slice(0, 60),
         title: `${verb} ${activity.target}${timing}`,
         failed: activity.ok === false,
+        display,
       };
     });
     for (const change of did?.changes ?? []) {
@@ -1456,6 +1471,38 @@
                                 turn.id,
                                 turn.from,
                                 chip.path!,
+                              )}
+                          >
+                            {@render glyph(chip.kind)}
+                            <span class="verb">{chip.verb}</span>
+                            <span class="target">{chip.target}</span>
+                            <svg
+                              class="go"
+                              viewBox="0 0 16 16"
+                              width="11"
+                              height="11"
+                              aria-hidden="true"
+                              ><path
+                                d="M6 3.5 10.5 8 6 12.5"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.7"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                              /></svg
+                            >
+                          </button>
+                        {:else if chip.display && chosen.result && ondisplay}
+                          <button
+                            class="open"
+                            title="open {chip.target}"
+                            onclick={() =>
+                              ondisplay(
+                                chosen.lane,
+                                chosen.result!,
+                                chip.display!.index,
+                                chip.target,
+                                chip.display!.detail,
                               )}
                           >
                             {@render glyph(chip.kind)}

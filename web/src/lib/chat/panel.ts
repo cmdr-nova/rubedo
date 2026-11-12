@@ -3,6 +3,13 @@ import type { Scope } from '../changeset';
 /** What the full-screen chat opens in the panel beside it. */
 export type Panel =
   | { kind: 'artifact'; id: string; version: number; title: string }
+  | {
+      kind: 'display';
+      entryId: string;
+      index: number;
+      title: string;
+      detail?: string;
+    }
   | { kind: 'job'; job: string }
   | { kind: 'command'; commandId: string }
   | {

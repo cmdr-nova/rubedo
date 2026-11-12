@@ -166,6 +166,18 @@ export type ArtifactWindow = Of<
     zoom?: number;
   }
 >;
+/** Content a cell showed with `display()`; `detail` lives in memory or is read from the entry's trace, never saved in localStorage. */
+export type DisplayWindow = Of<
+  'display',
+  {
+    sessionId: string;
+    entryId: string;
+    index: number;
+    title?: string;
+    parent?: string;
+    zoom?: number;
+  }
+>;
 export type ChipKind =
   'model' | 'context' | 'artifacts' | 'skills' | 'agents' | 'jobs';
 /** A title-bar chip dragged out of a chat window onto the canvas, tied to that window; closing it docks it back into the title bar. */
@@ -248,6 +260,7 @@ export type Window =
   | ExtensionsWindow
   | UsageWindow
   | ArtifactWindow
+  | DisplayWindow
   | ChipWindow
   | NoteWindow
   | PtyWindow
@@ -282,6 +295,7 @@ export const NOTE = { width: 260, height: 110 };
 /** An undocked title-bar chip window's default and minimum size, and about how tall one stands. */
 export const CHIP = { width: 296, minWidth: 240, minHeight: 84, height: 132 };
 const ARTIFACT = { width: 720 };
+const DISPLAY = { width: 680 };
 const TRACE = { width: 940 };
 const AGENTS = { width: 760 };
 const USAGE = { width: 900 };
@@ -712,8 +726,10 @@ export class Board {
   #flows = new Map<string, Flow>();
   #whenShown = new Map<string, (flow: Flow) => void>();
   #save: ReturnType<typeof setTimeout> | undefined;
-  /** Artifact windows the reader closed, which a new version does not open again. */
+  /** Artifact or display windows the reader closed, which a live arrival does not open again. */
   #dismissed = new Set<string>();
+  /** In-memory detail for open display windows so they render without an extra trace fetch before reload. */
+  #displays = new Map<string, string>();
   /** Agents windows that have grown to their tree once, and been brought into view for it. */
   #grown = new Set<string>();
   #stop: () => void;
@@ -1331,6 +1347,68 @@ export class Board {
     );
   }
 
+  /** Opens a `display()` block beside the window it was asked from. */
+  openDisplay(
+    sessionId: string,
+    entryId: string,
+    index: number,
+    title: string,
+    detail?: string,
+    parent?: string,
+  ) {
+    const id = `display:${sessionId}:${entryId}:${index}`;
+    this.#dismissed.delete(id);
+    if (detail !== undefined) this.#displays.set(id, detail);
+    this.#add(
+      {
+        id,
+        type: 'display',
+        data: { sessionId, entryId, index, title, parent },
+      },
+      DISPLAY.width,
+    );
+    this.#patchData(id, 'display', () => (title ? { title } : {}));
+    this.#show(id, parent);
+  }
+
+  /**
+   * The agent called `display()` in a chat on this board. Unless the reader
+   * already closed it, a window opens beside the chat; the view moves only
+   * when that chat is the selected window.
+   */
+  displayShown(
+    sessionId: string,
+    entryId: string,
+    index: number,
+    title: string,
+    detail: string,
+    parent: string,
+  ) {
+    const id = `display:${sessionId}:${entryId}:${index}`;
+    if (detail) this.#displays.set(id, detail);
+    if (this.windows[id] || !this.windows[parent] || this.#dismissed.has(id))
+      return;
+    this.#add(
+      {
+        id,
+        type: 'display',
+        data: { sessionId, entryId, index, title, parent },
+      },
+      DISPLAY.width,
+    );
+    if (this.selected === parent) this.#show(id, parent);
+  }
+
+  displayDetail(id: string): string | undefined {
+    return this.#displays.get(id);
+  }
+
+  setDisplayTitle(id: string, title: string) {
+    this.#patchData(id, 'display', (data) =>
+      data.title === title ? {} : { title },
+    );
+  }
+
   /**
    * Puts a note at a point in a canvas's coordinates: the canvas of what it is
    * tied to, or the current one for a loose note. Tied to a window in a tile,
@@ -1857,7 +1935,9 @@ export class Board {
   #close(gone: string[], ending = true) {
     for (const id of ending ? gone : []) {
       const window = this.windows[id];
-      if (window?.type === 'artifact') this.#dismissed.add(id);
+      if (window?.type === 'artifact' || window?.type === 'display')
+        this.#dismissed.add(id);
+      if (window?.type === 'display') this.#displays.delete(id);
       // A shell lives on its own until its window is closed, not while its window is merely out of sight.
       if (window?.type === 'pty') deleteTerminal(window.data.terminalId);
       if (window?.type === 'settings') hosts.free(this.id, id, 'settings');

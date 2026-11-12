@@ -170,6 +170,7 @@ export function summarize(steps: Step[], workspace: string): Summary {
   const read = new Tally(),
     edited = new Tally(),
     searched = new Tally(),
+    displayed = new Tally(),
     ran = new Tally(),
     made = new Tally(),
     updated = new Tally(),
@@ -207,6 +208,8 @@ export function summarize(steps: Step[], workspace: string): Summary {
           read.add(name(activity.target.replace(/\/?$/, '/')));
         else if (activity.kind === 'search')
           searched.add(oneLine(activity.target));
+        else if (activity.kind === 'display')
+          displayed.add(`“${oneLine(activity.target)}”`);
         else if (activity.kind === 'run') ran.add(commandName(activity.target));
         else if (activity.kind === 'artifact')
           (activity.artifact?.version === 1 ? made : updated).add(
@@ -231,6 +234,7 @@ export function summarize(steps: Step[], workspace: string): Summary {
       pathGroups(read.keys.filter((path) => !edits.includes(path))),
     ),
     clause('searched', searched.keys),
+    clause('displayed', displayed.keys),
     clause('edited', pathGroups(edits)),
     clause('ran', ran.counted()),
     clause('made', made.keys),

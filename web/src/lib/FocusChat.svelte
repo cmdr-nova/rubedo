@@ -12,6 +12,7 @@
   import { sessions } from './sessions.svelte';
   import { deleteTerminal } from './terminals.svelte';
   import ArtifactView from './views/ArtifactView.svelte';
+  import DisplayView from './views/DisplayView.svelte';
   import PtyView from './views/PtyView.svelte';
   import DiffClient from './views/DiffClient.svelte';
   import TerminalView from './views/TerminalView.svelte';
@@ -50,6 +51,7 @@
 
   function keyOf(tab: Panel): string {
     if (tab.kind === 'artifact') return `artifact:${tab.id}`;
+    if (tab.kind === 'display') return `display:${tab.entryId}:${tab.index}`;
     if (tab.kind === 'job') return `job:${tab.job}`;
     if (tab.kind === 'command') return `command:${tab.commandId}`;
     if (tab.kind === 'review') return 'review';
@@ -86,6 +88,7 @@
 
   function label(tab: Panel): string {
     if (tab.kind === 'artifact') return tab.title;
+    if (tab.kind === 'display') return tab.title;
     if (tab.kind === 'job')
       return commands[tab.job] ? headline(commands[tab.job]) : 'job output';
     if (tab.kind === 'command')
@@ -170,6 +173,20 @@
         stroke="currentColor"
         stroke-width="1.4"
       /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" />
+    {:else if kind === 'display'}
+      <path
+        d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+      /><circle
+        cx="8"
+        cy="8"
+        r="1.8"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+      />
     {:else if kind === 'review'}
       <path
         d="M5 3v10M3 5h4M11 9v4M9 11h4M9 4.5h4"
@@ -313,6 +330,15 @@
                 {sessionId}
                 latest={panel.version}
                 fill
+              />{/key}
+          {:else if panel.kind === 'display'}
+            {#key `${panel.entryId}:${panel.index}`}<DisplayView
+                {sessionId}
+                entryId={panel.entryId}
+                index={panel.index}
+                title={panel.title}
+                detail={panel.detail}
+                toolbar
               />{/key}
           {:else if panel.kind === 'job'}
             {@const job = panel.job}

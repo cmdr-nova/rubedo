@@ -14,7 +14,7 @@ import {
   type SkillLoad,
   type ShellCommand,
 } from './api';
-import type { Trace } from './burst';
+import { oneLine, type Trace } from './burst';
 import type { Attached, AttachedFile } from './chat/attachments';
 import type { Usage } from './context';
 import { follow, type Batch } from './stream';
@@ -99,6 +99,34 @@ export function madeIn(trace: Trace | undefined): Made[] {
             id: activity.artifact.id,
             version: activity.artifact.version,
             title: activity.target,
+          },
+        ]
+      : [],
+  );
+}
+
+/** Content a cell showed with `display()`. */
+export interface Displayed {
+  entryId: string;
+  index: number;
+  title: string;
+  detail: string;
+}
+
+/** The `display` activities a cell's trace recorded, in order. */
+export function displayedIn(
+  entryId: string,
+  trace: Trace | undefined,
+): Displayed[] {
+  let index = 0;
+  return (trace?.activities ?? []).flatMap((activity) =>
+    activity.kind === 'display'
+      ? [
+          {
+            entryId,
+            index: index++,
+            title: oneLine(activity.target) || 'content',
+            detail: activity.detail ?? '',
           },
         ]
       : [],
@@ -381,8 +409,10 @@ function referenced(entry: HistoryEntry): boolean {
   );
 }
 
-/** What tool results that just arrived made, reading the traces their page only referenced. */
-async function madeBy(entries: HistoryEntry[]): Promise<Made[]> {
+/** What tool results that just arrived made or displayed, reading the traces their page only referenced. */
+async function surfacedBy(
+  entries: HistoryEntry[],
+): Promise<{ made: Made[]; displayed: Displayed[] }> {
   const results = entries.filter((entry) => entry.kind === 'tool_result');
   const referencing = results.filter((entry) =>
     entry.content.some(
@@ -392,9 +422,14 @@ async function madeBy(entries: HistoryEntry[]): Promise<Made[]> {
   const traced = new Map(
     (await hydrateAll(referencing)).map((entry) => [entry.id, entry]),
   );
-  return results.flatMap((entry) =>
-    madeIn(traceOf(traced.get(entry.id) ?? entry)),
-  );
+  return {
+    made: results.flatMap((entry) =>
+      madeIn(traceOf(traced.get(entry.id) ?? entry)),
+    ),
+    displayed: results.flatMap((entry) =>
+      displayedIn(entry.id, traceOf(traced.get(entry.id) ?? entry)),
+    ),
+  };
 }
 
 /** The batch content route takes at most this many entries a read. */
@@ -505,6 +540,8 @@ export class Transcript {
    * chat can open them as they arrive; history read on opening never adds.
    */
   made = $state.raw<Made[]>([]);
+  /** Blocks shown with `display()` since the chat opened, oldest first; history read on opening never adds. */
+  displayed = $state.raw<Displayed[]>([]);
 
   /** Why turns failed, by run id: the stream's error, then the failed model call's own record. */
   failures = $state.raw<Record<string, Failure>>({});
@@ -650,9 +687,14 @@ export class Transcript {
         const fresh = page.items.filter((entry) => !this.#ids.has(entry.id));
         if (fresh.length) {
           const hydrated = await this.#hydrateText(fresh);
-          const made = opened ? await madeBy(hydrated) : [];
+          const surfaced = opened
+            ? await surfacedBy(hydrated)
+            : { made: [], displayed: [] };
           const arrived = this.#merge(hydrated);
-          if (made.length) this.made = [...this.made, ...made];
+          if (surfaced.made.length)
+            this.made = [...this.made, ...surfaced.made];
+          if (surfaced.displayed.length)
+            this.displayed = [...this.displayed, ...surfaced.displayed];
           const answered = new Set(arrived.map((entry) => entry.input_id));
           this.pending = this.pending.filter((send) => !answered.has(send.id));
         }

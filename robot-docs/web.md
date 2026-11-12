@@ -26,6 +26,13 @@ client also renders artifacts, which have a separate `/frame/` path in
 sandbox headers and forwards artifact requests separately from authenticated
 `/api` requests. See [artifacts](artifacts.md) for their execution boundary.
 
+[`DisplayView.svelte`](../web/src/lib/views/DisplayView.svelte),
+[`DisplayNode.svelte`](../web/src/lib/nodes/DisplayNode.svelte), and
+[`display.ts`](../web/src/lib/display.ts) render `display` trace activities from
+`display(content, title=, description=)` as unified diffs, highlighted code, or
+Markdown, opening a window on the canvas or in the zen desk / phone dock when a
+live turn produces one (`Transcript.displayed`, `Board.displayShown`).
+
 ## Chat attachments
 
 The chat composer attaches images and other files from its picker, from paste,

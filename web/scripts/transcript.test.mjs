@@ -45,10 +45,16 @@ const moodsURL = moduleURL(
     await readFile(new URL('../src/lib/moods.ts', import.meta.url), 'utf8'),
   ),
 );
+const burstURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(new URL('../src/lib/burst.ts', import.meta.url), 'utf8'),
+  ),
+);
 const imports = new Map([
   ['./api', apiURL],
   ['./stream', streamURL],
   ['./moods', moodsURL],
+  ['./burst', burstURL],
 ]);
 const source = await readFile(
   new URL('../src/lib/transcript.svelte.ts', import.meta.url),
@@ -63,7 +69,19 @@ code = code.replace(
   (_, _quote, path) =>
     `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
 );
-const { Transcript } = await import(moduleURL(code));
+const { Transcript, displayedIn } = await import(moduleURL(code));
+const { summarize } = await import(burstURL);
+const displaySource = await readFile(
+  new URL('../src/lib/display.ts', import.meta.url),
+  'utf8',
+);
+let displayCode = stripTypeScriptTypes(displaySource, { mode: 'transform' });
+displayCode = displayCode.replace(
+  /from (['"])(.*?)\1/g,
+  (_, _quote, path) =>
+    `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
+);
+const { parseDisplay } = await import(moduleURL(displayCode));
 
 function entry(kind, position, seconds, turn = 'model-one', content = []) {
   return {
@@ -652,4 +670,98 @@ test('a failed history read keeps the committed reply live, even once the sessio
   } finally {
     transcript.detach();
   }
+});
+
+test('display activities surface on live poll, summarize in bursts, and parse markdown, code, and diff modes', async () => {
+  const trace = {
+    activities: [
+      {
+        kind: 'display',
+        target: 'design notes',
+        detail: '**design notes**\nsummary\n\n### Architecture\n- item',
+      },
+      {
+        kind: 'display',
+        target: 'main.go',
+        detail: '**main.go**\n\npackage main\nfunc main() {}',
+      },
+      {
+        kind: 'display',
+        target: 'patch',
+        detail:
+          '**patch**\nupdated exports\n\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-const x = 1;\n+const x = 2;',
+      },
+    ],
+    changes: [],
+    truncated: false,
+  };
+  assert.equal(
+    summarize([{ kind: 'tool', name: 'python', trace }], '').text,
+    'displayed “design notes”, “main.go”, “patch”',
+  );
+  assert.deepEqual(
+    displayedIn('entry-2', trace).map((item) => [
+      item.entryId,
+      item.index,
+      item.title,
+    ]),
+    [
+      ['entry-2', 0, 'design notes'],
+      ['entry-2', 1, 'main.go'],
+      ['entry-2', 2, 'patch'],
+    ],
+  );
+  assert.deepEqual(parseDisplay('design notes', trace.activities[0].detail), {
+    header: 'summary',
+    body: '### Architecture\n- item',
+    natural: 'markdown',
+    fileName: 'design notes',
+    files: [],
+  });
+  assert.deepEqual(parseDisplay('main.go', trace.activities[1].detail), {
+    header: '',
+    body: 'package main\nfunc main() {}',
+    natural: 'code',
+    fileName: 'main.go',
+    files: [],
+  });
+  assert.deepEqual(parseDisplay('patch', trace.activities[2].detail), {
+    header: 'updated exports',
+    body: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-const x = 1;\n+const x = 2;',
+    natural: 'diff',
+    fileName: 'src/app.ts',
+    files: [
+      {
+        path: 'src/app.ts',
+        diff: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-const x = 1;\n+const x = 2;',
+        added: 1,
+        removed: 1,
+      },
+    ],
+  });
+
+  const tool = {
+    ...entry('tool_result', 3, 3, 'model-one', [
+      {
+        kind: 'reference',
+        reference: {
+          url: '/sessions/session/history/3',
+          field: 'trace',
+          bytes: 500,
+        },
+      },
+    ]),
+    content_complete: false,
+    tool: { tool_call_id: 'call-1', name: 'python' },
+  };
+  api.reset(conversation(), {
+    '/sessions/session/history/3': { trace: JSON.stringify(trace) },
+  });
+  const transcript = new Transcript('session');
+  await transcript.load();
+  assert.deepEqual(transcript.displayed, []);
+  api.answerHistory(() => Promise.resolve({ items: [tool], newer: null }));
+  await transcript.poll();
+  assert.equal(transcript.displayed.length, 3);
+  assert.equal(transcript.displayed[0].title, 'design notes');
 });

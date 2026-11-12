@@ -87,7 +87,7 @@
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
   import { face, formatElapsed } from '../moods';
-  import { Transcript, type Made } from '../transcript.svelte';
+  import { Transcript, type Displayed, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
@@ -117,6 +117,7 @@
   import { lazy } from '../lazy';
   // Panels a chat opens on request, loaded the first time.
   const artifactView = lazy(() => import('../views/ArtifactView.svelte'));
+  const displayView = lazy(() => import('../views/DisplayView.svelte'));
   const diffClient = lazy(() => import('../views/DiffClient.svelte'));
   const terminalView = lazy(() => import('../views/TerminalView.svelte'));
   const shellCommandView = lazy(
@@ -192,19 +193,41 @@
     else {
       terminal = null;
       artifact = null;
+      displayed = null;
       commandPanel = commandId;
     }
   }
   /** An artifact opened inside the phone's chat. */
   let artifact = $state<Made | null>(null);
+  /** A `display()` block opened inside the phone's chat. */
+  let displayed = $state<Displayed | null>(null);
 
   function openArtifact(made: Made) {
     if (onopen) onopen({ kind: 'artifact', ...made });
     else if (inline) {
       commandPanel = null;
+      displayed = null;
       artifact = made;
     } else
       boards.board?.openArtifact(made.id, sessionId, made.version, windowId);
+  }
+
+  function openDisplay(item: Displayed) {
+    if (onopen) onopen({ kind: 'display', ...item });
+    else if (inline) {
+      commandPanel = null;
+      terminal = null;
+      artifact = null;
+      displayed = item;
+    } else
+      boards.board?.openDisplay(
+        sessionId,
+        item.entryId,
+        item.index,
+        item.title,
+        item.detail,
+        windowId,
+      );
   }
 
   /**
@@ -363,6 +386,24 @@
         boards.board?.artifactMade(item.id, sessionId, item.version, windowId);
     }
     opened = made.length;
+  });
+
+  let openedDisplays = 0;
+  $effect(() => {
+    const shown = transcript.displayed;
+    for (const item of shown.slice(openedDisplays)) {
+      if (inline) openDisplay(item);
+      else
+        boards.board?.displayShown(
+          sessionId,
+          item.entryId,
+          item.index,
+          item.title,
+          item.detail,
+          windowId,
+        );
+    }
+    openedDisplays = shown.length;
   });
 
   // Full screen: a turn that changed files puts its changes on the desk as
@@ -979,6 +1020,7 @@
           {sessionId}
           onopen={(job) => {
             commandPanel = null;
+            displayed = null;
             terminal = { job, command: '' };
           }}
         />
@@ -1166,6 +1208,7 @@
             onreview={(turnId, from, path) =>
               review(group.key, turnId, from, path)}
             onartifact={openArtifact}
+            ondisplay={openDisplay}
           />
         {:else if group.kind === 'end'}
           {@const metaText = [
@@ -1381,6 +1424,27 @@
                 {sessionId}
                 latest={artifact.version}
                 inline
+              />{/await}
+          {/key}
+        </section>
+      {/if}
+      {#if displayed}
+        <section class="inline-terminal" aria-label="display">
+          <header>
+            <span title={displayed.title}>{displayed.title}</span>
+            <button
+              onclick={() => (displayed = null)}
+              aria-label="close the display">close</button
+            >
+          </header>
+          {#key `${displayed.entryId}:${displayed.index}`}
+            {#await displayView() then DisplayView}<DisplayView
+                {sessionId}
+                entryId={displayed.entryId}
+                index={displayed.index}
+                title={displayed.title}
+                detail={displayed.detail}
+                toolbar
               />{/await}
           {/key}
         </section>
