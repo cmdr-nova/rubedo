@@ -1224,8 +1224,8 @@ def setup(api: PythonApi) -> dict[str, object]:
         job = jobs.get(job_id)
         if job is None:
             return None
-        await job.stop()
-        return {"ok": True}
+        ending = await job.stop()
+        return {"ok": True} if ending.gone else {"ok": False, "error": ending.report()}
 
     jobs, active, retained = {}, {}, OrderedDict()
     api.background_handle(Job)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
 import asyncio
 import os
@@ -24,7 +24,10 @@ albedo_proc.reap_stopped_safely(LOOP)
 EVENTS: list[dict[str, object]] = []
 
 
-def install() -> None:
+StopJob = Callable[[str], Awaitable[dict[str, object] | None]]
+
+
+def install(on_stop_job: Callable[[StopJob], None] | None = None) -> None:
     plugin.setup(
         albedo_api.PythonApi(
             version=1,
@@ -38,6 +41,7 @@ def install() -> None:
             send=EVENTS.append,
             on_shutdown=lambda close: None,
             background_handle=lambda _: None,
+            on_stop_job=on_stop_job,
         )
     )
 
@@ -276,6 +280,31 @@ class SupervisionTest(unittest.TestCase):
         self.assertTrue(run(job.stop()).gone)
         self.assertNotIn(job.id, plugin.active)
         self.assertTrue(cast(dict[str, object], EVENTS[-1]["cleanup"])["gone"])
+
+    def test_a_stop_request_reports_a_group_that_survived(self):
+        """The daemon asks a kernel to stop a job it cannot reach itself, such as
+        one on a remote kernel; a surviving group must not answer as stopped."""
+        from unittest.mock import patch
+
+        async def refused(groups, *args, **kwargs):
+            return [
+                albedo_proc.Termination(group.pgid, (), False, ("fixture refusal",))
+                for group in groups
+            ]
+
+        handlers: list[StopJob] = []
+        install(on_stop_job=handlers.append)
+        [stop] = handlers
+        job = start("echo ready; sleep 30", timeout=30)
+        self.addCleanup(lambda: run(job.stop()))
+        ready(job)
+        with patch.object(albedo_proc, "terminate", side_effect=refused):
+            answer = run(stop(job.id))
+        self.assertFalse(answer["ok"], answer)
+        self.assertIn("SURVIVED", answer["error"])
+        self.assertIn("fixture refusal", answer["error"])
+        self.assertEqual(run(stop(job.id)), {"ok": True})
+        self.assertFalse(present(job.group.pgid))
 
     def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored(self):
         import signal
