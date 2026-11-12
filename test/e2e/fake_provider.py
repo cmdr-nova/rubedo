@@ -105,6 +105,7 @@ class Reply:
     tool_arguments: dict | None = None
     call_id: str | None = None
     events: Iterable[dict] | None = None
+    error_body: dict | None = None
 
 
 def text(
@@ -262,7 +263,11 @@ class Provider:
             owner._closed.wait(60)
             return
         if reply.kind == "error":
-            payload = json.dumps({"error": {"message": reply.value}}).encode()
+            payload = json.dumps(
+                reply.error_body
+                if reply.error_body is not None
+                else {"error": {"message": reply.value}}
+            ).encode()
             self.send_response(reply.status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

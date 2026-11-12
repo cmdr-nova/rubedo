@@ -243,6 +243,41 @@ class AntigravityTests(unittest.TestCase):
         self.assertEqual(len(provider.requests), 4)
         self.assertIn("invalid thought signature", json.dumps(state))
 
+    def saved_account(self, app: Albedo) -> dict[str, Any]:
+        saved = json.loads((app.home / "creds.json").read_text())["accounts"][
+            "google-antigravity"
+        ]
+        return saved if isinstance(saved, dict) else saved[0]
+
+    def test_quota_without_model_marks_the_requested_claude_meter(self) -> None:
+        app, _ = self.start([offline.limit_response([{"reason": "QUOTA_EXHAUSTED"}])])
+        session = app.session(name="quota fallback")
+        app.prompt(session, "quota response").close()
+        app.idle(session)
+        account = self.saved_account(app)
+        self.assertEqual(set(account["limitedMeters"]), {"claude"})
+        self.assertGreater(account["limitedMeters"]["claude"], 0)
+        self.assertNotIn("limitedUntil", account)
+        self.assertEqual(account["extension_metadata"], {"keep": True})
+        self.assertEqual(account["access"], offline.TOKEN)
+
+    def retry_without_marks(self, failure: Reply) -> None:
+        app, provider = self.start([failure, text("recovered")])
+        self.turn(app, app.session(name="no account mark"))
+        self.assertGreaterEqual(len(provider.requests), 2)
+        account = self.saved_account(app)
+        self.assertNotIn("limitedMeters", account)
+        self.assertNotIn("limitedUntil", account)
+        self.assertEqual(account["extension_metadata"], {"keep": True})
+
+    def test_capacity_response_retries_without_marking_the_account(self) -> None:
+        self.retry_without_marks(
+            offline.limit_response([{"reason": "MODEL_CAPACITY_EXHAUSTED"}])
+        )
+
+    def test_malformed_details_retry_without_marking_the_account(self) -> None:
+        self.retry_without_marks(offline.limit_response(None))
+
     def test_interrupt_cancels_the_provider_request(self) -> None:
         app, provider = self.start([Reply("text", hang=True)])
         session = app.session(name="cancel streaming")

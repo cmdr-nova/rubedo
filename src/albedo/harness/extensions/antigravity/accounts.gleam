@@ -3,15 +3,18 @@
 
 import albedo/clock
 import albedo/harness/credentials
+import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/google_oauth
 import albedo/harness/oauth
+import albedo/harness/protect
 import albedo/harness/usage_feed
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/float
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -222,7 +225,8 @@ pub fn mark(
   fallback: Option(String),
 ) -> Result(Limited, String) {
   use limit <- result.try(
-    parse_limit(body, fallback) |> result.replace_error("not_a_limit"),
+    parse_limit(body, fallback, clock.system_ms())
+    |> result.replace_error("not_a_limit"),
   )
   use _ <- result.try(credentials.mark(account, limit.until, limit.meter))
   let now = clock.system_ms()
@@ -328,11 +332,326 @@ pub fn meter_title(meter: String) -> String {
   }
 }
 
-@external(erlang, "albedo_antigravity", "limit")
-fn parse_limit(body: String, fallback: Option(String)) -> Result(Limit, Nil)
-
 @external(erlang, "albedo_antigravity", "client_id")
 fn client_id() -> String
 
 @external(erlang, "albedo_antigravity", "client_secret")
 fn client_secret() -> String
+
+type LimitInput {
+  LimitInput(
+    quota: Bool,
+    capacity: Bool,
+    exhausted: Bool,
+    model: Option(String),
+    absolute: Option(Int),
+    delay: Option(Int),
+    retry: Option(Int),
+  )
+}
+
+type DurationNumber {
+  Whole(Int)
+  Fraction(Float)
+}
+
+/// Interprets Google's account-limit response without changing stored marks.
+/// Malformed details containers and numeric/Unicode conversion exceptions are refused.
+pub fn parse_limit(
+  body: String,
+  fallback: Option(String),
+  now_ms: Int,
+) -> Result(Limit, Nil) {
+  use input <- result.try(limit_input(body))
+  let reset =
+    first_reset([
+      option.map(input.absolute, fn(at) { at - now_ms }),
+      input.delay,
+      input.retry,
+    ])
+  let meter = option.or(meter_of(input.model), meter_of(fallback))
+  case input.capacity, input.quota, input.exhausted, reset {
+    True, _, _, _ -> Error(Nil)
+    _, True, _, None -> Ok(Limit(now_ms + 900_000, True, meter))
+    _, True, _, Some(delay) -> Ok(Limit(now_ms + delay, True, meter))
+    _, _, True, None -> Ok(Limit(now_ms + 30_000, False, meter))
+    _, _, True, Some(delay) -> Ok(Limit(now_ms + delay, delay > 300_000, meter))
+    _, _, _, _ -> Error(Nil)
+  }
+}
+
+fn limit_input(body: String) -> Result(LimitInput, Nil) {
+  use fields <- result.try(
+    json.parse(
+      body,
+      decode.at(["error"], decode.dict(decode.string, decode.dynamic)),
+    )
+    |> result.replace_error(Nil),
+  )
+  use details <- result.try(case dict.get(fields, "details") {
+    Error(_) -> Ok([])
+    Ok(value) ->
+      decode.run(value, decode.list(decode.dynamic))
+      |> result.replace_error(Nil)
+  })
+  let details =
+    list.filter_map(details, decode.run(
+      _,
+      decode.dict(decode.string, decode.dynamic),
+    ))
+  let reasons =
+    list.filter_map(details, fn(detail) {
+      read_text(detail, "reason") |> option.to_result(Nil)
+    })
+  let metadata =
+    list.fold(details, dict.new(), fn(metadata, detail) {
+      case
+        dict.get(detail, "metadata")
+        |> result.try(fn(value) {
+          decode.run(value, decode.dict(decode.string, decode.dynamic))
+          |> result.replace_error(Nil)
+        })
+      {
+        Ok(next) -> dict.merge(metadata, next)
+        Error(_) -> metadata
+      }
+    })
+  use model <- result.try(case dict.get(metadata, "model") {
+    Error(_) -> Ok(None)
+    Ok(value) -> model_text(value)
+  })
+  use delay <- result.try(duration_ms(read_text(metadata, "quotaResetDelay")))
+  let retry =
+    list.find_map(details, fn(detail) { dict.get(detail, "retryDelay") })
+    |> result.try(fn(value) {
+      decode.run(value, decode.string) |> result.replace_error(Nil)
+    })
+    |> option.from_result
+  use retry <- result.try(duration_ms(retry))
+  let code =
+    dict.get(fields, "code")
+    |> result.try(fn(value) {
+      decode.run(value, decode.int) |> result.replace_error(Nil)
+    })
+  Ok(LimitInput(
+    list.contains(reasons, "QUOTA_EXHAUSTED"),
+    list.contains(reasons, "MODEL_CAPACITY_EXHAUSTED"),
+    code == Ok(429) || read_text(fields, "status") == Some("RESOURCE_EXHAUSTED"),
+    model,
+    absolute_reset(read_text(metadata, "quotaResetTimeStamp")),
+    delay,
+    retry,
+  ))
+}
+
+fn read_text(
+  fields: Dict(String, decode.Dynamic),
+  key: String,
+) -> Option(String) {
+  dict.get(fields, key)
+  |> result.try(fn(value) {
+    decode.run(value, decode.string) |> result.replace_error(Nil)
+  })
+  |> option.from_result
+}
+
+fn model_text(value: decode.Dynamic) -> Result(Option(String), Nil) {
+  case decode.run(value, decode.string) {
+    Ok(text) -> Ok(Some(text))
+    Error(_) ->
+      case decode.run(value, decode.list(decode.dynamic)) {
+        Error(_) -> Ok(None)
+        Ok(_) ->
+          protect.attempt(fn() { unicode_binary(value) })
+          |> result.replace_error(Nil)
+          |> result.map(fn(converted) {
+            decode.run(converted, decode.string) |> option.from_result
+          })
+      }
+  }
+}
+
+fn meter_of(value: Option(String)) -> Option(String) {
+  case value {
+    None | Some("") -> None
+    Some("claude") -> Some("claude")
+    Some("gpt-oss") -> Some("gpt-oss")
+    Some("gemini") -> Some("gemini")
+    Some(model) -> Some(catalog.meter_of_id(model))
+  }
+}
+
+fn absolute_reset(value: Option(String)) -> Option(Int) {
+  option.then(value, fn(text) {
+    protect.attempt(fn() { timestamp_ms(text, [Unit(Millisecond)]) })
+    |> option.from_result
+  })
+}
+
+fn first_reset(values: List(Option(Int))) -> Option(Int) {
+  list.find_map(values, fn(value) {
+    case value {
+      Some(value) if value > 0 -> Ok(value)
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}
+
+// Preserve Google's permissive fragment matching and round only after summing.
+fn duration_ms(value: Option(String)) -> Result(Option(Int), Nil) {
+  case value {
+    None -> Ok(None)
+    Some(text) ->
+      protect.attempt(fn() {
+        case
+          duration_matches(text, "([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)", [
+            Global,
+            Capture(AllButFirst, Binary),
+          ])
+        {
+          Nomatch -> Ok(None)
+          Match(parts) -> {
+            use parts <- result.map(
+              list.try_map(parts, fn(part) {
+                case part {
+                  [number, unit] -> {
+                    use number <- result.map(duration_number(number))
+                    let scale = case unit {
+                      "h" -> 3_600_000
+                      "m" -> 60_000
+                      "s" -> 1000
+                      _ -> 1
+                    }
+                    case number {
+                      Whole(value) -> Whole(value * scale)
+                      Fraction(value) -> Fraction(value *. int.to_float(scale))
+                    }
+                  }
+                  _ -> Error(Nil)
+                }
+              }),
+            )
+            Some(case list.fold(parts, Whole(0), add_duration) {
+              Whole(total) -> total
+              Fraction(total) -> float.round(total)
+            })
+          }
+        }
+      })
+      |> result.replace_error(Nil)
+      |> result.flatten
+  }
+}
+
+fn duration_number(text: String) -> Result(DurationNumber, Nil) {
+  case string.contains(text, ".") {
+    True -> float.parse(text) |> result.map(Fraction)
+    False -> int.parse(text) |> result.map(Whole)
+  }
+  |> result.replace_error(Nil)
+}
+
+fn add_duration(total: DurationNumber, part: DurationNumber) -> DurationNumber {
+  case total, part {
+    Whole(total), Whole(part) -> Whole(total + part)
+    Fraction(total), Fraction(part) -> Fraction(total +. part)
+    Whole(total), Fraction(part) -> Fraction(int.to_float(total) +. part)
+    Fraction(total), Whole(part) -> Fraction(total +. int.to_float(part))
+  }
+}
+
+/// Pure policy for the existing native healing transaction. The native caller
+/// retains the row and applies only the returned global removal and meter map.
+pub fn reconcile_marks(
+  raw: decode.Dynamic,
+  readings: List(#(String, Option(Float), Option(Int))),
+  now_ms: Int,
+) -> #(Bool, Dict(String, Int)) {
+  let global =
+    decode.run(raw, decode.field("limitedUntil", decode.int, decode.success))
+    |> option.from_result
+  let meters =
+    decode.run(
+      raw,
+      decode.optional_field(
+        "limitedMeters",
+        dict.new(),
+        decode.dict(decode.string, decode.dynamic),
+        decode.success,
+      ),
+    )
+    |> result.unwrap(dict.new())
+    |> dict.to_list
+    |> list.filter_map(fn(pair) {
+      decode.run(pair.1, decode.int)
+      |> result.map(fn(until) { #(pair.0, until) })
+    })
+    |> dict.from_list
+    |> dict.filter(fn(_, until) { until > now_ms })
+  let meters = case global {
+    None -> meters
+    Some(until) ->
+      list.fold(readings, meters, fn(meters, reading) {
+        case reading.2 == Some(until) {
+          True -> dict.insert(meters, reading.0, until)
+          False -> meters
+        }
+      })
+      |> dict.filter(fn(_, until) { until > now_ms })
+  }
+  #(
+    option.is_some(global),
+    list.fold(readings, meters, fn(meters, reading) {
+      case reading.1, reading.2 {
+        Some(used), Some(reset) if used >=. 100.0 && reset > now_ms ->
+          dict.insert(meters, reading.0, reset)
+        Some(used), Some(reset) if used <. 100.0 ->
+          case dict.get(meters, reading.0) {
+            Ok(until) if reset < until -> dict.delete(meters, reading.0)
+            _ -> meters
+          }
+        _, _ -> meters
+      }
+    }),
+  )
+}
+
+type CalendarUnit {
+  Millisecond
+}
+
+type CalendarOption {
+  Unit(CalendarUnit)
+}
+
+@external(erlang, "calendar", "rfc3339_to_system_time")
+fn timestamp_ms(text: String, options: List(CalendarOption)) -> Int
+
+type CaptureGroup {
+  AllButFirst
+}
+
+type CaptureFormat {
+  Binary
+}
+
+type RegexOption {
+  Global
+  Capture(CaptureGroup, CaptureFormat)
+}
+
+type RegexResult {
+  Match(List(List(String)))
+  Nomatch
+}
+
+@external(erlang, "re", "run")
+fn duration_matches(
+  text: String,
+  pattern: String,
+  options: List(RegexOption),
+) -> RegexResult
+
+@external(erlang, "unicode", "characters_to_binary")
+fn unicode_binary(value: decode.Dynamic) -> decode.Dynamic

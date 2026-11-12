@@ -180,7 +180,12 @@ class QuotaTests(unittest.TestCase):
                             # A 429 left this weeks-long Gemini mark behind; the
                             # fake reports Gemini at 65 percent on a one-hour
                             # window, so the poll has to drop it.
-                            "limitedMeters": {"gemini": 1799999999000},
+                            "limitedMeters": {
+                                "gemini": 1799999999000,
+                                "omitted": int(time.time() * 1000) + 3_600_000,
+                                "expired": int(time.time() * 1000) - 1,
+                            },
+                            "extension_metadata": {"keep": True},
                             "limitedUntil": 1799999999000,
                         }
                     ],
@@ -385,6 +390,9 @@ class QuotaTests(unittest.TestCase):
             "the poll did not reconcile the account's marks: " + json.dumps(meters()),
         )
         creds = meters()
+        self.assertIn("omitted", creds["limitedMeters"])
+        self.assertNotIn("expired", creds["limitedMeters"])
+        self.assertEqual(creds["extension_metadata"], {"keep": True})
         self.assertNotIn("limitedUntil", creds)
         self.assertEqual(creds["limitedMeters"]["claude"], 1799999999000)
         # Only the poll could mark gpt-oss: no legacy mark and no 429 named it.

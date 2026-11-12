@@ -2,8 +2,6 @@
 %% Antigravity credentials and request identity.
 
 -export([
-    limit/1, limit/2,
-    meter_of/1, meter_of/2,
     heal/3,
     encode/1,
     session_number/1,
@@ -34,127 +32,6 @@
 -define(MANIFEST_URL,
     "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml"
 ).
-%% Used when a quota response names no reset time.
--define(DEFAULT_LIMIT_MS, 900000).
-%% Used when a rate limit names no retry delay.
--define(RATE_LIMIT_MS, 30000).
-%% Limits longer than this are not worth waiting on.
--define(BRIEF_MS, 300000).
-
-%% ---- account limit response decoding ------------------------------------
-
-meter_of(undefined) -> undefined;
-meter_of(<<>>) -> undefined;
-meter_of(<<"claude-", _/binary>>) -> <<"claude">>;
-meter_of(<<"gpt-oss-", _/binary>>) -> <<"gpt-oss">>;
-meter_of(<<"claude">>) -> <<"claude">>;
-meter_of(<<"gpt-oss">>) -> <<"gpt-oss">>;
-meter_of(<<"gemini">>) -> <<"gemini">>;
-meter_of(Text) when is_binary(Text) -> <<"gemini">>;
-meter_of(Text) when is_list(Text) -> meter_of(unicode:characters_to_binary(Text));
-meter_of(_) -> undefined.
-
-meter_of(Model, Fallback) ->
-    case meter_of(Model) of
-        undefined -> meter_of(Fallback);
-        Meter -> Meter
-    end.
-
-%% Google explains a 429 in google.rpc details: an ErrorInfo reason with an
-%% optional reset in its metadata, and a RetryInfo delay.
-limit(Body) -> limit(Body, undefined).
-
-limit(Body, {some, Fallback}) ->
-    limit(Body, Fallback);
-limit(Body, none) ->
-    limit(Body, undefined);
-limit(Body, Fallback) ->
-    try json:decode(unicode:characters_to_binary(Body)) of
-        #{<<"error">> := #{} = Error} ->
-            Details = [D || D <- maps:get(<<"details">>, Error, []), is_map(D)],
-            Reasons = [R || #{<<"reason">> := R} <- Details],
-            Metadata = lists:foldl(
-                fun
-                    (#{<<"metadata">> := M}, Acc) when is_map(M) -> maps:merge(Acc, M);
-                    (_, Acc) -> Acc
-                end,
-                #{},
-                Details
-            ),
-            Now = erlang:system_time(millisecond),
-            Reset = first_reset([
-                reset_at(maps:get(<<"quotaResetTimeStamp">>, Metadata, undefined), Now),
-                duration(maps:get(<<"quotaResetDelay">>, Metadata, undefined)),
-                duration(hd([D || #{<<"retryDelay">> := D} <- Details] ++ [undefined]))
-            ]),
-            Quota = lists:member(<<"QUOTA_EXHAUSTED">>, Reasons),
-            Capacity = lists:member(<<"MODEL_CAPACITY_EXHAUSTED">>, Reasons),
-            Exhausted =
-                maps:get(<<"status">>, Error, <<>>) =:= <<"RESOURCE_EXHAUSTED">> orelse
-                    maps:get(<<"code">>, Error, 0) =:= 429,
-            Meter = meter_of(maps:get(<<"model">>, Metadata, undefined), Fallback),
-            OptMeter =
-                case Meter of
-                    undefined -> none;
-                    M -> {some, M}
-                end,
-            case {Capacity, Quota, Reset} of
-                {true, _, _} ->
-                    {error, nil};
-                {_, true, undefined} ->
-                    {ok, {limit, Now + ?DEFAULT_LIMIT_MS, true, OptMeter}};
-                {_, true, In} ->
-                    {ok, {limit, Now + In, true, OptMeter}};
-                {_, _, undefined} when Exhausted ->
-                    {ok, {limit, Now + ?RATE_LIMIT_MS, false, OptMeter}};
-                {_, _, In} when Exhausted -> {ok, {limit, Now + In, In > ?BRIEF_MS, OptMeter}};
-                _ ->
-                    {error, nil}
-            end;
-        _ ->
-            {error, nil}
-    catch
-        _:_ -> {error, nil}
-    end.
-
-first_reset(List) -> hd([In || In <- List, is_integer(In), In > 0] ++ [undefined]).
-
-reset_at(Stamp, Now) when is_binary(Stamp) ->
-    try
-        calendar:rfc3339_to_system_time(binary_to_list(Stamp), [{unit, millisecond}]) - Now
-    catch
-        _:_ -> undefined
-    end;
-reset_at(_, _) ->
-    undefined.
-
-%% A protobuf duration as Google prints it: "3s", "1.5s", "2h3m4.5s", "500ms".
-duration(Text) when is_binary(Text) ->
-    case
-        re:run(Text, <<"([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)">>, [
-            global, {capture, all_but_first, binary}
-        ])
-    of
-        {match, Parts} ->
-            round(lists:sum([number(N) * unit(U) || [N, U] <- Parts]));
-        nomatch ->
-            undefined
-    end;
-duration(_) ->
-    undefined.
-
-number(N) ->
-    try
-        binary_to_float(N)
-    catch
-        _:_ -> binary_to_integer(N)
-    end.
-
-unit(<<"h">>) -> 3600000;
-unit(<<"m">>) -> 60000;
-unit(<<"s">>) -> 1000;
-unit(<<"ms">>) -> 1.
-
 %% The account's stable id: its email, or a hash of its refresh token.
 account_id(Credential) ->
     case albedo_google_oauth:identity(Credential) of
@@ -217,7 +94,7 @@ heal(Home, AccountId, Readings) ->
                             L when is_list(L) -> L;
                             One -> [One]
                         end,
-                    Now = erlang:system_time(millisecond),
+                    Now = 'albedo@clock':system_ms(),
                     {Updated, Changed} = lists:mapfoldl(
                         fun(V, Acc) ->
                             case
@@ -252,66 +129,22 @@ heal(Home, AccountId, Readings) ->
     nil.
 
 reconciled(V, Readings, Now, Acc) ->
-    {Clean, Rekeyed} = rekeyed(V, Readings, Now),
-    Marked = reconcile(live_meters(maps:get(<<"limitedMeters">>, Clean, #{}), Now), Readings, Now),
+    % Keep malformed stored-map failures at the existing storage boundary.
+    Meters = maps:get(<<"limitedMeters">>, V, #{}),
+    _ = map_size(Meters),
+    {RemoveGlobal, Marked} =
+        'albedo@harness@extensions@antigravity@accounts':reconcile_marks(V, Readings, Now),
+    Clean =
+        case RemoveGlobal of
+            true -> maps:remove(<<"limitedUntil">>, V);
+            false -> V
+        end,
     Final =
         case map_size(Marked) of
             0 -> maps:remove(<<"limitedMeters">>, Clean);
             _ -> Clean#{<<"limitedMeters">> => Marked}
         end,
-    {Final, Acc orelse Rekeyed orelse Final =/= V}.
-
-%% The legacy single-account mark named no meter, so the meters whose reset it
-%% matched take it over; one that matched nothing is dropped and the account
-%% re-learns its limits from the wire.
-rekeyed(V, Readings, Now) ->
-    case maps:find(<<"limitedUntil">>, V) of
-        {ok, Until} when is_integer(Until) ->
-            Matched = [Id || {Id, _, {some, ResetsAt}} <- Readings, ResetsAt =:= Until],
-            Meters = maps:get(<<"limitedMeters">>, V, #{}),
-            Added = lists:foldl(
-                fun(Meter, AccM) -> AccM#{Meter => Until} end, live_meters(Meters, Now), Matched
-            ),
-            {maps:remove(<<"limitedUntil">>, V#{<<"limitedMeters">> => Added}), true};
-        _ ->
-            {V, false}
-    end.
-
-%% A meter the report puts at 100 percent is marked until the reset it names,
-%% so the next request skips it without spending a 429. A mark whose window the
-%% report has replaced — under 100 percent used, resetting sooner than the mark
-%% claims — is dropped: the quota came back and the mark did not. A meter the
-%% report leaves out keeps its mark, because retrieveUserQuota omits some models
-%% entirely and silence is not room.
-reconcile(Meters, Readings, Now) ->
-    lists:foldl(fun(Reading, Acc) -> reconcile_one(Reading, Acc, Now) end, Meters, Readings).
-
-reconcile_one({Meter, Used0, Reset0}, Acc, Now) ->
-    Used = used_percent(Used0),
-    Reset = resets_at(Reset0),
-    case Used of
-        undefined ->
-            Acc;
-        _ when Used >= 100 ->
-            case is_integer(Reset) andalso Reset > Now of
-                true -> Acc#{Meter => Reset};
-                false -> Acc
-            end;
-        _ ->
-            case {maps:find(Meter, Acc), Reset} of
-                {{ok, Until}, R} when is_integer(R), R < Until -> maps:remove(Meter, Acc);
-                _ -> Acc
-            end
-    end.
-
-used_percent({some, Used}) when is_number(Used) -> Used;
-used_percent(_) -> undefined.
-
-resets_at({some, Reset}) when is_integer(Reset) -> Reset;
-resets_at(_) -> undefined.
-
-live_meters(Meters, Now) ->
-    maps:filter(fun(_, Until) -> is_integer(Until) andalso Until > Now end, Meters).
+    {Final, Acc orelse Final =/= V}.
 
 %% ---- request identity ---------------------------------------------------
 

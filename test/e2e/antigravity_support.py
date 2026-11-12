@@ -11,7 +11,7 @@ import shlex
 import shutil
 import subprocess
 
-from harness import Albedo, Provider, ROOT
+from harness import Albedo, Provider, Reply, ROOT
 
 ENDPOINT = "https://daily-cloudcode-pa.googleapis.com"
 INFERENCE = ENDPOINT + "/v1internal:streamGenerateContent?alt=sse"
@@ -137,6 +137,7 @@ def prepare(app: Albedo, provider: Provider) -> None:
                     "expires": 9999999999999,
                     "projectId": "fixture-project",
                     "email": "fixture@example.invalid",
+                    "extension_metadata": {"keep": True},
                 }
             ]
         },
@@ -158,4 +159,15 @@ def prepare(app: Albedo, provider: Provider) -> None:
                 "renamed": {},
             }
         )
+    )
+
+
+def limit_response(details: object) -> Reply:
+    """A Google HTTP failure with structured details, rather than SSE events."""
+    return Reply(
+        "error",
+        status=429,
+        error_body={
+            "error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": details}
+        },
     )

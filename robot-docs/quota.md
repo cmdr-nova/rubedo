@@ -31,9 +31,14 @@ capped at one hour. See
 ## Readings
 
 `record` stores one row per reported limit, or an error row with an empty limit
-ID when a report has no limits. A successful Antigravity report also updates
-account limit marks through `heal_antigravity`. The recorded reading is the
-provider report, not an independently measured balance. See
+ID when a report has no limits. Every returned Antigravity report also updates
+account limit marks through `heal_antigravity`, including reports with an error
+or no limits. Empty reports prune expired marks and remove integer legacy global
+marks. The
+[account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
+owns reconciliation; the native adapter retains matching, locking, storage
+layout, and unknown fields. An omitted meter keeps its live mark. The recorded
+reading is the provider report, not an independently measured balance. See
 [`run` and `record`](../src/albedo/daemon/quota.gleam).
 
 ## Reading them back

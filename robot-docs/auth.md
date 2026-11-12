@@ -131,6 +131,15 @@ without session selection or sign-in. Failed renewal retains the account for a
 failed-authentication reading when its stored access token remains usable as an
 input to the feed.
 
+Antigravity's
+[account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
+interprets Google limit responses and reconciles quota readings with cooldowns.
+Malformed details containers or exceptions during Unicode and duration
+conversion return not-a-limit without marking an account. Existing request
+retry handling still applies. Request marks use captured
+credential snapshots. Quota healing remains identity-based in its existing
+native transaction and does not gain snapshot replacement protection.
+
 ## Sign-in
 
 [`oauth.gleam`](../src/albedo/harness/oauth.gleam) defines the sign-in
