@@ -43,7 +43,7 @@ export function outcome(job: Job): string {
     : `exit ${job.exit_code}`;
 }
 
-/** The first line of a command (without its program folder) or a cell title, for a title or a list row. */
+/** The first line of a command, with the folder of its program left off, for a title or a list row. */
 export function headline(
   command: string,
   kind: Job['kind'] = 'command',

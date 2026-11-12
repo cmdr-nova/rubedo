@@ -12,26 +12,13 @@ func TestBackgroundJobCountAndRowsNestChildrenUnderCells(t *testing.T) {
 	started := time.Now().Add(-2 * time.Minute).UnixMilli()
 	cellID := "sess-1/call-1"
 	count := int64(1)
-	m := ChatModel{
-		Status: daemon.AgentStatus{
-			KernelJobs: &count,
-			RunningJobs: []protocol.KernelJob{
-				{
-					ID:        cellID,
-					Command:   "watch CI pipelines",
-					Kind:      "cell",
-					StartedAt: started,
-				},
-				{
-					ID:        "job-1",
-					Command:   "cargo test --release",
-					Kind:      "command",
-					ParentID:  &cellID,
-					StartedAt: started + 5000,
-				},
-			},
+	m := ChatModel{Status: daemon.AgentStatus{
+		KernelJobs: &count,
+		RunningJobs: []protocol.KernelJob{
+			{ID: cellID, Command: "watch CI pipelines", Kind: "cell", StartedAt: started},
+			{ID: "job-1", Command: "cargo test --release", Kind: "command", ParentID: &cellID, StartedAt: started + 5000},
 		},
-	}
+	}}
 
 	if got := m.backgroundJobCount(); got != 1 {
 		t.Fatalf("backgroundJobCount() = %d, want 1", got)

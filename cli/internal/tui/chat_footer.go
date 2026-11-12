@@ -24,9 +24,13 @@ func isAgedJob(job protocol.KernelJob) bool {
 	return job.StartedAt <= 0 || time.Since(time.UnixMilli(job.StartedAt)) >= jobGrace
 }
 
+func isTopLevelJob(job protocol.KernelJob, jobs []protocol.KernelJob) bool {
+	return job.ParentID == nil || !slices.ContainsFunc(jobs, func(j protocol.KernelJob) bool { return j.ID == *job.ParentID })
+}
+
 func jobLabel(job protocol.KernelJob) string {
-	if command := oneLine(job.Command); command != "" {
-		return command
+	if cmd := oneLine(job.Command); cmd != "" {
+		return cmd
 	}
 	return "job " + job.ID
 }
@@ -43,41 +47,20 @@ func (m ChatModel) agedJobs() []protocol.KernelJob {
 	return jobs
 }
 
-func knownJobIDs(jobs []protocol.KernelJob) map[string]struct{} {
-	ids := make(map[string]struct{}, len(jobs))
-	for _, job := range jobs {
-		ids[job.ID] = struct{}{}
-	}
-	return ids
-}
-
-func isTopLevelJob(job protocol.KernelJob, known map[string]struct{}) bool {
-	if job.ParentID == nil {
-		return true
-	}
-	_, hasParent := known[*job.ParentID]
-	return !hasParent
-}
-
 // backgroundJobCount is the background work the interface names: top-level
 // aged jobs, plus live remote jobs the observation could only count.
 func (m ChatModel) backgroundJobCount() int64 {
-	known := knownJobIDs(m.Status.RunningJobs)
-	var agedTop, allTop int64
+	var count, allTop int64
 	for _, job := range m.Status.RunningJobs {
-		if isTopLevelJob(job, known) {
+		if isTopLevelJob(job, m.Status.RunningJobs) {
 			allTop++
 			if isAgedJob(job) {
-				agedTop++
+				count++
 			}
 		}
 	}
-	count := agedTop
-	if m.Status.KernelJobs == nil {
-		return count
-	}
-	if extra := *m.Status.KernelJobs - allTop; extra > 0 {
-		count += extra
+	if m.Status.KernelJobs != nil && *m.Status.KernelJobs > allTop {
+		count += *m.Status.KernelJobs - allTop
 	}
 	return count
 }
@@ -88,21 +71,15 @@ func (m ChatModel) jobRows() []PageRow {
 	if len(jobs) == 0 {
 		return nil
 	}
-	known := knownJobIDs(jobs)
-	children := make(map[string][]protocol.KernelJob)
-	var roots []protocol.KernelJob
-	for _, job := range jobs {
-		if isTopLevelJob(job, known) {
-			roots = append(roots, job)
-		} else {
-			children[*job.ParentID] = append(children[*job.ParentID], job)
-		}
-	}
 	rows := make([]PageRow, 0, len(jobs))
-	for _, root := range roots {
-		rows = append(rows, PageRow{Text: jobLabel(root), Tone: ToneActive})
-		for _, child := range children[root.ID] {
-			rows = append(rows, PageRow{Text: "  └ " + jobLabel(child), Tone: ToneActive})
+	for _, root := range jobs {
+		if isTopLevelJob(root, jobs) {
+			rows = append(rows, PageRow{Text: jobLabel(root), Tone: ToneActive})
+			for _, child := range jobs {
+				if child.ParentID != nil && *child.ParentID == root.ID {
+					rows = append(rows, PageRow{Text: "  └ " + jobLabel(child), Tone: ToneActive})
+				}
+			}
 		}
 	}
 	return rows

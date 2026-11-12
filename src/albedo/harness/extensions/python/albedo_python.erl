@@ -621,7 +621,6 @@ start(
             %% line, journaled), those answered as backgrounded and still kept
             %% to their deadline here, and the liveness probe (below).
             started => #{},
-            cell_meta => #{},
             running => #{},
             background_cells => [],
             probe_timer => none,
@@ -1019,13 +1018,12 @@ observation_value(S) ->
     Remote = maps:get(external_jobs, S, []),
     BgCells = background_cells(S),
     BgIds = sets:from_list([Id || #{id := Id} <- BgCells]),
-    UnparentedLocal = length([
+    Child = length([
         1
-     || _ := Group <- Jobs, not is_parented(maps:get(cell, Group, nil), BgIds)
+     || G <- maps:values(Jobs) ++ Remote, sets:is_element(maps:get(cell, G, nil), BgIds)
     ]),
-    UnlistedExternal = max(0, maps:get(external, S, 0) - length(Remote)),
-    UnparentedRemote = length([1 || Job <- Remote, not is_parented(maps:get(cell, Job, nil), BgIds)]),
-    Count = length(BgCells) + UnparentedLocal + UnparentedRemote + UnlistedExternal,
+    Count =
+        length(BgCells) + maps:size(Jobs) + max(length(Remote), maps:get(external, S, 0)) - Child,
     JobIds = lists:sublist(lists:sort(maps:keys(Jobs)), 200),
     Unlisted = max(
         0, maps:get(awaited_external, S, 0) - length([J || J = #{service := false} <- Remote])
@@ -1367,19 +1365,15 @@ loop(S0) ->
             Jobs = maps:get(groups, S),
             case maps:get(Id, Jobs, none) of
                 none ->
-                    Remote = maps:get(external_jobs, S, []),
-                    InRemote = [Job || Job = #{id := Listed} <- Remote, Listed =:= Id] =/= [],
-                    InCells = lists:any(
-                        fun(#{id := CellId}) -> CellId =:= Id end, background_cells(S)
-                    ),
-                    case InRemote orelse InCells of
-                        false ->
+                    Known = maps:get(external_jobs, S, []) ++ background_cells(S),
+                    case [Job || Job = #{id := Listed} <- Known, Listed =:= Id] of
+                        [] ->
                             From ! {Ref, {error, not_found}},
                             loop(S);
-                        true when Port =:= none ->
+                        _ when Port =:= none ->
                             From ! {Ref, {error, <<"kernel is unreachable">>}},
                             loop(S);
-                        true ->
+                        _ ->
                             Timer = albedo_clock:send_after(
                                 ?REMOTE_STOP_TIMEOUT, self(), {stop_timeout, Id, Ref}
                             ),
@@ -2014,23 +2008,20 @@ handle_frame(#{<<"type">> := <<"cells">>, <<"live">> := Live} = Message, S) when
     is_integer(Live), Live >= 0
 ->
     %% No live cell means every backgrounded one ended, however it reported it.
-    {Running, BgCells} =
+    {Running, Bg} =
         case Live of
             0 ->
                 {#{}, []};
             _ ->
                 {
                     maps:get(running, S),
-                    case maps:find(<<"background_cells">>, Message) of
-                        {ok, Items} -> parse_background_cells(Items);
-                        error -> maps:get(background_cells, S, [])
-                    end
+                    parse_background_cells(maps:get(<<"background_cells">>, Message, []))
                 }
         end,
     S#{
         cells => Live,
         running => Running,
-        background_cells => BgCells,
+        background_cells => Bg,
         quiescent => maps:get(<<"quiescent">>, Message, false) =:= true,
         bloated => maps:get(<<"bloated">>, Message, false) =:= true
     };
@@ -2248,7 +2239,7 @@ answer_detached(S) ->
 %% its first line for the displays the kernel would have written, and
 %% whether the kernel journals it (then its end is a `cells.finish` call
 %% through here, never a `done` frame).
-starting(Id, Data, Timeout, S = #{started := Started, cell_meta := Meta}) ->
+starting(Id, Data, Timeout, S = #{started := Started}) ->
     case
         try
             json:decode(Data)
@@ -2258,17 +2249,11 @@ starting(Id, Data, Timeout, S = #{started := Started, cell_meta := Meta}) ->
     of
         #{<<"code">> := Code} = Command when is_binary(Code) ->
             Durable = maps:get(<<"durable">>, Command, false) =:= true,
-            Title =
-                case 'albedo@cell_title':first_line(Code) of
-                    <<>> -> <<"python cell">>;
-                    T -> T
-                end,
             S#{
                 started => Started#{
-                    Id => {Timeout, erlang:monotonic_time(millisecond), first_line(Code), Durable}
-                },
-                cell_meta => Meta#{
-                    Id => {erlang:system_time(millisecond), Title}
+                    Id =>
+                        {Timeout, erlang:monotonic_time(millisecond), first_line(Code), Durable,
+                            erlang:system_time(millisecond), 'albedo@cell_title':first_line(Code)}
                 }
             };
         %% a snapshot or restore: no cell to background or journal
@@ -2288,24 +2273,20 @@ first_line(Code) ->
 %% other result ends the owner's interest in it.
 ended(Id, #{<<"status">> := <<"backgrounded">>}, S = #{started := Started}) ->
     case maps:get(Id, Started, none) of
-        {Timeout, At, Summary, Durable} ->
-            backgrounded(Id, Timeout, At, Summary, Durable, false, S);
+        Entry when is_tuple(Entry) ->
+            backgrounded(Id, Entry, false, S);
         none ->
             S
     end;
-ended(Id, _, S = #{started := Started, cell_meta := Meta, running := Running}) ->
-    S#{
-        started => maps:remove(Id, Started),
-        cell_meta => maps:remove(Id, Meta),
-        running => maps:remove(Id, Running)
-    }.
+ended(Id, _, S = #{started := Started, running := Running}) ->
+    S#{started => maps:remove(Id, Started), running => maps:remove(Id, Running)}.
 
 %% A journaled cell's end is the `cells.finish` call the kernel makes here.
 finished_call(
     #{<<"method">> := <<"cells.finish">>, <<"args">> := #{<<"id">> := Id}},
-    S = #{running := Running, cell_meta := Meta}
+    S = #{running := Running}
 ) ->
-    S#{running => maps:remove(Id, Running), cell_meta => maps:remove(Id, Meta)};
+    S#{running => maps:remove(Id, Running)};
 finished_call(_, S) ->
     S.
 
@@ -2321,12 +2302,9 @@ finished_call(_, S) ->
 %% waiting cell's does.
 backgrounded(
     Id,
-    Timeout,
-    At,
-    Summary,
-    Durable,
+    {Timeout, At, Summary, Durable, StartedAt, Title},
     Synthesized,
-    S = #{running := Running, started := Started, cell_meta := Meta}
+    S = #{running := Running, started := Started}
 ) ->
     Left = max(0, At + Timeout - erlang:monotonic_time(millisecond)),
     Due =
@@ -2334,7 +2312,6 @@ backgrounded(
             true -> albedo_clock:delay(Left);
             false -> Left + albedo_clock:delay(?BACKSTOP_GRACE_MS)
         end,
-    {StartedAt, Title} = maps:get(Id, Meta, {erlang:system_time(millisecond), Summary}),
     Token = make_ref(),
     erlang:send_after(Due, self(), {backstop, Id, Token}),
     S#{
@@ -2505,12 +2482,12 @@ synthesize_background(Verdict, S = #{active := {From, Ref, Timer, Caller, Id}, s
     Now = erlang:monotonic_time(millisecond),
     Threshold = background_threshold(),
     case maps:get(Id, Started, none) of
-        {Timeout, At, Summary, Durable} when Now - At >= Threshold ->
+        {Timeout, At, _, _, _, _} = Entry when Now - At >= Threshold ->
             erlang:cancel_timer(Timer),
             demonitor(Caller, [flush]),
             Note = unresponsive_note(Verdict, Id, Timeout, S),
             From ! {Ref, {ok, done_json(Id, <<"backgrounded">>, (Now - At) / 1000, Note)}},
-            backgrounded(Id, Timeout, At, Summary, Durable, true, S#{active => none});
+            backgrounded(Id, Entry, true, S#{active => none});
         _ ->
             S
     end;
@@ -2571,7 +2548,7 @@ answer_wedged(Note, S = #{active := {From, Ref, Timer, Caller, Id}}) ->
     demonitor(Caller, [flush]),
     Ran =
         case maps:get(Id, maps:get(started, S), none) of
-            {_, At, _, _} -> (erlang:monotonic_time(millisecond) - At) / 1000;
+            {_, At, _, _, _, _} -> (erlang:monotonic_time(millisecond) - At) / 1000;
             none -> 0.0
         end,
     From ! {Ref, {ok, done_json(Id, <<"interrupted">>, Ran, Note)}},
@@ -2691,7 +2668,7 @@ wedged_note({deadline, Id}, S) ->
     Timeout =
         case {maps:get(running, S), maps:get(started, S)} of
             {#{Id := #{timeout := Ms}}, _} -> integer_to_binary(Ms div 1000);
-            {_, #{Id := {Ms, _, _, _}}} -> integer_to_binary(Ms div 1000);
+            {_, #{Id := {Ms, _, _, _, _, _}}} -> integer_to_binary(Ms div 1000);
             _ -> <<"its">>
         end,
     Why =
@@ -3485,39 +3462,31 @@ parse_background_cells(Items) when is_list(Items) ->
         #{
             id => Id,
             command => Command,
-            started_at => remote_started(maps:get(<<"started_at">>, Item, 0))
+            started_at => remote_started(maps:get(<<"started_at">>, I, 0))
         }
-     || Item = #{<<"id">> := Id, <<"command">> := Command} <- Items,
-        is_binary(Id),
-        is_binary(Command)
+     || I = #{<<"id">> := Id, <<"command">> := Command} <- Items, is_binary(Id), is_binary(Command)
     ];
 parse_background_cells(_) ->
     [].
 
 background_cells(S) ->
-    FromKernel = maps:get(background_cells, S, []),
+    FromKernel = lists:sort(
+        fun(#{id := A}, #{id := B}) -> A =< B end, maps:get(background_cells, S, [])
+    ),
     Seen = sets:from_list([Id || #{id := Id} <- FromKernel]),
-    FromOwner = [
-        #{
-            id => Id,
-            command => maps:get(title, Cell, maps:get(summary, Cell, <<>>)),
-            started_at => maps:get(started_at, Cell, 0)
-        }
-     || Id := Cell <- maps:get(running, S, #{}),
-        not sets:is_element(Id, Seen)
-    ],
-    lists:sort(fun(#{id := A}, #{id := B}) -> A =< B end, FromKernel) ++ FromOwner.
-
-is_parented(Cell, BgIds) when is_binary(Cell) -> sets:is_element(Cell, BgIds);
-is_parented(_, _) -> false.
-
-parent_of(Cell, BgIds) when is_binary(Cell) ->
-    case sets:is_element(Cell, BgIds) of
-        true -> {some, Cell};
-        false -> none
-    end;
-parent_of(_, _) ->
-    none.
+    FromKernel ++
+        [
+            #{
+                id => Id,
+                command =>
+                    case maps:get(title, C, <<>>) of
+                        <<>> -> <<"python cell">>;
+                        T -> T
+                    end,
+                started_at => maps:get(started_at, C, 0)
+            }
+         || Id := C <- maps:get(running, S, #{}), not sets:is_element(Id, Seen)
+        ].
 
 %% backgrounded cells first, then local job groups and remote jobs by id.
 job_summaries(BgCells, BgIds, Groups, Remote) ->
@@ -3526,13 +3495,18 @@ job_summaries(BgCells, BgIds, Groups, Remote) ->
             StartedAt}
      || #{id := Id, command := Command, started_at := StartedAt} <- BgCells
     ],
-    Local = [{Id, group_summary(Group)} || {Id, Group} <- maps:to_list(Groups)],
-    All = lists:sort(Local ++ [{Id, Job} || Job = #{id := Id} <- Remote]),
+    All = lists:sort(
+        [{Id, group_summary(G)} || {Id, G} <- maps:to_list(Groups)] ++
+            [{Id, J} || J = #{id := Id} <- Remote]
+    ),
     Jobs = [
         {job, Id, maps:get(pid, Job, none),
             'albedo@text_scalars':take(maps:get(command, Job, <<>>), 4096),
             maps:get(service, Job, false), <<"command">>,
-            parent_of(maps:get(cell, Job, nil), BgIds),
+            case sets:is_element(C = maps:get(cell, Job, nil), BgIds) of
+                true -> {some, C};
+                false -> none
+            end,
             maps:get(started, Job, 0)}
      || {Id, Job} <- All
     ],

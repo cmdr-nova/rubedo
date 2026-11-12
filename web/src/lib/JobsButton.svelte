@@ -29,34 +29,22 @@
     Number(b.state === 'running') - Number(a.state === 'running') ||
     lastOutput(b) - lastOutput(a);
   const groups = $derived.by(() => {
-    const ids = new Set(jobs.map((job) => job.id));
-    const children = new Map<string, Job[]>();
-    const roots: Job[] = [];
-    for (const job of jobs) {
-      if (job.parent_id && ids.has(job.parent_id)) {
-        const list = children.get(job.parent_id) ?? [];
-        list.push(job);
-        children.set(job.parent_id, list);
-      } else {
-        roots.push(job);
-      }
-    }
-    roots.sort(sortOrder);
-    return roots.map((root) => {
-      const nested = [...(children.get(root.id) ?? [])].sort(sortOrder);
-      return {
-        root,
-        runningChildren: nested.filter((child) => child.state === 'running'),
-        exitedChildren: nested.filter((child) => child.state !== 'running'),
-      };
-    });
+    const sorted = [...jobs].sort(sortOrder);
+    const ids = new Set(sorted.map((j) => j.id));
+    return sorted
+      .filter((j) => !j.parent_id || !ids.has(j.parent_id))
+      .map((root) => {
+        const nested = sorted.filter((j) => j.parent_id === root.id);
+        return {
+          root,
+          runningChildren: nested.filter((j) => j.state === 'running'),
+          exitedChildren: nested.filter((j) => j.state !== 'running'),
+        };
+      });
   });
   const running = $derived(
-    groups.filter((group) => group.root.state === 'running').length,
+    groups.filter((g) => g.root.state === 'running').length,
   );
-  function toggleExited(id: string) {
-    expanded = { ...expanded, [id]: !expanded[id] };
-  }
 
   $effect(() =>
     watchJobs(sessionId, (found) => {
@@ -110,7 +98,7 @@
                   type="button"
                   class="collapse-toggle"
                   aria-expanded={isOpen}
-                  onclick={() => toggleExited(root.id)}
+                  onclick={() => (expanded[root.id] = !expanded[root.id])}
                 >
                   <span class="command"
                     >{isOpen ? '▾' : '▸'}
@@ -184,41 +172,33 @@
     padding: 0 0 0 18px;
     list-style: none;
   }
-  .children > li {
-    position: relative;
-  }
-  .children > li:not(:last-child)::before {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: -9px;
-    width: 1px;
-    background: var(--rail-line);
-    content: '';
-    pointer-events: none;
-  }
+  .children > li,
   .children > li > button {
     position: relative;
   }
-  .children > li:last-child > button::before {
+  .children > li:not(:last-child)::before,
+  .children > li:last-child > button::before,
+  .children > li > button::after {
     position: absolute;
-    top: 0;
-    bottom: 50%;
     left: -9px;
-    width: 1px;
     background: var(--rail-line);
     content: '';
     pointer-events: none;
   }
+  .children > li:not(:last-child)::before {
+    top: 0;
+    bottom: 0;
+    width: 1px;
+  }
+  .children > li:last-child > button::before {
+    top: 0;
+    bottom: 50%;
+    width: 1px;
+  }
   .children > li > button::after {
-    position: absolute;
     top: 50%;
-    left: -9px;
     width: 7px;
     height: 1px;
-    background: var(--rail-line);
-    content: '';
-    pointer-events: none;
   }
   .collapse-toggle {
     color: var(--muted);

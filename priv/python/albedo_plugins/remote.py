@@ -77,15 +77,13 @@ _fallback_jobs: dict[str, FallbackJob] = {}
 
 
 def _live_job(id: str, command: str, service: bool, cell: str | None = None) -> LiveJob:
-    entry: LiveJob = {
+    return {
         "id": id,
         "command": command[:COMMAND_SCALARS],
         "service": service,
         "started": time.time_ns() // 1_000_000,
+        **({"cell": cell} if cell is not None else {}),
     }
-    if cell is not None:
-        entry["cell"] = cell
-    return entry
 
 
 def _report_live() -> None:

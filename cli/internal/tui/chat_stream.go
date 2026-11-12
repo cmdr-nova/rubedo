@@ -61,9 +61,8 @@ func (m ChatModel) runningJobCommand() string {
 // past its grace, matching the count it sits beside.
 func (m ChatModel) agedJobCommand() string {
 	aged := m.agedJobs()
-	known := knownJobIDs(aged)
 	for _, job := range aged {
-		if isTopLevelJob(job, known) {
+		if isTopLevelJob(job, aged) {
 			if command := oneLine(job.Command); command != "" {
 				return command
 			}
