@@ -73,6 +73,10 @@ completes certificate verification, so a failed or stalled TLS handshake on one
 family does not discard a usable connection on the other. IP literals use only
 their own address family.
 
+The [streaming transport](../src/albedo/openai_api/albedo_openai_transport.erl)
+builds TLS options and loads trusted certificates only for HTTPS connections.
+Plain HTTP connections do not need that initialization.
+
 One monotonic deadline covers fresh connection establishment, including DNS,
 TCP, TLS, and socket handoff. Cleanup confirms that losing attempts have stopped
 before returning. Cleanup can finish after that deadline while workers are being

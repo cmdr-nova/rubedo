@@ -217,7 +217,7 @@ connect(Transport, Host, Port, Timeout) ->
             Endpoint = {endpoint, Transport, unicode:characters_to_binary(Host), Port},
             case
                 'albedo@openai_api@connect':connect(
-                    Endpoint, Options, tls_options(Address), Timeout
+                    Endpoint, Options, tls_options(Transport, Address), Timeout
                 )
             of
                 {ok, {_Kind, Socket}} -> {ok, Socket};
@@ -262,7 +262,9 @@ keepalive(Timeout) ->
 
 %% Verified against albedo_trust's CAs with HTTPS hostname matching; SNI
 %% names the host unless it is an IP address.
-tls_options(Address) ->
+tls_options(tcp, _Address) ->
+    [];
+tls_options(tls, Address) ->
     SNI =
         case is_tuple(Address) of
             true -> [];
