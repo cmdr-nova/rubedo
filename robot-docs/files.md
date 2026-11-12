@@ -19,6 +19,38 @@ identifies where to resume. `files.ls` lists one directory and excludes hidden
 entries by default. The implementation is in
 [`Files.read` and `Files.ls`](../priv/python/albedo_plugins/files.py).
 
+## Uploaded images
+
+`await files.image(index=0, entry=None)` returns the original bytes of an image
+uploaded in the calling session. Indices start at zero. Without `entry`, it uses
+the latest user message containing images, looking past later text-only
+messages. Pass a user message's transcript position to read an older upload
+explicitly. An unavailable image, another session's entry, or an out-of-range
+index raises `FilesError` with code `image_unavailable`. Invalid Python
+arguments raise `ValueError`.
+
+Assign the bytes before using an image library, for example:
+
+```python
+import io
+from PIL import Image
+
+original = await files.image()
+picture = Image.open(io.BytesIO(original))
+```
+
+The call uses the session's host connection, so the kernel does not need a path
+on the daemon's filesystem. Images stay in the existing image store; fetching
+one creates no extracted file or additional image-store entry. User-upload bytes
+remain separate from provider-sized image fits and tool screenshots. The
+transcript reader in
+[conversation.gleam](../src/albedo/daemon/conversation.gleam) owns the
+selection, and the files extension exposes it through its existing host routes.
+The default search pages row identities through an upload-candidate index, then
+reads one payload at a time. The candidate tag also covers legacy inline images;
+prose containing it is decoded and skipped. The search resumes between Python
+awaits, so cancellation stops the look-back between pages.
+
 ## Edit
 
 `files.edit` replaces an exact string or applies an ordered list of replacement

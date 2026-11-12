@@ -526,6 +526,10 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             <> creation_schema,
         ))
         use _ <- result.try(conversation_columns.apply(db))
+        use _ <- result.try(store.exec(
+          db,
+          "CREATE INDEX IF NOT EXISTS transcript_uploads ON transcript(session,seq) WHERE row_class='user' AND instr(payload,CAST('user_image' AS BLOB))>0;",
+        ))
         use _ <- result.try(session_configuration.initialise_in(db))
         use _ <- result.try(session_workspace.initialise_in(db))
         use _ <- result.try(
@@ -2191,6 +2195,124 @@ pub fn read_input(
   payload: BitArray,
 ) -> Result(types.Input, Nil) {
   unpack(payload, images.reader(store))
+}
+
+/// The original image of a user upload in this session. With no position, find
+/// the newest user row that contains images; later image-fit rows do not replace
+/// the original bytes. Payload readers run after the row snapshot has closed.
+/// Each search reads at most one history page; ImageBefore resumes it.
+pub type UploadedImage {
+  ImageFound(types.Image)
+  ImageBefore(Int)
+}
+
+pub fn uploaded_image(
+  ledger: store.Store,
+  session: String,
+  position: Option(Int),
+  index: Int,
+  before: Int,
+) -> Result(UploadedImage, String) {
+  use <- bool.guard(index < 0, Error("image index must be nonnegative"))
+  case position {
+    None -> latest_uploaded_images(ledger, session, before, index)
+    Some(position) -> {
+      use rows <- result.try(store.read(
+        ledger,
+        "SELECT payload FROM transcript WHERE session=? AND seq=? AND row_class='user'",
+        [sqlight.text(session), sqlight.int(position)],
+        decode.field(0, decode.bit_array, decode.success),
+      ))
+      use payload <- result.try(
+        list.first(rows) |> result.replace_error("uploaded image not found"),
+      )
+      use uploaded <- result.try(
+        user_images(ledger, payload)
+        |> result.replace_error("uploaded image not found"),
+      )
+      uploaded_image_at(uploaded, index)
+    }
+  }
+}
+
+fn uploaded_image_at(
+  uploaded: List(types.Image),
+  index: Int,
+) -> Result(UploadedImage, String) {
+  uploaded
+  |> list.drop(index)
+  |> list.first
+  |> result.map(ImageFound)
+  |> result.replace_error("uploaded image not found")
+}
+
+// Bound each host call to one page. Python resumes the search between awaits,
+// so cancelling its cell cannot leave an unbounded host worker scanning history.
+fn latest_uploaded_images(
+  ledger: store.Store,
+  session: String,
+  before: Int,
+  index: Int,
+) -> Result(UploadedImage, String) {
+  let #(bound, arguments) = case before {
+    0 -> #("", [sqlight.text(session)])
+    _ -> #(" AND seq<?", [sqlight.text(session), sqlight.int(before)])
+  }
+  // The tag only selects candidates: prose can contain it, and legacy uploads
+  // can still have inline bytes. Decode each candidate before accepting it.
+  use rows <- result.try(store.read(
+    ledger,
+    "SELECT seq FROM transcript WHERE session=? AND row_class='user' AND instr(payload,CAST('user_image' AS BLOB))>0"
+      <> bound
+      <> " ORDER BY seq DESC LIMIT ?",
+    list.append(arguments, [sqlight.int(scan_page_rows)]),
+    decode.field(0, decode.int, decode.success),
+  ))
+  let full = list.length(rows) == scan_page_rows
+  use uploaded <- result.try(uploaded_images_in(ledger, session, rows))
+  case uploaded {
+    Some(images) -> uploaded_image_at(images, index)
+    None ->
+      case list.last(rows) {
+        Ok(seq) if full -> Ok(ImageBefore(seq))
+        _ -> Error("uploaded image not found")
+      }
+  }
+}
+
+// Only row identities are paged. One payload at a time is loaded and decoded,
+// rather than retaining a page of potentially large user messages.
+fn uploaded_images_in(
+  ledger: store.Store,
+  session: String,
+  positions: List(Int),
+) -> Result(Option(List(types.Image)), String) {
+  case positions {
+    [] -> Ok(None)
+    [position, ..rest] -> {
+      use rows <- result.try(store.read(
+        ledger,
+        "SELECT payload FROM transcript WHERE session=? AND seq=? AND row_class='user'",
+        [sqlight.text(session), sqlight.int(position)],
+        decode.field(0, decode.bit_array, decode.success),
+      ))
+      case list.first(rows) |> result.try(user_images(ledger, _)) {
+        Ok(images) -> Ok(Some(images))
+        Error(_) -> uploaded_images_in(ledger, session, rest)
+      }
+    }
+  }
+}
+
+fn user_images(
+  ledger: store.Store,
+  payload: BitArray,
+) -> Result(List(types.Image), Nil) {
+  use input <- result.try(read_input(ledger, payload))
+  case input {
+    types.UserImage(_, [_, ..] as images) -> Ok(images)
+    _ -> Error(Nil)
+  }
 }
 
 pub type Direction {
