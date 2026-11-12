@@ -1773,7 +1773,9 @@ type JobRecord struct {
 	ExitCode *int64   `json:"exit_code" nullable:"true"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID ID `json:"id"`
+	ID       ID     `json:"id"`
+	Kind     string `json:"kind"`
+	ParentID *ID    `json:"parent_id" nullable:"true"`
 
 	// Service Started to keep running, so nothing waits on its end.
 	Service bool `json:"service"`
@@ -1816,8 +1818,10 @@ type KernelJob struct {
 	Command string `json:"command"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID  ID       `json:"id"`
-	Pid *Counter `json:"pid" nullable:"true"`
+	ID       ID       `json:"id"`
+	Kind     string   `json:"kind"`
+	ParentID *ID      `json:"parent_id" nullable:"true"`
+	Pid      *Counter `json:"pid" nullable:"true"`
 
 	// StartedAt Wall-clock milliseconds since the epoch when the owner recorded the job. Zero when unknown, which clients treat as settled work.
 	StartedAt Counter `json:"started_at"`

@@ -20,26 +20,63 @@ import (
 // work and shows up as such.
 const jobGrace = 3 * time.Second
 
+func isAgedJob(job protocol.KernelJob) bool {
+	return job.StartedAt <= 0 || time.Since(time.UnixMilli(job.StartedAt)) >= jobGrace
+}
+
+func jobLabel(job protocol.KernelJob) string {
+	if command := oneLine(job.Command); command != "" {
+		return command
+	}
+	return "job " + job.ID
+}
+
 // agedJobs are the live jobs past their grace: the work the sidebar and the
 // idle status line call background. A job with no start time is settled.
 func (m ChatModel) agedJobs() []protocol.KernelJob {
 	jobs := make([]protocol.KernelJob, 0, len(m.Status.RunningJobs))
 	for _, job := range m.Status.RunningJobs {
-		if job.StartedAt <= 0 || time.Since(time.UnixMilli(job.StartedAt)) >= jobGrace {
+		if isAgedJob(job) {
 			jobs = append(jobs, job)
 		}
 	}
 	return jobs
 }
 
-// backgroundJobCount is the background work the interface names: aged jobs,
-// plus live remote jobs the observation could only count.
+func knownJobIDs(jobs []protocol.KernelJob) map[string]struct{} {
+	ids := make(map[string]struct{}, len(jobs))
+	for _, job := range jobs {
+		ids[job.ID] = struct{}{}
+	}
+	return ids
+}
+
+func isTopLevelJob(job protocol.KernelJob, known map[string]struct{}) bool {
+	if job.ParentID == nil {
+		return true
+	}
+	_, hasParent := known[*job.ParentID]
+	return !hasParent
+}
+
+// backgroundJobCount is the background work the interface names: top-level
+// aged jobs, plus live remote jobs the observation could only count.
 func (m ChatModel) backgroundJobCount() int64 {
-	count := int64(len(m.agedJobs()))
+	known := knownJobIDs(m.Status.RunningJobs)
+	var agedTop, allTop int64
+	for _, job := range m.Status.RunningJobs {
+		if isTopLevelJob(job, known) {
+			allTop++
+			if isAgedJob(job) {
+				agedTop++
+			}
+		}
+	}
+	count := agedTop
 	if m.Status.KernelJobs == nil {
 		return count
 	}
-	if extra := *m.Status.KernelJobs - int64(len(m.Status.RunningJobs)); extra > 0 {
+	if extra := *m.Status.KernelJobs - allTop; extra > 0 {
 		count += extra
 	}
 	return count
@@ -51,13 +88,22 @@ func (m ChatModel) jobRows() []PageRow {
 	if len(jobs) == 0 {
 		return nil
 	}
-	rows := make([]PageRow, 0, len(jobs))
+	known := knownJobIDs(jobs)
+	children := make(map[string][]protocol.KernelJob)
+	var roots []protocol.KernelJob
 	for _, job := range jobs {
-		command := oneLine(job.Command)
-		if command == "" {
-			command = "job " + job.ID
+		if isTopLevelJob(job, known) {
+			roots = append(roots, job)
+		} else {
+			children[*job.ParentID] = append(children[*job.ParentID], job)
 		}
-		rows = append(rows, PageRow{Text: command, Tone: ToneActive})
+	}
+	rows := make([]PageRow, 0, len(jobs))
+	for _, root := range roots {
+		rows = append(rows, PageRow{Text: jobLabel(root), Tone: ToneActive})
+		for _, child := range children[root.ID] {
+			rows = append(rows, PageRow{Text: "  └ " + jobLabel(child), Tone: ToneActive})
+		}
 	}
 	return rows
 }

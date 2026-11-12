@@ -72,7 +72,9 @@
 </span>{/if}{shown}{#if !shown && !tail.problem && !tail.done}<span
         class="quiet">(・ω・)ﾉ waiting for output…</span
       >{:else if !shown && tail.done && !tail.problem}<span class="quiet"
-        >(・_・ ) this job wrote nothing</span
+        >(・_・ ) this {tail.job?.kind === 'cell'
+          ? 'cell'
+          : 'job'} wrote nothing</span
       >{/if}</pre>
   <footer>
     <span

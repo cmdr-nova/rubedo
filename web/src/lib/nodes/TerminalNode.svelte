@@ -16,8 +16,8 @@
 <WindowFrame
   {id}
   selected={!!selected}
-  title="terminal · {job
-    ? headline(job.command)
+  title="{job?.kind === 'cell' ? 'python' : 'terminal'} · {job
+    ? headline(job.command, job.kind)
     : session?.name || 'untitled session'}"
 >
   <TerminalView

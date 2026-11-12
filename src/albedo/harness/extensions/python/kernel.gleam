@@ -63,11 +63,13 @@ pub type Observation {
 @external(erlang, "albedo_python", "observation")
 pub fn observation(kernel: Kernel) -> Result(Observation, Nil)
 
-/// The jobs that will wake their session: every listed one not started as a
-/// service, local or remote. Callers ask this instead of reading `service`
-/// themselves.
+/// The run jobs that will wake their session: every listed command job not
+/// started as a service, local or remote. Callers ask this instead of reading
+/// `service` or `kind` themselves.
 pub fn awaited_jobs(observed: Observation) -> List(Job) {
-  list.filter(observed.running_jobs, fn(job) { !job.service })
+  list.filter(observed.running_jobs, fn(job) {
+    !job.service && job.kind != "cell"
+  })
 }
 
 /// Whether the kernel runs a job that will wake its session.
@@ -398,6 +400,8 @@ pub type Job {
     pid: Option(Int),
     command: String,
     service: Bool,
+    kind: String,
+    parent_id: Option(String),
     started_at: Int,
   )
 }
@@ -407,6 +411,8 @@ pub fn job_json(job: Job) -> json.Json {
     #("id", json.string(job.id)),
     #("pid", json.nullable(job.pid, json.int)),
     #("command", json.string(job.command)),
+    #("kind", json.string(job.kind)),
+    #("parent_id", json.nullable(job.parent_id, json.string)),
     #("started_at", json.int(job.started_at)),
   ])
 }

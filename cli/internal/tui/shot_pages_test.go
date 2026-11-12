@@ -86,6 +86,26 @@ func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	registerShots("pages",
 		shotState{"list", pagesShot()},
+		shotState{"jobs-nested", func(width, height int) string {
+			doc := &PageDocument{
+				Title:   "jobs",
+				Summary: "2 background jobs running",
+				Empty:   "no background jobs running",
+				Rows: []PageRow{
+					{ID: "s/call-1", Text: "watch CI pipelines for 22b97eb1 and 03d1d869", Tone: ToneActive},
+					{ID: "job-2", Text: "  └ cargo test --release --locked · pid 4201", Tone: ToneActive},
+					{ID: "job-3", Text: "nix develop -c npm --prefix web run check · pid 4188", Tone: ToneActive},
+				},
+				Actions: []PageAction{
+					{ID: "stop", Key: "ctrl+x", Label: "stop", Row: true, Confirm: true, Confirmation: "stop this background job?"},
+				},
+			}
+			m := NewPageViewModel(nil, "s", "/jobs")
+			m.SetSize(width, height)
+			m.setDoc(doc)
+			m.Busy = false
+			return m.View()
+		}},
 		shotState{"filtering", pagesShot(shotTyped("ruff")...)},
 		shotState{"no-match", pagesShot(shotTyped("zzz")...)},
 		shotState{"row-detail", pagesShot(down, down, down)},

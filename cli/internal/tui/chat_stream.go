@@ -47,6 +47,9 @@ func (m ChatModel) liveActionLabel(progress *daemon.ToolProgress) string {
 // work a running cell is doing, not background work.
 func (m ChatModel) runningJobCommand() string {
 	for _, job := range m.Status.RunningJobs {
+		if job.Kind == "cell" {
+			continue
+		}
 		if command := oneLine(job.Command); command != "" {
 			return command
 		}
@@ -54,12 +57,16 @@ func (m ChatModel) runningJobCommand() string {
 	return ""
 }
 
-// agedJobCommand is the idle status line's example: the first job past its
-// grace, matching the count it sits beside.
+// agedJobCommand is the idle status line's example: the first top-level job
+// past its grace, matching the count it sits beside.
 func (m ChatModel) agedJobCommand() string {
-	for _, job := range m.agedJobs() {
-		if command := oneLine(job.Command); command != "" {
-			return command
+	aged := m.agedJobs()
+	known := knownJobIDs(aged)
+	for _, job := range aged {
+		if isTopLevelJob(job, known) {
+			if command := oneLine(job.Command); command != "" {
+				return command
+			}
 		}
 	}
 	return ""

@@ -33,18 +33,23 @@ export function readable(text: string): string {
 export function outcome(job: Job): string {
   if (job.state === 'running') return 'running';
   if (job.timed_out) return 'timed out';
+  if (job.kind === 'cell') {
+    if (job.exit_code === 0) return 'done';
+    return job.exit_code === null ? 'interrupted' : 'error';
+  }
   if (job.exit_code === null) return 'ended';
   return job.exit_code < 0
     ? `stopped (signal ${-job.exit_code})`
     : `exit ${job.exit_code}`;
 }
 
-/** The first line of a command, with the folder of its program left off, for a title or a list row. */
-export function headline(command: string): string {
-  return command
-    .split('\n', 1)[0]
-    .trim()
-    .replace(/^\S*\//, '');
+/** The first line of a command (without its program folder) or a cell title, for a title or a list row. */
+export function headline(
+  command: string,
+  kind: Job['kind'] = 'command',
+): string {
+  const line = command.split('\n', 1)[0].trim();
+  return kind === 'cell' ? line : line.replace(/^\S*\//, '');
 }
 
 export class Tail {

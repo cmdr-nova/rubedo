@@ -28,7 +28,7 @@ import time
 import secrets
 from pathlib import Path
 from collections.abc import Callable
-from typing import Any, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
 
@@ -66,6 +66,7 @@ class LiveJob(TypedDict):
     command: str
     service: bool  # nothing waits on its end
     started: int  # wall-clock milliseconds
+    cell: NotRequired[str | None]
 
 
 MAX_LISTED_JOBS = 100  # as many rows as the supervisor lists for local jobs
@@ -75,13 +76,16 @@ _fallback_live: dict[str, LiveJob] = {}  # degraded-mode jobs still running over
 _fallback_jobs: dict[str, FallbackJob] = {}
 
 
-def _live_job(id: str, command: str, service: bool) -> LiveJob:
-    return {
+def _live_job(id: str, command: str, service: bool, cell: str | None = None) -> LiveJob:
+    entry: LiveJob = {
         "id": id,
         "command": command[:COMMAND_SCALARS],
         "service": service,
         "started": time.time_ns() // 1_000_000,
     }
+    if cell is not None:
+        entry["cell"] = cell
+    return entry
 
 
 def _report_live() -> None:
@@ -94,10 +98,18 @@ def _report_live() -> None:
     and the cache warmer keeps an idle session warm while one it awaits does.
     """
     try:
-        live = [
-            *_fallback_live.values(),
-            *(job for c in connections if not c.closed for job in c._live.values()),
-        ]
+        live = [*_fallback_live.values()]
+        for c in connections:
+            if c.closed:
+                continue
+            job_cells = {
+                str(c._mirrors[h]["job"]): ref._cell
+                for h, ref in c._refs.items()
+                if h in c._mirrors and ref._cell is not None and "job" in c._mirrors[h]
+            }
+            for job in c._live.values():
+                cell = job_cells.get(job["id"])
+                live.append({**job, "cell": cell} if cell is not None else job)
         send_frame(
             {
                 "type": "jobs",
@@ -701,6 +713,8 @@ class RemoteConnection:
                 if placeholder is not None:
                     placeholder._handle = handle
                     self._refs[handle] = placeholder
+                if isinstance(state, dict) and "job" in state:
+                    _report_live()
             future = self._pending.get(frame["id"])
             if future is not None and not future.done():
                 future.set_result(dict(frame))
@@ -711,6 +725,8 @@ class RemoteConnection:
             _ = loop.create_task(self._relay(frame))
         elif frame["type"] == "mirror":
             self._mirrors[frame["handle"]] = dict(frame)
+            if "job" in frame:
+                _report_live()
         elif frame["type"] == "job_start":
             self._live[frame["id"]] = _live_job(
                 frame["id"],
@@ -1320,7 +1336,7 @@ class FallbackJob(JobOutput):
         self._read = False
         self._announcer: asyncio.Task[None] | None = None
         self._connection = connection
-        _fallback_live[self.id] = _live_job(self.id, self.command, False)
+        _fallback_live[self.id] = _live_job(self.id, self.command, False, self.cell)
         _fallback_jobs[self.id] = self
         _report_live()
         # the remote login shell reads this line; everything in it is quoted

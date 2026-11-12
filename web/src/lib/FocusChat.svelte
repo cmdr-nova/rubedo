@@ -34,7 +34,9 @@
   let current = $state<string | null>(null);
   let shown = $state(true);
   let shell = $state<string | null>(null);
-  let commands = $state<Record<string, string>>({});
+  let commands = $state<
+    Record<string, { command: string; kind?: 'command' | 'cell' }>
+  >({});
   let root = $state<HTMLElement>();
   let body = $state<HTMLElement>();
   let dragging = $state(false);
@@ -90,10 +92,12 @@
     if (tab.kind === 'artifact') return tab.title;
     if (tab.kind === 'display') return tab.title;
     if (tab.kind === 'job')
-      return commands[tab.job] ? headline(commands[tab.job]) : 'job output';
+      return commands[tab.job]
+        ? headline(commands[tab.job].command, commands[tab.job].kind)
+        : 'job output';
     if (tab.kind === 'command')
       return commands[tab.commandId]
-        ? headline(commands[tab.commandId])
+        ? headline(commands[tab.commandId].command)
         : 'shell command';
     if (tab.kind === 'review') return 'changes';
     return session ? place(session.workspace) : 'shell';
@@ -345,14 +349,19 @@
             {#key job}<TerminalView
                 {sessionId}
                 jobId={job}
-                onjob={(found) => (commands[job] = found.command)}
+                onjob={(found) =>
+                  (commands[job] = {
+                    command: found.command,
+                    kind: found.kind,
+                  })}
               />{/key}
           {:else if panel.kind === 'command'}
             {@const id = panel.commandId}
             {#key id}<ShellCommandView
                 {sessionId}
                 commandId={id}
-                oncommand={(found) => (commands[id] = found.command)}
+                oncommand={(found) =>
+                  (commands[id] = { command: found.command })}
               />{/key}
           {:else if panel.kind === 'review'}
             {@const review = panel}

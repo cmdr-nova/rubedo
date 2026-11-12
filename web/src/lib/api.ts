@@ -636,7 +636,7 @@ export function readJobOutput(
   const query = new URLSearchParams({ limit: '65536' });
   if (offset !== undefined) query.set('offset', String(offset));
   return get(
-    `/extensions/run/sessions/${sessionId}/jobs/${jobId}/output?${query}`,
+    `/extensions/run/sessions/${sessionId}/jobs/${encodeURIComponent(jobId)}/output?${query}`,
     signal,
   );
 }
@@ -645,7 +645,7 @@ export function readJobOutput(
 export async function stopJob(sessionId: string, jobId: string): Promise<void> {
   await request(
     'POST',
-    `/extensions/run/sessions/${sessionId}/jobs/${jobId}/stop`,
+    `/extensions/run/sessions/${sessionId}/jobs/${encodeURIComponent(jobId)}/stop`,
   );
 }
 

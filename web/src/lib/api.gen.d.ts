@@ -3464,6 +3464,9 @@ export interface components {
             timed_out: boolean;
             /** @description Started to keep running, so nothing waits on its end. */
             service: boolean;
+            /** @enum {string} */
+            kind: "command" | "cell";
+            parent_id: components["schemas"]["ID"] | null;
             /** @description Wall-clock milliseconds since the epoch. */
             started_at: components["schemas"]["Counter"];
             ended_at: components["schemas"]["Counter"] | null;
@@ -3493,6 +3496,9 @@ export interface components {
             id: components["schemas"]["ID"];
             pid: components["schemas"]["Counter"] | null;
             command: string;
+            /** @enum {string} */
+            kind: "command" | "cell";
+            parent_id: components["schemas"]["ID"] | null;
             /** @description Wall-clock milliseconds since the epoch when the owner recorded the job. Zero when unknown, which clients treat as settled work. */
             started_at: components["schemas"]["Counter"];
         };

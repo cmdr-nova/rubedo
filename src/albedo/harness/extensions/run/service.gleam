@@ -14,9 +14,10 @@ import gleam/http/response
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
 import mist
 
 pub fn operation() -> client_api.Operation {
@@ -81,8 +82,8 @@ pub fn dispatch(
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   let home = daemon.home
   use parameters <- result.try(
-    api.parameters(req, case path {
-      ["sessions", _, "jobs", _, "output"] -> ["offset", "limit"]
+    api.parameters(req, case job_route(path) {
+      Ok(#(_, _, "output")) -> ["offset", "limit"]
       _ -> []
     }),
   )
@@ -96,7 +97,7 @@ pub fn dispatch(
         command.context(id).state(
           command.KernelJobs(fn(jobs, live_job_count) {
             json.object([
-              #("page", descriptor(declared_actions, jobs)),
+              #("page", descriptor(declared_actions, jobs, live_job_count)),
               ..kernel.jobs_fields(jobs, live_job_count)
             ])
           }),
@@ -105,19 +106,71 @@ pub fn dispatch(
       )
       Ok(api.reply(200, observed))
     }
-    Post, ["sessions", id, "jobs", job, "stop"] -> {
-      use _ <- result.try(api.empty_body(req))
-      use _ <- result.try(
-        command.context(id).state(command.KernelStopJob(job))
-        |> result.map_error(failure),
-      )
-      let _ =
-        command.context(id).state(command.Note(
-          "jobs",
-          "stopped background job " <> job,
-          "<system-note>background job " <> job <> " was stopped</system-note>",
-        ))
-      Ok(api.reply(200, json.object([#("stopped", json.string(job))])))
+    _, ["sessions", _, "jobs", ..rest] if rest != ["recent"] -> {
+      case req.method, job_route(path) {
+        Post, Ok(#(id, job, "stop")) -> {
+          use _ <- result.try(api.empty_body(req))
+          use _ <- result.try(
+            command.context(id).state(command.KernelStopJob(job))
+            |> result.map_error(failure),
+          )
+          let _ =
+            command.context(id).state(command.Note(
+              "jobs",
+              "stopped background job " <> job,
+              "<system-note>background job "
+                <> job
+                <> " was stopped</system-note>",
+            ))
+          Ok(api.reply(200, json.object([#("stopped", json.string(job))])))
+        }
+        Get, Ok(#(id, job, "output")) -> {
+          use offset <- result.try(case list.key_find(parameters, "offset") {
+            Ok(_) ->
+              api.integer_parameter(
+                parameters,
+                "offset",
+                0,
+                9_007_199_254_740_991,
+              )
+              |> result.map(Some)
+            Error(_) -> Ok(None)
+          })
+          use limit <- result.try(api.integer_parameter(
+            parameters,
+            "limit",
+            16_384,
+            page_limit,
+          ))
+          use _ <- result.try(case limit >= 4 {
+            True -> Ok(Nil)
+            False -> Error(api.invalid("a page holds at least four bytes"))
+          })
+          use page <- result.try(
+            command.context(id).state(
+              command.KernelRead(fn(attached) {
+                case attached {
+                  Some(kernel) ->
+                    from_book(
+                      kernel,
+                      fn() { job_book.read(kernel, job, offset, limit) },
+                      fn() { job_book.saved_read(home, id, job, offset, limit) },
+                    )
+                  None -> job_book.saved_read(home, id, job, offset, limit)
+                }
+                |> result.map(job_book.page_json)
+                |> result.map_error(refusal)
+              }),
+            )
+            |> result.map_error(failure),
+          )
+          Ok(api.reply(200, page))
+        }
+        _, Ok(_) ->
+          Error(api.Failure(405, "method_not_allowed", "unsupported job method"))
+        _, Error(_) ->
+          Error(api.Failure(404, "not_found", "job resource not found"))
+      }
     }
     Get, ["sessions", id, "jobs", "recent"] -> {
       use jobs <- result.try(
@@ -139,48 +192,8 @@ pub fn dispatch(
       )
       Ok(api.reply(200, json.object([#("items", jobs)])))
     }
-    Get, ["sessions", id, "jobs", job, "output"] -> {
-      use offset <- result.try(case list.key_find(parameters, "offset") {
-        Ok(_) ->
-          api.integer_parameter(parameters, "offset", 0, 9_007_199_254_740_991)
-          |> result.map(Some)
-        Error(_) -> Ok(None)
-      })
-      use limit <- result.try(api.integer_parameter(
-        parameters,
-        "limit",
-        16_384,
-        page_limit,
-      ))
-      use _ <- result.try(case limit >= 4 {
-        True -> Ok(Nil)
-        False -> Error(api.invalid("a page holds at least four bytes"))
-      })
-      use page <- result.try(
-        command.context(id).state(
-          command.KernelRead(fn(attached) {
-            case attached {
-              Some(kernel) ->
-                from_book(
-                  kernel,
-                  fn() { job_book.read(kernel, job, offset, limit) },
-                  fn() { job_book.saved_read(home, id, job, offset, limit) },
-                )
-              None -> job_book.saved_read(home, id, job, offset, limit)
-            }
-            |> result.map(job_book.page_json)
-            |> result.map_error(refusal)
-          }),
-        )
-        |> result.map_error(failure),
-      )
-      Ok(api.reply(200, page))
-    }
-    _, ["sessions", _, "jobs"]
-    | _, ["sessions", _, "jobs", "recent"]
-    | _, ["sessions", _, "jobs", _, "stop"]
-    | _, ["sessions", _, "jobs", _, "output"]
-    -> Error(api.Failure(405, "method_not_allowed", "unsupported job method"))
+    _, ["sessions", _, "jobs"] | _, ["sessions", _, "jobs", "recent"] ->
+      Error(api.Failure(405, "method_not_allowed", "unsupported job method"))
     _, _ -> Error(api.Failure(404, "not_found", "job resource not found"))
   }
 }
@@ -188,33 +201,60 @@ pub fn dispatch(
 fn descriptor(
   declared_actions: client_api.Actions,
   jobs: List(kernel.Job),
+  live_job_count: Option(Int),
 ) -> json.Json {
+  let ordered = order_jobs(jobs)
+  let count = case live_job_count {
+    Some(n) -> n
+    None -> list.count(jobs, fn(job) { job.parent_id == None })
+  }
   client_api.page(client_api.Page(
     title: "jobs",
-    summary: case list.length(jobs) {
+    summary: case count {
       1 -> "1 background job running"
-      count -> int.to_string(count) <> " background jobs running"
+      n -> int.to_string(n) <> " background jobs running"
     },
     empty_state: "no background jobs running",
     glance: None,
     actions: declared_actions,
-    rows: list.map(jobs, fn(job) {
+    rows: list.map(ordered, fn(job) {
+      let title = case job.command {
+        "" -> "job " <> job.id
+        cmd -> cmd
+      }
+      let labelled = case job.pid {
+        Some(pid) -> title <> " · pid " <> int.to_string(pid)
+        None -> title
+      }
+      let text = case job.parent_id {
+        Some(_) -> "  └ " <> labelled
+        None -> labelled
+      }
       client_api.PageRow(
         id: job.id,
-        text: case job.command {
-          "" -> "job " <> job.id
-          cmd -> cmd
-        },
-        badge: Some(case job.pid {
-          Some(pid) -> "pid " <> int.to_string(pid)
-          None -> "running"
-        }),
+        text:,
+        badge: None,
         tone: "active",
         detail: None,
         resource: json.null(),
       )
     }),
   ))
+}
+
+fn order_jobs(jobs: List(kernel.Job)) -> List(kernel.Job) {
+  let ids = list.map(jobs, fn(job) { job.id })
+  let roots =
+    list.filter(jobs, fn(job) {
+      case job.parent_id {
+        Some(parent) -> !list.contains(ids, parent)
+        None -> True
+      }
+    })
+  list.flat_map(roots, fn(root) {
+    let children = list.filter(jobs, fn(job) { job.parent_id == Some(root.id) })
+    [root, ..children]
+  })
 }
 
 fn actions(id: String) -> Result(client_api.Actions, String) {
@@ -239,4 +279,26 @@ fn actions(id: String) -> Result(client_api.Actions, String) {
       ),
     ),
   ])
+}
+
+fn job_route(path: List(String)) -> Result(#(String, String, String), Nil) {
+  case path {
+    ["sessions", id, "jobs", ..rest] ->
+      case list.reverse(rest) {
+        [action, ..segments]
+          if { action == "stop" || action == "output" } && segments != []
+        -> {
+          let job =
+            segments
+            |> list.reverse
+            |> list.map(fn(segment) {
+              uri.percent_decode(segment) |> result.unwrap(segment)
+            })
+            |> string.join("/")
+          Ok(#(id, job, action))
+        }
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
 }

@@ -10650,6 +10650,13 @@ components:
         service:
           type: boolean
           description: Started to keep running, so nothing waits on its end.
+        kind:
+          type: string
+          enum: [command, cell]
+        parent_id:
+          anyOf:
+            - $ref: '#/components/schemas/ID'
+            - type: 'null'
         started_at:
           $ref: '#/components/schemas/Counter'
           description: Wall-clock milliseconds since the epoch.
@@ -10668,6 +10675,8 @@ components:
           exit_code,
           timed_out,
           service,
+          kind,
+          parent_id,
           started_at,
           ended_at,
           bytes,
@@ -10722,12 +10731,19 @@ components:
         command:
           type: string
           maxLength: 4096
+        kind:
+          type: string
+          enum: [command, cell]
+        parent_id:
+          anyOf:
+            - $ref: '#/components/schemas/ID'
+            - type: 'null'
         started_at:
           $ref: '#/components/schemas/Counter'
           description:
             Wall-clock milliseconds since the epoch when the owner recorded the
             job. Zero when unknown, which clients treat as settled work.
-      required: [id, pid, command, started_at]
+      required: [id, pid, command, kind, parent_id, started_at]
       additionalProperties: false
     Kernel:
       type: object

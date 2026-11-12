@@ -10,7 +10,7 @@ import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -24,6 +24,8 @@ pub type Record {
     exit_code: Option(Int),
     timed_out: Bool,
     service: Bool,
+    kind: String,
+    parent_id: Option(String),
     started_at: Int,
     ended_at: Option(Int),
     bytes: Int,
@@ -226,6 +228,12 @@ fn record() -> decode.Decoder(Record) {
   use exit_code <- decode.field("exit_code", decode.optional(decode.int))
   use timed_out <- decode.field("timed_out", decode.bool)
   use service <- decode.field("service", decode.bool)
+  use kind <- decode.optional_field("kind", "command", decode.string)
+  use parent_id <- decode.optional_field(
+    "parent_id",
+    None,
+    decode.optional(decode.string),
+  )
   use started_at <- decode.field("started_at", decode.int)
   use ended_at <- decode.field("ended_at", decode.optional(decode.int))
   use bytes <- decode.field("bytes", decode.int)
@@ -236,6 +244,8 @@ fn record() -> decode.Decoder(Record) {
     exit_code,
     timed_out,
     service,
+    kind,
+    parent_id,
     started_at,
     ended_at,
     bytes,
@@ -250,6 +260,8 @@ pub fn record_json(job: Record) -> json.Json {
     #("exit_code", json.nullable(job.exit_code, json.int)),
     #("timed_out", json.bool(job.timed_out)),
     #("service", json.bool(job.service)),
+    #("kind", json.string(job.kind)),
+    #("parent_id", json.nullable(job.parent_id, json.string)),
     #("started_at", json.int(job.started_at)),
     #("ended_at", json.nullable(job.ended_at, json.int)),
     #("bytes", json.int(job.bytes)),

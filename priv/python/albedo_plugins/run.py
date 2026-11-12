@@ -450,6 +450,7 @@ class Job(JobOutput):
                     "leader": self.group.leader,
                     "command": self.pipeline[:4096],
                     "service": self.service,
+                    **({"cell": self.cell} if self.cell is not None else {}),
                 }
             )
         return self.group
@@ -956,6 +957,8 @@ def job_record(job: Job) -> dict[str, object]:
         "exit_code": job.exit_code,
         "timed_out": job.timed_out,
         "service": job.service,
+        "kind": "command",
+        "parent_id": job.cell,
         "started_at": int(begun),
         "ended_at": None if job.duration is None else int(begun + job.duration * 1000),
         "bytes": job.capture.seen,

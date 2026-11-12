@@ -75,6 +75,14 @@ preview as complete output. The job and capture implementations are in
 [run.py](../priv/python/albedo_plugins/run.py) and
 [albedo_capture.py](../priv/python/albedo_capture.py).
 
+Cells that outlast the foreground timeout (`status=backgrounded`) also appear in
+the job observation (`running_jobs`, `/jobs`, and `/jobs/recent`) with
+`kind: "cell"` and their title comment or first line, expose their live output
+through the job-output route without withdrawing their completion wake, and can
+be stopped through the job-stop route. Live `run` jobs started inside a
+still-running backgrounded cell carry `parent_id` naming that cell and promote
+to top-level if they outlive it. `live_job_count` counts top-level items.
+
 ## Session layer
 
 [`link.gleam`](../src/albedo/harness/extensions/python/link.gleam) stores a

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import albedo_api
 import albedo_output
 import albedo_bundle
@@ -88,6 +89,10 @@ CELL_CAPTURES: dict[str, Capture] = {}
 CELL_STARTS: dict[
     str, tuple[int, float]
 ] = {}  # (footprint, monotonic) as each running cell began
+BACKGROUNDED: collections.OrderedDict[str, dict[str, object]] = (
+    collections.OrderedDict()
+)
+BACKGROUNDED_LOCK = threading.Lock()
 BACKGROUND_RESULTS: dict[str, dict[str, object]] = {}
 # Running cells by id, each with how to claim it after a daemon restart: its
 # done frame, after backgrounding it if it still runs (`claim_reply`).
@@ -111,7 +116,7 @@ RESOURCE_OWNERS: list[Callable[[], bool]] = []
 CELL_JOBS: list[Callable[[str], list[tuple[str, str]]]] = []
 # Plugins' own saved state (the run plugin's job book), by plugin name.
 STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
-LAST_WORK: tuple[int, bool, bool] | None = None
+LAST_WORK: tuple[int, bool, bool, tuple[tuple[str, str, int], ...]] | None = None
 # Bumped by every message that may change what a snapshot writes: anything the
 # owner sends but a snapshot, a read, or an interrupt (whose cell already
 # counted), and every job start and end. A snapshot at an unchanged count, to
@@ -192,6 +197,8 @@ REPR.maxdict = REPR.maxlist = REPR.maxtuple = 50
 def forget_output(id: str) -> None:
     ARCHIVES.pop(id, None)
     READ_WATCHERS.pop(id, None)
+    with BACKGROUNDED_LOCK:
+        BACKGROUNDED.pop(id, None)
 
 
 def show(value: object) -> str:
@@ -391,6 +398,7 @@ def hello() -> dict[str, object]:
         "leader": albedo_proc.leader_token(os.getpid()),
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
+        "background_cells": live_background_cells(),
         "quiescent": LAST_WORK[1] if LAST_WORK is not None else False,
         "bloated": LAST_WORK[2] if LAST_WORK is not None else False,
     }
@@ -1317,25 +1325,7 @@ class Cells:
 
     async def cancel(self, id: str) -> bool:
         """Request cancellation of a running cell and suppress its completion wake."""
-        task = CELL_TASKS.get(id)
-        if task is None or task.done():
-            cell_read(id)
-            return False
-        READ_CELLS.add(id)
-        CELL_CAPTURES[id].interruption = "cancelled"
-        running = [job for named in CELL_JOBS for job in named(id)]
-        if running:
-            listed = "; ".join(f"{job} ({command[:200]})" for job, command in running)
-            print(
-                f"[cell {id} started jobs that the cancel leaves running, each "
-                f"waking the session when it ends: {listed}. stop one through its "
-                "handle (await job.stop()), or a local one with await jobs[id].stop()]"
-            )
-        if task is asyncio.current_task():
-            # task.cancel() would land only once the cell returns, ending the
-            # task cancelled instead of interrupted, and serve() with it.
-            raise asyncio.CancelledError()
-        return task.cancel()
+        return cancel_cell(id, quiet=False)
 
     async def list(self, limit: int = 20) -> albedo_api.ReadyList:
         """This session's cells, newest first: id, status, parent, and first line.
@@ -1519,7 +1509,13 @@ def save_kernel(path: str) -> dict[str, object]:
         except Exception as error:
             # Lost like before it could be saved; the reason reaches the daemon.
             lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
-    return {"archives": archives, "plugins": plugins, "lost": lost}
+    backgrounded = save_backgrounded_jobs(path)
+    return {
+        "archives": archives,
+        "backgrounded": backgrounded,
+        "plugins": plugins,
+        "lost": lost,
+    }
 
 
 def restore_kernel(saved: object) -> list[str]:
@@ -1546,6 +1542,22 @@ def restore_kernel(saved: object) -> list[str]:
                 remember(capture)
         elif capture.id not in ARCHIVES:
             remember(capture)
+    with BACKGROUNDED_LOCK:
+        for entry in cast(list[dict[str, object]], saved.get("backgrounded", [])):
+            cid = cast(str, entry["id"])
+            capture = captures.get(cid)
+            if capture is None or cid in BACKGROUNDED:
+                continue
+            BACKGROUNDED[cid] = {
+                "id": cid,
+                "command": entry["command"],
+                "state": "exited",
+                "exit_code": entry.get("exit_code"),
+                "timed_out": entry.get("timed_out", False),
+                "started_at": entry["started_at"],
+                "ended_at": entry.get("ended_at"),
+                "capture": capture,
+            }
     plugins = cast(dict[str, object], saved.get("plugins", {}))
     for name, (_, restore) in STATE_HOOKS.items():
         if name in plugins:
@@ -1913,14 +1925,51 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
     send(reply)
 
 
+def cancel_cell(id: str, *, quiet: bool = False) -> bool:
+    task = CELL_TASKS.get(id)
+    if task is None or task.done():
+        cell_read(id)
+        return False
+    READ_CELLS.add(id)
+    CELL_CAPTURES[id].interruption = "cancelled"
+    if not quiet:
+        running = [job for named in CELL_JOBS for job in named(id)]
+        if running:
+            listed = "; ".join(f"{job} ({command[:200]})" for job, command in running)
+            print(
+                f"[cell {id} started jobs that the cancel leaves running, each "
+                f"waking the session when it ends: {listed}. stop one through its "
+                "handle (await job.stop()), or a local one with await jobs[id].stop()]"
+            )
+    if task is asyncio.current_task():
+        # task.cancel() would land only once the cell returns, ending the
+        # task cancelled instead of interrupted, and serve() with it.
+        raise asyncio.CancelledError()
+    return task.cancel()
+
+
 async def serve_job_stop(job_id: str) -> None:
-    """Stop a background job on behalf of the port owner."""
+    """Stop a background job or backgrounded cell on behalf of the port owner."""
     answer: dict[str, object] = {
         "type": "job_stop",
         "id": job_id,
         "ok": False,
         "error": "job not found",
     }
+    with BACKGROUNDED_LOCK:
+        cell_entry = BACKGROUNDED.get(job_id)
+    if cell_entry is not None:
+        if cancel_cell(job_id, quiet=True):
+            answer = {"type": "job_stop", "id": job_id, "ok": True}
+        else:
+            answer = {
+                "type": "job_stop",
+                "id": job_id,
+                "ok": False,
+                "error": "cell already finished",
+            }
+        send(answer)
+        return
     for handler in reversed(STOP_HANDLERS):
         try:
             res = await handler(job_id)
@@ -1938,36 +1987,245 @@ async def serve_job_stop(job_id: str) -> None:
     send(answer)
 
 
+def cell_title(code: str) -> str:
+    """title comment or first code line, matching cell_title.gleam."""
+    for raw in code.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            line = line.lstrip("#").strip()
+        return line[:120] or "python cell"
+    return "python cell"
+
+
+def cell_job_record(entry: dict[str, object]) -> dict[str, object]:
+    capture = cast(Capture, entry["capture"])
+    return {
+        "id": entry["id"],
+        "command": entry["command"],
+        "state": entry["state"],
+        "exit_code": entry["exit_code"],
+        "timed_out": entry["timed_out"],
+        "service": False,
+        "kind": "cell",
+        "parent_id": None,
+        "started_at": entry["started_at"],
+        "ended_at": entry["ended_at"],
+        "bytes": capture.seen,
+    }
+
+
+def live_background_cells() -> list[dict[str, object]]:
+    with BACKGROUNDED_LOCK:
+        return [
+            {
+                "id": entry["id"],
+                "command": entry["command"],
+                "started_at": entry["started_at"],
+            }
+            for entry in BACKGROUNDED.values()
+            if entry["state"] == "running"
+        ]
+
+
+def record_backgrounded(capture: Capture, code: str, started_at: int) -> None:
+    with BACKGROUNDED_LOCK:
+        if capture.id in BACKGROUNDED:
+            return
+        BACKGROUNDED[capture.id] = {
+            "id": capture.id,
+            "command": cell_title(code),
+            "state": "running",
+            "exit_code": None,
+            "timed_out": False,
+            "started_at": started_at,
+            "ended_at": None,
+            "capture": capture,
+        }
+        while len(BACKGROUNDED) > LIMITS["cell"]:
+            evict = next(
+                (
+                    cid
+                    for cid, item in BACKGROUNDED.items()
+                    if item["state"] != "running"
+                ),
+                None,
+            )
+            if evict is None:
+                break
+            BACKGROUNDED.pop(evict, None)
+
+
+def normalize_job_record(record: dict[str, object]) -> dict[str, object]:
+    kind = record.get("kind", "command")
+    parent = record.get("parent_id")
+    if kind == "command" and isinstance(parent, str):
+        with BACKGROUNDED_LOCK:
+            parent_entry = BACKGROUNDED.get(parent)
+            keep = parent_entry is not None and (
+                record.get("state") == "exited" or parent_entry["state"] == "running"
+            )
+        if not keep:
+            record["parent_id"] = None
+    return record
+
+
+def view_background_cells(
+    message: dict[str, object],
+) -> dict[str, object] | None:
+    if message["type"] == "job_list":
+        with BACKGROUNDED_LOCK:
+            entries = list(BACKGROUNDED.values())
+        return {
+            "ok": True,
+            "jobs": [cell_job_record(entry) for entry in reversed(entries)],
+        }
+    job_id = cast(str, message["job"])
+    with BACKGROUNDED_LOCK:
+        entry = BACKGROUNDED.get(job_id)
+    if entry is None:
+        return None
+    capture = cast(Capture, entry["capture"])
+    offset = cast("int | None", message.get("offset"))
+    limit = cast(int, message["limit"])
+    start, end, text = albedo_output.read_window(
+        capture, offset, limit, entry["state"] != "running"
+    )
+    return {
+        "ok": True,
+        "job": cell_job_record(entry),
+        "offset": start,
+        "next_offset": end,
+        "text": text,
+    }
+
+
+def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
+    with BACKGROUNDED_LOCK:
+        entries = [
+            dict(entry)
+            for entry in BACKGROUNDED.values()
+            if entry["state"] != "running"
+        ]
+    saved_entries: list[dict[str, object]] = []
+    sidecar_records: list[dict[str, object]] = []
+    for entry in entries:
+        capture = cast(Capture, entry["capture"])
+        persisted = capture.persist()
+        if persisted is None:
+            continue
+        record = cell_job_record(entry)
+        saved_entries.append(record)
+        tail = persisted.get("tail")
+        sidecar_records.append(
+            {
+                **record,
+                "spill": persisted["spill"],
+                "spilled": persisted["spilled"],
+                "tail": base64.b64encode(tail).decode()
+                if isinstance(tail, bytes)
+                else None,
+            }
+        )
+    sidecar = path + ".jobs.json"
+    existing: list[dict[str, object]] = []
+    try:
+        with open(sidecar) as file:
+            raw = json.load(file)
+            if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
+                existing = [
+                    normalize_job_record(dict(item))
+                    for item in raw["jobs"]
+                    if isinstance(item, dict)
+                ]
+    except OSError:
+        existing = []
+    except ValueError:
+        existing = []
+    if sidecar_records or existing:
+        seen = {str(item["id"]) for item in sidecar_records}
+        merged = [
+            *sidecar_records,
+            *(item for item in existing if str(item.get("id")) not in seen),
+        ]
+        merged.sort(key=lambda item: cast(int, item.get("started_at", 0)), reverse=True)
+        os.makedirs(os.path.dirname(sidecar) or ".", exist_ok=True)
+        fd, temporary = tempfile.mkstemp(
+            dir=os.path.dirname(sidecar) or ".", prefix=".jobs."
+        )
+        try:
+            with os.fdopen(fd, "w") as file:
+                json.dump({"jobs": merged[:100]}, file)
+            os.replace(temporary, sidecar)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+    return saved_entries
+
+
+async def run_job_view(
+    handler: Callable[[dict[str, object]], Awaitable[dict[str, object] | None]],
+    message: dict[str, object],
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    try:
+        return await handler(message), None
+    except ValueError as error:
+        return None, {"ok": False, "code": "invalid", "error": str(error)}
+    except LookupError as error:
+        return None, {"ok": False, "code": "lost", "error": str(error)}
+    except Exception as error:
+        return None, {"ok": False, "code": "failed", "error": str(error).lower()}
+
+
 async def serve_job_view(message: dict[str, object]) -> None:
     """Answer a `job_list` or `job_read` for the port owner: each plugin that runs
     jobs lists its own, and the first to know a job's id reads it."""
     listing = message["type"] == "job_list"
-    jobs: list[object] = []
+    jobs: list[dict[str, object]] = []
     answer: dict[str, object] = (
         {"ok": True}
         if listing
         else {"ok": False, "code": "not_found", "error": "job not found"}
     )
-    for handler in reversed(JOB_VIEWS):
-        try:
-            res = await handler(message)
-        except ValueError as error:
-            answer = {"ok": False, "code": "invalid", "error": str(error)}
-            break
-        except LookupError as error:
-            answer = {"ok": False, "code": "lost", "error": str(error)}
-            break
-        except Exception as error:
-            answer = {"ok": False, "code": "failed", "error": str(error).lower()}
-            break
-        if res is None:
-            continue
-        if not listing:
-            answer = res
-            break
-        jobs.extend(cast(list[object], res["jobs"]))
+    if not listing:
+
+        async def _cell_view(req: dict[str, object]) -> dict[str, object] | None:
+            return view_background_cells(req)
+
+        cell_res, err = await run_job_view(_cell_view, message)
+        if err is not None:
+            answer = err
+        elif cell_res is not None:
+            answer = cell_res
+    if listing or answer.get("code") == "not_found":
+        for handler in reversed(JOB_VIEWS):
+            res, err = await run_job_view(handler, message)
+            if err is not None:
+                answer = err
+                break
+            if res is None:
+                continue
+            if not listing:
+                res["job"] = normalize_job_record(cast(dict[str, object], res["job"]))
+                answer = res
+                break
+            jobs.extend(cast(list[dict[str, object]], res["jobs"]))
     if listing and answer["ok"]:
-        answer["jobs"] = jobs
+        cell_list = cast(
+            list[dict[str, object]],
+            cast(dict[str, object], view_background_cells(message))["jobs"],
+        )
+        combined = [normalize_job_record(dict(item)) for item in (*cell_list, *jobs)]
+        combined.sort(
+            key=lambda item: (
+                item.get("state") != "running",
+                item.get("kind") != "cell",
+                -cast(int, item["started_at"]),
+            )
+        )
+        answer["jobs"] = combined[:100]
     send({**answer, "type": message["type"], "id": message["id"]})
 
 
@@ -2293,7 +2551,12 @@ def recheck_work() -> None:
 def publish_work() -> None:
     global LAST_WORK, RECHECK
     quiet = QUIESCENCE is not None and QUIESCENCE.ready()
-    observation = (len(CELL_TASKS), quiet, albedo_memory.bloated())
+    bg_cells = live_background_cells()
+    bg_key = tuple(
+        (str(entry["id"]), str(entry["command"]), int(cast(int, entry["started_at"])))
+        for entry in bg_cells
+    )
+    observation = (len(CELL_TASKS), quiet, albedo_memory.bloated(), bg_key)
     if not quiet and not CELL_TASKS and RECHECK is None:
         # A finishing cell's own task and timer thread are still unwinding;
         # sample again soon instead of waiting for the periodic refresh.
@@ -2304,6 +2567,7 @@ def publish_work() -> None:
             {
                 "type": "cells",
                 "live": observation[0],
+                "background_cells": bg_cells,
                 "quiescent": quiet,
                 "bloated": observation[2],
             }
@@ -2375,11 +2639,27 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
         capture.end_spill()
         capture.images.clear()
         remember(capture)
+    with BACKGROUNDED_LOCK:
+        entry = BACKGROUNDED.get(id)
+        if entry is not None and entry["state"] == "running":
+            status = done.get("status")
+            entry["state"] = "exited"
+            entry["ended_at"] = int(time.time() * 1000)
+            entry["timed_out"] = (
+                capture is not None and capture.interruption == "deadline"
+            )
+            entry["exit_code"] = (
+                0 if status == "ok" else (None if status == "interrupted" else 1)
+            )
     publish_work()
 
 
 def cell_timers(
-    capture: Capture, task: asyncio.Task[dict[str, object]], timeout_ms: int
+    capture: Capture,
+    code: str,
+    started_wall: int,
+    task: asyncio.Task[dict[str, object]],
+    timeout_ms: int,
 ) -> tuple[
     threading.Event,
     threading.Event,
@@ -2399,7 +2679,9 @@ def cell_timers(
             if settled.is_set() or task.done() or detached.is_set():
                 return
             detached.set()
+            record_backgrounded(capture, code, started_wall)
             send(background_reply(capture))
+        LOOP.call_soon_threadsafe(publish_work)
         LOOP.call_soon_threadsafe(released.set_result, None)
 
     def claim() -> dict[str, object]:
@@ -2412,6 +2694,8 @@ def cell_timers(
             if settled.is_set() or task.done():
                 return cell_outcome(task, capture)
             detached.set()
+            record_backgrounded(capture, code, started_wall)
+        LOOP.call_soon_threadsafe(publish_work)
         LOOP.call_soon_threadsafe(released.set_result, None)
         return background_reply(capture, ran)
 
@@ -2480,6 +2764,7 @@ async def serve():
                 lambda: arm_background() if arm_background is not None else None,
             )
         )
+        started_wall = int(time.time() * 1000)
         CELL_TASKS[capture.id] = task
         CELL_CAPTURES[capture.id] = capture
         CELL_STARTS[capture.id] = (albedo_memory.footprint() or 0, time.monotonic())
@@ -2493,7 +2778,13 @@ async def serve():
             released,
             background_timer,
             arm_background,
-        ) = cell_timers(capture, task, message.get("timeout_ms", 300_000))
+        ) = cell_timers(
+            capture,
+            message["code"],
+            started_wall,
+            task,
+            message.get("timeout_ms", 300_000),
+        )
         _ = await asyncio.wait({task, released}, return_when=asyncio.FIRST_COMPLETED)
         with response_lock:
             settled.set()

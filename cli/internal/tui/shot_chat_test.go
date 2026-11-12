@@ -109,6 +109,7 @@ func init() {
 		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
 		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
 		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
+		shotState{name: "background-jobs-nested", view: renderBackgroundJobsChatShot},
 		shotState{name: "inline-skill", view: func(w, h int) string {
 			return renderCommandMenuChatShot("Review this patch with $baby", w, h)
 		}},
@@ -234,6 +235,24 @@ func renderUsageChatShotForModel(usage daemon.Usage, model string, width, height
 	m.Usage = &usage
 	window, windowModel := 400_000, usage.Model
 	m.window, m.windowModel = &window, &windowModel
+	m.SetSize(width, height)
+	return m.View()
+}
+
+func renderBackgroundJobsChatShot(width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	started := time.Now().Add(-2 * time.Minute).UnixMilli()
+	cellID := "s/call-1"
+	count := int64(2)
+	m.Status.Idle = true
+	m.Status.KernelJobs = &count
+	m.Status.RunningJobs = []protocol.KernelJob{
+		{ID: cellID, Command: "watch CI pipelines for 22b97eb1 and 03d1d869", Kind: "cell", StartedAt: started},
+		{ID: "job-2", Command: "cargo test --release --locked", Kind: "command", ParentID: &cellID, StartedAt: started + 10_000},
+		{ID: "job-3", Command: "nix develop -c npm --prefix web run check", Kind: "command", StartedAt: started - 30_000},
+	}
 	m.SetSize(width, height)
 	return m.View()
 }

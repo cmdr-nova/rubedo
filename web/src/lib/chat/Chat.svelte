@@ -184,7 +184,11 @@
     jump?: { path: string; at: number };
   } | null>(null);
   /** A job's output opened inside the phone's chat, where there is no canvas to put a window on. */
-  let terminal = $state<{ job: string; command: string } | null>(null);
+  let terminal = $state<{
+    job: string;
+    command: string;
+    kind?: 'command' | 'cell';
+  } | null>(null);
   /** Human command output opened in the phone's dock; its process outlives the view. */
   let commandPanel = $state<string | null>(null);
   function openShellCommand(commandId: string) {
@@ -1476,7 +1480,7 @@
           <header>
             <span title={terminal.command}
               >{terminal.command
-                ? headline(terminal.command)
+                ? headline(terminal.command, terminal.kind)
                 : 'terminal'}</span
             >
             <button
@@ -1489,7 +1493,9 @@
                 {sessionId}
                 jobId={terminal.job}
                 onjob={(found) =>
-                  terminal && (terminal.command = found.command)}
+                  terminal &&
+                  ((terminal.command = found.command),
+                  (terminal.kind = found.kind))}
               />{/await}
           {/key}
         </section>
