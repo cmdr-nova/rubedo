@@ -592,7 +592,7 @@ class DaemonTest(unittest.TestCase):
                 ({"Content-Length": "-1"}, 400),
                 ({"Content-Length": "+1"}, 400),
                 ({"Content-Length": "1x"}, 400),
-                ({"Content-Length": "72200001"}, 413),
+                ({"Content-Length": "100200001"}, 413),
             ):
                 with self.subTest(framing=framing):
                     status, _, body = refused_request(

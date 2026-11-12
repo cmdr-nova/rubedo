@@ -1,11 +1,15 @@
 %% Hold a discord bot's port reader so a status line is still in flight when the manager disables the bot.
 -module(albedo_discord_reader_probe).
--export([hold/0, release/0]).
+-export([hold/1, release/0]).
 
-hold() ->
+hold(Bot) ->
     Manager = whereis(albedo_discord_manager),
-    {monitors, Monitors} = process_info(Manager, monitors),
-    [Reader] = [P || {process, P} <- Monitors],
+    %% Select this bot's reader from its owner, independently of transient
+    %% monitors the manager holds during store and actor calls.
+    {state, _Store, _Subject, Bots, _ManagerGeneration} = sys:get_state(Manager),
+    {live, _Token, {some, Reader}, _Generation, _Status, _Failures, _RetryAt, _Fatal} = maps:get(
+        Bot, Bots
+    ),
     Parent = self(),
     Holder = spawn(fun() ->
         true = erlang:suspend_process(Reader),

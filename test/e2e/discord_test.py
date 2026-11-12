@@ -654,7 +654,7 @@ class DiscordTests(unittest.TestCase):
     def test_a_line_in_flight_cannot_undo_a_disable(self):
         bot = self.create_bot()
         probe = Inspection(self.app, ROOT / "test/e2e/albedo_discord_reader_probe.erl")
-        probe.call("hold")
+        probe.call("hold", f'[<<"{bot["id"]}">>]')
         try:
             # The helper reports "reconnecting"; the held reader forwards it only
             # after the manager has already disabled the bot.
