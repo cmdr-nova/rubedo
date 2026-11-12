@@ -714,7 +714,7 @@ pub fn start_background(
     process.spawn_unlinked(fn() {
       label("albedo_background", run_id)
       let started = usage.now()
-      let outcome = loop.background(worker, request, prefix)
+      let outcome = loop.auxiliary(worker, request, prefix, requests.Background)
       process.send(owner, finished(run_id, started, outcome))
     })
   session_state.State(

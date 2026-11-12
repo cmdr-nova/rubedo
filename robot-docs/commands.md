@@ -46,6 +46,9 @@ same persistence owners described in [settings](settings.md). Workspace-related
 operations are described in [workspaces](workspaces.md), and kernel operations
 in [kernel](kernel.md).
 
+Title inference and `/retitle` are described under
+[generated titles](sessions.md#generated-titles).
+
 ## Related pages
 
 - [All topics](README.md)

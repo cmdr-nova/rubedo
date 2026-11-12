@@ -224,7 +224,6 @@ pub fn change(
               protocol,
               choices,
               patch.pin_before,
-              patch.name != None || model_changed,
               fn(db) {
                 case request {
                   SwitchModel(_, _, text, timestamp) ->
@@ -244,6 +243,16 @@ pub fn change(
         fn() { Error("settings_unavailable") },
       ),
     )
+    let naming_changed =
+      patch.name != None
+      || patch.model != None
+      || patch.provider_profile != None
+      || model_changed
+    let state = case naming_changed {
+      True ->
+        session_state.State(..state, title_revision: state.title_revision + 1)
+      False -> state
+    }
     Ok(#(
       state,
       protocol,

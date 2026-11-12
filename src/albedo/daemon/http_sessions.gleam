@@ -2284,7 +2284,6 @@ fn apply_move_members(
   }
 }
 
-/// Starts a human-requested name without holding the turn's execution slot.
 pub fn retitle(
   registry: Subject(Message),
   id: String,
@@ -2296,10 +2295,13 @@ pub fn retitle(
     use worker <- result.try(
       registry.lookup(registry, id) |> result.map_error(http_api.failure),
     )
-    use body <- result.try(
+    use _ <- result.try(
       session.generate_title(worker) |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(200, body))
+    Ok(http_api.reply(
+      200,
+      json.object([#("message", json.string("Generating a session name."))]),
+    ))
   }
   http_api.answer(outcome)
 }

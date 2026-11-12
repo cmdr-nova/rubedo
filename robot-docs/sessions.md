@@ -79,6 +79,29 @@ Session deletion coordinates closure with the runtime and durable state.
 daemon deletion path. Agent code cannot invoke deletion through `agents.delete`.
 See [agents](agents.md).
 
+## Generated titles
+
+[`session_naming.gleam`](../src/albedo/daemon/session_naming.gleam) owns title
+inference and naming intent inside the session actor. The first accepted human
+message of an unnamed root session starts one tool-free request alongside the
+answer. It uses the session's profile and model, the lowest catalogued effort,
+bounded output, and a 30-second deadline. Failed initial requests are not
+retried; the latest-message fallback remains until someone names the session.
+
+`/retitle` uses `POST /sessions/{id}/title-generation` with `{}` and no required
+`If-Match`. Admission does not change the configuration revision. A successful
+regeneration sets the person's name; failure leaves it unchanged and emits a
+notice without failing the main turn. Context is bounded original human text and
+visible assistant replies, not expanded skills, pastes, attachments, ACP
+resource links, system context, or tool output.
+
+One title worker runs per session through
+[`session_run.supervised`](../src/albedo/daemon/session_run.gleam). Newer naming
+intent, including no-op names and model/profile switches, supersedes pending
+results. The generation is actor-local; only the initial-attempt marker is
+durable. Closing the session cancels its title worker. Stop cancels an initial
+title only within the captured input boundary. See [commands](commands.md).
+
 ## Related pages
 
 - [All topics](README.md)

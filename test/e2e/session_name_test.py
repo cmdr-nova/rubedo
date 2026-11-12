@@ -8,29 +8,54 @@ daemon, its storage and a kernel's `commands` object show all of that at once.
 import json
 import threading
 import unittest
+from urllib.error import HTTPError
 
+from fake_provider import error, title_input
 from harness import (
     Albedo,
-    cell_output,
-    latest_user,
     Provider,
+    cell_output,
     exclusive,
+    latest_user,
     python,
     text,
     wait_until,
 )
-from fake_provider import error, title_input
 
 
 def tool_output(request):
     """What the cell the model just ran printed."""
     last = request["messages"][-1]
-    if last.get("role") != "tool":
-        return None
-    return cell_output(last["content"])
+    return cell_output(last["content"]) if last.get("role") == "tool" else None
 
 
-class SessionNameTests(unittest.TestCase):
+class _NamingCase(unittest.TestCase):
+    def snapshot(self, app, session):
+        with app.api(f"/sessions/{session}?tail=0") as response:
+            return json.load(response)
+
+    def shown(self, app, session):
+        snap = self.snapshot(app, session)
+        return snap["name"], snap["automatic_name"]
+
+    def turn(self, app, session, prompt):
+        app.prompt(session, prompt).close()
+        app.idle(session)
+
+    def configuration(self, app, session):
+        with app.api(f"/sessions/{session}?view=configuration") as response:
+            json.load(response)
+            return response.headers["ETag"]
+
+    def patch_config(self, app, session, body, etag=None):
+        app.patch_session(session, body, etag=etag)
+
+    def retitle(self, app, session):
+        with app.api(f"/sessions/{session}/title-generation", {}) as response:
+            return json.load(response)
+
+
+class SessionNameTests(_NamingCase):
     def setUp(self):
         self.outputs = []
 
@@ -61,6 +86,8 @@ class SessionNameTests(unittest.TestCase):
                 )
             if "who named" in prompt:
                 return python("print(await commands.rename())")
+            if prompt == "keep this name":
+                return python("print(await commands.rename('keep this name'))")
             if "long name" in prompt or "blank name" in prompt:
                 name = "'x' * 81" if "long" in prompt else "'   '"
                 return python(
@@ -81,28 +108,6 @@ class SessionNameTests(unittest.TestCase):
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
 
-    def shown(self, app, session):
-        with app.api(f"/sessions/{session}?tail=0") as response:
-            snapshot = json.load(response)
-        return snapshot["name"], snapshot["automatic_name"]
-
-    def turn(self, app, session, prompt):
-        app.prompt(session, prompt).close()
-        app.idle(session)
-
-    def configuration(self, app, session):
-        with app.api(f"/sessions/{session}?view=configuration") as response:
-            json.load(response)
-            return response.headers["ETag"]
-
-    def set_name(self, app, session, name, etag):
-        app.api(
-            f"/sessions/{session}?view=configuration",
-            {"name": name},
-            method="PATCH",
-            headers={"If-Match": etag},
-        ).close()
-
     def test_the_model_names_a_session_and_the_person_outranks_it(self):
         with Albedo(self.provider) as app:
             session = app.session()
@@ -111,25 +116,23 @@ class SessionNameTests(unittest.TestCase):
             self.turn(app, session, "tell me about apples")
             self.assertEqual(self.shown(app, session)[0], "tell me about apples")
             self.assertIn("commands.rename", json.dumps(self.provider.requests[0]))
+            self.turn(app, session, "who named this")
+            self.assertIn("'source': 'automatic'", self.outputs[-1])
 
-            # The model names it; the same name again changes nothing.
             self.turn(app, session, "name it please")
             named, again = self.outputs[-1].split("\n")[:2]
             self.assertIn("'source': 'model'", named)
             self.assertIn("apple pie recipe", again)
             self.assertEqual(self.shown(app, session), ("apple pie recipe",) * 2)
 
-            # Later messages do not take the name back.
             self.turn(app, session, "now bananas")
             self.assertEqual(self.shown(app, session)[0], "apple pie recipe")
 
-            # It is no configuration edit: the person's validator still holds.
             self.assertEqual(self.configuration(app, session), etag)
             self.turn(app, session, "who named this")
             self.assertIn("'source': 'model'", self.outputs[-1])
 
-            # The person's name wins, and the model is told to leave it.
-            self.set_name(app, session, "My name", etag)
+            self.patch_config(app, session, {"name": "My name"}, etag)
             self.assertEqual(self.shown(app, session)[0], "My name")
             self.turn(app, session, "rename again")
             self.assertIn("REFUSED", self.outputs[-1])
@@ -138,9 +141,17 @@ class SessionNameTests(unittest.TestCase):
             self.turn(app, session, "who named this")
             self.assertIn("'source': 'user'", self.outputs[-1])
 
-            # Clearing theirs shows the model's again.
-            self.set_name(app, session, None, self.configuration(app, session))
+            self.patch_config(app, session, {"name": None})
             self.assertEqual(self.shown(app, session)[0], "apple pie recipe")
+
+    def test_choosing_the_message_fallback_as_a_name_stops_following_messages(self):
+        with Albedo(self.provider) as app:
+            session = app.session()
+            self.turn(app, session, "keep this name")
+            self.turn(app, session, "a different message")
+            self.assertEqual(self.shown(app, session), ("keep this name",) * 2)
+            self.turn(app, session, "who named this")
+            self.assertIn("'source': 'model'", self.outputs[-1])
 
     def test_clients_are_offered_rename_as_a_read_and_a_change_of_the_name(self):
         with Albedo(self.provider) as app:
@@ -153,6 +164,15 @@ class SessionNameTests(unittest.TestCase):
                 for entry in commands
                 if entry["slash_name"] == "/rename"
             }
+            retitle = next(
+                entry for entry in commands if entry["slash_name"] == "/retitle"
+            )["operation"]
+            self.assertEqual(retitle["method"], "POST")
+            self.assertEqual(
+                retitle["path_template"], "/sessions/{session_id}/title-generation"
+            )
+            self.assertEqual(retitle["headers"], {})
+            self.assertEqual(retitle["body"], {})
             self.assertEqual(sorted(offered), ["mutation", "read"])
             change = offered["mutation"]["operation"]
             self.assertEqual(change["method"], "PATCH")
@@ -160,17 +180,15 @@ class SessionNameTests(unittest.TestCase):
                 change["body"], {"/name": {"source": "form", "pointer": "/name"}}
             )
             self.assertEqual(
-                [argument["name"] for argument in offered["mutation"]["arguments"]],
-                ["name"],
+                [arg["name"] for arg in offered["mutation"]["arguments"]], ["name"]
             )
 
     def test_an_agent_is_named_by_whoever_started_it_not_by_the_user(self):
-        # Creating one fills `name` too, so only who started it tells them apart.
         with Albedo(self.provider) as app:
             session = app.session()
             self.turn(app, session, "start the agents")
             wait_until(
-                lambda: sum("REFUSED" in output for output in self.outputs) >= 2,
+                lambda: sum("REFUSED" in out for out in self.outputs) >= 2,
                 30,
                 f"the child and the peer never answered: {self.outputs}",
             )
@@ -193,25 +211,41 @@ class SessionNameTests(unittest.TestCase):
             self.assertEqual(self.shown(app, session)[0], "try a blank name")
 
 
-class GeneratedTitleTests(unittest.TestCase):
-    def snapshot(self, app, session):
-        with app.api(f"/sessions/{session}?tail=0") as response:
-            return json.load(response)
-
-    def test_title_runs_alongside_the_answer_and_updates_after_it(self):
-        started = threading.Event()
-        release = threading.Event()
-        provider = Provider(lambda _: text("Main answer"))
+class GeneratedTitleTests(_NamingCase):
+    def gated_provider(
+        self, title="Fix upload retries", script=lambda _: text("Main answer")
+    ):
+        started, release = threading.Event(), threading.Event()
+        provider = Provider(script)
         self.addCleanup(provider.close)
         self.addCleanup(release.set)
 
-        def title_reply(request):
+        def reply(request):
             started.set()
             if not release.wait(15):
                 raise AssertionError("title response was not released")
-            return text("Fix upload retries")
+            return text(title)
 
-        provider.title_script = title_reply
+        provider.title_script = reply
+        return provider, started, release
+
+    def settle_title(self, app, session, provider):
+        provider.title_script = lambda request: error(400, "fixture settled")
+
+        def settled():
+            try:
+                self.retitle(app, session)
+                return True
+            except HTTPError as exc:
+                exc.close()
+                if exc.code != 409:
+                    raise
+                return False
+
+        wait_until(settled, 10, "title job did not settle")
+
+    def test_title_runs_alongside_the_answer_and_updates_after_it(self):
+        provider, started, release = self.gated_provider("Fix upload retries")
         with Albedo(provider) as app:
             session = app.session()
             app.prompt(session, "Fix the upload retry bug").close()
@@ -228,87 +262,119 @@ class GeneratedTitleTests(unittest.TestCase):
                 "generated title missing",
             )
             self.assertEqual(len(provider.title_requests), 1)
-            app.prompt(session, "Also handle timeouts").close()
-            app.idle(session)
+            self.turn(app, session, "Also handle timeouts")
             self.assertEqual(len(provider.title_requests), 1)
 
     def test_newer_manual_and_model_names_win_over_pending_titles(self):
         for manual in [True, False]:
             with self.subTest(manual=manual):
-                started = threading.Event()
-                release = threading.Event()
-                provider = Provider(
-                    lambda request: (
+                provider, started, release = self.gated_provider(
+                    "Stale name",
+                    lambda req: (
                         text("ok")
-                        if manual or tool_output(request) is not None
+                        if manual or tool_output(req) is not None
                         else python("await commands.rename('Model name')")
-                    )
+                    ),
                 )
-                self.addCleanup(provider.close)
-                self.addCleanup(release.set)
-
-                def title_reply(request):
-                    started.set()
-                    release.wait(15)
-                    return text("Stale name")
-
-                provider.title_script = title_reply
                 with Albedo(provider) as app:
                     session = app.session()
                     app.prompt(session, "Help with upload retries").close()
                     self.assertTrue(started.wait(10))
                     if manual:
-                        with app.api(
-                            f"/sessions/{session}?view=configuration"
-                        ) as response:
-                            json.load(response)
-                            etag = response.headers["ETag"]
-                        app.api(
-                            f"/sessions/{session}?view=configuration",
-                            {"name": "My name"},
-                            method="PATCH",
-                            headers={"If-Match": etag},
-                        ).close()
+                        self.patch_config(app, session, {"name": "My name"})
                     app.idle(session)
                     release.set()
-                    wait_until(
-                        lambda: len(provider.title_requests) == 1,
-                        5,
-                        "title request missing",
-                    )
+                    self.assertEqual(len(provider.title_requests), 1)
+                    self.settle_title(app, session, provider)
                     self.assertEqual(
                         self.snapshot(app, session)["name"],
                         "My name" if manual else "Model name",
                     )
 
+    def test_title_generation_tracks_naming_intent_not_configuration_values(self):
+        cases = [
+            ([{"name": None}], "Explain upload retries"),
+            ([{"name": "Mine"}, {"name": None}], "Explain upload retries"),
+            ([{"preferences": {"archived": True}}], "New title"),
+        ]
+        for patches, expected in cases:
+            with self.subTest(patches=patches):
+                provider, started, release = self.gated_provider("New title")
+                with Albedo(provider) as app:
+                    session = app.session()
+                    app.prompt(session, "Explain upload retries").close()
+                    self.assertTrue(started.wait(10))
+                    app.idle(session)
+                    for patch in patches:
+                        self.patch_config(app, session, patch)
+                    with self.assertRaises(HTTPError) as busy:
+                        self.retitle(app, session)
+                    self.assertEqual(busy.exception.code, 409)
+                    release.set()
+                    self.settle_title(app, session, provider)
+                    self.assertEqual(self.snapshot(app, session)["name"], expected)
+
     def test_retitle_uses_conversation_and_preserves_the_name_on_failure(self):
-        provider = Provider(lambda _: text("Use exponential backoff for the uploader."))
-        self.addCleanup(provider.close)
+        provider, started, release = self.gated_provider(
+            "Uploader backoff",
+            lambda _: text("Use exponential backoff for the uploader."),
+        )
+        provider.title_script = lambda request: error(400, "initial attempt fails")
         with Albedo(provider) as app:
             session = app.session()
-            app.prompt(session, "Fix upload retries").close()
-            app.idle(session)
-            # The default title responder fails. Another message does not retry it.
-            app.prompt(session, "Include jitter").close()
-            app.idle(session)
+            self.turn(app, session, "Fix upload retries")
+            self.turn(app, session, "Include jitter")
             wait_until(
                 lambda: len(provider.title_requests) == 1,
                 5,
                 "automatic title request missing",
             )
-            provider.title_script = lambda request: text("Uploader backoff")
-            app.api(f"/sessions/{session}/title-generation", {}, method="POST").close()
+            stale_etag = self.configuration(app, session)
+            self.patch_config(app, session, {"name": "Manual"})
+            manual_etag = self.configuration(app, session)
+            for body in ({"retitle": True}, {"retitle": True, "name": "Mixed"}):
+                with self.assertRaises(HTTPError) as patch_err:
+                    app.patch_session(session, body)
+                self.assertEqual(patch_err.exception.code, 400)
+                patch_err.exception.close()
+            with self.assertRaises(HTTPError) as body_err:
+                app.api(f"/sessions/{session}/title-generation", {"name": "Mixed"})
+            self.assertEqual(body_err.exception.code, 400)
+            body_err.exception.close()
+
+            def gated_retitle(request):
+                started.set()
+                if not release.wait(15):
+                    raise AssertionError("retitle response was not released")
+                return text("Uploader backoff")
+
+            provider.title_script = gated_retitle
+            with app.api(
+                f"/sessions/{session}/title-generation",
+                {},
+                headers={"If-Match": stale_etag},
+            ) as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn("message", json.load(response))
+            self.assertTrue(started.wait(10), "retitle did not start")
+            self.assertEqual(self.snapshot(app, session)["name"], "Manual")
+            self.assertEqual(self.configuration(app, session), manual_etag)
+            release.set()
             wait_until(
                 lambda: self.snapshot(app, session)["name"] == "Uploader backoff",
                 10,
                 "regenerated title missing",
             )
-            request = json.dumps(provider.title_requests[-1])
-            self.assertIn("Include jitter", request)
-            self.assertIn("exponential backoff", request)
+            sent = json.dumps(provider.title_requests[-1])
+            self.assertIn("Include jitter", sent)
+            self.assertIn("exponential backoff", sent)
+            saved_etag = self.configuration(app, session)
+            self.assertNotEqual(saved_etag, manual_etag)
             provider.title_script = lambda request: error(400, "title unavailable")
-            app.api(f"/sessions/{session}/title-generation", {}, method="POST").close()
+            self.retitle(app, session)
+            self.settle_title(app, session, provider)
             self.assertEqual(self.snapshot(app, session)["name"], "Uploader backoff")
+            self.assertEqual(self.configuration(app, session), saved_etag)
 
     def test_title_sees_the_typed_skill_mention_without_its_instructions(self):
         provider = Provider(lambda _: text("ok"))
@@ -321,15 +387,16 @@ class GeneratedTitleTests(unittest.TestCase):
                 "---\nname: review\ndescription: Review code.\n---\nPRIVATE_SKILL_INSTRUCTIONS"
             )
             session = app.session()
-            app.prompt(session, "Check the uploader with $review").close()
-            app.idle(session)
+            self.turn(app, session, "Check the uploader with $review")
             wait_until(
                 lambda: self.snapshot(app, session)["name"] == "Review the uploader",
                 10,
                 "title missing",
             )
-            title = title_input(provider.title_requests[0]["request"])
-            self.assertEqual(title["message"], "Check the uploader with $review")
+            self.assertEqual(
+                title_input(provider.title_requests[0]["request"])["message"],
+                "Check the uploader with $review",
+            )
             self.assertNotIn(
                 "PRIVATE_SKILL_INSTRUCTIONS", json.dumps(provider.title_requests)
             )
@@ -338,18 +405,9 @@ class GeneratedTitleTests(unittest.TestCase):
     def test_stop_cancels_only_the_title_within_its_captured_input_boundary(self):
         for stale in [True, False]:
             with self.subTest(stale=stale):
-                started = threading.Event()
-                release = threading.Event()
-                self.addCleanup(release.set)
-                provider = Provider(lambda request: text("", hang=True))
-                self.addCleanup(provider.close)
-
-                def title_reply(request):
-                    started.set()
-                    release.wait(15)
-                    return text("Keep the title")
-
-                provider.title_script = title_reply
+                provider, started, release = self.gated_provider(
+                    "Keep the title", lambda _: text("", hang=True)
+                )
                 with Albedo(provider) as app:
                     session = app.session()
                     before = self.snapshot(app, session)
@@ -359,57 +417,58 @@ class GeneratedTitleTests(unittest.TestCase):
                         lambda: bool(provider.requests), 10, "main inference missing"
                     )
                     current = self.snapshot(app, session)
-                    captured = before if stale else current
-                    app.api(
-                        f"/sessions/{session}/interrupt",
-                        {
-                            "run_id": captured["status"]["run_id"],
-                            "through_input_order": captured["input_order"],
-                        },
-                        method="POST",
-                    ).close()
-                    if stale:
-                        release.set()
-                        wait_until(
-                            lambda: (
-                                self.snapshot(app, session)["name"] == "Keep the title"
-                            ),
-                            10,
-                            "stale Stop cancelled newer title work",
-                        )
+                    for snap in [before, current] if stale else [current]:
                         app.api(
                             f"/sessions/{session}/interrupt",
                             {
-                                "run_id": current["status"]["run_id"],
-                                "through_input_order": current["input_order"],
+                                "run_id": snap["status"]["run_id"],
+                                "through_input_order": snap["input_order"],
                             },
                             method="POST",
                         ).close()
-                    else:
+                        if snap is before:
+                            release.set()
+                            wait_until(
+                                lambda: (
+                                    self.snapshot(app, session)["name"]
+                                    == "Keep the title"
+                                ),
+                                10,
+                                "stale Stop cancelled newer title",
+                            )
+                    if not stale:
 
-                        def cancelled_title():
+                        def cancelled():
                             with app.api(
                                 f"/sessions/{session}/context?view=requests"
-                            ) as response:
+                            ) as resp:
                                 return any(
-                                    row["kind"] == "title"
-                                    and row["outcome"] == "failed"
-                                    for row in json.load(response)["items"]
+                                    r["kind"] == "title" and r["outcome"] == "failed"
+                                    for r in json.load(resp)["items"]
                                 )
 
-                        wait_until(
-                            cancelled_title, 10, "Stop left title inference running"
-                        )
+                        wait_until(cancelled, 10, "Stop left title inference running")
                         release.set()
                         self.assertEqual(
                             self.snapshot(app, session)["name"],
                             "Explain upload retries",
                         )
                     app.idle(session)
+                    if not stale:
+                        hang_started = threading.Event()
+
+                        def hang_title(request):
+                            hang_started.set()
+                            return text("", hang=True)
+
+                        provider.title_script = hang_title
+                        self.retitle(app, session)
+                        self.assertTrue(hang_started.wait(10))
+                        self.assertEqual(app.delete_tree(session)["state"], "complete")
 
     @exclusive
     def test_a_scheduled_prompt_does_not_consume_the_first_human_title(self):
-        provider = Provider(lambda request: text("ok"))
+        provider = Provider(lambda _: text("ok"))
         self.addCleanup(provider.close)
         provider.title_script = lambda request: text("Human task")
 
@@ -433,12 +492,11 @@ class GeneratedTitleTests(unittest.TestCase):
             )
             app.idle(session)
             self.assertEqual(provider.title_requests, [])
-            app.prompt(session, "Explain upload retries").close()
-            app.idle(session)
+            self.turn(app, session, "Explain upload retries")
             wait_until(
                 lambda: self.snapshot(app, session)["name"] == "Human task",
                 10,
-                "scheduled work consumed the human title attempt",
+                "scheduled work consumed human title",
             )
             self.assertEqual(len(provider.title_requests), 1)
             self.assertEqual(

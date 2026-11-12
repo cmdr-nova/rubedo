@@ -2,7 +2,6 @@
 
 import albedo/actor_call
 import albedo/clock
-import albedo/text_scalars
 
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
@@ -40,7 +39,6 @@ import albedo/daemon/session_side_question
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/session_switch
-import albedo/daemon/session_title
 import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
@@ -331,7 +329,7 @@ pub type Message {
     Subject(Result(side_question.Promotion, side_question.Refusal)),
   )
   SettleSideContinuation(String, String, Bool)
-  GenerateTitle(Subject(Result(json.Json, String)))
+  GenerateTitle(Subject(Result(Nil, String)))
   TitleFinished(Int, Result(String, String))
   /// The person's name for the session, or None to clear it.
   ChangeName(Option(String), Subject(Result(json.Json, String)))
@@ -603,6 +601,7 @@ pub fn start(
     let state =
       session_state.State(
         title_job: None,
+        title_revision: 0,
         active_output: active_output.new(home, info.id, generation),
         side_question: None,
         shell_commands: shells,
@@ -1668,6 +1667,7 @@ fn handle(
     | ReadCapture(..)
     | ReadStatus(..)
     | ChangeConfiguration(..)
+    | GenerateTitle(..)
     | InterruptCaptured(..)
     | ReadCommands(..)
     | Interrupt(..)
@@ -1806,7 +1806,9 @@ fn handle(
         }
       }
     MovedAway(detail) ->
-      actor.continue(session_state.State(..state, moved: Some(detail)))
+      actor.continue(
+        session_state.State(..session_naming.cancel(state), moved: Some(detail)),
+      )
     SwitchModel(caller, provider, model, reply) -> {
       let #(state, changed) =
         session_switch.queue(state, caller, provider, model)
@@ -2031,15 +2033,7 @@ fn handle(
       {
         Error(error) -> answer(state, reply, Error(error))
         Ok(cancelled) -> {
-          case state.title_job {
-            Some(job) ->
-              case job.request {
-                session_state.InitialTitle(_, order) if order <= through_order ->
-                  cancel_title(state)
-                _ -> Nil
-              }
-            None -> Nil
-          }
+          let state = session_naming.cancel_through(state, through_order)
           let steering =
             list.filter(state.steering, fn(input) {
               case input.operation_id {
@@ -2072,7 +2066,7 @@ fn handle(
       }
     }
     Interrupt(reply) -> {
-      cancel_title(state)
+      let state = session_naming.cancel(state)
       case operations.cancel(runtime.ledger(state.host), state.info.id) {
         Error(error) ->
           answer(session_state.emit(state, view.error(error)), reply, False)
@@ -2247,43 +2241,22 @@ fn handle(
       }
     }
     GenerateTitle(reply) -> {
-      let #(state, result) = regenerate_title(state)
-      answer(state, reply, result)
+      let #(state, started) = session_naming.regenerate(state, TitleFinished)
+      answer(state, reply, started)
     }
-    TitleFinished(revision, outcome) -> finish_title(state, revision, outcome)
-    ChangeName(name, reply) -> {
-      let #(state, changed) =
-        session_configure.change(state, session_configure.SelectName(name))
-      answer(
+    TitleFinished(revision, outcome) ->
+      actor.continue(session_naming.finish(
         state,
-        reply,
-        result.map(changed, fn(saved) {
-          json.object([
-            #("name", json.string(session_configuration.display_name(saved))),
-            #(
-              "source",
-              json.string(case saved.name {
-                Some(_) -> "user"
-                None -> "automatic"
-              }),
-            ),
-            #(
-              "message",
-              json.string(case saved.name {
-                Some(name) -> "session named \"" <> name <> "\""
-                None -> "the session's own name is cleared"
-              }),
-            ),
-          ])
-        }),
-      )
+        revision,
+        outcome,
+        synced_spend,
+      ))
+    ChangeName(name, reply) -> {
+      let #(state, changed) = session_naming.select(state, name)
+      answer(state, reply, changed)
     }
     SuggestName(name, reply) -> {
       let #(state, suggested) = session_naming.suggest(state, name)
-      case suggested {
-        Ok(_) -> cancel_title(state)
-        Error(_) -> Nil
-      }
       answer(state, reply, suggested)
     }
 
@@ -3005,7 +2978,7 @@ fn handle(
     }
     CloseForDeletion(reply) -> {
       let state = withdraw_boot(state)
-      cancel_title(state)
+      let state = session_naming.cancel(state)
       cancel_side_worker(state)
       stop_shell_worker(state)
       let state =
@@ -3047,7 +3020,7 @@ fn handle(
       }
     }
     Close(reply) -> {
-      cancel_title(state)
+      let state = session_naming.cancel(state)
       cancel_side_worker(state)
       stop_shell_worker(state)
       case turn.running(state.activity) {
@@ -6105,7 +6078,13 @@ fn admission_committed(
         Ok(Some(outcome)), False
           if outcome.receipt.delivery == Some("pending")
         -> {
-          let state = maybe_title(state, submission, outcome.acceptance_order)
+          let state =
+            session_naming.maybe_start(
+              state,
+              submission,
+              outcome.acceptance_order,
+              TitleFinished,
+            )
           process.send(state.self, StartQueued)
           session_state.State(
             ..state,
@@ -6443,153 +6422,10 @@ fn cancel_input_in(
   }
 }
 
-fn maybe_title(
-  state: State,
-  submission: Submission,
-  acceptance_order: Int,
-) -> State {
-  case submission.source {
-    turn.Chat | turn.Acp -> {
-      case
-        session_naming.claim(state),
-        string.trim(session_title.human_text(submission)),
-        state.title_job
-      {
-        Ok(Some(revision)), text, None if text != "" ->
-          start_title(
-            state,
-            revision,
-            session_state.InitialTitle(
-              text_scalars.take(text, 2000),
-              acceptance_order,
-            ),
-          )
-        _, _, _ -> state
-      }
-    }
-    _ -> state
-  }
-}
-
-fn start_title(
-  state: State,
-  revision: Int,
-  request: session_state.TitleRequest,
-) -> State {
-  let #(worker, stop) =
-    session_title.start(
-      session_title.Selection(state.host, state.home, state.info),
-      request,
-      state.self,
-      TitleFinished(revision, _),
-    )
-  session_state.State(
-    ..state,
-    title_job: Some(session_state.TitleJob(revision, request, worker, stop)),
-  )
-}
-
-fn regenerate_title(state: State) -> #(State, Result(json.Json, String)) {
-  let outcome = {
-    use current <- result.try(
-      store.query(runtime.ledger(state.host), session_configuration.read_in(
-        _,
-        state.info.id,
-      )),
-    )
-    use _ <- result.try(
-      case current.family.member != None || current.family.started_by != None {
-        True -> Error("an agent is named by its parent")
-        False -> Ok(Nil)
-      },
-    )
-    use _ <- result.try(case state.closing || state.moved != None {
-      True -> Error("session is closing or moved")
-      False -> Ok(Nil)
-    })
-    use _ <- result.try(case state.title_job {
-      Some(_) -> Error("title_generation_in_progress")
-      None -> Ok(Nil)
-    })
-    use revision <- result.try(session_naming.revision(state))
-    Ok(revision)
-  }
-  case outcome {
-    Error(error) -> #(state, Error(error))
-    Ok(revision) -> #(
-      start_title(state, revision, session_state.RegenerateTitle),
-      Ok(json.object([#("message", json.string("Generating a session name."))])),
-    )
-  }
-}
-
-fn finish_title(
-  state: State,
-  revision: Int,
-  outcome: Result(String, String),
-) -> actor.Next(State, Message) {
-  case state.title_job {
-    Some(job) if job.revision == revision -> {
-      let state = session_state.State(..state, title_job: None)
-      let #(state, saved) = save_generated_title(state, job, outcome)
-      let state = synced_spend(state)
-      let state = case job.request, saved {
-        session_state.RegenerateTitle, Error(error) ->
-          session_state.emit(state, view.note("retitle", error))
-        _, _ -> state
-      }
-      actor.continue(session_state.invalidate(
-        state,
-        "session",
-        "/sessions/" <> state.info.id,
-      ))
-    }
-    _ -> actor.continue(state)
-  }
-}
-
-fn save_generated_title(
-  state: State,
-  job: session_state.TitleJob,
-  outcome: Result(String, String),
-) -> #(State, Result(json.Json, String)) {
-  let candidate = {
-    use name <- result.try(outcome)
-    use current <- result.try(session_naming.revision(state))
-    case current == job.revision && !state.closing && state.moved == None {
-      True -> Ok(name)
-      False -> Error("a newer naming action superseded this title")
-    }
-  }
-  case candidate {
-    Error(error) -> #(state, Error(error))
-    Ok(name) ->
-      case job.request {
-        session_state.InitialTitle(..) ->
-          session_naming.generated(state, name, job.revision)
-        session_state.RegenerateTitle -> {
-          let #(state, saved) =
-            session_configure.change(
-              state,
-              session_configure.SelectName(Some(name)),
-            )
-          #(state, result.map(saved, fn(_) { json.null() }))
-        }
-      }
-  }
-}
-
-pub fn generate_title(worker: Session) -> Result(json.Json, String) {
-  actor_call.try_call(worker, 5000, GenerateTitle)
+pub fn generate_title(session: Session) -> Result(Nil, String) {
+  actor_call.try_call(session, 5000, GenerateTitle)
   |> result.replace_error("session unavailable")
   |> result.flatten
-}
-
-fn cancel_title(state: State) -> Nil {
-  case state.title_job {
-    Some(job) -> turn.cancel_call(job.worker, job.stop)
-    None -> Nil
-  }
 }
 
 pub fn ask_side_question(

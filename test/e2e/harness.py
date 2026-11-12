@@ -1167,6 +1167,17 @@ class Albedo:
         assert created["provider_profile"] == self.profile, created
         return session_id
 
+    def patch_session(self, session_id, body, *, etag=None):
+        route = f"/sessions/{session_id}?view=configuration"
+        if etag is None:
+            with self.api(route) as response:
+                json.load(response)
+                etag = response.headers["ETag"]
+        with self.api(
+            route, body, method="PATCH", headers={"If-Match": etag}
+        ) as response:
+            return json.load(response), response.headers["ETag"]
+
     def prompt(self, session_id, content):
         return self.api(
             f"/sessions/{session_id}/inputs/{operation_id()}",

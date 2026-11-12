@@ -98,7 +98,6 @@ pub type Edit {
     protocol: types.Protocol,
     choices: List(Choice),
     pin_before: Option(Option(String)),
-    naming_changed: Bool,
     append: fn(sqlight.Connection) -> Result(Nil, String),
   )
 }
@@ -247,7 +246,7 @@ pub fn commit_in(
         use _ <- result.try(
           store.run(
             db,
-            "UPDATE sessions SET name=?,provider=?,model=?,protocol=?,effort=?,fast=?,cyber_access=?,context_window=?,pinned=?,pin_order=?,archived=?,config_revision=config_revision+1,naming_revision=naming_revision+? WHERE id=?",
+            "UPDATE sessions SET name=?,provider=?,model=?,protocol=?,effort=?,fast=?,cyber_access=?,context_window=?,pinned=?,pin_order=?,archived=?,config_revision=config_revision+1 WHERE id=?",
             [
               nullable_text(candidate.name),
               sqlight.text(candidate.provider_profile),
@@ -269,10 +268,6 @@ pub fn commit_in(
                 None -> sqlight.null()
               },
               sqlight.int(case candidate.preferences.archived {
-                True -> 1
-                False -> 0
-              }),
-              sqlight.int(case edit.naming_changed {
                 True -> 1
                 False -> 0
               }),

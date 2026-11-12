@@ -701,23 +701,6 @@ pub fn summarize_branch(
 /// through `prepare`, which could compact or call the summarizer — and
 /// recorded under `prefix`. It commits nothing and publishes nothing; it
 /// answers the call's usage and its reply's text.
-pub fn background(
-  state: CallContext,
-  request: types.Request,
-  prefix: requests.Prefix,
-) -> Result(compaction.Answer, String) {
-  auxiliary(state, request, prefix, requests.Background)
-}
-
-/// A title is metered like other auxiliary calls, with no transport retry.
-pub fn title(
-  state: CallContext,
-  request: types.Request,
-  prefix: requests.Prefix,
-) -> Result(compaction.Answer, String) {
-  auxiliary(state, request, prefix, requests.Title)
-}
-
 pub type SideReply {
   SideReply(text: String, finish: types.Finish)
 }
@@ -731,7 +714,7 @@ pub fn side(
   |> result.map(fn(turn) { SideReply(visible_text(turn), turn.finish) })
 }
 
-fn auxiliary(
+pub fn auxiliary(
   state: CallContext,
   request: types.Request,
   prefix: requests.Prefix,
@@ -763,7 +746,10 @@ fn auxiliary_turn(
     fn(_attempt, _event) { types.Continue },
     fn(_attempt) { Nil },
     keep_nothing,
-    1,
+    case kind {
+      requests.Title | requests.Side -> attempts
+      _ -> 1
+    },
   )
   |> result.try(whole)
   |> result.map(fn(attempt) { attempt.turn })
@@ -1289,10 +1275,6 @@ fn call(
     salvage,
     first,
     0,
-    case kind {
-      requests.Title | requests.Side -> 1
-      _ -> attempts
-    },
   )
 }
 
@@ -1414,7 +1396,6 @@ fn retry_stream(
   salvage: fn(String) -> Result(List(types.Input), String),
   attempt: Int,
   accepted_timeouts: Int,
-  maximum: Int,
 ) -> Result(Attempt(a), types.Error) {
   case run(attempt) {
     Error(error) -> {
@@ -1424,7 +1405,7 @@ fn retry_stream(
         False -> accepted_timeouts
       }
       case
-        attempt < maximum
+        attempt < attempts
         && retryable(error)
         && accepted_timeouts <= accepted_timeout_retries
       {
@@ -1463,7 +1444,6 @@ fn retry_stream(
                     salvage,
                     attempt + 1,
                     accepted_timeouts,
-                    maximum,
                   )
                 kept -> Ok(Resumed(kept, attempt + 1))
               }

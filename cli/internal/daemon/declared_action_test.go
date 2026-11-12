@@ -20,7 +20,9 @@ func TestDeclaredSessionMutationStaysInsideCapturedSession(t *testing.T) {
 	var delivered atomic.Int32
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		delivered.Add(1)
-		if !(r.Method == http.MethodPatch && r.URL.Path == "/sessions/owner/fast-mode" || r.Method == http.MethodPost && r.URL.Path == "/sessions/owner/title-generation") {
+		fast := r.Method == http.MethodPatch && r.URL.Path == "/sessions/owner/fast-mode"
+		title := r.Method == http.MethodPost && r.URL.Path == "/sessions/owner/title-generation"
+		if !fast && !title {
 			t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
 		}
 		_, _ = io.WriteString(w, `{"message":"fast mode disabled"}`)

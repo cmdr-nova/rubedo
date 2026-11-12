@@ -539,7 +539,6 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
             #("transcript_count", "INTEGER"),
             #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
-            #("naming_revision", "INTEGER NOT NULL DEFAULT 0"),
             #("auto_title_attempted", "INTEGER NOT NULL DEFAULT 0"),
             #("acp", "INTEGER NOT NULL DEFAULT 0"),
             #("acp_overlay_identities", "TEXT NOT NULL DEFAULT '[]'"),
@@ -1401,14 +1400,10 @@ pub fn set_model_title_in(
   id: String,
   name: String,
 ) -> Result(Nil, String) {
-  store.run(
-    db,
-    "UPDATE sessions SET title=?,title_by_model=1,naming_revision=naming_revision+1 WHERE id=?",
-    [
-      sqlight.text(name),
-      sqlight.text(id),
-    ],
-  )
+  store.run(db, "UPDATE sessions SET title=?,title_by_model=1 WHERE id=?", [
+    sqlight.text(name),
+    sqlight.text(id),
+  ])
 }
 
 pub fn title(text: String) -> String {
