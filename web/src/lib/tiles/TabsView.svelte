@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Board } from '../board.svelte';
   import { prefs } from '../prefs.svelte';
+  import { notifications } from '../notifications.svelte';
   import NameField from './NameField.svelte';
   import TileView from './TileView.svelte';
   import { tileTitle } from './title';
@@ -53,7 +54,16 @@
       {@const name = tileTitle(child, board.windows)}
       {@const active = child.id === tabs.active}
       {@const window = child.kind === 'leaf' ? child.window : undefined}
-      <span class="tab" class:active>
+      {@const chats = windows(child)
+        .map((id) => board.windows[id])
+        .filter((window) => window?.type === 'session')}
+      {@const unread = chats.some((window) =>
+        notifications.unread.has(window.data.sessionId),
+      )}
+      {@const attention = chats.some((window) =>
+        notifications.flashing.has(window.data.sessionId),
+      )}
+      <span class="tab" class:active class:unread-attention={attention}>
         {#if board.naming === child.id}
           <NameField
             value={child.name ?? ''}
@@ -80,6 +90,12 @@
             )}
             ondblclick={() => (board.naming = child.id)}
           >
+            {#if unread}<span
+                class="unread-dot"
+                role="img"
+                aria-label="unread"
+                title="unread"
+              ></span>{/if}
             <span class="name">{name}</span>
           </button>
         {/if}
@@ -164,6 +180,7 @@
     display: flex;
     align-items: center;
     min-width: 0;
+    gap: 7px;
     height: 32px;
     padding: 0 4px 0 11px;
     color: inherit;

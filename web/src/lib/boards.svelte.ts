@@ -163,6 +163,12 @@ class Boards {
     );
   }
 
+  sessionIds(id: string): string[] {
+    return this.#get(id)
+      .list.filter((window) => window.type === 'session')
+      .map((window) => window.data.sessionId);
+  }
+
   hasSession(id: string) {
     return !!this.#sessionBoard(id);
   }

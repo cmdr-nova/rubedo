@@ -81,7 +81,7 @@ class Sessions {
       for (const session of next)
         notifications.changed(previous.get(session.id), session);
       this.list = next;
-      notifications.prune(next);
+      notifications.prune([...next, ...this.agents.values()]);
       this.link = 'online';
       this.loaded = true;
     } catch (error) {
@@ -129,6 +129,8 @@ class Sessions {
   /** Brings the kept agents up to date from a read of their family. */
   refreshAgents(family: Session[]) {
     const changed = family.filter((session) => this.agents.has(session.id));
+    for (const session of changed)
+      notifications.changed(this.agents.get(session.id), session);
     if (changed.length)
       this.agents = new Map([
         ...this.agents,

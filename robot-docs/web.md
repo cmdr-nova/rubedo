@@ -33,6 +33,25 @@ sandbox headers and forwards artifact requests separately from authenticated
 Markdown, opening a window on the canvas or in the zen desk / phone dock when a
 live turn produces one (`Transcript.displayed`, `Board.displayShown`).
 
+## Unread chats
+
+[`notifications.svelte.ts`](../web/src/lib/notifications.svelte.ts) marks pinned
+sessions and chats on open boards unread when a turn ends, a blocking reason
+changes, or agent mail arrives. It uses the session list stream and family reads
+for open child-agent chats. Initial loads do not mark old answers unread.
+
+Dots appear beside chat titles and on their containing tabs and board tabs. A
+rim light plays once unless the chat's board is visible or the chat is open
+full-screen or on a phone. The browser window need not have keyboard focus.
+Hidden chats in a visible board stay quiet too. Leaving the board does not
+replay a skipped flash. Reduced-motion mode keeps the dots without the rim
+light.
+
+Selecting a chat in the focused browser window clears only that session.
+Returning to the browser does not clear other chats. The browser title and
+favicon count the same unread sessions. These cues need no system-notification
+permission and reset on page reload.
+
 ## Chat attachments
 
 The chat composer attaches images and other files from its picker, from paste,

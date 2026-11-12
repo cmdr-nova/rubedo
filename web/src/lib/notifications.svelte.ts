@@ -1,7 +1,10 @@
+import { untrack } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
 import type { Session } from './api';
 import { Attention, type AlertKind, type Mail } from './attention';
 import { boards } from './boards.svelte';
 import { layout } from './layout.svelte';
+import { paneTrail } from './tiles/tree';
 
 const KEY = 'albedo.notifications';
 
@@ -13,7 +16,10 @@ class Notifications {
   );
   requesting = $state(false);
   error = $state('');
-  #attention = new Attention();
+  unread = new SvelteSet<string>();
+  flashing = new SvelteSet<string>();
+  #focused = $state(!document.hidden && document.hasFocus());
+  #attention = new Attention(this.unread, this.flashing);
   #open = new Map<string, Notification>();
   #title = document.title;
   #count = -1;
@@ -21,16 +27,58 @@ class Notifications {
   #originalIcon = this.#icon?.href ?? '';
 
   start() {
-    const clear = () => {
-      if (document.hidden) return;
-      this.#attention.clear();
-      for (const notification of this.#open.values()) notification.close();
-      this.#open.clear();
-      this.#render();
+    const focus = () => {
+      this.#focused = !document.hidden && document.hasFocus();
       if (this.supported) this.permission = Notification.permission;
     };
-    window.addEventListener('focus', clear);
-    document.addEventListener('visibilitychange', clear);
+    window.addEventListener('focus', focus);
+    window.addEventListener('blur', focus);
+    document.addEventListener('visibilitychange', focus);
+    $effect.root(() => {
+      $effect(() => {
+        const id = this.#reading();
+        if (id) untrack(() => this.read(id));
+      });
+    });
+  }
+
+  #quiet(id: string): boolean {
+    if (document.hidden) return false;
+    if (layout.phone) return layout.session === id;
+    if (layout.focus) return layout.focus === id;
+    return !!(boards.active && boards.sessionIds(boards.active).includes(id));
+  }
+
+  #reading(): string | null {
+    if (!this.#focused) return null;
+    if (layout.phone) return layout.session;
+    if (layout.focus) return layout.focus;
+    const board = boards.board;
+    const id = board?.selected;
+    const window = id ? board?.windows[id] : undefined;
+    if (!board || !id || window?.type !== 'session') return null;
+    const path = paneTrail(board.root, id);
+    if (
+      !path ||
+      path.some(
+        (tile, at) => tile.kind === 'tabs' && tile.active !== path[at + 1]?.id,
+      ) ||
+      (board.expanded &&
+        !path.some(
+          (tile) =>
+            tile.id === board.expanded ||
+            (tile.kind === 'leaf' && tile.window === board.expanded),
+        ))
+    )
+      return null;
+    return window.data.sessionId;
+  }
+
+  read(id: string) {
+    this.#attention.read(id);
+    this.#open.get(id)?.close();
+    this.#open.delete(id);
+    this.#render();
   }
 
   async toggle() {
@@ -59,6 +107,7 @@ class Notifications {
       !session.preferences.archived &&
       (session.preferences.pinned ||
         boards.hasSession(session.id) ||
+        layout.focus === session.id ||
         (layout.phone && layout.session === session.id))
     );
   }
@@ -68,7 +117,8 @@ class Notifications {
       previous,
       next,
       this.watched(next),
-      document.hidden || !document.hasFocus(),
+      this.#reading() !== next.id,
+      this.#quiet(next.id),
     );
     if (kind) this.#notify(next, kind);
     this.#render();
@@ -81,7 +131,8 @@ class Notifications {
     const kind = this.#attention.mail(
       mail,
       !!session && this.watched(session),
-      document.hidden || !document.hasFocus(),
+      this.#reading() !== mail.receiver_session_id,
+      this.#quiet(mail.receiver_session_id),
     );
     if (kind && session) this.#notify(session, kind);
     this.#render();
@@ -99,7 +150,7 @@ class Notifications {
   }
 
   #render() {
-    const count = this.#attention.unread.size;
+    const count = this.unread.size;
     if (count === this.#count) return;
     this.#count = count;
     document.title = count ? `(${count}) ${this.#title}` : this.#title;

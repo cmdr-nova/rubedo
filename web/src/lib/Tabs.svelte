@@ -1,6 +1,7 @@
 <script lang="ts">
   import { boardJumpKey } from './keys';
   import { boards } from './boards.svelte';
+  import { notifications } from './notifications.svelte';
 
   let dragging = $state<string | null>(null);
 
@@ -20,9 +21,13 @@
 
 <div class="tabs" role="tablist" aria-label="Boards">
   {#each boards.tabs as tab, index (tab.id)}
+    {@const ids = boards.sessionIds(tab.id)}
+    {@const unread = ids.some((id) => notifications.unread.has(id))}
+    {@const attention = ids.some((id) => notifications.flashing.has(id))}
     <div
       class="tab"
       class:active={tab.id === boards.active}
+      class:unread-attention={attention}
       class:dragging={tab.id === dragging}
       role="tab"
       tabindex={tab.id === boards.active ? 0 : -1}
@@ -65,6 +70,12 @@
           }}
         />
       {:else}
+        {#if unread}<span
+            class="unread-dot"
+            role="img"
+            aria-label="unread"
+            title="unread"
+          ></span>{/if}
         <span class="label">{tab.name}</span>
       {/if}
       {#if boards.tabs.length > 1}

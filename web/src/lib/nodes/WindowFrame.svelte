@@ -24,6 +24,8 @@
     menu,
     autoHeight = false,
     canPopOut = true,
+    unread = false,
+    attention = false,
     children,
   }: {
     id: string;
@@ -35,6 +37,8 @@
     menu?: Snippet;
     autoHeight?: boolean;
     canPopOut?: boolean;
+    unread?: boolean;
+    attention?: boolean;
     children: Snippet;
   } = $props();
 
@@ -83,7 +87,18 @@
   class:slim={prefs.compactBars}
 >
   <!-- svelte-ignore a11y_no_static_element_interactions (the focus button in it does the same from the keyboard) -->
-  <header class="window-handle" bind:clientWidth={width} ondblclick={dblclick}>
+  <header
+    class="window-handle"
+    class:unread-attention={attention}
+    bind:clientWidth={width}
+    ondblclick={dblclick}
+  >
+    {#if unread}<span
+        class="unread-dot"
+        role="img"
+        aria-label="unread"
+        title="unread"
+      ></span>{/if}
     <h2 title={place ? `${title} in ${place}` : title}>
       {title}{#if place}<span class="in">in {place}</span>{/if}
     </h2>

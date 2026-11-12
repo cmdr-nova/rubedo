@@ -8,13 +8,16 @@ export type Mail = {
   kind: string;
 };
 
-/** Counts sessions, not turns. A focus clears the unread set. */
 export class Attention {
-  unread = new Set<string>();
+  constructor(
+    readonly unread = new Set<string>(),
+    readonly flashing = new Set<string>(),
+  ) {}
   #mail = new Set<string>();
 
-  clear() {
-    this.unread.clear();
+  read(id: string) {
+    this.unread.delete(id);
+    this.flashing.delete(id);
   }
 
   changed(
@@ -22,6 +25,7 @@ export class Attention {
     next: Session,
     watched: boolean,
     away: boolean,
+    quiet = false,
   ): AlertKind | null {
     if (!previous || !watched || !away) return null;
     const blocked = next.status.blocking_reason;
@@ -30,7 +34,7 @@ export class Attention {
       JSON.stringify(blocked) !==
         JSON.stringify(previous.status.blocking_reason)
     )
-      return this.#mark(next.id, 'attention');
+      return this.#mark(next.id, 'attention', quiet);
     const answerChanged =
       next.activity.latest_answer?.message_id &&
       next.activity.latest_answer.message_id !==
@@ -39,11 +43,16 @@ export class Attention {
       next.status.phase === 'idle' &&
       (previous.status.phase !== 'idle' || answerChanged)
     )
-      return this.#mark(next.id, 'finished');
+      return this.#mark(next.id, 'finished', quiet);
     return null;
   }
 
-  mail(mail: Mail, watched: boolean, away: boolean): AlertKind | null {
+  mail(
+    mail: Mail,
+    watched: boolean,
+    away: boolean,
+    quiet = false,
+  ): AlertKind | null {
     if (this.#mail.has(mail.mail_id)) return null;
     this.#mail.add(mail.mail_id);
     if (this.#mail.size > 256)
@@ -55,16 +64,17 @@ export class Attention {
       !['message', 'result', 'unreviewed'].includes(mail.kind)
     )
       return null;
-    return this.#mark(mail.receiver_session_id, 'mail');
+    return this.#mark(mail.receiver_session_id, 'mail', quiet);
   }
 
   prune(ids: Set<string>) {
-    for (const id of this.unread) if (!ids.has(id)) this.unread.delete(id);
+    for (const id of this.unread) if (!ids.has(id)) this.read(id);
   }
 
-  #mark(id: string, kind: AlertKind): AlertKind | null {
+  #mark(id: string, kind: AlertKind, quiet: boolean): AlertKind | null {
     if (this.unread.has(id)) return null;
     this.unread.add(id);
+    if (!quiet) this.flashing.add(id);
     return kind;
   }
 }

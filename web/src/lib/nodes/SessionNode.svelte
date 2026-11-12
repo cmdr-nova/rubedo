@@ -8,6 +8,7 @@
   import { boards } from '../boards.svelte';
   import { busy } from '../live.svelte';
   import { prefs } from '../prefs.svelte';
+  import { notifications } from '../notifications.svelte';
   import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
@@ -141,6 +142,8 @@
 <WindowFrame
   {id}
   selected={!!selected}
+  unread={notifications.unread.has(data.sessionId)}
+  attention={notifications.flashing.has(data.sessionId)}
   title={session?.name || 'untitled session'}
   place={session ? place(session.workspace) : undefined}
   {menu}
