@@ -155,12 +155,11 @@
     border-collapse: collapse;
     scrollbar-width: thin;
   }
-  /* A table scrolls sideways rather than squeezing its columns: cells keep
-     their words whole, headers and inline code stay on one line. */
+  /* scroll wide tables instead of squeezing cells,
+     and wrap multi-word .prose code */
   .markdown :global(th),
   .markdown :global(td) {
     min-width: 6ch;
-    max-width: 44ch;
     padding: 4px 10px;
     overflow-wrap: normal;
     text-align: left;
@@ -173,6 +172,10 @@
   .markdown :global(th),
   .markdown :global(td code) {
     white-space: nowrap;
+  }
+  .markdown :global(.prose code) {
+    white-space: normal;
+    box-decoration-break: clone;
   }
   .markdown :global(hr) {
     height: 0;
