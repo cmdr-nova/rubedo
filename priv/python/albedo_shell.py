@@ -3,8 +3,11 @@
 Cells start programs with run(program, *args): no shell, supervised, traced.
 A shell line or a raw process API from a cell is refused with the run() call
 it means when the line is simple enough to read, so the refusal teaches by
-example. A time.sleep of a second or more is refused too: it blocks the whole
-kernel, and the refusal says to run the work async or to wait on purpose. This is guidance, not a sandbox: libraries and plugins still spawn.
+example. A time.sleep of a second or more on the kernel's loop thread is
+refused too: it blocks the whole kernel, and the refusal says to run the work
+async or to wait on purpose. A worker thread a cell started may sleep, as a
+retry backoff does. This is guidance, not a sandbox: libraries and plugins
+still spawn.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import os
 import re
 import shlex
 import sys
+import threading
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
 CELL_PREFIX = "<albedo:"  # the filename every cell compiles under
@@ -273,6 +277,7 @@ def install() -> None:
             if (
                 isinstance(seconds, (int, float))
                 and seconds >= BLOCKING_SLEEP
+                and threading.current_thread() is threading.main_thread()
                 and _from_cell(skip=2)
             ):
                 raise sleep_refusal(seconds)

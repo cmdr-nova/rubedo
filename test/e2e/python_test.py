@@ -854,6 +854,15 @@ class PythonToolsTests(unittest.TestCase):
             "time.sleep(1.5) blocks the kernel; use run() for programs or `await asyncio.sleep(1.5)`.",
             slp["output"],
         )
+        # A worker thread holds no loop: a retry backoff there must not raise.
+        worker = self.call(
+            {
+                "code": "import asyncio, time\ndef nap():\n    time.sleep(1.1)\n    return 'slept'\nawait asyncio.to_thread(nap)"
+            },
+            session,
+        )
+        self.assertEqual(worker["status"], "ok", worker["output"])
+        self.assertEqual(worker["value"], "'slept'")
 
     def test_truncate_before_read_is_refused_and_degenerate_cells_elide_on_replay(self):
         session = self.app.session()
