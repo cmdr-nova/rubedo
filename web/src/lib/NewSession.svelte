@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import {
     browse,
     createSession,
@@ -331,6 +331,7 @@
   function setQuery(next: string) {
     query = next;
     hi = 0;
+    revealHighlight();
   }
 
   function choose(row: FolderRow | undefined) {
@@ -340,6 +341,7 @@
     step = 1;
     highlighted = picked?.key ?? null;
     filter = '';
+    revealHighlight();
   }
 
   const moveOf = (event: KeyboardEvent): number | undefined =>
@@ -353,8 +355,10 @@
     const move = moveOf(event);
     if (move) {
       event.preventDefault();
-      if (folderRows.length)
+      if (folderRows.length) {
         hi = (hi + move + folderRows.length) % folderRows.length;
+        revealHighlight();
+      }
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       choose(folderRows[hi]);
@@ -470,29 +474,47 @@
     ),
   );
   const current = $derived(modelRows[mhi]);
+  const lockedModel = $derived(
+    picked ?? everyModel.find((row) => row.key === defaultKey) ?? modelRows[0],
+  );
 
   function effortOf(row: ModelRow | undefined): string | null {
     if (!row) return null;
     const preset = profileOf(row.profile)?.effort ?? null;
     return nextModelEffort(row.efforts, effort ?? preset, preset, true);
   }
-  const shownEffort = $derived(effortOf(current));
+  const shownEffort = $derived(effortOf(lockedModel));
 
-  function pickModel(row: ModelRow | undefined) {
+  function lockModel(row: ModelRow | undefined) {
     if (!row || choiceLocked) return;
+    if (!row.efforts?.length || picked?.key === row.key) {
+      picked = row;
+      effort = effortOf(row);
+      step = 2;
+      return;
+    }
     picked = row;
+    highlighted = row.key;
     effort = effortOf(row);
+  }
+
+  function pickEffort(next: string) {
+    if (!lockedModel || choiceLocked) return;
+    picked = lockedModel;
+    effort = next;
     step = 2;
   }
 
   function modelKey(event: KeyboardEvent) {
     const move = moveOf(event);
-    const efforts = current?.efforts ?? [];
+    const efforts = lockedModel?.efforts ?? [];
     if (move) {
       event.preventDefault();
-      if (modelRows.length)
+      if (modelRows.length) {
         highlighted =
           modelRows[(mhi + move + modelRows.length) % modelRows.length].key;
+        revealHighlight();
+      }
     } else if (
       (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
       !filter &&
@@ -506,7 +528,7 @@
       effort = efforts[Math.max(0, Math.min(efforts.length - 1, next))];
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
-      pickModel(current);
+      lockModel(current);
     }
   }
 
@@ -536,6 +558,7 @@
     setQuery('');
     filter = '';
     highlighted = picked?.key ?? null;
+    revealHighlight();
   }
 
   function back() {
@@ -597,9 +620,15 @@
   const fade = () =>
     list && (more = list.scrollTop + list.clientHeight < list.scrollHeight - 1);
 
+  function revealHighlight() {
+    void tick().then(() => {
+      list?.querySelector('.hi')?.scrollIntoView({ block: 'nearest' });
+      fade();
+    });
+  }
+
   $effect(() => {
-    void [hi, mhi, folderRows, modelRows];
-    list?.querySelector('.hi')?.scrollIntoView({ block: 'nearest' });
+    void [folderRows, modelRows, step];
     fade();
   });
 
@@ -923,12 +952,13 @@
               type="button"
               class="row"
               class:hi={i === mhi}
+              class:selected={picked?.key === row.key}
               class:reason={!!row.blueReason}
               title={row.cyberAccess
                 ? 'Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades.'
                 : (row.blueReason ?? undefined)}
               onpointermove={() => (highlighted = row.key)}
-              onclick={() => pickModel(row)}
+              onclick={() => lockModel(row)}
             >
               <span class="name"
                 >{row.model}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
@@ -944,15 +974,16 @@
           {/each}
         {/if}
       </div>
-      <div class="effort" class:bare={!current?.efforts?.length}>
-        {#if current?.efforts?.length}
+      <div class="effort" class:bare={!lockedModel?.efforts?.length}>
+        {#if lockedModel?.efforts?.length}
           <EffortBar
-            efforts={current.efforts}
+            efforts={lockedModel.efforts}
             value={shownEffort}
-            onpick={(next) => (effort = next)}
+            onpick={pickEffort}
           />
         {:else}
-          <span class="none">{current?.efforts ? 'no effort levels' : ' '}</span
+          <span class="none"
+            >{lockedModel?.efforts ? 'no effort levels' : ' '}</span
           >
         {/if}
       </div>
@@ -979,7 +1010,7 @@
 <style>
   dialog {
     width: min(460px, calc(100vw - 24px));
-    height: min(360px, calc(100dvh - 48px));
+    height: min(480px, calc(100dvh - 48px));
     padding: 0;
     overflow: hidden;
     color: var(--text);
@@ -1430,6 +1461,22 @@
   }
   .row.hi {
     background: var(--hover);
+  }
+  button.row {
+    position: relative;
+  }
+  button.row.selected {
+    background: color-mix(in oklab, var(--accent) 15%, transparent);
+  }
+  button.row.selected::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 2px;
+    width: 2.5px;
+    background: var(--accent);
+    border-radius: 2px;
   }
   .name {
     min-width: 0;
