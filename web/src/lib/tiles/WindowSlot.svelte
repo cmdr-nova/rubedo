@@ -41,6 +41,25 @@
     board.selected === window && type !== 'note' && board.root.kind !== 'leaf',
   );
 
+  let slot = $state<HTMLElement>();
+
+  /**
+   * Selects this window when a frame inside it (an artifact's page) takes the
+   * focus. A press in a frame reaches neither handler on the slot: this
+   * window only blurs, and the frame may become the active element after.
+   */
+  function framed() {
+    setTimeout(() => {
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLIFrameElement &&
+        slot?.contains(focused) &&
+        board.selected !== window
+      )
+        board.select(window);
+    });
+  }
+
   function make(owner: Board, id: string) {
     return (target: HTMLElement) =>
       untrack(() => {
@@ -67,8 +86,11 @@
   }
 </script>
 
+<svelte:window onblur={framed} />
+
 {#if type}
   <div
+    bind:this={slot}
     class="window-slot"
     class:picked={board.picked.has(window)}
     class:selected={marked}
