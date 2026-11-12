@@ -505,9 +505,13 @@ fn merge_identity(
 fn finish(
   state: State,
 ) -> Result(#(State, List(types.Event), Option(types.Turn)), types.Error) {
+  // Gateways such as GitHub Copilot's Gemini chat route can close a stream
+  // with `[DONE]` before the backend emits `finish_reason`, either after an
+  // opening id chunk or mid-generation. Treat that as an incomplete stream so
+  // the loop retries an empty attempt or salvages and resumes a partial one.
   use finish <- result.try(
     state.finish
-    |> option.to_result(types.InvalidEvent("[DONE] before chat finish reason")),
+    |> option.to_result(types.UnexpectedEnd),
   )
   use #(tools, call_indices) <- result.try(case finish {
     types.ToolCalls -> complete_tools(state.tools)

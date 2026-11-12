@@ -283,7 +283,7 @@ pub fn chat_provider_errors_take_precedence_only_with_string_messages_test() -> 
 
 pub fn chat_requires_finish_and_suppresses_partial_tools_on_limits_test() -> Nil {
   assert send(stream.new(types.ChatCompletions), "", "[DONE]")
-    == Error(types.InvalidEvent("[DONE] before chat finish reason"))
+    == Error(types.UnexpectedEnd)
   let partial =
     "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_partial\",\"type\":\"function\",\"function\":{\"name\":\"unsafe\",\"arguments\":\"{\"}}]},\"finish_reason\":\"length\"}]}"
   let assert Ok(#(state, _, None)) =
