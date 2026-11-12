@@ -47,6 +47,18 @@ depends on capacity, image limits, and provider caps, with an upper bound of 80
 frames. Settings validation requires `0 < tailPercent < triggerPercent < 100`
 and `0 < archivePercent < 100`.
 
+Snapcompact's Gleam extension owns archive normalization and pagination. It
+expands tabs to four spaces and folds adjacent CR/LF runs into full-block cells.
+Escape removal consumes whole Unicode scalars; malformed legacy bytes become
+replacement characters. The scanner retains limited CSI and OSC handling,
+including OSC termination by ESC followed by any character, rather than acting
+as a terminal emulator. Frames count scalars, including combining marks and
+joiners, independently. Nonpositive advance, width, or row count, or a frame
+with no cells, returns no pages. The
+[native renderer](../src/albedo/harness/extensions/snapcompact/albedo_snapcompact.erl)
+retains subprocess invocation, temporary-file cleanup, hashing, and argument
+formatting.
+
 The other strategies have their own state and configuration in
 [`rolling`](../src/albedo/harness/extensions/rolling/extension.gleam),
 [`coding-lcm`](../src/albedo/harness/extensions/lcm/extension.gleam), and

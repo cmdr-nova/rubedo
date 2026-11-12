@@ -16,6 +16,7 @@ import albedo/harness/extensions/snapcompact/transfer
 import albedo/harness/settings
 import albedo/openai_api/types
 import albedo/text_scalars
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -102,14 +103,8 @@ pub fn render_frame_test(
   })
 }
 
-@external(erlang, "albedo_snapcompact", "paginate")
-fn paginate_ffi(text: String, per_frame: Int) -> List(String)
-
 @external(erlang, "albedo_snapcompact", "sha256")
 fn sha256(data: String) -> String
-
-@external(erlang, "albedo_snapcompact", "normalize")
-fn normalize_ansi(text: String) -> String
 
 @external(erlang, "albedo_snapcompact", "format_args")
 fn format_args(arguments: String) -> String
@@ -316,7 +311,7 @@ fn stored_prior(
     })
   {
     Some(#(archive, rest)) -> {
-      let pages = paginate_ffi(archive.text, fold_page_cells)
+      let pages = paginate_cells(archive.text, fold_page_cells)
       let total = int.to_string(list.length(pages))
       let folds =
         list.index_map(pages, fn(page, index) {
@@ -813,9 +808,127 @@ pub fn normalize(inputs: List(types.Input)) -> String {
 }
 
 /// Chunks the continuous cell stream so one frame holds at most
-/// `shape.rows` wrapped rows.
+/// `shape.rows` wrapped rows. Nonpositive advance, width or rows, or a
+/// zero-cell frame, produce no pages. Malformed legacy bytes are replaced.
 pub fn paginate(shape: Shape, text: String) -> List(String) {
-  paginate_ffi(text, shape.width / shape.advance * shape.rows)
+  case shape.advance > 0 && shape.width > 0 && shape.rows > 0 {
+    True -> paginate_cells(text, shape.width / shape.advance * shape.rows)
+    False -> []
+  }
+}
+
+fn normalize_ansi(text: String) -> String {
+  normalize_bytes(bit_array.from_string(text), <<>>) |> archive_text
+}
+
+fn normalize_bytes(bytes: BitArray, output: BitArray) -> BitArray {
+  case bytes {
+    <<13, rest:bytes>> | <<10, rest:bytes>> ->
+      normalize_bytes(skip_newlines(rest), <<output:bits, newline_cell:utf8>>)
+    <<9, rest:bytes>> -> normalize_bytes(rest, <<output:bits, "    ":utf8>>)
+    <<27, rest:bytes>> -> normalize_bytes(skip_escape(rest), output)
+    <<scalar:utf8_codepoint, rest:bytes>> ->
+      normalize_bytes(rest, <<output:bits, scalar:utf8_codepoint>>)
+    <<_, rest:bytes>> -> normalize_bytes(rest, <<output:bits, "�":utf8>>)
+    _ -> output
+  }
+}
+
+fn skip_newlines(bytes: BitArray) -> BitArray {
+  case bytes {
+    <<13, rest:bytes>> | <<10, rest:bytes>> -> skip_newlines(rest)
+    _ -> bytes
+  }
+}
+
+// Even a nonstandard escape consumes a whole scalar, never half its UTF-8.
+fn skip_scalar(bytes: BitArray) -> BitArray {
+  case bytes {
+    <<_:utf8_codepoint, rest:bytes>> -> rest
+    <<_, rest:bytes>> -> rest
+    _ -> <<>>
+  }
+}
+
+fn skip_escape(bytes: BitArray) -> BitArray {
+  case bytes {
+    <<91, rest:bytes>> -> skip_csi(rest)
+    <<93, rest:bytes>> -> skip_osc(rest)
+    _ -> skip_scalar(bytes)
+  }
+}
+
+fn skip_csi(bytes: BitArray) -> BitArray {
+  case bytes {
+    <<byte, rest:bytes>> if byte >= 64 && byte <= 126 -> rest
+    <<_, rest:bytes>> -> skip_csi(rest)
+    _ -> <<>>
+  }
+}
+
+fn skip_osc(bytes: BitArray) -> BitArray {
+  case bytes {
+    <<7, rest:bytes>> -> rest
+    // Retain the legacy ESC-plus-any-character terminator.
+    <<27, rest:bytes>> -> skip_scalar(rest)
+    <<_, rest:bytes>> -> skip_osc(rest)
+    _ -> <<>>
+  }
+}
+
+fn paginate_cells(text: String, per_frame: Int) -> List(String) {
+  case per_frame > 0 {
+    True ->
+      paginate_bytes(
+        bit_array.from_string(text),
+        per_frame,
+        per_frame,
+        <<>>,
+        [],
+      )
+    False -> []
+  }
+}
+
+fn paginate_bytes(
+  bytes: BitArray,
+  per_frame: Int,
+  remaining: Int,
+  current: BitArray,
+  frames: List(String),
+) -> List(String) {
+  case bytes, current, remaining {
+    <<>>, <<>>, _ -> list.reverse(frames)
+    <<>>, _, _ -> list.reverse([archive_text(current), ..frames])
+    _, _, 0 ->
+      paginate_bytes(bytes, per_frame, per_frame, <<>>, [
+        archive_text(current),
+        ..frames
+      ])
+    <<scalar:utf8_codepoint, rest:bytes>>, _, _ ->
+      paginate_bytes(
+        rest,
+        per_frame,
+        remaining - 1,
+        <<current:bits, scalar:utf8_codepoint>>,
+        frames,
+      )
+    <<_, rest:bytes>>, _, _ ->
+      paginate_bytes(
+        rest,
+        per_frame,
+        remaining - 1,
+        <<current:bits, "�":utf8>>,
+        frames,
+      )
+    _, _, _ -> paginate_bytes(<<>>, per_frame, remaining, current, frames)
+  }
+}
+
+// Both scanners emit only complete scalars, replacing malformed legacy bytes.
+fn archive_text(bytes: BitArray) -> String {
+  let assert Ok(text) = bit_array.to_string(bytes)
+  text
 }
 
 /// Keeps archive text within `limit` frames: the first frame, where the

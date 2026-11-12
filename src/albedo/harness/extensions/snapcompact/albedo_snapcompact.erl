@@ -1,11 +1,7 @@
-%% Renders snapcompact frames through albedo-render's grid renderer (see
-%% albedo_render.erl) and normalizes archive text into the continuous cell
-%% stream the grid layout needs.
+%% Native rendering, hashing and argument formatting for Snapcompact.
+%% Archive scanning and pagination belong to its Gleam extension.
 -module(albedo_snapcompact).
--export([render_frames/4, paginate/2, sha256/1, normalize/1, format_args/1]).
-
-%% U+2588 FULL BLOCK in UTF-8: the grid layout's line marker.
--define(BLOCK, <<226, 150, 136>>).
+-export([render_frames/4, sha256/1, format_args/1]).
 
 %% Renders every chunk in one subprocess (the font is parsed once) and
 %% returns, in order, {Width, Height, DecodedBytes, Base64} per frame.
@@ -79,63 +75,6 @@ read_frame(Path, W, H, Rest, Frames) ->
 
 sha256(Text) ->
     binary:encode_hex(crypto:hash(sha256, Text), lowercase).
-
-%% One pass: escape sequences stripped, tabs expanded to four spaces, and
-%% newline runs folded into single full-block cells, so the archive is one
-%% continuous character stream that wraps positionally.
-normalize(Text) ->
-    iolist_to_binary(norm(Text, [])).
-
-norm(<<>>, Acc) -> lists:reverse(Acc);
-norm(<<13, 10, R/binary>>, A) -> nl(R, A);
-norm(<<13, R/binary>>, A) -> nl(R, A);
-norm(<<10, R/binary>>, A) -> nl(R, A);
-norm(<<9, R/binary>>, A) -> norm(R, [<<"    ">> | A]);
-norm(<<27, R/binary>>, A) -> introducer(R, A);
-norm(<<C, R/binary>>, A) -> norm(R, [C | A]).
-
-nl(<<13, R/binary>>, A) -> nl(R, A);
-nl(<<10, R/binary>>, A) -> nl(R, A);
-nl(R, A) -> norm(R, [?BLOCK | A]).
-
-%% After ESC: [ starts a CSI sequence whose final byte is @-~, ] starts an
-%% OSC string ended by BEL or ST, anything else is a two-byte escape.
-introducer(<<$[, R/binary>>, A) -> csi(R, A);
-introducer(<<$], R/binary>>, A) -> osc(R, A);
-introducer(<<_, R/binary>>, A) -> norm(R, A);
-introducer(<<>>, A) -> lists:reverse(A).
-
-csi(<<C, R/binary>>, A) when C >= $@, C =< $~ -> norm(R, A);
-csi(<<_, R/binary>>, A) -> csi(R, A);
-csi(<<>>, A) -> lists:reverse(A).
-
-osc(<<7, R/binary>>, A) -> norm(R, A);
-osc(<<27, _, R/binary>>, A) -> norm(R, A);
-osc(<<_, R/binary>>, A) -> osc(R, A);
-osc(<<>>, A) -> lists:reverse(A).
-
-%% Chunks the text into frames of PerFrame cells each. Continuation bytes
-%% (2#10xxxxxx) cost no cell and stay with their lead byte, so a frame never
-%% ends inside a UTF-8 sequence.
-paginate(Text, PerFrame) ->
-    chunk(Text, PerFrame, PerFrame, [], []).
-
-chunk(<<>>, _Per, _N, Cur, Chunks) ->
-    case Cur of
-        [] -> lists:reverse(Chunks);
-        _ -> lists:reverse([flush(Cur) | Chunks])
-    end;
-chunk(<<C, R/binary>>, Per, 0, Cur, Chunks) when C >= 128, C < 192 ->
-    chunk(R, Per, 0, [C | Cur], Chunks);
-chunk(Bin, Per, 0, Cur, Chunks) ->
-    chunk(Bin, Per, Per, [], [flush(Cur) | Chunks]);
-chunk(<<C, R/binary>>, Per, N, Cur, Chunks) when C < 128; C >= 192 ->
-    chunk(R, Per, N - 1, [C | Cur], Chunks);
-chunk(<<C, R/binary>>, Per, N, Cur, Chunks) ->
-    chunk(R, Per, N, [C | Cur], Chunks).
-
-flush(Cur) ->
-    iolist_to_binary(lists:reverse(Cur)).
 
 %% A tool call's arguments, readably: pairs sorted by key so the archive is
 %% deterministic, string values verbatim (their newlines become block cells),

@@ -1,7 +1,8 @@
 //// Pure archive bounds and portable compaction cursors guard edge cases
 //// that require unrealistic provider history sizes or projections in E2E.
 //// Frames fitting a provider's edge needs a provider that declares one, and
-//// the E2E fake provider declares none.
+//// the E2E fake provider declares none. Escape and scalar boundaries are
+//// asserted directly because rendered images cannot prove byte integrity.
 
 import albedo/harness/compaction
 import albedo/harness/extensions/snapcompact/extension as snapcompact
@@ -51,6 +52,53 @@ pub fn paginate_never_splits_a_multibyte_cell_test() -> Nil {
   let second = string.repeat("b", 23)
   snapcompact.paginate(shape, first <> second)
   |> should.equal([first, second])
+}
+
+pub fn normalization_preserves_utf8_at_escape_boundaries_test() -> Nil {
+  [
+    #("a\r\n\n\rb\tc", "a█b    c"),
+    #("a\u{1b}[31mé\u{1b}[0mz", "aéz"),
+    #("a\n\u{1b}[0m\nb", "a██b"),
+    #("a\u{1b}]title\u{7}b", "ab"),
+    #("a\u{1b}]title\u{1b}\\b", "ab"),
+    #("a\u{1b}]title\u{1b}Xb", "ab"),
+    #("a\u{1b}éB", "aB"),
+    #("a\u{1b}界B", "aB"),
+    #("a\u{1b}😀B", "aB"),
+    #("a\u{1b}]title\u{1b}éB", "aB"),
+    #("a\u{1b}[31;", "a"),
+    #("a\u{1b}]unfinished", "a"),
+    #("a\u{1b}", "a"),
+  ]
+  |> list.each(fn(scenario) {
+    snapcompact.normalize([types.User(scenario.0)])
+    |> should.equal("¶user: " <> scenario.1)
+  })
+  snapcompact.normalize([]) |> should.equal("")
+}
+
+pub fn pagination_counts_scalars_including_combining_and_joining_characters_test() -> Nil {
+  let shape = snapcompact.Shape(1, 16, 2, 1)
+  snapcompact.paginate(shape, "aé界😀e\u{301}x")
+  |> should.equal(["aé", "界😀", "e\u{301}", "x"])
+  snapcompact.paginate(shape, "👩\u{200d}💻")
+  |> should.equal(["👩\u{200d}", "💻"])
+  snapcompact.paginate(shape, "") |> should.equal([])
+}
+
+pub fn pagination_with_no_usable_cells_returns_no_pages_test() -> Nil {
+  [
+    snapcompact.Shape(11, 16, 0, 1),
+    snapcompact.Shape(11, 16, 1, 1),
+    snapcompact.Shape(0, 16, 256, 1),
+    snapcompact.Shape(-1, 16, 256, 1),
+    snapcompact.Shape(11, 16, 256, 0),
+    snapcompact.Shape(11, 16, 256, -1),
+  ]
+  |> list.each(fn(shape) {
+    snapcompact.paginate(shape, "xé") |> should.equal([])
+    snapcompact.paginate(shape, "") |> should.equal([])
+  })
 }
 
 pub fn split_tail_keeps_whole_units_within_budget_test() -> Nil {
