@@ -100,6 +100,15 @@ bytes can expire while the history remains. See
 [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 [uploaded-file rules](contributing.md#handle-uploaded-files).
 
+## Context controls
+
+[`ContextChip.svelte`](../web/src/lib/chat/ContextChip.svelte) owns the chat's
+context popup and undocked context meter. Its strategy menu selects a
+[compaction strategy](compaction.md) and independently toggles the notes layer
+for that session. These choices do not change global defaults. Changes made
+during a turn queue until the session is idle, then save and reload its
+extensions before any queued compaction.
+
 ## Settings
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.

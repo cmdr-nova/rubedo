@@ -220,17 +220,14 @@ async function listGlobalExtensions(
   return server.extension_inventory;
 }
 
-/** The compaction strategy extensions installed on the daemon, with which one is active on the session. */
-export async function listCompactionStrategies(
+export async function listCompactionExtensions(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<CatalogCandidate[]> {
-  const catalog = await get<components['schemas']['Catalog']>(
-    `/sessions/${sessionId}/catalog?kind=extensions&limit=200`,
-    signal,
-  );
-  return (catalog.discovery?.candidates ?? []).filter((c) =>
-    c.extension?.plugins.includes('compaction'),
+  return (await sessionCatalog(sessionId, signal)).filter((c) =>
+    c.extension?.plugins.some((plugin) =>
+      ['compaction', 'notes'].includes(plugin),
+    ),
   );
 }
 

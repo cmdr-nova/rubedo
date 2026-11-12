@@ -7,7 +7,7 @@
     configureSession,
     getContextSummary,
     getContextWindow,
-    listCompactionStrategies,
+    listCompactionExtensions,
     reloadSession,
     type ContextWindow,
     type Session,
@@ -40,6 +40,7 @@
   // so changes made while the session is busy apply as soon as the turn finishes.
   type SessionCompactionQueue = {
     strategy?: string;
+    notes?: boolean;
     window?: number | null;
     compact: boolean;
     inflight: boolean;
@@ -116,6 +117,7 @@
   let summary = $state<ContextSummary | null>(null);
   let strategies = $state<string[]>([]);
   let chosenStrategy = $state<string | null>(null);
+  let savedNotes = $state<boolean | null>(null);
   let strategyOpen = $state(false);
   let windowDraft = $state('');
   let editingWindow = $state(false);
@@ -131,6 +133,7 @@
       hoveredSeg = null;
       strategyOpen = false;
       chosenStrategy = null;
+      savedNotes = null;
       editingWindow = false;
       windowDraft = '';
     });
@@ -189,23 +192,27 @@
     return () => controller.abort();
   });
 
-  // Read installed compaction strategies when the popover or inline window opens.
   $effect(() => {
     const sid = sessionId;
     if (!shown && !inline) return;
     const controller = new AbortController();
-    listCompactionStrategies(sid, controller.signal)
+    listCompactionExtensions(sid, controller.signal)
       .then((items) => {
         if (controller.signal.aborted || !items.length) return;
-        strategies = items.map((c) => c.id);
-        const enabled = items.find((c) => c.effective_enabled);
+        strategies = items
+          .filter((c) => c.extension?.plugins.includes('compaction'))
+          .map((c) => c.id);
+        const notes = items.find((c) => c.id === 'notes');
+        savedNotes = notes?.effective_enabled ?? null;
+        const enabled = items.find(
+          (c) => strategies.includes(c.id) && c.effective_enabled,
+        );
         if (enabled && !chosenStrategy) chosenStrategy = enabled.id;
       })
       .catch(() => {});
     return () => controller.abort();
   });
 
-  // Flush any queued window, strategy, or compaction as soon as the session becomes idle.
   $effect(() => {
     const sid = sessionId;
     const isBusy = working;
@@ -214,6 +221,7 @@
     if (
       current.window === undefined &&
       current.strategy === undefined &&
+      current.notes === undefined &&
       !current.compact
     )
       return;
@@ -227,10 +235,12 @@
     if (current.inflight) return;
     const nextWindow = current.window;
     const nextStrategy = current.strategy;
+    const nextNotes = current.notes;
     const shouldCompact = current.compact;
     if (
       nextWindow === undefined &&
       nextStrategy === undefined &&
+      nextNotes === undefined &&
       !shouldCompact
     )
       return;
@@ -242,6 +252,26 @@
       if (nextWindow !== undefined) {
         await configureSession(sid, { context_window: nextWindow });
         patchQueue(sid, { window: undefined });
+      }
+      const extensions: Record<string, boolean> = {};
+      if (nextNotes !== undefined) extensions.notes = nextNotes;
+      if (!shouldCompact && nextStrategy !== undefined)
+        extensions[nextStrategy] = true;
+      if (Object.keys(extensions).length) {
+        await configureSession(sid, { selection: { extensions } });
+        const reloaded = await reloadSession(sid, 'session');
+        if (reloaded.session?.state === 'failed') {
+          throw new Error(
+            reloaded.session.failure?.detail ??
+              'failed to reload session extensions',
+          );
+        }
+        if (sid === session.id && nextNotes !== undefined)
+          savedNotes = nextNotes;
+        patchQueue(sid, {
+          notes: undefined,
+          ...(!shouldCompact ? { strategy: undefined } : {}),
+        });
       }
       if (shouldCompact) {
         const targetStrategy =
@@ -274,18 +304,6 @@
           error: errorMsg,
           timer,
         });
-      } else if (nextStrategy !== undefined) {
-        await configureSession(sid, {
-          selection: { extensions: { [nextStrategy]: true } },
-        });
-        const reloaded = await reloadSession(sid, 'session');
-        if (reloaded.session?.state === 'failed') {
-          throw new Error(
-            reloaded.session.failure?.detail ??
-              'failed to reload session extensions',
-          );
-        }
-        patchQueue(sid, { strategy: undefined, inflight: false });
       } else {
         patchQueue(sid, { inflight: false });
       }
@@ -307,6 +325,7 @@
       patchQueue(sid, {
         window: undefined,
         strategy: undefined,
+        notes: undefined,
         compact: false,
         inflight: false,
         lastState: shouldCompact ? 'failed' : 'idle',
@@ -426,6 +445,7 @@
       summary?.compaction?.strategy ??
       'rolling',
   );
+  const notesEnabled = $derived(queue.notes ?? savedNotes ?? false);
   const customWindow = $derived(
     queue.window !== undefined
       ? queue.window !== null
@@ -553,6 +573,11 @@
     if (!working) void flushQueue(session.id);
   }
 
+  function toggleNotes() {
+    patchQueue(session.id, { notes: !notesEnabled, error: '' });
+    if (!working) void flushQueue(session.id);
+  }
+
   function runCompact() {
     if (isCompacting) return;
     if (queue.compact) {
@@ -673,25 +698,28 @@
         <button
           type="button"
           class="pill-ctrl"
-          aria-haspopup="listbox"
+          aria-haspopup="menu"
+          disabled={queue.inflight}
+          title={activeStrategy}
           aria-expanded={strategyOpen}
           onclick={() => (strategyOpen = !strategyOpen)}
         >
-          <span>{activeStrategy}</span>
+          <span class="strategy-name">{activeStrategy}</span>
           <span class="chev" aria-hidden="true">▾</span>
         </button>
         {#if strategyOpen}
           <div
             class="dd-menu"
             class:up={!down && !inline}
-            role="listbox"
+            role="menu"
             aria-label="compaction strategy"
           >
             {#each strategyOptions as id (id)}
               <button
                 type="button"
-                role="option"
-                aria-selected={activeStrategy === id}
+                role="menuitemradio"
+                aria-checked={activeStrategy === id}
+                disabled={queue.inflight}
                 class="dd-option"
                 class:selected={activeStrategy === id}
                 onclick={() => pickStrategy(id)}
@@ -700,6 +728,21 @@
                 {#if activeStrategy === id}<span class="check">✓</span>{/if}
               </button>
             {/each}
+            {#if savedNotes !== null}
+              <div class="dd-separator" role="separator"></div>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={notesEnabled}
+                disabled={queue.inflight}
+                class="dd-option"
+                class:selected={notesEnabled}
+                onclick={toggleNotes}
+              >
+                <span>+ notes</span>
+                {#if notesEnabled}<span class="check">✓</span>{/if}
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -1111,6 +1154,11 @@
     box-shadow: inset 0 0 0 1.2px
       color-mix(in oklab, var(--accent) 55%, transparent);
   }
+  .strategy-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .pill-ctrl .chev {
     color: var(--muted);
   }
@@ -1192,6 +1240,11 @@
     border-radius: 5.5px;
     cursor: pointer;
     transition: background-color 100ms ease;
+  }
+  .dd-separator {
+    height: 1px;
+    margin: 2px 6px;
+    background: color-mix(in oklab, var(--text) 14%, transparent);
   }
   .dd-option:hover {
     background: var(--hover);
