@@ -51,14 +51,16 @@ Per-producer request order survives forwarding.
 `prepare_session_request` and `open_session_request` return cancellation
 handles. `cancel_request_ticket` and requester death withdraw queued waiters. A
 sole preparation worker is stopped when no requester or required lifecycle
-action needs it. Other waiters keep shared preparation alive. Active
-cancellation holds its reservation until monitored settlement. Cancellation can
-race adoption; work already committed to publishing or reconciling ownership
-finishes that transition. A reload already applying its saved selection,
-upgrade, and accepted stop actions settle ownership even when their requester
-stops waiting. A deferred reload can still be withdrawn before it saves or
-applies the selection. Cancellation does not undo saved intent or stop external
-jobs independently of those existing lifecycle operations.
+action needs it. Other waiters keep shared preparation alive. An already-running
+kernel launch finishes reporting its process identity before a withdrawn
+generation is retired; killing the launcher early can lose cleanup authority.
+Active cancellation holds its reservation until monitored settlement.
+Cancellation can race adoption; work already committed to publishing or
+reconciling ownership finishes that transition. A reload already applying its
+saved selection, upgrade, and accepted stop actions settle ownership even when
+their requester stops waiting. A deferred reload can still be withdrawn before
+it saves or applies the selection. Cancellation does not undo saved intent or
+stop external jobs independently of those existing lifecycle operations.
 
 A reservation has one terminal delivery gate shared by completion, cancellation
 and runtime death. Finite calls retire their reply aliases and withdraw on

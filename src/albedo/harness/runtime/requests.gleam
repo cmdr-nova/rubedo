@@ -207,7 +207,13 @@ fn withdraw_waiter(
       case active {
         Ok(#(worker_ticket, work)) -> {
           case empty && disposable {
-            True -> process.kill(work.pid)
+            True ->
+              case work.request {
+                // Once a launch is running, let it report a verified handle.
+                // Settlement discards the generation and retires that handle.
+                Some(runtime_state.BootKernel(..)) -> Nil
+                _ -> process.kill(work.pid)
+              }
             False -> Nil
           }
           runtime_state.State(

@@ -17,6 +17,7 @@
   "kernel_stop_load_test.py",
 ]
 "src/albedo/harness/runtime/requests.gleam" = [
+  "session_delete_test.py",
   "kernel_admission_test.py",
   "session_actor_test.py",
 ]
