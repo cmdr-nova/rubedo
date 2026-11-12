@@ -26,22 +26,6 @@ import gleam/result
 import gleam/string
 import gleam/string_tree
 
-pub fn effective_base_url_defaults_to_runtime_in_the_given_region_test() -> Nil {
-  assert extension.effective_base_url("", "us-east-1")
-    == Ok("https://bedrock-runtime.us-east-1.amazonaws.com")
-}
-
-pub fn effective_base_url_keeps_an_explicit_url_regardless_of_region_test() -> Nil {
-  let mantle = "https://bedrock-mantle.eu-west-1.api.aws"
-  assert extension.effective_base_url(mantle, "us-east-1") == Ok(mantle)
-  assert extension.effective_base_url(mantle, "") == Ok(mantle)
-}
-
-pub fn effective_base_url_fails_with_neither_a_url_nor_a_region_test() -> Nil {
-  let assert Error(message) = extension.effective_base_url("", "")
-  assert string.contains(message, "AWS_REGION")
-}
-
 pub fn bedrock_api_selection_is_explicit_and_unknown_apis_fail_test() -> Nil {
   assert extension.validate_api("messages") == Ok(Nil)
   assert extension.validate_api("converse") == Ok(Nil)

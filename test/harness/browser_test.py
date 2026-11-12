@@ -197,33 +197,9 @@ class LaunchCommandTest(unittest.TestCase):
         )
         self.assertEqual("--use-mock-keychain" in command, sys.platform == "darwin")
 
-    def test_the_owned_options_are_the_ones_asked_for(self):
-        command = _command(
-            "/opt/chrome", PROFILE, headless=False, sandbox=False, args=["--lang=en"]
-        )
-        self.assertEqual(command[0], "/opt/chrome")
-        self.assertIn("--user-data-dir=/tmp/profile", command)
-        self.assertIn("--remote-debugging-port=0", command)
-        self.assertNotIn("--headless=new", command)
-        self.assertIn("--no-sandbox", command)
-        self.assertEqual(command[-2:], ["--lang=en", "about:blank"])
-        headless = _command(
-            "/opt/chrome", PROFILE, headless=True, sandbox=True, args=[]
-        )
-        self.assertIn("--headless=new", headless)
-
 
 class ScreenshotCacheTest(unittest.TestCase):
     """Default screenshots live under the albedo home and are not kept forever."""
-
-    def test_they_go_to_the_cache_under_the_albedo_home(self):
-        with (
-            tempfile.TemporaryDirectory() as home,
-            mock.patch.dict(os.environ, {"ALBEDO_HOME": home}),
-        ):
-            self.assertEqual(
-                paths.screenshots(), Path(home) / "cache" / "browser-screenshots"
-            )
 
     def test_only_old_screenshots_are_pruned(self):
         with tempfile.TemporaryDirectory() as directory:

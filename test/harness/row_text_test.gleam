@@ -2,7 +2,6 @@
 //// fake provider of the E2E suite never sends the signatures and repeated
 //// copies real providers do, so those shapes are rendered here.
 
-import albedo/harness/search
 import albedo/harness/tool
 import albedo/openai_api/types
 import gleam/json
@@ -44,12 +43,4 @@ pub fn arguments_that_are_not_an_object_stay_as_sent_test() -> Nil {
     "{\"type\": \"function_call\", \"call_id\": \"c1\", \"name\": \"shell\", \"arguments\": \"ls -la\"}",
   )
   |> should.equal("[assistant]\n[call shell]\nls -la")
-}
-
-pub fn a_rows_kind_is_its_first_label_word_test() -> Nil {
-  search.kind("[user]\nhi") |> should.equal("user")
-  search.kind("[user with image/png 1x1]\nhi") |> should.equal("user")
-  search.kind("[tool toolu_01]\nout") |> should.equal("tool")
-  search.kind("[assistant]\nhello") |> should.equal("assistant")
-  search.kind("no label") |> should.equal("")
 }

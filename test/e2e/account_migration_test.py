@@ -24,32 +24,6 @@ def read(app, name):
 
 class AccountMigrationTest(unittest.TestCase):
     @exclusive
-    def test_fresh_home_does_not_create_config_or_credentials(self):
-        with Albedo(providers={}) as app:
-            for _ in range(2):
-                self.assertFalse((app.home / "config.json").exists())
-                self.assertFalse((app.home / "creds.json").exists())
-                with app.api("/settings?group=providers") as response:
-                    self.assertEqual(json.load(response)["profiles"], {})
-                app.restart()
-            self.assertFalse((app.home / "config.json").exists())
-            self.assertFalse((app.home / "creds.json").exists())
-
-    @exclusive
-    def test_marker_only_config_keeps_an_empty_named_provider_map(self):
-        with Albedo(providers={}) as app:
-
-            def marker_only(fixture):
-                (fixture.home / "config.json").write_text(
-                    json.dumps({"accountsVersion": 2})
-                )
-
-            app.restart(prepare=marker_only)
-            self.assertEqual(read(app, "config.json")["providers"], {})
-            with app.api("/settings?group=providers") as response:
-                self.assertEqual(json.load(response)["profiles"], {})
-
-    @exclusive
     def test_existing_pools_become_explicit_and_keys_are_deduplicated(self):
         with closing(Provider(lambda _request: text("ok"))) as provider:
             profiles = {

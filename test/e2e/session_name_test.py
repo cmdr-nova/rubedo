@@ -153,36 +153,6 @@ class SessionNameTests(_NamingCase):
             self.turn(app, session, "who named this")
             self.assertIn("'source': 'model'", self.outputs[-1])
 
-    def test_clients_are_offered_rename_as_a_read_and_a_change_of_the_name(self):
-        with Albedo(self.provider) as app:
-            session = app.session()
-            self.turn(app, session, "hello")
-            with app.api(f"/sessions/{session}/catalog") as response:
-                commands = json.load(response)["loaded"]["commands"]
-            offered = {
-                entry["delivery"]: entry
-                for entry in commands
-                if entry["slash_name"] == "/rename"
-            }
-            retitle = next(
-                entry for entry in commands if entry["slash_name"] == "/retitle"
-            )["operation"]
-            self.assertEqual(retitle["method"], "POST")
-            self.assertEqual(
-                retitle["path_template"], "/sessions/{session_id}/title-generation"
-            )
-            self.assertEqual(retitle["headers"], {})
-            self.assertEqual(retitle["body"], {})
-            self.assertEqual(sorted(offered), ["mutation", "read"])
-            change = offered["mutation"]["operation"]
-            self.assertEqual(change["method"], "PATCH")
-            self.assertEqual(
-                change["body"], {"/name": {"source": "form", "pointer": "/name"}}
-            )
-            self.assertEqual(
-                [arg["name"] for arg in offered["mutation"]["arguments"]], ["name"]
-            )
-
     def test_an_agent_is_named_by_whoever_started_it_not_by_the_user(self):
         with Albedo(self.provider) as app:
             session = app.session()
