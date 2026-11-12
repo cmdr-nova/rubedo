@@ -6,6 +6,7 @@ credentials leaked into public responses or persisted from the environment.
 
 import hashlib
 import json
+import threading
 import time
 import unittest
 import urllib.error
@@ -166,7 +167,17 @@ class AccountRotationTest(unittest.TestCase):
         app = self.app_for(lambda _request: error(429, "insufficient_quota"))
         _, first = self.save_key(app, "first-secret", label="first")
         # A different endpoint proves the account, not the profile, owns routing.
-        second_provider = Provider(lambda _request: text("second served"))
+        arrived = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def serve_second(_request):
+            arrived.set()
+            if not release.wait(10):
+                raise AssertionError("second request was not released")
+            return text("second served")
+
+        second_provider = Provider(serve_second)
         self.addCleanup(second_provider.close)
         _, second = self.save_key(
             app, "second-secret", label="second", endpoint=second_provider.url
@@ -177,7 +188,19 @@ class AccountRotationTest(unittest.TestCase):
             account["selected"] = account["_albedo_account_id"] == first["id"]
         app.store_secrets("accounts", creds["accounts"])
         self.patch_profile(app, account_ids=[first["id"], second["id"]])
-        session = self.turn(app)
+        session = app.session(name="account rotation test")
+        app.prompt(session, "which account").close()
+        self.assertTrue(arrived.wait(10), "second account did not receive the request")
+        try:
+            with app.api(
+                f"/auth/accounts/{second['id']}",
+                {"label": "renamed while serving"},
+                method="PATCH",
+            ) as response:
+                self.assertEqual(json.load(response)["label"], "renamed while serving")
+        finally:
+            release.set()
+        app.idle(session)
         self.assertEqual(
             [r["authorization"] for r in self.provider.requests],
             ["Bearer first-secret"],

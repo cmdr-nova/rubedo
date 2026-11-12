@@ -8,7 +8,7 @@
     order/4, order/5,
     remember/3,
     limited/2, limited/3,
-    mark/4, mark/5,
+    mark_exact/4, mark_exact/5,
     until_of/2,
     note/3,
     noted/2,
@@ -87,10 +87,10 @@ until_of_any(Value) ->
 
 %% Records Until on the creds.json accounts under Key that Hit matches, and
 %% returns every account there, updated. A single stored object stays single.
-mark(Path, Key, Hit, Until) ->
-    mark(Path, Key, Hit, Until, undefined).
+mark_exact(Path, Key, Hit, Until) ->
+    mark_exact(Path, Key, Hit, Until, undefined).
 
-mark(Path, Key, Hit, Until, Meter) ->
+mark_exact(Path, Key, Hit, Until, Meter) ->
     albedo_settings_lock:with_lock(
         filename:dirname(Path),
         fun() ->
@@ -115,12 +115,17 @@ mark(Path, Key, Hit, Until, Meter) ->
                             L2 when is_list(L2) -> Updated;
                             _ -> hd(Updated)
                         end,
-                    case
-                        Updated =:= Values orelse
-                            albedo_credentials:put_accounts(Path, Data#{Key => Kept}) =:= ok
-                    of
-                        true -> {ok, [V || V <- Updated, is_map(V)]};
-                        false -> {error, <<"could not record the account limit">>}
+                    case not lists:any(fun(V) -> is_map(V) andalso Hit(V) end, Values) of
+                        true ->
+                            {error, <<"Account is unavailable or changed">>};
+                        false ->
+                            case
+                                Updated =:= Values orelse
+                                    albedo_credentials:put_accounts(Path, Data#{Key => Kept}) =:= ok
+                            of
+                                true -> {ok, [V || V <- Updated, is_map(V)]};
+                                false -> {error, <<"could not record the account limit">>}
+                            end
                     end;
                 {error, _} ->
                     {error, <<"stored credentials are unreadable">>}

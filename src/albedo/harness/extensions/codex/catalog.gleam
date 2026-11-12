@@ -8,6 +8,7 @@ import gleam/bit_array
 import gleam/crypto
 
 import albedo/harness/extension
+import albedo/harness/http
 import albedo/openai_api/types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -46,11 +47,25 @@ pub type Response {
   Response(status: Int, headers: List(#(String, String)), body: BitArray)
 }
 
-@external(erlang, "albedo_codex_models", "get")
-fn native_get(
+fn fetch(
   url: String,
   headers: List(#(String, String)),
-) -> Result(Response, Nil)
+) -> Result(Response, Nil) {
+  case
+    http.get_with_headers(
+      url,
+      [#("user-agent", "albedo"), ..headers],
+      http.Timeouts(20_000, 10_000),
+    )
+  {
+    Ok(#(status, headers, body)) ->
+      case bit_array.byte_size(body) <= 8_388_608 {
+        True -> Ok(Response(status, headers, body))
+        False -> Error(Nil)
+      }
+    Error(_) -> Error(Nil)
+  }
+}
 
 @external(erlang, "albedo_codex_models", "write")
 fn native_write(home: String, encoded: String) -> Result(Nil, String)
@@ -70,14 +85,7 @@ pub fn refresh(
   access: String,
   account: String,
 ) -> Result(Nil, String) {
-  refresh_at(
-    home,
-    access,
-    account,
-    max_age_ms,
-    clock.os_system_ms(),
-    native_get,
-  )
+  refresh_at(home, access, account, max_age_ms, clock.os_system_ms(), fetch)
 }
 
 /// Refetches one account's list whatever its age, rechecking the claimed
@@ -87,14 +95,14 @@ pub fn reload(
   access: String,
   account: String,
 ) -> Result(Nil, String) {
-  refresh_at(home, access, account, 0, clock.os_system_ms(), native_get)
+  refresh_at(home, access, account, 0, clock.os_system_ms(), fetch)
 }
 
 /// Brings one account's list up to date without waiting.
 pub fn refresh_later(home: String, access: String, account: String) -> Nil {
   let now = clock.os_system_ms()
   native_refresh_async(account, fn() {
-    refresh_at(home, access, account, max_age_ms, now, native_get)
+    refresh_at(home, access, account, max_age_ms, now, fetch)
   })
 }
 
@@ -225,7 +233,7 @@ pub fn blue_models(
   access: String,
   account: String,
 ) -> Result(List(String), String) {
-  blue_models_at(home, access, account, clock.os_system_ms(), native_get)
+  blue_models_at(home, access, account, clock.os_system_ms(), fetch)
 }
 
 /// Scripted transport seam for account/bearer capability regressions.
@@ -246,7 +254,7 @@ pub fn blue_model(
   account: String,
   model: String,
 ) -> Result(Bool, String) {
-  blue_model_at(home, access, account, model, clock.os_system_ms(), native_get)
+  blue_model_at(home, access, account, model, clock.os_system_ms(), fetch)
 }
 
 /// The same per-attempt capability path with an injected clock and transport.
@@ -305,7 +313,7 @@ pub fn blue_statuses(
   access: String,
   account: String,
 ) -> Result(List(#(String, Option(Bool))), String) {
-  blue_statuses_at(home, access, account, clock.os_system_ms(), native_get)
+  blue_statuses_at(home, access, account, clock.os_system_ms(), fetch)
 }
 
 fn verified_models(

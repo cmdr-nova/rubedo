@@ -3,7 +3,9 @@
 //// transport, so history, projection, and tools stay provider-neutral.
 
 import albedo/clock
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/search as antigravity_search
@@ -26,6 +28,15 @@ import gleam/string
 
 pub type Access {
   Access(token: String, project: String, email: String)
+}
+
+pub type Connection {
+  Connection(account: credentials.Stored(accounts.Account), access: Access)
+}
+
+fn connection(account: credentials.Stored(accounts.Account)) -> Connection {
+  let value = credentials.value(account)
+  Connection(account, Access(value.tokens.access, value.project, value.email))
 }
 
 pub fn extension() -> extension.Extension {
@@ -149,8 +160,8 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   })
   antigravity_search.run(
     wire.Context(
-      access.token,
-      access.project,
+      access.access.token,
+      access.access.project,
       query.session,
       catalog.model(home, model, Some("low")),
       user_agent(home),
@@ -159,20 +170,8 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   )
 }
 
-pub type Limited {
-  Limited(
-    account: String,
-    until: String,
-    next: String,
-    lasting: Bool,
-    meter: String,
-    sibling_status: String,
-    soon: Bool,
-    /// The request's pool is narrower than the stored accounts: a profile
-    /// pinned to one account, which no sibling can take over from.
-    pinned: Bool,
-  )
-}
+pub type Limited =
+  accounts.Limited
 
 /// The session's current account.
 fn connect(
@@ -180,14 +179,14 @@ fn connect(
   session: String,
   profile: String,
   meter: Option(String),
-) -> Result(Access, String) {
-  native_access(home, session, profile, meter)
+) -> Result(Connection, String) {
+  accounts.select(home, session, profile, meter) |> result.map(connection)
 }
 
 /// Streams on `access`, and on sibling Google accounts when it hits a limit.
 fn upstream(
   home: String,
-  access: Access,
+  access: Connection,
   session: String,
   profile: String,
   model: catalog.Model,
@@ -249,7 +248,7 @@ fn upstream(
       explain_fallback(home, profile, access, error, Some(meter))
     },
     // The Google account's email; blank credentials report no account.
-    fn(access) { access.email },
+    fn(access) { access.access.email },
     case catalog.family(model) {
       catalog.Claude -> types.anthropic_images
       catalog.Gemini | catalog.GptOss -> types.any_images
@@ -265,7 +264,7 @@ pub fn pool(
   session: String,
   stream: fn(Access, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(Access) {
+) -> rotation.Pool(Connection) {
   profile_pool(home, session, "", None, stream)
 }
 
@@ -275,7 +274,7 @@ pub fn pool_for_model(
   model: String,
   stream: fn(Access, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(Access) {
+) -> rotation.Pool(Connection) {
   profile_pool(home, session, "", Some(catalog.meter_of_id(model)), stream)
 }
 
@@ -286,7 +285,7 @@ fn profile_pool(
   meter: Option(String),
   stream: fn(Access, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(Access) {
+) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, session, profile, meter) },
     mark: fn(access, body) {
@@ -302,27 +301,29 @@ fn profile_pool(
         Error(_) -> None
       }
     },
-    same: fn(a, b) { a.token == b.token },
-    stream: stream,
-    reject: fn(access) { native_expire(home, access.token) },
+    same: fn(a, b) { a.access.token == b.access.token },
+    stream: fn(connection, request, on_event) {
+      stream(connection.access, request, on_event)
+    },
+    reject: fn(access) { accounts.expire(access.account) },
   )
 }
 
 fn limited(
   home: String,
   profile: String,
-  access: Access,
+  access: Connection,
   body: String,
   fallback_meter: Option(String),
 ) -> Result(Limited, Nil) {
-  native_limited(home, profile, access.token, body, fallback_meter)
+  accounts.mark(home, profile, access.account, body, fallback_meter)
   |> result.replace_error(Nil)
 }
 
 pub fn explain(
   home: String,
   profile: String,
-  access: Access,
+  access: Connection,
   error: types.Error,
 ) -> Option(String) {
   explain_fallback(home, profile, access, error, None)
@@ -331,17 +332,17 @@ pub fn explain(
 fn explain_fallback(
   home: String,
   profile: String,
-  access: Access,
+  access: Connection,
   error: types.Error,
   fallback_meter: Option(String),
 ) -> Option(String) {
-  let account = case access.email {
+  let account = case access.access.email {
     "" -> "this Google account"
     email -> email
   }
   case error {
     types.HttpError(401, _) -> {
-      native_expire(home, access.token)
+      accounts.expire(access.account)
       Some(
         "Antigravity rejected the sign-in for "
         <> account
@@ -390,7 +391,7 @@ fn limit_message(account: String, limit: Limited) -> String {
         none_left(account, limit, ""),
       )
     meter -> {
-      let title = meter_title(meter)
+      let title = accounts.meter_title(meter)
       let head =
         "Antigravity "
         <> title
@@ -433,20 +434,8 @@ fn none_left(account: String, limit: Limited, where: String) -> String {
   }
 }
 
-fn meter_title(meter: String) -> String {
-  case meter {
-    "gemini" -> "Gemini"
-    "claude" -> "Claude"
-    "gpt-oss" -> "GPT-OSS"
-    _ -> meter
-  }
-}
-
 @external(erlang, "albedo_antigravity", "user_agent")
 fn user_agent(home: String) -> String
-
-@external(erlang, "albedo_antigravity", "expire")
-fn native_expire(home: String, access: String) -> Nil
 
 @external(erlang, "albedo_antigravity", "exchange")
 fn native_exchange(
@@ -458,23 +447,6 @@ fn native_exchange(
 
 @external(erlang, "albedo_antigravity", "client_id")
 fn client_id() -> String
-
-@external(erlang, "albedo_antigravity", "access")
-fn native_access(
-  home: String,
-  session: String,
-  profile: String,
-  meter: Option(String),
-) -> Result(Access, String)
-
-@external(erlang, "albedo_antigravity", "limited")
-fn native_limited(
-  home: String,
-  profile: String,
-  access: String,
-  body: String,
-  fallback_meter: Option(String),
-) -> Result(Limited, String)
 
 /// How /login names a stored Google account, with any limit still running.
 fn account(credential: Dynamic) -> oauth.Account {
@@ -521,7 +493,7 @@ fn limit_detail(credential: Dynamic, now: Int) -> String {
           Ok(until) if until > now ->
             Ok(
               "limited on "
-              <> meter_title(meter.0)
+              <> accounts.meter_title(meter.0)
               <> " until "
               <> oauth.local_time(until),
             )

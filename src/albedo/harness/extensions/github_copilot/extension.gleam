@@ -3,11 +3,13 @@
 //// API. The Copilot API is undocumented; see robot-docs/auth.md.
 ////
 //// A GitHub token is not the credential requests carry: the daemon mints a
-//// short-lived Copilot token from it (native_access), so a session's client
+//// short-lived Copilot token from it through accounts.gleam, so a session's client
 //// holds that token and Copilot's own headers, and `wire.gleam` picks the
 //// route each model is served on.
 
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/extensions/github_copilot/accounts
 import albedo/harness/extensions/github_copilot/catalog
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/oauth
@@ -23,6 +25,10 @@ import gleam/result
 import gleam/string
 
 const provider_name = catalog.provider_name
+
+pub type Connection {
+  Connection(access: accounts.Access, client: wire.Client)
+}
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -69,16 +75,14 @@ fn resolve(
   use client <- result.map(pool.current())
   let upstream =
     rotation.upstream(
-      client.connection.base_url,
-      client.connection.protocol,
+      client.client.connection.base_url,
+      client.client.connection.protocol,
       pool,
       client,
       fn(client, error) {
         explain_key(context.home, context.profile, client, error)
       },
-      fn(client) {
-        native_label(context.home, context.profile, client.connection.api_key)
-      },
+      fn(client) { accounts.label(credentials.value(client.access.account)) },
       types.any_images,
     )
   // Claude models are served on the Messages route, which caches only the
@@ -91,22 +95,30 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
-) -> rotation.Pool(wire.Client) {
+) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() {
-      use #(base_url, token) <- result.try(native_access(home, profile, session))
-      case string.trim(base_url) {
+      use access <- result.try(accounts.select(home, profile, session))
+      case string.trim(access.session.endpoint) {
         "" -> Error("GitHub Copilot has no API endpoint for this account")
-        _ -> Ok(wire.client(base_url, token, session))
+        _ ->
+          Ok(Connection(
+            access,
+            wire.client(access.session.endpoint, access.session.token, session),
+          ))
       }
     },
-    mark: fn(client, body) {
-      native_limited(home, profile, client.connection.api_key, body)
+    mark: fn(connection, body) {
+      accounts.mark(home, profile, connection.access, body)
       |> rotation.mark_limit
     },
-    same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
-    stream: wire.stream,
-    reject: fn(client) { native_expire(home, client.connection.api_key) },
+    same: fn(a, b) {
+      rotation.same_client(a.client.connection, b.client.connection)
+    },
+    stream: fn(connection, request, on_event) {
+      wire.stream(connection.client, request, on_event)
+    },
+    reject: fn(connection) { accounts.expire(connection.access) },
   )
 }
 
@@ -115,12 +127,12 @@ pub fn pool(
 pub fn explain_key(
   home: String,
   profile: String,
-  client: wire.Client,
+  client: Connection,
   error: types.Error,
 ) -> Option(String) {
   case error {
     types.HttpError(429, body) ->
-      case native_limited(home, profile, client.connection.api_key, body) {
+      case accounts.mark(home, profile, client.access, body) {
         Ok(limit) if limit.next != "" ->
           Some(rotation.next_turn_message(
             "GitHub Copilot limit reached until " <> limit.until,
@@ -220,24 +232,3 @@ fn kind_account(
 fn credential_text(credential: Dynamic, field: String) -> String {
   decode.run(credential, decode.at([field], decode.string)) |> result.unwrap("")
 }
-
-@external(erlang, "albedo_github_copilot", "access")
-fn native_access(
-  home: String,
-  profile: String,
-  session: String,
-) -> Result(#(String, String), String)
-
-@external(erlang, "albedo_github_copilot", "label")
-fn native_label(home: String, profile: String, token: String) -> String
-
-@external(erlang, "albedo_github_copilot", "limited")
-fn native_limited(
-  home: String,
-  profile: String,
-  token: String,
-  body: String,
-) -> Result(rotation.Limited, String)
-
-@external(erlang, "albedo_github_copilot", "expire")
-fn native_expire(home: String, token: String) -> Nil

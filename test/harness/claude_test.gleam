@@ -5,6 +5,7 @@ import albedo/daemon/message_content as events
 import albedo/daemon/projection
 import albedo/daemon/transcript
 import albedo/harness/extension
+import albedo/harness/extensions/claude/accounts as claude_accounts
 import albedo/harness/extensions/claude/wire
 import albedo/harness/loop
 import albedo/openai_api
@@ -815,8 +816,13 @@ pub fn claude_billing_hash_matches_reference_vectors_test() -> Nil {
   assert billing_hash(string.repeat("0123456789", 100)) == "827e8"
 }
 
-@external(erlang, "albedo_claude_auth", "token")
-fn claude_token(response: String) -> Result(Dynamic, String)
+fn claude_token(response: String) -> Result(Dynamic, String) {
+  use value <- result.try(
+    claude_accounts.token(bit_array.from_string(response)),
+  )
+  json.parse(json.to_string(claude_accounts.encode(value)), decode.dynamic)
+  |> result.replace_error("invalid credential")
+}
 
 /// The ledger records `wire.cache_marks` as what a Claude request asked to
 /// cache; it must name exactly the cache_control markers `encode` sends.
@@ -1095,15 +1101,8 @@ fn write(base: String, path: String, contents: String) -> String
 @external(erlang, "albedo_skills_test_support", "cleanup")
 fn cleanup(root: String) -> Nil
 
-@external(erlang, "albedo_claude_auth", "accounts")
-fn claude_accounts(home: String) -> List(Dynamic)
-
-// A legacy anthropic account stored without a refresh token crashed quota
-// enumeration with `bad key: <<"refresh">>` in refresh_current/3, taking out
-// every Claude account's readings; E2E only ever sees that crash as log noise
-// from a background spawn, so the direct call is the only clean reach. Such an
-// account is never refreshed and stays as stored, like a refresh that failed,
-// beside its healthy sibling.
+// A missing refresh token once crashed background quota enumeration. Calling
+// quota directly makes the failure visible instead of leaving it in logs.
 pub fn claude_accounts_without_a_refresh_token_stay_enumerable_test() -> Nil {
   let #(root, _, home) = fixture()
   let _ =
@@ -1116,7 +1115,22 @@ pub fn claude_accounts_without_a_refresh_token_stay_enumerable_test() -> Nil {
     )
   let access = decode.at(["access"], decode.string)
   let assert [Ok("legacy-access"), Ok("fresh-access")] =
-    list.map(claude_accounts(home), decode.run(_, access))
+    list.map(claude_accounts.quota(home), fn(entry) {
+      json.parse(json.to_string(entry.1), access)
+    })
+  cleanup(root)
+}
+
+pub fn malformed_expiry_cannot_authenticate_but_stays_visible_to_quota_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ =
+    write(
+      home,
+      "creds.json",
+      "{\"accounts\":{\"anthropic\":{\"type\":\"oauth\",\"access\":\"fixture-access\",\"refresh\":\"fixture-refresh\",\"expires\":\"invalid\",\"accountId\":\"fixture-id\"}}}",
+    )
+  let assert Error(_) = claude_accounts.select(home, "fixture-session", "")
+  let assert [#("fixture-id", _)] = claude_accounts.quota(home)
   cleanup(root)
 }
 

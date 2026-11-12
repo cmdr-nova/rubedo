@@ -2,12 +2,13 @@
 //// under `exa.apiKey`; extensions.json may point `exa.endpoint` at another
 //// host.
 
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/http
 import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/text_scalars
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -71,14 +72,12 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
         ]),
       ),
     ])
-  use #(status, _, reply) <- result.try(
-    post(
+  use #(status, reply) <- result.try(
+    http.post_json(
       string.remove_suffix(endpoint, "/") <> "/search",
       [#("x-api-key", key), #("accept", "application/json")],
-      "application/json",
-      json.to_string(body),
-      60_000,
-      10_000,
+      body,
+      http.Timeouts(60_000, 10_000),
     )
     |> result.replace_error("Exa could not be reached"),
   )
@@ -104,12 +103,13 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
 /// The key under `exa.apiKey` in creds.json.
 fn api_key(home: String) -> Result(String, String) {
   let missing = "Exa needs an API key: set exa.apiKey in creds.json"
-  use saved <- result.try(
-    read_credentials(home <> "/creds.json") |> result.replace_error(missing),
+  use key <- result.try(
+    credentials.service(home, "exa", decode.at(["apiKey"], decode.string))
+    |> result.replace_error(missing),
   )
-  case decode.run(saved, decode.at(["exa", "apiKey"], decode.string)) {
-    Ok(key) if key != "" -> Ok(key)
-    _ -> Error(missing)
+  case key {
+    "" -> Error(missing)
+    key -> Ok(key)
   }
 }
 
@@ -138,16 +138,3 @@ fn result_decoder() -> decode.Decoder(web_search.Source) {
     published,
   ))
 }
-
-@external(erlang, "albedo_credentials", "read")
-fn read_credentials(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "albedo_http", "post")
-fn post(
-  url: String,
-  headers: List(#(String, String)),
-  content_type: String,
-  body: String,
-  timeout_ms: Int,
-  connect_ms: Int,
-) -> Result(#(Int, Dynamic, BitArray), Dynamic)

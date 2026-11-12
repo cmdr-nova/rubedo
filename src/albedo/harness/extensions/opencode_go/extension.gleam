@@ -2,7 +2,9 @@
 //// Anthropic Messages, and Gemini wire formats.
 
 import albedo/clock
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/oauth
@@ -63,14 +65,16 @@ fn resolve(
   use client <- result.map(pool.current())
   let upstream =
     rotation.upstream(
-      client.connection.base_url,
-      client.connection.protocol,
+      client.client.connection.base_url,
+      client.client.connection.protocol,
       pool,
       client,
       fn(client, error) {
         explain_key(context.home, context.profile, client, error)
       },
-      fn(client) { rotation.key_label(client.connection.api_key) },
+      fn(client) {
+        rotation.key_label(accounts.access(credentials.value(client.account)))
+      },
       types.any_images,
     )
   // Claude models are served on the Messages route, which caches only the
@@ -78,20 +82,31 @@ fn resolve(
   extension.Upstream(..upstream, cache_marks: wire.cache_marks)
 }
 
+pub type Connection {
+  Connection(account: credentials.Stored(accounts.Account), client: wire.Client)
+}
+
 /// The profile's pinned account, explicit rotation, or single plain credential.
 pub fn pool(
   home: String,
   profile: String,
   session: String,
-) -> rotation.Pool(wire.Client) {
+) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, profile, session) },
-    mark: fn(client, body) {
-      limited(home, profile, client, body) |> rotation.mark_limit
+    mark: fn(connection, body) {
+      limited(home, profile, connection, body) |> rotation.mark_limit
     },
-    same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
-    stream: wire.stream,
-    reject: fn(client) { native_expire(home, client.connection.api_key) },
+    same: fn(a, b) {
+      rotation.same_client(a.client.connection, b.client.connection)
+    },
+    stream: fn(connection, request, on_event) {
+      wire.stream(connection.client, request, on_event)
+    },
+    reject: fn(connection) {
+      let _ = credentials.expire(connection.account)
+      Nil
+    },
   )
 }
 
@@ -99,12 +114,10 @@ fn connect(
   home: String,
   profile: String,
   session: String,
-) -> Result(wire.Client, String) {
-  use #(base_url, api_key, org_id) <- result.try(native_access(
-    home,
-    profile,
-    session,
-  ))
+) -> Result(Connection, String) {
+  use account <- result.try(accounts.select(home, profile, session))
+  let value = credentials.value(account)
+  use base_url <- result.try(accounts.endpoint(home, profile, value))
   case base_url {
     "" -> Error("OpenCode Go base URL is invalid")
     _ -> {
@@ -112,7 +125,15 @@ fn connect(
         "" -> "opencode-go"
         id -> id
       }
-      Ok(wire.client(base_url, api_key, session_id, org_id))
+      Ok(Connection(
+        account,
+        wire.client(
+          base_url,
+          accounts.access(value),
+          session_id,
+          accounts.org_id(value),
+        ),
+      ))
     }
   }
 }
@@ -120,10 +141,10 @@ fn connect(
 fn limited(
   home: String,
   profile: String,
-  client: wire.Client,
+  client: Connection,
   body: String,
 ) -> Result(rotation.Limited, Nil) {
-  native_limited(home, profile, client.connection.api_key, body)
+  accounts.limited(home, profile, client.account, body)
   |> result.replace_error(Nil)
 }
 
@@ -131,7 +152,7 @@ fn limited(
 pub fn explain_key(
   home: String,
   profile: String,
-  client: wire.Client,
+  client: Connection,
   error: types.Error,
 ) -> Option(String) {
   case error {
@@ -204,21 +225,3 @@ fn account_label(credential: Dynamic) -> String
 
 @external(erlang, "albedo_opencode_go", "credential_identity")
 fn credential_identity(credential: Dynamic) -> String
-
-@external(erlang, "albedo_opencode_go", "expire")
-fn native_expire(home: String, access: String) -> Nil
-
-@external(erlang, "albedo_opencode_go", "access")
-fn native_access(
-  home: String,
-  profile: String,
-  session: String,
-) -> Result(#(String, String, String), String)
-
-@external(erlang, "albedo_opencode_go", "limited")
-fn native_limited(
-  home: String,
-  profile: String,
-  api_key: String,
-  body: String,
-) -> Result(rotation.Limited, String)

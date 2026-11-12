@@ -1,0 +1,290 @@
+//// Cloud Code Assist project provisioning during browser sign-in. Onboarding
+//// polls the provider operation with the existing one-second/30-second budget.
+
+import albedo/clock
+import albedo/harness/extensions/antigravity/errors
+import albedo/harness/http
+import gleam/bit_array
+import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/uri
+
+pub type Context {
+  Context(base: String, access: String, email: String, user_agent: String)
+}
+
+type Status {
+  Status(
+    project: String,
+    current_tier: Bool,
+    paid_tier: Bool,
+    allowed: List(String),
+    denied: List(Denial),
+  )
+}
+
+type Denial {
+  Denial(tier: String, reason: String, url: String)
+}
+
+type Operation {
+  Complete
+  Failed(String)
+  Pending(String)
+}
+
+fn metadata() -> json.Json {
+  json.object([#("ideType", json.string("ANTIGRAVITY"))])
+}
+
+pub fn discover(
+  context: Context,
+  progress: fn(String) -> Nil,
+) -> Result(String, String) {
+  progress("checking cloud code assist account status")
+  use initial <- result.try(load(context))
+  use _ <- result.try(eligible(initial))
+  use _ <- result.try(case initial.current_tier {
+    True -> Ok(Nil)
+    False -> {
+      progress("provisioning the antigravity free tier")
+      let deadline = clock.monotonic_ms() + 30_000
+      use operation <- result.try(call(
+        context,
+        "/v1internal:onboardUser",
+        Some(
+          json.object([
+            #("tierId", json.string("free-tier")),
+            #("metadata", metadata()),
+          ]),
+        ),
+        operation_decoder(),
+      ))
+      settle(context, operation, deadline)
+    }
+  })
+  progress("refreshing cloud code assist project")
+  use refreshed <- result.try(load(context))
+  case refreshed.project {
+    "" -> Error("loadCodeAssist did not return a cloudaicompanionProject")
+    project -> Ok(project)
+  }
+}
+
+fn load(context: Context) -> Result(Status, String) {
+  use first <- result.try(call(
+    context,
+    "/v1internal:loadCodeAssist",
+    Some(
+      json.object([
+        #("metadata", metadata()),
+      ]),
+    ),
+    status_decoder(),
+  ))
+  case first.paid_tier, first.project {
+    False, project if project != "" ->
+      call(
+        context,
+        "/v1internal:loadCodeAssist",
+        Some(
+          json.object([
+            #("cloudaicompanionProject", json.string(project)),
+            #("metadata", metadata()),
+          ]),
+        ),
+        status_decoder(),
+      )
+    _, _ -> Ok(first)
+  }
+}
+
+fn eligible(status: Status) -> Result(Nil, String) {
+  let denied =
+    list.find(status.denied, fn(denial) {
+      denial.tier == "free-tier" && denial.reason != ""
+    })
+  case list.contains(status.allowed, "free-tier"), denied {
+    False, Ok(denial) ->
+      Error(
+        denial.reason
+        <> case denial.url {
+          "" -> ""
+          url -> "\n" <> url
+        },
+      )
+    _, _ -> Ok(Nil)
+  }
+}
+
+fn settle(
+  context: Context,
+  operation: Operation,
+  deadline: Int,
+) -> Result(Nil, String) {
+  case operation {
+    Complete -> Ok(Nil)
+    Failed(reason) -> Error(reason)
+    Pending(name) ->
+      case clock.monotonic_ms() + 1000 > deadline {
+        True -> Error("onboardUser timed out")
+        False -> {
+          process.sleep(1000)
+          use operation <- result.try(call(
+            context,
+            "/v1internal/" <> name,
+            None,
+            operation_decoder(),
+          ))
+          settle(context, operation, deadline)
+        }
+      }
+  }
+}
+
+fn status_decoder() -> decode.Decoder(Status) {
+  use project <- decode.optional_field("cloudaicompanionProject", "", text())
+  use current <- decode.optional_field(
+    "currentTier",
+    False,
+    decode.optional(decode.dynamic) |> decode.map(option.is_some),
+  )
+  use paid <- decode.optional_field(
+    "paidTier",
+    False,
+    decode.optional(decode.dynamic) |> decode.map(option.is_some),
+  )
+  use allowed <- decode.optional_field(
+    "allowedTiers",
+    [],
+    rows({
+      use id <- decode.optional_field("id", "", text())
+      decode.success(id)
+    }),
+  )
+  use denied <- decode.optional_field(
+    "ineligibleTiers",
+    [],
+    rows({
+      use tier <- decode.optional_field("tierId", "", text())
+      use reason <- decode.optional_field("reasonMessage", "", text())
+      use url <- decode.optional_field("validationUrl", "", text())
+      decode.success(Denial(tier, reason, url))
+    }),
+  )
+  decode.success(Status(project, current, paid, allowed, denied))
+}
+
+fn operation_decoder() -> decode.Decoder(Operation) {
+  use done <- decode.optional_field(
+    "done",
+    False,
+    decode.one_of(decode.bool, [decode.success(False)]),
+  )
+  use error <- decode.optional_field(
+    "error",
+    None,
+    decode.one_of(
+      {
+        use message <- decode.optional_field("message", "unknown error", text())
+        decode.success(Some(message))
+      },
+      [decode.success(None)],
+    ),
+  )
+  use response <- decode.optional_field(
+    "response",
+    False,
+    decode.one_of(
+      decode.dict(decode.string, decode.dynamic) |> decode.map(fn(_) { True }),
+      [decode.success(False)],
+    ),
+  )
+  use name <- decode.optional_field("name", "", text())
+  decode.success(case done, error, response, name {
+    True, Some(message), _, _ ->
+      Failed("onboardUser operation failed: " <> message)
+    True, None, True, _ -> Complete
+    True, None, False, _ -> Failed("onboardUser returned no response")
+    False, _, _, "" ->
+      Failed("onboardUser returned an operation without a name")
+    False, _, _, name -> Pending(name)
+  })
+}
+
+fn rows(decoder: decode.Decoder(a)) -> decode.Decoder(List(a)) {
+  decode.list(decode.dynamic)
+  |> decode.map(fn(values) {
+    list.filter_map(values, fn(value) { decode.run(value, decoder) })
+  })
+}
+
+fn text() -> decode.Decoder(String) {
+  decode.one_of(decode.string, [decode.success("")])
+}
+
+fn call(
+  context: Context,
+  path: String,
+  body: Option(json.Json),
+  decoder: decode.Decoder(a),
+) -> Result(a, String) {
+  let headers = [
+    #("authorization", "Bearer " <> context.access),
+    #("user-agent", context.user_agent),
+  ]
+  let response = case body {
+    None ->
+      http.get(context.base <> path, headers, http.Timeouts(30_000, 10_000))
+    Some(body) ->
+      http.post_json(
+        context.base <> path,
+        headers,
+        body,
+        http.Timeouts(30_000, 10_000),
+      )
+  }
+  use #(status, body) <- result.try(
+    response
+    |> result.replace_error(
+      "could not reach "
+      <> {
+        uri.parse(context.base)
+        |> result.map(fn(uri) { option.unwrap(uri.host, "") })
+        |> result.unwrap("")
+      },
+    ),
+  )
+  case status {
+    200 ->
+      json.parse_bits(body, decoder)
+      |> result.replace_error("Cloud Code Assist returned invalid JSON")
+    _ ->
+      case
+        errors.verification_url(bit_array.to_string(body) |> result.unwrap(""))
+      {
+        Ok(url) ->
+          Error(
+            "Account verification required"
+            <> case context.email {
+              "" -> ""
+              email -> " for " <> email
+            }
+            <> ". Visit "
+            <> case url {
+              "" -> "https://accounts.google.com"
+              url -> url
+            }
+            <> " to continue, then sign in again.",
+          )
+        Error(_) -> Error(failure(path, status, body))
+      }
+  }
+}
+
+@external(erlang, "albedo_http", "failure")
+fn failure(path: String, status: Int, body: BitArray) -> String

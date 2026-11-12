@@ -2,7 +2,9 @@
 //// or a Console API key set as the profile's `apiKey`.
 
 import albedo/daemon/configuration
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/extensions/claude/accounts
 import albedo/harness/extensions/claude/catalog
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/search as claude_search
@@ -14,7 +16,7 @@ import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/openai_api/types
 import gleam/bool
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
@@ -22,8 +24,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 
 const endpoint = "https://api.anthropic.com"
-
-const client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 
 const scope =
   "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
@@ -63,7 +63,7 @@ fn login() -> oauth.Login {
     fn(grant) {
       oauth.authorize_url("https://claude.ai/oauth/authorize", [
         #("code", "true"),
-        #("client_id", client_id),
+        #("client_id", accounts.client_id),
         #("response_type", "code"),
         #("redirect_uri", grant.redirect),
         #("scope", scope),
@@ -74,7 +74,16 @@ fn login() -> oauth.Login {
       |> Ok
     },
     fn(grant, code, _progress) {
-      native_exchange(code, grant.state, grant.verifier, grant.redirect)
+      accounts.exchange(code, grant.state, grant.verifier, grant.redirect)
+      |> result.map(fn(value) {
+        dict.from_list([
+          #("type", dynamic.string("oauth")),
+          #("access", dynamic.string(value.access)),
+          #("refresh", dynamic.string(value.refresh)),
+          #("expires", dynamic.int(option.unwrap(value.expires, 0))),
+          #("accountId", dynamic.string(accounts.identity(value))),
+        ])
+      })
     },
     account,
   )
@@ -89,91 +98,83 @@ fn resolve(
     "Claude",
     types.ChatCompletions,
   )
-  use auth <- result.try(authenticate(context))
-  let owner = wire.owner(auth)
-  Ok(extension.Upstream(
-    endpoint,
-    types.ChatCompletions,
-    fn(request, on_event) {
-      let send = fn(auth) {
-        use _ <- result.try(case context.fast {
-          False -> Ok(Nil)
-          True ->
-            case fast.for_model(request.model) {
-              Some(_) ->
-                case is_api_key(auth) {
-                  True -> Ok(Nil)
-                  False ->
-                    Error(types.InvalidRequest(
-                      "Claude Fast mode is available only for Console API key profiles; Claude Code OAuth support is not documented",
-                    ))
-                }
-              None ->
-                Error(types.InvalidRequest(
-                  "Claude Fast mode is not documented for this exact model id",
-                ))
-            }
-        })
-        ensure_files(
-          context.home,
-          wire.auth_header(auth),
-          owner,
-          endpoint,
-          request,
-        )
-        let outcome =
-          wire.stream_for_mode(
+  use auth <- result.try(authenticate(context, None))
+  let upstream =
+    rotation.upstream(
+      endpoint,
+      types.ChatCompletions,
+      rotation.Pool(
+        current: fn() { authenticate(context, Some(auth.auth)) },
+        // Claude has no account hopping or backoff on 429.
+        mark: fn(_, _) { Some(rotation.Marked(rotation.Lasting, False)) },
+        same: fn(a, b) { a.auth == b.auth },
+        stream: fn(connection, request, on_event) {
+          let auth = connection.auth
+          let owner = wire.owner(auth)
+          use _ <- result.try(case context.fast {
+            False -> Ok(Nil)
+            True ->
+              case fast.for_model(request.model), auth {
+                Some(_), wire.ApiKey(_) -> Ok(Nil)
+                Some(_), _ ->
+                  Error(types.InvalidRequest(
+                    "Claude Fast mode is available only for Console API key profiles; Claude Code OAuth support is not documented",
+                  ))
+                None, _ ->
+                  Error(types.InvalidRequest(
+                    "Claude Fast mode is not documented for this exact model id",
+                  ))
+              }
+          })
+          ensure_files(
             context.home,
-            auth,
+            wire.auth_header(auth),
+            owner,
+            endpoint,
             request,
-            context.fast,
-            on_event,
           )
-        case outcome {
-          // Drop cached file handles on 4xx so next turn heals inline.
-          Error(types.HttpError(status, body))
-            if status >= 400 && status < 500
-          -> {
-            reject_files(context.home, owner, body)
-            outcome
+          let outcome =
+            wire.stream_for_mode(
+              context.home,
+              auth,
+              request,
+              context.fast,
+              on_event,
+            )
+          case outcome {
+            Error(types.HttpError(status, body))
+              if status >= 400 && status < 500
+            -> {
+              reject_files(context.home, owner, body)
+              outcome
+            }
+            _ -> outcome
           }
-          _ -> outcome
-        }
-      }
-      // A refused subscription token is renewed once, which is what sending
-      // the message again would do.
-      case send(auth), auth {
-        Error(types.HttpError(401, _)) as failed, wire.Subscription(access:, ..)
-        -> {
-          native_expire(context.home, access)
-          case authenticate(context) {
-            Ok(fresh) if fresh != auth -> send(fresh)
-            _ -> failed
+        },
+        reject: fn(connection) { expire(connection) },
+      ),
+      auth,
+      fn(connection, error) {
+        case error, connection.auth {
+          types.HttpError(401, _), wire.Subscription(..) -> {
+            expire(connection)
+            Some(
+              "Claude rejected this access token; send your message again to refresh it, or run /login",
+            )
           }
+          types.HttpError(401, _), wire.ApiKey(_) ->
+            Some(
+              "Anthropic rejected this API key; check the profile's key in /login",
+            )
+          _, _ -> None
         }
-        outcome, _ -> outcome
-      }
-    },
-    fn(error) {
-      case error, auth {
-        types.HttpError(401, _), wire.Subscription(access:, ..) -> {
-          native_expire(context.home, access)
-          Some(
-            "Claude rejected this access token; send your message again to refresh it, or run /login",
-          )
-        }
-        types.HttpError(401, _), wire.ApiKey(_) ->
-          Some(
-            "Anthropic rejected this API key; check the profile's key in /login",
-          )
-        _, _ -> None
-      }
-    },
-    fn() { Some(owner) },
-    wire.cache_marks(auth, _),
-    types.anthropic_images,
-    extension.NoCeiling,
-  ))
+      },
+      fn(connection) { wire.owner(connection.auth) },
+      types.anthropic_images,
+    )
+  Ok(
+    extension.Upstream(..upstream, cache_marks: wire.cache_marks(auth.auth, _)),
+  )
 }
 
 /// `query` searched by the session's Claude account, with the model the
@@ -181,8 +182,8 @@ fn resolve(
 fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   let home = settings.home()
   // Signed out fails here, before listing models can reach the network.
-  use auth <- result.try(
-    authenticate(extension.ModelContext(
+  use auth <- result.try(authenticate(
+    extension.ModelContext(
       home,
       query.session,
       "",
@@ -192,8 +193,9 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       None,
       False,
       None,
-    )),
-  )
+    ),
+    None,
+  ))
   use model <- result.try(case web_search.configured_model(search_settings()) {
     Some(model) -> Ok(model)
     None ->
@@ -201,34 +203,54 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       |> list.first
       |> result.replace_error("Anthropic lists no models for this account")
   })
-  claude_search.run(home, auth, model, query)
+  claude_search.run(home, auth.auth, model, query)
 }
 
-/// A profile's `apiKey` bills the Anthropic Console; without one, the signed-in
-/// Claude subscription serves the session.
-fn is_api_key(auth: wire.Auth) -> Bool {
-  case auth {
-    wire.ApiKey(_) -> True
-    wire.Subscription(..) -> False
+type Connection {
+  Connection(
+    auth: wire.Auth,
+    stored: Option(credentials.Stored(accounts.Account)),
+  )
+}
+
+fn expire(connection: Connection) -> Nil {
+  case connection.stored {
+    Some(stored) -> {
+      let _ = credentials.expire(stored)
+      Nil
+    }
+    None -> Nil
   }
 }
 
-fn authenticate(context: extension.ModelContext) -> Result(wire.Auth, String) {
+fn authenticate(
+  context: extension.ModelContext,
+  known: Option(wire.Auth),
+) -> Result(Connection, String) {
   let api_key =
     decode.optional_field("apiKey", "", decode.string, decode.success)
   case configuration.settings(context.home, context.profile, api_key) {
-    Ok(key) if key != "" -> Ok(wire.ApiKey(key))
+    Ok(key) if key != "" -> Ok(Connection(wire.ApiKey(key), None))
     _ -> {
-      use access <- result.try(native_access(
+      use stored <- result.try(accounts.select(
         context.home,
         context.session,
         context.profile,
       ))
-      use #(account, device, session) <- result.map(native_profile(
-        access,
-        context.session,
-      ))
-      wire.Subscription(access, account, device, session)
+      let access = credentials.value(stored).access
+      // The pool reselects in the stream process. Reuse the verified profile
+      // only when that selection still uses the same access token.
+      use auth <- result.map(case known {
+        Some(wire.Subscription(access: previous, ..) as auth)
+          if previous == access
+        -> Ok(auth)
+        _ ->
+          accounts.profile(access, context.session)
+          |> result.map(fn(profile) {
+            wire.Subscription(access, profile.0, profile.1, profile.2)
+          })
+      })
+      Connection(auth, Some(stored))
     }
   }
 }
@@ -321,30 +343,6 @@ fn ensure_files(
 
 @external(erlang, "albedo_claude_files", "reject")
 fn reject_files(home: String, owner: String, body: String) -> Nil
-
-@external(erlang, "albedo_claude_auth", "exchange")
-fn native_exchange(
-  code: String,
-  state: String,
-  verifier: String,
-  redirect: String,
-) -> Result(Dict(String, Dynamic), String)
-
-@external(erlang, "albedo_claude_auth", "expire")
-fn native_expire(home: String, access: String) -> Nil
-
-@external(erlang, "albedo_claude_auth", "profile")
-fn native_profile(
-  access: String,
-  session: String,
-) -> Result(#(String, String, String), String)
-
-@external(erlang, "albedo_claude_auth", "access")
-fn native_access(
-  home: String,
-  session: String,
-  profile: String,
-) -> Result(String, String)
 
 /// How /login names a stored subscription. Its id is the native identity
 /// that refresh and account selection use.

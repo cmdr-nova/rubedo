@@ -2,6 +2,9 @@
 //// account, newest first, with their limits, image input, and efforts.
 //// Nothing here names a model, so a new one appears once Anthropic lists it.
 
+import albedo/harness/credentials
+import albedo/harness/extensions/claude/accounts
+import albedo/harness/http
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -27,13 +30,18 @@ pub type Model {
 /// Refetches the list now with the Claude subscription, or else with the
 /// Console key of the first claude profile that sets one.
 pub fn reload(home: String) -> Result(Nil, String) {
-  use header <- result.try(case native_access(home, "") {
-    Ok(access) -> Ok(#("authorization", "Bearer " <> access))
-    Error(error) ->
-      native_api_key(home)
-      |> result.map(fn(key) { #("x-api-key", key) })
-      |> result.replace_error(error)
-  })
+  use header <- result.try(
+    case
+      accounts.select(home, "", "")
+      |> result.map(fn(stored) { credentials.value(stored).access })
+    {
+      Ok(access) -> Ok(#("authorization", "Bearer " <> access))
+      Error(error) ->
+        console_key(home)
+        |> result.map(fn(key) { #("x-api-key", key) })
+        |> result.replace_error(error)
+    },
+  )
   use rows <- result.try(fetch(header))
   save(home, normalize(rows))
 }
@@ -198,15 +206,15 @@ fn pages(
       "" -> ""
       _ -> "&after_id=" <> after
     }
-  case http_get(url, headers, 20_000, 10_000) {
-    Ok(#(200, _, body)) ->
+  case http.get(url, headers, http.Timeouts(20_000, 10_000)) {
+    Ok(#(200, body)) ->
       case json.parse_bits(body, page_decoder()) {
         Error(_) -> Error("Anthropic model list is not valid")
         Ok(Page(data:, next: "")) -> Ok(list.append(rows, data))
         Ok(Page(data:, next:)) ->
           pages(headers, next, left - 1, list.append(rows, data))
       }
-    Ok(#(status, _, _)) ->
+    Ok(#(status, _)) ->
       Error("Anthropic model list returned HTTP " <> int.to_string(status))
     Error(_) -> Error("Anthropic model list request failed")
   }
@@ -238,19 +246,11 @@ fn page_decoder() -> decode.Decoder(Page) {
   )
 }
 
-@external(erlang, "albedo_http", "get")
-fn http_get(
-  url: String,
-  headers: List(#(String, String)),
-  timeout: Int,
-  connect: Int,
-) -> Result(#(Int, Dynamic, BitArray), Dynamic)
-
 @external(erlang, "albedo_claude_models", "write")
 fn native_write(home: String, encoded: String) -> Result(Nil, String)
 
-@external(erlang, "albedo_claude_models", "api_key")
-fn native_api_key(home: String) -> Result(String, Nil)
-
-@external(erlang, "albedo_claude_auth", "access")
-fn native_access(home: String, session: String) -> Result(String, String)
+fn console_key(home: String) -> Result(String, Nil) {
+  credentials.profiles(home).entries
+  |> list.find(fn(profile) { profile.provider == "claude" && profile.key != "" })
+  |> result.map(fn(profile) { profile.key })
+}

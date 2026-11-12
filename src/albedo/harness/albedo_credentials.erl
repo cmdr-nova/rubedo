@@ -9,6 +9,18 @@
 -include_lib("kernel/include/file.hrl").
 
 -export([
+    stored_accounts/2,
+    stored_candidates/4,
+    stored_value/1,
+    stored_bound/3,
+    stored_order/5,
+    stored_selected/1,
+    stored_until/2,
+    stored_public_id/1,
+    stored_renew/3,
+    stored_reread/2,
+    stored_mark/3,
+    stored_expire/1,
     read/1,
     read_json/1, read_json/2,
     write/2, write/3,
@@ -18,19 +30,333 @@
     provider_keys/1,
     mcp/1,
     config/1,
+    profile/2,
     migrate/2,
     migrated/0,
     values/2,
     bound_values/3,
     oauth/2,
     put_values/3,
-    expire_access/3,
     stale/2,
     fresh/2
 ]).
 
 creds_path(Home) ->
     filename:join(unicode:characters_to_list(Home), "creds.json").
+
+%% The raw locator never crosses the typed credential SDK's public boundary.
+stored_accounts(Home, Store) ->
+    credential_result(
+        albedo_settings_lock:with_lock(
+            Home,
+            fun() ->
+                case accounts(creds_path(Home)) of
+                    {ok, Data} -> {ok, [{stored, Home, Store, V} || V <- values(Data, Store)]};
+                    {error, enoent} -> {ok, []};
+                    _ -> {error, <<"Stored credentials are unreadable">>}
+                end
+            end,
+            fun credential_busy/0
+        )
+    ).
+
+stored_candidates(Home, Store, Profile, Endpoint) ->
+    credential_result(
+        albedo_settings_lock:with_lock(
+            Home,
+            fun() ->
+                case profile(Home, Profile) of
+                    {ok, #{<<"apiKey">> := <<_, _/binary>> = Key}} ->
+                        Id = albedo_key_accounts:label(Key),
+                        {ok, [
+                            {inline, Home, Store, Profile, #{
+                                <<"type">> => <<"key">>,
+                                <<"apiKey">> => Key,
+                                <<"endpoint">> => Endpoint,
+                                <<"label">> => Profile,
+                                <<"_albedo_account_id">> => Id,
+                                <<"limitedUntil">> => albedo_accounts:noted(Store, Id)
+                            }}
+                        ]};
+                    {ok, _} ->
+                        case stored_accounts(Home, Store) of
+                            {ok, Saved} ->
+                                Env = [
+                                    {environment, Home, Store, V}
+                                 || V <- albedo_key_accounts:env(Home, Store, Endpoint)
+                                ],
+                                {ok, Saved ++ Env};
+                            Error ->
+                                Error
+                        end;
+                    Error ->
+                        Error
+                end
+            end,
+            fun credential_busy/0
+        )
+    ).
+
+stored_value({inline, _, _, _, Value}) -> Value;
+stored_value({_, _, _, Value}) -> Value.
+stored_selected(Account) -> maps:get(<<"selected">>, stored_value(Account), false) =:= true.
+stored_public_id(Account) ->
+    case maps:get(<<"_albedo_account_id">>, stored_value(Account), <<>>) of
+        Id when is_binary(Id) -> Id;
+        _ -> <<>>
+    end.
+stored_until(Account, Meter) -> albedo_accounts:until_of(stored_value(Account), meter(Meter)).
+meter(none) -> undefined;
+meter({some, Name}) -> Name.
+
+stored_bound(Home, Profile, Stored) ->
+    credential_result(
+        case bound_values(Home, Profile, [stored_value(V) || V <- Stored]) of
+            {ok, Bound} -> {ok, [hd([S || S <- Stored, stored_value(S) =:= V]) || V <- Bound]};
+            Error -> Error
+        end
+    ).
+
+stored_order(Scope, Pairs, Session, Identity, Meter) ->
+    Indexed = [{stored_value(S), {S, V}} || {S, V} <- Pairs],
+    Ordered = albedo_accounts:order(
+        Scope,
+        [Raw || {Raw, _} <- Indexed],
+        Session,
+        fun(Raw) ->
+            {_, {_, Value}} = lists:keyfind(Raw, 1, Indexed),
+            Identity(Value)
+        end,
+        meter(Meter)
+    ),
+    [
+        begin
+            {_, Pair} = lists:keyfind(Raw, 1, Indexed),
+            Pair
+        end
+     || Raw <- Ordered
+    ].
+
+credential_busy() -> {error, <<"credential store is busy">>}.
+credential_result({error, Error}) when not is_binary(Error) ->
+    {error, <<"Credential store is unavailable">>};
+credential_result(Result) ->
+    Result.
+
+%% Read-only busy fallback. This does not acquire the lock again.
+stored_reread({stored, Home, Store, _} = Snapshot, Identity) ->
+    credential_result(
+        case accounts(creds_path(Home)) of
+            {ok, Data} ->
+                case locate(Snapshot, values(Data, Store), Identity) of
+                    {ok, Current} -> {ok, {stored, Home, Store, Current}};
+                    Error -> Error
+                end;
+            _ ->
+                {error, <<"Stored credentials are unreadable">>}
+        end
+    ).
+
+locate(Snapshot, Values, Identity) ->
+    Original = stored_value(Snapshot),
+    Expected = Identity(Original),
+    Id = stored_public_id(Snapshot),
+    Matches = [
+        V
+     || V <- Values,
+        (Id =:= <<>> orelse maps:get(<<"_albedo_account_id">>, V, <<>>) =:= Id),
+        Identity(V) =:= Expected
+    ],
+    case {Expected, Matches} of
+        {{ok, _}, [Current | _]} -> {ok, Current};
+        _ -> {error, <<"credential changed during refresh">>}
+    end.
+
+stored_renew({stored, Home, Store, _} = Snapshot, Identity, Update) ->
+    credential_result(
+        albedo_settings_lock:with_lock(
+            Home,
+            fun() ->
+                case stored_reread(Snapshot, Identity) of
+                    {ok, {stored, _, _, Current}} ->
+                        case Update(Current) of
+                            {ok, Encoded} ->
+                                case decode_patch(Encoded) of
+                                    {ok, Patch} ->
+                                        Updated = maps:merge(Current, Patch),
+                                        SameId =
+                                            maps:get(<<"_albedo_account_id">>, Current, undefined) =:=
+                                                maps:get(
+                                                    <<"_albedo_account_id">>, Updated, undefined
+                                                ),
+                                        case {SameId, Identity(Updated)} of
+                                            {true, {ok, _}} ->
+                                                case
+                                                    replace_current(Home, Store, Current, Updated)
+                                                of
+                                                    {ok, nil} ->
+                                                        {ok, {stored, Home, Store, Updated}};
+                                                    Error ->
+                                                        Error
+                                                end;
+                                            _ ->
+                                                {error, <<"Credential patch is invalid">>}
+                                        end;
+                                    Error ->
+                                        Error
+                                end;
+                            Error ->
+                                Error
+                        end;
+                    Error ->
+                        Error
+                end
+            end,
+            fun credential_busy/0
+        )
+    ).
+
+decode_patch(Encoded) ->
+    try json:decode(Encoded) of
+        Patch when is_map(Patch) -> {ok, Patch};
+        _ -> {error, <<"Credential patch is invalid">>}
+    catch
+        _:_ -> {error, <<"Credential patch is invalid">>}
+    end.
+
+%% Reread after the callback as it may call another operation reentrantly.
+%% Never recreate a row removed or replaced during that operation.
+replace_current(Home, Store, Current, Updated) ->
+    Path = creds_path(Home),
+    case accounts(Path) of
+        {ok, Data} ->
+            Original = maps:get(Store, Data, []),
+            All =
+                case is_list(Original) of
+                    true -> Original;
+                    false -> [Original]
+                end,
+            case lists:member(Current, All) of
+                false ->
+                    {error, <<"Account is unavailable or changed">>};
+                true when Current =:= Updated -> {ok, nil};
+                true ->
+                    Replaced = [
+                        case V =:= Current of
+                            true -> Updated;
+                            false -> V
+                        end
+                     || V <- All
+                    ],
+                    Kept =
+                        case is_list(Original) of
+                            true -> Replaced;
+                            false -> hd(Replaced)
+                        end,
+                    case put_accounts(Path, Data#{Store => Kept}) of
+                        ok -> {ok, nil};
+                        _ -> {error, <<"could not persist refreshed credential">>}
+                    end
+            end;
+        _ ->
+            {error, <<"Stored credentials are unreadable">>}
+    end.
+
+%% Metadata may change after selection, but identity and consumed material may
+%% not. This guard does not accept a newly refreshed token for an old attempt.
+same_material(Original, Current) ->
+    Fields = [
+        <<"_albedo_account_id">>,
+        <<"type">>,
+        <<"accountId">>,
+        <<"accountUserId">>,
+        <<"email">>,
+        <<"access">>,
+        <<"refresh">>,
+        <<"apiKey">>,
+        <<"token">>,
+        <<"endpoint">>,
+        <<"projectId">>,
+        <<"orgId">>,
+        <<"server">>,
+        <<"endpointsApi">>
+    ],
+    maps:with(Fields, Original) =:= maps:with(Fields, Current).
+
+stored_mark({environment, _, Store, Original}, Until, _) ->
+    case maps:get(<<"_albedo_account_id">>, Original, <<>>) of
+        <<"env:", Variable/binary>> ->
+            case os:getenv(binary_to_list(Variable)) of
+                Value when is_list(Value) ->
+                    note_exact(Store, Original, unicode:characters_to_binary(Value), Until);
+                _ ->
+                    {error, <<"Account is unavailable or changed">>}
+            end;
+        _ ->
+            {error, <<"Account is unavailable or changed">>}
+    end;
+stored_mark({inline, Home, Store, Profile, Original}, Until, _) ->
+    credential_result(
+        albedo_settings_lock:with_lock(
+            Home,
+            fun() ->
+                case profile(Home, Profile) of
+                    {ok, Current} ->
+                        note_exact(Store, Original, maps:get(<<"apiKey">>, Current, <<>>), Until);
+                    Error ->
+                        Error
+                end
+            end,
+            fun credential_busy/0
+        )
+    );
+stored_mark({stored, Home, Store, Original}, Until, Meter) ->
+    credential_result(
+        case
+            albedo_accounts:mark_exact(
+                creds_path(Home),
+                Store,
+                fun(Current) -> same_material(Original, Current) end,
+                Until,
+                meter(Meter)
+            )
+        of
+            {ok, _} -> {ok, nil};
+            Error -> Error
+        end
+    ).
+
+note_exact(Store, Original, Current, Until) ->
+    case Current =:= maps:get(<<"apiKey">>, Original, undefined) of
+        true ->
+            albedo_accounts:note(Store, maps:get(<<"_albedo_account_id">>, Original), Until),
+            {ok, nil};
+        false ->
+            {error, <<"Account is unavailable or changed">>}
+    end.
+
+stored_expire({stored, Home, Store, Original}) ->
+    credential_result(
+        albedo_settings_lock:with_lock(
+            Home,
+            fun() ->
+                case accounts(creds_path(Home)) of
+                    {ok, Data} ->
+                        case [V || V <- values(Data, Store), same_material(Original, V)] of
+                            [Current | _] ->
+                                replace_current(Home, Store, Current, Current#{<<"expires">> => 0});
+                            [] ->
+                                {error, <<"Account is unavailable or changed">>}
+                        end;
+                    _ ->
+                        {error, <<"Stored credentials are unreadable">>}
+                end
+            end,
+            fun credential_busy/0
+        )
+    );
+stored_expire(_) ->
+    {ok, nil}.
 
 %% The accounts by store key. A creds.json not yet written reads as enoent.
 accounts(Path) -> section(Path, <<"accounts">>).
@@ -69,6 +395,17 @@ config(Home) ->
         fun() -> config_locked(Home) end,
         fun() -> {error, busy} end
     ).
+
+%% Typed consumers decode the snapshot; legacy flat configs have no named profile.
+profile(Home, Name) ->
+    case config(Home) of
+        {ok, #{<<"providers">> := Profiles}} when is_map(Profiles) ->
+            {ok, maps:get(Name, Profiles, #{})};
+        {ok, _} ->
+            {ok, #{}};
+        _ ->
+            {error, <<"Provider profile is unavailable">>}
+    end.
 
 config_locked(Home) ->
     case read(config_path(Home)) of
@@ -374,30 +711,6 @@ oauth(Data, Key) ->
 put_values(Data, Key, []) -> maps:remove(Key, Data);
 put_values(Data, Key, [One]) -> Data#{Key => One};
 put_values(Data, Key, Many) -> Data#{Key => Many}.
-
-expire_access(Path, Key, Access) ->
-    albedo_settings_lock:with_lock(
-        filename:dirname(Path),
-        fun() ->
-            case accounts(Path) of
-                {ok, #{Key := Stored} = Data} ->
-                    Expire = fun
-                        (#{<<"access">> := A} = V) when A =:= Access -> V#{<<"expires">> => 0};
-                        (V) -> V
-                    end,
-                    Updated =
-                        case Stored of
-                            List when is_list(List) -> lists:map(Expire, List);
-                            One -> Expire(One)
-                        end,
-                    (Updated =/= Stored) andalso put_accounts(Path, Data#{Key => Updated}),
-                    nil;
-                _ ->
-                    nil
-            end
-        end,
-        fun() -> nil end
-    ).
 
 %% A profile's explicit public account identity confines this transport to that
 %% account. No matching credential is an error rather than a silent fallback.

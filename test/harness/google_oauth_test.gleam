@@ -1,4 +1,8 @@
 // A refresh moves a stored token, so it is checked against a local token endpoint rather than a scripted model turn.
+import albedo/harness/credentials
+import albedo/harness/google_oauth
+import gleam/dynamic/decode
+import gleam/result
 import gleam/string
 import gleeunit/should
 
@@ -9,6 +13,37 @@ const other =
   "{\"type\":\"oauth\",\"access\":\"keep\",\"refresh\":\"r2\",\"expires\":0,\"email\":\"b@example.com\"}"
 
 const fresh = "99999999999999"
+
+/// The existing loopback fixture supplies only a private home and local URL.
+pub fn refresh_saved(home: String, url: String) -> Result(String, String) {
+  let decoder = {
+    use tokens <- decode.then(google_oauth.decoder())
+    use email <- decode.optional_field("email", "", decode.string)
+    decode.success(#(tokens, email))
+  }
+  let assert Ok([account, ..]) =
+    credentials.accounts(home, "google-colab", decoder)
+  google_oauth.renew(
+    google_oauth.App("Google Colab", "id", "secret", url),
+    account,
+    decoder,
+    fn(value) {
+      case value.1 {
+        "" -> value.0.refresh
+        email -> email
+      }
+    },
+    fn(value) { value.0 },
+    fn(value, tokens) { #(tokens, value.1) },
+    fn(value) {
+      case value.0.access != "" && value.0.refresh != "" {
+        True -> Ok(Nil)
+        False -> Error("invalid")
+      }
+    },
+  )
+  |> result.map(fn(value) { credentials.value(value).0.access })
+}
 
 fn accounts(items: List(String)) -> String {
   "[" <> string.join(items, ",") <> "]"
@@ -52,6 +87,19 @@ pub fn an_account_without_a_refresh_token_is_invalid_test() -> Nil {
       #(200, "{}"),
     )
   result |> should.equal(Error("invalid"))
+}
+
+pub fn malformed_expiry_is_retained_without_attempting_an_exchange_test() -> Nil {
+  let #(result, stored, form) =
+    refresh(
+      accounts([
+        string.replace(stale, "\"expires\":0", "\"expires\":\"invalid\""),
+      ]),
+      #(200, "{}"),
+    )
+  result |> should.be_error
+  form |> should.equal("no request")
+  string.contains(stored, "\"access\":\"old\"") |> should.be_true
 }
 
 pub fn colab_uses_the_selected_account_and_names_its_email_test() -> Nil {

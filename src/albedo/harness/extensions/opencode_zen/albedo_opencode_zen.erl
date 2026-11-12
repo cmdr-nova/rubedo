@@ -1,6 +1,5 @@
 -module(albedo_opencode_zen).
-%% OpenCode Zen provider: live /models discovery, API-key
-%% resolution, and the OpenCode client identity its free tier asks for.
+%% The OpenCode client identity Zen's free tier asks for.
 %%
 %% Zen answers a `-free` model only for a request shaped like the one OpenCode
 %% ships: the user agent its binary launches with, its session and project
@@ -9,17 +8,11 @@
 %% with the profile's own key and none of that.
 
 -export([
-    models/2,
-    access/2,
     session/1,
     project/1,
     user_agent/0,
     free/1
 ]).
-
--define(DEFAULT_BASE_URL, <<"https://opencode.ai/zen/v1">>).
--define(FETCH_TIMEOUT_MS, 10000).
--define(CONNECT_TIMEOUT_MS, 5000).
 
 %% OpenCode's own client identity. Its binary launches with
 %% `--user-agent=opencode/<channel>/<version>/<artifact>`, and the channel,
@@ -81,90 +74,6 @@ base62(_Digest, 0, Acc) ->
 base62(<<Byte, Rest/binary>>, Count, Acc) ->
     Char = binary:at(?ALPHABET, Byte rem 62),
     base62(Rest, Count - 1, <<Acc/binary, Char>>).
-
-%% ---- credentials --------------------------------------------------------
-
-%% The profile's endpoint and key. A blank endpoint falls back to the default
-%% gateway and a blank key to the environment. A blank key is not an error:
-%% the free tier authenticates with the literal key OpenCode sends, so a
-%% profile that only wants free models needs no credential at all.
-access(Home0, Profile0) ->
-    Home = text(Home0),
-    Profile = binary(Profile0),
-    {BaseUrl, Key} = profile_settings(Home, Profile),
-    {ok, {
-        resolve_base_url(BaseUrl),
-        case Key of
-            <<>> -> env_key();
-            _ -> Key
-        end
-    }}.
-
-env_key() ->
-    first_nonempty([env("OPENCODE_ZEN_API_KEY"), env("OPENCODE_API_KEY")]).
-
-env(Name) ->
-    case os:getenv(Name) of
-        Value when is_list(Value), Value =/= "" -> unicode:characters_to_binary(string:trim(Value));
-        _ -> <<>>
-    end.
-
-first_nonempty([]) -> <<>>;
-first_nonempty([<<_, _/binary>> = Value | _]) -> Value;
-first_nonempty([_ | Rest]) -> first_nonempty(Rest).
-
-profile_settings(Home, Profile) ->
-    case albedo_credentials:config(Home) of
-        {ok, #{<<"providers">> := #{Profile := P}}} when is_map(P) ->
-            {maps:get(<<"baseUrl">>, P, <<>>), maps:get(<<"apiKey">>, P, <<>>)};
-        _ ->
-            {<<>>, <<>>}
-    end.
-
-%% The gateway's own root. `/zen/v1` serves both the catalog and inference,
-%% and the `/inference/openai/v1` path a member's console config names is the
-%% same gateway, so it is rewritten to one endpoint.
-resolve_base_url(<<>>) ->
-    case env("OPENCODE_ZEN_BASE_URL") of
-        <<>> -> ?DEFAULT_BASE_URL;
-        Url -> resolve_base_url(Url)
-    end;
-resolve_base_url(Url) when is_binary(Url) ->
-    case string:trim(Url, trailing, "/") of
-        <<"https://opencode.ai/inference/openai/v1">> -> ?DEFAULT_BASE_URL;
-        <<"https://opencode.ai/inference/openai">> -> ?DEFAULT_BASE_URL;
-        Trimmed -> Trimmed
-    end.
-
-%% ---- models catalog -----------------------------------------------------
-
-%% The status and body of Zen's /models at Endpoint; catalog.gleam reads the
-%% ids from it and the host caches them (albedo_model_lists).
-models(_Home, Endpoint) ->
-    fetch_models(binary(Endpoint), <<>>).
-
-%% Live GET to ${BaseUrl}/models. The catalog is public, so it answers without
-%% a credential, as OpenCode asks it.
-fetch_models(BaseUrl0, ApiKey0) ->
-    BaseUrl = text(BaseUrl0),
-    Url = string:trim(BaseUrl, trailing, "/") ++ "/models",
-    Auth =
-        case text(ApiKey0) of
-            "" -> [];
-            Key -> [{"authorization", "Bearer " ++ Key}]
-        end,
-    Headers =
-        Auth ++
-            [
-                {"accept", "application/json"},
-                {"user-agent", binary_to_list(user_agent())}
-            ],
-    case albedo_http:get(Url, Headers, ?FETCH_TIMEOUT_MS, ?CONNECT_TIMEOUT_MS) of
-        {ok, {Status, _, Body}} ->
-            {ok, {Status, Body}};
-        {error, Reason} ->
-            {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}
-    end.
 
 text(Val) when is_binary(Val) -> unicode:characters_to_list(Val);
 text(Val) when is_list(Val) -> Val.

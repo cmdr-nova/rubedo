@@ -1,0 +1,492 @@
+//// ChatGPT subscription policy. The shared credential SDK owns guarded storage.
+
+import albedo/clock
+import albedo/harness/credentials
+import albedo/harness/http
+import albedo/harness/oauth
+import albedo/harness/rotation
+import albedo/harness/usage_feed
+import albedo/text_scalars
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/float
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+pub type Account {
+  Account(
+    access: String,
+    refresh: String,
+    expires: Option(Int),
+    account_id: String,
+    user_id: String,
+    email: String,
+  )
+}
+
+fn text() -> decode.Decoder(String) {
+  decode.one_of(decode.string, [decode.success("")])
+}
+
+/// Permissive fields for legacy stored accounts shown by /login.
+pub fn fields() -> decode.Decoder(Account) {
+  use access <- decode.optional_field("access", "", text())
+  use refresh <- decode.optional_field("refresh", "", text())
+  use expires <- decode.optional_field(
+    "expires",
+    Some(0),
+    decode.one_of(decode.map(decode.int, Some), [decode.success(None)]),
+  )
+  use id <- decode.optional_field("accountId", "", text())
+  use user <- decode.optional_field("accountUserId", "", text())
+  use email <- decode.optional_field("email", "", text())
+  decode.success(Account(access, refresh, expires, id, user, email))
+}
+
+pub fn decoder() -> decode.Decoder(Account) {
+  use kind <- decode.field("type", decode.string)
+  case kind {
+    "oauth" -> fields()
+    _ ->
+      decode.failure(
+        Account("", "", None, "", "", ""),
+        "Codex OAuth credential",
+      )
+  }
+}
+
+fn first(values: List(String)) -> String {
+  list.find(values, fn(value) { value != "" }) |> result.unwrap("")
+}
+
+pub fn identity(value: Account) -> String {
+  let #(id, user, _, _) = claims(value.access)
+  first([
+    user,
+    value.user_id,
+    id,
+    value.account_id,
+    string.lowercase(value.email),
+    case value.refresh {
+      "" -> ""
+      refresh -> credentials.fingerprint(refresh)
+    },
+  ])
+}
+
+pub fn account_id(value: Account) -> String {
+  let #(id, _, _, _) = claims(value.access)
+  first([id, value.account_id])
+}
+
+pub fn email(value: Account) -> String {
+  let #(_, _, email, _) = claims(value.access)
+  first([email, string.lowercase(value.email)])
+}
+
+pub fn plan(value: Account) -> String {
+  let #(_, _, _, plan) = claims(value.access)
+  plan
+}
+
+/// JWT parsing is a native binary/base64 capability, not account selection.
+@external(erlang, "albedo_openai_auth", "claims")
+fn claims(token: String) -> #(String, String, String, String)
+
+pub fn public_email(value: Dynamic) -> String {
+  decode.run(value, fields()) |> result.map(email) |> result.unwrap("")
+}
+
+fn valid(value: Account) -> Bool {
+  value.access != ""
+  && value.refresh != ""
+  && option.is_some(value.expires)
+  && account_id(value) != ""
+}
+
+pub fn select(
+  home: String,
+  session: String,
+  profile: String,
+) -> Result(credentials.Stored(Account), String) {
+  use values <- result.try(
+    credentials.accounts(home, "openai-codex", decoder())
+    |> result.replace_error(signed_out),
+  )
+  use values <- result.try(credentials.bound(home, profile, values))
+  choose(credentials.order("codex", values, session, identity, None), session)
+}
+
+const signed_out =
+  "Codex is not authenticated; run /login and add a ChatGPT account"
+
+fn choose(
+  values: List(credentials.Stored(Account)),
+  session: String,
+) -> Result(credentials.Stored(Account), String) {
+  case values {
+    [] -> Error(signed_out)
+    [value, ..rest] ->
+      case valid(credentials.value(value)) {
+        False -> choose(rest, session)
+        True ->
+          case renew(value) {
+            Error(_) -> choose(rest, session)
+            Ok(ready) -> {
+              credentials.remember(
+                "codex",
+                session,
+                identity(credentials.value(ready)),
+              )
+              Ok(ready)
+            }
+          }
+      }
+  }
+}
+
+pub fn renew(
+  stored: credentials.Stored(Account),
+) -> Result(credentials.Stored(Account), String) {
+  case
+    option.unwrap(credentials.value(stored).expires, 0)
+    > clock.system_ms() + 60_000
+  {
+    True -> Ok(stored)
+    False -> {
+      let renewed =
+        credentials.renew(stored, decoder(), identity, encode, fn(current) {
+          case
+            valid(current),
+            option.unwrap(current.expires, 0) > clock.system_ms() + 60_000
+          {
+            False, _ -> Error("stored Codex credential is invalid")
+            True, True -> Ok(current)
+            True, False ->
+              case current.refresh == credentials.value(stored).refresh {
+                True -> refresh(current)
+                False -> Error("Codex credential changed during refresh")
+              }
+          }
+        })
+      case renewed {
+        Error("credential store is busy") -> {
+          use current <- result.try(credentials.reread(
+            stored,
+            decoder(),
+            identity,
+          ))
+          let value = credentials.value(current)
+          case
+            valid(value)
+            && option.unwrap(value.expires, 0) > clock.system_ms() + 60_000
+          {
+            True -> Ok(current)
+            False -> renewed
+          }
+        }
+        _ -> renewed
+      }
+    }
+  }
+}
+
+pub const client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
+
+fn post(fields: List(#(String, String))) -> Result(#(Int, BitArray), String) {
+  http.post_form(
+    "https://auth.openai.com/api/accounts/oauth/token",
+    [#("accept", "application/json")],
+    fields,
+    http.Timeouts(15_000, 10_000),
+  )
+}
+
+fn refresh(previous: Account) -> Result(Account, String) {
+  case
+    post([
+      #("grant_type", "refresh_token"),
+      #("refresh_token", previous.refresh),
+      #("client_id", client_id),
+    ])
+  {
+    Ok(#(200, body)) -> parse_refresh(body, previous)
+    Ok(#(status, _)) ->
+      Error("Codex token refresh failed (" <> int.to_string(status) <> ")")
+    Error(_) -> Error("Codex token refresh failed")
+  }
+}
+
+pub fn parse_refresh(
+  body: BitArray,
+  previous: Account,
+) -> Result(Account, String) {
+  let decoder = {
+    use access <- decode.field("access_token", decode.string)
+    use refresh <- decode.optional_field("refresh_token", "", text())
+    use seconds <- decode.field("expires_in", decode.int)
+    decode.success(#(access, refresh, seconds))
+  }
+  use payload <- result.try(
+    json.parse_bits(body, decode.dynamic)
+    |> result.replace_error("Codex token refresh response is invalid"),
+  )
+  case decode.run(payload, decoder) {
+    Ok(#(access, refresh, seconds)) if access != "" && seconds > 0 -> {
+      let #(id, user, email, _) = claims(access)
+      let value =
+        Account(
+          access,
+          first([refresh, previous.refresh]),
+          Some(clock.system_ms() + seconds * 1000),
+          first([id, previous.account_id]),
+          first([user, previous.user_id]),
+          first([email, previous.email]),
+        )
+      case value.refresh != "" && account_id(value) != "" {
+        True -> Ok(value)
+        False -> Error("refreshed Codex token has no account identity")
+      }
+    }
+    _ -> Error("Codex token refresh response is incomplete")
+  }
+}
+
+pub fn exchange(
+  code: String,
+  verifier: String,
+  redirect: String,
+) -> Result(Account, String) {
+  case
+    post([
+      #("grant_type", "authorization_code"),
+      #("client_id", client_id),
+      #("code", code),
+      #("code_verifier", verifier),
+      #("redirect_uri", redirect),
+    ])
+  {
+    Ok(#(200, body)) -> {
+      // Code exchange accepts numeric expiry, unlike refresh's integer expiry.
+      let decoder = {
+        use access <- decode.field("access_token", decode.string)
+        use refresh <- decode.field("refresh_token", decode.string)
+        use seconds <- decode.field(
+          "expires_in",
+          decode.one_of(decode.float, [decode.map(decode.int, int.to_float)]),
+        )
+        use token <- decode.optional_field("id_token", "", text())
+        decode.success(#(access, refresh, seconds, token))
+      }
+      case json.parse_bits(body, decoder) {
+        Ok(#(access, refresh, seconds, token))
+          if access != "" && refresh != "" && seconds >. 0.0
+        -> {
+          let #(id, user, email, _) = claims(access)
+          let #(fallback_id, fallback_user, fallback_email, _) = claims(token)
+          let value =
+            Account(
+              access,
+              refresh,
+              Some(clock.system_ms() + float.round(seconds *. 1000.0)),
+              first([id, fallback_id]),
+              first([user, fallback_user]),
+              first([email, fallback_email]),
+            )
+          case value.account_id {
+            "" -> Error("codex token has no ChatGPT account id")
+            _ -> Ok(value)
+          }
+        }
+        _ -> Error("codex token exchange response is incomplete")
+      }
+    }
+    Ok(#(status, body)) -> {
+      let detail =
+        bit_array.to_string(body)
+        |> result.unwrap("")
+        |> text_scalars.take(4096)
+        |> string.trim
+      Error(
+        "codex token exchange failed ("
+        <> int.to_string(status)
+        <> ")"
+        <> case detail {
+          "" -> ""
+          _ -> ": " <> detail
+        },
+      )
+    }
+    Error(_) -> Error("codex token exchange failed")
+  }
+}
+
+pub fn encode(value: Account) -> json.Json {
+  json.object([
+    #("type", json.string("oauth")),
+    #("access", json.string(value.access)),
+    #("refresh", json.string(value.refresh)),
+    #("expires", json.int(option.unwrap(value.expires, 0))),
+    #("accountId", json.string(value.account_id)),
+    ..list.filter_map(
+      [#("accountUserId", value.user_id), #("email", value.email)],
+      fn(field) {
+        case field.1 {
+          "" -> Error(Nil)
+          text -> Ok(#(field.0, json.string(text)))
+        }
+      },
+    )
+  ])
+}
+
+pub fn quota(home: String) -> List(#(String, json.Json)) {
+  credentials.accounts(home, "openai-codex", decoder())
+  |> result.unwrap([])
+  |> list.filter(fn(stored) { credentials.value(stored).access != "" })
+  |> list.map(fn(stored) {
+    let ready = case valid(credentials.value(stored)) {
+      True -> renew(stored) |> result.unwrap(stored)
+      False -> stored
+    }
+    let value = credentials.value(ready)
+    #(
+      first([
+        email(value),
+        account_id(value),
+        case value.refresh {
+          "" -> ""
+          refresh -> credentials.fingerprint(refresh)
+        },
+      ]),
+      usage_feed.oauth_credential(
+        value.access,
+        [#("accountId", value.account_id), #("email", value.email)],
+        [],
+      ),
+    )
+  })
+  |> list.filter(fn(entry) { entry.0 != "" })
+}
+
+pub fn limited(
+  home: String,
+  profile: String,
+  stored: credentials.Stored(Account),
+  body: String,
+) -> Result(rotation.Limited, String) {
+  use #(until, lasting) <- result.try(usage_limit(body, clock.system_ms()))
+  use _ <- result.try(credentials.mark(stored, until, None))
+  use values <- result.try(credentials.accounts(home, "openai-codex", decoder()))
+  use bound <- result.try(credentials.bound(home, profile, values))
+  let next =
+    credentials.order("codex", bound, "", identity, None)
+    |> list.find(fn(value) {
+      identity(credentials.value(value)) != identity(credentials.value(stored))
+      && credentials.until(value, None) <= clock.system_ms()
+    })
+    |> result.map(fn(value) { describe(credentials.value(value)) })
+    |> result.unwrap("")
+  Ok(rotation.Limited(
+    describe(credentials.value(stored)),
+    oauth.local_time(until),
+    next,
+    lasting,
+  ))
+}
+
+fn describe(value: Account) -> String {
+  let name = first([email(value), account_id(value), "another ChatGPT account"])
+  case plan(value) {
+    "" -> name
+    plan -> name <> " (" <> plan <> ")"
+  }
+}
+
+pub fn usage_limit(body: String, now: Int) -> Result(#(Int, Bool), String) {
+  let field = fn(path) {
+    json.parse(body, decode.at(path, decode.string)) |> result.unwrap("")
+  }
+  let seconds = fn(path) {
+    json.parse(body, decode.at(path, decode.int)) |> result.unwrap(0)
+  }
+  case field(["error", "type"]) {
+    "usage_limit_reached" | "usage_not_included" -> {
+      let at = seconds(["error", "resets_at"]) * 1000
+      let remaining = seconds(["error", "resets_in_seconds"])
+      Ok(#(
+        case at > now, remaining > 0 {
+          True, _ -> at
+          False, True -> now + remaining * 1000
+          _, _ -> now + 900_000
+        },
+        True,
+      ))
+    }
+    "rate_limit_exceeded" -> {
+      // Baseline reads this field at the response root for rate limits.
+      let remaining = seconds(["resets_in_seconds"])
+      Ok(#(
+        now
+          + case remaining > 0 {
+          True -> remaining * 1000
+          False -> 30_000
+        },
+        False,
+      ))
+    }
+    _ ->
+      case
+        field(["error", "code"]) == "rate_limit_exceeded"
+        || string.contains(string.lowercase(field(["detail"])), "rate limit")
+      {
+        True -> Ok(#(now + 30_000, False))
+        False -> Error("not_usage_limit")
+      }
+  }
+}
+
+/// Revoke and profile-pruning remain one journaled native transaction.
+pub fn revoke(
+  home: String,
+  stored: credentials.Stored(Account),
+) -> Result(String, String) {
+  let value = credentials.value(stored)
+  revoke_snapshot(
+    home,
+    credentials.public_id(stored),
+    value.access,
+    value.refresh,
+  )
+}
+
+@external(erlang, "albedo_openai_auth", "codex_revoke")
+fn revoke_snapshot(
+  home: String,
+  public_id: String,
+  access: String,
+  refresh: String,
+) -> Result(String, String)
+
+pub fn explicit(home: String, profile: String) -> Bool {
+  case profile {
+    "" -> True
+    _ ->
+      credentials.profile(home, profile, {
+        let present =
+          decode.one_of(
+            decode.map(decode.optional(decode.string), option.is_some),
+            [decode.success(True)],
+          )
+        use pin <- decode.optional_field("accountId", False, present)
+        use rotation <- decode.optional_field("accountIds", False, present)
+        decode.success(pin || rotation)
+      })
+      |> result.unwrap(False)
+  }
+}

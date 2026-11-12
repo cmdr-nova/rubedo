@@ -3,7 +3,7 @@
 %% effort levels. A model Anthropic releases reaches the picker without an
 %% albedo update.
 -module(albedo_claude_models).
--export([read/1, write/2, api_key/1]).
+-export([read/1, write/2]).
 
 -define(CATALOG, "claude-models.json").
 %% The cache as JSON text for the Gleam decoder.
@@ -17,24 +17,6 @@ write(Home, Encoded) ->
     case albedo_credentials:write(path(Home), Encoded) of
         ok -> {ok, nil};
         _ -> {error, <<"could not save the Claude model list">>}
-    end.
-
-%% The Console key of the first claude profile that sets one.
-api_key(Home) ->
-    case albedo_credentials:config(Home) of
-        {ok, #{<<"providers">> := Providers}} when is_map(Providers) ->
-            case
-                [
-                    Key
-                 || {_, #{<<"extension">> := <<"claude">>, <<"apiKey">> := <<_, _/binary>> = Key}} <-
-                        lists:sort(maps:to_list(Providers))
-                ]
-            of
-                [Key | _] -> {ok, Key};
-                [] -> {error, nil}
-            end;
-        _ ->
-            {error, nil}
     end.
 
 path(Home) -> filename:join(text(Home), ?CATALOG).

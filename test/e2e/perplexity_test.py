@@ -386,6 +386,56 @@ class PerplexityTests(unittest.TestCase):
         self.ask(app)
         self.assertEqual(provider.requests[0]["authorization"], f"Bearer {KEY}")
 
+    # exclusive: the daemon environment and profile have no saved key
+    @exclusive
+    def test_direct_environment_fallback_attributes_a_lasting_limit(self):
+        def prepare(app):
+            app.env["PERPLEXITY_API_KEY"] = "  environment-fixture-key  "
+
+        app, provider = self.start(
+            [error(429, "insufficient_quota")], key=False, prepare=prepare
+        )
+        session = self.ask(app)
+        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(
+            provider.requests[0]["authorization"], "Bearer environment-fixture-key"
+        )
+        with app.api(f"/sessions/{session}/context?view=requests") as response:
+            rows = json.load(response)["items"]
+        self.assertEqual(rows[-1]["http_status"], 429)
+        self.assertEqual(rows[-1]["account_id"], "$PERPLEXITY_API_KEY")
+        # The loopback endpoint cannot discover the catalog variable, which is
+        # why this request takes the direct fallback. A catalog-endpoint profile
+        # makes that same environment account visible in the auth projection.
+        route = "/settings?group=providers"
+        with app.api(route) as response:
+            revision = response.headers["ETag"]
+        with app.api(
+            route,
+            {
+                "profiles": {
+                    "env-observer": {
+                        "extension": "perplexity",
+                        "endpoint": "https://api.perplexity.ai/v1",
+                        "model": MODEL,
+                        "protocol": "responses",
+                    }
+                }
+            },
+            method="PATCH",
+            headers={"If-Match": revision},
+        ) as response:
+            response.read()
+        with app.api("/auth") as response:
+            accounts = json.load(response)["accounts"]
+        account = next(row for row in accounts if row["id"] == "env:PERPLEXITY_API_KEY")
+        self.assertIsNotNone(account["limited_until"])
+        for name in ("creds.json", "config.json"):
+            path = app.home / name
+            self.assertNotIn(
+                "environment-fixture-key", path.read_text() if path.exists() else ""
+            )
+
     def test_a_tool_call_replays_beside_its_result(self):
         app, provider = self.start([python("print(6 * 7)"), text("it is 42")])
         self.ask(app, "multiply")

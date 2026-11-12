@@ -9,7 +9,6 @@ only the models the account may actually pick.
 The sign-in writes the daemon's own creds, so the class is exclusive.
 """
 
-import atexit
 import json
 import time
 import unittest
@@ -18,9 +17,12 @@ import urllib.parse
 from github_copilot_support import ACCESS_TOKEN, COPILOT_TOKEN, Github
 from harness import (
     Albedo,
+    daemon_resource,
     Provider,
     Reply,
     exclusive_class,
+    exclusive,
+    error,
     operation_id,
     text,
 )
@@ -141,25 +143,13 @@ def anthropic_events(answer, billing=None):
     ]
 
 
-# One fake GitHub per test process, so every test in this file prepares the
-# daemon with the same hosts: the runner runs test cases one at a time, never a
-# class's fixtures.
-_github = None
-
-
-def github():
-    global _github
-    if _github is None:
-        _github = Github().start()
-        atexit.register(_github.stop)
-    return _github
-
-
 @exclusive_class
 class GithubCopilotTests(unittest.TestCase):
-    @property
-    def github(self):
-        return github()
+    def setUp(self) -> None:
+        self.github = daemon_resource("github", lambda: Github().start())
+        with self.github.lock:
+            self.github.seen.clear()
+            self.github.authorized = False
 
     def start(self, model, replies, *, token="github-fixture-seed"):
         """A Copilot profile pinned at `model` over a scripted Copilot API."""
@@ -454,6 +444,77 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertEqual(
             sorted(item["id"] for item in listed["items"]),
             sorted([CHAT_MODEL, RESPONSES_MODEL, MESSAGES_MODEL]),
+        )
+
+    @exclusive
+    def test_selected_oauth_reuses_its_minted_token_for_turns_and_catalog(self):
+        app, provider = self.start(
+            CHAT_MODEL, [text("first"), text("second")], token=None
+        )
+        github_token = "github-fixture-selected-oauth-cache"
+        app.store_secrets(
+            "accounts",
+            {
+                "github-copilot": [
+                    {"type": "key", "apiKey": "github-fixture-unselected-key"},
+                    {
+                        "type": "oauth",
+                        "access": github_token,
+                        "accountId": "chosen",
+                        "login": "chosen",
+                        "selected": True,
+                    },
+                ]
+            },
+        )
+        # Catalog and session creation can mint concurrently on a cold cache.
+        # Complete one catalog request before checking sequential cache reuse.
+        endpoint = urllib.parse.quote(provider.url, safe="")
+        with app.api(
+            f"/models?provider=github-copilot&endpoint={endpoint}"
+        ) as response:
+            self.assertTrue(json.load(response)["items"])
+        session = app.session()
+        self.ask(app, session, "first")
+        self.ask(app, session, "second")
+        exchanges = [
+            entry
+            for entry in self.github.requests("/copilot_internal/v2/token")
+            if entry["headers"].get("authorization") == f"token {github_token}"
+        ]
+        self.assertEqual(len(exchanges), 1, exchanges)
+        self.assertEqual(len(provider.requests), 2)
+        stored = json.loads((app.home / "creds.json").read_text())["accounts"][
+            "github-copilot"
+        ]
+        self.assertEqual(stored[1]["access"], github_token)
+        self.assertNotIn("token", stored[1])
+
+    @exclusive
+    def test_rejected_session_token_invalidates_the_github_exchange_cache(self):
+        github_token = "github-fixture-rejected-cache"
+        app, provider = self.start(
+            CHAT_MODEL, [error(401, "expired"), text("renewed")], token=github_token
+        )
+        endpoint = urllib.parse.quote(provider.url, safe="")
+        with app.api(
+            f"/models?provider=github-copilot&endpoint={endpoint}"
+        ) as response:
+            self.assertTrue(json.load(response)["items"])
+        session = app.session()
+        self.ask(app, session, "first")
+        # The fake exchange returns the same session token. Rotation refuses to
+        # resend it, but the exchange must still have been invalidated.
+        exchanges = [
+            entry
+            for entry in self.github.requests("/copilot_internal/v2/token")
+            if entry["headers"].get("authorization") == f"token {github_token}"
+        ]
+        self.assertEqual(len(exchanges), 2, exchanges)
+        self.ask(app, session, "second")
+        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(
+            provider.requests[-1]["headers"]["authorization"], f"Bearer {COPILOT_TOKEN}"
         )
 
     def test_a_pasted_github_token_is_saved_as_a_key_account_and_serves(self):

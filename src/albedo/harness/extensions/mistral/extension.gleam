@@ -8,11 +8,15 @@
 //// API itself publishes.
 
 import albedo/harness/extension
+import albedo/harness/extensions/mistral/accounts
 import albedo/harness/extensions/mistral/wire
 import albedo/harness/extensions/models/extension as models
+import albedo/harness/key_accounts
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/harness/settings
+import albedo/openai_api
+import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -70,17 +74,7 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session)
   use client <- result.map(pool.current())
-  rotation.upstream(
-    client.connection.base_url,
-    client.connection.protocol,
-    pool,
-    client,
-    fn(_, error) { explain(error) },
-    fn(client) {
-      native_label(context.home, context.profile, client.connection.api_key)
-    },
-    types.any_images,
-  )
+  key_accounts.upstream(pool, client, explain)
 }
 
 /// The profile's own key, pinned account or rotation, else the saved or
@@ -89,31 +83,24 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
-) -> rotation.Pool(wire.Client) {
+) -> rotation.Pool(key_accounts.Connection) {
   let session = case string.trim(session) {
     "" -> "albedo"
     id -> id
   }
-  rotation.Pool(
-    current: fn() {
-      use #(endpoint, key) <- result.map(native_access(home, profile, session))
-      wire.client(endpoint, key, session)
-    },
-    mark: fn(client, body) {
-      native_limited(
-        home,
-        profile,
-        client.connection.api_key,
-        rotation.key_lasting(body),
+  key_accounts.pool(
+    fn() { accounts.select(home, profile, session) },
+    fn(account) {
+      use endpoint <- result.map(accounts.endpoint(home, profile, account))
+      openai_api.client(
+        types.ChatCompletions,
+        endpoint,
+        key_accounts.key(account),
       )
-      |> rotation.mark_limit
     },
-    same: fn(a, b) {
-      a.connection.base_url == b.connection.base_url
-      && a.connection.api_key == b.connection.api_key
+    fn(client, request, on_event) {
+      wire.stream(wire.Client(client, session), request, on_event)
     },
-    stream: wire.stream,
-    reject: fn(_) { Nil },
   )
 }
 
@@ -165,7 +152,7 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   // An id models.dev's `mistral` namespace lacks needs no endpoint check, so a
   // turn on another provider's model does not load the native module.
   use found <- option.then(models.lookup_provider(provider_name, id))
-  use <- bool.guard(!native_serves(settings.home(), url), None)
+  use <- bool.guard(!accounts.serves(settings.home(), url), None)
   Some(
     extension.ModelInfo(
       ..found,
@@ -192,7 +179,7 @@ fn list_models(
         string.contains(id, kind)
       })
     })
-  case native_listing(home, url) {
+  case listing(home, url) {
     Ok(key) -> extension.Remote(key, fn() { models(home, url) }, fallback)
     Error(Nil) -> extension.Local(fallback)
   }
@@ -227,38 +214,25 @@ fn credential_text(credential: Dynamic, field: String) -> String {
   decode.run(credential, decode.at([field], decode.string)) |> result.unwrap("")
 }
 
-@external(erlang, "albedo_mistral", "access")
-fn native_access(
-  home: String,
-  profile: String,
-  session: String,
-) -> Result(#(String, String), String)
+fn listing(home: String, endpoint: String) -> Result(String, Nil) {
+  let endpoint = accounts.base_url(endpoint)
+  use key <- result.map(
+    accounts.discovery_key(home, endpoint) |> result.replace_error(Nil),
+  )
+  endpoint <> "\u{0000}" <> key
+}
 
-@external(erlang, "albedo_mistral", "limited")
-fn native_limited(
-  home: String,
-  profile: String,
-  key: String,
-  lasting: Bool,
-) -> Result(rotation.Limited, String)
-
-@external(erlang, "albedo_mistral", "label")
-fn native_label(home: String, profile: String, key: String) -> String
-
-@external(erlang, "albedo_mistral", "models")
-fn native_models(
+fn fetch_models(
   home: String,
   endpoint: String,
-) -> Result(#(Int, BitArray), String)
-
-@external(erlang, "albedo_mistral", "listing")
-fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
-
-@external(erlang, "albedo_mistral", "serves")
-fn native_serves(home: String, endpoint: String) -> Bool
+) -> Result(#(Int, BitArray), String) {
+  let endpoint = accounts.base_url(endpoint)
+  use key <- result.try(accounts.discovery_key(home, endpoint))
+  model_catalog.fetch(endpoint, key, "albedo", 10_000)
+}
 
 fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use #(status, body) <- result.try(native_models(home, endpoint))
+  use #(status, body) <- result.try(fetch_models(home, endpoint))
   case status {
     200 -> chat_model_ids(body)
     401 -> Error("Mistral refused the API key")

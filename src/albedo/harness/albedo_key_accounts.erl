@@ -1,6 +1,20 @@
 -module(albedo_key_accounts).
 %% Key credentials shared by compatible providers. Environment values are never persisted.
--export([env/3, label/1, resolve/3, at/2, limited/5, identity/1, providers/0]).
+-export([
+    env/3,
+    label/1,
+    resolve/3,
+    at/2,
+    identity/1,
+    providers/0,
+    fields/1,
+    remember/3,
+    environment/2,
+    resolve_checked/3,
+    stored_checked/2,
+    selected/1,
+    mark_selected/5
+]).
 
 %% The extensions whose API keys are stored as accounts, so one key can be
 %% pinned, rotated, or shared by several profiles. The client keeps its own
@@ -124,7 +138,8 @@ resolve(Home, Store, Profile) ->
                                     <<"endpoint">> => Endpoint,
                                     <<"label">> => Profile,
                                     <<"source">> => <<"inline">>,
-                                    <<"_albedo_account_id">> => label(Key)
+                                    <<"_albedo_account_id">> => label(Key),
+                                    <<"limitedUntil">> => albedo_accounts:noted(Store, label(Key))
                                 }
                             ]};
                         _ ->
@@ -158,27 +173,8 @@ at(Endpoint, Values) ->
 root(Url) when is_binary(Url) -> string:trim(Url, trailing, "/");
 root(_) -> <<>>.
 
-limited(Home, Store, Profile, Account, Lasting) ->
-    Until =
-        erlang:system_time(millisecond) +
-            case Lasting of
-                true -> 900000;
-                false -> 30000
-            end,
+summary(Home, Store, Profile, Account, Lasting, Until, Marked) ->
     Id = identity(Account),
-    Marked =
-        case maps:get(<<"source">>, Account, <<"saved">>) of
-            <<"saved">> ->
-                albedo_accounts:mark(
-                    albedo_credentials:creds_path(Home),
-                    Store,
-                    fun(V) -> identity(V) =:= Id end,
-                    Until
-                );
-            _ ->
-                albedo_accounts:note(Store, Id, Until),
-                {ok, []}
-        end,
     case Marked of
         {error, _} = Error ->
             Error;
@@ -200,3 +196,158 @@ limited(Home, Store, Profile, Account, Lasting) ->
                 {limited, maps:get(<<"label">>, Account, Id), albedo_accounts:local_time(Until),
                     Name, Lasting}}
     end.
+
+%% These adapters keep native maps and storage errors behind the typed seam.
+fields(Account) ->
+    try
+        Id = identity(Account),
+        Endpoint = maps:get(<<"endpoint">>, Account, <<>>),
+        Key = maps:get(<<"apiKey">>, Account),
+        Label = maps:get(<<"label">>, Account, Id),
+        true =
+            is_binary(Id) andalso is_binary(Endpoint) andalso is_binary(Key) andalso
+                is_binary(Label),
+        {ok, {Id, Endpoint, Key, Label}}
+    catch
+        _:_ -> {error, <<"Account credential is invalid">>}
+    end.
+
+remember(Store, Session, Id) ->
+    albedo_accounts:remember(Store, Session, Id),
+    nil.
+
+resolve_checked(Home, Store, Profile) ->
+    case normalize(resolve(Home, Store, Profile)) of
+        {ok, Values} -> validate_accounts(Values);
+        Error -> Error
+    end.
+
+%% Ordering calls identity/1, so validate every candidate before it runs.
+validate_accounts(Values) ->
+    case lists:all(fun(Value) -> element(1, fields(Value)) =:= ok end, Values) of
+        true -> {ok, Values};
+        false -> {error, <<"Account credential is invalid">>}
+    end.
+
+normalize({ok, _} = Ok) -> Ok;
+normalize({error, Message}) when is_binary(Message) -> {error, Message};
+normalize(_) -> {error, <<"Credential store is unavailable">>}.
+
+environment(Store, Var) ->
+    case os:getenv(binary_to_list(Var)) of
+        false ->
+            none;
+        Raw ->
+            Value = unicode:characters_to_binary(string:trim(Raw)),
+            case Value of
+                <<>> ->
+                    none;
+                _ ->
+                    Id = <<"env:", Var/binary>>,
+                    {some, #{
+                        <<"type">> => <<"key">>,
+                        <<"apiKey">> => Value,
+                        <<"endpoint">> => <<>>,
+                        <<"label">> => <<"$", Var/binary>>,
+                        <<"_albedo_account_id">> => Id,
+                        <<"source">> => <<"env">>,
+                        <<"limitedUntil">> => albedo_accounts:noted(Store, Id),
+                        <<"trimmed_env">> => true
+                    }}
+            end
+    end.
+
+mark_selected(Home, Store, Profile, Account, Lasting) ->
+    normalize(
+        albedo_settings_lock:with_lock(
+            Home,
+            fun() ->
+                Until =
+                    erlang:system_time(millisecond) +
+                        case Lasting of
+                            true -> 900000;
+                            false -> 30000
+                        end,
+                Id = identity(Account),
+                Key = maps:get(<<"apiKey">>, Account),
+                Endpoint = maps:get(<<"endpoint">>, Account, <<>>),
+                Marked =
+                    case maps:get(<<"source">>, Account, <<"saved">>) of
+                        <<"saved">> ->
+                            albedo_accounts:mark_exact(
+                                albedo_credentials:creds_path(Home),
+                                Store,
+                                fun(V) ->
+                                    maps:get(<<"type">>, V, undefined) =:= <<"key">> andalso
+                                        maps:get(<<"apiKey">>, V, undefined) =:= Key andalso
+                                        identity(V) =:= Id andalso
+                                        maps:get(<<"endpoint">>, V, <<>>) =:= Endpoint
+                                end,
+                                Until
+                            );
+                        <<"env">> ->
+                            <<"env:", Var/binary>> = Id,
+                            case os:getenv(binary_to_list(Var)) of
+                                false ->
+                                    {error, <<"Account is unavailable or changed">>};
+                                Raw ->
+                                    Current = unicode:characters_to_binary(Raw),
+                                    %% Direct fallback trims; catalog environment accounts retain raw values.
+                                    case
+                                        (case maps:get(<<"trimmed_env">>, Account, false) of
+                                            true -> unicode:characters_to_binary(string:trim(Raw));
+                                            false -> Current
+                                        end) =:= Key
+                                    of
+                                        true ->
+                                            albedo_accounts:note(Store, Id, Until),
+                                            {ok, []};
+                                        false ->
+                                            {error, <<"Account is unavailable or changed">>}
+                                    end
+                            end;
+                        <<"inline">> ->
+                            case resolve(Home, Store, Profile) of
+                                {ok, [Current]} ->
+                                    case
+                                        maps:get(<<"source">>, Current, <<>>) =:= <<"inline">> andalso
+                                            identity(Current) =:= Id andalso
+                                            maps:get(<<"apiKey">>, Current, undefined) =:= Key andalso
+                                            maps:get(<<"endpoint">>, Current, <<>>) =:= Endpoint
+                                    of
+                                        true ->
+                                            albedo_accounts:note(Store, Id, Until),
+                                            {ok, []};
+                                        false ->
+                                            {error, <<"Account is unavailable or changed">>}
+                                    end;
+                                _ ->
+                                    {error, <<"Account is unavailable or changed">>}
+                            end
+                    end,
+                summary(Home, Store, Profile, Account, Lasting, Until, Marked)
+            end,
+            fun() -> {error, <<"Credential store is busy">>} end
+        )
+    ).
+
+%% Reads snapshots only; providers keep their own endpoint and candidate policy.
+stored_checked(Home, Store) ->
+    normalize(
+        albedo_settings_store:with_lock(Home, fun() ->
+            Values =
+                case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
+                    {ok, Data} ->
+                        [
+                            V
+                         || #{<<"type">> := <<"key">>, <<"apiKey">> := <<_, _/binary>>} = V <-
+                                albedo_credentials:values(Data, Store)
+                        ];
+                    _ ->
+                        []
+                end,
+            validate_accounts(Values)
+        end)
+    ).
+
+selected(Account) -> maps:get(<<"selected">>, Account, false) =:= true.

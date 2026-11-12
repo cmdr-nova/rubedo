@@ -115,7 +115,6 @@ albedo_location
 albedo_memory
 albedo_models
 albedo_native
-albedo_openai
 albedo_openai_json
 albedo_openai_pool
 albedo_openai_transport

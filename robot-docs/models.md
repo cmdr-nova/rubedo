@@ -42,6 +42,13 @@ separately from the general catalog and applies success and failure expiry
 periods. Consumers must handle a missing or unavailable list. The
 [proxy](proxy.md) uses profile and catalog information when it lists models.
 
+OpenAI-compatible lists share
+[`catalog.ids`](../src/albedo/openai_api/catalog.gleam) for sorted, unique IDs.
+Providers retain eligibility, credential precedence, headers, timeouts, and HTTP
+status policy. The [ordinary HTTP client](../src/albedo/harness/http.gleam)
+preserves response headers for conditional catalog requests. Mixed-credential
+catalog reads do not establish model-session affinity.
+
 ## Related pages
 
 - [All topics](README.md)

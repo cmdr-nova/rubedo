@@ -42,7 +42,7 @@ class Github(ThreadingHTTPServer):
         threading.Thread(target=self.serve_forever, daemon=True).start()
         return self
 
-    def stop(self):
+    def close(self) -> None:
         self.shutdown()
         self.server_close()
 

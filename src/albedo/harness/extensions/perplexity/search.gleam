@@ -2,14 +2,14 @@
 //// the text that page held for the query. It answers no prose of its own, so
 //// the model's answer stands on the sources it is given.
 ////
-//// The key is the same one the Agent API uses (see `albedo_perplexity`), which
-//// is why the provider lives on the extension that owns Perplexity's sign-in.
+//// Credentials use `accounts.discovery_key`.
 
+import albedo/harness/extensions/perplexity/accounts
+import albedo/harness/http
 import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/text_scalars
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -47,7 +47,7 @@ pub fn section() -> settings.Section(String) {
 
 pub fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   let home = settings.home()
-  use key <- result.try(native_key(home))
+  use key <- result.try(accounts.discovery_key(home, ""))
   use endpoint <- result.try(settings.load_section(section()))
   let body =
     json.object([
@@ -55,14 +55,12 @@ pub fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       #("max_results", json.int(int.min(int.max(query.limit, 1), result_limit))),
       #("max_tokens_per_page", json.int(per_page_tokens)),
     ])
-  use #(status, _, reply) <- result.try(
-    post(
+  use #(status, reply) <- result.try(
+    http.post_json(
       string.remove_suffix(endpoint, "/") <> "/search",
       [#("authorization", "Bearer " <> key), #("accept", "application/json")],
-      "application/json",
-      json.to_string(body),
-      60_000,
-      10_000,
+      body,
+      http.Timeouts(60_000, 10_000),
     )
     |> result.replace_error("Perplexity could not be reached"),
   )
@@ -116,16 +114,3 @@ fn source_decoder() -> decode.Decoder(web_search.Source) {
   )
   decode.success(web_search.Source(title, url, string.trim(snippet), published))
 }
-
-@external(erlang, "albedo_perplexity", "key")
-fn native_key(home: String) -> Result(String, String)
-
-@external(erlang, "albedo_http", "post")
-fn post(
-  url: String,
-  headers: List(#(String, String)),
-  content_type: String,
-  body: String,
-  timeout_ms: Int,
-  connect_ms: Int,
-) -> Result(#(Int, Dynamic, BitArray), Dynamic)

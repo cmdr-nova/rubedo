@@ -3,13 +3,12 @@
 
 import albedo/harness/extension
 import albedo/harness/extensions/models/extension as models
+import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/model_lists
 import albedo/harness/settings
+import albedo/openai_api/catalog as model_catalog
 import gleam/bool
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -92,38 +91,18 @@ fn list_key(endpoint: Option(String)) -> String {
   string.remove_suffix(option.unwrap(endpoint, default_base_url), "/")
 }
 
-@external(erlang, "albedo_opencode_go", "models")
-fn fetch_models(
-  home: String,
-  endpoint: String,
-) -> Result(#(Int, BitArray), String)
-
 fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use #(status, body) <- result.try(fetch_models(home, endpoint))
+  use #(url, key) <- result.try(accounts.discovery(home, endpoint))
+  use #(status, body) <- result.try(model_catalog.fetch(
+    url,
+    key,
+    "albedo/1.0",
+    10_000,
+  ))
   case status {
-    200 -> model_ids(body)
+    200 -> model_catalog.ids(body, is_chat_model)
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
-}
-
-/// A body without a `data` list is refused; rows without a string id are
-/// skipped.
-fn model_ids(body: BitArray) -> Result(List(String), String) {
-  case json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic))) {
-    Ok(rows) -> Ok(listed_ids(rows))
-    Error(json.UnableToDecode(_)) -> Error("unexpected /models response shape")
-    Error(_) -> Error("invalid JSON from /models")
-  }
-}
-
-fn listed_ids(rows: List(Dynamic)) -> List(String) {
-  rows
-  |> list.filter_map(fn(row) {
-    decode.run(row, decode.at(["id"], decode.string))
-  })
-  |> list.filter(is_chat_model)
-  |> list.sort(string.compare)
-  |> list.unique
 }
 
 // Exclude image generation, TTS, audio, realtime, and speech routes.

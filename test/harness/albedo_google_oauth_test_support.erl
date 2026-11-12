@@ -2,31 +2,29 @@
 -module(albedo_google_oauth_test_support).
 -export([refresh/2, signed_in/1]).
 
--define(APP, #{
-    name => <<"Google Colab">>,
-    client_id => <<"id">>,
-    client_secret => <<"secret">>,
-    key => <<"google-colab">>,
-    required => [<<"access">>, <<"refresh">>]
-}).
-
 %% Refreshes the first account of AccountsJson against a server answering Status
 %% and Body: {Result, creds.json after, the form the server received}.
 refresh(AccountsJson, {Status, Body}) ->
     Home = home(AccountsJson),
     {Url, Await} = serve(Status, Body),
     Path = albedo_credentials:creds_path(Home),
-    {ok, #{<<"google-colab">> := [First | _]}} = albedo_credentials:accounts(Path),
-    Result =
-        case albedo_google_oauth:ensure(maps:put(token_url, Url, ?APP), Path, First) of
-            {ok, #{<<"access">> := Access}} -> {ok, Access};
-            {error, invalid} -> {error, <<"invalid">>};
-            {error, _} = Error -> Error
-        end,
-    {Result, file_text(Path), Await()}.
+    try
+        Result = 'harness@google_oauth_test':refresh_saved(
+            unicode:characters_to_binary(Home), unicode:characters_to_binary(Url)
+        ),
+        {Result, file_text(Path), Await()}
+    after
+        Await(),
+        file:del_dir_r(Home)
+    end.
 
 signed_in(AccountsJson) ->
-    albedo_colab_auth:signed_in(home(AccountsJson)).
+    Home = home(AccountsJson),
+    try
+        albedo_colab_auth:signed_in(Home)
+    after
+        file:del_dir_r(Home)
+    end.
 
 home(AccountsJson) ->
     Home = filename:join(
@@ -78,7 +76,7 @@ serve(Status, Body) ->
     end),
     Url = "http://127.0.0.1:" ++ integer_to_list(Port) ++ "/token",
     {Url, fun() ->
-        ok = gen_tcp:close(Listen),
+        _ = gen_tcp:close(Listen),
         receive
             {Ref, Form} -> Form
         after 0 -> <<"no request">>

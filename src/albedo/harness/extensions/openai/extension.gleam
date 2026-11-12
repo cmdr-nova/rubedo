@@ -2,17 +2,18 @@
 
 import albedo/daemon/configuration
 import albedo/harness/extension
+import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
+import albedo/harness/key_accounts
 import albedo/harness/rotation
 import albedo/harness/settings
 import albedo/openai_api
+import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -62,14 +63,34 @@ fn list_models(
   }
 }
 
-@external(erlang, "albedo_openai", "listing")
-fn listing_key(home: String, endpoint: String) -> Result(String, Nil)
+fn listing_key(home: String, endpoint: String) -> Result(String, Nil) {
+  let endpoint = model_catalog.root(endpoint)
+  let host =
+    uri.parse(endpoint)
+    |> result.map(fn(url) { url.host })
+    |> result.unwrap(None)
+  case host {
+    Some("api.openai.com") | Some("chatgpt.com") -> Error(Nil)
+    _ -> Ok(endpoint <> "\u{0000}" <> accounts.discovery_key(home, endpoint))
+  }
+}
 
-@external(erlang, "albedo_openai", "models")
 fn fetch_models(
   home: String,
   endpoint: String,
-) -> Result(#(Int, BitArray), String)
+) -> Result(#(Int, BitArray), String) {
+  let endpoint = model_catalog.root(endpoint)
+  case endpoint {
+    "" -> Error("no endpoint")
+    _ ->
+      model_catalog.fetch(
+        endpoint,
+        accounts.discovery_key(home, endpoint),
+        "albedo",
+        45_000,
+      )
+  }
+}
 
 fn resolve(
   context: extension.ModelContext,
@@ -93,28 +114,15 @@ fn resolve(
         context.protocol,
         context.fast,
       )
-    use client <- result.map(pool.current())
-    let upstream =
-      rotation.client_upstream(
-        pool,
-        client,
-        fn(_, error) { explain(error) },
-        fn(client) {
-          native_label(
-            context.home,
-            context.profile,
-            client.base_url,
-            client.api_key,
-          )
-        },
-      )
+    use connection <- result.map(pool.current())
+    let upstream = key_accounts.upstream(pool, connection, explain)
     extension.Upstream(
       ..upstream,
       images: types.ImageLimits(
         int.min(config.image_edge, types.max_image_edge),
         None,
       ),
-      output: output_ceiling(client.base_url),
+      output: output_ceiling(connection.client.base_url),
     )
   })
 }
@@ -149,8 +157,8 @@ fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
         "could not select an OpenAI API key account to check its endpoint: "
         <> reason,
       )
-    Ok(client) ->
-      case fast.supports(context.model, client.base_url) {
+    Ok(connection) ->
+      case fast.supports(context.model, connection.client.base_url) {
         True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
         False ->
           extension.FastUnavailable(
@@ -166,7 +174,7 @@ pub fn pool(
   profile: String,
   session: String,
   protocol: types.Protocol,
-) -> rotation.Pool(types.Client) {
+) -> rotation.Pool(key_accounts.Connection) {
   pool_mode(home, profile, session, protocol, False)
 }
 
@@ -176,24 +184,28 @@ fn pool_mode(
   session: String,
   protocol: types.Protocol,
   fast_enabled: Bool,
-) -> rotation.Pool(types.Client) {
-  rotation.Pool(
-    current: fn() {
-      use #(endpoint, key) <- result.map(native_access(home, profile, session))
-      openai_api.client(protocol, endpoint, key)
+) -> rotation.Pool(key_accounts.Connection) {
+  let account_profile = key_accounts.Profile(home, "openai", profile)
+  key_accounts.pool(
+    fn() {
+      use selected <- result.try(key_accounts.select(account_profile, session))
+      case selected {
+        Some(account) -> Ok(account)
+        None -> Error("No API key for this profile; add a key in /login")
+      }
     },
-    mark: fn(client, body) {
-      native_limited(
-        home,
-        profile,
-        client.base_url,
-        client.api_key,
-        rotation.key_lasting(body),
+    fn(account) {
+      let endpoint = key_accounts.endpoint(account)
+      let key = key_accounts.key(account)
+      use <- bool.guard(
+        endpoint == ""
+          || string.contains(key, "\r")
+          || string.contains(key, "\n"),
+        Error("OpenAI provider configuration is invalid; run /login"),
       )
-      |> rotation.mark_limit
+      Ok(openai_api.client(protocol, endpoint, key))
     },
-    same: fn(a, b) { a.base_url == b.base_url && a.api_key == b.api_key },
-    stream: fn(client, request, on_event) {
+    fn(client, request, on_event) {
       use request <- result.try(fast.request_for_mode(
         client.base_url,
         request,
@@ -201,7 +213,6 @@ fn pool_mode(
       ))
       openai_api.stream(client, request, on_event, cost.gateway)
     },
-    reject: fn(_) { Nil },
   )
 }
 
@@ -214,30 +225,6 @@ fn explain(error: types.Error) -> Option(String) {
     _ -> None
   }
 }
-
-@external(erlang, "albedo_openai", "access")
-fn native_access(
-  home: String,
-  profile: String,
-  session: String,
-) -> Result(#(String, String), String)
-
-@external(erlang, "albedo_openai", "limited")
-fn native_limited(
-  home: String,
-  profile: String,
-  endpoint: String,
-  key: String,
-  lasting: Bool,
-) -> Result(rotation.Limited, String)
-
-@external(erlang, "albedo_openai", "label")
-fn native_label(
-  home: String,
-  profile: String,
-  endpoint: String,
-  key: String,
-) -> String
 
 fn config_decoder() -> decode.Decoder(Config) {
   // An endpoint that takes smaller images than albedo's own bound says so, and
@@ -253,29 +240,9 @@ fn config_decoder() -> decode.Decoder(Config) {
 fn models(home: String, endpoint: String) -> Result(List(String), String) {
   use #(status, body) <- result.try(fetch_models(home, endpoint))
   case status {
-    200 -> model_ids(body)
+    200 -> model_catalog.ids(body, is_chat_model)
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
-}
-
-/// A body without a `data` list is refused; rows without a string id are
-/// skipped.
-fn model_ids(body: BitArray) -> Result(List(String), String) {
-  case json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic))) {
-    Ok(rows) -> Ok(listed_ids(rows))
-    Error(json.UnableToDecode(_)) -> Error("unexpected /models response shape")
-    Error(_) -> Error("invalid JSON from /models")
-  }
-}
-
-fn listed_ids(rows: List(Dynamic)) -> List(String) {
-  rows
-  |> list.filter_map(fn(row) {
-    decode.run(row, decode.at(["id"], decode.string))
-  })
-  |> list.filter(is_chat_model)
-  |> list.sort(string.compare)
-  |> list.unique
 }
 
 // Keep non-chat entitlements out of every compatible endpoint's picker.

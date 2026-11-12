@@ -33,16 +33,135 @@ saving a key account. The endpoint must be an HTTP or HTTPS URL with a host and
 without credentials, query, or fragment. Duplicate keys at the same provider and
 endpoint produce `key_exists`. Conflicting identity content produces `conflict`.
 
+## Typed key accounts
+
+[`key_accounts.gleam`](../src/albedo/harness/key_accounts.gleam) selects
+profile-bound key accounts for OpenAI, Perplexity, and Mistral model requests.
+`Profile` supplies the home, credential store, and profile name. `select`
+returns an opaque `Account` snapshot with its identity, original endpoint, key,
+and label. Keep that snapshot beside the request client and pass it to
+`mark_limited` after a limit response. Do not rediscover the attempted account
+by its secret.
+
+`key_accounts.pool` pairs each account with its client; `upstream` retains that
+account's served label. Providers supply selection, client construction, and
+their wire send. Effective endpoint and key equality prevents repeating the same
+transport.
+
+Selection preserves inline profile keys, explicit account membership, and
+environment discovery. The shared `select` operation does not acquire saved
+sibling accounts for an unbound profile; provider-owned selection can have a
+different policy. Selection and affinity updates stay in the caller's process.
+
+The [native adapter](../src/albedo/harness/albedo_key_accounts.erl) validates
+saved identity, key, and original endpoint under the settings lock before
+recording a limit. Deleted or replaced credentials are refused without marking
+the replacement. Renaming is allowed, and an in-flight request retains its
+captured label. A snapshot is not a revocation lease: it cannot prevent an
+already selected request from using a subsequently deleted key.
+
+Environment and inline limits use the existing process registry rather than
+credential persistence. Environment marking rechecks the captured variable, and
+inline marking rechecks the profile credential. Inline resolution reloads its
+noted cooldown. Registry limits remain scoped by store and account identity, and
+affinity remains scoped by store and session.
+
+Perplexity's
+[model account policy](../src/albedo/harness/extensions/perplexity/accounts.gleam)
+uses the account endpoint, profile endpoint, `PERPLEXITY_BASE_URL`, then the
+default endpoint. Its explicit `PERPLEXITY_API_KEY` fallback retains its
+captured identity and label, with transient limits. Environment values are never
+written to credentials. Search and catalog discovery use the typed discovery
+policy in the same module.
+
+Follow the shared
+[provider and retry rules](contributing.md#preserve-provider-and-retry-boundaries)
+when extending these APIs.
+
+Mistral keeps its plain-profile policy in
+[`mistral/accounts.gleam`](../src/albedo/harness/extensions/mistral/accounts.gleam):
+only endpoint-compatible saved keys are candidates, selected saved keys take
+precedence, and environment candidates follow. Explicit bindings use the shared
+selection path. Both paths carry the consumed snapshot for labels and limits.
+
+Zen's
+[account policy](../src/albedo/harness/extensions/opencode_zen/accounts.gleam)
+retains its endpoint aliases and environment precedence. It does not join a
+rotating key-account pool; free-lane selection remains request-owned. Malformed
+named profiles are refused rather than falling back to another credential
+source.
+
+## Stored credentials and renewal
+
+[`credentials.gleam`](../src/albedo/harness/credentials.gleam) exposes opaque
+`Stored(a)` snapshots. Providers supply a decoder and retain their own
+credential types, identity rules, expiry policy, and HTTP protocol. Account
+reads and binding do not establish session affinity. Ordering and affinity stay
+in the calling process. A separate read followed by binding is a snapshot, not a
+transaction across both operations.
+
+`renew` rereads the captured public and provider identity under the existing
+per-home settings lock. Its callback runs in that same process and rechecks
+freshness before an exchange. The encoded patch merges into the current record,
+preserving unknown metadata and singleton or list storage. A failed write
+returns an error. Deleted or identity-replaced rows cannot be recreated by a
+renewal. The lock serializes this daemon's writers, not arbitrary external file
+editors.
+
+A concurrent successful refresh can replace both tokens. Provider callbacks
+accept a current fresh record with the same identity and refuse a changed
+refresh secret on a still-stale record. This does not distinguish a legitimate
+refresh from an external replacement that preserves the same identity and
+supplies a fresh token. A snapshot is not a revocation lease.
+
+Keep the returned snapshot beside the transport that consumes it. `mark` and
+`expire` require the captured identity and authentication material to still
+match. They do not mark a replacement credential. Inline and environment limits
+remain transient, with their source rechecked before recording a limit.
+Immutable labels and process-local served-account reporting survive the stream
+helper boundary. [`rotation.Pool`](../src/albedo/harness/rotation.gleam) owns
+retry budgets. Claude's one-time 401 renewal uses that owner without adding 429
+hopping.
+
+[`google_oauth.gleam`](../src/albedo/harness/google_oauth.gleam) shares Google's
+token protocol between model and service accounts. Provider modules retain
+project provisioning, entitlement checks, cache policy, and request encoding.
+[Quota](quota.md) uses typed provider projections and the same renewal path,
+without session selection or sign-in. Failed renewal retains the account for a
+failed-authentication reading when its stored access token remains usable as an
+input to the feed.
+
 ## Sign-in
 
-Provider extensions implement their own sign-in and refresh logic.
-[`oauth.gleam`](../src/albedo/harness/oauth.gleam) defines the shared OAuth
-interface, while
-[Codex authentication](../src/albedo/harness/extensions/codex/albedo_openai_auth.erl),
-[Claude authentication](../src/albedo/harness/extensions/claude/albedo_claude_auth.erl),
-and [Google OAuth](../src/albedo/harness/albedo_google_oauth.erl) own
-provider-specific behavior. The account snapshot describes available providers
-and flows. It is not a guarantee that an external service accepts a login.
+[`oauth.gleam`](../src/albedo/harness/oauth.gleam) defines the sign-in
+interface. Provider extensions own their token exchanges and account projection.
+Native capabilities retain browser/device admission, cryptography, file caches,
+and process-owned resources.
+
+MCP resource-bound OAuth and cloud signing/process authentication retain their
+separate owners. Ordinary credential snapshots do not replace their contracts.
+
+## Service and catalog reads
+
+[`credentials.gleam`](../src/albedo/harness/credentials.gleam) supplies typed
+read-only profile, stored-key, and service-section projections. Provider
+discovery does not establish session affinity. OAuth discovery can renew stored
+credentials or mint cached session tokens. Keep credential values out of
+diagnostics and public responses.
+
+OpenAI catalog discovery permits anonymous requests and tries matching inline,
+saved, then environment keys. Perplexity discovery tries the active matching
+profile first, other matching profiles, saved keys, then its environment key;
+Search uses that policy without an endpoint restriction. Mistral catalogs use
+endpoint-compatible selected saved keys, then its environment keys. These
+policies live in each provider's `accounts.gleam`, not in a universal resolver.
+
+Exa reads its `exa.apiKey` service section through `credentials.service`.
+[`http.gleam`](../src/albedo/harness/http.gleam) owns ordinary GET/JSON POST
+bindings with explicit request/connect timeouts. Streaming, provider status
+interpretation, and authentication policy remain with their existing owners. MCP
+credentials retain their stricter permission checks and resource-bound OAuth
+owner; ordinary service reads do not replace that contract.
 
 ## Related pages
 

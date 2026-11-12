@@ -1,6 +1,7 @@
 //// Google Colab extension: GPU/TPU instance management and remote execution.
 
 import albedo/harness/extension
+import albedo/harness/extensions/colab/accounts
 import albedo/harness/host
 import albedo/harness/oauth
 import albedo/harness/rpc
@@ -53,7 +54,7 @@ fn route(
     fn(method, _args) {
       case method {
         "colab.account" ->
-          native_signed_in(settings.home())
+          accounts.signed_in(settings.home())
           |> result.map(fn(account) {
             json.object([
               #("access", json.string(account.0)),
@@ -102,9 +103,6 @@ const scopes = [
   "https://www.googleapis.com/auth/colaboratory",
   "https://www.googleapis.com/auth/cloud-platform",
 ]
-
-@external(erlang, "albedo_colab_auth", "signed_in")
-fn native_signed_in(home: String) -> Result(#(String, String), String)
 
 @external(erlang, "albedo_colab_auth", "client_id")
 fn client_id() -> String

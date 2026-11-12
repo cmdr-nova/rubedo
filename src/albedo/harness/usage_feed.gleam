@@ -20,6 +20,29 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+/// The usage process receives an access token and non-secret provider metadata,
+/// never a refresh token or a mutable credential-store representation.
+pub fn oauth_credential(
+  access: String,
+  metadata: List(#(String, String)),
+  extra: List(#(String, json.Json)),
+) -> json.Json {
+  let fields = [
+    #("kind", json.string("oauth")),
+    #("access", json.string(access)),
+    ..list.filter_map(metadata, fn(field) {
+      case field.1 {
+        "" -> Error(Nil)
+        _ -> Ok(#(field.0, json.string(field.1)))
+      }
+    })
+  ]
+  case extra {
+    [] -> json.object(fields)
+    _ -> json.object([#("extra", json.object(extra)), ..fields])
+  }
+}
+
 pub type Limit {
   Limit(
     id: String,

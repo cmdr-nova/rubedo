@@ -8,30 +8,29 @@ for the provider that uses it.
 The sign-in writes the daemon's own creds, so the class is exclusive.
 """
 
-import atexit
 import json
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive_class, operation_id, text
+from harness import (
+    Albedo,
+    Provider,
+    daemon_resource,
+    exclusive,
+    exclusive_class,
+    operation_id,
+    text,
+)
 from opencode_go_support import ACCESS_TOKEN, ORG, REFRESH_TOKEN, Console
-
-_console = None
-
-
-def console():
-    global _console
-    if _console is None:
-        _console = Console().start()
-        atexit.register(_console.stop)
-    return _console
 
 
 @exclusive_class
 class OpencodeGoLoginTests(unittest.TestCase):
-    @property
-    def console(self):
-        return console()
+    def setUp(self) -> None:
+        self.console = daemon_resource("console", lambda: Console().start())
+        with self.console.lock:
+            self.console.seen.clear()
+            self.console.authorized = False
 
     def prepare(self, app):
         app.env["OPENCODE_CONSOLE_SERVER"] = self.console.url
@@ -96,3 +95,65 @@ class OpencodeGoLoginTests(unittest.TestCase):
         polls = self.console.requests("/auth/device/token")
         self.assertTrue(polls, self.console.seen)
         self.assertEqual(polls[0]["body"]["device_code"], "opencode-device-code")
+
+    @exclusive
+    def test_expired_oauth_rotates_tokens_and_preserves_account_metadata(self) -> None:
+        provider = Provider(lambda _request: text("renewed"))
+        self.addCleanup(provider.close)
+        account_id = operation_id()
+        self.console.authorize()
+
+        def prepare(app: Albedo) -> None:
+            self.prepare(app)
+            app.store_secrets(
+                "accounts",
+                {
+                    "opencode-go": {
+                        "type": "oauth",
+                        "_albedo_account_id": account_id,
+                        "access": "old-fixture-access",
+                        "refresh": "old-fixture-refresh",
+                        "expires": 0,
+                        "accountId": "user-1",
+                        "orgId": "old-org",
+                        "email": "ana@example.com",
+                        "selected": True,
+                        "server": self.console.url,
+                        "metadata": {"keep": "unknown"},
+                    }
+                },
+            )
+
+        with Albedo(
+            provider,
+            providers={
+                "go": {
+                    "extension": "opencode-go",
+                    "baseUrl": provider.url,
+                    "model": "fixture-model",
+                    "protocol": "chat_completions",
+                    "accountId": account_id,
+                }
+            },
+            prepare=prepare,
+        ) as app:
+            session = app.session()
+            app.prompt(session, "renew").close()
+            app.idle(session)
+            self.assertEqual(len(provider.requests), 1, app.history(session))
+            headers = provider.requests[0]["headers"]
+            self.assertEqual(headers["authorization"], f"Bearer {ACCESS_TOKEN}")
+            self.assertEqual(headers["x-opencode-org-id"], ORG["id"])
+            stored = json.loads((app.home / "creds.json").read_text())["accounts"][
+                "opencode-go"
+            ]
+            self.assertIsInstance(stored, dict)
+            self.assertEqual(stored["refresh"], REFRESH_TOKEN)
+            self.assertEqual(stored["_albedo_account_id"], account_id)
+            self.assertEqual(stored["metadata"], {"keep": "unknown"})
+            exchanges = self.console.requests("/auth/device/token")
+            self.assertEqual(len(exchanges), 1, exchanges)
+            self.assertEqual(exchanges[0]["body"]["grant_type"], "refresh_token")
+            self.assertEqual(
+                exchanges[0]["body"]["refresh_token"], "old-fixture-refresh"
+            )

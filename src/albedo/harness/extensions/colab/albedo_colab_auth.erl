@@ -3,28 +3,16 @@
 
 -export([exchange/3, account/1, client_id/0, signed_in/1]).
 
--define(KEY, <<"google-colab">>).
--define(CLIENT_ID, <<"764086051850-6qr4p6gpi6hn506pt8ejuq83di341hur.apps.googleusercontent.com">>).
--define(CLIENT_SECRET, <<"d-FL95Q19q7MQmFpd7hHD0Ty">>).
--define(TOKEN_URL, "https://oauth2.googleapis.com/token").
 -define(USERINFO_URL, "https://www.googleapis.com/oauth2/v1/userinfo?alt=json").
--define(SIGNED_OUT,
-    <<"Google Colab is not authenticated; run /login and add a Google Colab account">>
-).
 
-client_id() -> ?CLIENT_ID.
-
-app() ->
-    #{
-        name => <<"Google Colab">>,
-        client_id => ?CLIENT_ID,
-        client_secret => ?CLIENT_SECRET,
-        key => ?KEY,
-        required => [<<"access">>, <<"refresh">>]
-    }.
+client_id() ->
+    {app, _, Id, _, _} = 'albedo@harness@extensions@colab@accounts':app(),
+    Id.
 
 exchange(Code, Redirect, Progress) ->
-    case albedo_google_oauth:exchange(app(), ?TOKEN_URL, Code, Redirect) of
+    {app, Name, Id, Secret, TokenUrl} = 'albedo@harness@extensions@colab@accounts':app(),
+    App = #{name => Name, client_id => Id, client_secret => Secret},
+    case albedo_google_oauth:exchange(App, TokenUrl, Code, Redirect) of
         {ok, #{<<"access">> := Access} = Tokens} ->
             Progress(<<"getting user info">>),
             Email = albedo_google_oauth:email(?USERINFO_URL, Access),
@@ -36,29 +24,7 @@ exchange(Code, Redirect, Progress) ->
 %% {Access, Email} of the selected account (else the first), the token
 %% refreshed and saved under the credential lock. The refresh token stays here.
 signed_in(Home) ->
-    Path = albedo_credentials:creds_path(Home),
-    case albedo_credentials:accounts(Path) of
-        {ok, Data} ->
-            case albedo_credentials:oauth(Data, ?KEY) of
-                [] ->
-                    {error, ?SIGNED_OUT};
-                Accounts ->
-                    Chosen = hd(
-                        [A || A <- Accounts, maps:get(<<"selected">>, A, false) =:= true] ++
-                            Accounts
-                    ),
-                    case albedo_google_oauth:ensure(app(), Path, Chosen) of
-                        {ok, #{<<"access">> := Access} = Fresh} ->
-                            {ok, {Access, maps:get(<<"email">>, Fresh, <<>>)}};
-                        {error, invalid} ->
-                            {error, ?SIGNED_OUT};
-                        {error, _} = Error ->
-                            Error
-                    end
-            end;
-        {error, _} ->
-            {error, ?SIGNED_OUT}
-    end.
+    'albedo@harness@extensions@colab@accounts':signed_in(Home).
 
 %% How /login lists a stored Colab account.
 account(Credential) when is_map(Credential) ->

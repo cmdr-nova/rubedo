@@ -1,19 +1,23 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
 // The login callback identity is internal; /auth replaces it with a public id.
 import albedo/clock
+import albedo/harness/credentials as credential_sdk
 import albedo/harness/extension
+import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/rotation
 import albedo/openai_api
 import albedo/openai_api/types
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleeunit/should
 
@@ -89,7 +93,7 @@ pub fn revoked_codex_account_is_removed_test() -> Nil {
   let #(_, last) = codex_client(home, "revoked-session")
   let assert Some(_) =
     codex.account_failure(home, last, types.HttpError(401, "token_revoked"))
-  let assert Error(_) = native_access(home, "revoked-session")
+  let assert Error(_) = selected_access(home, "revoked-session")
   cleanup(root)
 }
 
@@ -141,7 +145,7 @@ fn limited_stream(
 fn rotate(
   home: String,
   session: String,
-  first: codex_wire.Client,
+  first: codex.Connection,
   request: types.Request,
   stream: fn(codex_wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
@@ -285,13 +289,13 @@ pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {
     "swarm-session",
     first,
     request,
-    limited_stream([first.connection.api_key], body, tried),
+    limited_stream([first.client.connection.api_key], body, tried),
     fn(_) { panic as "a sibling had room; nothing should wait" },
   )
   |> should.equal(Error(types.HttpError(500, "second account answered")))
   let attempts = drain(tried, [])
   list.length(attempts) |> should.equal(2)
-  list.first(attempts) |> should.equal(Ok(first.connection.api_key))
+  list.first(attempts) |> should.equal(Ok(first.client.connection.api_key))
   cleanup(root)
 }
 
@@ -307,7 +311,7 @@ pub fn a_burst_rate_limit_body_rotates_test() -> Nil {
     first,
     request,
     limited_stream(
-      [first.connection.api_key],
+      [first.client.connection.api_key],
       "{\"detail\":\"Rate limit exceeded\"}",
       tried,
     ),
@@ -326,7 +330,11 @@ pub fn a_rate_limit_rotates_too_and_stops_when_all_are_busy_test() -> Nil {
   let body =
     "{\"error\":{\"type\":\"rate_limit_exceeded\",\"resets_in_seconds\":20}}"
   let #(_, second) = codex_client(home, "other-busy-swarm")
-  let both = list.unique([first.connection.api_key, second.connection.api_key])
+  let both =
+    list.unique([
+      first.client.connection.api_key,
+      second.client.connection.api_key,
+    ])
   let request = openai_api.request("gpt-5.5", [types.User("hi")])
   let paused = process.new_subject()
   rotate(
@@ -359,7 +367,10 @@ pub fn a_usage_limit_on_every_account_does_not_wait_test() -> Nil {
     first,
     request,
     limited_stream(
-      list.unique([first.connection.api_key, second.connection.api_key]),
+      list.unique([
+        first.client.connection.api_key,
+        second.client.connection.api_key,
+      ]),
       body,
       tried,
     ),
@@ -393,26 +404,25 @@ pub fn selected_account_overrides_the_session_pin_test() -> Nil {
   cleanup(root)
 }
 
-fn codex_client(home: String, session: String) -> #(String, codex_wire.Client) {
-  let assert Ok(access) = native_access(home, session)
-  #(
-    access.account_id,
-    codex_wire.client(
-      "http://127.0.0.1",
-      access.token,
-      access.account_id,
-      session,
-    ),
-  )
+fn codex_client(home: String, session: String) -> #(String, codex.Connection) {
+  let assert Ok(connection) =
+    codex.pool(home, session, False, codex_wire.stream).current()
+  #(connection.client.account_id, connection)
 }
 
 fn access(home: String, session: String) -> String {
-  let assert Ok(access) = native_access(home, session)
+  let assert Ok(access) = selected_access(home, session)
   access.account_id
 }
 
-@external(erlang, "albedo_openai_auth", "codex_access")
-fn native_access(home: String, session: String) -> Result(codex.Access, String)
+fn selected_access(
+  home: String,
+  session: String,
+) -> Result(codex.Access, String) {
+  use stored <- result.map(accounts.select(home, session, ""))
+  let value = credential_sdk.value(stored)
+  codex.Access(value.access, accounts.account_id(value))
+}
 
 @external(erlang, "albedo_skills_test_support", "fixture")
 fn fixture() -> #(String, String, String)
@@ -422,3 +432,54 @@ fn write(base: String, relative: String, content: String) -> String
 
 @external(erlang, "albedo_skills_test_support", "cleanup")
 fn cleanup(root: String) -> Nil
+
+// A rejected in-flight token must not mark or delete a replacement saved under
+// the same public/provider identity. E2E cannot hold this exact mutation point.
+pub fn stale_codex_attempt_cannot_limit_or_revoke_replacement_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "creds.json", credentials)
+  let session = "replaced-token"
+  let #(_, attempted) = codex_client(home, session)
+  let _ =
+    write(
+      home,
+      "creds.json",
+      string.replace(
+        credentials,
+        attempted.client.connection.api_key,
+        "replacement-access",
+      ),
+    )
+  accounts.limited(
+    home,
+    "",
+    attempted.stored,
+    "{\"error\":{\"type\":\"usage_limit_reached\"}}",
+  )
+  |> should.be_error
+  let assert Ok(_) = accounts.revoke(home, attempted.stored)
+  let #(_, current) = codex_client(home, session)
+  current.client.connection.api_key |> should.equal("replacement-access")
+  cleanup(root)
+}
+
+// OpenAI may omit refresh_token and claims on renewal. Losing the stored
+// refresh token or account id here would make the next request signed out.
+pub fn codex_refresh_without_rotated_refresh_or_claims_keeps_identity_test() -> Nil {
+  let assert Ok(previous) =
+    json.parse(
+      "{\"type\":\"oauth\",\"access\":\"old-access\",\"refresh\":\"retained-refresh\",\"accountId\":\"retained-account\",\"accountUserId\":\"retained-seat\",\"email\":\"stored@example.test\",\"expires\":0}",
+      accounts.decoder(),
+    )
+  let assert Ok(updated) =
+    accounts.parse_refresh(
+      bit_array.from_string(
+        "{\"access_token\":\"opaque-new-access\",\"expires_in\":3600}",
+      ),
+      previous,
+    )
+  updated.refresh |> should.equal("retained-refresh")
+  accounts.identity(updated) |> should.equal("retained-seat")
+  accounts.account_id(updated) |> should.equal("retained-account")
+  accounts.email(updated) |> should.equal("stored@example.test")
+}

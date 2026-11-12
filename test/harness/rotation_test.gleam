@@ -5,12 +5,14 @@ import albedo/clock
 import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/accounts
 import albedo/harness/extension as harness_extension
+import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
+import albedo/harness/key_accounts
 import albedo/harness/oauth
 import albedo/harness/rotation
 import albedo/openai_api
@@ -131,7 +133,7 @@ pub fn antigravity_sessions_spread_and_stick_test() -> Nil {
   let assert Ok(again) = { pool("session-1") }.current()
   again |> should.equal(first)
   let assert Ok(other) = { pool("session-2") }.current()
-  { other.token == first.token } |> should.be_false
+  { other.access.token == first.access.token } |> should.be_false
   cleanup(root)
 }
 
@@ -222,7 +224,12 @@ pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() 
   let #(root, _, home) = fixture()
   let _ = write(home, "creds.json", pinned_accounts)
   let _ = write(home, "config.json", pinned_config)
-  let one = antigravity.Access("a1", "p1", "one@example.com")
+  let assert Ok([snapshot, ..]) = antigravity_accounts.all(home)
+  let one =
+    antigravity.Connection(
+      snapshot,
+      antigravity.Access("a1", "p1", "one@example.com"),
+    )
   let assert Some(message) =
     antigravity.explain(home, "pinned", one, types.HttpError(429, gemini_quota))
   string.contains(message, "pinned to one@example.com") |> should.be_true
@@ -234,6 +241,12 @@ pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() 
   // Unpinned, the same 429 does hand the next turn to the sibling.
   let #(free_root, _, free_home) = fixture()
   let _ = write(free_home, "creds.json", pinned_accounts)
+  let assert Ok([snapshot, ..]) = antigravity_accounts.all(free_home)
+  let one =
+    antigravity.Connection(
+      snapshot,
+      antigravity.Access("a1", "p1", "one@example.com"),
+    )
   let assert Some(open) =
     antigravity.explain(free_home, "", one, types.HttpError(429, gemini_quota))
   string.contains(open, "pinned to") |> should.be_false
@@ -255,7 +268,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       limited_stream(["a1"], claude_quota, tried, token),
     )
   let assert Ok(first) = claude_pool.current()
-  first.token |> should.equal("a1")
+  first.access.token |> should.equal("a1")
 
   // Account a1 hits a Claude 429 and hops to sibling a2.
   rotation.stream(
@@ -272,7 +285,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
 
   // Claude requests now treat a1 as limited and stick to a2.
   let assert Ok(claude_next) = claude_pool.current()
-  claude_next.token |> should.equal("a2")
+  claude_next.access.token |> should.equal("a2")
 
   // But Gemini requests on the same session/account are NOT walled: a1 still serves Gemini!
   let gemini_pool =
@@ -280,7 +293,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       Error(types.Timeout(types.Connecting, 1))
     })
   let assert Ok(gemini_served) = gemini_pool.current()
-  gemini_served.token |> should.equal("a1")
+  gemini_served.access.token |> should.equal("a1")
 
   // /login shows a1 is limited specifically on Claude.
   let assert [one, two] = oauth.accounts(home, antigravity.login(google()))
@@ -396,7 +409,12 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
   let pool =
     rotation.Pool(
       ..pool,
-      stream: limited_stream([first.token], quota, tried, token),
+      stream: limited_stream(
+        [first.access.token],
+        quota,
+        tried,
+        fn(connection: antigravity.Connection) { connection.access.token },
+      ),
     )
   rotation.stream(
     pool,
@@ -409,10 +427,10 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
   |> should.equal(Error(types.HttpError(500, "sibling answered")))
   let attempts = drain(tried, [])
   attempts |> list.length |> should.equal(2)
-  list.first(attempts) |> should.equal(Ok(first.token))
+  list.first(attempts) |> should.equal(Ok(first.access.token))
   // The session now sticks to the sibling until the quota resets.
   let assert Ok(next) = pool.current()
-  { next.token == first.token } |> should.be_false
+  { next.access.token == first.access.token } |> should.be_false
   cleanup(root)
 }
 
@@ -443,7 +461,7 @@ pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
   )
   |> should.equal(Error(types.HttpError(429, capacity)))
   // Capacity is the model's, not the account's: the same account each time.
-  drain(tried, []) |> list.unique |> should.equal([first.token])
+  drain(tried, []) |> list.unique |> should.equal([first.access.token])
   drain(paused, []) |> should.equal(["4000", "8000", "15000", "30000"])
   cleanup(root)
 }
@@ -465,7 +483,7 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
       Error(types.HttpError(401, "revoked"))
     })
   let assert Ok(first) = pool.current()
-  first.connection.api_key |> should.equal("codex-one")
+  first.client.connection.api_key |> should.equal("codex-one")
   rotation.stream(
     pool,
     first,
@@ -480,7 +498,7 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
     codex.profile_failure(home, "plain", first, types.HttpError(401, "revoked"))
   string.ends_with(message, "run /login") |> should.be_true
   let assert Ok(again) = pool.current()
-  again.connection.api_key |> should.equal("codex-one")
+  again.client.connection.api_key |> should.equal("codex-one")
   cleanup(root)
 }
 
@@ -510,7 +528,7 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
   drain(tried, []) |> should.equal(["codex-one", "codex-two"])
   list.each(["pinned", "last"], fn(profile) {
     let unavailable =
-      codex.profile_pool(home, "unavailable", profile, pool.stream)
+      codex.profile_pool(home, "unavailable", profile, plain_stream)
     unavailable.current() |> should.be_error
   })
   let assert Ok(second) = pool.current()
@@ -543,7 +561,7 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   })
   let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
-  second.connection.api_key |> should.equal("codex-two")
+  second.client.connection.api_key |> should.equal("codex-two")
   rotating.mark(second, body)
   |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   cleanup(root)
@@ -565,8 +583,8 @@ fn rotating_config(provider: String) -> String {
   <> "\",\"accountIds\":[\"one\",\"two\"],\"protocol\":\"chat_completions\"}}}"
 }
 
-fn api_key(client: types.Client) -> String {
-  client.api_key
+fn api_key(connection: key_accounts.Connection) -> String {
+  connection.client.api_key
 }
 
 pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
@@ -581,8 +599,8 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
     "{\"error\":{\"message\":\"Account billing exhausted.\",\"code\":\"Throttling.AllocationQuota\"}}"
   let pool = openai.pool(home, "rotating", "key-session", types.ChatCompletions)
   let assert Ok(first) = pool.current()
-  first.api_key |> should.equal(first_key)
-  first.base_url |> should.equal("http://127.0.0.1:1/a")
+  first.client.api_key |> should.equal(first_key)
+  first.client.base_url |> should.equal("http://127.0.0.1:1/a")
   rotation.stream(
     rotation.Pool(
       ..pool,
@@ -598,8 +616,8 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
   drain(tried, []) |> should.equal([first_key, second_key])
   // The limited key waits its turn; the sibling keeps its own base url.
   let assert Ok(next) = pool.current()
-  next.api_key |> should.equal(second_key)
-  next.base_url |> should.equal("http://127.0.0.1:1/b")
+  next.client.api_key |> should.equal(second_key)
+  next.client.base_url |> should.equal("http://127.0.0.1:1/b")
   cleanup(root)
 }
 
@@ -619,9 +637,9 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
     "{\"error\":{\"type\":\"UsageLimit\",\"message\":\"Rolling 5h usage limit reached\"}}"
   let pool = opencode_go.pool(home, "rotating", "go-session")
   let assert Ok(first) = pool.current()
-  first.connection.api_key |> should.equal(first_key)
-  first.connection.base_url |> should.equal("http://127.0.0.1:1/a")
-  opencode_go_wire.headers(first)
+  first.client.connection.api_key |> should.equal(first_key)
+  first.client.connection.base_url |> should.equal("http://127.0.0.1:1/a")
+  opencode_go_wire.headers(first.client)
   |> list.contains(#("x-opencode-session", "go-session"))
   |> should.be_true
   rotation.stream(
@@ -631,7 +649,7 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
         [first_key],
         body,
         tried,
-        fn(client: opencode_go_wire.Client) { client.connection.api_key },
+        fn(client: opencode_go.Connection) { client.client.connection.api_key },
       ),
     ),
     first,
@@ -643,8 +661,8 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   |> should.equal(Error(types.HttpError(500, "sibling answered")))
   drain(tried, []) |> should.equal([first_key, second_key])
   let assert Ok(next) = pool.current()
-  next.connection.api_key |> should.equal(second_key)
-  next.connection.base_url |> should.equal("http://127.0.0.1:1/b")
+  next.client.connection.api_key |> should.equal(second_key)
+  next.client.connection.base_url |> should.equal("http://127.0.0.1:1/b")
   let pinned =
     "{\"providers\":{\"rotating\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"}}}"
   let _ = write(home, "config.json", pinned)
@@ -680,7 +698,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
     let tried = process.new_subject()
     let pool = opencode_go.pool(home, profile, profile)
     let assert Ok(first) = pool.current()
-    first.connection.api_key |> should.equal(first_key)
+    first.client.connection.api_key |> should.equal(first_key)
     rotation.stream(
       rotation.Pool(
         ..pool,
@@ -688,7 +706,9 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
           [first_key],
           body,
           tried,
-          fn(client: opencode_go_wire.Client) { client.connection.api_key },
+          fn(client: opencode_go.Connection) {
+            client.client.connection.api_key
+          },
         ),
       ),
       first,
@@ -700,7 +720,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
     |> should.equal(Error(types.HttpError(429, body)))
     drain(tried, []) |> should.equal([first_key])
     let assert Ok(again) = pool.current()
-    again.connection.api_key |> should.equal(first_key)
+    again.client.connection.api_key |> should.equal(first_key)
   })
   cleanup(root)
 }
@@ -733,8 +753,8 @@ pub fn opencode_go_oauth_account_sends_org_header_test() -> Nil {
     )
   let pool = opencode_go.pool(home, "go", "go-oauth-session")
   let assert Ok(client) = pool.current()
-  client.connection.api_key |> should.equal(token)
-  let sent_headers = opencode_go_wire.headers(client)
+  client.client.connection.api_key |> should.equal(token)
+  let sent_headers = opencode_go_wire.headers(client.client)
   sent_headers
   |> list.contains(#("x-opencode-session", "go-oauth-session"))
   |> should.be_true

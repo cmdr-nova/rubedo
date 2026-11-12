@@ -3,8 +3,11 @@
 //// It answers only for the Copilot API, or a base url a Copilot profile names,
 //// so a shared model id elsewhere stays another catalog's to describe.
 
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/extensions/github_copilot/accounts
 import albedo/harness/extensions/models/extension as models
+import albedo/harness/http
 import albedo/harness/settings
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -25,7 +28,7 @@ pub fn catalog() -> extension.ModelCatalog {
 fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use url <- option.then(at)
   use found <- option.then(models.lookup_provider(provider_name, id))
-  use <- bool.guard(!native_serves(settings.home(), url), None)
+  use <- bool.guard(!accounts.serves(settings.home(), url), None)
   Some(
     extension.ModelInfo(
       ..found,
@@ -46,26 +49,26 @@ fn list_models(
   let home = settings.home()
   let url = option.unwrap(endpoint, "")
   let fallback = models.list(provider_name, None)
-  case native_listing(home, url) {
-    Ok(key) -> extension.Remote(key, fn() { models(home, url) }, fallback)
-    Error(Nil) -> extension.Local(fallback)
+  case accounts.discovery(home, url) {
+    Ok(access) ->
+      extension.Remote(
+        access.session.endpoint
+          <> "\u{0000}"
+          <> accounts.identity(credentials.value(access.account)),
+        fn() { models(home, url) },
+        fallback,
+      )
+    Error(_) -> extension.Local(fallback)
   }
 }
 
-@external(erlang, "albedo_github_copilot", "models")
-fn native_models(
-  home: String,
-  endpoint: String,
-) -> Result(#(Int, BitArray), String)
-
-@external(erlang, "albedo_github_copilot", "listing")
-fn native_listing(home: String, endpoint: String) -> Result(String, Nil)
-
-@external(erlang, "albedo_github_copilot", "serves")
-fn native_serves(home: String, endpoint: String) -> Bool
-
 fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use #(status, body) <- result.try(native_models(home, endpoint))
+  use access <- result.try(accounts.discovery(home, endpoint))
+  use #(status, body) <- result.try(http.get(
+    access.session.endpoint <> "/models",
+    accounts.headers(access.session.token, False),
+    http.Timeouts(10_000, 5000),
+  ))
   case status {
     200 -> chat_model_ids(body)
     401 -> Error("GitHub Copilot refused the credential")

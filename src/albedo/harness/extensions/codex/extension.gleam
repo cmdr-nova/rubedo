@@ -1,7 +1,9 @@
 //// ChatGPT Codex subscription provider layered on the OpenAI transport.
 
 import albedo/clock
+import albedo/harness/credentials
 import albedo/harness/extension
+import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/imagegen
 import albedo/harness/extensions/codex/imagegen_config
@@ -14,7 +16,7 @@ import albedo/harness/settings
 import albedo/harness/web_search
 import albedo/openai_api/types
 import gleam/bool
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
@@ -23,8 +25,6 @@ import gleam/result
 import gleam/string
 
 const base_url = "https://chatgpt.com/backend-api"
-
-const client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
 
 const scope =
   "openid profile email offline_access api.connectors.read api.connectors.invoke"
@@ -135,7 +135,7 @@ fn login() -> oauth.Login {
     fn(grant) {
       oauth.authorize_url("https://auth.openai.com/api/accounts/authorize", [
         #("response_type", "code"),
-        #("client_id", client_id),
+        #("client_id", accounts.client_id),
         #("redirect_uri", grant.redirect),
         #("scope", scope),
         #("code_challenge", grant.challenge),
@@ -148,7 +148,25 @@ fn login() -> oauth.Login {
       |> Ok
     },
     fn(grant, code, _progress) {
-      native_exchange(code, grant.verifier, grant.redirect)
+      accounts.exchange(code, grant.verifier, grant.redirect)
+      |> result.map(fn(value) {
+        dict.from_list([
+          #("type", dynamic.string("oauth")),
+          #("access", dynamic.string(value.access)),
+          #("refresh", dynamic.string(value.refresh)),
+          #("expires", dynamic.int(option.unwrap(value.expires, 0))),
+          #("accountId", dynamic.string(value.account_id)),
+          ..list.filter_map(
+            [#("accountUserId", value.user_id), #("email", value.email)],
+            fn(field) {
+              case field.1 {
+                "" -> Error(Nil)
+                text -> Ok(#(field.0, dynamic.string(text)))
+              }
+            },
+          )
+        ])
+      })
     },
     login_account,
   )
@@ -199,11 +217,13 @@ fn resolve(
   context: extension.ModelContext,
 ) -> Option(Result(extension.Upstream, String)) {
   use <- rotation.require_provider(context, "codex", "Codex", types.Responses)
-  use access <- result.map(account(
+  use connection <- result.map(connect(
     context.home,
     context.session,
     context.profile,
   ))
+  let access =
+    Access(connection.client.connection.api_key, connection.client.account_id)
   // The list refreshes here, once per resolved session, and not in the rotation
   // pool: a pool reconnect is not a reason to reach the network again.
   catalog.refresh_later(context.home, access.token, access.account_id)
@@ -220,7 +240,7 @@ fn resolve(
         // The ChatGPT backend names no charge.
         fn(client, request, on_event) { wire.stream(client, request, on_event) },
       ),
-      client_for(access, context.session),
+      connection,
       fn(client, error) {
         profile_failure(context.home, context.profile, client, error)
       },
@@ -232,18 +252,25 @@ fn resolve(
   extension.Upstream(..upstream, output: extension.ProviderCeiling)
 }
 
-/// The ChatGPT account this connection speaks for.
-fn account_label(client: wire.Client) -> String {
-  client.account_id
+pub type Connection {
+  Connection(stored: credentials.Stored(accounts.Account), client: wire.Client)
 }
 
-/// The session's current account as a client.
+fn account_label(connection: Connection) -> String {
+  connection.client.account_id
+}
+
 fn connect(
   home: String,
   session: String,
   profile: String,
-) -> Result(wire.Client, String) {
-  account(home, session, profile) |> result.map(client_for(_, session))
+) -> Result(Connection, String) {
+  use stored <- result.map(accounts.select(home, session, profile))
+  let value = credentials.value(stored)
+  Connection(
+    stored,
+    wire.client(base_url, value.access, accounts.account_id(value), session),
+  )
 }
 
 fn client_for(access: Access, session: String) -> wire.Client {
@@ -255,7 +282,11 @@ fn account(
   session: String,
   profile: String,
 ) -> Result(Access, String) {
-  native_access(home, session, profile)
+  accounts.select(home, session, profile)
+  |> result.map(fn(stored) {
+    let value = credentials.value(stored)
+    Access(value.access, accounts.account_id(value))
+  })
 }
 
 /// The ChatGPT accounts in creds.json as a rotation pool. A usage limit is
@@ -266,7 +297,7 @@ pub fn pool(
   fast: Bool,
   stream: fn(wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(wire.Client) {
+) -> rotation.Pool(Connection) {
   profile_pool_with_fast(home, session, "", fast, None, stream)
 }
 
@@ -277,7 +308,7 @@ pub fn profile_pool(
   profile: String,
   stream: fn(wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(wire.Client) {
+) -> rotation.Pool(Connection) {
   profile_pool_with_fast(home, session, profile, False, None, stream)
 }
 
@@ -289,14 +320,17 @@ fn profile_pool_with_fast(
   cyber_access: Option(String),
   stream: fn(wire.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
-) -> rotation.Pool(wire.Client) {
+) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
     mark: fn(client, body) {
       limited(home, profile, client, body) |> rotation.mark_limit
     },
-    same: fn(a, b) { rotation.same_client(a.connection, b.connection) },
-    stream: fn(client, request, on_event) {
+    same: fn(a, b) {
+      rotation.same_client(a.client.connection, b.client.connection)
+    },
+    stream: fn(connection, request, on_event) {
+      let client = connection.client
       request_for_mode(home, client, request, fast)
       |> result.try(fn(request) {
         request_for_cyber(home, client, request, cyber_access)
@@ -304,9 +338,9 @@ fn profile_pool_with_fast(
       |> result.try(fn(request) { stream(client, request, on_event) })
     },
     reject: fn(client) {
-      case native_explicit_accounts(home, profile) {
+      case accounts.explicit(home, profile) {
         True -> {
-          let _ = native_revoke(home, client.connection.api_key)
+          let _ = accounts.revoke(home, client.stored)
           Nil
         }
         False -> Nil
@@ -421,10 +455,10 @@ pub fn request_for_cyber_with(
 fn limited(
   home: String,
   profile: String,
-  client: wire.Client,
+  client: Connection,
   body: String,
 ) -> Result(rotation.Limited, Nil) {
-  native_limited(home, profile, client.connection.api_key, body)
+  accounts.limited(home, profile, client.stored, body)
   |> result.replace_error(Nil)
 }
 
@@ -438,7 +472,7 @@ fn limited(
 /// explains one, the rotation has already tried every sibling with room.
 pub fn account_failure(
   home: String,
-  client: wire.Client,
+  client: Connection,
   error: types.Error,
 ) -> Option(String) {
   profile_failure(home, "", client, error)
@@ -448,16 +482,16 @@ pub fn account_failure(
 pub fn profile_failure(
   home: String,
   profile: String,
-  client: wire.Client,
+  client: Connection,
   error: types.Error,
 ) -> Option(String) {
   case error {
     types.HttpError(401, _) -> {
       use <- bool.guard(
-        !native_explicit_accounts(home, profile),
+        !accounts.explicit(home, profile),
         Some("ChatGPT sign-in was revoked; run /login"),
       )
-      let message = case native_revoke(home, client.connection.api_key) {
+      let message = case accounts.revoke(home, client.stored) {
         Ok("") -> "ChatGPT sign-in was revoked and has been removed"
         Ok(email) ->
           "ChatGPT sign-in for " <> email <> " was revoked and has been removed"
@@ -492,67 +526,29 @@ fn limit_message(limit: rotation.Limited) -> String {
   )
 }
 
-@external(erlang, "albedo_openai_auth", "codex_exchange")
-fn native_exchange(
-  code: String,
-  verifier: String,
-  redirect: String,
-) -> Result(Dict(String, Dynamic), String)
-
-@external(erlang, "albedo_openai_auth", "codex_access")
-fn native_access(
-  home: String,
-  session: String,
-  profile: String,
-) -> Result(Access, String)
-
-@external(erlang, "albedo_openai_auth", "codex_explicit_accounts")
-fn native_explicit_accounts(home: String, profile: String) -> Bool
-
-@external(erlang, "albedo_openai_auth", "codex_revoke")
-fn native_revoke(home: String, access: String) -> Result(String, String)
-
-@external(erlang, "albedo_openai_auth", "codex_limited")
-fn native_limited(
-  home: String,
-  profile: String,
-  access: String,
-  body: String,
-) -> Result(rotation.Limited, String)
-
-/// How /login lists a stored Codex account. Identity, email, account id and
-/// plan come from native code because they read the access token's claims.
+/// How /login lists a stored Codex account.
 fn login_account(credential: Dynamic) -> oauth.Account {
-  case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
-    Error(_) -> oauth.Account("", "invalid chatgpt account", "", False)
-    Ok(_) -> {
-      let name = case native_email(credential), native_account_id(credential) {
+  case
+    decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)),
+    decode.run(credential, accounts.fields())
+  {
+    Ok(_), Ok(account) -> {
+      let name = case accounts.email(account), accounts.account_id(account) {
         "", "" -> "chatgpt account"
         "", account_id -> account_id
         email, _ -> email
       }
-      let label = case native_plan(credential) {
+      let label = case accounts.plan(account) {
         "" -> name
         plan -> name <> " · " <> plan
       }
       oauth.Account(
-        id: native_identity(credential),
+        id: accounts.identity(account),
         label:,
         detail: oauth.limit_detail(credential, clock.system_ms()),
         selected: oauth.selected(credential),
       )
     }
+    _, _ -> oauth.Account("", "invalid chatgpt account", "", False)
   }
 }
-
-@external(erlang, "albedo_openai_auth", "identity")
-fn native_identity(credential: Dynamic) -> String
-
-@external(erlang, "albedo_openai_auth", "email")
-fn native_email(credential: Dynamic) -> String
-
-@external(erlang, "albedo_openai_auth", "account_id")
-fn native_account_id(credential: Dynamic) -> String
-
-@external(erlang, "albedo_openai_auth", "plan")
-fn native_plan(credential: Dynamic) -> String

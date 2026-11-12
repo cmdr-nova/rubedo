@@ -9,6 +9,7 @@
 //// system prompt and tools included, is albedo's.
 
 import albedo/harness/extension
+import albedo/harness/extensions/opencode_zen/accounts
 import albedo/harness/extensions/opencode_zen/catalog
 import albedo/harness/extensions/opencode_zen/wire
 import albedo/harness/rotation
@@ -47,7 +48,7 @@ fn resolve(
     "OpenCode Zen",
     types.ChatCompletions,
   )
-  use #(base_url, api_key) <- result.try(native_access(
+  use #(base_url, api_key) <- result.try(accounts.access(
     context.home,
     context.profile,
   ))
@@ -112,12 +113,6 @@ fn explain(error: types.Error) -> Option(String) {
     _ -> None
   }
 }
-
-@external(erlang, "albedo_opencode_zen", "access")
-fn native_access(
-  home: String,
-  profile: String,
-) -> Result(#(String, String), String)
 
 @external(erlang, "albedo_opencode_zen", "session")
 fn native_session(seed: String) -> String

@@ -1,10 +1,7 @@
 -module(albedo_antigravity).
 %% Antigravity credentials and request identity.
 
--include_lib("kernel/include/file.hrl").
 -export([
-    access/1, access/2, access/3, access/4,
-    limited/4, limited/5,
     limit/1, limit/2,
     meter_of/1, meter_of/2,
     heal/3,
@@ -16,12 +13,11 @@
     discovered/1,
     refresh/1,
     reload/1,
-    expire/2,
     exchange/4,
     discover/3,
     account_id/1,
     client_id/0,
-    accounts/1,
+    client_secret/0,
     offered/1
 ]).
 
@@ -38,240 +34,14 @@
 -define(MANIFEST_URL,
     "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml"
 ).
--define(SCOPE, <<"antigravity">>).
 %% Used when a quota response names no reset time.
 -define(DEFAULT_LIMIT_MS, 900000).
 %% Used when a rate limit names no retry delay.
 -define(RATE_LIMIT_MS, 30000).
 %% Limits longer than this are not worth waiting on.
 -define(BRIEF_MS, 300000).
-%% A reset within this is named by how long it takes, and waiting beats adding an account.
--define(SOON_MS, 10800000).
--define(SIGNED_OUT, <<"Antigravity is not authenticated; run /login and add a Google account">>).
 
-%% ---- credentials --------------------------------------------------------
-
-access(Home) -> access(Home, <<>>).
-
-%% The session's account: selected first, then its sticky or hashed choice,
-%% with accounts inside a reported limit last.
-access(Home, Session0) -> access(Home, Session0, <<>>).
-
-access(Home, Session0, Profile) -> access(Home, Session0, Profile, undefined).
-
-access(Home, Session0, Profile, Meter0) ->
-    Session = unicode:characters_to_binary(Session0),
-    Meter =
-        case Meter0 of
-            {some, M} when is_binary(M) -> M;
-            none -> undefined;
-            undefined -> undefined;
-            M when is_binary(M) -> M;
-            _ -> undefined
-        end,
-    Path = albedo_credentials:creds_path(Home),
-    case albedo_credentials:accounts(Path) of
-        {ok, Data} ->
-            Raw = credentials(Data),
-            case albedo_credentials:bound_values(Home, Profile, Raw) of
-                {ok, Credentials} ->
-                    first_usable(
-                        albedo_accounts:order(
-                            ?SCOPE, Credentials, Session, fun account_id/1, Meter
-                        ),
-                        Path,
-                        Session
-                    );
-                Error ->
-                    Error
-            end;
-        {error, _} ->
-            {error, ?SIGNED_OUT}
-    end.
-
-first_usable([], _, _) ->
-    {error, ?SIGNED_OUT};
-first_usable([Credential | Rest], Path, Session) ->
-    case albedo_google_oauth:ensure(app(), Path, Credential) of
-        {ok, Access} ->
-            albedo_accounts:remember(?SCOPE, Session, account_id(Access)),
-            Token = maps:get(<<"access">>, Access),
-            Project = maps:get(<<"projectId">>, Access, <<>>),
-            Email = maps:get(<<"email">>, Access, <<>>),
-            {ok, {access, Token, Project, Email}};
-        {error, _} ->
-            first_usable(Rest, Path, Session)
-    end.
-
-credentials(Data) ->
-    albedo_credentials:oauth(Data, ?KEY).
-
-%% The accounts a request through `Profile` can rotate through: a profile
-%% pinned to one account narrows the pool to that account alone.
-pool_for(Home, Profile, Values) ->
-    case albedo_credentials:bound_values(Home, Profile, Values) of
-        {ok, Pool} -> Pool;
-        _ -> []
-    end.
-
-%% Every Google account for the quota poller, each refreshed the way a request
-%% refreshes it: `label` is the account's non-secret identity, the rest are
-%% the provide-usage credential fields, projectId included. The refresh
-%% token stays home: albedo refreshes, and the core never reads it. A refresh
-%% that fails keeps the stored credential, so the poll records the auth failure as
-%% a reading instead of silently dropping the account.
-accounts(Home) ->
-    Path = albedo_credentials:creds_path(Home),
-    case albedo_credentials:accounts(Path) of
-        {ok, Data} ->
-            [entry(refreshed_account(Path, V)) || V <- credentials(Data), account_id(V) =/= <<>>];
-        _ ->
-            []
-    end.
-
-refreshed_account(Path, Credential) ->
-    case albedo_google_oauth:ensure(app(), Path, Credential) of
-        {ok, Updated} -> Updated;
-        _ -> Credential
-    end.
-
-entry(Value) ->
-    maps:merge(#{<<"label">> => account_id(Value)}, fields(Value)).
-
-fields(Value) ->
-    maps:from_list([
-        {K, field(Value, K)}
-     || K <- [<<"access">>, <<"email">>, <<"projectId">>]
-    ]).
-
-field(Value, Key) ->
-    case maps:get(Key, Value, <<>>) of
-        Text when is_binary(Text) -> Text;
-        _ -> <<>>
-    end.
-
-%% Records a Cloud Code Assist 429 against the account whose token received
-%% it. Returns a JSON summary, or {error, not_a_limit} when the body is not a
-%% per-account limit: a model out of capacity for everyone moves nobody.
-%% `Profile` bounds the sibling advice: a profile pinned to one account cannot
-%% rotate, so it must not be promised an account it will never reach.
-limited(Home, Profile, Access, Body) ->
-    limited(Home, Profile, Access, Body, undefined).
-
-limited(Home, Profile, Access, Body, FallbackMeter0) ->
-    FallbackMeter =
-        case FallbackMeter0 of
-            {some, FM} -> FM;
-            none -> undefined;
-            FM -> FM
-        end,
-    case limit(Body, FallbackMeter) of
-        {ok, {limit, Until, Lasting, OptMeter}} ->
-            Meter =
-                case OptMeter of
-                    {some, M} -> M;
-                    none -> undefined;
-                    M when is_binary(M) -> M
-                end,
-            Path = albedo_credentials:creds_path(Home),
-            Hit = fun(V) -> maps:get(<<"access">>, V, <<>>) =:= Access end,
-            case albedo_accounts:mark(Path, ?KEY, Hit, Until, Meter) of
-                {ok, Updated} ->
-                    Values = credentials(#{?KEY => Updated}),
-                    Pool = pool_for(Home, Profile, Values),
-                    Now = erlang:system_time(millisecond),
-                    Next = [
-                        V
-                     || V <- albedo_accounts:order(?SCOPE, Pool, <<>>, fun account_id/1, Meter),
-                        not Hit(V),
-                        not albedo_accounts:limited(V, Now, Meter)
-                    ],
-                    Account = label([V || V <- Values, Hit(V)]),
-                    UntilText = until_text(Until, Now),
-                    NextText = label(Next),
-                    MeterText =
-                        case Meter of
-                            undefined -> <<>>;
-                            Val -> Val
-                        end,
-                    SiblingStatus =
-                        case Next of
-                            [] -> sibling_status(Values, Hit, Now);
-                            _ -> <<>>
-                        end,
-                    {ok,
-                        {limited, Account, UntilText, NextText, Lasting, MeterText, SiblingStatus,
-                            Until - Now =< ?SOON_MS, length(Pool) < length(Values)}};
-                Error ->
-                    Error
-            end;
-        {error, _} ->
-            {error, <<"not_a_limit">>};
-        error ->
-            {error, <<"not_a_limit">>}
-    end.
-
-%% A reset this close is worth waiting for, so say how long it is.
-until_text(Until, Now) when Until - Now =< ?SOON_MS ->
-    Minutes = max(1, (Until - Now + 59999) div 60000),
-    iolist_to_binary([
-        albedo_accounts:local_time(Until), <<" (in ">>, duration_text(Minutes), <<")">>
-    ]);
-until_text(Until, _Now) ->
-    albedo_accounts:local_time(Until).
-
-duration_text(Minutes) when Minutes < 60 -> [integer_to_binary(Minutes), <<"m">>];
-duration_text(Minutes) ->
-    [integer_to_binary(Minutes div 60), <<"h">>, integer_to_binary(Minutes rem 60), <<"m">>].
-
-label([#{<<"email">> := <<_, _/binary>> = Email} | _]) -> Email;
-label([_ | _]) -> <<"another Google account">>;
-label([]) -> <<>>.
-
-sibling_status(Values, Hit, Now) ->
-    Siblings = [V || V <- Values, not Hit(V)],
-    Notes = lists:filtermap(fun(V) -> sibling_note(V, Now) end, Siblings),
-    case Notes of
-        [] -> <<>>;
-        _ -> iolist_to_binary([<<" ">>, lists:join(<<" ">>, Notes)])
-    end.
-
-sibling_note(V, Now) ->
-    Label = account_id(V),
-    case maps:get(<<"limitedMeters">>, V, undefined) of
-        Meters when is_map(Meters), map_size(Meters) > 0 ->
-            Active = [{M, U} || {M, U} <- maps:to_list(Meters), is_integer(U), U > Now],
-            case Active of
-                [{Meter, Until} | _] ->
-                    {true,
-                        iolist_to_binary(
-                            io_lib:format(
-                                "~s is limited on ~s until ~s.",
-                                [Label, meter_title(Meter), albedo_accounts:local_time(Until)]
-                            )
-                        )};
-                [] ->
-                    false
-            end;
-        _ ->
-            case maps:get(<<"limitedUntil">>, V, 0) of
-                Until when is_integer(Until), Until > Now ->
-                    {true,
-                        iolist_to_binary(
-                            io_lib:format(
-                                "~s is limited until ~s.",
-                                [Label, albedo_accounts:local_time(Until)]
-                            )
-                        )};
-                _ ->
-                    false
-            end
-    end.
-
-meter_title(<<"gemini">>) -> <<"Gemini">>;
-meter_title(<<"claude">>) -> <<"Claude">>;
-meter_title(<<"gpt-oss">>) -> <<"GPT-OSS">>;
-meter_title(Other) when is_binary(Other) -> Other.
+%% ---- account limit response decoding ------------------------------------
 
 meter_of(undefined) -> undefined;
 meter_of(<<>>) -> undefined;
@@ -391,30 +161,19 @@ account_id(Credential) ->
         {email, Email} ->
             Email;
         {refresh, Refresh} ->
-            binary:encode_hex(binary:part(crypto:hash(sha256, Refresh), 0, 8), lowercase)
+            'albedo@harness@credentials':fingerprint(Refresh)
     end.
-
-%% After a 401 the stored token is marked expired, so the next turn refreshes
-%% it; a revoked refresh token then leaves the account signed out.
-expire(Home, Access) ->
-    albedo_credentials:expire_access(albedo_credentials:creds_path(Home), ?KEY, Access).
 
 %% ---- sign-in ------------------------------------------------------------
 
 client_id() -> base64:decode(?CLIENT_ID).
 client_secret() -> base64:decode(?CLIENT_SECRET).
 
--define(FREE_TIER, <<"free-tier">>).
--define(ONBOARD_BUDGET_MS, 30000).
--define(METADATA, #{<<"ideType">> => <<"ANTIGRAVITY">>}).
-
 app() ->
     #{
         name => <<"Antigravity">>,
         client_id => client_id(),
-        client_secret => client_secret(),
-        key => ?KEY,
-        required => [<<"access">>, <<"refresh">>, <<"projectId">>]
+        client_secret => client_secret()
     }.
 
 %% Endpoints is the Gleam record {endpoints, TokenUrl, UserinfoUrl, CloudCodeUrl}.
@@ -434,138 +193,10 @@ discover(Access, Endpoints, Progress) ->
     discover(Access, Endpoints, Progress, #{}).
 
 discover(Access, {endpoints, _, _, CloudCode}, Progress, Email) ->
-    Progress(<<"checking cloud code assist account status">>),
-    Call = fun(Method, Path, Body) -> cloud_code(Method, CloudCode, Path, Access, Body, Email) end,
-    maybe
-        {ok, Initial} ?= load(Call),
-        ok ?= eligible(Initial),
-        ok ?=
-            case maps:get(<<"currentTier">>, Initial, null) of
-                null ->
-                    Progress(<<"provisioning the antigravity free tier">>),
-                    onboard(Call, erlang:monotonic_time(millisecond) + ?ONBOARD_BUDGET_MS);
-                _ ->
-                    ok
-            end,
-        Progress(<<"refreshing cloud code assist project">>),
-        {ok, Refreshed} ?= load(Call),
-        case maps:get(<<"cloudaicompanionProject">>, Refreshed, <<>>) of
-            <<_, _/binary>> = Project -> {ok, Project};
-            _ -> {error, <<"loadCodeAssist did not return a cloudaicompanionProject">>}
-        end
-    end.
-
-%% A free account answers loadCodeAssist without its project until asked with it.
-load(Call) ->
-    maybe
-        {ok, First} ?= Call(post, <<"/v1internal:loadCodeAssist">>, #{<<"metadata">> => ?METADATA}),
-        case
-            {
-                maps:get(<<"paidTier">>, First, null),
-                maps:get(<<"cloudaicompanionProject">>, First, <<>>)
-            }
-        of
-            {null, <<_, _/binary>> = Project} ->
-                Call(
-                    post,
-                    <<"/v1internal:loadCodeAssist">>,
-                    #{<<"cloudaicompanionProject">> => Project, <<"metadata">> => ?METADATA}
-                );
-            _ ->
-                {ok, First}
-        end
-    end.
-
-eligible(Response) ->
-    Allowed = [T || #{<<"id">> := T} <- maps:get(<<"allowedTiers">>, Response, [])],
-    Ineligible = [
-        T
-     || #{<<"tierId">> := ?FREE_TIER, <<"reasonMessage">> := <<_, _/binary>>} = T <-
-            maps:get(<<"ineligibleTiers">>, Response, [])
-    ],
-    case {lists:member(?FREE_TIER, Allowed), Ineligible} of
-        {false, [#{<<"reasonMessage">> := Reason} = Tier | _]} ->
-            case maps:get(<<"validationUrl">>, Tier, <<>>) of
-                <<_, _/binary>> = Url -> {error, <<Reason/binary, "\n", Url/binary>>};
-                _ -> {error, Reason}
-            end;
-        _ ->
-            ok
-    end.
-
-onboard(Call, Deadline) ->
-    maybe
-        {ok, Operation} ?=
-            Call(
-                post,
-                <<"/v1internal:onboardUser">>,
-                #{<<"tierId">> => ?FREE_TIER, <<"metadata">> => ?METADATA}
-            ),
-        settle(Call, Operation, Deadline)
-    end.
-
-settle(_, #{<<"done">> := true, <<"error">> := #{} = Error}, _) ->
-    {error,
-        <<"onboardUser operation failed: ",
-            (maps:get(<<"message">>, Error, <<"unknown error">>))/binary>>};
-settle(_, #{<<"done">> := true, <<"response">> := #{}}, _) ->
-    ok;
-settle(_, #{<<"done">> := true}, _) ->
-    {error, <<"onboardUser returned no response">>};
-settle(Call, #{<<"name">> := <<_, _/binary>> = Name}, Deadline) ->
-    case erlang:monotonic_time(millisecond) + 1000 > Deadline of
-        true ->
-            {error, <<"onboardUser timed out">>};
-        false ->
-            timer:sleep(1000),
-            maybe
-                {ok, Operation} ?= Call(get, <<"/v1internal/", Name/binary>>, none),
-                settle(Call, Operation, Deadline)
-            end
-    end;
-settle(_, _, _) ->
-    {error, <<"onboardUser returned an operation without a name">>}.
-
-cloud_code(Method, Base, Path, Access, Body, Email) ->
-    Headers = [
-        {"authorization", "Bearer " ++ binary_to_list(Access)},
-        {"user-agent", binary_to_list(sign_in_user_agent())}
-    ],
-    Encoded =
-        case Body of
-            none -> none;
-            _ -> {"application/json", json:encode(Body)}
-        end,
-    case albedo_http:fetch(Method, <<Base/binary, Path/binary>>, Headers, Encoded) of
-        {ok, 200, Response} ->
-            try
-                {ok, json:decode(Response)}
-            catch
-                _:_ -> {error, <<"Cloud Code Assist returned invalid JSON">>}
-            end;
-        {ok, Status, Response} ->
-            case 'albedo@harness@extensions@antigravity@errors':verification_url(Response) of
-                {ok, Url} -> {error, verification(Url, Email)};
-                {error, nil} -> {error, albedo_http:failure(Path, Status, Response)}
-            end;
-        Error ->
-            Error
-    end.
-
-%% Google asks some accounts to verify before Cloud Code Assist serves them.
-verification(Link, Email) ->
-    Url =
-        case Link of
-            <<>> -> <<"https://accounts.google.com">>;
-            _ -> Link
-        end,
-    For =
-        case Email of
-            #{<<"email">> := E} -> <<" for ", E/binary>>;
-            _ -> <<>>
-        end,
-    <<"Account verification required", For/binary, ". Visit ", Url/binary,
-        " to continue, then sign in again.">>.
+    'albedo@harness@extensions@antigravity@provision':discover(
+        {context, CloudCode, Access, maps:get(<<"email">>, Email, <<>>), sign_in_user_agent()},
+        Progress
+    ).
 
 %% How /login lists a stored Antigravity account.
 %% Reconciles one account's recorded limits with the provider's own quota
@@ -750,8 +381,8 @@ refresh(Home) ->
 
 reload(Home) ->
     try
-        case access(Home) of
-            {ok, {access, Token, _, _}} ->
+        case 'albedo@harness@extensions@antigravity@accounts':discovery(Home) of
+            {ok, {account, {tokens, Token, _, _}, _, _, _, _}} ->
                 Version = manifest_version(),
                 case fetch_models(Token, Version) of
                     {ok, Models, Renamed} ->
