@@ -46,10 +46,12 @@ def routes(script):
     return json.loads(output)
 
 
-def run_record(commit, **gated):
+def run_record(
+    commit: str, *, prior: float | None = None, **gated: tuple[float, str]
+) -> dict[str, str]:
     """A main record whose summary gates `name=(value, verdict)`."""
     metrics = {
-        name: {"value": value, "noise": 0, "verdict": verdict}
+        name: {"value": value, "noise": 0, "verdict": verdict, "baseline": prior}
         for name, (value, verdict) in gated.items()
     }
     return {"commit": commit, "summary": json.dumps({"gated": metrics})}
@@ -165,6 +167,30 @@ class BaselineTest(unittest.TestCase):
             run_record("d" * 40, turn=(5647, "pass")),
         ]
         self.assertEqual(baseline(records, {})["gated"]["turn"]["value"], 3000)
+
+    def test_a_low_pass_cannot_make_normal_variation_regress(self) -> None:
+        # b708ac11's low reading was inside the noise floor, so it said pass.
+        # Adopting it immediately made unchanged code on 5c7a8a26 fail.
+        records = [
+            run_record("c" * 40, turn_peak_beam_blocks=(5995912, "regressed")),
+            run_record(B, prior=5663864, turn_peak_beam_blocks=(5253096, "pass")),
+            run_record(A, turn_peak_beam_blocks=(5663864, "pass")),
+        ]
+        chosen = baseline(records, {})
+        self.assertEqual(chosen["gated"]["turn_peak_beam_blocks"]["commit"], A)
+        result = {
+            "commit": "c" * 40,
+            "gated": {"turn_peak_beam_blocks": {"value": 5995912, "noise": 215456}},
+        }
+        self.assertEqual(compare(result, chosen)["verdict"], "pass")
+
+    def test_repeated_lower_passes_can_lower_the_baseline(self) -> None:
+        records = [
+            run_record(B, prior=5663864, turn=(5300000, "pass")),
+            run_record(A, prior=5663864, turn=(5253096, "pass")),
+            run_record("d" * 40, turn=(5663864, "pass")),
+        ]
+        self.assertEqual(baseline(records, {})["gated"]["turn"]["commit"], A)
 
     def test_the_printed_accept_line_accepts_that_measurement(self):
         result = {

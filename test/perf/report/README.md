@@ -68,10 +68,12 @@ commit instant, then record creation time.
 [`records.baseline`](records.py) selects each metric independently. A composite
 baseline can draw metrics from different commits. A metric is eligible when:
 
-- Its verdict is `pass`.
-- Its verdict is `improved` and the next newer encountered verdict for that
-  metric is also `improved`. The older of those consecutive improvements becomes
-  eligible.
+- Its verdict is `pass`, with no comparison baseline or a value at least as high
+  as that baseline.
+- Its value is lower than its comparison baseline and the next newer encountered
+  result also reports a lower value. This includes `pass` results whose drop was
+  inside the noise floor, as well as `improved` results. The older of those
+  consecutive lower results becomes eligible.
 - [`accepted.toml`](../accepted.toml) names its commit and exact measured value,
   with an acceptance reason.
 
