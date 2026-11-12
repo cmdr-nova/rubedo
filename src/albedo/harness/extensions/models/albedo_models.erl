@@ -3,7 +3,7 @@
 %% parsed once per file revision.
 
 -include_lib("kernel/include/file.hrl").
--export([refresh/3, reload/2, lookup/3, lookup_provider/3, list/3, env_names/2]).
+-export([refresh/3, reload/2, lookup/3, lookup_provider/3, list/3, env_names/2, host/1]).
 
 -define(MAX_BYTES, 33554432).
 -define(REFRESH_PROCESS, albedo_models_refresh).
@@ -27,66 +27,14 @@ reload(Catalog, Url) ->
     albedo_cached_fetch:reload(Catalog, Url, ?WHAT, fun accept/1, fun after_write/1).
 
 accept(Body) when byte_size(Body) =< ?MAX_BYTES ->
-    case compact(Body) of
+    try 'albedo@harness@extensions@models@catalog':compact(Body) of
         {ok, Trimmed} -> {ok, Trimmed};
-        error -> {error, <<"models catalog response is not valid">>}
+        {error, nil} -> {error, <<"models catalog response is not valid">>}
+    catch
+        _:_ -> {error, <<"models catalog response is not valid">>}
     end;
 accept(_) ->
     {error, <<"models catalog response is too large">>}.
-
-%% A valid catalog re-encoded with only what provider/3 and model/1 read. Every
-%% provider stays: lookup falls back to matching a model id across all of them,
-%% which is how endpoints outside the catalog (codex, proxies) get a capacity.
-%% models.dev is about 4.9 MB; the trimmed form is about a quarter of that.
-compact(Body) ->
-    try json:decode(Body) of
-        Providers when is_map(Providers), map_size(Providers) > 0 ->
-            case
-                lists:any(
-                    fun({_, Provider}) ->
-                        is_map(Provider) andalso is_map(maps:get(<<"models">>, Provider, undefined))
-                    end,
-                    maps:to_list(Providers)
-                )
-            of
-                true -> {ok, trim(Providers)};
-                false -> error
-            end;
-        _ ->
-            error
-    catch
-        _:_ -> error
-    end.
-
-trim(Providers) -> iolist_to_binary(json:encode(maps:filtermap(fun trim_provider/2, Providers))).
-
-%% models.dev names every provider; a trimmed catalog never does.
-trimmed(Providers) ->
-    not lists:any(
-        fun(P) -> is_map(P) andalso is_map_key(<<"name">>, P) end, maps:values(Providers)
-    ).
-
-trim_provider(_, Provider) when is_map(Provider) ->
-    Models =
-        case maps:get(<<"models">>, Provider, #{}) of
-            M when is_map(M) -> maps:filtermap(fun trim_model/2, M);
-            _ -> #{}
-        end,
-    {true, (maps:with([<<"api">>, <<"env">>], Provider))#{<<"models">> => Models}};
-trim_provider(_, _) ->
-    false.
-
-trim_model(_, Model) when is_map(Model) ->
-    Limit = maps:with([<<"context">>, <<"output">>], field(<<"limit">>, Model)),
-    Inputs = maps:with([<<"input">>], field(<<"modalities">>, Model)),
-    Reasoning = maps:with([<<"reasoning_options">>], Model),
-    Trimmed = maps:merge(maps:with([<<"id">>], Model), Reasoning),
-    {true, nonempty(<<"modalities">>, Inputs, nonempty(<<"limit">>, Limit, Trimmed))};
-trim_model(_, _) ->
-    false.
-
-nonempty(_, Value, Map) when map_size(Value) =:= 0 -> Map;
-nonempty(Key, Value, Map) -> Map#{Key => Value}.
 
 %% Once a catalog is replaced, its parse index and revision cache are stale;
 %% both self-heal on the next parse, but dropping them keeps the next lookup
@@ -200,15 +148,17 @@ index_path(Catalog) -> Catalog ++ ".index".
 
 parse(Catalog, Revision) ->
     case albedo_credentials:read_json(Catalog) of
-        {ok, Decoded} when is_map(Decoded) ->
-            {Providers, Index} = maps:fold(fun provider/3, {#{}, #{}}, Decoded),
-            CatalogData = #{index => Index, providers => Providers},
-            Current = retrim(Catalog, Decoded, Revision),
-            save_index(Catalog, Current, CatalogData),
-            persistent_term:put({?MODULE, Catalog}, {Current, CatalogData}),
-            ok;
-        {ok, _} ->
-            {error, <<"models catalog is not a provider object">>};
+        {ok, Decoded} ->
+            case 'albedo@harness@extensions@models@catalog':prepare(Decoded) of
+                {ok, {prepared, Providers, Index, Replacement}} ->
+                    CatalogData = #{index => Index, providers => Providers},
+                    Current = retrim(Catalog, Replacement, Revision),
+                    save_index(Catalog, Current, CatalogData),
+                    persistent_term:put({?MODULE, Catalog}, {Current, CatalogData}),
+                    ok;
+                {error, Reason} ->
+                    {error, Reason}
+            end;
         {error, invalid} ->
             {error, <<"models catalog is not valid JSON">>};
         _ ->
@@ -227,12 +177,12 @@ save_index(Catalog, Revision, CatalogData) ->
 %% keeping its mtime so the refresh schedule is unchanged. Answers the revision
 %% the cache entry must carry: the rewritten file's, or the original's when the
 %% file is already trimmed or cannot be replaced.
-retrim(Catalog, Decoded, {_, Modified} = Revision) ->
-    case trimmed(Decoded) of
-        true ->
+retrim(Catalog, Replacement, {_, Modified} = Revision) ->
+    case Replacement of
+        none ->
             Revision;
-        false ->
-            case albedo_cached_fetch:commit(Catalog, trim(Decoded), ?WHAT, fun after_write/1) of
+        {some, Bytes} ->
+            case albedo_cached_fetch:commit(Catalog, Bytes, ?WHAT, fun after_write/1) of
                 {ok, nil} ->
                     _ = file:write_file_info(Catalog, #file_info{mtime = Modified}, [{time, posix}]),
                     case file:read_file_info(Catalog, [{time, posix}]) of
@@ -243,81 +193,6 @@ retrim(Catalog, Decoded, {_, Modified} = Revision) ->
                     Revision
             end
     end.
-
-%% Provider: {Host, Api, Env, SortedModelIds}. Model: {Id, Context, Output, Inputs, Efforts}.
-provider(Name, Provider, {Providers, Index}) when is_binary(Name), is_map(Provider) ->
-    Models =
-        case maps:get(<<"models">>, Provider, #{}) of
-            M when is_map(M) -> maps:to_list(M);
-            _ -> []
-        end,
-    Api = maps:get(<<"api">>, Provider, null),
-    Ids = lists:usort([Id || {Key, Model} <- Models, Id <- [model_id(Key, Model)], Id =/= <<>>]),
-    Updated = lists:foldl(
-        fun
-            ({Key, Model}, Acc) when is_binary(Key) ->
-                add(Acc, Key, {Name, model(Model)});
-            (_, Acc) ->
-                Acc
-        end,
-        Index,
-        Models
-    ),
-    {
-        Providers#{Name => {host(Api), Api, strings(maps:get(<<"env">>, Provider, [])), Ids}},
-        Updated
-    };
-provider(_, _, Acc) ->
-    Acc.
-
-model_id(_, #{<<"id">> := Id}) when is_binary(Id), Id =/= <<>> -> Id;
-model_id(Key, _) when is_binary(Key) -> Key;
-model_id(_, _) -> <<>>.
-
-model(Model) when is_map(Model) ->
-    Limit = field(<<"limit">>, Model),
-    Id =
-        case maps:get(<<"id">>, Model, <<>>) of
-            I when is_binary(I) -> I;
-            _ -> <<>>
-        end,
-    Efforts = hd(
-        [
-            [V || V <- Vals, is_binary(V)]
-         || #{<<"type">> := <<"effort">>, <<"values">> := Vals} <- maps:get(
-                <<"reasoning_options">>, Model, []
-            ),
-            is_list(Vals)
-        ] ++ [[]]
-    ),
-    {Id, maps:get(<<"context">>, Limit, null), maps:get(<<"output">>, Limit, null),
-        strings(maps:get(<<"input">>, field(<<"modalities">>, Model), [])), Efforts};
-model(_) ->
-    {<<>>, null, null, [], []}.
-
-field(Key, Map) ->
-    case maps:get(Key, Map, #{}) of
-        Value when is_map(Value) -> Value;
-        _ -> #{}
-    end.
-
-%% A catalog key may be qualified ("vendor/model"), so both spellings resolve.
-add(Index, Key, Entry) ->
-    Keys = [
-        Key
-        | case binary:split(Key, <<"/">>, [global]) of
-            [_] -> [];
-            Parts -> [lists:last(Parts)]
-        end
-    ],
-    lists:foldl(
-        fun(K, Acc) -> maps:update_with(K, fun(V) -> [Entry | V] end, [Entry], Acc) end,
-        Index,
-        Keys
-    ).
-
-strings(Values) when is_list(Values) -> [V || V <- Values, is_binary(V)];
-strings(_) -> [].
 
 host(Url) when is_binary(Url), Url =/= <<>> ->
     case uri_string:parse(Url) of
@@ -332,14 +207,7 @@ env_names(Catalog0, Endpoint0) ->
     Endpoint = unicode:characters_to_binary(Endpoint0),
     case catalog(Catalog) of
         {ok, #{providers := Providers}} ->
-            Host = host(Endpoint),
-            lists:usort(
-                lists:append([
-                    Env
-                 || {_Name, {ProviderHost, _Api, Env, _Ids}} <- maps:to_list(Providers),
-                    ProviderHost =:= Host
-                ])
-            );
+            'albedo@harness@extensions@models@catalog':env_for_host(Providers, host(Endpoint));
         _ ->
             []
     end.

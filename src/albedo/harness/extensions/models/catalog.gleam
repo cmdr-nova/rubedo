@@ -1,13 +1,16 @@
-//// Selection policy over the native catalog's reduced, revision-cached index.
+//// Catalog interpretation and selection over the native revision-cached index.
 
 import albedo/harness/extension
+import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 // These tuples are the persisted index ABI. Decode untrusted scalar metadata
 // before returning an answer; do not copy or re-encode the whole catalog.
@@ -190,3 +193,265 @@ fn sorted(values: List(a)) -> List(a)
 
 @external(erlang, "lists", "usort")
 fn unique(values: List(a)) -> List(a)
+
+/// Projection built inside the native parse worker; only the reduced index is
+/// published. A legacy catalog may also need a trimmed file replacement.
+pub type Prepared {
+  Prepared(
+    providers: Dict(String, Provider),
+    index: Dict(String, List(Candidate)),
+    replacement: Option(String),
+  )
+}
+
+/// Validate a fetched catalog and retain only metadata consumed by lookup.
+/// Cached files have a separate, more permissive root-shape contract.
+pub fn compact(body: BitArray) -> Result(String, Nil) {
+  use providers <- result.try(
+    json.parse_bits(body, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error(Nil),
+  )
+  case
+    list.any(dict.values(providers), fn(raw) {
+      case object(raw) {
+        Ok(fields) ->
+          case dict.get(fields, "models") {
+            Ok(models) -> result.is_ok(object(models))
+            Error(_) -> False
+          }
+        Error(_) -> False
+      }
+    })
+  {
+    True -> Ok(trim(providers))
+    False -> Error(Nil)
+  }
+}
+
+/// Build the version-2 index without normalizing its raw API and limit values.
+pub fn prepare(decoded: Dynamic) -> Result(Prepared, String) {
+  use providers <- result.try(
+    object(decoded)
+    |> result.replace_error("models catalog is not a provider object"),
+  )
+  use projected <- result.try(
+    dict.fold(providers, Ok(#(dict.new(), dict.new())), fn(acc, name, raw) {
+      use acc <- result.try(acc)
+      project_provider(name, raw, acc)
+    })
+    |> result.replace_error("models catalog could not be read"),
+  )
+  let legacy =
+    list.any(dict.values(providers), fn(raw) {
+      case object(raw) {
+        Ok(fields) -> dict.has_key(fields, "name")
+        Error(_) -> False
+      }
+    })
+  Ok(
+    Prepared(projected.0, projected.1, case legacy {
+      True -> Some(trim(providers))
+      False -> None
+    }),
+  )
+}
+
+fn project_provider(
+  name: String,
+  raw: Dynamic,
+  acc: #(Dict(String, Provider), Dict(String, List(Candidate))),
+) -> Result(#(Dict(String, Provider), Dict(String, List(Candidate))), Nil) {
+  case object(raw) {
+    Error(_) -> Ok(acc)
+    Ok(fields) -> {
+      let models = field_object(fields, "models") |> dict.to_list
+      let ids =
+        list.map(models, fn(entry) {
+          let id = case object(entry.1) {
+            Ok(model) -> text_field(model, "id")
+            Error(_) -> ""
+          }
+          case id {
+            "" -> entry.0
+            _ -> id
+          }
+        })
+        |> list.filter(fn(id) { id != "" })
+        |> unique
+      use index <- result.try(
+        list.try_fold(models, acc.1, fn(index, entry) {
+          use model <- result.try(project_model(entry.1))
+          let candidate = #(name, model)
+          let index = add(index, entry.0, candidate)
+          case string.split(entry.0, "/") {
+            [_] -> Ok(index)
+            parts -> {
+              let assert Ok(alias) = list.last(parts)
+              Ok(add(index, alias, candidate))
+            }
+          }
+        }),
+      )
+      let api = raw_field(fields, "api")
+      Ok(#(
+        dict.insert(acc.0, name, #(
+          host(api),
+          api,
+          strings(raw_field(fields, "env")),
+          ids,
+        )),
+        index,
+      ))
+    }
+  }
+}
+
+fn project_model(raw: Dynamic) -> Result(IndexedModel, Nil) {
+  case object(raw) {
+    Error(_) -> Ok(#("", null(), null(), [], []))
+    Ok(fields) -> {
+      let limits = field_object(fields, "limit")
+      let inputs = field_object(fields, "modalities")
+      use efforts <- result.try(model_efforts(fields))
+      Ok(#(
+        text_field(fields, "id"),
+        raw_field(limits, "context"),
+        raw_field(limits, "output"),
+        strings(raw_field(inputs, "input")),
+        efforts,
+      ))
+    }
+  }
+}
+
+fn model_efforts(fields: Dict(String, Dynamic)) -> Result(List(String), Nil) {
+  let raw = case dict.get(fields, "reasoning_options") {
+    Error(_) -> Ok([])
+    Ok(raw) ->
+      decode.run(raw, decode.list(decode.dynamic)) |> result.replace_error(Nil)
+  }
+  use entries <- result.try(raw)
+  let decoder = {
+    use kind <- decode.field("type", decode.string)
+    use values <- decode.field("values", decode.list(decode.dynamic))
+    decode.success(#(kind, values))
+  }
+  entries
+  |> list.find_map(fn(entry) {
+    case decode.run(entry, decoder) {
+      Ok(#("effort", values)) ->
+        Ok(
+          list.filter_map(values, fn(value) {
+            decode.run(value, decode.string) |> result.replace_error(Nil)
+          }),
+        )
+      _ -> Error(Nil)
+    }
+  })
+  |> result.unwrap([])
+  |> Ok
+}
+
+fn add(
+  index: Dict(String, List(Candidate)),
+  key: String,
+  candidate: Candidate,
+) -> Dict(String, List(Candidate)) {
+  dict.insert(index, key, [candidate, ..result.unwrap(dict.get(index, key), [])])
+}
+
+fn object(raw: Dynamic) -> Result(Dict(String, Dynamic), Nil) {
+  decode.run(raw, decode.dict(decode.string, decode.dynamic))
+  |> result.replace_error(Nil)
+}
+
+fn field_object(
+  fields: Dict(String, Dynamic),
+  name: String,
+) -> Dict(String, Dynamic) {
+  case dict.get(fields, name) {
+    Ok(raw) -> object(raw) |> result.unwrap(dict.new())
+    Error(_) -> dict.new()
+  }
+}
+
+fn raw_field(fields: Dict(String, Dynamic), name: String) -> Dynamic {
+  dict.get(fields, name) |> result.unwrap(null())
+}
+
+fn text_field(fields: Dict(String, Dynamic), name: String) -> String {
+  decode.run(raw_field(fields, name), decode.string) |> result.unwrap("")
+}
+
+fn strings(raw: Dynamic) -> List(String) {
+  decode.run(raw, decode.list(decode.dynamic))
+  |> result.unwrap([])
+  |> list.filter_map(fn(value) {
+    decode.run(value, decode.string) |> result.replace_error(Nil)
+  })
+}
+
+fn trim(providers: Dict(String, Dynamic)) -> String {
+  providers
+  |> dict.to_list
+  |> list.filter_map(fn(entry) {
+    use fields <- result.try(object(entry.1))
+    let models =
+      field_object(fields, "models")
+      |> dict.to_list
+      |> list.filter_map(fn(entry) {
+        use model <- result.try(object(entry.1))
+        Ok(#(entry.0, trim_model(model)))
+      })
+    Ok(#(
+      entry.0,
+      json.object(
+        list.append(retained(fields, ["api", "env"]), [
+          #("models", json.object(models)),
+        ]),
+      ),
+    ))
+  })
+  |> json.object
+  |> json.to_string
+}
+
+fn trim_model(model: Dict(String, Dynamic)) -> json.Json {
+  let nested =
+    [#("limit", ["context", "output"]), #("modalities", ["input"])]
+    |> list.filter_map(fn(container) {
+      let fields = retained(field_object(model, container.0), container.1)
+      case fields {
+        [] -> Error(Nil)
+        _ -> Ok(#(container.0, json.object(fields)))
+      }
+    })
+  json.object(list.append(retained(model, ["id", "reasoning_options"]), nested))
+}
+
+fn retained(
+  fields: Dict(String, Dynamic),
+  names: List(String),
+) -> List(#(String, json.Json)) {
+  list.filter_map(names, fn(name) {
+    dict.get(fields, name)
+    |> result.map(fn(value) { #(name, types.encode_value(value)) })
+  })
+}
+
+/// Environment names for every provider at this host, including empty hosts.
+pub fn env_for_host(
+  providers: Dict(String, Provider),
+  host: String,
+) -> List(String) {
+  dict.values(providers)
+  |> list.filter(fn(provider) { provider.0 == host })
+  |> list.flat_map(fn(provider) { provider.2 })
+  |> unique
+}
+
+@external(erlang, "albedo_models", "host")
+fn host(value: Dynamic) -> String
+
+@external(erlang, "albedo_openai_json", "null")
+fn null() -> Dynamic

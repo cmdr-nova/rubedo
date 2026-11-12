@@ -13,10 +13,15 @@ refresh runs in the background when the cache is missing or old. A failed fetch
 keeps the previous cache. `refreshHours` set to zero disables that automatic
 fetch. An explicit reload reports fetch errors.
 
-The native
-[catalog implementation](../src/albedo/harness/extensions/models/albedo_models.erl)
-reads and indexes the cached data. The catalog is external data, not a guarantee
-of a provider's current offerings.
+The typed
+[catalog projection](../src/albedo/harness/extensions/models/catalog.gleam)
+decodes provider and model metadata and trims fetched catalogs to the fields
+lookup uses. The
+[native cache](../src/albedo/harness/extensions/models/albedo_models.erl) owns
+file revisions, isolated parsing, the persisted version-2 index, and publication
+of the provider and model maps together. Legacy untrimmed files are rewritten on
+first parse while preserving their modification time. The catalog is external
+data, not a guarantee of a provider's current offerings.
 
 ## Lookup
 

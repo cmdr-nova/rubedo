@@ -13,6 +13,7 @@ settings, so it is exclusive and removes the caches again.
 """
 
 import json
+import os
 import shutil
 import unittest
 import urllib.parse
@@ -220,6 +221,20 @@ class ModelCatalogReloadTests(unittest.TestCase):
         self.assertEqual(ids(self.opencode_zen_listed()), ["kimi-free"])
         # A failed fetch keeps the saved list, not models.dev's fallback.
         self.assertEqual(ids(self.opencode_go_listed()), ["glm-5.3-flash"])
+        # Invalid general-catalog fetches keep the last committed file and facts.
+        path = self.app.home / "models.json"
+        cached = path.read_bytes()
+        facts = self.listed("openai", "https://chatgpt.com/backend-api")
+        self.catalog.catalog = {"fixture": {"models": []}}
+        failed = self.reload("models")
+        general = next(
+            item for item in failed["models"] if item["provider"] == "models"
+        )
+        self.assertEqual(general["state"], "failed")
+        self.assertEqual(path.read_bytes(), cached)
+        self.assertEqual(
+            self.listed("openai", "https://chatgpt.com/backend-api"), facts
+        )
         # Claude was never fetched: its facts file answers.
         self.assertEqual(
             ids(self.listed("claude")), ["claude-fixture-6", "claude-fixture-small"]
@@ -347,8 +362,13 @@ class ModelCatalogSelectionTests(unittest.TestCase):
             },
         }
 
+        self.catalog_mtime = 1_700_000_000
+        catalog["openai"]["name"] = "OpenAI"
+        catalog["openai"]["models"]["shared-model"]["cost"] = {"input": 10}
+
         def prepare(app):
             (app.home / "models.json").write_text(json.dumps(catalog))
+            os.utime(app.home / "models.json", (self.catalog_mtime, self.catalog_mtime))
             (app.home / "models.json.index").unlink(missing_ok=True)
             app.write_extensions({"models": {"refreshHours": 0}})
 
@@ -376,7 +396,17 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         )
         self.assertEqual(self.listed("openai"), [shared])
         # The reduced index must give the same answer after a daemon restart.
-        self.assertTrue((self.app.home / "models.json.index").exists())
+        path = self.app.home / "models.json"
+        cached = json.loads(path.read_text())
+        self.assertNotIn("name", cached["openai"])
+        self.assertNotIn("cost", cached["openai"]["models"]["shared-model"])
+        self.assertEqual(int(path.stat().st_mtime), self.catalog_mtime)
+        index = self.app.home / "models.json.index"
+        self.assertTrue(index.exists())
+        self.app.restart()
+        self.assertEqual(self.listed("openai", gateway), [shared])
+        # Losing only the derived index reparses the trimmed file identically.
+        index.unlink()
         self.app.restart()
         self.assertEqual(self.listed("openai", gateway), [shared])
 
