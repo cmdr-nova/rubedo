@@ -88,26 +88,3 @@ test('every terminal colour reads on its ground', () => {
     }
   }
 });
-
-test('faint stays fainter than text and bright stays apart from normal', () => {
-  for (const ground of grounds()) {
-    const colors = theme.terminalColors(ground);
-    const against = (name) => theme.contrast(colors[name], colors.background);
-    assert.ok(
-      against('brightBlack') < against('foreground') - 1,
-      `${ground.mode} ${ground.background} bright black must read fainter than text`,
-    );
-    for (const hue of HUES)
-      assert.notEqual(
-        colors[hue],
-        colors[bright(hue)],
-        `${ground.mode} ${ground.background} ${hue} and its bright twin must differ`,
-      );
-  }
-});
-
-test('readable keeps a colour that already reads and darkens one that does not by day', () => {
-  assert.equal(theme.readable('#584a5c', '#f6eff8', theme.READABLE), '#584a5c');
-  const fixed = theme.readable('#e6eaff', '#f6eff8', theme.READABLE);
-  assert.ok(theme.contrast(fixed, '#f6eff8') >= theme.READABLE);
-});

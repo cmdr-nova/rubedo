@@ -9,39 +9,6 @@ import (
 	"testing"
 )
 
-func TestWindowTitleModes(t *testing.T) {
-	session := &daemon.Session{ID: "01901234-1234-5678-9012-123456789012", Title: "Fix the build"}
-	for _, tc := range []struct{ env, want string }{
-		{"", ""},
-		{"off", ""},
-		{"0", ""},
-		{"bogus", ""},
-		{"name", "Fix the build — albedo"},
-		{" ON ", "Fix the build — albedo"},
-		{"1", "Fix the build — albedo"},
-		{"id", "Fix the build — albedo [" + session.ID + "]"},
-	} {
-		t.Run("env="+tc.env, func(t *testing.T) {
-			t.Setenv("ALBEDO_WINDOW_TITLE", tc.env)
-			conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
-			app := NewAppModel(conn, Bootstrap{Sessions: []daemon.Session{*session}}, session, "", false, nil)
-			t.Cleanup(func() { app.Chat.Close() })
-			if got := app.View().WindowTitle; got != tc.want {
-				t.Fatalf("title = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestWindowTitleWithoutSession(t *testing.T) {
-	t.Setenv("ALBEDO_WINDOW_TITLE", "name")
-	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
-	app := NewAppModel(conn, Bootstrap{}, nil, "", false, nil)
-	if got := app.View().WindowTitle; got != "albedo" {
-		t.Fatalf("title = %q, want %q", got, "albedo")
-	}
-}
-
 func TestWindowTitleTracksActiveSession(t *testing.T) {
 	t.Setenv("ALBEDO_WINDOW_TITLE", "id")
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)

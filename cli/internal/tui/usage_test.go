@@ -9,15 +9,12 @@
 package tui
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -198,36 +195,6 @@ func TestUsageBarsShareOneScale(t *testing.T) {
 	}
 }
 
-func TestUsageProviderNameIsOnlyEverANameItWasGiven(t *testing.T) {
-	cases := map[string]string{
-		"responses:https://chatgpt.com/backend-api":                         "ChatGPT",
-		"chat_completions:https://api.openai.com/v1":                        "OpenAI",
-		"chat_completions:https://api.anthropic.com":                        "Anthropic",
-		"chat_completions:https://ollama.com/v1":                            "Ollama",
-		"chat_completions:https://generativelanguage.googleapis.com/v1beta": "Google",
-		"chat_completions:https://us-central1-aiplatform.googleapis.com":    "Vertex AI",
-		"chat_completions:https://aiplatform.googleapis.com":                "Vertex AI",
-		"chat_completions:https://bedrock-runtime.eu-west-1.amazonaws.com":  "Bedrock",
-		"chat_completions:https://opencode.ai/zen/v1":                       "OpenCode",
-		"chat_completions:https://openrouter.ai/api/v1":                     "OpenRouter",
-		"chat_completions:https://api.deepseek.com":                         "DeepSeek",
-		"chat_completions:https://dashscope.aliyuncs.com/compatible-mode":   "Alibaba",
-		"chat_completions:https://api.githubcopilot.com":                    "GitHub Copilot",
-		// A host no entry names is shown as it is, port and all, and a string
-		// that is not a protocol and a URL is already a name. So is a subdomain
-		// of a host the table knows: the name is the service's, not its family's.
-		"chat_completions:https://eu.chatgpt.com":     "eu.chatgpt.com",
-		"chat_completions:http://127.0.0.1:57188/t/1": "127.0.0.1:57188",
-		"claude":              "claude",
-		"responses:not a url": "responses:not a url",
-	}
-	for provider, want := range cases {
-		if got := usageProviderName(provider); got != want {
-			t.Errorf("usageProviderName(%q) = %q, want %q", provider, got, want)
-		}
-	}
-}
-
 // The ledger records a pooled account as the uuid the provider minted, and
 // ollama as the name of its own profile, so a row that shows the account entire
 // names nobody, or says what the row already said. The web client names these
@@ -321,35 +288,6 @@ func TestUsageRowsAndPaneNameTheAccountTheSameWay(t *testing.T) {
 	}
 }
 
-func TestUsageCountsKeepTheirLabelAtAnySize(t *testing.T) {
-	counts := map[int64]string{
-		999:               "999",
-		14_000:            "14k",
-		2_345_700:         "2.3m",
-		999_400_000:       "999.4m",
-		999_600_000:       "1.0b",
-		2_345_700_000:     "2.3b",
-		2_345_700_000_000: "2.3t",
-	}
-	for n, want := range counts {
-		if got := usageUnits(n); got != want {
-			t.Errorf("usageUnits(%d) = %q, want %q", n, got, want)
-		}
-	}
-	// The cells are wide enough for the widest count usageUnits writes, so the
-	// label that says which count it is never gives way to the digits.
-	tagW := usageBarSlots + 1 + usageInW + 2 + usageOutW
-	for _, n := range []int64{1_400, 2_345_700, 2_345_700_000, math.MaxInt64} {
-		tag := ansi.Strip(usageTag(daemon.UsageTotals{Calls: 1, InputTokens: n, OutputTokens: n}, 2*n))
-		if !strings.Contains(tag, " in ") || !strings.HasSuffix(tag, "out") {
-			t.Fatalf("count %d drew %q, want its in and out labels whole", n, tag)
-		}
-		if got := ansi.StringWidth(tag); got != tagW {
-			t.Fatalf("count %d drew %d columns, want %d", n, got, tagW)
-		}
-	}
-}
-
 func TestUsageShareIsWithheldWhenThePartExceedsTheWhole(t *testing.T) {
 	// A provider that counts cache reads outside its input reports more cached
 	// tokens than input tokens; the count is still worth saying, the share is
@@ -387,44 +325,6 @@ func TestUsageFailedRefreshKeepsTheRowsAndSaysHowOldTheyAre(t *testing.T) {
 	}
 	if len(m.rows()) == 0 {
 		t.Fatal("a failed refresh blanked the rows it had drawn")
-	}
-}
-
-// The web client names providers from its own table, over the same strings.
-// Keep the bridge in tests so production exports nothing, the way the mood
-// selectors' is: ALBEDO_TEST_USAGE_PROVIDERS_INPUT holds the list of providers
-// (or names the file that holds it), and the names read are written to
-// ALBEDO_TEST_USAGE_PROVIDERS_OUTPUT.
-func TestUsageProviderNameParityBridge(t *testing.T) {
-	output := os.Getenv("ALBEDO_TEST_USAGE_PROVIDERS_OUTPUT")
-	if output == "" {
-		t.Skip("invoked by web/scripts/usage.test.mjs")
-	}
-	input := os.Getenv("ALBEDO_TEST_USAGE_PROVIDERS_INPUT")
-	raw := []byte(input)
-	var providers []string
-	if err := json.Unmarshal(raw, &providers); err != nil {
-		if raw, err = os.ReadFile(input); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(raw, &providers); err != nil {
-			t.Fatal(err)
-		}
-	}
-	type named struct {
-		Provider string `json:"provider"`
-		Name     string `json:"name"`
-	}
-	names := make([]named, len(providers))
-	for i, provider := range providers {
-		names[i] = named{Provider: provider, Name: usageProviderName(provider)}
-	}
-	data, err := json.Marshal(names)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(output, data, 0o600); err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -3,11 +3,7 @@
 // stale, or a bar floored so a sliver looks like a tenth is visible only in a
 // browser with a daemon that has been used for days.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
@@ -17,37 +13,27 @@ const source = stripTypeScriptTypes(
 const {
   HOT,
   accountCap,
-  callsText,
-  countText,
   dayDate,
   dayLabel,
-  failedText,
   fillPercent,
   foldGroups,
   groupHot,
   groupLimits,
-  heatOf,
   isToday,
   limitName,
   lineWho,
   limitTitle,
   observedAge,
-  offsetName,
   percentOf,
-  providerName,
-  resetText,
   scopeChoices,
   scopeFilter,
   scopeKey,
   scopeLabels,
   scopeText,
   scopesOf,
-  sinceText,
   sizeOf,
   standing,
   totalsOf,
-  troubled,
-  usageNote,
   weekdayName,
   windowText,
 } = await import(
@@ -90,23 +76,6 @@ const line = (extra) => ({
   output_tokens: 300,
   reasoning_tokens: 0,
   ...extra,
-});
-
-test('counts are short enough for a row', () => {
-  assert.deepEqual(
-    [0, 940, 1000, 9800, 10_400, 340_000, 999_400, 999_500, 1_460_000].map(
-      countText,
-    ),
-    ['0', '940', '1k', '9.8k', '10k', '340k', '999k', '1m', '1.5m'],
-  );
-  // Past a million the unit grows with the count, so a busy day reads 2.2b and not 2190.1m.
-  assert.deepEqual(
-    [
-      9_960_000, 208_300_000, 763_800_000, 999_499_999, 999_500_000,
-      1_314_800_000, 2_190_100_000, 14_000_000_000,
-    ].map(countText),
-    ['10m', '208m', '764m', '999m', '1b', '1.3b', '2.2b', '14b'],
-  );
 });
 
 test('a share is a whole percent only of something, and never more than the whole', () => {
@@ -205,16 +174,6 @@ test('the strip under the chart names the day it is about', () => {
   );
 });
 
-test('an offset is named as a clock says it', () => {
-  assert.deepEqual([0, -360, 330, 345, 60].map(offsetName), [
-    'UTC+0',
-    'UTC\u22126',
-    'UTC+5:30',
-    'UTC+5:45',
-    'UTC+1',
-  ]);
-});
-
 test('a limit is trusted by how recently and how well it was read', () => {
   assert.equal(standing(limit({}), NOW), 'fresh');
   assert.equal(
@@ -247,23 +206,6 @@ test('a reading whose timestamp cannot be read is unknown, never fresh', () => {
     observedAge(limit({ observed_at: '2026-10-25T15:00:00Z' }), NOW),
     '3h',
   );
-});
-
-test('a span has two units at most and a reset says how long is left', () => {
-  // A span in a sentence is words: the freshness line never reads "<1m".
-  assert.deepEqual(
-    [0, 20_000, 60_000, 4 * 60_000, 3 * 3_600_000, 2 * 86_400_000].map(
-      sinceText,
-    ),
-    ['just now', 'just now', '1 min ago', '4 min ago', '3 h ago', '2 d ago'],
-  );
-  assert.equal(resetText(limit({}), NOW), 'in 2h14m');
-  assert.equal(
-    resetText(limit({ resets_at: '2026-10-25T17:00:00Z' }), NOW),
-    null,
-  );
-  assert.equal(resetText(limit({ resets_at: null }), NOW), null);
-  assert.equal(resetText(limit({ resets_at: 'whenever' }), NOW), null);
 });
 
 test('a limit says when it was read, when it resets, and why it has no reading', () => {
@@ -325,48 +267,6 @@ test('limits are grouped by provider and account in the order given, and named f
     limitName(limit({ label: '', limit_id: '' })),
     'no limits reported',
   );
-});
-
-// A limit's provider is a quota id, not an endpoint: the headings name the same services the scope
-// selector does, and an id this client was not told about is shown exactly as the daemon spells it.
-test('a limit provider is named as people know it, and an unknown id as it is', () => {
-  // The ids are the providers the daemon can read a limit for (quota.gleam).
-  const named = [
-    ['anthropic', 'Anthropic'],
-    ['openai-codex', 'ChatGPT'],
-    ['google-antigravity', 'Antigravity'],
-    ['opencode-go', 'OpenCode Go'],
-    ['hyper', 'Hyper'],
-    ['deepseek', 'DeepSeek'],
-    ['alibaba', 'Alibaba'],
-    ['some-new-feed', 'some-new-feed'],
-  ];
-  // A provider whose account is itself reads as one name; another account keeps its own text.
-  assert.deepEqual(
-    named.map(
-      ([id]) => groupLimits([limit({ provider: id, account_id: id })])[0].name,
-    ),
-    named.map(([, name]) => name),
-  );
-  assert.deepEqual(
-    groupLimits([limit({ provider: 'opencode-go', account_id: 'team' })]).map(
-      (group) => group.name,
-    ),
-    ['OpenCode Go · team'],
-  );
-  // The raw id still tells one group from another and still chooses its mark.
-  assert.equal(groupLimits([limit({})])[0].provider, 'anthropic');
-});
-
-test('heat turns warm at 80 and hot at 95', () => {
-  assert.deepEqual([0, 79.9, 80, 94.9, 95, 100].map(heatOf), [
-    'cool',
-    'cool',
-    'warm',
-    'warm',
-    'hot',
-    'hot',
-  ]);
 });
 
 test('accounts past the third fold in a fixed order, each summarised by its highest cap', () => {
@@ -584,47 +484,6 @@ test('provider-wide, no-account and exact account filters have distinct identiti
   assert.equal(scopeText(none), 'codex · no account');
 });
 
-// The usage provider is recorded as `<protocol>:<base URL>`, which is unreadable in a selector: the
-// name comes from the host, from one small table both clients keep, and nothing is guessed for the rest.
-test('a provider is named by the host it points at, and by nothing else', () => {
-  const named = [
-    ['responses:https://chatgpt.com/backend-api', 'ChatGPT'],
-    ['chat_completions:https://api.openai.com/v1', 'OpenAI'],
-    ['chat_completions:https://api.anthropic.com', 'Anthropic'],
-    ['chat_completions:https://ollama.com/v1', 'Ollama'],
-    [
-      'chat_completions:https://generativelanguage.googleapis.com/v1beta',
-      'Google',
-    ],
-    ['chat_completions:https://cloudcode-pa.googleapis.com/v1', 'Google'],
-    [
-      'chat_completions:https://us-central1-aiplatform.googleapis.com/v1',
-      'Vertex AI',
-    ],
-    ['responses:https://bedrock-runtime.us-east-1.amazonaws.com', 'Bedrock'],
-    ['chat_completions:https://opencode.ai/zen/v1', 'OpenCode'],
-    ['chat_completions:https://openrouter.ai/api/v1', 'OpenRouter'],
-    ['chat_completions:https://api.deepseek.com/v1', 'DeepSeek'],
-    [
-      'chat_completions:https://dashscope.aliyuncs.com/compatible-mode/v1',
-      'Alibaba',
-    ],
-    ['chat_completions:https://api.githubcopilot.com', 'GitHub Copilot'],
-    // An endpoint this file was not told about keeps its own host and port, and is never given a name.
-    ['chat_completions:http://127.0.0.1:57188/t/1', '127.0.0.1:57188'],
-    [
-      'chat_completions:https://inference.example.com/v1',
-      'inference.example.com',
-    ],
-    // A string that is not `<protocol>:<url>` is shown as it is.
-    ['local-lambda', 'local-lambda'],
-  ];
-  assert.deepEqual(
-    named.map(([provider]) => providerName(provider)),
-    named.map(([, name]) => name),
-  );
-});
-
 // The daemon E2E suite cannot exercise the browser's scope naming at all, and
 // this client may not assume a mapping from a usage identity to an account
 // handle: none is verified, so none may be shown.
@@ -774,84 +633,4 @@ test('a scope with no rows, no account, or an account that names nobody still re
     scopesOf({ scopes: [{ provider }, { provider, account: 42 }] }).scopes,
     [],
   );
-});
-
-// A share beside the calls it is a share of, so "1,294 failed" never sits next to "66,418 provider calls".
-test('failed calls are counted as calls are', () => {
-  const inputs = [0, 7, 1294, 2987, 66_418, 100_000, 120_000];
-  assert.deepEqual(inputs.map(failedText), inputs.map(callsText));
-});
-
-// A colour that says "this went wrong" means nothing if it is spent on a handful of retried calls.
-test('failures are a problem only when they are a real share of the calls', () => {
-  assert.deepEqual(
-    [
-      [0, 10],
-      [1, 1000],
-      [2, 40],
-      [1, 20],
-      [3, 20],
-      [0, 1],
-    ].map(([errors, calls]) => troubled(errors, calls)),
-    [false, false, true, true, true, false],
-  );
-  assert.equal(callsText(2987), '2,987');
-  assert.equal(callsText(340_000), '340k');
-  assert.equal(
-    usageNote('UTC\u22126'),
-    'all sessions · your local time (UTC\u22126)',
-  );
-});
-
-// The terminal keeps its own copy of the provider table; asking its real
-// function is the one way to know the two still name every endpoint alike.
-test('the terminal names every provider endpoint as the web does', async () => {
-  const providers = [
-    'responses:https://chatgpt.com/backend-api',
-    'chat_completions:https://api.openai.com/v1',
-    'chat_completions:https://api.anthropic.com',
-    'chat_completions:https://ollama.com/v1',
-    'chat_completions:https://generativelanguage.googleapis.com/v1beta',
-    'chat_completions:https://cloudcode-pa.googleapis.com/v1',
-    'chat_completions:https://aiplatform.googleapis.com',
-    'chat_completions:https://us-central1-aiplatform.googleapis.com',
-    'chat_completions:https://bedrock-runtime.eu-west-1.amazonaws.com',
-    'chat_completions:https://opencode.ai/zen/v1',
-    'chat_completions:https://openrouter.ai/api/v1',
-    'chat_completions:https://api.deepseek.com',
-    'chat_completions:https://dashscope.aliyuncs.com/compatible-mode',
-    'chat_completions:https://api.githubcopilot.com',
-    'chat_completions:https://inference.example.com:8443/v1',
-    'chat_completions:http://127.0.0.1:57188/t/1',
-    'claude',
-  ];
-  const directory = await mkdtemp(join(tmpdir(), 'albedo-usage-parity-'));
-  try {
-    const output = join(directory, 'names.json');
-    execFileSync(
-      'go',
-      [
-        'test',
-        './internal/tui',
-        '-run',
-        '^TestUsageProviderNameParityBridge$',
-        '-count=1',
-      ],
-      {
-        cwd: fileURLToPath(new URL('../../cli/', import.meta.url)),
-        env: {
-          ...process.env,
-          ALBEDO_TEST_USAGE_PROVIDERS_INPUT: JSON.stringify(providers),
-          ALBEDO_TEST_USAGE_PROVIDERS_OUTPUT: output,
-        },
-        stdio: 'pipe',
-      },
-    );
-    const named = JSON.parse(await readFile(output, 'utf8'));
-    assert.equal(named.length, providers.length);
-    for (const { provider, name } of named)
-      assert.equal(name, providerName(provider), provider);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
 });

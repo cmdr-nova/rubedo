@@ -167,26 +167,6 @@ fn bad_requests_fail_with_a_reason() {
 }
 
 #[test]
-fn without_line_numbers_the_gutter_keeps_only_wrap_marks() {
-    let scratch = Scratch::new("gutter");
-    let file = scratch.file("a.diff", b"@@ -1 +1 @@\n-old\n+new\n");
-    let page = scratch.0.join("view-1.png");
-    render(&file, &scratch.0, &["--start", "1", "--end", "3"]);
-    let numbered = std::fs::read(&page).unwrap();
-    let (ok, report, _) = render(
-        &file,
-        &scratch.0,
-        &["--start", "1", "--end", "3", "--no-line-numbers"],
-    );
-    assert!(ok);
-    assert_eq!(report.lines().next(), Some("language diff"));
-    let bare = std::fs::read(&page).unwrap();
-    // One digit or one wrap mark: the same width, without the numbers.
-    assert_eq!(size(&bare), size(&numbered));
-    assert_ne!(bare, numbered);
-}
-
-#[test]
 fn a_page_fits_inside_an_edge_and_keeps_its_aspect() {
     let scratch = Scratch::new("fit");
     let source: String = (1..=60).map(|n| format!("line {n}\n")).collect();

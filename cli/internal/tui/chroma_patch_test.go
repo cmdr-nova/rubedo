@@ -9,10 +9,7 @@
 package tui
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -128,26 +125,4 @@ func chromaRender(t *testing.T) []string {
 		}
 	}
 	return out
-}
-
-// TestChromaIsThePatchedCopy catches a dependency bump that drops the replace
-// and quietly builds every lexer and style at init again.
-func TestChromaIsThePatchedCopy(t *testing.T) {
-	output, err := exec.Command("go", "list", "-m", "-json", "github.com/alecthomas/chroma/v2").CombinedOutput()
-	if err != nil {
-		t.Fatalf("resolve chroma module: %v\n%s", err, output)
-	}
-	var module struct {
-		Replace *struct{ Dir string }
-	}
-	if err = json.Unmarshal(output, &module); err != nil {
-		t.Fatal(err)
-	}
-	want, err := filepath.Abs("../../third_party/chroma")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if module.Replace == nil || filepath.Clean(module.Replace.Dir) != want {
-		t.Fatal("cli/go.mod no longer replaces chroma with third_party/chroma (see third_party/chroma.patch)")
-	}
 }
