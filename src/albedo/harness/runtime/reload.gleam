@@ -36,17 +36,27 @@ pub fn orphaned_candidate(
 
 /// A reload application whose runtime stopped before settling it.
 pub fn orphaned_application(
-  previous: Option(runtime_state.Session),
-  candidate: runtime_state.Cached,
-  outcome: Result(Option(runtime_state.Session), python.Error),
-  reply: Subject(runtime_state.Application),
+  application: runtime_state.ReloadApplication,
+  outcome: runtime_state.ReloadOutcome,
 ) -> Nil {
+  drop_session(application_kernel(application, outcome))
+  composition.close(application.candidate.composition)
+  process.send(application.reply, stopped_runtime())
+}
+
+/// For retirement only: an absent replacement can still leave the previous
+/// handle to stop. Selecting a handle does not establish that it is live.
+fn application_kernel(
+  application: runtime_state.ReloadApplication,
+  outcome: runtime_state.ReloadOutcome,
+) -> Option(runtime_state.Session) {
   case outcome {
-    Ok(replacement) -> drop_session(option.or(replacement, previous))
-    Error(_) -> drop_session(previous)
+    runtime_state.RoutesRebound(session)
+    | runtime_state.KernelReplaced(session) -> Some(session)
+    runtime_state.KernelAbsent
+    | runtime_state.ReloadRejected(_)
+    | runtime_state.ReloadUncertain(_) -> application.previous
   }
-  composition.close(candidate.composition)
-  process.send(reply, stopped_runtime())
 }
 
 fn stopped_runtime() -> runtime_state.Application {
@@ -206,28 +216,34 @@ pub fn recompose_desired(
 pub fn apply(
   inventory: session_catalog.Inventory,
   id: String,
-  candidate: runtime_state.Cached,
-  previous: Option(runtime_state.Session),
-) -> Result(Option(runtime_state.Session), python.Error) {
-  protect.attempt(fn() { rebound(inventory, id, previous, candidate) })
-  |> result.map_error(fn(crash) { python.Unavailable(crash) })
-  |> result.flatten
+  application: runtime_state.ReloadApplication,
+) -> runtime_state.ReloadOutcome {
+  let outcome =
+    protect.attempt(fn() {
+      rebound(inventory, id, application.previous, application.candidate)
+    })
+    |> result.map_error(fn(crash) { python.Unavailable(crash) })
+    |> result.flatten
+  case outcome {
+    Ok(outcome) -> outcome
+    Error(error) -> runtime_state.ReloadRejected(error)
+  }
 }
 
 /// The live kernel over the fresh composition: rebound when its modules are
-/// unchanged, swapped when they changed and it can go, and `None` when there
-/// is no live kernel, so the next open boots one.
+/// unchanged, swapped when they changed and it can go, and `KernelAbsent`
+/// when there is no live kernel, so the next open boots one.
 fn rebound(
   inventory: session_catalog.Inventory,
   id: String,
   previous: Option(runtime_state.Session),
   fresh: runtime_state.Cached,
-) -> Result(Option(runtime_state.Session), python.Error) {
+) -> Result(runtime_state.ReloadOutcome, python.Error) {
   case previous {
-    None -> Ok(None)
+    None -> Ok(runtime_state.KernelAbsent)
     Some(session) ->
       case python.alive(session.kernel) {
-        False -> Ok(None)
+        False -> Ok(runtime_state.KernelAbsent)
         True ->
           case
             session.cwd == fresh.cwd
@@ -240,7 +256,7 @@ fn rebound(
                 kernels.kernel_routes(inventory.ledger, id, fresh),
               )
               |> result.map(fn(_) {
-                Some(kernels.session_over(
+                runtime_state.RoutesRebound(kernels.session_over(
                   inventory.ledger,
                   id,
                   fresh,
@@ -255,7 +271,9 @@ fn rebound(
                 True ->
                   kernels.upgrade(inventory.ledger, id, fresh, session.kernel)
                   |> result.map_error(fn(failure) { failure.reason })
-                  |> result.map(fn(upgraded) { Some(upgraded.0) })
+                  |> result.map(fn(upgraded) {
+                    runtime_state.KernelReplaced(upgraded.0)
+                  })
               }
             }
           }
@@ -292,9 +310,7 @@ pub fn recomposed(
               runtime_state.ApplyReload(
                 id,
                 generation,
-                candidate,
-                previous,
-                reply,
+                runtime_state.ReloadApplication(candidate, previous, reply),
               ),
             ]),
           )
@@ -302,48 +318,58 @@ pub fn recomposed(
   }
 }
 
-/// The kernel took the candidate, or kept its previous composition.
-pub fn rebound_kernel(
+/// The runtime alone settles an adopted reload: validate the generation before
+/// publishing, retaining a checked survivor, or reconciling unknown effects.
+/// Worker results and worker death use this same ownership decision.
+pub fn settle(
   state: runtime_state.State,
   id: String,
   generation: Reference,
-  candidate: runtime_state.Cached,
-  previous: Option(runtime_state.Session),
-  outcome: Result(Option(runtime_state.Session), python.Error),
-  reply: Subject(runtime_state.Application),
+  application: runtime_state.ReloadApplication,
+  outcome: runtime_state.ReloadOutcome,
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation) {
     Error(_) ->
-      closed_during_reload(state, id, reply, fn() {
-        case outcome {
-          Ok(replacement) -> drop_forgotten(option.or(replacement, previous))
-          Error(_) -> drop_forgotten(previous)
-        }
-        composition.close(candidate.composition)
+      closed_during_reload(state, id, application.reply, fn() {
+        drop_forgotten(application_kernel(application, outcome))
+        composition.close(application.candidate.composition)
       })
     Ok(waiters) ->
       case outcome {
-        Error(error) -> {
-          composition.close(candidate.composition)
+        runtime_state.ReloadRejected(error) -> {
+          composition.close(application.candidate.composition)
           failed(
             state,
             id,
-            previous,
+            application.previous,
             waiters,
             "could not reload extensions: " <> string.inspect(error),
-            reply,
+            application.reply,
           )
         }
-        Ok(replacement) ->
+        runtime_state.RoutesRebound(session)
+        | runtime_state.KernelReplaced(session) ->
           published(
             state,
             id,
             generation,
-            candidate,
-            replacement,
+            application.candidate,
+            Some(session),
             waiters,
-            reply,
+            application.reply,
           )
+        runtime_state.KernelAbsent ->
+          published(
+            state,
+            id,
+            generation,
+            application.candidate,
+            None,
+            waiters,
+            application.reply,
+          )
+        runtime_state.ReloadUncertain(reason) ->
+          reconcile_application(state, id, application, waiters, reason)
       }
   }
 }
@@ -353,44 +379,34 @@ pub fn rebound_kernel(
 /// candidate becomes the loaded composition and the kernel is stopped to
 /// reconcile, never restored from `previous`; an unconfirmed stop fences
 /// the session like any other.
-pub fn application_abandoned(
+fn reconcile_application(
   state: runtime_state.State,
   id: String,
-  generation: Reference,
-  candidate: runtime_state.Cached,
-  previous: Option(runtime_state.Session),
-  reply: Subject(runtime_state.Application),
+  application: runtime_state.ReloadApplication,
+  waiters: List(fn(Result(runtime_state.Session, python.Error)) -> Nil),
   reason: String,
 ) -> runtime_state.State {
-  case runtime_state.current_waiters(state, id, generation) {
-    Error(_) ->
-      closed_during_reload(state, id, reply, fn() {
-        drop_forgotten(previous)
-        composition.close(candidate.composition)
-      })
-    Ok(waiters) -> {
-      let loaded = dict.get(state.compositions, id) |> option.from_result
-      let state =
-        runtime_state.State(
-          ..state,
-          booting: dict.delete(state.booting, id),
-          compositions: dict.insert(state.compositions, id, candidate),
-          desired: dict.delete(state.desired, id),
-        )
-        |> preparation.finish_commands(id, Ok(candidate))
-      list.each(list.reverse(waiters), fn(answer) {
-        answer(Error(python.Unavailable(reason)))
-      })
-      process.send(reply, runtime_state.ApplyFailed(None, reason))
-      kernels.reconcile(state, id, previous, fn() {
-        case loaded {
-          Some(loaded) -> composition.close(loaded.composition)
-          None -> Nil
-        }
-      })
-      |> runtime_state.replay(id)
+  let loaded = dict.get(state.compositions, id) |> option.from_result
+  let candidate = application.candidate
+  let state =
+    runtime_state.State(
+      ..state,
+      booting: dict.delete(state.booting, id),
+      compositions: dict.insert(state.compositions, id, candidate),
+      desired: dict.delete(state.desired, id),
+    )
+    |> preparation.finish_commands(id, Ok(candidate))
+  list.each(list.reverse(waiters), fn(answer) {
+    answer(Error(python.Unavailable(reason)))
+  })
+  process.send(application.reply, runtime_state.ApplyFailed(None, reason))
+  kernels.reconcile(state, id, application.previous, fn() {
+    case loaded {
+      Some(loaded) -> composition.close(loaded.composition)
+      None -> Nil
     }
-  }
+  })
+  |> runtime_state.replay(id)
 }
 
 fn closed_during_reload(

@@ -11,6 +11,7 @@ import albedo/harness/extension/selection
 import albedo/harness/extension/worker
 import albedo/harness/extensions
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/protect
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/tool
@@ -453,6 +454,51 @@ pub fn killed_reload_application_publishes_the_candidate_test() -> Nil {
   await_down(candidate_a)
   await_down(candidate_b)
   cleanup_workspace(workspace)
+}
+
+/// The application has already rebound the kernel, but its result is queued
+/// when the runtime dies. The reporting worker must retire that kernel and
+/// candidate instead of waiting for an acknowledgment from a dead owner.
+pub fn runtime_killed_with_a_queued_reload_result_retires_the_kernel_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let host =
+    killable_host(
+      [owned("owned-a", notes, None), owned("owned-b", notes, None)],
+      ["owned-a"],
+    )
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "orphaned-reload", workspace)
+  let assert Ok(session) =
+    runtime.open_session(host, "orphaned-reload", workspace)
+  let #(_, _, loaded_resource) = await_started(notes)
+  let kernel = kernel_pid(session)
+  suspend(kernel)
+  process.spawn_unlinked(fn() {
+    // The public call may fail on owner death before the orphan sends its
+    // reply. The resource assertions below establish the cleanup outcome.
+    let _ =
+      protect.attempt(fn() {
+        runtime.apply_change(
+          host,
+          "orphaned-reload",
+          workspace,
+          selection.SetSession("owned-b", True),
+        )
+      })
+    Nil
+  })
+  let #(_, _, candidate_a) = await_started(notes)
+  let #(_, _, candidate_b) = await_started(notes)
+  let worker = rebind_caller(kernel)
+  suspend(runtime_pid(host))
+  release_and_await_finished(worker, runtime_pid(host), fn() { resume(kernel) })
+  process.kill(runtime_pid(host))
+  await_down(worker)
+  await_down(kernel)
+  await_down(loaded_resource)
+  await_down(candidate_a)
+  await_down(candidate_b)
 }
 
 /// Without any fault, preparation resources survive the kernel leaving and

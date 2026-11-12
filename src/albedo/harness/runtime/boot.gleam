@@ -412,13 +412,13 @@ fn start(
         ),
       )
     }
-    runtime_state.ApplyReload(id, generation, candidate, previous, reply) ->
+    runtime_state.ApplyReload(id, generation, application) ->
       work(
         state,
-        fn() { reload.apply(inventory, id, candidate, previous) },
+        fn() { reload.apply(inventory, id, application) },
         Report(
-          runtime_state.Rebound(id, generation, candidate, previous, _, reply),
-          reload.orphaned_application(previous, candidate, _, reply),
+          runtime_state.ReloadFinished(id, generation, application, _),
+          reload.orphaned_application(application, _),
           lost("reload application"),
         ),
       )
@@ -447,15 +447,13 @@ pub fn abandoned(
       answer(Error(reason))
       kernel_lost(state, id, generation, previous, reason)
     }
-    runtime_state.ApplyReload(id, generation, candidate, previous, reply) ->
-      reload.application_abandoned(
+    runtime_state.ApplyReload(id, generation, application) ->
+      reload.settle(
         state,
         id,
         generation,
-        candidate,
-        previous,
-        reply,
-        reason,
+        application,
+        runtime_state.ReloadUncertain(reason),
       )
     runtime_state.WarmSpare(..)
     | runtime_state.StopSpare(..)

@@ -989,17 +989,9 @@ fn serve(
         reload.recomposed(state, id, generation, previous, outcome, reply)
         |> boot.boot_next,
       )
-    runtime_state.Rebound(id, generation, candidate, previous, outcome, reply) ->
+    runtime_state.ReloadFinished(id, generation, application, outcome) ->
       continue(
-        reload.rebound_kernel(
-          state,
-          id,
-          generation,
-          candidate,
-          previous,
-          outcome,
-          reply,
-        )
+        reload.settle(state, id, generation, application, outcome)
         |> boot.boot_next,
       )
     runtime_state.ObserveComposition(home, id, reply) ->

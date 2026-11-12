@@ -32,6 +32,11 @@ callbacks. `None` contributes nothing. The ownership contract is defined by
 `PreparationOwner` and `OwnedManagedPlugin` in
 [extension.gleam](../src/albedo/harness/extension.gleam).
 
+During reload, application workers borrow the adopted candidate and previous
+session. The runtime settles their results and closes the losing resources. See
+[reload ownership](runtime.md#extension-reload-ownership) for rejection, worker
+death, and late-result cleanup.
+
 ## Extension settings
 
 `SettingsPlugin` registers an extension's settings declaration.

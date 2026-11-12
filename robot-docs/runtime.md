@@ -48,6 +48,39 @@ operations, kernel detach and resume operations, and extension reload
 operations. These are distinct from deleting the daemon's durable session
 record. See [sessions](sessions.md).
 
+## Extension reload ownership
+
+[`reload.gleam`](../src/albedo/harness/runtime/reload.gleam) prepares and adopts
+a candidate composition before applying it to the kernel. The runtime retains
+the candidate, previous session, and reply recipient in a `ReloadApplication`
+through its queued or monitored work. The worker borrows these handles and
+closes neither composition.
+
+The worker reports a typed `ReloadOutcome`: rebound routes, a replacement
+kernel, no live kernel, or a reported rejection. A worker that exits without a
+result produces an uncertain outcome through the existing admission monitor.
+Both paths reach `reload.settle`, which checks the session generation before
+deciding publication, retention, or reconciliation.
+
+Successful application installs the candidate and retires the old composition. A
+reported rejection closes the candidate and retains the previous session only if
+its kernel still lives. If work ended without reporting, the adopted candidate
+becomes loaded and kernel ownership is reconciled through the stop owner. Do not
+restore the previous routes when the worker may already have changed them. An
+unconfirmed stop keeps the session fenced.
+
+A result for an obsolete generation queues its resources for retirement rather
+than publishing them. If the runtime dies before acknowledging a result, the
+reporting worker cleans up the orphaned application. Keep slow kernel cleanup in
+[`kernels.reconcile` and `retire`](../src/albedo/harness/runtime/kernels.gleam)
+so the actor stays responsive.
+
+The existing `Origin` and `handed_out` contract in
+[`state.gleam`](../src/albedo/harness/runtime/state.gleam) governs first-handoff
+namespace notices. Settlement preserves that origin for the caller and retains
+the handed-out session for later opens. Notice publication remains in
+[`session_namespace.adopt`](../src/albedo/daemon/session_namespace.gleam).
+
 ## Clocks
 
 Use [`albedo/clock`](../src/albedo/clock.gleam) for Gleam clock access. Use

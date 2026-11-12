@@ -92,6 +92,27 @@ pub type Application {
   ApplyFailed(session: Option(Session), reason: String)
 }
 
+/// An adopted reload candidate. The runtime retains this record in queued or
+/// monitored work; the application worker borrows its handles and closes none.
+pub type ReloadApplication {
+  ReloadApplication(
+    candidate: Cached,
+    previous: Option(Session),
+    reply: Subject(Application),
+  )
+}
+
+/// Facts returned by a reload worker, not authority to publish its handles.
+/// Reported errors retain the existing survivor check. A worker that exits
+/// without reporting requires reconciliation because its effects are unknown.
+pub type ReloadOutcome {
+  RoutesRebound(session: Session)
+  KernelReplaced(session: Session)
+  KernelAbsent
+  ReloadRejected(error: python.Error)
+  ReloadUncertain(reason: String)
+}
+
 pub type Origin {
   /// Booted for this open; its namespace starts empty. `lost_jobs` are the
   /// `#(id, command)` the kernel it replaced was running, which ended with it
@@ -214,13 +235,7 @@ pub type BootRequest {
   /// Keep, rebind, or swap the live kernel over an adopted reload
   /// candidate. The worker borrows both compositions; only the runtime
   /// publishes or closes them.
-  ApplyReload(
-    id: String,
-    generation: Reference,
-    candidate: Cached,
-    previous: Option(Session),
-    reply: Subject(Application),
-  )
+  ApplyReload(id: String, generation: Reference, application: ReloadApplication)
 }
 
 /// An admitted worker the runtime monitors. `abandoned` is what the runtime
@@ -357,15 +372,8 @@ pub type Message {
     Result(Cached, String),
     Subject(Application),
   )
-  /// The kernel after a reload applied its adopted candidate.
-  Rebound(
-    String,
-    Reference,
-    Cached,
-    Option(Session),
-    Result(Option(Session), python.Error),
-    Subject(Application),
-  )
+  /// A reported application outcome; worker death uses the same settlement.
+  ReloadFinished(String, Reference, ReloadApplication, ReloadOutcome)
   Summaries(String, Subject(Result(List(extension.Summary), String)))
   ObserveComposition(
     String,
