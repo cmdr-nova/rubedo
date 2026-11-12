@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from '../api';
   import type { ChipKind, SessionWindow, WindowProps } from '../board.svelte';
   import Chat from '../chat/Chat.svelte';
   import ContextChip from '../chat/ContextChip.svelte';
@@ -130,6 +131,9 @@
     role="menuitem"
     onclick={() => boards.board?.openExtensions(data.sessionId, id)}
     >extensions</button
+  >
+  <button class="item" role="menuitem" onclick={() => copyText(data.sessionId)}
+    >copy session id</button
   >
 {/snippet}
 {#snippet below()}{@render chips(true)}{/snippet}

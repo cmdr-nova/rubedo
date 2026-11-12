@@ -1003,6 +1003,14 @@
             /><circle cx="13" cy="8" r="1" fill="currentColor" /></svg
           >{/snippet}
         <li><button onclick={openExtensions}>extensions</button></li>
+        <li>
+          <button
+            onclick={() => {
+              sessionMenu = false;
+              copyText(sessionId);
+            }}>copy session id</button
+          >
+        </li>
       </MenuButton>
       <span class="top-tools">
         <ArtifactsButton
