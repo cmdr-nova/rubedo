@@ -17,7 +17,8 @@
     'harness@bedrock_converse_http_test',
     'openai_api@transport_test',
     %% Changes the VM-wide clock scale, which other suites must not observe.
-    albedo_transport_once_test
+    albedo_transport_once_test,
+    albedo_transport_dual_stack_test
 ]).
 
 main() ->

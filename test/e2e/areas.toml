@@ -181,6 +181,20 @@
   "context_test.py",
   "prompt_test.py",
 ]
+"src/albedo/openai_api/connect.gleam" = [
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
+"src/albedo/openai_api/albedo_connect.erl" = [
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
 "src/albedo/harness/albedo_http.erl" = [
   "antigravity_test.py",
   "integration_test.py",

@@ -89,6 +89,7 @@ albedo@harness@runtime@observation
 albedo@harness@runtime@preparation
 albedo@openai_api
 albedo@openai_api@chat
+albedo@openai_api@connect
 albedo@openai_api@fields
 albedo@openai_api@reasoning
 albedo@openai_api@replay
@@ -105,6 +106,7 @@ albedo_bus
 albedo_cache_ttl
 albedo_capability_catalog
 albedo_commands
+albedo_connect
 albedo_context_snapshot
 albedo_conversation
 albedo_file_fingerprint

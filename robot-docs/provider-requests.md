@@ -67,6 +67,25 @@ handles streaming exchanges, and
 receive and deadline-based receive functions. Do not assume every stream wait
 has a timeout.
 
+The [connection coordinator](../src/albedo/openai_api/connect.gleam) tries IPv4
+and IPv6 concurrently for hostnames. HTTPS selects the first connection that
+completes certificate verification, so a failed or stalled TLS handshake on one
+family does not discard a usable connection on the other. IP literals use only
+their own address family.
+
+One monotonic deadline covers fresh connection establishment, including DNS,
+TCP, TLS, and socket handoff. Cleanup confirms that losing attempts have stopped
+before returning. Cleanup can finish after that deadline while workers are being
+stopped. This budget does not replace the separate send, first-event, or
+response-body budgets.
+
+Keep socket ownership and process cleanup in the
+[native adapter](../src/albedo/openai_api/albedo_connect.erl), and connection
+selection policy in the coordinator. Attempts must not send HTTP requests. Only
+the selected connection reaches the existing request guard and HTTP writer.
+Preserve certificate and hostname verification, pool ownership, and the rule
+that guarded requests never replay implicitly when changing this path.
+
 ## Mistral wire projection
 
 The [Mistral wire module](../src/albedo/harness/extensions/mistral/wire.gleam)
