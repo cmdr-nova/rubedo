@@ -4,7 +4,8 @@
 
 -export([main/0]).
 
-%% Modules whose tests wait out a wall-clock window (a runtime that must answer
+%% Modules whose tests mutate VM-wide state or wait out a wall-clock window
+%% (a runtime that must answer
 %% in a second while its store is suspended, a loopback server that must be
 %% reached in time). With a hundred modules starting at once those windows are
 %% starved, so these run first and alone: each passes under machine load by
@@ -14,7 +15,9 @@
     'harness@runtime_test',
     'harness@antigravity_errors_test',
     'harness@bedrock_converse_http_test',
-    'openai_api@transport_test'
+    'openai_api@transport_test',
+    %% Changes the VM-wide clock scale, which other suites must not observe.
+    albedo_transport_once_test
 ]).
 
 main() ->
