@@ -274,11 +274,12 @@ const kernel_action_description =
 /// `/kernel` shows whether the session's kernel runs older code than the
 /// daemon; `/kernel upgrade` swaps it now, past its live jobs, and
 /// `/kernel restart` replaces it with an empty one, or another session's when
-/// given one. The model may only restart its own children's and peers'.
+/// given one. The model may read the status and restart its own children's and
+/// peers' kernels, but not upgrade or restart its own.
 fn kernel_command() -> command.Command {
   command.Command(
     "/kernel",
-    "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end). restart <session> restarts another session's kernel; the model may only do that, for its own children and peers, e.g. a child whose kernel stopped answering.",
+    "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end). restart <session> restarts another session's kernel; the model may show the status, and restart only its own children's and peers' kernels, e.g. a child whose kernel stopped answering.",
     [
       command.Argument(
         "action",
@@ -304,8 +305,8 @@ fn kernel_command() -> command.Command {
         "restart", "", command.UserCall -> ctx.state(command.KernelRestart)
         "restart", "", command.ModelCall -> Error(model_restart_only)
         "restart", _, _ -> ctx.state(command.KernelRestartOf(session, caller))
-        _, _, command.ModelCall -> Error(model_restart_only)
         "", "", _ -> ctx.state(command.KernelReport)
+        _, _, command.ModelCall -> Error(model_restart_only)
         "upgrade", "", _ -> ctx.state(command.KernelUpgrade)
         "", _, _ | "upgrade", _, _ -> Error("only restart takes a session")
         other, _, _ ->

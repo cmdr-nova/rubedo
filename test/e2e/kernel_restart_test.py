@@ -155,6 +155,7 @@ LEAD_RESTART = """try:
     await commands.kernel('restart')
 except CommandsError as error:
     print('SELF', error)
+print('STATUS', sorted(await commands.kernel()))
 report = await commands.kernel('restart', 'kid')
 print('RESTARTED', sorted(report))
 """
@@ -201,6 +202,9 @@ class ParentRestartTests(unittest.TestCase):
             restarted = tool_output(provider, "RESTARTED", "no restart")
             self.assertIn(
                 "the model may only restart a child's or peer's kernel", restarted
+            )
+            self.assertIn(
+                "STATUS ['build', 'instance_id', 'live_job_count', 'state']", restarted
             )
             self.assertIn(
                 "RESTARTED ['ended_cells', 'old_kernel_id', 'stopped_jobs']", restarted
