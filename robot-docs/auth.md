@@ -135,10 +135,10 @@ Antigravity's
 [account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
 interprets Google limit responses and reconciles quota readings with cooldowns.
 Malformed details containers or exceptions during Unicode and duration
-conversion return not-a-limit without marking an account. Existing request
-retry handling still applies. Request marks use captured
-credential snapshots. Quota healing remains identity-based in its existing
-native transaction and does not gain snapshot replacement protection.
+conversion return not-a-limit without marking an account. Existing request retry
+handling still applies. Request marks use captured credential snapshots. Quota
+healing remains identity-based in its existing native transaction and does not
+gain snapshot replacement protection.
 
 ## Sign-in
 
