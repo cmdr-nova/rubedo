@@ -13,6 +13,7 @@
     await_cleanup_credits/2,
     runtime_state/1,
     await_deferred/2,
+    await_stopped/2,
     await_shutdown/1,
     new_gate/0,
     await_gate/1,
@@ -305,6 +306,28 @@ submitted_count(Owner) ->
 admission_barrier(Host) ->
     _ = 'albedo@harness@runtime':admission_snapshot(Host),
     nil.
+
+%% Resource death precedes the stop worker's result. Wait for the runtime to
+%% settle that result before checking which compositions it still retains.
+await_stopped(Host, Id) ->
+    {ok, Owner} = 'gleam@erlang@process':subject_owner(Host#runtime.subject),
+    await_stopped_state(Owner, Id, erlang:monotonic_time(millisecond) + 5000).
+await_stopped_state(Owner, Id, Deadline) ->
+    State = sys:get_state(Owner),
+    case maps:is_key(Id, State#state.stopping) of
+        false ->
+            nil;
+        true ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    receive
+                    after 1 -> ok
+                    end,
+                    await_stopped_state(Owner, Id, Deadline);
+                false ->
+                    error({stop_not_settled, Id})
+            end
+    end.
 
 await_shutdown(Host) ->
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Host#runtime.subject),

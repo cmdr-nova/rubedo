@@ -893,6 +893,9 @@ pub fn runtime_death_answers_accepted_preparation_once_test() -> Nil {
   process.send(release, Nil)
 }
 
+@external(erlang, "albedo_runtime_ownership_test_support", "await_stopped")
+fn await_stopped(host: runtime.Runtime, id: String) -> Nil
+
 pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
   let workspace = temporary_workspace()
   let notes = process.new_subject()
@@ -922,6 +925,7 @@ pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
     let assert Ok(Error(_)) = process.receive(replies, 10_000)
     Nil
   })
+  await_stopped(host, "retained")
   runtime.loaded_sessions(host) |> list.contains("retained") |> should.be_false
   runtime.stop(host)
 }
