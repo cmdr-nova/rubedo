@@ -1,6 +1,6 @@
 ---
 name: imagegen
-description: Generate or edit images with deliberate art direction, references, and visual review. Use for illustrations, photographs, concept art, game assets, textures, or image variants, especially when avoiding generic AI-generated aesthetics. Prefer editable SVG, diagrams, or code when exact structure matters more than a bitmap.
+description: Generate or edit photos, illustrations, game assets, textures, and image variants with art direction, references, and visual review. Prefer SVG or code for exact text, data, or diagrams.
 license: Apache-2.0
 compatibility: Requires Albedo's imagegen extension and an enabled image-generation driver; all calls run inside Python cells.
 ---

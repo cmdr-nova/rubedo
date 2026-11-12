@@ -271,7 +271,16 @@ class Files:
         """Original bytes of this session's uploaded image, ready for an image library.
 
         Index is zero-based. Without entry, use the latest user message with
-        images; otherwise entry is that message's transcript position.
+        images, looking past later text-only messages. Otherwise entry is that
+        message's transcript position. Unavailable uploads raise FilesError with
+        code image_unavailable; invalid arguments raise ValueError.
+
+        Assign the bytes before opening them, for example:
+        data = await files.image()
+        picture = Image.open(io.BytesIO(data))
+
+        The host reads the upload, including for remote kernels. Do not search
+        the daemon database or infer a path in the daemon's home.
         """
         if type(index) is not int or index < 0:
             raise ValueError("index must be a nonnegative integer")
