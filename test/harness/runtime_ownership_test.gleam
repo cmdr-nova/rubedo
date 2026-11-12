@@ -6,21 +6,29 @@
 //// resource process itself ends, or survives, as the ownership contract
 //// requires. E2E cannot kill the runtime or a scheduler worker at a gate.
 
+import albedo/daemon/store
 import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extension/worker
 import albedo/harness/extensions
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/extensions/python/link
 import albedo/harness/protect
 import albedo/harness/runtime
+import albedo/harness/runtime/admission
+import albedo/harness/runtime/boot
+import albedo/harness/runtime/kernels
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/tool
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleeunit/should
 import harness/session_fixture
 
@@ -51,6 +59,18 @@ fn release_and_await_finished(
 
 @external(erlang, "albedo_runtime_ownership_test_support", "with_runtime_cleanup")
 fn with_runtime_cleanup(runtime: Pid, workspace: String, run: fn() -> a) -> a
+
+@external(erlang, "albedo_runtime_ownership_test_support", "new_gate")
+fn new_gate() -> Subject(Nil)
+
+@external(erlang, "albedo_runtime_ownership_test_support", "await_gate")
+fn await_gate(gate: Subject(Nil)) -> Nil
+
+@external(erlang, "albedo_runtime_ownership_test_support", "submitted_count")
+fn submitted_count(owner: Pid) -> Int
+
+@external(erlang, "albedo_runtime_ownership_test_support", "admission_barrier")
+fn admission_barrier(host: runtime.Runtime) -> Nil
 
 /// What a preparation reports to the test: the resource process an owned
 /// plugin started, the preparation process that started it, and each time a
@@ -95,8 +115,7 @@ fn owned(
         process.send(notes, Started(label, process.self(), resource))
         case gate {
           Some(release) -> {
-            let _ = process.receive(release, 20_000)
-            Nil
+            await_gate(release)
           }
           None -> Nil
         }
@@ -132,7 +151,7 @@ fn context_gate(
     [
       extension.ContextPlugin(fn(_) {
         process.send(notes, Entered(label))
-        let _ = process.receive(release, 20_000)
+        await_gate(release)
         Ok("")
       }),
     ],
@@ -223,7 +242,7 @@ fn prepare_async(
 pub fn runtime_killed_during_preparation_ends_the_owned_resource_test() -> Nil {
   let workspace = temporary_workspace()
   let notes = process.new_subject()
-  let release = process.new_subject()
+  let release = new_gate()
   let host =
     killable_host(
       [owned("owned-a", notes, None), context_gate("gated", notes, release)],
@@ -249,7 +268,7 @@ pub fn runtime_killed_during_preparation_ends_the_owned_resource_test() -> Nil {
 pub fn runtime_killed_with_a_queued_result_ends_worker_and_resource_test() -> Nil {
   let workspace = temporary_workspace()
   let notes = process.new_subject()
-  let gate = process.new_subject()
+  let gate = new_gate()
   let host = killable_host([owned("owned-a", notes, Some(gate))], ["owned-a"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   session_fixture.create(host, "queued", workspace)
@@ -276,7 +295,7 @@ pub fn runtime_killed_with_a_queued_result_ends_worker_and_resource_test() -> Ni
 pub fn killed_compose_worker_fails_waiters_and_frees_the_scheduler_test() -> Nil {
   let workspace = temporary_workspace()
   let notes = process.new_subject()
-  let release = process.new_subject()
+  let release = new_gate()
   let host =
     host(
       [owned("owned-a", notes, None), context_gate("gated", notes, release)],
@@ -432,9 +451,11 @@ pub fn killed_reload_application_publishes_the_candidate_test() -> Nil {
   process.kill(worker)
   let assert Ok(runtime_state.ApplyFailed(None, _)) =
     process.receive(reply, 30_000)
+  await_cleanup_credits(host.admission, 1)
   resume(kernel)
   // The reconciliation stop closes the old composition after the kernel.
   await_down(loaded_resource)
+  await_cleanup_credits(host.admission, 0)
   process.is_alive(candidate_a) |> should.be_true
   process.is_alive(candidate_b) |> should.be_true
   let assert Ok(loaded) =
@@ -535,4 +556,599 @@ fn unknown_spare_budget() -> Nil
 
 pub fn an_unknown_spare_allocation_retains_budget_without_blocking_stop_test() -> Nil {
   unknown_spare_budget()
+}
+
+@external(erlang, "albedo_runtime_ownership_test_support", "runtime_state")
+fn read_runtime_state(owner: Pid) -> runtime_state.State
+
+/// Different generations can retire resources for the same session. The
+/// session cleanup map has one entry, but every monitored stop consumes a
+/// worker until it settles. E2E cannot place these generations at one gate.
+pub fn concurrent_retirements_of_one_session_keep_the_stop_bound_test() -> Nil {
+  let workspace = temporary_workspace()
+  let host = killable_host([], [])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let initial = read_runtime_state(runtime_pid(host))
+  suspend(runtime_pid(host))
+  let started = process.new_subject()
+  let requests =
+    list.repeat(Nil, 3)
+    |> list.map(fn(_) {
+      runtime_state.StopKernel("retiring", reference.new(), fn() {
+        let release = process.new_subject()
+        process.send(started, release)
+        process.receive_forever(release)
+        Ok(Nil)
+      })
+    })
+  let state =
+    runtime_state.State(
+      ..initial,
+      waiting: requests,
+      stopping: dict.from_list([
+        #(
+          "retiring",
+          dict.from_list([
+            #(
+              reference.new(),
+              runtime_state.Stopping(
+                reference.new(),
+                runtime_state.RetireKernel,
+                [],
+                None,
+                None,
+              ),
+            ),
+          ]),
+        ),
+      ]),
+    )
+    |> boot.boot_next
+  // Two cleanup workers may run even when public workers are saturated.
+  dict.size(state.working) |> should.equal(2)
+  list.length(state.waiting) |> should.equal(1)
+  let again = boot.boot_next(state)
+  dict.size(again.working) |> should.equal(2)
+  process.kill(runtime_pid(host))
+  list.repeat(Nil, 2)
+  |> list.each(fn(_) {
+    let assert Ok(release) = process.receive(started, 5000)
+    process.send(release, Nil)
+  })
+  dict.values(again.working)
+  |> list.each(fn(work) { await_down(work.pid) })
+}
+
+/// The real runtime is suspended, so none of its queue checks can run.
+/// Producer reservations must still refuse a burst and settle every callback.
+@external(erlang, "albedo_runtime_ownership_test_support", "cleanup_anchor_bound")
+pub fn cleanup_intents_retain_their_bounded_preparation_slots_test() -> Nil
+
+@external(erlang, "albedo_runtime_ownership_test_support", "teardown_during_cancel")
+pub fn owner_teardown_during_cancellation_does_not_crash_its_caller_test() -> Nil
+
+@external(erlang, "albedo_runtime_ownership_test_support", "await_cancelled")
+fn await_cancelled(pool: admission.Pool) -> Nil
+
+@external(erlang, "albedo_runtime_ownership_test_support", "await_cleanup_credits")
+fn await_cleanup_credits(pool: admission.Pool, count: Int) -> Nil
+
+pub fn relay_requester_death_withdraws_without_runtime_probe_traffic_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([owned("gated", notes, Some(release))], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "relay-death", workspace)
+  let requester =
+    process.spawn_unlinked(fn() {
+      let _ = runtime.prepare_session(host, "relay-death", workspace)
+      Nil
+    })
+  let #(_, worker, resource) = await_started(notes)
+  let admission_owner = admission.owner(host.admission)
+  suspend(admission_owner)
+  process.kill(requester)
+  await_down(requester)
+  // The relay wins while the admission owner cannot process its DOWN.
+  await_cancelled(host.admission)
+  resume(admission_owner)
+  // No runtime request repairs withdrawal before the worker monitor fires.
+  await_down(worker)
+  await_down(resource)
+  runtime.stop(host)
+}
+
+pub fn requester_death_keeps_a_deferred_restart_intent_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([owned("gated", notes, Some(release))], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "restart-intent", workspace)
+  let opened = process.new_subject()
+  runtime.open_session_async(host, "restart-intent", workspace, process.send(
+    opened,
+    _,
+  ))
+  let _ = await_started(notes)
+  let requester =
+    process.spawn_unlinked(fn() {
+      runtime.restart_session_async(host, "restart-intent", fn(_) { Nil })
+      process.receive_forever(process.new_subject())
+    })
+  await_deferred(host, "restart-intent")
+  process.kill(requester)
+  await_down(requester)
+  admission_barrier(host)
+  process.send(release, Nil)
+  let assert Ok(Ok(before)) = process.receive(opened, 10_000)
+  let assert Ok(after) = runtime.open_session(host, "restart-intent", workspace)
+  { kernel_pid(before) != kernel_pid(after) } |> should.be_true
+  await_down(kernel_pid(before))
+  runtime.stop(host)
+}
+
+pub fn ingress_is_bounded_before_the_runtime_can_receive_test() -> Nil {
+  let workspace = temporary_workspace()
+  let host = killable_host([], [])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let replies = process.new_subject()
+  suspend(runtime_pid(host))
+  let attempts =
+    list.repeat(Nil, 1000)
+    |> list.map(fn(_) {
+      runtime.prepare_session_request(host, "bounded", workspace, process.send(
+        replies,
+        _,
+      ))
+    })
+  let tickets = list.filter_map(attempts, fn(outcome) { outcome })
+  { list.length(tickets) < list.length(attempts) } |> should.be_true
+  { submitted_count(runtime_pid(host)) <= list.length(tickets) }
+  |> should.be_true
+  list.each(tickets, runtime.cancel_request_ticket)
+  resume(runtime_pid(host))
+  list.each(attempts, fn(_) {
+    let assert Ok(Error(_)) = process.receive(replies, 10_000)
+    Nil
+  })
+  admission_barrier(host)
+  process.receive(replies, 0) |> should.equal(Error(Nil))
+  session_fixture.create(host, "after-burst", workspace)
+  let next = process.new_subject()
+  prepare_async(host, "after-burst", workspace, next)
+  let assert Ok(Ok(_)) = process.receive(next, 10_000)
+  runtime.stop(host)
+}
+
+pub fn cancelling_active_preparation_ends_resources_and_answers_once_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host =
+    killable_host(
+      [
+        owned("owned-a", notes, None),
+        context_gate("gated", notes, release),
+      ],
+      ["owned-a", "gated"],
+    )
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "cancel-active", workspace)
+  let replies = process.new_subject()
+  let assert Ok(ticket) =
+    runtime.prepare_session_request(
+      host,
+      "cancel-active",
+      workspace,
+      process.send(replies, _),
+    )
+  let #(_, worker, resource) = await_started(notes)
+  await_entered(notes, "gated")
+  runtime.cancel_request_ticket(ticket)
+  let assert Ok(Error(_)) = process.receive(replies, 10_000)
+  await_down(worker)
+  await_down(resource)
+  admission_barrier(host)
+  let assert Ok(unknown) =
+    json.parse(
+      runtime.admission_snapshot(host),
+      decode.field("unconfirmed_credits", decode.int, decode.success),
+    )
+  { unknown > 0 } |> should.be_true
+  process.receive(replies, 0) |> should.equal(Error(Nil))
+  // A fresh request can prepare after the cancelled worker's monitored death.
+  process.send(release, Nil)
+  let next = process.new_subject()
+  prepare_async(host, "cancel-active", workspace, next)
+  let #(_, _, replacement) = await_started(notes)
+  await_entered(notes, "gated")
+  let assert Ok(Ok(_)) = process.receive(next, 10_000)
+  runtime.stop(host)
+  await_down(replacement)
+}
+
+pub fn cancelling_one_shared_requester_keeps_the_other_preparation_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host =
+    killable_host(
+      [owned("owned-a", notes, None), context_gate("gated", notes, release)],
+      ["owned-a", "gated"],
+    )
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "shared", workspace)
+  let first = process.new_subject()
+  let second = process.new_subject()
+  let assert Ok(ticket) =
+    runtime.prepare_session_request(host, "shared", workspace, process.send(
+      first,
+      _,
+    ))
+  let #(_, worker, resource) = await_started(notes)
+  await_entered(notes, "gated")
+  prepare_async(host, "shared", workspace, second)
+  admission_barrier(host)
+  runtime.cancel_request_ticket(ticket)
+  let assert Ok(Error(_)) = process.receive(first, 10_000)
+  admission_barrier(host)
+  process.is_alive(worker) |> should.be_true
+  process.is_alive(resource) |> should.be_true
+  process.send(release, Nil)
+  let assert Ok(Ok(_)) = process.receive(second, 10_000)
+  admission_barrier(host)
+  process.receive(first, 0) |> should.equal(Error(Nil))
+  runtime.stop(host)
+  await_down(resource)
+}
+
+pub fn cancellation_before_queued_result_settlement_retires_the_resource_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let gate = new_gate()
+  let host = killable_host([owned("owned-a", notes, Some(gate))], ["owned-a"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "late", workspace)
+  let replies = process.new_subject()
+  let assert Ok(ticket) =
+    runtime.prepare_session_request(host, "late", workspace, process.send(
+      replies,
+      _,
+    ))
+  let #(_, worker, resource) = await_started(notes)
+  suspend(runtime_pid(host))
+  release_and_await_finished(worker, runtime_pid(host), fn() {
+    process.send(gate, Nil)
+  })
+  runtime.cancel_request_ticket(ticket)
+  let assert Ok(Error(_)) = process.receive(replies, 10_000)
+  resume(runtime_pid(host))
+  await_down(resource)
+  admission_barrier(host)
+  runtime.loaded_sessions(host) |> list.contains("late") |> should.be_false
+  process.receive(replies, 0) |> should.equal(Error(Nil))
+  runtime.stop(host)
+}
+
+pub fn queued_requester_death_withdraws_before_preparation_starts_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let replies = process.new_subject()
+  list.each(["one", "two", "three"], fn(id) {
+    session_fixture.create(host, id, workspace)
+    prepare_async(host, id, workspace, replies)
+    await_entered(notes, "gated")
+  })
+  session_fixture.create(host, "dead-requester", workspace)
+  let submitted = process.new_subject()
+  let abandoned_reply = process.new_subject()
+  let requester =
+    process.spawn_unlinked(fn() {
+      let hold = process.new_subject()
+      let outcome =
+        runtime.prepare_session_request(
+          host,
+          "dead-requester",
+          workspace,
+          process.send(abandoned_reply, _),
+        )
+      process.send(submitted, outcome)
+      process.receive_forever(hold)
+    })
+  let assert Ok(Ok(_)) = process.receive(submitted, 10_000)
+  admission_barrier(host)
+  process.kill(requester)
+  await_down(requester)
+  admission_barrier(host)
+  process.send(release, Nil)
+  list.each([1, 2, 3], fn(_) {
+    let assert Ok(Ok(_)) = process.receive(replies, 10_000)
+    Nil
+  })
+  admission_barrier(host)
+  process.receive(notes, 0) |> should.equal(Error(Nil))
+  process.receive(abandoned_reply, 0) |> should.equal(Error(Nil))
+  runtime.stop(host)
+}
+
+pub fn runtime_death_answers_accepted_preparation_once_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "owner-death", workspace)
+  let reply = process.new_subject()
+  prepare_async(host, "owner-death", workspace, reply)
+  await_entered(notes, "gated")
+  process.kill(runtime_pid(host))
+  let assert Ok(Error(_)) = process.receive(reply, 10_000)
+  await_down(admission.owner(host.admission))
+  process.receive(reply, 0) |> should.equal(Error(Nil))
+  process.send(release, Nil)
+}
+
+pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let host = killable_host([owned("owned-a", notes, None)], ["owned-a"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "retained", workspace)
+  let ready = process.new_subject()
+  prepare_async(host, "retained", workspace, ready)
+  let #(_, _, resource) = await_started(notes)
+  let assert Ok(Ok(_)) = process.receive(ready, 10_000)
+  suspend(runtime_pid(host))
+  let replies = process.new_subject()
+  let attempts =
+    list.repeat(Nil, 1000)
+    |> list.map(fn(_) {
+      runtime.prepare_session_request(host, "queued", workspace, process.send(
+        replies,
+        _,
+      ))
+    })
+  runtime.forget_session_async(host, "retained")
+  list.filter_map(attempts, fn(outcome) { outcome })
+  |> list.each(runtime.cancel_request_ticket)
+  resume(runtime_pid(host))
+  await_down(resource)
+  list.each(attempts, fn(_) {
+    let assert Ok(Error(_)) = process.receive(replies, 10_000)
+    Nil
+  })
+  runtime.loaded_sessions(host) |> list.contains("retained") |> should.be_false
+  runtime.stop(host)
+}
+
+pub fn observations_progress_while_all_preparation_workers_are_gated_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let replies = process.new_subject()
+  list.each(["observing-one", "observing-two", "observing-three"], fn(id) {
+    session_fixture.create(host, id, workspace)
+    prepare_async(host, id, workspace, replies)
+    await_entered(notes, "gated")
+  })
+  session_fixture.create(host, "reader", workspace)
+  let assert Ok(_) = runtime.observe_catalog(host, workspace, "reader")
+  // No preparation can finish until this explicit release.
+  process.receive(replies, 0) |> should.equal(Error(Nil))
+  process.send(release, Nil)
+  list.each([1, 2, 3], fn(_) {
+    let assert Ok(Ok(_)) = process.receive(replies, 10_000)
+    Nil
+  })
+  runtime.stop(host)
+}
+
+@external(erlang, "albedo_runtime_ownership_test_support", "await_shutdown")
+fn await_shutdown(host: runtime.Runtime) -> Nil
+
+pub fn shutdown_with_queued_preparations_settles_every_request_once_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let replies = process.new_subject()
+  list.each(["shutdown-one", "shutdown-two", "shutdown-three"], fn(id) {
+    session_fixture.create(host, id, workspace)
+    prepare_async(host, id, workspace, replies)
+    await_entered(notes, "gated")
+  })
+  session_fixture.create(host, "shutdown-queued", workspace)
+  prepare_async(host, "shutdown-queued", workspace, replies)
+  admission_barrier(host)
+  let stopped = process.new_subject()
+  process.spawn_unlinked(fn() {
+    runtime.stop(host)
+    process.send(stopped, Nil)
+  })
+  await_shutdown(host)
+  process.send(release, Nil)
+  list.each([1, 2, 3, 4], fn(_) {
+    let assert Ok(_) = process.receive(replies, 10_000)
+    Nil
+  })
+  let assert Ok(Nil) = process.receive(stopped, 10_000)
+  await_down(runtime_pid(host))
+  await_down(admission.owner(host.admission))
+  process.receive(replies, 0) |> should.equal(Error(Nil))
+}
+
+pub fn oversized_callback_is_refused_without_retaining_a_ticket_test() -> Nil {
+  let workspace = temporary_workspace()
+  let host = killable_host([], [])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let replies = process.new_subject()
+  let payload = string.repeat("captured", 100_000)
+  let outcome =
+    runtime.prepare_session_request(host, "large", workspace, fn(outcome) {
+      process.send(replies, #(string.byte_size(payload), outcome))
+    })
+  outcome |> should.equal(Error(admission.PayloadTooLarge))
+  let assert Ok(#(_, Error(_))) = process.receive(replies, 5000)
+  admission_barrier(host)
+  process.receive(replies, 0) |> should.equal(Error(Nil))
+  runtime.loaded_sessions(host) |> should.equal([])
+  runtime.stop(host)
+}
+
+@external(erlang, "albedo_runtime_ownership_test_support", "await_deferred")
+fn await_deferred(host: runtime.Runtime, id: String) -> Nil
+
+pub fn a_dead_requesters_deferred_reload_never_prepares_again_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "deferred", workspace)
+  let ready = process.new_subject()
+  prepare_async(host, "deferred", workspace, ready)
+  await_entered(notes, "gated")
+  let requester =
+    process.spawn_unlinked(fn() {
+      let _ = runtime.apply_desired(host, "deferred", workspace)
+      Nil
+    })
+  await_deferred(host, "deferred")
+  process.kill(requester)
+  await_down(requester)
+  admission_barrier(host)
+  process.send(release, Nil)
+  let assert Ok(Ok(_)) = process.receive(ready, 10_000)
+  admission_barrier(host)
+  process.receive(notes, 0) |> should.equal(Error(Nil))
+  runtime.stop(host)
+}
+
+/// An unrelated generation's success must not erase a failed retirement's
+/// callback. This outcome ordering is not controllable through the daemon API.
+pub fn late_cleanup_success_keeps_another_generations_failure_and_retry_test() -> Nil {
+  let workspace = temporary_workspace()
+  let host = killable_host([], [])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let assert Ok(_) = store.query(runtime.ledger(host), link.apply)
+  let initial = read_runtime_state(runtime_pid(host))
+  let permit = process.new_subject()
+  let attempts = process.new_subject()
+  let state =
+    kernels.retire(initial, "late-cleanup", fn() {
+      process.send(attempts, Nil)
+      case process.receive(permit, 0) {
+        Ok(_) -> Ok(Nil)
+        Error(_) -> Error("cleanup has not confirmed termination")
+      }
+    })
+  let assert [runtime_state.StopKernel(_, failed, run)] = state.waiting
+  let assert Error(_) = run()
+  let state =
+    kernels.stopped(
+      runtime_state.State(..state, waiting: []),
+      "late-cleanup",
+      failed,
+      Error("unconfirmed"),
+    )
+  let state = kernels.retire(state, "late-cleanup", fn() { Ok(Nil) })
+  let assert [runtime_state.StopKernel(_, unrelated, run)] = state.waiting
+  let state =
+    kernels.stopped(
+      runtime_state.State(..state, waiting: []),
+      "late-cleanup",
+      unrelated,
+      run(),
+    )
+  runtime_state.stop_failure(state, "late-cleanup")
+  |> option.is_some
+  |> should.be_true
+  let reply = process.new_subject()
+  let state =
+    kernels.begin_stop(state, "late-cleanup", runtime_state.ResetKernel(reply))
+  let assert [runtime_state.StopKernel(_, retry, run)] = state.waiting
+  process.send(permit, Nil)
+  let assert Ok(Nil) = run()
+  let state =
+    kernels.stopped(
+      runtime_state.State(..state, waiting: []),
+      "late-cleanup",
+      retry,
+      Ok(Nil),
+    )
+  runtime_state.stop_failure(state, "late-cleanup") |> should.equal(None)
+  let assert Ok(Nil) = process.receive(reply, 5000)
+  let assert Ok(Nil) = process.receive(attempts, 5000)
+  let assert Ok(Nil) = process.receive(attempts, 5000)
+  process.receive(attempts, 0) |> should.equal(Error(Nil))
+  runtime.stop(host)
+}
+
+/// Holding unpublished cleanup credits models blocked retirements without
+/// allocating hundreds of external kernels. Reads and later admission must work.
+pub fn pending_cleanup_bounds_new_resource_allocation_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  session_fixture.create(host, "cleanup-budget", workspace)
+  let credits =
+    list.repeat(Nil, 1000)
+    |> list.filter_map(fn(_) {
+      let generation = reference.new()
+      case
+        admission.reserve_generation(host.admission, "retirement", generation)
+      {
+        True -> Ok(generation)
+        False -> Error(Nil)
+      }
+    })
+  { list.length(credits) < 1000 } |> should.be_true
+  let reply = process.new_subject()
+  prepare_async(host, "cleanup-budget", workspace, reply)
+  let assert Ok(Error(_)) = process.receive(reply, 10_000)
+  admission_barrier(host)
+  process.receive(notes, 0) |> should.equal(Error(Nil))
+  list.each(credits, admission.release_generation(host.admission, _))
+  prepare_async(host, "cleanup-budget", workspace, reply)
+  await_entered(notes, "gated")
+  process.send(release, Nil)
+  let assert Ok(Ok(_)) = process.receive(reply, 10_000)
+  runtime.stop(host)
+}
+
+/// Runtime death can overlap slot reservation and producer registration.
+/// Every attempt must answer once, whether it was accepted or refused.
+pub fn runtime_death_during_a_producer_burst_answers_each_attempt_once_test() -> Nil {
+  let workspace = temporary_workspace()
+  let host = killable_host([], [])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let replies = process.new_subject()
+  suspend(runtime_pid(host))
+  list.repeat(Nil, 1000)
+  |> list.index_map(fn(_, index) {
+    case index == 10 {
+      True -> process.kill(runtime_pid(host))
+      False -> Nil
+    }
+    runtime.prepare_session_request(host, "owner-race", workspace, process.send(
+      replies,
+      _,
+    ))
+  })
+  |> list.each(fn(_) {
+    let assert Ok(Error(_)) = process.receive(replies, 10_000)
+    Nil
+  })
+  await_down(admission.owner(host.admission))
+  process.receive(replies, 0) |> should.equal(Error(Nil))
 }

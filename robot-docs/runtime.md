@@ -28,6 +28,95 @@ an open session. The runtime can inspect commands from a prepared composition
 without opening a kernel. The [session actor](sessions.md) decides when to
 request and release a kernel.
 
+## Admission and worker lifetime
+
+[`runtime/admission`](../src/albedo/harness/runtime/admission.gleam) and its
+[native owner](../src/albedo/harness/runtime/albedo_runtime_admission.erl)
+reserve producer storage before forwarding requests to the runtime mailbox. Each
+runtime has separate lanes for preparation, observation, lifecycle waiters, and
+control calls. Each lane admits at most 64 requesters. A producer's captured
+arguments and failure callback must fit a conservative 256 KiB retained-byte
+budget, including backing binaries. Oversized requests and full lanes return
+`PayloadTooLarge` or `Overloaded`; async compatibility entrypoints deliver these
+as their existing unavailable/error outcome. Invalid session IDs remain invalid.
+
+The four lanes allow at most 64 MiB of budgeted producer captures. This is not a
+process RSS limit: forwarding copies, computed results, published compositions,
+kernels, and extension resources have their own lifetimes. A ticket identifies
+the runtime incarnation, request reference, and class. Its reservation records
+the generation it joins. Deferred requests, command waiters, observations and
+retries retain that reservation rather than entering an unbounded second queue.
+Per-producer request order survives forwarding.
+
+`prepare_session_request` and `open_session_request` return cancellation
+handles. `cancel_request_ticket` and requester death withdraw queued waiters. A
+sole preparation worker is stopped when no requester or required lifecycle
+action needs it. Other waiters keep shared preparation alive. Active
+cancellation holds its reservation until monitored settlement. Cancellation can
+race adoption; work already committed to publishing or reconciling ownership
+finishes that transition. A reload already applying its saved selection,
+upgrade, and accepted stop actions settle ownership even when their requester
+stops waiting. A deferred reload can still be withdrawn before it saves or
+applies the selection. Cancellation does not undo saved intent or stop external
+jobs independently of those existing lifecycle operations.
+
+A reservation has one terminal delivery gate shared by completion, cancellation
+and runtime death. Finite calls retire their reply aliases and withdraw on
+timeout. Required reset/forget cleanup survives that withdrawal. Session actors
+retain their preparation/kernel ticket and tag replies with a local generation,
+so a late reply cannot settle a newer turn's request. See
+[session cancellation](sessions.md#submissions-and-cancellation).
+
+[`runtime/boot`](../src/albedo/harness/runtime/boot.gleam) still schedules
+preparation and observation across four workers. Each class leaves one slot for
+the other. Kernel stops have two separate worker slots; spare stops use
+preparation slots. The scheduler preserves the oldest eligible request within
+each class. Monitored `Work` tickets count active workers, including obsolete
+generations. Results require acknowledgment, and worker exits run the existing
+abandonment handlers.
+
+## Cleanup reservations
+
+Before resource work starts, admission reserves one of 64 generation cleanup
+credits. Publication releases the credit after responsibility for all new
+resources transfers to retained owners. Publishing a reload candidate does not
+release the credit while its previous kernel still needs uncertain-outcome
+reconciliation. A late result or abandoned kernel operation transfers its credit
+to retirement. Successful cleanup releases it; failed cleanup retains both its
+callback and credit for an explicit later stop. Exhausted cleanup credits refuse
+new resource work while reads and stop workers can still run. This prevents
+repeated cancellation from growing unpublished retirement work without bound. If
+a preparation worker dies before returning resource handles, its credit stays
+explicitly unconfirmed until runtime exit. Requester and computation tickets
+still settle, while that uncertain cleanup budget remains fenced.
+`admission_snapshot` reports these credits. This does not impose a new limit on
+published sessions or kernel memory.
+
+Recorded-kernel recovery reserves one background producer before spawning; its
+reattach calls use ordinary admission. Command and reload-observation relays
+also reserve before spawning.
+
+Required async reset/forget intents have separate, resource-backed reservations.
+An intent linked to an admitted preparation holds that preparation's public slot
+until cleanup settles, even if its requester has withdrawn. Equivalent intents
+coalesce within that preparation epoch. Cleanup with no live preparation
+coalesces per retained resource and operation. This bounds pending epoch records
+by preparation slots while preserving required cleanup for retained resources;
+repeated preparation/reset/cancellation cannot recycle admission into an
+unbounded cleanup queue. Spare demand notifications coalesce, and quiet timers
+replace their predecessor. A spare reserved by a boot worker is retired if that
+worker dies.
+
+[`runtime/kernels`](../src/albedo/harness/runtime/kernels.gleam) retains every
+pending stop generation for a session. A successful stop clears only failures it
+undertook to reconcile. An unrelated late success cannot clear another
+generation's failure fence. Cleanup failures keep concrete retry callbacks when
+no published owner retains the resource. These are runtime-lifetime records, not
+durable job survival. Extension preparation still requires the project's
+owned-resource and idempotent-close contracts. See
+[shared lifecycle rules](contributing.md#preserve-extension-lifecycle-boundaries)
+and [admission measurements](perf.md#runtime-admission-measurements).
+
 ## Execution and tools
 
 [`runtime.execute`](../src/albedo/harness/runtime.gleam) begins a journal cell,

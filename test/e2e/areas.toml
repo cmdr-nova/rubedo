@@ -10,6 +10,16 @@
 "src/albedo/daemon/*acp*" = ["acp_test.py", "acp_daemon_test.py"]
 "web/**" = ["web_test.py"]
 "cli/internal/webui/**" = ["web_test.py"]
+"src/albedo/harness/runtime/*admission*" = [
+  "kernel_admission_test.py",
+  "kernel_prepare_test.py",
+  "kernel_stop_test.py",
+  "kernel_stop_load_test.py",
+]
+"src/albedo/harness/runtime/requests.gleam" = [
+  "kernel_admission_test.py",
+  "session_actor_test.py",
+]
 "src/albedo/harness/worktree.gleam" = ["worktrees_test.py"]
 "src/albedo/harness/extensions/worktrees/**" = ["worktrees_test.py"]
 "src/albedo/harness/extensions/jj/**" = ["worktrees_test.py"]

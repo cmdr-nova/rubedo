@@ -9,6 +9,7 @@ import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/instruction_files
 import albedo/harness/project_files
+import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/observation
@@ -294,13 +295,16 @@ fn await_composition(
         runtime_state.State(
           ..state,
           commands: dict.insert(state.commands, id, [
-            runtime_state.CommandWaiter(answer),
+            runtime_state.CommandWaiter(answer, state.current),
             ..waiters
           ]),
         )
-      case dict.has_key(state.booting, id) {
-        True -> state
-        False -> {
+      case dict.get(state.booting, id) {
+        Ok(booting) -> {
+          runtime_state.bind_current(state, id, booting.generation)
+          state
+        }
+        Error(_) -> {
           let generation = reference.new()
           runtime_state.admit(state, id, generation, [])
           |> prepare(id, cwd, generation, runtime_state.CommandsOrOpen)
@@ -325,12 +329,14 @@ pub fn composed(
         )
       case result.try(prepared, adopted) {
         Error(reason) -> {
+          admission.release_generation(state.admission, generation)
           preparation_failed(work, reason)
           state
           |> finish_commands(id, Error(reason))
           |> booted(id, generation, Error(python.Invalid(reason)))
         }
         Ok(cached) -> {
+          admission.release_generation(state.admission, generation)
           kernels.close_cached_at(state, id)
           let state =
             runtime_state.State(
@@ -372,13 +378,18 @@ pub fn composed(
         }
       }
     }
-    _ -> {
+    _ ->
       case prepared {
-        Ok(cached) -> composition.close(cached.composition)
-        Error(_) -> Nil
+        Ok(cached) ->
+          kernels.retire_generation(state, id, generation, fn() {
+            composition.close(cached.composition)
+            Ok(Nil)
+          })
+        Error(_) -> {
+          admission.release_generation(state.admission, generation)
+          state
+        }
       }
-      state
-    }
   }
 }
 
@@ -412,12 +423,16 @@ pub fn booted(
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation), result {
     Error(_), Ok(session) -> {
-      kernels.retire(state, id, fn() {
-        kernels.drop_kernel("boot for a forgotten session", session)
+      kernels.retire_generation(state, id, generation, fn() {
+        python.stop(session.kernel)
       })
     }
-    Error(_), Error(_) -> state
+    Error(_), Error(_) -> {
+      admission.release_generation(state.admission, generation)
+      state
+    }
     Ok(waiters), _ -> {
+      admission.release_generation(state.admission, generation)
       let state =
         runtime_state.State(..state, booting: dict.delete(state.booting, id))
       let state = case result, waiters {
@@ -436,7 +451,7 @@ pub fn booted(
               Ok(_) -> "prepared composition is unavailable"
             }),
         )
-      list.each(list.reverse(waiters), fn(answer) { answer(result) })
+      list.each(list.reverse(waiters), fn(waiter) { waiter.answer(result) })
       runtime_state.replay(state, id)
     }
   }
@@ -453,7 +468,9 @@ pub fn settled(
   generation: Reference,
   cached: runtime_state.Cached,
   session: Option(runtime_state.Session),
-  waiters: List(fn(Result(runtime_state.Session, python.Error)) -> Nil),
+  waiters: List(
+    runtime_state.Waiter(Result(runtime_state.Session, python.Error)),
+  ),
 ) -> runtime_state.State {
   case session, waiters {
     Some(session), [_, ..] ->

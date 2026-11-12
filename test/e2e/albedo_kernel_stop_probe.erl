@@ -151,10 +151,16 @@ boot_fifo_json(Id, Cwd) ->
                 catch
                     error:_ -> true
                 end,
+            Caller = self(),
             'albedo@harness@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
-                Parent ! {after_reset, Value}
+                Parent ! {after_reset, Value},
+                Caller ! boot_finished
             end),
-            Parent ! {reset_expired, Expired}
+            Parent ! {reset_expired, Expired},
+            receive
+                boot_finished -> ok
+            after 30000 -> error(next_boot_not_settled)
+            end
         end),
         Expired =
             receive

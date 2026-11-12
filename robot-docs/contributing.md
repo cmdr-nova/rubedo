@@ -109,6 +109,20 @@ retain the connection, or call Store-level APIs from the callback. Do not wait
 for capture-reader admission inside the session actor. The separate capture
 connection exists to avoid that ordering problem.
 
+Reserve runtime producer storage before sending payloads or creating completion
+relays. Use the public runtime entrypoints instead of sending request messages
+directly. Keep a request's reservation through deferred work and shared waiters,
+and tag completion with the applicable generation. Requester withdrawal must
+remove its waiter without cancelling another requester's shared work.
+
+Count runtime workers from monitored tickets, not session ownership maps. Keep
+cleanup capacity separate from public preparation and observation. Reserve
+cleanup bookkeeping before resource allocation. A stale generation still
+consumes computation capacity until its worker settles; an unconfirmed cleanup
+retains its resource callback and cleanup credit afterward. Preserve the
+runtime's failed-stop fencing and result acknowledgment protocol. See the
+[runtime admission contract](runtime.md#admission-and-worker-lifetime).
+
 Register `stop_before_close` for resources that read the store on their own
 schedule. The stop callback runs on the writer and must not call the store. Keep
 resource shutdown within the store's lifecycle. See

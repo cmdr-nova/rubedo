@@ -16,6 +16,13 @@ See [`session.gleam`](../src/albedo/daemon/session.gleam),
 [`session_submission.gleam`](../src/albedo/daemon/session_submission.gleam), and
 [`session_run.gleam`](../src/albedo/daemon/session_run.gleam).
 
+A session retains the runtime reservation for preparation or kernel acquisition.
+When cancellation removes the last parked turn needing that work, it withdraws
+the reservation. Other parked commands keep it alive. Completion messages carry
+a local request generation, so a cancelled request's late reply cannot clear a
+newer request. Runtime admission, shared requester lifetime and cleanup bounds
+are described in [runtime admission](runtime.md#admission-and-worker-lifetime).
+
 ACP cancellation has an additional attachment authorization check at the actor
 transition. See [ACP](acp.md) and
 [`acp_session.authorize_cancellation`](../src/albedo/daemon/acp_session.gleam).

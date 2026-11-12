@@ -9,6 +9,7 @@ import albedo/harness/extensions/python/link
 import albedo/harness/hook
 import albedo/harness/host
 import albedo/harness/rpc
+import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -182,19 +183,28 @@ pub fn begin_stop(
   let cached = dict.get(state.compositions, id) |> option.from_result
   let owner = state.ledger
   let retry = dict.has_key(state.failed_stops, id)
+  let failed_cleanups =
+    dict.get(state.failed_stops, id)
+    |> result.unwrap(dict.new())
+    |> dict.values
+    |> list.filter_map(fn(failure) { failure.cleanup |> option.to_result(Nil) })
   let detach =
     state.detaching
     && case action {
-      runtime_state.ForgetKernel(_) -> True
+      runtime_state.ForgetKernel(_) | runtime_state.ForgetOwned(_) -> True
       _ -> False
     }
   let close = case action {
     runtime_state.ResetKernel(_)
+    | runtime_state.ResetOwned(_)
     | runtime_state.RestartKernel(_)
     | runtime_state.RetireKernel -> False
     _ -> True
   }
   let run = fn() {
+    use _ <- result.try(
+      list.try_each(failed_cleanups, fn(cleanup) { cleanup() }),
+    )
     use _ <- result.try(case current {
       Some(session) if detach -> {
         python.detach(session.kernel)
@@ -236,19 +246,39 @@ pub fn begin_stop(
     }
     Ok(Nil)
   }
-  enqueue_stop(state, id, generation, action, run)
+  enqueue_stop(state, id, generation, action, run, None)
 }
 
 /// Retire an orphaned worker result through the same bounded stop admission.
 pub fn retire(
   state: runtime_state.State,
   id: String,
-  cleanup: fn() -> Nil,
+  cleanup: fn() -> Result(Nil, String),
 ) -> runtime_state.State {
-  enqueue_stop(state, id, reference.new(), runtime_state.RetireKernel, fn() {
-    cleanup()
-    Ok(Nil)
-  })
+  enqueue_stop(
+    state,
+    id,
+    reference.new(),
+    runtime_state.RetireKernel,
+    cleanup,
+    None,
+  )
+}
+
+pub fn retire_generation(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  cleanup: fn() -> Result(Nil, String),
+) -> runtime_state.State {
+  enqueue_stop(
+    state,
+    id,
+    reference.new(),
+    runtime_state.RetireKernel,
+    cleanup,
+    Some(generation),
+  )
 }
 
 /// Stop whatever the session's kernel became after kernel work ended without
@@ -261,16 +291,46 @@ pub fn reconcile(
   known: Option(runtime_state.Session),
   after: fn() -> Nil,
 ) -> runtime_state.State {
+  reconcile_held(state, id, None, known, after)
+}
+
+pub fn reconcile_generation(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  known: Option(runtime_state.Session),
+  after: fn() -> Nil,
+) -> runtime_state.State {
+  reconcile_held(state, id, Some(generation), known, after)
+}
+
+fn reconcile_held(
+  state: runtime_state.State,
+  id: String,
+  credit: Option(Reference),
+  known: Option(runtime_state.Session),
+  after: fn() -> Nil,
+) -> runtime_state.State {
   let owner = state.ledger
-  enqueue_stop(state, id, reference.new(), runtime_state.RetireKernel, fn() {
-    case known {
-      Some(session) -> drop_kernel("kernel work without a result", session)
-      None -> Nil
-    }
-    let stopped = python.stop_recorded(owner, id)
-    after()
-    stopped
-  })
+  enqueue_stop(
+    state,
+    id,
+    reference.new(),
+    runtime_state.RetireKernel,
+    fn() {
+      let known_stopped = case known {
+        Some(session) -> python.stop(session.kernel)
+        None -> Ok(Nil)
+      }
+      let stopped = python.stop_recorded(owner, id)
+      after()
+      case known_stopped, stopped {
+        Error(reason), _ -> Error(reason)
+        _, outcome -> outcome
+      }
+    },
+    credit,
+  )
 }
 
 fn enqueue_stop(
@@ -279,13 +339,34 @@ fn enqueue_stop(
   generation: Reference,
   action: runtime_state.StopAction,
   run: fn() -> Result(Nil, String),
+  credit: Option(Reference),
 ) -> runtime_state.State {
   runtime_state.State(
     ..state,
     stopping: dict.insert(
       state.stopping,
       id,
-      runtime_state.Stopping(generation, action),
+      dict.get(state.stopping, id)
+        |> result.unwrap(dict.new())
+        |> dict.insert(
+          generation,
+          runtime_state.Stopping(
+            generation,
+            action,
+            case action {
+              runtime_state.RetireKernel -> []
+              _ ->
+                dict.get(state.failed_stops, id)
+                |> result.unwrap(dict.new())
+                |> dict.keys
+            },
+            case action {
+              runtime_state.RetireKernel -> Some(run)
+              _ -> None
+            },
+            credit,
+          ),
+        ),
     ),
     waiting: list.append(state.waiting, [
       runtime_state.StopKernel(id, generation, run),
@@ -299,28 +380,73 @@ pub fn stopped(
   generation: Reference,
   outcome: Result(Nil, String),
 ) -> runtime_state.State {
-  case dict.get(state.stopping, id) {
-    Ok(runtime_state.Stopping(current, action)) if current == generation -> {
+  case dict.get(state.stopping, id) |> result.try(dict.get(_, generation)) {
+    Ok(runtime_state.Stopping(_, action, reconciles, cleanup, credit)) -> {
+      let pending =
+        dict.get(state.stopping, id)
+        |> result.unwrap(dict.new())
+        |> dict.delete(generation)
       let state =
-        runtime_state.State(..state, stopping: dict.delete(state.stopping, id))
+        runtime_state.State(..state, stopping: case dict.size(pending) {
+          0 -> dict.delete(state.stopping, id)
+          _ -> dict.insert(state.stopping, id, pending)
+        })
+      case outcome {
+        Ok(_) -> {
+          release_credit(state.admission, credit)
+          dict.get(state.failed_stops, id)
+          |> result.unwrap(dict.new())
+          |> dict.to_list
+          |> list.each(fn(entry) {
+            case list.contains(reconciles, entry.0) {
+              True -> release_credit(state.admission, entry.1.credit)
+              False -> Nil
+            }
+          })
+        }
+        Error(_) -> Nil
+      }
+      let failures =
+        dict.get(state.failed_stops, id) |> result.unwrap(dict.new())
+      let failures = case outcome {
+        Ok(_) ->
+          list.fold(reconciles, failures, fn(remaining, ref) {
+            dict.delete(remaining, ref)
+          })
+        Error(_) ->
+          case action {
+            runtime_state.RetireKernel -> failures
+            _ ->
+              dict.filter(failures, fn(_, failure) { failure.cleanup != None })
+          }
+      }
+      let state =
+        runtime_state.State(..state, failed_stops: case dict.size(failures) {
+          0 -> dict.delete(state.failed_stops, id)
+          _ -> dict.insert(state.failed_stops, id, failures)
+        })
       let state = case outcome {
         Error(reason) ->
           runtime_state.State(
             ..state,
-            failed_stops: dict.insert(state.failed_stops, id, reason),
+            failed_stops: dict.insert(
+              state.failed_stops,
+              id,
+              dict.insert(
+                failures,
+                generation,
+                runtime_state.FailedStop(reason, cleanup, credit),
+              ),
+            ),
           )
         Ok(_) -> {
-          let state =
-            runtime_state.State(
-              ..state,
-              failed_stops: dict.delete(state.failed_stops, id),
-            )
           let state = case action {
             runtime_state.RetireKernel -> state
             _ -> runtime_state.without_session(state, id)
           }
           case action {
             runtime_state.ResetKernel(_)
+            | runtime_state.ResetOwned(_)
             | runtime_state.RestartKernel(_)
             | runtime_state.RetireKernel -> state
             _ ->
@@ -333,6 +459,8 @@ pub fn stopped(
         }
       }
       case action {
+        runtime_state.ResetOwned(ticket) | runtime_state.ForgetOwned(ticket) ->
+          admission.complete(ticket, fn() { Nil })
         runtime_state.RetireKernel ->
           case outcome {
             Error(reason) ->
@@ -357,8 +485,18 @@ pub fn stopped(
           answer(outcome)
         }
       }
-      runtime_state.replay(state, id)
+      case dict.has_key(state.stopping, id) {
+        True -> state
+        False -> runtime_state.replay(state, id)
+      }
     }
     _ -> state
+  }
+}
+
+fn release_credit(pool: admission.Pool, credit: Option(Reference)) -> Nil {
+  case credit {
+    Some(generation) -> admission.release_generation(pool, generation)
+    None -> Nil
   }
 }

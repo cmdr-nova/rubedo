@@ -59,6 +59,41 @@ idle periods. A scaled idle experiment represents its configured duration, not
 an equal amount of wall-clock production observation. Read the metric and window
 together before comparing runs.
 
+## Runtime admission measurements
+
+[`admission_measure_test.py`](../test/manual/admission_measure_test.py) uses the
+shared real-daemon harness to burst 24 sessions through concurrent opens,
+composition observations and stops. Its
+[probe](../test/manual/albedo_admission_measure_probe.erl) uses public runtime
+entrypoints. Run the same fixture normally and under CPU/disk contention:
+
+```sh
+ALBEDO_ADMISSION_REPORT=/tmp/admission.jsonl nix develop -c python3 test/e2e/run.py "$PWD/test/manual/admission_measure_test.py"
+ALBEDO_ADMISSION_REPORT=/tmp/admission-stress.jsonl nix develop -c python3 test/manual/stress.py python3 test/e2e/run.py "$PWD/test/manual/admission_measure_test.py"
+```
+
+[`runtime/measurement`](../src/albedo/harness/runtime/measurement.gleam) enables
+JSONL samples only when `ALBEDO_ADMISSION_MEASURE` names an output file. The
+fixture sets this on its private harness daemon. Samples include per-class queue
+wait and service duration, oldest queued age, active workers, runtime and
+reservation-owner mailbox counts, process/table bytes, serialized queued bytes,
+and reservation/refusal/cancellation counts. Started and finished events share a
+worker ticket. Finished events distinguish `confirmed_stop`, `failed_stop`,
+`success`, `error`, `uncertain`, and `worker_death`. For `confirmed_stop`, queue
+plus service duration measures worker confirmation latency. The burst summary
+records success, error, crash, and timeout counts per public operation, and the
+fixture fails when any operation does not succeed. Queue age starts when the
+runtime first samples a queued request; reservation age includes producer and
+deferred waiting.
+
+Keep reports under `/tmp`, with the revision, working diff, environment and
+command used. JSONL file writes add measurement overhead, and one burst does not
+establish production latency or justify scheduling changes. Producer byte
+budgets count captured heaps and backing binaries conservatively; serialized
+queued bytes measure a different representation. The
+[runtime contract](runtime.md#admission-and-worker-lifetime) defines the bounds
+these measurements observe.
+
 ## Record provider responses
 
 Direct record mode is part of the runner, not the CI report gate. It requires

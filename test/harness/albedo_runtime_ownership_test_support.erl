@@ -7,6 +7,17 @@
 -include_lib("albedo/include/albedo@harness@runtime@state_Runtime.hrl").
 
 -export([
+    cleanup_anchor_bound/0,
+    teardown_during_cancel/0,
+    await_cancelled/1,
+    await_cleanup_credits/2,
+    runtime_state/1,
+    await_deferred/2,
+    await_shutdown/1,
+    new_gate/0,
+    await_gate/1,
+    submitted_count/1,
+    admission_barrier/1,
     suspend/1,
     resume/1,
     kernel_pid/1,
@@ -152,7 +163,11 @@ unknown_spare_budget() ->
         await_process(Custodian),
         nil
     after
-        catch Runtime:stop(Host),
+        try
+            Runtime:stop(Host)
+        catch
+            _:_ -> ok
+        end,
         kill_process(Owner),
         persistent_term:erase({?MODULE, spare_controller}),
         erlang:trace_pattern({Copy, spare_abandoned, 2}, false, [local]),
@@ -232,4 +247,239 @@ with_runtime_cleanup(Runtime, Workspace, Run) ->
     after
         kill_process(Runtime),
         albedo_runtime_test_support:cleanup_workspace(Workspace)
+    end.
+
+runtime_state(Owner) -> sys:get_state(Owner).
+
+%% Reusable latch: callbacks announce arrival through the existing Note subject
+%% and wait in their own mailbox. The test owns only the release address.
+new_gate() ->
+    Parent = self(),
+    Pid = spawn(fun() ->
+        Watch = monitor(process, Parent),
+        Inbox = 'gleam@erlang@process':new_subject(),
+        Parent ! {gate_ready, self(), Inbox},
+        gate_loop(Inbox, Watch, false, [])
+    end),
+    receive
+        {gate_ready, Pid, Inbox} -> Inbox
+    end.
+
+gate_loop(Inbox, Watch, Open, Waiters) ->
+    Tag = element(3, Inbox),
+    receive
+        {Tag, {wait, Pid, Ref}} ->
+            case Open of
+                true ->
+                    Pid ! {Ref, released},
+                    gate_loop(Inbox, Watch, Open, Waiters);
+                false ->
+                    gate_loop(Inbox, Watch, Open, [{Pid, Ref} | Waiters])
+            end;
+        {Tag, nil} ->
+            [Pid ! {Ref, released} || {Pid, Ref} <- Waiters],
+            gate_loop(Inbox, Watch, true, []);
+        {'DOWN', Watch, process, _, _} ->
+            ok
+    end.
+
+await_gate(Inbox) ->
+    Ref = make_ref(),
+    Monitor = monitor(process, element(2, Inbox)),
+    'gleam@erlang@process':send(Inbox, {wait, self(), Ref}),
+    receive
+        {Ref, released} ->
+            demonitor(Monitor, [flush]),
+            nil;
+        {'DOWN', Monitor, process, _, _} ->
+            error(gate_owner_stopped)
+    after 20000 -> error(gate_not_released)
+    end.
+
+submitted_count(Owner) ->
+    {messages, Messages} = process_info(Owner, messages),
+    length([ok || {_, {submitted, _, _}} <- Messages]).
+
+%% The call barrier runs after a cancellation notification from the same pool.
+%% It establishes that the runtime processed it, without a scheduling sleep.
+admission_barrier(Host) ->
+    _ = 'albedo@harness@runtime':admission_snapshot(Host),
+    nil.
+
+await_shutdown(Host) ->
+    {ok, Owner} = 'gleam@erlang@process':subject_owner(Host#runtime.subject),
+    await_shutdown_state(Owner, erlang:monotonic_time(millisecond) + 5000).
+await_shutdown_state(Owner, Deadline) ->
+    State = sys:get_state(Owner),
+    case State#state.shutdown of
+        {some, _} ->
+            nil;
+        none ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true -> await_shutdown_state(Owner, Deadline);
+                false -> error(shutdown_not_admitted)
+            end
+    end.
+
+await_deferred(Host, Id) ->
+    {ok, Owner} = 'gleam@erlang@process':subject_owner(Host#runtime.subject),
+    await_deferred_state(Owner, Id, erlang:monotonic_time(millisecond) + 5000).
+await_deferred_state(Owner, Id, Deadline) ->
+    State = sys:get_state(Owner),
+    case maps:is_key(Id, State#state.deferred) of
+        true ->
+            nil;
+        false ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true -> await_deferred_state(Owner, Id, Deadline);
+                false -> error(deferred_request_not_admitted)
+            end
+    end.
+
+%% Direct ingress must remain bounded even when a runtime cannot drain cleanup.
+%% This isolates the reservation invariant from scheduler progress.
+cleanup_anchor_bound() ->
+    Process = 'gleam@erlang@process',
+    Parent = self(),
+    Runtime = spawn(fun() ->
+        Parent ! {test_subject, Process:new_subject()},
+        reservation_mailbox(Parent)
+    end),
+    Subject =
+        receive
+            {test_subject, S} -> S
+        after 5000 -> error(no_subject)
+        end,
+    Pool = albedo_runtime_admission:start(Subject, fun(T, M) -> {submitted, T, M} end, fun(T) ->
+        {cancel, T}
+    end),
+    try
+        Accepted = [
+            Ticket
+         || _ <- lists:seq(1, 512),
+            {ok, Ticket} <- [
+                albedo_runtime_admission:submit(
+                    Pool, preparation, <<"anchor">>, fun(_) -> prepare end, fun(_) -> nil end
+                )
+            ],
+            begin
+                albedo_runtime_admission:required(Pool, <<"anchor">>, reset, fun() -> reset end),
+                albedo_runtime_admission:cancel(Ticket),
+                albedo_runtime_admission:release(Ticket),
+                true
+            end
+        ],
+        Stats = albedo_runtime_admission:stats(Pool),
+        true = length(Accepted) > 0 andalso length(Accepted) < 512,
+        true = maps:get(owned_reserved, Stats) =< length(Accepted),
+        true = maps:get(public_reserved, Stats) =:= length(Accepted),
+        lists:foreach(
+            fun(_) ->
+                receive
+                    {owned_cleanup, Cleanup} ->
+                        albedo_runtime_admission:complete(Cleanup, fun() -> nil end)
+                after 5000 -> error(cleanup_not_forwarded)
+                end
+            end,
+            Accepted
+        ),
+        {ok, New} = albedo_runtime_admission:submit(
+            Pool, preparation, <<"after-cleanup">>, fun(_) -> prepare end, fun(_) -> nil end
+        ),
+        albedo_runtime_admission:cancel(New),
+        albedo_runtime_admission:release(New),
+        nil
+    after
+        exit(Runtime, kill),
+        await_process(albedo_runtime_admission:owner(Pool))
+    end.
+
+%% The failure callback is a deterministic gate between claiming cancellation
+%% and its remaining bookkeeping. Owner teardown must not escape as badarg.
+teardown_during_cancel() ->
+    Process = 'gleam@erlang@process',
+    Parent = self(),
+    Runtime = spawn(fun() ->
+        Parent ! {test_subject, Process:new_subject()},
+        receive
+            stop -> ok
+        end
+    end),
+    Subject =
+        receive
+            {test_subject, S} -> S
+        after 5000 -> error(no_subject)
+        end,
+    Pool = albedo_runtime_admission:start(Subject, fun(T, M) -> {submitted, T, M} end, fun(T) ->
+        {cancel, T}
+    end),
+    {ok, Ticket} = albedo_runtime_admission:submit(
+        Pool, preparation, <<"teardown">>, fun(_) -> prepare end, fun(_) ->
+            Parent ! {cancel_entered, self()},
+            receive
+                release -> nil
+            end
+        end
+    ),
+    Caller = spawn(fun() ->
+        Parent ! {cancel_result, catch_result(fun() -> albedo_runtime_admission:cancel(Ticket) end)}
+    end),
+    try
+        receive
+            {cancel_entered, Caller} -> ok
+        after 5000 -> error(cancel_not_entered)
+        end,
+        Owner = albedo_runtime_admission:owner(Pool),
+        exit(Owner, kill),
+        await_process(Owner),
+        Caller ! release,
+        receive
+            {cancel_result, nil} -> nil;
+            {cancel_result, Other} -> error({cancel_failed, Other})
+        after 5000 -> error(cancel_not_returned)
+        end
+    after
+        exit(Caller, kill),
+        exit(Runtime, kill)
+    end.
+
+catch_result(Run) ->
+    try
+        Run()
+    catch
+        Class:Reason -> {Class, Reason}
+    end.
+
+await_cancelled(Pool) ->
+    await_stat(Pool, cancelled, fun(N) -> N > 0 end, erlang:monotonic_time(millisecond) + 5000).
+await_cleanup_credits(Pool, Count) ->
+    await_stat(
+        Pool, cleanup_credits, fun(N) -> N =:= Count end, erlang:monotonic_time(millisecond) + 5000
+    ).
+await_stat(Pool, Field, Ready, Deadline) ->
+    Value = maps:get(Field, albedo_runtime_admission:stats(Pool)),
+    case Ready(Value) of
+        true ->
+            nil;
+        false ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    receive
+                    after 1 -> ok
+                    end,
+                    await_stat(Pool, Field, Ready, Deadline);
+                false ->
+                    error({admission_stat_not_reached, Field, Value})
+            end
+    end.
+
+reservation_mailbox(Parent) ->
+    receive
+        {_, {submitted, Ticket, reset}} ->
+            Parent ! {owned_cleanup, Ticket},
+            reservation_mailbox(Parent);
+        stop ->
+            ok;
+        _ ->
+            reservation_mailbox(Parent)
     end.

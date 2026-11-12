@@ -121,6 +121,10 @@ wait(Ready, Deadline) ->
             end
     end.
 
+tagged({required_reset, _}, reset) ->
+    true;
+tagged({required_forget, _}, forget) ->
+    true;
 tagged(Message, Tag) when is_tuple(Message) ->
     element(1, Message) =:= Tag orelse
         lists:any(fun(Value) -> tagged(Value, Tag) end, tuple_to_list(Message));

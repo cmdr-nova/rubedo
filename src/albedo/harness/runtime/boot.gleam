@@ -8,10 +8,13 @@ import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/protect
+import albedo/harness/runtime/admission
 import albedo/harness/runtime/kernels
+import albedo/harness/runtime/measurement
 import albedo/harness/runtime/observation
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/reload
+import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import gleam/dict
@@ -25,20 +28,14 @@ import gleam/result
 /// Admit the oldest eligible request, preserving order within each class.
 /// Kernels belong to the store and outlive the workers that prepare them.
 pub fn boot_next(state: runtime_state.State) -> runtime_state.State {
+  measurement.sample(state)
   schedule(refill(discard_stale_spares(state)))
 }
 
 fn schedule(state: runtime_state.State) -> runtime_state.State {
   let running = runtime_state.active(state)
   let preparations = running - state.observing
-  let queued_stops =
-    list.count(state.waiting, fn(request) {
-      case request {
-        runtime_state.StopKernel(..) -> True
-        _ -> False
-      }
-    })
-  let stops = dict.size(state.stopping) - queued_stops
+  let stops = runtime_state.active_stops(state)
   let #(skipped, eligible) = {
     list.split_while(state.waiting, fn(request) {
       case request {
@@ -68,10 +65,68 @@ fn schedule(state: runtime_state.State) -> runtime_state.State {
               _ -> 0
             },
         )
-      let #(state, spare) = reserve_spare(state, request)
-      schedule(start(state, request, spare))
+      let allowed = case runtime_state.work_generation(request) {
+        Some(#(id, generation)) ->
+          admission.reserve_generation(state.admission, id, generation)
+        None -> True
+      }
+      case allowed {
+        False -> {
+          process.send(state.self, refused_budget(request))
+          schedule(state)
+        }
+        True -> {
+          let #(state, spare) = reserve_spare(state, request)
+          schedule(start(state, request, spare))
+        }
+      }
     }
     [] -> state
+  }
+}
+
+fn refused_budget(request: runtime_state.BootRequest) -> runtime_state.Message {
+  let reason = "runtime cleanup reservation is full"
+  case request {
+    runtime_state.Compose(id, _, generation) ->
+      runtime_state.Composed(id, generation, Error(reason))
+    runtime_state.BootKernel(id, generation, _) ->
+      runtime_state.Booted(id, generation, Error(python.Unavailable(reason)))
+    runtime_state.SwapStale(id, generation, _, session) ->
+      runtime_state.Booted(
+        id,
+        generation,
+        Ok(runtime_state.Session(..session, origin: runtime_state.Kept)),
+      )
+    runtime_state.AttachKernel(id, generation, cached, reply) ->
+      runtime_state.Reattached(
+        id,
+        generation,
+        cached,
+        Error(python.Unavailable(reason)),
+        reply,
+      )
+    runtime_state.UpgradeKernel(id, generation, _, previous, answer) ->
+      runtime_state.UpgradedKernel(
+        id,
+        generation,
+        previous,
+        Error(reason),
+        answer,
+      )
+    runtime_state.RecomposeDesired(id, generation, _, previous, _, reply) ->
+      runtime_state.Recomposed(id, generation, previous, Error(reason), reply)
+    runtime_state.ApplyReload(id, generation, application) ->
+      runtime_state.ReloadFinished(
+        id,
+        generation,
+        application,
+        runtime_state.ReloadUncertain(reason),
+      )
+    runtime_state.WarmSpare(..)
+    | runtime_state.StopSpare(..)
+    | runtime_state.StopKernel(..)
+    | runtime_state.Observe(..) -> runtime_state.FillSpares
   }
 }
 
@@ -81,11 +136,19 @@ fn schedule(state: runtime_state.State) -> runtime_state.State {
 /// worker exits without reporting, the runtime handles `abandoned` instead.
 fn work(
   state: runtime_state.State,
+  request: Option(runtime_state.BootRequest),
   compute: fn() -> a,
   report: Report(a),
 ) -> runtime_state.State {
   let self = state.self
   let ticket = reference.new()
+  let class = case request {
+    Some(request) -> {
+      measurement.started(ticket, request)
+      work_class(request)
+    }
+    None -> runtime_state.StopWork
+  }
   let assert Ok(runtime) = process.subject_owner(self)
   let pid =
     process.spawn_unlinked(fn() {
@@ -112,7 +175,7 @@ fn work(
     working: dict.insert(
       state.working,
       ticket,
-      runtime_state.Work(pid, monitor, report.abandoned),
+      runtime_state.Work(pid, monitor, report.abandoned, class, request),
     ),
   )
 }
@@ -136,10 +199,13 @@ fn ignored(_value: a) -> Nil {
 pub fn finish(
   state: runtime_state.State,
   ticket: Reference,
+  outcome: runtime_state.Message,
 ) -> Result(runtime_state.State, Nil) {
   use work <- result.map(dict.get(state.working, ticket))
+  measurement.finished(ticket, measurement.outcome(outcome))
   process.demonitor_process(work.monitor)
   runtime_state.State(..state, working: dict.delete(state.working, ticket))
+  |> requests.settled(ticket, work.request)
 }
 
 /// A monitored process ended. For admitted work that never reported, the
@@ -155,8 +221,10 @@ pub fn exited(
     process.PortDown(..) -> Error(Nil)
   }
   use #(ticket, work) <- result.map(found)
+  measurement.finished(ticket, "worker_death")
   #(
-    runtime_state.State(..state, working: dict.delete(state.working, ticket)),
+    runtime_state.State(..state, working: dict.delete(state.working, ticket))
+      |> requests.settled(ticket, work.request),
     work.abandoned,
   )
 }
@@ -168,6 +236,19 @@ fn start(
   request: runtime_state.BootRequest,
   spare: Option(python.Spare),
 ) -> runtime_state.State {
+  case request {
+    runtime_state.Observe(ticket: Some(ticket), ..) ->
+      admission.running_ticket(ticket)
+    runtime_state.Compose(id: id, generation: generation, ..)
+    | runtime_state.BootKernel(id, generation, ..)
+    | runtime_state.AttachKernel(id, generation, ..)
+    | runtime_state.UpgradeKernel(id, generation, ..)
+    | runtime_state.RecomposeDesired(id, generation, ..)
+    | runtime_state.SwapStale(id, generation, ..)
+    | runtime_state.ApplyReload(id, generation, ..) ->
+      admission.running(state.admission, id, generation)
+    _ -> Nil
+  }
   let assert Ok(runtime_owner) = process.subject_owner(state.self)
   let owner = state.ledger
   let inventory = observation.composition_inventory(state)
@@ -178,6 +259,7 @@ fn start(
     runtime_state.WarmSpare(ticket) ->
       work(
         state,
+        Some(request),
         fn() {
           protect.attempt(fn() { python.start_spare(runtime_owner) })
           |> result.replace_error(python.Unavailable("spare worker exited"))
@@ -200,6 +282,7 @@ fn start(
     runtime_state.StopSpare(ticket, spare) ->
       work(
         state,
+        Some(request),
         fn() { python.stop_spare(spare) },
         Report(
           runtime_state.SpareStopped(ticket, spare, _),
@@ -214,6 +297,7 @@ fn start(
     runtime_state.StopKernel(id, generation, run) ->
       work(
         state,
+        Some(request),
         fn() { protect.guarded(run) },
         Report(
           runtime_state.Stopped(id, generation, _),
@@ -225,12 +309,13 @@ fn start(
           ),
         ),
       )
-    runtime_state.Observe(id, home, reply, retries) -> {
+    runtime_state.Observe(id, home, reply, retries, _) -> {
       let retained = observation.bases_for(state, id)
       let cached = dict.get(state.compositions, id) |> option.from_result
       let reason = "composition observation worker exited before reporting"
       work(
         state,
+        Some(request),
         fn() {
           observation.observe(inventory, retained, cached, home, id, reply)
         },
@@ -273,19 +358,18 @@ fn start(
       let retained = observation.retained_basis(state)
       work(
         state,
+        Some(request),
         fn() {
           let preparation = extension.preparation_owner(runtime_owner)
-          protect.guarded(fn() {
-            preparation.build_cached(
-              inventory,
-              preparation,
-              id,
-              cwd,
-              None,
-              [],
-              retained,
-            )
-          })
+          preparation.build_cached(
+            inventory,
+            preparation,
+            id,
+            cwd,
+            None,
+            [],
+            retained,
+          )
         },
         Report(
           runtime_state.Composed(id, generation, _),
@@ -295,37 +379,30 @@ fn start(
               Error(_) -> Nil
             }
           },
-          runtime_state.Composed(
-            id,
-            generation,
-            Error("composition worker exited before reporting"),
-          ),
+          runtime_state.PreparationAbandoned(request),
         ),
       )
     }
     runtime_state.BootKernel(id, generation, cached) ->
       work(
         state,
-        fn() {
-          case
-            protect.attempt(fn() {
-              kernels.open_with_spare(owner, id, cached, spare)
-            })
-          {
-            Ok(result) -> result
-            Error(crash) ->
-              Error(python.Unavailable("kernel boot failed: " <> crash))
-          }
-        },
+        Some(request),
+        fn() { kernels.open_with_spare(owner, id, cached, spare) },
         Report(
           runtime_state.Booted(id, generation, _),
           drop_if_booted("boot for a stopped runtime"),
-          lost("kernel boot"),
+          runtime_state.BootAbandoned(
+            id,
+            generation,
+            spare,
+            "kernel boot worker exited before reporting",
+          ),
         ),
       )
     runtime_state.SwapStale(id, generation, cached, session) ->
       work(
         state,
+        Some(request),
         fn() { upgrade.swap_stale(owner, id, cached, session) },
         Report(
           runtime_state.Booted(id, generation, _),
@@ -336,12 +413,8 @@ fn start(
     runtime_state.AttachKernel(id, generation, cached, reply) ->
       work(
         state,
-        fn() {
-          protect.attempt(fn() { kernels.resume_kernel(owner, id, cached) })
-          |> result.map_error(fn(crash) {
-            python.Unavailable("kernel reattach failed: " <> crash)
-          })
-        },
+        Some(request),
+        fn() { Ok(kernels.resume_kernel(owner, id, cached)) },
         Report(
           runtime_state.Reattached(id, generation, cached, _, reply),
           fn(outcome) {
@@ -358,15 +431,16 @@ fn start(
     runtime_state.UpgradeKernel(id, generation, cached, previous, answer) ->
       work(
         state,
-        fn() {
-          protect.guarded(fn() {
-            upgrade.upgrade_value(owner, id, cached, previous)
-          })
-        },
+        Some(request),
+        fn() { upgrade.upgrade_value(owner, id, cached, previous) },
         Report(
           runtime_state.UpgradedKernel(id, generation, previous, _, answer),
           fn(outcome) {
-            upgrade.discard_upgrade(previous, outcome)
+            case upgrade.discard_upgrade(previous, outcome) {
+              Ok(_) -> Nil
+              Error(reason) ->
+                io.println_error("orphaned upgrade cleanup: " <> reason)
+            }
             answer(Error("runtime owner stopped during kernel upgrade"))
           },
           lost("kernel upgrade"),
@@ -383,18 +457,17 @@ fn start(
       let retained = observation.retained_basis(state)
       work(
         state,
+        Some(request),
         fn() {
           let preparation = extension.preparation_owner(runtime_owner)
-          protect.guarded(fn() {
-            reload.recompose_desired(
-              inventory,
-              preparation,
-              retained,
-              id,
-              cwd,
-              active_strategy,
-            )
-          })
+          reload.recompose_desired(
+            inventory,
+            preparation,
+            retained,
+            id,
+            cwd,
+            active_strategy,
+          )
           |> result.map_error(fn(reason) {
             "could not reload extensions: " <> reason
           })
@@ -402,19 +475,14 @@ fn start(
         Report(
           runtime_state.Recomposed(id, generation, previous, _, reply),
           reload.orphaned_candidate(previous, _, reply),
-          runtime_state.Recomposed(
-            id,
-            generation,
-            previous,
-            Error("could not reload extensions: its preparation exited"),
-            reply,
-          ),
+          runtime_state.PreparationAbandoned(request),
         ),
       )
     }
     runtime_state.ApplyReload(id, generation, application) ->
       work(
         state,
+        Some(request),
         fn() { reload.apply(inventory, id, application) },
         Report(
           runtime_state.ReloadFinished(id, generation, application, _),
@@ -422,6 +490,22 @@ fn start(
           lost("reload application"),
         ),
       )
+  }
+}
+
+fn work_class(request: runtime_state.BootRequest) -> runtime_state.WorkClass {
+  case request {
+    runtime_state.StopKernel(..) -> runtime_state.StopWork
+    runtime_state.Observe(..) -> runtime_state.ObservationWork
+    runtime_state.Compose(..)
+    | runtime_state.BootKernel(..)
+    | runtime_state.AttachKernel(..)
+    | runtime_state.UpgradeKernel(..)
+    | runtime_state.RecomposeDesired(..)
+    | runtime_state.SwapStale(..)
+    | runtime_state.ApplyReload(..)
+    | runtime_state.WarmSpare(..)
+    | runtime_state.StopSpare(..) -> runtime_state.PreparationWork
   }
 }
 
@@ -464,6 +548,51 @@ pub fn abandoned(
   }
 }
 
+pub fn preparation_abandoned(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+) -> runtime_state.State {
+  case runtime_state.work_generation(request) {
+    Some(#(_, generation)) ->
+      admission.unknown_generation(state.admission, generation)
+    None -> Nil
+  }
+  case request {
+    runtime_state.Compose(id, _, generation) ->
+      preparation.composed(
+        state,
+        id,
+        generation,
+        Error("preparation worker exited; resource cleanup is unconfirmed"),
+      )
+    runtime_state.RecomposeDesired(id, generation, _, previous, _, reply) ->
+      reload.recomposed(
+        state,
+        id,
+        generation,
+        previous,
+        Error("reload preparation exited; resource cleanup is unconfirmed"),
+        reply,
+      )
+    _ -> state
+  }
+}
+
+/// A reserved spare remains owned even when its consumer is force-killed.
+pub fn boot_abandoned(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  spare: Option(python.Spare),
+  reason: String,
+) -> runtime_state.State {
+  let state = case spare {
+    Some(spare) -> retire_spares(state, state.spares, [spare])
+    None -> state
+  }
+  kernel_lost(state, id, generation, None, reason)
+}
+
 fn kernel_lost(
   state: runtime_state.State,
   id: String,
@@ -472,7 +601,8 @@ fn kernel_lost(
   reason: String,
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation) {
-    Error(_) -> kernels.reconcile(state, id, known, fn() { Nil })
+    Error(_) ->
+      kernels.reconcile_generation(state, id, generation, known, fn() { Nil })
     Ok(waiters) -> {
       let state =
         runtime_state.State(..state, booting: dict.delete(state.booting, id))
@@ -480,10 +610,10 @@ fn kernel_lost(
           id,
           dict.get(state.compositions, id) |> result.replace_error(reason),
         )
-      list.each(list.reverse(waiters), fn(answer) {
-        answer(Error(python.Unavailable(reason)))
+      list.each(list.reverse(waiters), fn(waiter) {
+        waiter.answer(Error(python.Unavailable(reason)))
       })
-      kernels.reconcile(state, id, known, fn() { Nil })
+      kernels.reconcile_generation(state, id, generation, known, fn() { Nil })
       |> runtime_state.replay(id)
     }
   }
@@ -578,9 +708,7 @@ pub fn reattached(
     _ ->
       case outcome {
         Ok(Some(session)) ->
-          kernels.retire(state, id, fn() {
-            kernels.drop_kernel("reattach for a forgotten session", session)
-          })
+          kernels.retire(state, id, fn() { python.stop(session.kernel) })
         _ -> state
       }
   }
@@ -601,6 +729,7 @@ pub fn shutdown(
   let ledger = state.ledger
   work(
     state,
+    None,
     fn() {
       list.each(spares, fn(spare) {
         case python.stop_spare(spare) {
@@ -785,11 +914,18 @@ fn wanted_spares(state: runtime_state.State) -> Int {
 /// A released session woke: keep spares warm until `spare_quiet_ms` passes
 /// without another.
 pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
-  let _ =
+  case state.spare_timer {
+    Some(timer) -> {
+      let _ = process.cancel_timer(timer)
+      Nil
+    }
+    None -> Nil
+  }
+  let timer =
     clock.send_after(state.self, spare_quiet_ms, runtime_state.SparesQuiet)
-  // Scaled like the timer, which checks it.
   runtime_state.State(
     ..state,
+    spare_timer: Some(timer),
     spare_demand: clock.monotonic_ms() + clock.delay_ms(spare_quiet_ms),
   )
 }
@@ -797,7 +933,12 @@ pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
 /// Past the demand, ready spares exit.
 pub fn spares_quiet(state: runtime_state.State) -> runtime_state.State {
   case wanted_spares(state) {
-    0 -> retire_spares(state, [], state.spares)
+    0 ->
+      retire_spares(
+        runtime_state.State(..state, spare_timer: None),
+        [],
+        state.spares,
+      )
     _ -> state
   }
 }

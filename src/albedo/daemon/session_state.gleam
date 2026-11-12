@@ -20,6 +20,7 @@ import albedo/daemon/usage
 import albedo/harness/extension/selection
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/runtime/admission
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -113,6 +114,8 @@ pub type State(message) {
     /// While the kernel boots: boot attempts so far, and the work waiting for
     /// it, re-sent to the actor once the kernel is ready.
     booting: Option(#(Int, List(message))),
+    boot_ticket: Option(admission.Ticket),
+    boot_token: Int,
     /// Work parked until the previous workspace's kernel is confirmed stopped.
     workspace_reset: Option(List(message)),
     /// A remote workspace readiness probe running outside the actor.

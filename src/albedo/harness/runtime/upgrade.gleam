@@ -48,7 +48,9 @@ pub fn start_upgrade(
       let generation = reference.new()
       let state =
         runtime_state.without_session(state, id)
-        |> runtime_state.admit(id, generation, [answer])
+        |> runtime_state.admit(id, generation, [
+          runtime_state.waiter(state, answer),
+        ])
       runtime_state.State(
         ..state,
         waiting: list.append(state.waiting, [
@@ -278,7 +280,9 @@ pub fn kernel_upgraded(
   case runtime_state.current_waiters(state, id, generation) {
     Error(Nil) -> {
       answer(Error("the session closed during kernel upgrade"))
-      kernels.retire(state, id, fn() { discard_upgrade(previous, outcome) })
+      kernels.retire_generation(state, id, generation, fn() {
+        discard_upgrade(previous, outcome)
+      })
     }
     Ok(waiters) -> {
       let current = case outcome {
@@ -299,7 +303,7 @@ pub fn kernel_upgraded(
         )
       answer(outcome)
       list.each(list.reverse(waiters), fn(waiter) {
-        waiter(case current {
+        waiter.answer(case current {
           Some(session) -> Ok(session)
           None ->
             Error(python.Unavailable(
@@ -315,14 +319,13 @@ pub fn kernel_upgraded(
 pub fn discard_upgrade(
   previous: Option(runtime_state.Session),
   outcome: Result(runtime_state.KernelUpgrade, String),
-) -> Nil {
+) -> Result(Nil, String) {
   let session = case outcome {
     Ok(report) -> report.session
     Error(_) -> previous
   }
   case session {
-    Some(session) ->
-      kernels.drop_kernel("upgrade for a forgotten session", session)
-    None -> Nil
+    Some(session) -> python.stop(session.kernel)
+    None -> Ok(Nil)
   }
 }

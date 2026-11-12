@@ -9,6 +9,7 @@ import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/openai_api/types
 import albedo/shared.{type Shared}
@@ -18,6 +19,7 @@ import gleam/erlang/reference.{type Reference}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 /// A handle every process can hold and copy: the installed extensions, with
 /// every plugin closure, sit behind one shared value.
@@ -26,6 +28,7 @@ pub type Runtime {
     subject: Subject(Message),
     ledger: store.Store,
     installed: Shared(Installed),
+    admission: admission.Pool,
   )
 }
 
@@ -203,7 +206,13 @@ pub type BootRequest {
     generation: Reference,
     run: fn() -> Result(Nil, String),
   )
-  Observe(id: String, home: String, reply: ObservationReply, retries: Int)
+  Observe(
+    id: String,
+    home: String,
+    reply: ObservationReply,
+    retries: Int,
+    ticket: Option(admission.Ticket),
+  )
   Compose(id: String, cwd: String, generation: Reference)
   BootKernel(id: String, generation: Reference, cached: Cached)
   AttachKernel(
@@ -240,12 +249,26 @@ pub type BootRequest {
 
 /// An admitted worker the runtime monitors. `abandoned` is what the runtime
 /// handles in place of a result if the worker exits without reporting.
+pub type WorkClass {
+  PreparationWork
+  ObservationWork
+  StopWork
+}
+
 pub type Work {
-  Work(pid: process.Pid, monitor: process.Monitor, abandoned: Message)
+  Work(
+    pid: process.Pid,
+    monitor: process.Monitor,
+    abandoned: Message,
+    class: WorkClass,
+    request: Option(BootRequest),
+  )
 }
 
 pub type StopAction {
   RetireKernel
+  ResetOwned(admission.Ticket)
+  ForgetOwned(admission.Ticket)
   ResetKernel(Subject(Nil))
   /// A person's restart: stops what the session holds, or else what is
   /// recorded for it, keeps the composition, and answers with the outcome.
@@ -255,13 +278,31 @@ pub type StopAction {
 }
 
 pub type Stopping {
-  Stopping(generation: Reference, action: StopAction)
+  Stopping(
+    generation: Reference,
+    action: StopAction,
+    reconciles: List(Reference),
+    cleanup: Option(fn() -> Result(Nil, String)),
+    credit: Option(Reference),
+  )
+}
+
+pub type Waiter(a) {
+  Waiter(ticket: Option(admission.Ticket), answer: fn(a) -> Nil)
+}
+
+pub type FailedStop {
+  FailedStop(
+    reason: String,
+    cleanup: Option(fn() -> Result(Nil, String)),
+    credit: Option(Reference),
+  )
 }
 
 pub type Booting {
   Booting(
     generation: Reference,
-    waiters: List(fn(Result(Session, python.Error)) -> Nil),
+    waiters: List(Waiter(Result(Session, python.Error))),
   )
 }
 
@@ -277,7 +318,10 @@ pub type Preparation {
 
 /// Someone who needs a session's composition without its kernel.
 pub type CommandWaiter {
-  CommandWaiter(answer: fn(Result(Cached, String)) -> Nil)
+  CommandWaiter(
+    answer: fn(Result(Cached, String)) -> Nil,
+    ticket: Option(admission.Ticket),
+  )
 }
 
 pub type State {
@@ -288,6 +332,12 @@ pub type State {
     desired: Dict(String, Desired),
     installed: Shared(Installed),
     self: Subject(Message),
+    admission: admission.Pool,
+    current: Option(admission.Ticket),
+    requests: Dict(admission.Ticket, Message),
+    cancelled: List(#(admission.Ticket, Reference)),
+    withdrawn: List(admission.Ticket),
+    discarded: List(Reference),
     /// Kernels booting now, each with everyone waiting for it.
     booting: Dict(String, Booting),
     /// Kernels waiting for a boot slot, oldest first.
@@ -306,11 +356,13 @@ pub type State {
     /// Unknown warmup allocations retain their budget until runtime exit.
     unconfirmed_spares: Int,
     spare_retry: Bool,
+    spare_timer: Option(process.Timer),
     /// Reserved until stop confirmation; separate from boot admission.
-    stopping: Dict(String, Stopping),
-    failed_stops: Dict(String, String),
+    stopping: Dict(String, Dict(Reference, Stopping)),
+    failed_stops: Dict(String, Dict(Reference, FailedStop)),
     shutdown: Option(Subject(Nil)),
     closing: Bool,
+    shutdown_waiters: List(Subject(Nil)),
     preparing: Dict(String, Preparation),
     /// Command reads join preparation without asking for a Python kernel.
     commands: Dict(String, List(CommandWaiter)),
@@ -331,6 +383,10 @@ pub type State {
 pub const boot_slots = 4
 
 pub type Message {
+  Submitted(admission.Ticket, Message)
+  CancelSubmitted(admission.Ticket)
+  AdmissionSnapshot(Subject(String))
+  AdmissionStopped
   /// The session's prepared composition, booting no kernel.
   Prepare(String, String, fn(Result(Prepared, python.Error)) -> Nil)
   FillSpares
@@ -394,6 +450,8 @@ pub type Message {
   PeekPrompt(String, Subject(Option(#(String, List(types.Input)))))
   LoadedIDs(Subject(List(String)))
   HeldKernels(Subject(List(#(String, Session))))
+  RequiredReset(String)
+  RequiredForget(String)
   Reset(String, Subject(Nil))
   Restart(String, fn(Result(Nil, String)) -> Nil)
   Forget(String, Subject(Nil))
@@ -419,6 +477,8 @@ pub type Message {
   WorkerExited(process.Down)
   /// Kernel work whose worker exited without reporting: what it did to the
   /// session's kernel is unknown.
+  PreparationAbandoned(BootRequest)
+  BootAbandoned(String, Reference, Option(python.Spare), String)
   Abandoned(request: BootRequest, reason: String)
 }
 
@@ -449,27 +509,16 @@ pub fn upgradable(session: Session) -> Bool {
   }
 }
 
-/// Admitted workers: exclude queued preparations and include observations.
+/// Count monitored workers, including stale generations still settling.
+/// Session maps track publication and cleanup ownership, not worker capacity.
 pub fn active(state: State) -> Int {
-  let queued_preparations =
-    list.count(state.waiting, fn(request) {
-      case request {
-        Observe(..) | StopKernel(..) | WarmSpare(..) | StopSpare(..) -> False
-        _ -> True
-      }
-    })
-  let queued_spares =
-    list.count(state.waiting, fn(request) {
-      case request {
-        WarmSpare(..) | StopSpare(..) -> True
-        _ -> False
-      }
-    })
-  dict.size(state.booting)
-  - queued_preparations
-  + state.observing
-  + dict.size(state.warming)
-  - queued_spares
+  dict.values(state.working)
+  |> list.count(fn(work) { work.class != StopWork })
+}
+
+pub fn active_stops(state: State) -> Int {
+  dict.values(state.working)
+  |> list.count(fn(work) { work.class == StopWork })
 }
 
 /// Opens a generation for the session: its kernel work is on the way, and
@@ -478,8 +527,10 @@ pub fn admit(
   state: State,
   id: String,
   generation: Reference,
-  waiters: List(fn(Result(Session, python.Error)) -> Nil),
+  waiters: List(Waiter(Result(Session, python.Error))),
 ) -> State {
+  admission.own(state.admission, id)
+  bind_current(state, id, generation)
   State(
     ..state,
     booting: dict.insert(state.booting, id, Booting(generation, waiters)),
@@ -491,7 +542,7 @@ pub fn current_waiters(
   state: State,
   id: String,
   generation: Reference,
-) -> Result(List(fn(Result(Session, python.Error)) -> Nil), Nil) {
+) -> Result(List(Waiter(Result(Session, python.Error))), Nil) {
   case dict.get(state.booting, id) {
     Ok(Booting(current, waiters)) if current == generation -> Ok(waiters)
     _ -> Error(Nil)
@@ -500,6 +551,11 @@ pub fn current_waiters(
 
 /// The generation ended: what waited for the session's kernel runs now.
 pub fn generation_over(state: State, id: String) -> State {
+  case dict.get(state.booting, id) {
+    Ok(booting) ->
+      admission.release_generation(state.admission, booting.generation)
+    Error(_) -> Nil
+  }
   State(..state, booting: dict.delete(state.booting, id))
   |> replay(id)
 }
@@ -508,7 +564,14 @@ pub fn defer(state: State, id: String, message: Message) -> State {
   let waiting = dict.get(state.deferred, id) |> result.unwrap([])
   State(
     ..state,
-    deferred: dict.insert(state.deferred, id, [message, ..waiting]),
+    deferred: dict.insert(state.deferred, id, [
+      case message, state.current {
+        Submitted(..), _ -> message
+        _, Some(ticket) -> Submitted(ticket, message)
+        _, None -> message
+      },
+      ..waiting
+    ]),
   )
 }
 
@@ -529,3 +592,59 @@ pub const observe_call_ms = 15_000
 
 /// `observe_call_ms` plus a margin for the observer's reply to arrive.
 pub const observe_timeout_ms = 16_000
+
+/// Associate a producer reservation with the generation it joins.
+pub fn bind_current(state: State, id: String, generation: Reference) -> Nil {
+  case state.current {
+    Some(ticket) -> admission.bind(ticket, id, generation)
+    None -> Nil
+  }
+}
+
+pub fn waiter(state: State, answer: fn(a) -> Nil) -> Waiter(a) {
+  Waiter(state.current, answer)
+}
+
+pub fn stop_failure(state: State, id: String) -> Option(String) {
+  dict.get(state.failed_stops, id)
+  |> option.from_result
+  |> option.map(fn(failures) {
+    dict.values(failures)
+    |> list.map(fn(failure) { failure.reason })
+    |> string.join("; ")
+  })
+}
+
+pub fn discarding(state: State, id: String) -> Bool {
+  case dict.get(state.booting, id) {
+    Ok(booting) -> list.contains(state.discarded, booting.generation)
+    Error(_) -> False
+  }
+}
+
+pub fn work_session(request: BootRequest) -> Result(String, Nil) {
+  case request {
+    Compose(id:, ..)
+    | BootKernel(id:, ..)
+    | SwapStale(id:, ..)
+    | AttachKernel(id:, ..)
+    | UpgradeKernel(id:, ..)
+    | RecomposeDesired(id:, ..)
+    | ApplyReload(id:, ..)
+    | StopKernel(id:, ..) -> Ok(id)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn work_generation(request: BootRequest) -> Option(#(String, Reference)) {
+  case request {
+    Compose(id:, generation:, ..)
+    | BootKernel(id:, generation:, ..)
+    | SwapStale(id:, generation:, ..)
+    | AttachKernel(id:, generation:, ..)
+    | UpgradeKernel(id:, generation:, ..)
+    | RecomposeDesired(id:, generation:, ..)
+    | ApplyReload(id:, generation:, ..) -> Some(#(id, generation))
+    WarmSpare(..) | StopSpare(..) | StopKernel(..) | Observe(..) -> None
+  }
+}

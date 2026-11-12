@@ -138,14 +138,22 @@ capture_during_preparation(Runtime, Session, Requests) ->
     {ok, Owner} = 'gleam@erlang@process':subject_owner(element(2, Runtime)),
     Callers = [
         spawn(fun() ->
-            erlang:trace(self(), true, [send, {tracer, Parent}]),
+            Reply = 'gleam@erlang@process':new_subject(),
             Result =
                 try
-                    'albedo@harness@runtime':peek_commands(Runtime, Id, Workspace)
+                    'albedo@harness@runtime':prepare_session_async(Runtime, Id, Workspace, fun(
+                        Value
+                    ) ->
+                        'gleam@erlang@process':send(Reply, Value)
+                    end),
+                    Parent ! {preparation_submitted, self()},
+                    case 'gleam@erlang@process':'receive'(Reply, 15000) of
+                        {ok, Outcome} -> Outcome;
+                        {error, _} -> {error, preparation_timed_out}
+                    end
                 catch
                     Class:Reason -> {error, {preparation_caller_failed, Class, Reason}}
                 end,
-            erlang:trace(self(), false, [send]),
             Parent ! {preparation_complete, self(), Result}
         end)
      || {Id, Workspace} <- Requests
@@ -169,7 +177,7 @@ await_preparation_requests([], _Owner, _Deadline) ->
     ok;
 await_preparation_requests(Callers, Owner, Deadline) ->
     receive
-        {trace, Caller, send, _, Owner} ->
+        {preparation_submitted, Caller} ->
             await_preparation_requests(lists:delete(Caller, Callers), Owner, Deadline);
         {preparation_complete, _, _} = Completion ->
             self() ! Completion,

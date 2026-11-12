@@ -6,6 +6,7 @@ import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/protect
+import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
@@ -293,12 +294,13 @@ pub fn recomposed(
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation) {
     Error(_) ->
-      closed_during_reload(state, id, reply, fn() {
-        drop_forgotten(previous)
+      closed_during_reload(state, id, generation, reply, fn() {
+        let stopped = drop_forgotten(previous)
         case outcome {
           Ok(candidate) -> composition.close(candidate.composition)
           Error(_) -> Nil
         }
+        stopped
       })
     Ok(waiters) ->
       case result.try(outcome, preparation.adopted) {
@@ -330,9 +332,10 @@ pub fn settle(
 ) -> runtime_state.State {
   case runtime_state.current_waiters(state, id, generation) {
     Error(_) ->
-      closed_during_reload(state, id, application.reply, fn() {
-        drop_forgotten(application_kernel(application, outcome))
+      closed_during_reload(state, id, generation, application.reply, fn() {
+        let stopped = drop_forgotten(application_kernel(application, outcome))
         composition.close(application.candidate.composition)
+        stopped
       })
     Ok(waiters) ->
       case outcome {
@@ -369,7 +372,14 @@ pub fn settle(
             application.reply,
           )
         runtime_state.ReloadUncertain(reason) ->
-          reconcile_application(state, id, application, waiters, reason)
+          reconcile_application(
+            state,
+            id,
+            generation,
+            application,
+            waiters,
+            reason,
+          )
       }
   }
 }
@@ -382,8 +392,11 @@ pub fn settle(
 fn reconcile_application(
   state: runtime_state.State,
   id: String,
+  generation: Reference,
   application: runtime_state.ReloadApplication,
-  waiters: List(fn(Result(runtime_state.Session, python.Error)) -> Nil),
+  waiters: List(
+    runtime_state.Waiter(Result(runtime_state.Session, python.Error)),
+  ),
   reason: String,
 ) -> runtime_state.State {
   let loaded = dict.get(state.compositions, id) |> option.from_result
@@ -397,36 +410,44 @@ fn reconcile_application(
     )
     |> preparation.finish_commands(id, Ok(candidate))
   list.each(list.reverse(waiters), fn(answer) {
-    answer(Error(python.Unavailable(reason)))
+    answer.answer(Error(python.Unavailable(reason)))
   })
   process.send(application.reply, runtime_state.ApplyFailed(None, reason))
-  kernels.reconcile(state, id, application.previous, fn() {
-    case loaded {
-      Some(loaded) -> composition.close(loaded.composition)
-      None -> Nil
-    }
-  })
+  kernels.reconcile_generation(
+    state,
+    id,
+    generation,
+    application.previous,
+    fn() {
+      case loaded {
+        Some(loaded) -> composition.close(loaded.composition)
+        None -> Nil
+      }
+    },
+  )
   |> runtime_state.replay(id)
 }
 
 fn closed_during_reload(
   state: runtime_state.State,
   id: String,
+  generation: Reference,
   reply: Subject(runtime_state.Application),
-  cleanup: fn() -> Nil,
+  cleanup: fn() -> Result(Nil, String),
 ) -> runtime_state.State {
   process.send(
     reply,
     runtime_state.ApplyFailed(None, "the session closed during reload"),
   )
-  kernels.retire(state, id, cleanup)
+  kernels.retire_generation(state, id, generation, cleanup)
 }
 
-fn drop_forgotten(session: Option(runtime_state.Session)) -> Nil {
+fn drop_forgotten(
+  session: Option(runtime_state.Session),
+) -> Result(Nil, String) {
   case session {
-    Some(session) ->
-      kernels.drop_kernel("reload for a forgotten session", session)
-    None -> Nil
+    Some(session) -> python.stop(session.kernel)
+    None -> Ok(Nil)
   }
 }
 
@@ -436,7 +457,9 @@ fn failed(
   state: runtime_state.State,
   id: String,
   previous: Option(runtime_state.Session),
-  waiters: List(fn(Result(runtime_state.Session, python.Error)) -> Nil),
+  waiters: List(
+    runtime_state.Waiter(Result(runtime_state.Session, python.Error)),
+  ),
   reason: String,
   reply: Subject(runtime_state.Application),
 ) -> runtime_state.State {
@@ -454,7 +477,7 @@ fn failed(
     None, None -> state
   }
   list.each(list.reverse(waiters), fn(answer) {
-    answer(Error(python.Invalid(reason)))
+    answer.answer(Error(python.Invalid(reason)))
   })
   let state =
     preparation.finish_commands(
@@ -472,9 +495,12 @@ fn published(
   generation: Reference,
   fresh: runtime_state.Cached,
   replacement: Option(runtime_state.Session),
-  waiters: List(fn(Result(runtime_state.Session, python.Error)) -> Nil),
+  waiters: List(
+    runtime_state.Waiter(Result(runtime_state.Session, python.Error)),
+  ),
   reply: Subject(runtime_state.Application),
 ) -> runtime_state.State {
+  admission.release_generation(state.admission, generation)
   kernels.close_cached_at(state, id)
   // The reload's own discovery supersedes any retained observation.
   let state =

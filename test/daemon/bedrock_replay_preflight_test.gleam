@@ -184,6 +184,8 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     prepared_head: None,
     last_touch: 0,
     booting: None,
+    boot_ticket: None,
+    boot_token: 0,
     workspace_reset: None,
     workspace_probe: None,
     releasing: None,

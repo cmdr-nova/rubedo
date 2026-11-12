@@ -1,6 +1,5 @@
 //// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
 
-import albedo/actor_call
 import albedo/clock
 import albedo/daemon/configuration
 import albedo/daemon/session_configuration
@@ -17,11 +16,13 @@ import albedo/harness/extensions/python/link
 import albedo/harness/hook
 import albedo/harness/oauth
 import albedo/harness/protect
+import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/reload
+import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/harness/settings
@@ -73,29 +74,54 @@ pub fn upgrade_async(
   id: String,
   answer: fn(Result(KernelUpgrade, String)) -> Nil,
 ) -> Nil {
-  case process.subject_owner(runtime.subject) {
-    Error(_) -> answer(Error("runtime owner is unavailable"))
-    Ok(owner) -> {
-      process.spawn_unlinked(fn() {
-        let monitor = process.monitor(owner)
-        let reply = process.new_subject()
-        process.send(
-          runtime.subject,
-          runtime_state.Upgrade(id, fn(outcome) { process.send(reply, outcome) }),
-        )
-        let selector =
-          process.new_selector()
-          |> process.select(reply)
-          |> process.select_specific_monitor(monitor, fn(_) {
-            Error("runtime owner stopped during kernel upgrade")
-          })
-        let outcome = upgrade.await_upgrade(selector)
-        process.demonitor_process(monitor)
-        answer(outcome)
-      })
-      Nil
+  let _ =
+    submit(
+      runtime,
+      admission.Preparation,
+      id,
+      runtime_state.Upgrade(id, _),
+      answer,
+      Error,
+    )
+  Nil
+}
+
+fn submit(
+  runtime: Runtime,
+  class: admission.Class,
+  id: String,
+  message: fn(fn(a) -> Nil) -> runtime_state.Message,
+  answer: fn(a) -> Nil,
+  failed: fn(String) -> a,
+) -> Result(admission.Ticket, admission.Refusal) {
+  let outcome =
+    admission.submit(
+      runtime.admission,
+      class,
+      id,
+      fn(ticket) {
+        message(fn(value) { admission.complete(ticket, fn() { answer(value) }) })
+      },
+      fn(reason) { answer(failed(reason)) },
+    )
+  case outcome {
+    Ok(_) -> outcome
+    Error(refusal) -> {
+      answer(failed(refusal_reason(refusal)))
+      outcome
     }
   }
+}
+
+fn call(
+  runtime: Runtime,
+  class: admission.Class,
+  id: String,
+  message: fn(Subject(a)) -> runtime_state.Message,
+  timeout: Int,
+  failed: fn(String) -> a,
+) -> a {
+  admission.call(runtime.admission, class, id, message, timeout, failed)
 }
 
 pub fn observe_composition(
@@ -118,30 +144,29 @@ fn ask(
   message: fn(Subject(Result(a, String))) -> runtime_state.Message,
   what: String,
 ) -> Result(a, String) {
-  use _owner <- result.try(
-    process.subject_owner(runtime.subject)
-    |> result.replace_error("runtime owner is unavailable"),
-  )
-  actor_call.try_call(runtime.subject, timeout, message)
-  |> result.map_error(fn(error) {
-    case error {
-      actor_call.CalleeDown -> "runtime owner stopped during " <> what
-      actor_call.TimedOut -> "runtime " <> what <> " is unavailable"
-    }
-  })
-  |> result.flatten
+  let _ = what
+  call(runtime, admission.Observation, "", message, timeout, Error)
 }
 
 /// Sessions with an actual prepared composition; observing this set does not
 /// prepare another session or attach its kernel.
 pub fn loaded_sessions(runtime: Runtime) -> List(String) {
-  actor.call(runtime.subject, 5000, runtime_state.LoadedIDs)
+  call(runtime, admission.Observation, "", runtime_state.LoadedIDs, 5000, fn(_) {
+    []
+  })
 }
 
 /// Every kernel the runtime holds, by session, whether or not a session actor
 /// has claimed it.
 pub fn held_kernels(runtime: Runtime) -> List(#(String, Session)) {
-  actor.call(runtime.subject, 5000, runtime_state.HeldKernels)
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.HeldKernels,
+    5000,
+    fn(reason) { panic as reason },
+  )
 }
 
 /// Desired discovery and retained commands are independent observations. A
@@ -236,6 +261,12 @@ pub fn start_with_config(
         default_enabled,
         quarantined,
       ))
+    let admission =
+      admission.start(
+        subject,
+        runtime_state.Submitted,
+        runtime_state.CancelSubmitted,
+      )
     process.send(subject, runtime_state.FillSpares)
     Ok(
       actor.initialised(runtime_state.State(
@@ -245,6 +276,12 @@ pub fn start_with_config(
         desired: dict.new(),
         installed: installed,
         self: subject,
+        admission: admission,
+        current: None,
+        requests: dict.new(),
+        cancelled: [],
+        withdrawn: [],
+        discarded: [],
         booting: dict.new(),
         waiting: [],
         observing: 0,
@@ -256,10 +293,12 @@ pub fn start_with_config(
         retired_spares: [],
         unconfirmed_spares: 0,
         spare_retry: False,
+        spare_timer: None,
         stopping: dict.new(),
         failed_stops: dict.new(),
         shutdown: None,
         closing: False,
+        shutdown_waiters: [],
         preparing: dict.new(),
         commands: dict.new(),
         detaching: False,
@@ -270,9 +309,18 @@ pub fn start_with_config(
       |> actor.selecting(
         process.new_selector()
         |> process.select(subject)
+        |> process.select_specific_monitor(
+          process.monitor(admission.owner(admission)),
+          fn(_) { runtime_state.AdmissionStopped },
+        )
         |> process.select_monitors(runtime_state.WorkerExited),
       )
-      |> actor.returning(runtime_state.Runtime(subject, ledger, installed)),
+      |> actor.returning(runtime_state.Runtime(
+        subject,
+        ledger,
+        installed,
+        admission,
+      )),
     )
   })
   |> actor.on_message(handle)
@@ -304,13 +352,14 @@ pub fn open_session(
   cwd: String,
 ) -> Result(Session, python.Error) {
   use id <- result.try(kernels.checked_id(id))
-  let reply = process.new_subject()
-  open_session_async(runtime, id, cwd, process.send(reply, _))
-  process.receive(reply, 180_000)
-  |> result.replace_error(python.Unavailable(
-    "the kernel did not start in time; other sessions may be starting theirs",
-  ))
-  |> result.flatten
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    fn(reply) { runtime_state.Open(id, cwd, process.send(reply, _)) },
+    180_000,
+    fn(reason) { Error(python.Unavailable(reason)) },
+  )
 }
 
 /// Ask for a session's kernel; `answer` runs once it is ready or has failed.
@@ -322,7 +371,18 @@ pub fn open_session_async(
   answer: fn(Result(Session, python.Error)) -> Nil,
 ) -> Nil {
   case kernels.checked_id(id) {
-    Ok(id) -> process.send(runtime.subject, runtime_state.Open(id, cwd, answer))
+    Ok(id) -> {
+      let _ =
+        submit(
+          runtime,
+          admission.Preparation,
+          id,
+          runtime_state.Open(id, cwd, _),
+          answer,
+          fn(reason) { Error(python.Unavailable(reason)) },
+        )
+      Nil
+    }
     Error(invalid) -> answer(Error(invalid))
   }
 }
@@ -336,10 +396,80 @@ pub fn prepare_session_async(
   answer: fn(Result(Prepared, python.Error)) -> Nil,
 ) -> Nil {
   case kernels.checked_id(id) {
-    Ok(id) ->
-      process.send(runtime.subject, runtime_state.Prepare(id, cwd, answer))
+    Ok(id) -> {
+      let _ = prepare_session_request(runtime, id, cwd, answer)
+      Nil
+    }
     Error(invalid) -> answer(Error(invalid))
   }
+}
+
+/// Return the cancellation handle for the same preparation used by async callers.
+pub fn prepare_session_request(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Prepared, python.Error)) -> Nil,
+) -> Result(admission.Ticket, admission.Refusal) {
+  case kernels.checked_id(id) {
+    Error(invalid) -> {
+      answer(Error(invalid))
+      Error(admission.InvalidRequest)
+    }
+    Ok(id) ->
+      submit(
+        runtime,
+        admission.Preparation,
+        id,
+        runtime_state.Prepare(id, cwd, _),
+        answer,
+        fn(reason) { Error(python.Unavailable(reason)) },
+      )
+  }
+}
+
+pub fn cancel_request_ticket(ticket: admission.Ticket) -> Nil {
+  admission.cancel(ticket)
+}
+
+/// A cancellable kernel request for actors that own parked work.
+pub fn open_session_request(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Session, python.Error)) -> Nil,
+) -> Result(admission.Ticket, admission.Refusal) {
+  case kernels.checked_id(id) {
+    Error(invalid) -> {
+      answer(Error(invalid))
+      Error(admission.InvalidRequest)
+    }
+    Ok(id) ->
+      submit(
+        runtime,
+        admission.Preparation,
+        id,
+        runtime_state.Open(id, cwd, _),
+        answer,
+        fn(reason) { Error(python.Unavailable(reason)) },
+      )
+  }
+}
+
+pub fn prepare_session(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+) -> Result(Prepared, python.Error) {
+  use id <- result.try(kernels.checked_id(id))
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    fn(reply) { runtime_state.Prepare(id, cwd, process.send(reply, _)) },
+    60_000,
+    fn(reason) { Error(python.Unavailable(reason)) },
+  )
 }
 
 /// The kernel-free part of a session.
@@ -405,7 +535,14 @@ pub fn apply_change(
   cwd: String,
   change: selection.Change,
 ) -> runtime_state.Application {
-  actor.call(runtime.subject, 180_000, runtime_state.Reload(id, cwd, change, _))
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.Reload(id, cwd, change, _),
+    180_000,
+    runtime_state.ApplyFailed(None, _),
+  )
 }
 
 pub fn apply_desired(
@@ -413,7 +550,14 @@ pub fn apply_desired(
   id: String,
   cwd: String,
 ) -> runtime_state.Application {
-  actor.call(runtime.subject, 180_000, runtime_state.ReloadDesired(id, cwd, _))
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.ReloadDesired(id, cwd, _),
+    180_000,
+    runtime_state.ApplyFailed(None, _),
+  )
 }
 
 fn application_result(
@@ -430,7 +574,14 @@ pub fn peek_prompt(
   runtime: Runtime,
   id: String,
 ) -> Option(#(String, List(types.Input))) {
-  actor.call(runtime.subject, 10_000, runtime_state.PeekPrompt(id, _))
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.PeekPrompt(id, _),
+    10_000,
+    fn(reason) { panic as reason },
+  )
 }
 
 /// Extension context blocks included in this session's system instructions.
@@ -442,13 +593,22 @@ pub fn extension_summaries(
   runtime: Runtime,
   id: String,
 ) -> Result(List(extension.Summary), String) {
-  actor.call(runtime.subject, 10_000, runtime_state.Summaries(id, _))
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.Summaries(id, _),
+    10_000,
+    Error,
+  )
 }
 
 /// Queue a reset before any later open sent by the same session process.
 /// Its reply is consumed off-actor; an expired wait never repeats the reset.
 pub fn reset_session_async(runtime: Runtime, id: String) -> Nil {
-  enqueue_lifecycle(runtime, runtime_state.Reset(id, _))
+  admission.required(runtime.admission, id, admission.Reset, fn() {
+    runtime_state.RequiredReset(id)
+  })
 }
 
 /// Queue a restart before any later open sent by the same session process:
@@ -460,55 +620,65 @@ pub fn restart_session_async(
   id: String,
   answer: fn(Result(Nil, String)) -> Nil,
 ) -> Nil {
-  process.send(runtime.subject, runtime_state.Restart(id, answer))
-}
-
-fn enqueue_lifecycle(
-  runtime: Runtime,
-  message: fn(Subject(Nil)) -> runtime_state.Message,
-) -> Nil {
-  let ready = process.new_subject()
   let _ =
-    process.spawn_unlinked(fn() {
-      let reply = process.new_subject()
-      process.send(ready, reply)
-      let _ = process.receive(reply, 30_000)
-      Nil
-    })
-  let reply = process.receive_forever(ready)
-  process.send(runtime.subject, message(reply))
+    submit(
+      runtime,
+      admission.Lifecycle,
+      id,
+      runtime_state.Restart(id, _),
+      answer,
+      Error,
+    )
+  Nil
 }
 
 /// Queue a forget without waiting for kernel shutdown.
 pub fn forget_session_async(runtime: Runtime, id: String) -> Nil {
-  enqueue_lifecycle(runtime, runtime_state.Forget(id, _))
+  admission.required(runtime.admission, id, admission.Forget, fn() {
+    runtime_state.RequiredForget(id)
+  })
 }
 
 /// Drop the kernel but keep its prepared composition.
 pub fn reset_session(runtime: Runtime, id: String) -> Nil {
-  actor.call(runtime.subject, 10_000, runtime_state.Reset(id, _))
+  call(
+    runtime,
+    admission.Lifecycle,
+    id,
+    runtime_state.Reset(id, _),
+    10_000,
+    fn(reason) {
+      reset_session_async(runtime, id)
+      panic as reason
+    },
+  )
 }
 
 /// Drop the session's kernel and its prepared composition together.
 pub fn forget_session(runtime: Runtime, id: String) -> Nil {
-  actor.call(runtime.subject, 10_000, runtime_state.Forget(id, _))
+  call(
+    runtime,
+    admission.Lifecycle,
+    id,
+    runtime_state.Forget(id, _),
+    10_000,
+    fn(reason) {
+      forget_session_async(runtime, id)
+      panic as reason
+    },
+  )
 }
 
 /// Remove runtime state only after supervising the actual recorded processes.
 pub fn delete_session(runtime: Runtime, id: String) -> Result(Nil, String) {
-  use _owner <- result.try(
-    process.subject_owner(runtime.subject)
-    |> result.replace_error("runtime owner is unavailable"),
+  call(
+    runtime,
+    admission.Lifecycle,
+    id,
+    runtime_state.Delete(id, _),
+    30_000,
+    Error,
   )
-  actor_call.try_call(runtime.subject, 30_000, runtime_state.Delete(id, _))
-  |> result.map_error(fn(error) {
-    case error {
-      actor_call.CalleeDown -> "runtime owner stopped during deletion"
-      actor_call.TimedOut ->
-        "runtime did not confirm deletion before its deadline"
-    }
-  })
-  |> result.flatten
 }
 
 /// This session's materialized commands and their state context, served from
@@ -518,11 +688,53 @@ pub fn peek_commands(
   id: String,
   cwd: String,
 ) -> Result(#(List(command.Command), command.Context), String) {
-  actor.call(runtime.subject, 15_000, runtime_state.Peek(id, cwd, _))
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.Peek(id, cwd, _),
+    15_000,
+    Error,
+  )
+}
+
+/// Command reads reserve capacity before allocating their completion relay.
+pub fn peek_commands_async(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(#(List(command.Command), command.Context), String)) -> Nil,
+) -> Nil {
+  case
+    admission.submit_subject(
+      runtime.admission,
+      admission.Preparation,
+      id,
+      runtime_state.Peek(id, cwd, _),
+      15_000,
+      answer,
+      fn(reason) { answer(Error(reason)) },
+    )
+  {
+    Ok(_) -> Nil
+    Error(refusal) -> answer(Error(refusal_reason(refusal)))
+  }
+}
+
+fn refusal_reason(refusal: admission.Refusal) -> String {
+  case refusal {
+    admission.Overloaded -> "runtime admission is full"
+    admission.PayloadTooLarge ->
+      "runtime request exceeds the admission payload budget"
+    admission.OwnerStopped -> "runtime owner is unavailable"
+    admission.InvalidRequest -> "invalid runtime session request"
+  }
 }
 
 pub fn stop(runtime: Runtime) -> Nil {
-  actor.call(runtime.subject, 10_000, runtime_state.Stop)
+  call(runtime, admission.Control, "", runtime_state.Stop, 10_000, fn(reason) {
+    panic as reason
+  })
   shared.release(runtime.installed)
 }
 
@@ -530,7 +742,9 @@ pub fn stop(runtime: Runtime) -> Nil {
 /// instead of ending it: a daemon shutting down calls this first, so the
 /// kernels keep their namespaces and jobs for the next daemon.
 pub fn detach_kernels(runtime: Runtime) -> Nil {
-  actor.call(runtime.subject, 10_000, runtime_state.Detach)
+  call(runtime, admission.Control, "", runtime_state.Detach, 10_000, fn(reason) {
+    panic as reason
+  })
 }
 
 /// Attach every recorded kernel again, one at a time in the background, so
@@ -539,20 +753,29 @@ pub fn detach_kernels(runtime: Runtime) -> Nil {
 /// `awaited` hears each session whose kernel came back running a job that
 /// will wake it, one not started as a service.
 pub fn resume_kernels(runtime: Runtime, awaited: fn(String) -> Nil) -> Nil {
-  let subject = runtime.subject
   let ledger = runtime.ledger
-  process.spawn_unlinked(fn() {
-    list.each(python.recorded(ledger), fn(entry) {
-      let #(id, cwd) = entry
-      let reply = process.new_subject()
-      process.send(subject, runtime_state.Reattach(id, cwd, reply))
-      let _ = process.receive(reply, 60_000)
-      case awaiting_jobs(runtime, id) {
-        True -> awaited(id)
-        False -> Nil
-      }
+  let recovered =
+    admission.background(runtime.admission, fn() {
+      list.each(python.recorded(ledger), fn(entry) {
+        let #(id, cwd) = entry
+        call(
+          runtime,
+          admission.Preparation,
+          id,
+          runtime_state.Reattach(id, cwd, _),
+          60_000,
+          fn(_) { Nil },
+        )
+        case awaiting_jobs(runtime, id) {
+          True -> awaited(id)
+          False -> Nil
+        }
+      })
     })
-  })
+  case recovered {
+    Ok(_) -> Nil
+    Error(refusal) -> io.println_error(refusal_reason(refusal))
+  }
   Nil
 }
 
@@ -663,6 +886,21 @@ fn owned_by(runtime: Runtime, owner: store.Store) -> Result(Nil, String) {
 }
 
 fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
+  admission.retain_resources(
+    state.admission,
+    list.append(dict.keys(state.compositions), dict.keys(state.sessions))
+      |> list.append(dict.keys(state.booting))
+      |> list.append(dict.keys(state.stopping))
+      |> list.append(dict.keys(state.failed_stops))
+      |> list.append(
+        dict.values(state.working)
+        |> list.filter_map(fn(work) {
+          work.request
+          |> option.to_result(Nil)
+          |> result.try(runtime_state.work_session)
+        }),
+      ),
+  )
   case state.shutdown {
     Some(reply) if !state.closing ->
       case
@@ -685,6 +923,53 @@ fn handle(
   state: runtime_state.State,
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
+  let state =
+    runtime_state.State(
+      ..state,
+      current: None,
+      requests: dict.filter(state.requests, fn(ticket, _) {
+        admission.retained(ticket)
+      }),
+      withdrawn: list.filter(state.withdrawn, admission.retained),
+    )
+  let state =
+    list.fold(dict.keys(state.requests), state, fn(state, ticket) {
+      case admission.live(ticket) || list.contains(state.withdrawn, ticket) {
+        True -> state
+        False -> requests.cancel(state, ticket)
+      }
+    })
+  case message {
+    runtime_state.Submitted(ticket, request) ->
+      case
+        admission.live(ticket)
+        || dict.has_key(state.requests, ticket)
+        && requests.preserves_intent(request)
+      {
+        True ->
+          handle_request(
+            runtime_state.State(
+              ..state,
+              current: Some(ticket),
+              requests: dict.insert(state.requests, ticket, request),
+            ),
+            request,
+          )
+        False -> {
+          admission.release(ticket)
+          continue(state)
+        }
+      }
+    runtime_state.CancelSubmitted(ticket) ->
+      continue(requests.cancel(state, ticket) |> boot.boot_next)
+    _ -> handle_request(state, message)
+  }
+}
+
+fn handle_request(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> actor.Next(runtime_state.State, a) {
   let unavailable = case state.shutdown {
     Some(_) -> Some("runtime is shutting down")
     None ->
@@ -694,8 +979,7 @@ fn handle(
         | runtime_state.Reattach(id, ..)
         | runtime_state.Reload(id, ..)
         | runtime_state.ReloadDesired(id, ..) ->
-          dict.get(state.failed_stops, id)
-          |> option.from_result
+          runtime_state.stop_failure(state, id)
           |> option.map(fn(reason) {
             "previous kernel stop is unconfirmed: " <> reason
           })
@@ -788,7 +1072,13 @@ fn dispatch(
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
   case settling(state, message) {
-    Some(id) -> continue(runtime_state.defer(state, id, message))
+    Some(id) ->
+      continue(
+        runtime_state.defer(state, id, case state.current {
+          Some(ticket) -> runtime_state.Submitted(ticket, message)
+          None -> message
+        }),
+      )
     None -> serve(state, message)
   }
 }
@@ -800,7 +1090,9 @@ fn settling(
   message: runtime_state.Message,
 ) -> Option(String) {
   case message {
-    runtime_state.Open(id, ..)
+    runtime_state.RequiredReset(id)
+    | runtime_state.RequiredForget(id)
+    | runtime_state.Open(id, ..)
     | runtime_state.Upgrade(id, ..)
     | runtime_state.Peek(id, ..)
     | runtime_state.Prepare(id, ..)
@@ -810,10 +1102,13 @@ fn settling(
     | runtime_state.Forget(id, ..)
     | runtime_state.Delete(id, ..) ->
       case
-        dict.has_key(state.stopping, id)
+        runtime_state.discarding(state, id)
+        || dict.has_key(state.stopping, id)
         || dict.has_key(state.deferred, id)
         || case message {
-          runtime_state.Reset(..)
+          runtime_state.RequiredReset(..)
+          | runtime_state.RequiredForget(..)
+          | runtime_state.Reset(..)
           | runtime_state.Restart(..)
           | runtime_state.Forget(..)
           | runtime_state.Delete(..) -> dict.has_key(state.booting, id)
@@ -872,8 +1167,13 @@ fn serve(
       answer(boot.pressed(state))
       continue(state)
     }
-    runtime_state.WantSpares ->
+    runtime_state.WantSpares -> {
+      case state.current {
+        Some(ticket) -> admission.complete(ticket, fn() { Nil })
+        None -> Nil
+      }
       continue(boot.want_spares(state) |> boot.boot_next)
+    }
     runtime_state.SparesQuiet ->
       continue(boot.spares_quiet(state) |> boot.boot_next)
     runtime_state.Open(id, cwd, answer) ->
@@ -910,20 +1210,28 @@ fn serve(
               }
           }
         // Already on its way: wait with everyone else.
-        Error(_), Ok(runtime_state.Booting(generation, waiters)) ->
+        Error(_), Ok(runtime_state.Booting(generation, waiters)) -> {
+          runtime_state.bind_current(state, id, generation)
           continue(
             runtime_state.State(
               ..state,
               booting: dict.insert(
                 state.booting,
                 id,
-                runtime_state.Booting(generation, [answer, ..waiters]),
+                runtime_state.Booting(generation, [
+                  runtime_state.waiter(state, answer),
+                  ..waiters
+                ]),
               ),
             ),
           )
+        }
         Error(_), Error(_) -> {
           let generation = reference.new()
-          let state = runtime_state.admit(state, id, generation, [answer])
+          let state =
+            runtime_state.admit(state, id, generation, [
+              runtime_state.waiter(state, answer),
+            ])
           let state = case dict.get(state.compositions, id) {
             Ok(cached) if cached.cwd == cwd ->
               runtime_state.State(
@@ -1004,6 +1312,7 @@ fn serve(
               home,
               runtime_state.CompositionReply(reply),
               2,
+              state.current,
             ),
           ]),
         )
@@ -1019,6 +1328,7 @@ fn serve(
               home,
               runtime_state.CatalogReply(reply),
               2,
+              state.current,
             ),
           ]),
         )
@@ -1033,78 +1343,98 @@ fn serve(
       reply,
       observed,
     ) -> {
-      let failure = case
-        dict.get(state.compositions, id) |> option.from_result
-      {
-        current if current != captured ->
-          Some("loaded composition changed during observation")
-        _ ->
-          case discovered {
-            Error(reason) -> Some(reason)
-            Ok(_) -> None
-          }
+      let wanted = case requests.observation_ticket(state, reply) {
+        Some(ticket) -> admission.live(ticket)
+        None -> True
       }
-      let state = runtime_state.State(..state, observing: state.observing - 1)
-      // An ordinary reload may settle between capture and completion. Retry
-      // fresh work through admission; never publish the superseded result.
-      let stale = case failure {
-        Some("loaded composition changed during observation")
-        | Some("composition inputs changed during discovery")
-        | Some("composition inputs changed during observation") -> True
-        _ -> False
-      }
-      case stale && retries > 0 {
-        True ->
+      case wanted {
+        False ->
           continue(
-            runtime_state.State(
-              ..state,
-              waiting: list.append(state.waiting, [
-                runtime_state.Observe(id, home, reply, retries - 1),
-              ]),
-            )
+            runtime_state.State(..state, observing: state.observing - 1)
             |> boot.boot_next,
           )
-        False -> {
-          let state = case failure, discovered {
-            None, Ok(value) ->
-              runtime_state.State(
-                ..state,
-                desired: dict.insert(state.desired, id, value),
+        True -> {
+          let failure = case
+            dict.get(state.compositions, id) |> option.from_result
+          {
+            current if current != captured ->
+              Some("loaded composition changed during observation")
+            _ ->
+              case discovered {
+                Error(reason) -> Some(reason)
+                Ok(_) -> None
+              }
+          }
+          let state =
+            runtime_state.State(..state, observing: state.observing - 1)
+          // An ordinary reload may settle between capture and completion. Retry
+          // fresh work through admission; never publish the superseded result.
+          let stale = case failure {
+            Some("loaded composition changed during observation")
+            | Some("composition inputs changed during discovery")
+            | Some("composition inputs changed during observation") -> True
+            _ -> False
+          }
+          case stale && retries > 0 {
+            True ->
+              continue(
+                runtime_state.State(
+                  ..state,
+                  waiting: list.append(state.waiting, [
+                    runtime_state.Observe(
+                      id,
+                      home,
+                      reply,
+                      retries - 1,
+                      requests.observation_ticket(state, reply),
+                    ),
+                  ]),
+                )
+                |> boot.boot_next,
               )
-            _, _ -> state
+            False -> {
+              let state = case failure, discovered {
+                None, Ok(value) ->
+                  runtime_state.State(
+                    ..state,
+                    desired: dict.insert(state.desired, id, value),
+                  )
+                _, _ -> state
+              }
+              case reply, observed {
+                runtime_state.CompositionReply(reply),
+                  runtime_state.CompositionResult(value)
+                ->
+                  process.send(reply, case failure {
+                    Some(reason) -> Error(reason)
+                    None -> value
+                  })
+                runtime_state.CatalogReply(reply),
+                  runtime_state.CatalogResult(value)
+                ->
+                  process.send(reply, case failure {
+                    Some("loaded composition changed during observation") ->
+                      Error("loaded composition changed during observation")
+                    Some("session not found") -> Error("session not found")
+                    // A desired-read failure must retain available loaded commands.
+                    Some(reason) ->
+                      case value {
+                        Ok(value) ->
+                          Ok(
+                            runtime_state.CatalogObservation(
+                              ..value,
+                              discovery: Error(reason),
+                            ),
+                          )
+                        Error(_) -> Error(reason)
+                      }
+                    None -> value
+                  })
+                _, _ -> Nil
+              }
+              continue(boot.boot_next(state))
+            }
           }
-          case reply, observed {
-            runtime_state.CompositionReply(reply),
-              runtime_state.CompositionResult(value)
-            ->
-              process.send(reply, case failure {
-                Some(reason) -> Error(reason)
-                None -> value
-              })
-            runtime_state.CatalogReply(reply),
-              runtime_state.CatalogResult(value)
-            ->
-              process.send(reply, case failure {
-                Some("loaded composition changed during observation") ->
-                  Error("loaded composition changed during observation")
-                Some("session not found") -> Error("session not found")
-                // A desired-read failure must retain available loaded commands.
-                Some(reason) ->
-                  case value {
-                    Ok(value) ->
-                      Ok(
-                        runtime_state.CatalogObservation(
-                          ..value,
-                          discovery: Error(reason),
-                        ),
-                      )
-                    Error(_) -> Error(reason)
-                  }
-                None -> value
-              })
-            _, _ -> Nil
-          }
-          continue(boot.boot_next(state))
         }
       }
     }
@@ -1204,6 +1534,14 @@ fn serve(
       continue(
         preparation.prepare_only(state, id, cwd, answer) |> boot.boot_next,
       )
+    runtime_state.RequiredReset(id) | runtime_state.RequiredForget(id) -> {
+      let assert Some(ticket) = state.current
+      let action = case message {
+        runtime_state.RequiredReset(_) -> runtime_state.ResetOwned(ticket)
+        _ -> runtime_state.ForgetOwned(ticket)
+      }
+      continue(kernels.begin_stop(state, id, action) |> boot.boot_next)
+    }
     runtime_state.Reset(id, reply) ->
       continue(
         kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
@@ -1229,15 +1567,27 @@ fn serve(
         kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
       )
     runtime_state.Stop(reply) ->
-      continue(
-        runtime_state.State(..state, shutdown: Some(reply)) |> boot.boot_next,
-      )
+      case state.shutdown {
+        None ->
+          continue(
+            runtime_state.State(..state, shutdown: Some(reply))
+            |> boot.boot_next,
+          )
+        Some(_) ->
+          continue(
+            runtime_state.State(..state, shutdown_waiters: [
+              reply,
+              ..state.shutdown_waiters
+            ]),
+          )
+      }
     runtime_state.ShutdownComplete(reply, outcome) -> {
       case outcome {
         Error(reason) -> io.println_error("runtime stop: " <> reason)
         Ok(_) -> Nil
       }
       process.send(reply, Nil)
+      list.each(state.shutdown_waiters, process.send(_, Nil))
       actor.stop()
     }
     runtime_state.Detach(reply) -> {
@@ -1254,7 +1604,7 @@ fn serve(
     // The worker waits for `settled` so whatever its result carries always
     // has an owner: the runtime once handled, else the worker's own release.
     runtime_state.Finished(ticket, result, settled) ->
-      case boot.finish(state, ticket) {
+      case boot.finish(state, ticket, result) {
         Ok(state) -> {
           let next = serve(state, result)
           process.send(settled, Nil)
@@ -1270,6 +1620,21 @@ fn serve(
         Ok(#(state, abandoned)) -> serve(state, abandoned)
         Error(Nil) -> continue(state)
       }
+    runtime_state.AdmissionSnapshot(reply) -> {
+      process.send(reply, admission.snapshot(state.admission))
+      continue(state)
+    }
+    runtime_state.AdmissionStopped ->
+      actor.stop_abnormal("runtime admission owner stopped")
+    runtime_state.Submitted(..) | runtime_state.CancelSubmitted(..) ->
+      handle(state, message)
+    runtime_state.PreparationAbandoned(request) ->
+      continue(boot.preparation_abandoned(state, request) |> boot.boot_next)
+    runtime_state.BootAbandoned(id, generation, spare, reason) ->
+      continue(
+        boot.boot_abandoned(state, id, generation, spare, reason)
+        |> boot.boot_next,
+      )
     runtime_state.Abandoned(request, reason) ->
       continue(boot.abandoned(state, request, reason) |> boot.boot_next)
   }
@@ -2091,40 +2456,79 @@ fn observe_window(
   window: List(String),
 ) -> Result(List(String), String) {
   let answers = process.new_subject()
-  list.each(window, fn(id) {
-    process.spawn_unlinked(fn() {
-      process.send(answers, #(id, observe_composition(host, home, id)))
+  let tickets =
+    list.map(window, fn(id) {
+      let answer = fn(outcome) { process.send(answers, #(id, outcome)) }
+      let reserved =
+        admission.submit_subject(
+          host.admission,
+          admission.Observation,
+          id,
+          runtime_state.ObserveComposition(home, id, _),
+          runtime_state.observe_call_ms,
+          answer,
+          fn(reason) { answer(Error(reason)) },
+        )
+      case reserved {
+        Ok(_) -> reserved
+        Error(refusal) -> {
+          answer(Error(refusal_reason(refusal)))
+          reserved
+        }
+      }
     })
-  })
-  list.try_fold(window, [], fn(ids, _) {
-    case process.receive(answers, runtime_state.observe_timeout_ms) {
-      Error(Nil) -> Error("runtime composition observation is unavailable")
-      Ok(#(_, Error("session not found"))) -> Ok(ids)
-      Ok(#(_, Error(reason))) -> Error(reason)
-      Ok(#(id, Ok(observed))) ->
-        Ok(case observed.needs_reload {
-          True -> [id, ..ids]
-          False -> ids
-        })
-    }
-  })
+  let outcome =
+    list.try_fold(window, [], fn(ids, _) {
+      case process.receive(answers, runtime_state.observe_timeout_ms) {
+        Error(Nil) -> Error("runtime composition observation is unavailable")
+        Ok(#(_, Error("session not found"))) -> Ok(ids)
+        Ok(#(_, Error(reason))) -> Error(reason)
+        Ok(#(id, Ok(observed))) ->
+          Ok(case observed.needs_reload {
+            True -> [id, ..ids]
+            False -> ids
+          })
+      }
+    })
+  case outcome {
+    Error(_) ->
+      list.filter_map(tickets, fn(ticket) { ticket })
+      |> list.each(admission.cancel)
+    Ok(_) -> Nil
+  }
+  outcome
 }
 
 /// A last-known spare check, not a reservation. A racing open may drain the pool.
 pub fn spare_available(runtime: Runtime) -> Bool {
-  actor_call.try_call(runtime.subject, 1000, runtime_state.SpareAvailable)
-  |> result.unwrap(False)
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.SpareAvailable,
+    1000,
+    fn(_) { False },
+  )
 }
 
 /// Whether kernels should be released now (live ones are near the memory
 /// budget), answered through `answer` without waiting for the runtime.
 pub fn when_pressed(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
-  process.send(runtime.subject, runtime_state.WhenPressed(answer))
+  let _ =
+    submit(
+      runtime,
+      admission.Observation,
+      "",
+      fn(reply) { runtime_state.WhenPressed(reply) },
+      answer,
+      fn(_) { False },
+    )
+  Nil
 }
 
 /// A released session is waking: keep spares warm for the wakes that follow.
 pub fn want_spares(runtime: Runtime) -> Nil {
-  process.send(runtime.subject, runtime_state.WantSpares)
+  admission.notice(runtime.admission, fn() { runtime_state.WantSpares })
 }
 
 fn spare_target() -> Int {
@@ -2145,4 +2549,18 @@ pub fn live_work(session: Session) -> Result(Int, Nil) {
 /// Whether the kernel reports holding more than its memory cap.
 pub fn bloated(session: Session) -> Bool {
   python.bloated(session.kernel)
+}
+
+/// Compact reservation counters, read through the bounded observation lane.
+pub fn admission_snapshot(runtime: Runtime) -> String {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.AdmissionSnapshot,
+    5000,
+    fn(reason) {
+      json.to_string(json.object([#("error", json.string(reason))]))
+    },
+  )
 }

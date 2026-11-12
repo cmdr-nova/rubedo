@@ -475,9 +475,9 @@ pub type Message {
     Subject(Result(family.DeletionClaim, String)),
   )
   /// The runtime answered this session's kernel request.
-  KernelOpened(Result(runtime.Session, python.Error))
+  KernelOpened(Int, Result(runtime.Session, python.Error))
   /// The runtime answered this session's request for a kernel-free composition.
-  PreparedOpened(Result(runtime.Prepared, python.Error))
+  PreparedOpened(Int, Result(runtime.Prepared, python.Error))
   /// The model wait a rest timer measured has passed; see `arm_rest`.
   RestKernel(String, Int)
   /// The kernel went unused for `idle_release_ms` since the timer `token`
@@ -638,6 +638,8 @@ pub fn start(
         prepared_head: prepared_head,
         last_touch: clock.monotonic_ms(),
         booting: None,
+        boot_ticket: None,
+        boot_token: 0,
         workspace_reset: None,
         workspace_probe: None,
         releasing: None,
@@ -1860,8 +1862,24 @@ fn handle(
         }
       }
     }
-    KernelOpened(result) -> actor.continue(kernel_opened(state, result))
-    PreparedOpened(result) -> actor.continue(prepared_opened(state, result))
+    KernelOpened(token, result) ->
+      case token == state.boot_token {
+        True ->
+          actor.continue(kernel_opened(
+            session_state.State(..state, boot_ticket: None),
+            result,
+          ))
+        False -> actor.continue(state)
+      }
+    PreparedOpened(token, result) ->
+      case token == state.boot_token {
+        True ->
+          actor.continue(prepared_opened(
+            session_state.State(..state, boot_ticket: None),
+            result,
+          ))
+        False -> actor.continue(state)
+      }
     AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
     RestKernel(id, token) ->
       case token == state.rest_token && turn.live(state.activity, id) {
@@ -1987,9 +2005,7 @@ fn handle(
       let host = state.host
       let id = state.info.id
       let cwd = state.info.cwd
-      process.spawn_unlinked(fn() {
-        process.send(reply, runtime.peek_commands(host, id, cwd))
-      })
+      runtime.peek_commands_async(host, id, cwd, process.send(reply, _))
       actor.continue(state)
     }
     ReadSelection(reply) -> answer(state, reply, model_selection(state.info))
@@ -2988,6 +3004,7 @@ fn handle(
       answer(state, reply, claimed)
     }
     CloseForDeletion(reply) -> {
+      let state = withdraw_boot(state)
       cancel_title(state)
       cancel_side_worker(state)
       stop_shell_worker(state)
@@ -3802,13 +3819,20 @@ fn turn_or_park(state: State, work: Message) -> Result(State, State) {
 /// `work` in `booting` until it arrives.
 fn request_composition(state: State, work: Message) -> State {
   let self = state.self
-  runtime.prepare_session_async(
-    state.host,
-    state.info.id,
-    state.info.cwd,
-    fn(result) { process.send(self, PreparedOpened(result)) },
+  let token = state.boot_token + 1
+  let ticket =
+    runtime.prepare_session_request(
+      state.host,
+      state.info.id,
+      state.info.cwd,
+      fn(result) { process.send(self, PreparedOpened(token, result)) },
+    )
+  session_state.State(
+    ..state,
+    booting: Some(#(1, [work])),
+    boot_ticket: option.from_result(ticket),
+    boot_token: token,
   )
-  session_state.State(..state, booting: Some(#(1, [work])))
   |> session_state.announce
 }
 
@@ -3937,6 +3961,7 @@ fn refuse_acquires(state: State) -> State {
     booting: option.map(state.booting, fn(boot) { #(boot.0, refuse(boot.1)) }),
     releasing: option.map(state.releasing, refuse),
   )
+  |> withdraw_unused_boot
 }
 
 /// The state when a live kernel is here; otherwise `work` is parked until one
@@ -4043,25 +4068,32 @@ fn park_kernel(state: State, work: Message) -> State {
           )
       }
     None -> {
-      request_kernel(state)
+      let state = request_kernel(state)
       session_state.State(..state, booting: Some(#(1, [work])))
     }
   }
   |> session_state.announce
 }
 
-fn request_kernel(state: State) -> Nil {
+fn request_kernel(state: State) -> State {
   let self = state.self
   // A released session waking is what spares are kept for.
   case state.released {
     Some(_) -> runtime.want_spares(state.host)
     None -> Nil
   }
-  runtime.open_session_async(
-    state.host,
-    state.info.id,
-    state.info.cwd,
-    fn(result) { process.send(self, KernelOpened(result)) },
+  let token = state.boot_token + 1
+  let ticket =
+    runtime.open_session_request(
+      state.host,
+      state.info.id,
+      state.info.cwd,
+      fn(result) { process.send(self, KernelOpened(token, result)) },
+    )
+  session_state.State(
+    ..state,
+    boot_ticket: option.from_result(ticket),
+    boot_token: token,
   )
 }
 
@@ -4136,7 +4168,7 @@ fn kernel_opened(
     None, Error(_) -> state
     Some(#(attempts, parked)), Error(python.Lost) if attempts < 2 -> {
       runtime.reset_session_async(state.host, state.info.id)
-      request_kernel(state)
+      let state = request_kernel(state)
       session_state.State(..state, booting: Some(#(attempts + 1, parked)))
     }
     Some(#(_, parked)), Ok(kernel) -> {
@@ -4598,16 +4630,8 @@ fn recompose(state: State) -> State {
   case session_state.composition(state) {
     Some(_) -> state
     None -> {
-      let ready = process.new_subject()
-      runtime.prepare_session_async(
-        state.host,
-        state.info.id,
-        state.info.cwd,
-        process.send(ready, _),
-      )
-      case process.receive(ready, 60_000) {
-        Ok(Ok(prepared)) ->
-          session_state.State(..state, prepared: Some(prepared))
+      case runtime.prepare_session(state.host, state.info.id, state.info.cwd) {
+        Ok(prepared) -> session_state.State(..state, prepared: Some(prepared))
         _ -> state
       }
     }
@@ -6150,6 +6174,7 @@ fn stop_waiting(state: State) -> #(State, Bool) {
             )
           }),
         )
+          |> withdraw_unused_boot
           |> session_state.announce,
         True,
       )
@@ -6170,6 +6195,46 @@ fn stop_waiting(state: State) -> #(State, Bool) {
       )
     }
   }
+}
+
+/// A cancelled turn may share preparation with commands still parked here.
+fn withdraw_unused_boot(state: State) -> State {
+  case state.booting, state.boot_ticket {
+    Some(#(_, [])), Some(_) -> withdraw_boot(state)
+    _, _ -> state
+  }
+}
+
+fn withdraw_empty_queue_boot(state: State) -> State {
+  case state.steering, turn.running(state.activity) {
+    [], None ->
+      session_state.State(
+        ..state,
+        booting: option.map(state.booting, fn(boot) {
+          #(
+            boot.0,
+            list.filter(boot.1, fn(work) {
+              work != StartQueued && work != Resume
+            }),
+          )
+        }),
+      )
+      |> withdraw_unused_boot
+    _, _ -> state
+  }
+}
+
+fn withdraw_boot(state: State) -> State {
+  case state.boot_ticket {
+    Some(ticket) -> runtime.cancel_request_ticket(ticket)
+    None -> Nil
+  }
+  session_state.State(
+    ..state,
+    booting: None,
+    boot_ticket: None,
+    boot_token: state.boot_token + 1,
+  )
 }
 
 /// The run an interrupt can still stop. Once its end is being committed the
@@ -6334,6 +6399,7 @@ fn cancel_input_in(
           process.send(reply, Ok(Cancelled))
           session_state.State(..state, steering: remaining)
           |> session_submission.refresh_ids([id])
+          |> withdraw_empty_queue_boot
           |> session_state.announce
         }
       }
