@@ -67,6 +67,14 @@ handles streaming exchanges, and
 receive and deadline-based receive functions. Do not assume every stream wait
 has a timeout.
 
+## Mistral wire projection
+
+The [Mistral wire module](../src/albedo/harness/extensions/mistral/wire.gleam)
+normalizes streamed thinking parts, projects replay for the current reasoning
+effort, and maps tool IDs before using the shared Chat Completions codec. It
+leaves stored replay unchanged. Browser device sign-in remains in the
+[native sign-in module](../src/albedo/harness/extensions/mistral/albedo_mistral.erl).
+
 ## Related pages
 
 - [All topics](README.md)

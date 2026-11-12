@@ -16,6 +16,8 @@ import json
 import unittest
 import urllib.parse
 
+from integration_support import IntegrationScenario
+
 from harness import (
     Albedo,
     Provider,
@@ -135,7 +137,7 @@ def scripting(replies):
 
 
 @exclusive_class
-class MistralTests(unittest.TestCase):
+class MistralTests(IntegrationScenario):
     def start(self, replies, *, key=True, fixture=None):
         provider = Provider(fixture or scripting(list(replies)), catalog=API_MODELS)
         self.addCleanup(provider.close)
@@ -175,24 +177,36 @@ class MistralTests(unittest.TestCase):
 
         app, provider = self.start([], fixture=enforce)
         app.write_extensions({"enabled": {"proxy": True}})
-        call = {
-            "id": "external-call",
-            "type": "function",
-            "function": {"name": "lookup", "arguments": "{}"},
-        }
+        calls = [
+            {
+                "id": identity,
+                "type": "function",
+                "function": {"name": "lookup", "arguments": "{}"},
+            }
+            for identity in ["external-call", "ABCDEF123", "é1234567", "e\u03011234567"]
+        ]
+        expected_ids = ["8621fb20b", "ABCDEF123", "0c7cbf77e", "62e4e14b1"]
         history = [
             {"role": "user", "content": "first"},
             {"role": "assistant", "content": None, "refusal": None},
             {"role": "user", "content": "second"},
             {"role": "assistant", "content": "", "tool_calls": []},
-            {"role": "assistant", "content": None, "tool_calls": [call]},
-            {"role": "tool", "tool_call_id": call["id"], "content": "found"},
+            {"role": "assistant", "content": None, "tool_calls": calls},
+            *[
+                {"role": "tool", "tool_call_id": call["id"], "content": "found"}
+                for call in calls
+            ],
             {"role": "assistant", "content": ""},
             {"role": "user", "content": "continue"},
         ]
         with app.api(
             "/extensions/proxy/v1/chat/completions",
-            {"model": "mistral/" + MODEL, "messages": history, "stream": True},
+            {
+                "model": "mistral/" + MODEL,
+                "messages": history,
+                "reasoning_effort": "none",
+                "stream": True,
+            },
         ) as response:
             chunks = [
                 json.loads(line.removeprefix("data: "))
@@ -212,15 +226,24 @@ class MistralTests(unittest.TestCase):
         messages = sent["request"]["messages"]
         self.assertEqual(
             [message["role"] for message in messages],
-            ["user", "user", "assistant", "tool", "assistant", "user"],
+            ["user", "user", "assistant", *["tool"] * len(calls), "assistant", "user"],
         )
         self.assertEqual(messages[0]["content"], "first")
         self.assertEqual(messages[1]["content"], "second")
-        self.assertEqual(messages[2]["tool_calls"][0]["function"], call["function"])
         self.assertEqual(
-            messages[3]["tool_call_id"], messages[2]["tool_calls"][0]["id"]
+            [call["id"] for call in messages[2]["tool_calls"]], expected_ids
         )
-        self.assertEqual(messages[4]["content"], "I have processed the tool results.")
+        self.assertEqual(
+            [
+                message["tool_call_id"]
+                for message in messages
+                if message["role"] == "tool"
+            ],
+            expected_ids,
+        )
+        self.assertIsNone(messages[2]["content"])
+        self.assertFalse({"reasoning", "reasoning_content"} & messages[2].keys())
+        self.assertEqual(messages[-2]["content"], "I have processed the tool results.")
 
     def test_the_request_carries_only_what_mistral_documents(self):
         app, provider = self.start([text("an answer")])
@@ -240,7 +263,11 @@ class MistralTests(unittest.TestCase):
 
     def test_thinking_chunks_stream_and_replay_as_mistral_reads_them(self):
         app, provider = self.start(
-            [python("print(6 * 7)", reasoning="let me compute"), THOUGHTFUL]
+            [
+                python("print(6 * 7)", reasoning="let me compute"),
+                THOUGHTFUL,
+                text("", reasoning="thinking only"),
+            ]
         )
         session = app.session()
         self.ask(app, session, "multiply")
@@ -276,6 +303,26 @@ class MistralTests(unittest.TestCase):
             self.assertFalse(
                 {"reasoning_content", "reasoning", "refusal"} & set(message), message
             )
+
+        self.change(app, session, {"effort": "none"})
+        self.ask(app, session, "answer without thinking")
+        messages = provider.requests[-1]["request"]["messages"]
+        assistants = [message for message in messages if message["role"] == "assistant"]
+        self.assertEqual(provider.requests[-1]["request"]["reasoning_effort"], "none")
+        [tool_call] = [message for message in assistants if message.get("tool_calls")]
+        self.assertIsNone(tool_call["content"])
+        contents = [message["content"] for message in assistants]
+        self.assertIn("It is 42.", contents)
+        self.assertNotIn("thinking only", contents)
+        self.assertTrue(
+            all(content is None or isinstance(content, str) for content in contents)
+        )
+        self.assertTrue(
+            all(
+                not ({"reasoning", "reasoning_content"} & message.keys())
+                for message in assistants
+            )
+        )
 
     def test_a_tool_results_images_follow_a_bridge_after_the_results(self):
         # Mistral takes no user message straight after tool results, so the

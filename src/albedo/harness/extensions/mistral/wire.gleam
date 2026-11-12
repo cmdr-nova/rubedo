@@ -12,6 +12,11 @@ import albedo/openai_api/types.{
   Assistant, ChatCompletions, InvalidRequest, Replay, ToolOutput, User,
   UserImage,
 }
+import albedo/text_scalars
+import gleam/bit_array
+import gleam/crypto
+import gleam/dict
+import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -80,7 +85,7 @@ fn prepare_inputs(
   case inputs, done {
     [Assistant(""), ..rest], _ -> prepare_inputs(rest, thinking, images, done)
     [ToolOutput(id, text, attached), ..rest], _ -> {
-      let id = native_tool_id(id)
+      let id = tool_id(id)
       let #(text, images) = case attached {
         [] -> #(text, images)
         _ -> #(
@@ -121,18 +126,38 @@ fn replay(
 ) -> Result(List(Input), Error) {
   case types.replay_protocol(item) {
     types.Responses -> Ok([Replay(item)])
-    ChatCompletions ->
-      case
-        types.replay_json(item) |> json.to_string |> native_replay(thinking)
-      {
-        "" -> Ok([])
-        message ->
-          json.parse(message, types.replay_decoder(ChatCompletions))
+    ChatCompletions -> {
+      use message <- result.try(
+        types.inspect_item(item, replay_decoder())
+        |> result.replace_error(InvalidRequest(
+          "replayed assistant message is not portable to Mistral",
+        )),
+      )
+      let content = replay_content(message, thinking)
+      case content, message.calls {
+        None, [] -> Ok([])
+        _, calls -> {
+          let fields = [
+            #("role", json.string("assistant")),
+            #("content", option.unwrap(content, json.null())),
+          ]
+          let fields = case calls {
+            [] -> fields
+            _ ->
+              list.append(fields, [
+                #("tool_calls", json.array(calls, encode_call)),
+              ])
+          }
+          json.object(fields)
+          |> json.to_string
+          |> json.parse(types.replay_decoder(ChatCompletions))
           |> result.map(fn(item) { [Replay(item)] })
           |> result.replace_error(InvalidRequest(
             "replayed assistant message is not portable to Mistral",
           ))
+        }
       }
+    }
   }
 }
 
@@ -141,19 +166,254 @@ fn replay(
 fn reducer() -> stream.Reducer {
   stream.wrap(
     stream.new(ChatCompletions),
-    fn(state, data) { stream.feed(state, sse.Event("", native_chunk(data))) },
+    fn(state, data) { stream.feed(state, sse.Event("", chunk(data))) },
     fn(_) { Error(types.UnexpectedEnd) },
   )
 }
 
-@external(erlang, "albedo_mistral", "chunk")
-fn native_chunk(data: String) -> String
+fn json_value() -> decode.Decoder(json.Json) {
+  decode.map(decode.dynamic, types.encode_value)
+}
 
-@external(erlang, "albedo_mistral", "replay")
-fn native_replay(json: String, thinking: Bool) -> String
+fn object(
+  fields: dict.Dict(String, decode.Dynamic),
+) -> dict.Dict(String, json.Json) {
+  dict.map_values(fields, fn(_, value) { types.encode_value(value) })
+}
 
-@external(erlang, "albedo_mistral", "tool_id")
-fn native_tool_id(id: String) -> String
+fn chunk(data: String) -> String {
+  case json.parse(data, chunk_decoder()) {
+    Ok(#(value, True)) -> json.to_string(value)
+    _ -> data
+  }
+}
+
+fn chunk_decoder() -> decode.Decoder(#(json.Json, Bool)) {
+  use fields <- decode.then(decode.dict(decode.string, decode.dynamic))
+  use choices <- decode.field("choices", decode.list(choice_decoder()))
+  decode.success(#(
+    object(fields)
+      |> dict.insert("choices", json.array(choices, fn(choice) { choice.0 }))
+      |> dict.to_list
+      |> json.object,
+    list.any(choices, fn(choice) { choice.1 }),
+  ))
+}
+
+fn choice_decoder() -> decode.Decoder(#(json.Json, Bool)) {
+  decode.one_of(
+    {
+      use fields <- decode.then(decode.dict(decode.string, decode.dynamic))
+      use delta <- decode.field("delta", delta_decoder())
+      decode.success(#(
+        object(fields)
+          |> dict.insert("delta", delta.0)
+          |> dict.to_list
+          |> json.object,
+        delta.1,
+      ))
+    },
+    [decode.map(json_value(), fn(value) { #(value, False) })],
+  )
+}
+
+fn delta_decoder() -> decode.Decoder(#(json.Json, Bool)) {
+  use fields <- decode.then(decode.dict(decode.string, decode.dynamic))
+  let kept =
+    object(fields)
+    |> dict.filter(fn(key, _) {
+      list.contains(["role", "content", "tool_calls", "reasoning_content"], key)
+    })
+  let parts =
+    dict.get(fields, "content")
+    |> result.try(fn(value) {
+      decode.run(value, decode.list(content_part_decoder()))
+      |> result.replace_error(Nil)
+    })
+  let #(kept, changed) = case parts {
+    Error(_) -> #(kept, dict.size(kept) != dict.size(fields))
+    Ok(parts) -> {
+      let text = parts |> list.map(fn(part) { part.0 }) |> string.concat
+      let thinking = parts |> list.map(fn(part) { part.1 }) |> string.concat
+      let kept = case text {
+        "" -> dict.delete(kept, "content")
+        _ -> dict.insert(kept, "content", json.string(text))
+      }
+      let kept = case thinking {
+        "" -> kept
+        _ -> dict.insert(kept, "reasoning_content", json.string(thinking))
+      }
+      #(kept, True)
+    }
+  }
+  decode.success(#(kept |> dict.to_list |> json.object, changed))
+}
+
+fn content_part_decoder() -> decode.Decoder(#(String, String)) {
+  decode.one_of(
+    {
+      use kind <- decode.field("type", decode.string)
+      case kind {
+        "text" -> {
+          use text <- decode.field("text", decode.string)
+          decode.success(#(text, ""))
+        }
+        "thinking" -> {
+          use parts <- decode.field(
+            "thinking",
+            decode.list(thinking_text_decoder()),
+          )
+          decode.success(#("", string.concat(parts)))
+        }
+        _ -> decode.success(#("", ""))
+      }
+    },
+    [decode.success(#("", ""))],
+  )
+}
+
+fn thinking_text_decoder() -> decode.Decoder(String) {
+  decode.one_of(decode.string, [
+    decode.field("text", decode.string, decode.success),
+    decode.success(""),
+  ])
+}
+
+type ReplayCall {
+  ReplayCall(id: String, name: String, arguments: json.Json)
+}
+
+type ReplayMessage {
+  ReplayMessage(text: String, reasoning: String, calls: List(ReplayCall))
+}
+
+fn text_decoder() -> decode.Decoder(String) {
+  decode.one_of(decode.string, [decode.success("")])
+}
+
+fn replay_decoder() -> decode.Decoder(ReplayMessage) {
+  use text <- decode.optional_field("content", "", text_decoder())
+  use reasoning_content <- decode.optional_field(
+    "reasoning_content",
+    "",
+    text_decoder(),
+  )
+  use reasoning <- decode.optional_field("reasoning", "", text_decoder())
+  use calls <- decode.optional_field(
+    "tool_calls",
+    [],
+    decode.one_of(decode.list(replay_call_decoder()), [decode.success([])]),
+  )
+  let reasoning = case reasoning_content {
+    "" -> reasoning
+    value -> value
+  }
+  decode.success(ReplayMessage(
+    text,
+    reasoning,
+    list.filter_map(calls, option.to_result(_, Nil)),
+  ))
+}
+
+fn replay_call_decoder() -> decode.Decoder(option.Option(ReplayCall)) {
+  decode.one_of(
+    {
+      use id <- decode.field("id", decode.string)
+      use call <- decode.field("function", {
+        use name <- decode.field("name", decode.string)
+        use arguments <- decode.optional_field(
+          "arguments",
+          json.string("{}"),
+          json_value(),
+        )
+        decode.success(ReplayCall(id, name, arguments))
+      })
+      decode.success(case id != "" && call.name != "" {
+        True -> Some(call)
+        False -> None
+      })
+    },
+    [decode.success(None)],
+  )
+}
+
+fn replay_content(
+  message: ReplayMessage,
+  thinking: Bool,
+) -> option.Option(json.Json) {
+  case thinking, message.reasoning, message.text {
+    True, reasoning, text if reasoning != "" -> {
+      let head =
+        json.object([
+          #("type", json.string("thinking")),
+          #(
+            "thinking",
+            json.array(
+              [
+                json.object([
+                  #("type", json.string("text")),
+                  #("text", json.string(reasoning)),
+                ]),
+              ],
+              fn(value) { value },
+            ),
+          ),
+        ])
+      let tail = case text {
+        "" -> []
+        _ -> [
+          json.object([
+            #("type", json.string("text")),
+            #("text", json.string(text)),
+          ]),
+        ]
+      }
+      Some(json.array([head, ..tail], fn(value) { value }))
+    }
+    _, _, "" -> None
+    _, _, text -> Some(json.string(text))
+  }
+}
+
+fn encode_call(call: ReplayCall) -> json.Json {
+  json.object([
+    #("id", json.string(tool_id(call.id))),
+    #("type", json.string("function")),
+    #(
+      "function",
+      json.object([
+        #("name", json.string(call.name)),
+        #("arguments", call.arguments),
+      ]),
+    ),
+  ])
+}
+
+fn tool_id(id: String) -> String {
+  case string.byte_size(id) == 9 && alphanumeric(bit_array.from_string(id)) {
+    True -> id
+    False ->
+      crypto.hash(crypto.Sha256, bit_array.from_string(id))
+      |> bit_array.base16_encode
+      |> string.lowercase
+      |> text_scalars.take(9)
+  }
+}
+
+fn alphanumeric(bytes: BitArray) -> Bool {
+  case bytes {
+    <<>> -> True
+    <<byte, rest:bytes>>
+      if byte >= 65
+      && byte <= 90
+      || byte >= 97
+      && byte <= 122
+      || byte >= 48
+      && byte <= 57
+    -> alphanumeric(rest)
+    _ -> False
+  }
+}
 
 /// Mistral requests usage implicitly and accepts `max_tokens`, not OpenAI's alias.
 pub fn encode(
