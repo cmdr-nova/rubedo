@@ -1369,6 +1369,34 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["output"].strip(), str(sorted([mid, leaf])))
 
+    def test_a_closed_child_is_not_woken_by_a_job_that_finishes_later(self):
+        calls = []
+        answer = self.provider.script
+
+        def script(request):
+            if "job kid" not in str(request["messages"]):
+                return answer(request)
+            calls.append(request)
+            if len(calls) == 1:
+                return python(
+                    "job = run('sleep', '3')\n"
+                    "await mail.submit('parent', 'reporting while the job runs')\n"
+                    "print('JOB-STARTED')"
+                )
+            return text("waiting on the job")
+
+        self.provider.script = script
+        parent = self.app.session()
+        kid = self.spawn(parent, "jobkid", "job kid")["id"]
+        self.app.idle(kid)
+        self.assertEqual(len(calls), 2, calls)
+        self.execute(parent, f"print(await (await agents.get({kid!r})).close())")
+        time.sleep(6)
+        self.app.idle(kid)
+        self.assertEqual(
+            len(calls), 2, f"a closed child took another turn: {calls[2:][:1]!r}"
+        )
+
     def test_qualified_and_inferred_cross_provider_models(self):
         parent = self.app.session()
         self.change(parent, {"name": "radio desk"})

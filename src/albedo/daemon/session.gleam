@@ -4443,11 +4443,12 @@ fn family_closed(state: State) -> Result(Bool, String) {
   family.closed(runtime.ledger(state.host), state.info.id)
 }
 
-/// Whether a queued submission includes a durable agent letter.
+/// Whether a queued submission is one a closed agent must not start: a
+/// durable agent letter, or a background job's wake.
 fn waiting_mail(submissions: List(Submission)) -> Bool {
   list.any(submissions, fn(submission) {
     case submission.source {
-      turn.Mail(..) -> True
+      turn.Mail(..) | turn.JobWake -> True
       _ -> False
     }
   })
@@ -4479,7 +4480,7 @@ fn admit(
     Some(detail) -> answer(state, reply, Error(Moved(detail)))
     None -> {
       let closed = case submission.source {
-        turn.Mail(..) -> family_closed(state)
+        turn.Mail(..) | turn.JobWake -> family_closed(state)
         _ -> Ok(False)
       }
       case closed {
