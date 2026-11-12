@@ -362,20 +362,17 @@ class AcpAttachmentTest(unittest.TestCase):
         self.assertEqual(stored_with(self.app.home, editor.token), [])
 
 
-def fast_leases(app):
-    app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
-
-
 @exclusive
 class AcpLeaseExpiryTest(unittest.TestCase):
     def test_expired_lease_drops_the_writer_only(self):
-        with Albedo(prepare=fast_leases) as app:
+        # Use the real lease: globally scaling every daemon timer also races
+        # setup and empty-session cleanup, rather than isolating lease expiry.
+        with Albedo() as app:
             first, second = AcpClient(app), AcpClient(app)
             session_id, _ = first.create()
             first.prompt(session_id, [{"type": "text", "text": "keep this session"}])
             app.idle(session_id)
             lease = first.attach(session_id)["lease"]
-            self.assertLessEqual(lease["lease_ms"], 1000)
             time.sleep(lease["lease_ms"] / 1000 + 0.3)
             refused(self, lambda: first.renew(session_id), 409, "attachment_lost")
             self.assertEqual(
