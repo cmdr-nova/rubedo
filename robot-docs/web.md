@@ -37,8 +37,10 @@ live turn produces one (`Transcript.displayed`, `Board.displayShown`).
 
 [`notifications.svelte.ts`](../web/src/lib/notifications.svelte.ts) marks pinned
 sessions and chats on open boards unread when a turn ends, a blocking reason
-changes, or agent mail arrives. It uses the session list stream and family reads
-for open child-agent chats. Initial loads do not mark old answers unread.
+changes, or agent mail arrives. One shared session-summary stream covers roots
+and child agents, including chats on inactive boards. Records for chats on all
+open boards load independently of their windows. Initial loads do not mark old
+answers unread.
 
 Dots appear beside chat titles and on their containing tabs and board tabs. A
 rim light plays once unless the chat's board is visible or the chat is open

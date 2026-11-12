@@ -80,7 +80,7 @@ function startFallback(follow: Follow) {
   if (follow.fallback) return;
   const path =
     follow.kind === 'list'
-      ? '/sessions?scope=roots'
+      ? '/sessions?scope=all'
       : `/sessions/${follow.sessionId}?tail=0`;
   follow.fallback = sseSubscribe(
     path,
@@ -164,7 +164,7 @@ function sendFollow(follow: Follow) {
   follow.retry = undefined;
   const value =
     follow.kind === 'list'
-      ? { key: follow.key, type: 'sessions', scope: 'roots' }
+      ? { key: follow.key, type: 'sessions', scope: 'all' }
       : {
           key: follow.key,
           type: 'session',
@@ -315,7 +315,7 @@ function release() {
  * names the query that continues after a handled batch. Returns the stop
  * function.
  *
- * Chat streams pause while hidden. The root-list follow can stay live
+ * Chat streams pause while hidden. The summary follow can stay live
  * for background completion alerts.
  */
 function sseSubscribe<T>(

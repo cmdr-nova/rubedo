@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
   ApiError,
@@ -11,6 +12,7 @@ import type { HistoryEntry, Usage } from './context';
 import { followSessions, type StreamEvent } from './stream';
 import { busy } from './live.svelte';
 import { notifications } from './notifications.svelte';
+import { boards } from './boards.svelte';
 
 export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
 
@@ -19,7 +21,7 @@ export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
 // the list is polled.
 const POLL_MS = { streaming: 60_000, polling: 4000 };
 
-// One shared root-list follow stays live for background notifications.
+// One shared summary follow stays live for background notifications.
 // Chat streams and regular list polling still pause while hidden.
 class Sessions {
   list = $state.raw<Session[]>([]);
@@ -68,6 +70,15 @@ class Sessions {
       document.hidden ? this.#pause() : this.#resume(),
     );
     notifications.start();
+    $effect.root(() => {
+      $effect(() => {
+        if (!this.loaded) return;
+        const ids = boards.tabs.flatMap((tab) => boards.sessionIds(tab.id));
+        untrack(() => {
+          for (const id of new Set(ids)) void this.ensure(id);
+        });
+      });
+    });
     this.#resume();
   }
 
@@ -77,10 +88,27 @@ class Sessions {
     const controller = (this.#inflight = new AbortController());
     try {
       const next = await listSessions(controller.signal);
+      const listed = new Set(next.map((session) => session.id));
+      const ids = new Set(
+        boards.tabs.flatMap((tab) => boards.sessionIds(tab.id)),
+      );
+      const agents = (
+        await Promise.all(
+          [...ids]
+            .filter((id) => !listed.has(id))
+            .map((id) => getSession(id, controller.signal).catch(() => null)),
+        )
+      ).filter((session) => session !== null);
+      if (controller.signal.aborted) return;
       const previous = this.byId;
-      for (const session of next)
+      for (const session of [...next, ...agents])
         notifications.changed(previous.get(session.id), session);
       this.list = next;
+      if (agents.length)
+        this.agents = new Map([
+          ...this.agents,
+          ...agents.map((session): [string, Session] => [session.id, session]),
+        ]);
       notifications.prune([...next, ...this.agents.values()]);
       this.link = 'online';
       this.loaded = true;
@@ -251,15 +279,13 @@ class Sessions {
 
   #apply(events: StreamEvent[]) {
     let patched = this.list;
+    let agents = this.agents;
     for (const event of events) {
       if (event.type === 'activity') {
         const { session_id: id, status, activity } = event.data ?? {};
         const at = patched.findIndex((session) => session.id === id);
-        if (at < 0) {
-          this.#later();
-          continue;
-        }
-        const current = patched[at];
+        const current = at < 0 ? agents.get(id) : patched[at];
+        if (!current) continue;
         const next: Session = {
           ...current,
           status: status ?? current.status,
@@ -271,10 +297,13 @@ class Sessions {
         if (busy(current) || busy(next))
           next.activity_at = activity?.observed_at ?? current.activity_at;
         notifications.changed(current, next);
-        patched = patched.map((session, index) =>
-          index === at ? next : session,
-        );
-      } else if (event.type === 'mail') notifications.mail(event.data, patched);
+        if (at < 0) agents = new Map(agents).set(id, next);
+        else
+          patched = patched.map((session, index) =>
+            index === at ? next : session,
+          );
+      } else if (event.type === 'mail')
+        notifications.mail(event.data, [...patched, ...agents.values()]);
       else if (event.type === 'invalidate') {
         const ids: string[] = Array.isArray(event.data?.session_ids)
           ? event.data.session_ids
@@ -292,6 +321,7 @@ class Sessions {
         this.#later();
     }
     if (patched !== this.list) this.list = patched;
+    if (agents !== this.agents) this.agents = agents;
   }
 }
 
