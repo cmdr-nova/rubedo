@@ -67,6 +67,14 @@ class PromptTest(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in request["tools"]], ["python"])
         self.assertIn("python is your only tool", request["instructions"])
 
+    def test_a_strict_tool_requires_every_property_it_declares(self):
+        for tool in self.request()["tools"]:
+            schema = tool["parameters"]
+            if tool["strict"]:
+                self.assertEqual(
+                    sorted(schema["required"]), sorted(schema["properties"]), tool
+                )
+
     def test_no_sentence_is_sent_twice(self):
         request = self.request()
         texts = [value for value in strings(request) if "PROMPT_TEST_TURN" not in value]

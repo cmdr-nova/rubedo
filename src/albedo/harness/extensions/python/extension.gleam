@@ -50,7 +50,8 @@ fn definition() -> types.Tool {
         ]),
       ),
     ]),
-    True,
+    // Strict schemas list every property as required, which `timeout_ms` is not.
+    False,
   )
 }
 
