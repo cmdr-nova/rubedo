@@ -301,6 +301,65 @@ func TestTypedMCPSecretsKeepReplaceRemoveAndClear(t *testing.T) {
 	}
 }
 
+// A server saved without a tool allowlist offers every tool. The wire carries
+// null for that: an empty list would allow no tool at all.
+func TestSavingMCPServerWithoutAllowlistKeepsAllToolsAvailable(t *testing.T) {
+	profile := providerRoute(t, echoReply)
+	attached, err := daemon.Attach(t.Context(), conn(t).Snapshot(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := daemon.CreateSession(t.Context(), attached, daemon.CreateSessionRequest{Workspace: t.TempDir(), Provider: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "allowlist-http"
+	t.Cleanup(func() {
+		if _, err := updateMCP(context.Background(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: nil, Secrets: daemon.MCPSecretsPatch{}}); err != nil {
+			t.Error(err)
+		}
+	})
+	save := func(server config.MCPServer) {
+		t.Helper()
+		if _, err := updateMCP(t.Context(), attached, session.ID, daemon.MCPUpdateRequest{Name: name, Server: &server}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func() []string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(suite.home, "extensions.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored struct {
+			MCP struct {
+				Servers map[string]struct {
+					EnabledTools *[]string `json:"enabledTools"`
+				} `json:"servers"`
+			} `json:"mcp"`
+		}
+		if err := json.Unmarshal(data, &stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored.MCP.Servers[name].EnabledTools == nil {
+			return nil
+		}
+		return *stored.MCP.Servers[name].EnabledTools
+	}
+	save(config.MCPServer{Type: "http", URL: "http://127.0.0.1:1/mcp", Enabled: new(false)})
+	if tools := saved(); tools != nil {
+		t.Fatalf("a server saved without an allowlist stored %v, which allows no tool", tools)
+	}
+	save(config.MCPServer{Type: "http", URL: "http://127.0.0.1:1/mcp", Enabled: new(false), EnabledTools: []string{"echo"}})
+	if tools := saved(); !slices.Equal(tools, []string{"echo"}) {
+		t.Fatalf("an allowlist was not kept: %v", tools)
+	}
+	save(config.MCPServer{Type: "http", URL: "http://127.0.0.1:1/mcp", Enabled: new(false)})
+	if tools := saved(); tools != nil {
+		t.Fatalf("removing the allowlist stored %v instead of clearing it", tools)
+	}
+}
+
 func TestAttachedWebhookScreenCreatesConfiguresDisablesAndDeletesHook(t *testing.T) {
 	profile := providerRoute(t, echoReply)
 	attached, err := daemon.Attach(t.Context(), conn(t).Snapshot(), nil)

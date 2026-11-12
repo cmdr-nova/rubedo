@@ -233,7 +233,7 @@ func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPU
 			"cwd": optionalText(server.CWD), "url": optionalText(server.URL),
 			"environment": nonNilMap(server.Env), "headers": nonNilMap(server.Headers),
 			"bearer_token_env_var": optionalText(server.BearerTokenEnvVar),
-			"enabled_tools":        nonNil(server.EnabledTools), "disabled_tools": nonNil(server.DisabledTools),
+			"enabled_tools":        nullIfEmpty(server.EnabledTools), "disabled_tools": nonNil(server.DisabledTools),
 			"secrets": secrets,
 		}
 		if server.StartupTimeoutMs != 0 {
@@ -277,6 +277,15 @@ func mcpAuth(wire protocol.MCPAuth) MCPAuth {
 func nonNil[T any](s []T) []T {
 	if s == nil {
 		return []T{}
+	}
+	return s
+}
+
+// nullIfEmpty is the wire value for an optional allowlist: null means no
+// allowlist, while an empty list would allow nothing.
+func nullIfEmpty[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
 	}
 	return s
 }
