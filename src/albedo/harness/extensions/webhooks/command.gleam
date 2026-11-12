@@ -1,9 +1,9 @@
-import albedo/daemon/webhook_intake
-import albedo/harness/command.{
+import albedo/harness/extensions/webhooks/ledger as hooks
+import albedo/harness/sdk/command.{
   type Command, Argument, Command, Data, ModelCall, UserCall,
 }
-import albedo/harness/extensions/webhooks/ledger as hooks
-import albedo/harness/page
+import albedo/harness/sdk/page
+import albedo/harness/sdk/webhook_address as webhook_intake
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

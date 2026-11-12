@@ -1,12 +1,14 @@
 //// Trace actual BEAM reads and decodes: E2E cannot observe discarded matches,
 //// sparse keyset query counts, or how many source and node rows were decoded.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
-import albedo/harness/search
-import albedo/harness/tool
+import albedo/harness/sdk/search
+import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -40,14 +42,14 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
       let assert Ok(_) =
         conversation.create(
           ledger,
-          conversation.Info(
+          session_info.Info(
             session,
             "fixture",
             "/tmp",
             "fixture",
             "fixture",
             types.Responses,
-            conversation.Idle,
+            session_info.Idle,
             None,
             None,
             False,

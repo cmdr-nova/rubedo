@@ -6,6 +6,7 @@
 //// so one remote directory never gets two keys.
 
 import albedo/harness/ssh
+import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -229,3 +230,42 @@ fn is_directory(path: String) -> Bool
 
 @external(erlang, "albedo_location", "ssh_user")
 fn ssh_user(host: String) -> Result(String, Nil)
+
+/// Whether a workspace's folder exists. A remote one is asked on its host
+/// over the shared ControlMaster; a host not ready within `wait_ms` answers
+/// why instead (0 takes only a recent probe, starting one in the background),
+/// so an unreachable folder never reads as a missing one.
+pub fn exists(workspace: Location, wait_ms: Int) -> Result(Bool, ssh.Failure) {
+  case workspace, ssh_target(workspace) {
+    Local(path), _ -> Ok(directory_exists(path))
+    Remote(path:, ..), Ok(target) -> {
+      use host <- result.try(case wait_ms {
+        0 -> ssh.known(target)
+        _ -> ssh.ready(target, wait_ms)
+      })
+      let request =
+        json.object([
+          #("route", json.string("exists")),
+          #("dir", json.string(path)),
+        ])
+      ssh.gather(host, request, exists_ms)
+      |> result.try(fn(answer) {
+        json.parse(
+          answer,
+          decode.field("directory", decode.bool, decode.success),
+        )
+        |> result.replace_error("the gather on " <> target <> " answered badly")
+      })
+      |> result.map_error(ssh.Unreachable)
+    }
+    Remote(..), Error(Nil) -> Error(ssh.Unreachable("not a host"))
+  }
+}
+
+/// One stat on a host that already answered its probe.
+pub const exists_ms = 5000
+
+// Observation accepts the Location value as supplied, including relative local
+// paths. workspace() separately enforces the absolute-path creation contract.
+@external(erlang, "filelib", "is_dir")
+fn directory_exists(path: String) -> Bool

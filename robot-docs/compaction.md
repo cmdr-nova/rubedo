@@ -60,8 +60,8 @@ retains subprocess invocation, temporary-file cleanup, hashing, and argument
 formatting.
 
 The other strategies have their own state and configuration in
-[`rolling`](../src/albedo/harness/extensions/rolling/extension.gleam),
-[`coding-lcm`](../src/albedo/harness/extensions/lcm/extension.gleam), and
+[`rolling`](../src/albedo/harness/extensions/rolling/strategy.gleam),
+[`coding-lcm`](../src/albedo/harness/extensions/lcm/core.gleam), and
 [`persistent-agent`](../src/albedo/harness/extensions/persistent_agent/extension.gleam).
 Their implementation, rather than snapcompact's defaults, determines their
 behavior.

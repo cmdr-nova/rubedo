@@ -3,7 +3,7 @@ import { FAMILY_MS, familyDelay } from './agentTree';
 import { busy } from './live.svelte';
 import { sessions } from './sessions.svelte';
 
-// The agents a session started (robot-docs/agents.md). A family is read whole
+// The agents a session started (robot-docs/agent-sessions.md). A family is read whole
 // from its root, so a button in any window of it and the tree window show the
 // same agents, and they share one read of it rather than each making their own
 // (`familyDelay` says how often; a turn starting or ending reads it at once, `pokeFamily`).

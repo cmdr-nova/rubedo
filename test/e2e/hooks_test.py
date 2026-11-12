@@ -3,10 +3,19 @@ before they happen, rewrites and context must reach the provider, and the
 Stop continuation must stay bounded. Every test owns the global hooks.json."""
 
 import json
+import subprocess
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, exclusive, operation_id, python, text
+
+
+def running(pid):
+    """Whether a process is still running; an exited, unreaped one is not."""
+    stat = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
 
 
 @exclusive
@@ -181,6 +190,41 @@ class HooksTests(unittest.TestCase):
             )
             time.sleep(0.1)
         self.assertNotIn("original", json.dumps(self.app.history(other)))
+
+    def test_cancelled_turn_kills_its_hook_helper_and_command(self):
+        # The command records its helper's pid and its own, then outlasts
+        # the turn; its own timeout would let it run for two minutes.
+        pids = self.app.workspace / "pids"
+        self.configure(
+            (
+                "UserPromptSubmit",
+                "",
+                f"echo $PPID $$ > {pids}.tmp && mv {pids}.tmp {pids} && exec sleep 120",
+                120,
+            )
+        )
+        input_id = operation_id()
+        self.app.api(
+            f"/sessions/{self.sid}/inputs/{input_id}",
+            {"kind": "message", "text": "wait on the hook"},
+            method="PUT",
+        ).close()
+        deadline = time.monotonic() + 30
+        while not pids.exists():
+            self.assertLess(time.monotonic(), deadline, "the hook command never ran")
+            time.sleep(0.1)
+        helper, command = map(int, pids.read_text().split())
+        self.assertTrue(running(helper) and running(command))
+        self.app.api(f"/sessions/{self.sid}/inputs/{input_id}/cancel", {}).close()
+        self.app.idle(self.sid)
+        deadline = time.monotonic() + 10
+        while running(helper) or running(command):
+            self.assertLess(
+                time.monotonic(),
+                deadline,
+                f"helper {helper} or command {command} outlived the cancelled turn",
+            )
+            time.sleep(0.1)
 
 
 if __name__ == "__main__":

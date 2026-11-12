@@ -1,6 +1,7 @@
 //// OpenCode Zen request shaping, identity headers, and route selection.
 
-import albedo/harness/extensions/opencode_go/wire as gateway
+import albedo/harness/extensions/opencode_zen/client
+import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
@@ -104,7 +105,7 @@ pub fn stream(
 /// A credential-less profile keeps the free lane as its only fallback, even
 /// when the requested model would normally require a paid credential.
 pub fn free_lane(model: String, api_key: String) -> Bool {
-  native_free(model) || string.trim(api_key) == ""
+  client.free(model) || string.trim(api_key) == ""
 }
 
 /// Whether `model` is served on the Responses route.
@@ -169,6 +170,3 @@ fn headers(client: Client) -> List(#(String, String)) {
     #("x-opencode-project", client.project_id),
   ])
 }
-
-@external(erlang, "albedo_opencode_zen", "free")
-fn native_free(model: String) -> Bool

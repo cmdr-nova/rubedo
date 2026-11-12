@@ -1,11 +1,11 @@
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/rpc
 import albedo/harness/extensions/discord/service
 import albedo/harness/extensions/discord/transfer
-import albedo/harness/host
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/host
 import gleam/erlang/process
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision

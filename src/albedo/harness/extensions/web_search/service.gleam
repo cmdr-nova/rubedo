@@ -1,11 +1,10 @@
 //// The `/web-search` page: the providers in the order a search tries them,
 //// each one moved up or down, or turned off and on.
 
-import albedo/daemon/bus
 import albedo/daemon/http_api as api
-import albedo/harness/client_api
-import albedo/harness/extension
 import albedo/harness/extensions/web_search/order
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/extension
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/http.{Get, Post}
@@ -79,7 +78,7 @@ pub fn dispatch(
           }
         }),
       )
-      bus.invalidate([collection], [], True)
+      daemon.invalidate([collection], [], True)
       let changed =
         list.index_map(changed, fn(entry, index) { #(entry, index) })
       use #(entry, index) <- result.try(

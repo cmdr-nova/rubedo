@@ -11,7 +11,7 @@ measure(Owner, Run) ->
 measure_locked(Owner, Run) ->
     Processes = lists:usort([self(), Owner]),
     Patterns = [
-        {'albedo@harness@search', pages, 3},
+        {'albedo@harness@sdk@search', pages, 3},
         {'albedo@daemon@conversation', read_input, 2},
         {'albedo@daemon@conversation', sourced_entry, 3}
     ],
@@ -59,7 +59,7 @@ collect(State, Finish) ->
     end.
 
 event(
-    {trace, _, call, {'albedo@harness@search', pages, [_, _, Acc]}},
+    {trace, _, call, {'albedo@harness@sdk@search', pages, [_, _, Acc]}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     Size =

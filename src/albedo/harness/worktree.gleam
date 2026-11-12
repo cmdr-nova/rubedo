@@ -3,7 +3,7 @@ import albedo/daemon/bus
 import albedo/daemon/store
 import albedo/harness/extensions/work/ledger as work_ledger
 import albedo/harness/location
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode

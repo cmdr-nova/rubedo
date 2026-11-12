@@ -1,7 +1,7 @@
 %% Native rendering, hashing and argument formatting for Snapcompact.
 %% Archive scanning and pagination belong to its Gleam extension.
 -module(albedo_snapcompact).
--export([render_frames/4, sha256/1, format_args/1]).
+-export([render_frames/4]).
 
 %% Renders every chunk in one subprocess (the font is parsed once) and
 %% returns, in order, {Width, Height, DecodedBytes, Base64} per frame.
@@ -72,34 +72,3 @@ read_frame(Path, W, H, Rest, Frames) ->
         _ ->
             {error, <<"the renderer produced no frame file">>}
     end.
-
-sha256(Text) ->
-    binary:encode_hex(crypto:hash(sha256, Text), lowercase).
-
-%% A tool call's arguments, readably: pairs sorted by key so the archive is
-%% deterministic, string values verbatim (their newlines become block cells),
-%% other values as compact JSON. Undecodable arguments pass through raw.
-format_args(Args) ->
-    try
-        case json:decode(Args) of
-            Map when is_map(Map), map_size(Map) > 0 ->
-                Pairs = [format_pair(K, V) || {K, V} <- lists:sort(maps:to_list(Map))],
-                iolist_to_binary(lists:join(", ", Pairs));
-            _ ->
-                Args
-        end
-    catch
-        _:_ -> Args
-    end.
-
-format_pair(K, V) when is_binary(V) ->
-    <<K/binary, " = ", V/binary>>;
-format_pair(K, V) ->
-    %% json:encode returns iolists for compound values.
-    Encoded =
-        try
-            iolist_to_binary(json:encode(V))
-        catch
-            _:_ -> <<"{?}">>
-        end,
-    <<K/binary, " = ", Encoded/binary>>.

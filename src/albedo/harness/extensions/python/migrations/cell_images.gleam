@@ -1,8 +1,10 @@
 //// Existing migration of inline cell screenshots into shared image payloads.
 
-import albedo/daemon/images
+import albedo/harness/sdk/file
+
 import albedo/daemon/store
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/sdk/images
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
@@ -133,18 +135,12 @@ fn backup_before_migration(
   db: sqlight.Connection,
   path: String,
 ) -> Result(Nil, String) {
-  ensure_dir(path)
-  case backup_exists(path) {
+  file.ensure_parent(path)
+  case file.is_regular(path) {
     True -> Ok(Nil)
     False -> store.run(db, "VACUUM INTO ?", [sqlight.text(path)])
   }
 }
-
-@external(erlang, "albedo_images", "ensure_dir")
-fn ensure_dir(path: String) -> Nil
-
-@external(erlang, "albedo_images", "backup_exists")
-fn backup_exists(path: String) -> Bool
 
 @external(erlang, "albedo_native", "pack_cell")
 fn pack(outcome: Result(python.Outcome, python.Error)) -> BitArray

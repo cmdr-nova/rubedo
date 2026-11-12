@@ -8,11 +8,12 @@
 //// `shape_for_free_lane`). Everything else about the request, albedo's own
 //// system prompt and tools included, is albedo's.
 
-import albedo/harness/extension
 import albedo/harness/extensions/opencode_zen/accounts
 import albedo/harness/extensions/opencode_zen/catalog
+import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/extensions/opencode_zen/wire
-import albedo/harness/rotation
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/int
@@ -58,9 +59,9 @@ fn resolve(
       let client =
         wire.Client(
           openai_api.client(types.ChatCompletions, base_url, api_key),
-          native_session(context.session),
-          native_project(context.home),
-          native_user_agent(),
+          client.session(context.session),
+          client.project(context.home),
+          client.user_agent(),
         )
       Ok(upstream(client))
     }
@@ -113,12 +114,3 @@ fn explain(error: types.Error) -> Option(String) {
     _ -> None
   }
 }
-
-@external(erlang, "albedo_opencode_zen", "session")
-fn native_session(seed: String) -> String
-
-@external(erlang, "albedo_opencode_zen", "project")
-fn native_project(home: String) -> String
-
-@external(erlang, "albedo_opencode_zen", "user_agent")
-fn native_user_agent() -> String

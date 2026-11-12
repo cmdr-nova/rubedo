@@ -9,11 +9,12 @@ import albedo/clock
 
 import albedo/daemon/store
 import albedo/harness/compaction
-import albedo/harness/extension
-import albedo/harness/extensions/rolling/extension as rolling
+import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/transcript
 import albedo/harness/extensions/snapcompact/transfer
-import albedo/harness/settings
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/settings
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -103,11 +104,34 @@ pub fn render_frame_test(
   })
 }
 
-@external(erlang, "albedo_snapcompact", "sha256")
-fn sha256(data: String) -> String
+fn sha256(data: String) -> String {
+  digest.sha256(<<data:utf8>>) |> digest.hex
+}
 
-@external(erlang, "albedo_snapcompact", "format_args")
-fn format_args(arguments: String) -> String
+fn format_args(arguments: String) -> String {
+  case json.parse(arguments, decode.dict(decode.string, decode.dynamic)) {
+    Ok(fields) ->
+      case dict.is_empty(fields) {
+        True -> arguments
+        False -> format_fields(fields)
+      }
+    Error(_) -> arguments
+  }
+}
+
+fn format_fields(fields: Dict(String, decode.Dynamic)) -> String {
+  fields
+  |> dict.to_list
+  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  |> list.map(fn(pair) {
+    let value = case decode.run(pair.1, decode.string) {
+      Ok(text) -> text
+      Error(_) -> pair.1 |> types.encode_value |> json.to_string
+    }
+    pair.0 <> " = " <> value
+  })
+  |> string.join(", ")
+}
 
 pub type Config {
   Config(

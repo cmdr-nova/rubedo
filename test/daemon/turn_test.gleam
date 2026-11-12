@@ -1,8 +1,8 @@
 /// Late and cancelled run ownership cannot be reliably scheduled in E2E.
-import albedo/daemon/conversation
 import albedo/daemon/session_activity
 import albedo/daemon/turn
 import albedo/harness/compaction
+import albedo/harness/sdk/session_info
 import gleam/erlang/process
 import gleam/option.{None, Some}
 import gleeunit/should
@@ -40,7 +40,7 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
   let phase = fn(activity) {
     session_activity.status(activity, False, None).phase
   }
-  let activity = turn.committed(running("a"), "a", conversation.Tool)
+  let activity = turn.committed(running("a"), "a", session_info.Tool)
   phase(activity) |> should.equal("running")
   let compacting =
     turn.progress(activity, "a", compaction.CompactionStarted("coding-lcm"), 1)
@@ -52,6 +52,6 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
   turn.progress(cancelled, "a", compaction.StepCompleted, 2)
   |> should.equal(cancelled)
   phase(turn.clear_compaction(compacting, "a")) |> should.equal("running")
-  phase(turn.committed(compacting, "a", conversation.Model))
+  phase(turn.committed(compacting, "a", session_info.Model))
   |> should.equal("generating")
 }

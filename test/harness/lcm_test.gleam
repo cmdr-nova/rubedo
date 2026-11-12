@@ -1,17 +1,21 @@
 //// Forks inside condensed nodes must retain only complete child summaries.
 //// Fixed graph ranges force fork boundaries that provider compaction cannot pin.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/history
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/extension as lcm
+import albedo/harness/extensions/lcm/core as lcm
+import albedo/harness/extensions/lcm/extension as lcm_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
-import albedo/harness/extensions/rolling/extension as rolling
+import albedo/harness/extensions/rolling/extension as rolling_extension
+import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
 import albedo/openai_api/types
 import gleam/int
 import gleam/list
@@ -29,8 +33,12 @@ fn host_with(
 ) -> #(runtime.Runtime, runtime.Session) {
   let installed = [
     memory.extension(),
-    lcm.configured_extension(lcm.Config(Some(capacity), Some(90), 1)),
-    rolling.configured_extension(rolling.Config(Some(capacity), 90, 25)),
+    lcm_extension.configured_extension(lcm.Config(Some(capacity), Some(90), 1)),
+    rolling_extension.configured_extension(rolling.Config(
+      Some(capacity),
+      90,
+      25,
+    )),
     ..others
   ]
   let assert Ok(host) =
@@ -48,14 +56,14 @@ fn host_with(
   let assert Ok(_) =
     conversation.create(
       ledger,
-      conversation.Info(
+      session_info.Info(
         "lcm-test",
         "new session",
         "/tmp",
         "provider",
         "model",
         types.Responses,
-        conversation.Idle,
+        session_info.Idle,
         None,
         None,
         False,
@@ -72,7 +80,7 @@ fn save(host: runtime.Runtime, inputs: List(types.Input)) -> Nil {
       runtime.ledger(host),
       "lcm-test",
       inputs,
-      conversation.Idle,
+      session_info.Idle,
       Some("provider"),
     )
   Nil
@@ -726,7 +734,11 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
 fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
   let installed = [
     memory.extension(),
-    lcm.configured_extension(lcm.Config(Some(capacity), Some(75), tail)),
+    lcm_extension.configured_extension(lcm.Config(
+      Some(capacity),
+      Some(75),
+      tail,
+    )),
   ]
   let assert Ok(host) =
     runtime.start_with_config(
@@ -739,14 +751,14 @@ fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
   let assert Ok(_) =
     conversation.create(
       ledger,
-      conversation.Info(
+      session_info.Info(
         "lcm-test",
         "new session",
         "/tmp",
         "provider",
         "model",
         types.Responses,
-        conversation.Idle,
+        session_info.Idle,
         None,
         None,
         False,

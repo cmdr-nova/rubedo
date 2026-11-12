@@ -1,5 +1,7 @@
 //// One bounded maintenance worker per registry. Session owners decide releases.
 
+import albedo/harness/sdk/session_info
+
 import albedo/actor_call
 import albedo/daemon/active_output
 import albedo/daemon/conversation
@@ -373,7 +375,7 @@ fn expire(
             info.id,
             info.last_assistant_at,
             active(info.id),
-            info.stage != conversation.Idle,
+            info.stage != session_info.Idle,
           )
         })
       // A loaded session deletes its own state, in the actor where its boots

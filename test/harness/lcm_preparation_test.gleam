@@ -1,12 +1,15 @@
 //// Payload decode counts are a performance invariant invisible to HTTP E2E.
 //// A long archived prefix must not be decoded by an ordinary preparation.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/extension as lcm
+import albedo/harness/extensions/lcm/core as lcm
+import albedo/harness/extensions/lcm/extension as lcm_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/runtime
@@ -23,7 +26,7 @@ fn count_decodes(owner: process.Pid, run: fn() -> a) -> #(a, Int)
 pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> Nil {
   let installed = [
     memory.extension(),
-    lcm.configured_extension(lcm.Config(Some(2000), Some(90), 1)),
+    lcm_extension.configured_extension(lcm.Config(Some(2000), Some(90), 1)),
   ]
   let assert Ok(host) =
     runtime.start_with_config(
@@ -36,14 +39,14 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   let assert Ok(_) =
     conversation.create(
       ledger,
-      conversation.Info(
+      session_info.Info(
         "preparation",
         "test",
         "/tmp",
         "provider",
         "model",
         types.Responses,
-        conversation.Idle,
+        session_info.Idle,
         None,
         None,
         False,
@@ -62,7 +65,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
       ledger,
       "preparation",
       inputs,
-      conversation.Idle,
+      session_info.Idle,
       Some("provider"),
     )
   let assert Ok(rows) = conversation.load_sources(ledger, "preparation")
@@ -110,7 +113,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
       ledger,
       "preparation",
       [types.User("next")],
-      conversation.Idle,
+      session_info.Idle,
       Some("provider"),
     )
   let next = list.append(inputs, [types.User("next")])

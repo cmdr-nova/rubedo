@@ -3,8 +3,11 @@
 An extension is a named bundle of plugins. The registry in
 [extensions.gleam](../src/albedo/harness/extensions.gleam) declares installed
 extensions and defaults. The
-[extension types](../src/albedo/harness/extension.gleam) define their
-contributions. See [plugins](plugins.md) for the host contracts.
+[extension types](../src/albedo/harness/sdk/extension.gleam) define their
+contributions. See [plugins](plugins.md) for the host contracts,
+[Write an extension](../docs/extensions.md) for a working Gleam example, and the
+[extension API reference](../docs/extension-api.md) for function-level
+documentation and generated signatures.
 
 ## Installed and enabled
 
@@ -30,7 +33,7 @@ preparation order. Adoption failure closes the candidate. Owned callbacks return
 an optional opaque `Owned` value with explicitly attached adoption and close
 callbacks. `None` contributes nothing. The ownership contract is defined by
 `PreparationOwner` and `OwnedManagedPlugin` in
-[extension.gleam](../src/albedo/harness/extension.gleam).
+[extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 During reload, application workers borrow the adopted candidate and previous
 session. The runtime settles their results and closes the losing resources. See
@@ -46,6 +49,217 @@ through its settings resources. See [persisted settings](settings.md) for
 conditional updates and recovery, and [plugins](plugins.md) for contribution
 types.
 
+## SDK imports and native bindings
+
+An extension belongs to one directory under `src/albedo/harness/extensions/`.
+Use `albedo/harness/sdk/*` for shared extension helpers and contracts, and
+import modules within your own extension for feature behavior. Standard library
+and other declared dependency imports remain available.
+
+The allowed direct daemon imports are `albedo/daemon/store` and
+`albedo/daemon/http_api`. The allowed harness domain imports are `location`,
+`ssh`, `worktree`, `compaction`, `cache_ttl`, `capabilities`, `project_files`,
+`instruction_files`, `context_limits`, `links`, and `extension/selection`, each
+under `albedo/harness/`. Shared helpers outside the SDK are
+[`albedo/clock`](../src/albedo/clock.gleam),
+[`albedo/text_scalars`](../src/albedo/text_scalars.gleam), and
+[`albedo/actor_call`](../src/albedo/actor_call.gleam). Use supplied host or
+session callbacks for daemon effects that the SDK does not expose. Follow the
+[shared contribution rules](contributing.md).
+
+The existing SDK modules are:
+
+- [`sdk/extension`](../src/albedo/harness/sdk/extension.gleam): Extension
+  declarations, contributions, and preparation ownership.
+- [`sdk/service`](../src/albedo/harness/sdk/service.gleam): Buffered JSON
+  extension HTTP services.
+- [`sdk/worker`](../src/albedo/harness/sdk/worker.gleam): Owned worker startup
+  and adoption.
+- [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for
+  kernel host calls.
+- [`sdk/rpc`](../src/albedo/harness/sdk/rpc.gleam): Host-call dispatch and
+  argument decoding.
+- [`sdk/command`](../src/albedo/harness/sdk/command.gleam): Session command
+  declarations and state operations.
+- [`sdk/hook`](../src/albedo/harness/sdk/hook.gleam): Turn and tool hook events
+  and verdicts.
+- [`sdk/tool`](../src/albedo/harness/sdk/tool.gleam): Retrieval tool schemas,
+  paging, and rendering.
+- [`sdk/client_api`](../src/albedo/harness/sdk/client_api.gleam): Declarative
+  client HTTP operations.
+- [`sdk/imagegen`](../src/albedo/harness/sdk/imagegen.gleam): Provider-neutral
+  image generation contracts.
+- [`sdk/web_search`](../src/albedo/harness/sdk/web_search.gleam): Web search
+  provider contracts and selection.
+- [`sdk/search`](../src/albedo/harness/sdk/search.gleam): Transcript search with
+  bounded database reads.
+- [`sdk/page`](../src/albedo/harness/sdk/page.gleam): Sidebar rows and command
+  argument parsing.
+- [`sdk/http`](../src/albedo/harness/sdk/http.gleam): Buffered HTTP requests and
+  timeout settings. `request` returns status, headers, and bytes, including
+  non-2xx responses. `failure` formats status errors; `locations` follows
+  redirect locations concurrently.
+- [`sdk/settings`](../src/albedo/harness/sdk/settings.gleam): Extension settings
+  declarations and decoding.
+- [`sdk/credentials`](../src/albedo/harness/sdk/credentials.gleam): Credential
+  recovery, persistence, and notifications. `text` and `lenient_text` treat
+  missing or non-string credential fields as empty strings.
+- [`sdk/key_accounts`](../src/albedo/harness/sdk/key_accounts.gleam): Typed
+  snapshots of profile-bound key accounts. `fast_mode` selects the current
+  connection before invoking the provider's support callback. A selection
+  failure returns `FastUnknown` with the provider's error prefix. The callback
+  owns model and endpoint eligibility, mode, source, and unavailable reasons.
+- [`sdk/accounts`](../src/albedo/harness/sdk/accounts.gleam): Pure account pool
+  ordering.
+- [`sdk/rotation`](../src/albedo/harness/sdk/rotation.gleam): Rate-limit account
+  rotation.
+- [`sdk/oauth`](../src/albedo/harness/sdk/oauth.gleam): OAuth sign-in and token
+  helpers. Build `DeviceFlow` inside `oauth.device`'s start callback so runtime
+  environment overrides are read after sealed declarations load.
+- [`sdk/google_oauth`](../src/albedo/harness/sdk/google_oauth.gleam): Shared
+  Google token renewal.
+- [`sdk/model_lists`](../src/albedo/harness/sdk/model_lists.gleam): Provider
+  model-list helpers.
+- [`sdk/concurrent`](../src/albedo/harness/sdk/concurrent.gleam): Linked
+  concurrent calls with caller lifetime.
+- [`sdk/protect`](../src/albedo/harness/sdk/protect.gleam): Callback crash
+  recovery as a result value.
+- [`sdk/usage_feed`](../src/albedo/harness/sdk/usage_feed.gleam): Usage driver
+  execution and bounded I/O.
+
+The SDK also provides these helpers.
+
+- [`sdk/digest`](../src/albedo/harness/sdk/digest.gleam): Hash, hex, base64,
+  HMAC, and constant-time comparison helpers.
+- [`sdk/ids`](../src/albedo/harness/sdk/ids.gleam): Random and unique identifier
+  helpers, including a version-4-shaped UUID derived from a seed.
+- [`sdk/env`](../src/albedo/harness/sdk/env.gleam): Environment variable lookup,
+  returning an empty string when unset. Read it during resolution or startup
+  callbacks, never while constructing cached declarations.
+- [`sdk/file`](../src/albedo/harness/sdk/file.gleam): File reads and private
+  atomic cache writes. `home_read_optional` distinguishes absence from read
+  failure so a save can preserve an unreadable existing file.
+- [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
+  helpers with bounded stdout and timeouts.
+- [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
+  subprocess execution with explicit outcomes.
+- [`sdk/rsa`](../src/albedo/harness/sdk/rsa.gleam): RS256 signing for provider
+  authentication.
+- [`sdk/memo`](../src/albedo/harness/sdk/memo.gleam): Typed cache handles with
+  explicit expiry clocks and decoded reads. The owner sweeps expired entries
+  every second. Each namespace keeps at most 1024 entries and evicts its oldest
+  write when full.
+- [`sdk/once`](../src/albedo/harness/sdk/once.gleam): Single-flight work shared
+  by concurrent callers. The returned process runs the job; killing it cancels
+  that job.
+
+Four lint rules enforce extension boundaries in the commit and review profiles:
+
+- `albedo_extension_daemon_import` flags daemon imports outside `store` and
+  `http_api`. Use SDK helpers or supplied callbacks instead.
+- `albedo_extension_harness_import` flags harness imports outside the SDK,
+  extension directories, and the domain allow-list above. Use an SDK contract.
+- `albedo_extension_external` flags `@external(erlang, M, _)` unless `M` has an
+  `.erl` file within the same extension directory, including its subdirectories.
+  OTP modules also violate this rule. Call an SDK Gleam helper instead of its
+  native implementation, or keep feature-specific natives with their owner.
+- `albedo_extension_cross_import` rejects another extension's private modules.
+  Deliberate feature dependencies use the public entrypoints below. Provider
+  contributions still resolve from the active composition.
+
+The rules do not restrict SDK implementation imports or JavaScript external
+bindings. The [lint profiles](gleam-lint.md#extension-boundary-review) run the
+same boundary checks.
+
+## Session data and effects
+
+[`sdk/history`](../src/albedo/harness/sdk/history.gleam) exposes durable history
+observations, including generic folds and session metadata lists. Keep the
+captured snapshot through related reads. The daemon retains storage authority;
+[`sdk/transcript`](../src/albedo/harness/sdk/transcript.gleam) and
+[`sdk/session_info`](../src/albedo/harness/sdk/session_info.gleam) own the
+shared value types. Replay projection, note encoding, and image validation use
+[`sdk/projection`](../src/albedo/harness/sdk/projection.gleam),
+[`sdk/message_content`](../src/albedo/harness/sdk/message_content.gleam),
+[`sdk/note`](../src/albedo/harness/sdk/note.gleam), and
+[`sdk/image`](../src/albedo/harness/sdk/image.gleam).
+[`sdk/request_history.last_turn`](../src/albedo/harness/sdk/request_history.gleam)
+returns the latest successful transcript turn's input identity. Background pings
+do not replace that observation.
+
+Use [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) with the shared
+[`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) values. Its `insert`
+operation takes the caller's connection so feature changes and their mail can
+commit together.
+[`sdk/images.store_images`](../src/albedo/harness/sdk/images.gleam) likewise
+retains the caller's transaction.
+[`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
+image row packing, validated loading with lazy readers, and legacy compaction
+fingerprints. The daemon retains blob storage and migration transactions.
+Publish notifications after commit. `extension.Daemon.invalidate` announces
+service changes; `host.Context.progress` is bound to its session.
+`host.Context.read_shell_output` reads only that session's captured user-command
+output. Background services without a request context use
+[`sdk/notifications.invalidate`](../src/albedo/harness/sdk/notifications.gleam)
+after commit. [`sdk/wake`](../src/albedo/harness/sdk/wake.gleam) submits
+completed tool notices through session admission. Its `Busy` outcome is
+retryable and `Unavailable` is terminal.
+[`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
+supplies the daemon intake listener's port and delivery addresses.
+
+[`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam) exposes
+typed session operations without daemon message constructors.
+[`sdk/family`](../src/albedo/harness/sdk/family.gleam) owns the extension-facing
+family operations, while the daemon retains durable family state.
+[`sdk/session_identity`](../src/albedo/harness/sdk/session_identity.gleam) owns
+the shared family member, address, stub, and local or remote destination values.
+[`sdk/session_transfer`](../src/albedo/harness/sdk/session_transfer.gleam) keeps
+forwarding and refusal behavior with the daemon's transfer owner.
+
+[`sdk/editor_overlay`](../src/albedo/harness/sdk/editor_overlay.gleam) resolves
+an authorized editor overlay for MCP preparation. The returned
+[`sdk/editor_mcp.Overlay`](../src/albedo/harness/sdk/editor_mcp.gleam) captures
+its catalogue revision in lookup/save callbacks. A stale preparation cannot
+publish into a newer revision. Keep resource adoption with the MCP preparation
+owner; obtaining this value does not allocate a client.
+
+[`sdk/profiles`](../src/albedo/harness/sdk/profiles.gleam) owns provider-profile
+validation and decoding, including generic settings reads. It does not require a
+session context. Native persistence and settings locking retain their existing
+owners. [`sdk/bytes`](../src/albedo/harness/sdk/bytes.gleam),
+[`sdk/text`](../src/albedo/harness/sdk/text.gleam), and
+[`sdk/term`](../src/albedo/harness/sdk/term.gleam) provide binary framing,
+native text conversion, and legacy term-order operations. Keep those conversions
+at foreign-data boundaries.
+
+[`sdk/opencode_gateway`](../src/albedo/harness/sdk/opencode_gateway.gleam)
+shares gateway request encoding, Responses replay reduction, and charged,
+allowance, and list-cost interpretation. Provider routing, account identity, and
+headers remain with each provider.
+
+## Public feature dependencies
+
+These entrypoints expose intentional feature dependencies. Importing one does
+not enable that extension or substitute for selection of a provider:
+
+- [`models/catalogue`](../src/albedo/harness/extensions/models/catalogue.gleam)
+  owns shared model enrichment and its existing cache refresh policy.
+- [`lcm/core`](../src/albedo/harness/extensions/lcm/core.gleam) and
+  [`lcm/graph`](../src/albedo/harness/extensions/lcm/graph.gleam) expose the
+  compaction graph shared with persistent-agent. LCM remains its table owner.
+- [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
+  owns the rolling strategy used by snapcompact's fallback.
+- [`python/jobs`](../src/albedo/harness/extensions/python/jobs.gleam) owns live
+  and saved job reads and fallback rules;
+  [`python/resources`](../src/albedo/harness/extensions/python/resources.gleam)
+  exposes the supported kernel resource types.
+- [`memory/linked`](../src/albedo/harness/extensions/memory/linked.gleam)
+  exposes the memory operation used when linking workspaces.
+
+The exact public module list lives in
+[`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam).
+Do not import declaration modules or private workers to reach these features.
+
 ## Boundaries to preserve
 
 `extension.invoke` catches a tool crash and returns a refusal that says its
@@ -53,7 +267,7 @@ effects are unknown. A `Fatal` failure ends the turn when the host could not
 record what a call did. Inspect effects before retrying an interrupted or
 crashed operation. Tool output can contain text and images. Consumers must use
 the provider's image limits. See
-[extension.gleam](../src/albedo/harness/extension.gleam).
+[extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 Extensions can expose Python bindings, such as [MCP](mcp.md),
 [skills](skills.md), and [image generation](imagegen.md). A binding is an

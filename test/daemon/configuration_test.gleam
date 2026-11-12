@@ -1,7 +1,7 @@
 //// Bedrock API selection is extension-owned. Replay keeps chat_completions;
 //// saved profiles preserve omitted Messages mode and explicit API selection.
 
-import albedo/daemon/configuration
+import albedo/harness/sdk/profiles as configuration
 import albedo/harness/settings/projection
 import albedo/openai_api/types
 import gleam/dict

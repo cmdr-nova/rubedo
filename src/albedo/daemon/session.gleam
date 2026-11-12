@@ -1,5 +1,8 @@
 //// One coordinator per session. Workers own model/tool loops; clients never own workers.
 
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_info
+
 import albedo/actor_call
 import albedo/clock
 
@@ -44,21 +47,21 @@ import albedo/daemon/shell_commands
 import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/daemon/tool_progress as tool_progress_state
-import albedo/daemon/transcript
 import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
 import albedo/harness/cache_fade
-import albedo/harness/command
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/run/extension as run
 import albedo/harness/location
 import albedo/harness/loop
-import albedo/harness/oauth
-import albedo/harness/protect
 import albedo/harness/runtime
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/transcript
+import albedo/harness/sdk/wake
 import albedo/harness/ssh
 import albedo/openai_api/types
 import gleam/bool
@@ -587,7 +590,7 @@ pub fn start(
       False -> Nil
     }
     let activity = case info.stage {
-      conversation.Idle -> turn.Resting
+      session_info.Idle -> turn.Resting
       _ -> turn.Interrupted
     }
     use pending <- result.try(operations.pending(runtime.ledger(host), info.id))
@@ -730,7 +733,7 @@ pub fn start(
 /// accepted again without a second copy.
 pub fn submit_mail(
   session: Session,
-  letter: mail.Letter,
+  letter: mail_value.Letter,
 ) -> Result(Bool, SubmissionError) {
   call_submit(
     session,
@@ -2385,7 +2388,7 @@ fn handle(
                   activity: turn.committed(
                     state.activity,
                     id,
-                    conversation.Idle,
+                    session_info.Idle,
                   ),
                 )
                   |> session_state.announce,
@@ -2661,7 +2664,7 @@ fn handle(
                 ledger,
                 session,
                 inputs,
-                conversation.Model,
+                session_info.Model,
                 provider,
                 letters,
                 commits,
@@ -3679,7 +3682,7 @@ fn quiet(subject: Subject(Message), message: Message) -> Nil
 @external(erlang, "albedo_wakes", "register")
 fn wakes_register(
   session: String,
-  submit: fn(String, String, String) -> run.Wake,
+  submit: fn(String, String, String) -> wake.Outcome,
 ) -> Nil
 
 @external(erlang, "albedo_wakes", "forget")
@@ -3697,7 +3700,7 @@ fn commands_forget(session: String) -> Nil
 @external(erlang, "albedo_mailbox", "register")
 fn mailbox_register(
   session: String,
-  admit: fn(mail.Letter) -> Result(Bool, String),
+  admit: fn(mail_value.Letter) -> Result(Bool, String),
 ) -> Nil
 
 @external(erlang, "albedo_mailbox", "forget")
@@ -4232,7 +4235,7 @@ fn failed_queued(state: State, error: String) -> State {
 fn answer_parent(
   state: State,
   outcome: Result(Nil, String),
-) -> #(State, Option(fn() -> List(Result(mail.Letter, String)))) {
+) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
   let owed = case turn.starts_turn(state.steering) {
     True -> []
@@ -4258,7 +4261,7 @@ fn answer_parent(
               requester,
               Some(session),
               name,
-              mail.Answer(unreviewed: True),
+              mail_value.Answer(unreviewed: True),
               body,
             )
           })
@@ -4269,7 +4272,10 @@ fn answer_parent(
 }
 
 /// Hands each posted answer to its requester, or says why it was not posted.
-fn answered(state: State, posted: List(Result(mail.Letter, String))) -> State {
+fn answered(
+  state: State,
+  posted: List(Result(mail_value.Letter, String)),
+) -> State {
   list.fold(posted, state, fn(state, posted) {
     case posted {
       Ok(letter) -> {
@@ -4727,7 +4733,7 @@ fn prepare_turn_pipeline(
       ledger,
       session,
       accepted,
-      conversation.Model,
+      session_info.Model,
       provider,
       letters,
       commits,
@@ -5566,16 +5572,16 @@ fn start_in_workspace(state: State) -> State {
 /// process, so it waits with its own deadline instead of `actor.call`, whose
 /// timeout would crash the route: an owner too occupied to answer is busy and
 /// the kernel retries; only a stopped owner is unavailable.
-fn wake(session: Session, submission: Submission) -> run.Wake {
+fn wake(session: Session, submission: Submission) -> wake.Outcome {
   case owner_alive(session) {
-    False -> run.Unavailable("session stopped")
+    False -> wake.Unavailable("session stopped")
     True -> {
       let reply = process.new_subject()
       process.send(session, Submit(submission, reply))
       case process.receive(reply, 10_000) {
-        Ok(Ok(_)) -> run.Delivered
-        Ok(Error(Busy)) | Error(Nil) -> run.Busy
-        Ok(Error(error)) -> run.Unavailable(submission_error(error))
+        Ok(Ok(_)) -> wake.Delivered
+        Ok(Error(Busy)) | Error(Nil) -> wake.Busy
+        Ok(Error(error)) -> wake.Unavailable(submission_error(error))
       }
     }
   }
@@ -5807,7 +5813,7 @@ fn finish_workspace(
       let state =
         session_state.State(
           ..state,
-          info: conversation.Info(..state.info, cwd: pending.desired),
+          info: session_info.Info(..state.info, cwd: pending.desired),
           blocked_until: 0,
         )
         |> workspace_changed

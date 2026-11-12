@@ -1,6 +1,6 @@
 //// Browser automation: control Chrome or Chromium through CDP from Python.
 
-import albedo/harness/extension
+import albedo/harness/sdk/extension
 
 pub fn extension() -> extension.Extension {
   extension.python_module(

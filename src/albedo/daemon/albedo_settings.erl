@@ -7,7 +7,7 @@ write_default(Home, Provider, Model) ->
         guarded(fun() ->
             Config =
                 case
-                    'albedo@daemon@configuration':validate_saved_config(
+                    'albedo@harness@sdk@profiles':validate_saved_config(
                         read(Home, <<"config.json">>)
                     )
                 of

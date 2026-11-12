@@ -1,16 +1,20 @@
 //// OpenCode Go's mixed Console subscription and plain-key policy.
 
 import albedo/clock
-import albedo/harness/credentials
-import albedo/harness/http
-import albedo/harness/oauth
-import albedo/harness/rotation
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/env
+import albedo/harness/sdk/http
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
 
@@ -51,33 +55,272 @@ const default_endpoint = "https://opencode.ai/inference/go/v1"
 
 const default_console = "https://opencode.ai/console"
 
-fn text() -> decode.Decoder(String) {
-  decode.one_of(decode.string, [decode.success("")])
+/// The OpenCode Console server, read from the environment each time so a test
+/// can point a running daemon at a local server.
+fn console_server() -> String {
+  case env.get("OPENCODE_CONSOLE_SERVER") {
+    "" -> default_console
+    value -> model_catalog.root(value)
+  }
+}
+
+const client_id = "opencode-cli"
+
+/// OpenCode Console's device sign-in. It is built when a sign-in starts, so
+/// the console override is read then.
+pub fn device_flow() -> oauth.DeviceFlow {
+  let server = console_server()
+  oauth.DeviceFlow(
+    server:,
+    code_path: "/auth/device/code",
+    token_path: "/auth/device/token",
+    payload: oauth.Json(
+      code: [
+        #("client_id", json.string(client_id)),
+        #("supports_org_scope", json.bool(True)),
+      ],
+      token: [
+        #("client_id", json.string(client_id)),
+        #(
+          "grant_type",
+          json.string("urn:ietf:params:oauth:grant-type:device_code"),
+        ),
+      ],
+    ),
+    headers: [#("accept", "application/json"), #("user-agent", "albedo/1.0")],
+    progress: "Waiting for authorization in your browser…",
+    instructions: fn(code, _url) {
+      "Confirm code " <> code <> " in your browser and select Authorize."
+    },
+    credential: fn(token) { device_credential(server, token) },
+  )
+}
+
+/// The stored credential for an approved sign-in: the rotating refresh token
+/// is required, and the user and organization lookups name the account.
+fn device_credential(
+  server: String,
+  token: Dict(String, Dynamic),
+) -> Result(Dict(String, Dynamic), String) {
+  let access = token_field(token, "access_token")
+  case token_field(token, "refresh_token") {
+    "" -> Error("OpenCode Console token response is incomplete.")
+    refresh -> {
+      let expires_in = case dict.get(token, "expires_in") {
+        Ok(value) -> positive_seconds(value, 3600)
+        Error(Nil) -> 3600
+      }
+      let user = console_user(server, access)
+      let orgs = console_orgs(server, access)
+      Ok(console_credential(
+        server:,
+        access:,
+        refresh:,
+        expires: clock.system_ms() + expires_in * 1000 - 60_000,
+        granted_org: token_field(token, "org_id"),
+        user:,
+        orgs:,
+      ))
+    }
+  }
+}
+
+/// A console user's `id` and `email`, each empty when absent.
+type ConsoleUser {
+  ConsoleUser(id: String, email: String)
+}
+
+/// One console organization: `#(id, name)`.
+type ConsoleOrg =
+  #(String, String)
+
+/// The credential object for a sign-in, given what the console said.
+/// `orgs` are in `sort_orgs` order; the granted organization is preferred
+/// and otherwise the first is chosen.
+fn console_credential(
+  server server: String,
+  access access: String,
+  refresh refresh: String,
+  expires expires: Int,
+  granted_org granted_org: String,
+  user user: ConsoleUser,
+  orgs orgs: List(ConsoleOrg),
+) -> Dict(String, Dynamic) {
+  let #(org_id, org_name) = select_org(granted_org, orgs)
+  let account_id = case user.id, org_id {
+    "", "" -> credentials.fingerprint(refresh)
+    "", _ -> org_id
+    id, _ -> id
+  }
+  let optional = fn(name, value) {
+    case value {
+      "" -> []
+      _ -> [#(name, dynamic.string(value))]
+    }
+  }
+  [
+    [
+      #("type", dynamic.string("oauth")),
+      #("access", dynamic.string(access)),
+      #("refresh", dynamic.string(refresh)),
+      #("expires", dynamic.int(expires)),
+      #("accountId", dynamic.string(account_id)),
+      #("server", dynamic.string(server)),
+    ],
+    optional("email", user.email),
+    optional("orgId", org_id),
+    optional("orgName", org_name),
+  ]
+  |> list.flatten
+  |> dict.from_list
+}
+
+/// Organizations by lowercased name, then id.
+fn sort_orgs(orgs: List(ConsoleOrg)) -> List(ConsoleOrg) {
+  list.sort(orgs, fn(left, right) {
+    case string.compare(string.lowercase(left.1), string.lowercase(right.1)) {
+      order.Eq -> string.compare(left.0, right.0)
+      other -> other
+    }
+  })
+}
+
+/// Uses the granted ID, adding its name if listed. Without a granted ID,
+/// uses the first organization.
+fn select_org(granted: String, orgs: List(ConsoleOrg)) -> ConsoleOrg {
+  case granted, orgs {
+    "", [first, ..] -> first
+    "", [] -> #("", "")
+    _, _ ->
+      list.find(orgs, fn(org) { org.0 == granted })
+      |> result.unwrap(#(granted, ""))
+  }
+}
+
+fn console_user(server: String, access: String) -> ConsoleUser {
+  let nonempty = decode.one_of(decode.string, [decode.success("")])
+  console_get(server <> "/api/user", access, {
+    use id <- decode.optional_field("id", "", nonempty)
+    use email <- decode.optional_field("email", "", nonempty)
+    decode.success(ConsoleUser(id:, email:))
+  })
+  |> result.unwrap(ConsoleUser("", ""))
+}
+
+fn console_orgs(server: String, access: String) -> List(ConsoleOrg) {
+  let org = {
+    use id <- decode.field("id", decode.string)
+    use name <- decode.field("name", decode.string)
+    case id, name {
+      "", _ | _, "" -> decode.success(Error(Nil))
+      _, _ -> decode.success(Ok(#(id, name)))
+    }
+  }
+  console_get(
+    server <> "/api/orgs",
+    access,
+    decode.list(decode.one_of(org, [decode.success(Error(Nil))])),
+  )
+  |> result.map(fn(orgs) { sort_orgs(result.values(orgs)) })
+  |> result.unwrap([])
+}
+
+fn console_get(
+  url: String,
+  access: String,
+  decoder: decode.Decoder(value),
+) -> Result(value, Nil) {
+  case
+    http.get(
+      url,
+      [
+        #("authorization", "Bearer " <> access),
+        #("accept", "application/json"),
+        #("user-agent", "albedo/1.0"),
+      ],
+      http.Timeouts(30_000, 10_000),
+    )
+  {
+    Ok(#(200, body)) ->
+      json.parse_bits(body, decoder) |> result.replace_error(Nil)
+    _ -> Error(Nil)
+  }
+}
+
+/// A token response string field, empty when absent or not a string.
+fn token_field(token: Dict(String, Dynamic), name: String) -> String {
+  dict.get(token, name)
+  |> result.try(fn(value) {
+    decode.run(value, decode.string) |> result.replace_error(Nil)
+  })
+  |> result.unwrap("")
+}
+
+/// Uses a positive integer or rounds a positive float, which may produce zero.
+/// Other inputs use the default.
+fn positive_seconds(value: Dynamic, default: Int) -> Int {
+  case decode.run(value, decode.int), decode.run(value, decode.float) {
+    Ok(seconds), _ if seconds > 0 -> seconds
+    _, Ok(seconds) if seconds >. 0.0 -> float.round(seconds)
+    _, _ -> default
+  }
 }
 
 pub fn decoder() -> decode.Decoder(Account) {
-  use kind <- decode.optional_field("type", "", text())
-  use id <- decode.optional_field("_albedo_account_id", "", text())
-  use endpoint <- decode.optional_field("endpoint", "", text())
-  use label <- decode.optional_field("label", "", text())
+  use kind <- decode.optional_field("type", "", credentials.lenient_text())
+  use id <- decode.optional_field(
+    "_albedo_account_id",
+    "",
+    credentials.lenient_text(),
+  )
+  use endpoint <- decode.optional_field(
+    "endpoint",
+    "",
+    credentials.lenient_text(),
+  )
+  use label <- decode.optional_field("label", "", credentials.lenient_text())
   case kind {
     "oauth" -> {
-      use access <- decode.optional_field("access", "", text())
+      use access <- decode.optional_field(
+        "access",
+        "",
+        credentials.lenient_text(),
+      )
       use refresh <- decode.optional_field(
         "refresh",
         None,
-        decode.map(text(), Some),
+        decode.map(credentials.lenient_text(), Some),
       )
       use expires <- decode.optional_field(
         "expires",
         0,
         decode.one_of(decode.int, [decode.success(0)]),
       )
-      use server <- decode.optional_field("server", "", text())
-      use account_id <- decode.optional_field("accountId", "", text())
-      use org_id <- decode.optional_field("orgId", "", text())
-      use email <- decode.optional_field("email", "", text())
-      use org_name <- decode.optional_field("orgName", "", text())
+      use server <- decode.optional_field(
+        "server",
+        "",
+        credentials.lenient_text(),
+      )
+      use account_id <- decode.optional_field(
+        "accountId",
+        "",
+        credentials.lenient_text(),
+      )
+      use org_id <- decode.optional_field(
+        "orgId",
+        "",
+        credentials.lenient_text(),
+      )
+      use email <- decode.optional_field(
+        "email",
+        "",
+        credentials.lenient_text(),
+      )
+      use org_name <- decode.optional_field(
+        "orgName",
+        "",
+        credentials.lenient_text(),
+      )
       decode.success(Account(
         OAuth(Subscription(
           access,
@@ -107,8 +350,12 @@ fn first(values: List(String)) -> String {
 
 fn profile(home: String, name: String) -> Result(Profile, String) {
   credentials.profile(home, name, {
-    use endpoint <- decode.optional_field("baseUrl", "", text())
-    use key <- decode.optional_field("apiKey", "", text())
+    use endpoint <- decode.optional_field(
+      "baseUrl",
+      "",
+      credentials.lenient_text(),
+    )
+    use key <- decode.optional_field("apiKey", "", credentials.lenient_text())
     use id <- decode.optional_field(
       "accountId",
       None,
@@ -123,7 +370,7 @@ fn profile(home: String, name: String) -> Result(Profile, String) {
       model_catalog.root(
         first([
           endpoint,
-          credentials.environment("OPENCODE_GO_BASE_URL"),
+          env.get("OPENCODE_GO_BASE_URL"),
           default_endpoint,
         ]),
       ),
@@ -149,26 +396,72 @@ pub fn org_id(account: Account) -> String {
 
 pub fn identity(account: Account) -> String {
   case account.credential {
-    Key(key) ->
-      case key {
-        "" -> ""
-        key -> credentials.fingerprint(key)
-      }
+    Key(key) -> token_identity(key)
     OAuth(v) ->
-      case v.account_id != "" && v.org_id != "" && v.account_id != v.org_id {
-        True -> v.account_id <> ":" <> v.org_id
-        False ->
-          first([
-            v.account_id,
-            v.org_id,
-            v.email,
-            case option.unwrap(v.refresh, v.access) {
-              "" -> ""
-              token -> credentials.fingerprint(token)
-            },
-          ])
+      account_identity(
+        v.account_id,
+        v.org_id,
+        v.email,
+        option.unwrap(v.refresh, v.access),
+      )
+  }
+}
+
+fn token_identity(token: String) -> String {
+  case token {
+    "" -> ""
+    token -> credentials.fingerprint(token)
+  }
+}
+
+fn account_identity(
+  account_id: String,
+  org_id: String,
+  email: String,
+  token: String,
+) -> String {
+  case account_id != "" && org_id != "" && account_id != org_id {
+    True -> account_id <> ":" <> org_id
+    False -> first([account_id, org_id, email, token_identity(token)])
+  }
+}
+
+/// Login also lists incomplete legacy rows. Presence, including an empty or
+/// malformed token, stops the refresh/access/apiKey/key fallback chain.
+pub fn login_identity(credential: Dynamic) -> String {
+  let token = first_present(credential, ["refresh", "access", "apiKey", "key"])
+  account_identity(
+    credentials.text(credential, "accountId"),
+    credentials.text(credential, "orgId"),
+    credentials.text(credential, "email"),
+    token,
+  )
+}
+
+fn first_present(credential: Dynamic, fields: List(String)) -> String {
+  case fields {
+    [] -> ""
+    [field, ..rest] ->
+      case decode.run(credential, decode.at([field], decode.dynamic)) {
+        Ok(value) -> decode.run(value, decode.string) |> result.unwrap("")
+        Error(_) -> first_present(credential, rest)
       }
   }
+}
+
+fn oauth_label(email: String, org_name: String, account_id: String) -> String {
+  case email != "" && org_name != "" {
+    True -> email <> " · " <> org_name
+    False -> first([email, org_name, account_id, "OpenCode Go"])
+  }
+}
+
+pub fn login_label(credential: Dynamic) -> String {
+  oauth_label(
+    credentials.text(credential, "email"),
+    credentials.text(credential, "orgName"),
+    credentials.text(credential, "accountId"),
+  )
 }
 
 fn order_identity(account: Account) -> String {
@@ -184,11 +477,7 @@ fn order_identity(account: Account) -> String {
 pub fn label(account: Account) -> String {
   let fallback = case account.credential {
     Key(_) -> "OpenCode Go key"
-    OAuth(v) ->
-      case v.email != "" && v.org_name != "" {
-        True -> v.email <> " · " <> v.org_name
-        False -> first([v.email, v.org_name, v.account_id, "OpenCode Go"])
-      }
+    OAuth(v) -> oauth_label(v.email, v.org_name, v.account_id)
   }
   first([account.label, fallback])
 }
@@ -251,7 +540,7 @@ fn refresh(previous: Subscription) -> Result(Subscription, String) {
     model_catalog.root(
       first([
         previous.server,
-        credentials.environment("OPENCODE_CONSOLE_SERVER"),
+        env.get("OPENCODE_CONSOLE_SERVER"),
         default_console,
       ]),
     )
@@ -272,7 +561,11 @@ fn refresh(previous: Subscription) -> Result(Subscription, String) {
           use access <- decode.field("access_token", decode.string)
           use refresh <- decode.field("refresh_token", decode.string)
           use expires <- decode.optional_field("expires_in", 3600, seconds())
-          use org <- decode.optional_field("org_id", "", text())
+          use org <- decode.optional_field(
+            "org_id",
+            "",
+            credentials.lenient_text(),
+          )
           decode.success(#(access, refresh, expires, org))
         })
         |> result.replace_error("OpenCode Go refresh response is invalid"),

@@ -1,6 +1,6 @@
 // A refresh moves a stored token, so it is checked against a local token endpoint rather than a scripted model turn.
-import albedo/harness/credentials
-import albedo/harness/google_oauth
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/google_oauth
 import gleam/dynamic/decode
 import gleam/result
 import gleam/string

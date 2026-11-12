@@ -1,3 +1,5 @@
+import albedo/harness/sdk/session_info
+
 // What a Claude request's longest-lived cache marks hold is never reported
 // by a call that reads them whole: the fade finds it in the request ledger,
 // from whichever session last wrote that head, and the E2E fixture provider
@@ -138,14 +140,14 @@ pub fn the_ledger_measures_a_head_across_sessions_test() -> Nil {
 }
 
 fn info(id: String) -> conversation.Info {
-  conversation.Info(
+  session_info.Info(
     id,
     "new session",
     "/tmp",
     "claude",
     "opus",
     types.Responses,
-    conversation.Idle,
+    session_info.Idle,
     None,
     None,
     False,

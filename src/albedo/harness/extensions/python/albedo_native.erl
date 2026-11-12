@@ -1,16 +1,16 @@
 -module(albedo_native).
 -export([
-    new_id/0,
     pack_cell/1,
+    pack_trace/1,
+    unpack_trace/1,
     unpack_cell/1, unpack_cell/2,
     elide_cell_images/1,
     inline_cell/1,
     cell_hashes/1
 ]).
-new_id() -> binary:encode_hex(crypto:strong_rand_bytes(16), lowercase).
-%% Images are journaled in the transcript row shape (albedo_images:pack_image/1).
+%% Images are journaled in the transcript row shape (albedo_image_codec:pack_image/1).
 pack_cell({ok, {outcome, Id, Status, Output, Value, Truncated, Images, Errors, Duration}}) ->
-    Packed = [albedo_images:pack_image(I) || I <- Images],
+    Packed = ['albedo@harness@sdk@image_codec':pack(I) || I <- Images],
     term_to_binary(
         {1, {ok, {outcome, Id, Status, Output, Value, Truncated, Packed, Errors, Duration}}}
     );
@@ -20,7 +20,7 @@ pack_cell(Value) ->
 elide_cell_images(Binary) ->
     case unpack_cell(Binary) of
         {ok, {ok, {outcome, Id, Status, Output, Value, Truncated, [_ | _], Errors, Duration}}} ->
-            Marked = albedo_conversation:elision_marker(Output),
+            Marked = 'albedo@harness@sdk@image_codec':elision_marker(Output),
             {ok,
                 pack_cell(
                     {ok, {outcome, Id, Status, Marked, Value, Truncated, [], Errors, Duration}}
@@ -64,10 +64,10 @@ unpack_outcome({outcome, Id, Status, Output, Value, Truncated, Images, Errors, D
     (Status =:= succeeded orelse Status =:= failed orelse Status =:= interrupted)
 ->
     %% Loaded references retain a lazy reader; opening a cell never fetches image bytes.
-    Loaded = [albedo_images:load(I, Read) || I <- Images],
+    Loaded = 'albedo@harness@sdk@image_codec':load_all(Images, Read),
     case
         {
-            albedo_images:results(Loaded),
+            Loaded,
             lists:all(fun erlang:is_binary/1, Errors),
             duration(Duration)
         }
@@ -107,4 +107,17 @@ cell_hashes(Binary) ->
             []
     catch
         _:_ -> []
+    end.
+
+%% Cell traces are versioned JSON-shaped values, not transcript inputs.
+pack_trace(Value) -> term_to_binary({1, Value}).
+
+unpack_trace(Bytes) ->
+    try binary_to_term(Bytes, [safe]) of
+        {1, #{<<"activities">> := A, <<"changes">> := C} = Trace} when is_list(A), is_list(C) ->
+            {ok, Trace};
+        _ ->
+            {error, nil}
+    catch
+        _:_ -> {error, nil}
     end.

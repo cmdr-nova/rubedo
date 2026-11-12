@@ -1,0 +1,1553 @@
+//// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
+
+import albedo/clock
+import albedo/daemon/core_settings
+import albedo/daemon/requests
+import albedo/daemon/store
+import albedo/harness/compaction
+import albedo/harness/context_limits
+import albedo/harness/extensions/python/kernel as python
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/host
+import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/model_lists
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/page
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/session_info
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
+import albedo/harness/settings/declared as declared_settings
+import albedo/harness/worktree
+import albedo/openai_api/types
+import albedo/startup
+import albedo/transfer
+import gleam/bool
+import gleam/dict.{type Dict}
+import gleam/erlang/process
+import gleam/http
+import gleam/http/request
+import gleam/http/response
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+import mist
+import sqlight
+
+pub type Context {
+  Context(
+    store: store.Store,
+    session: String,
+    kernel: python.Kernel,
+    call_id: String,
+    workspace: String,
+    /// What the session's provider takes, so a tool never hands the model
+    /// an image its next request would be refused for.
+    images: types.ImageLimits,
+  )
+}
+
+/// A host route: calls whose method starts with `namespace.` reach its handler.
+pub type Route =
+  host.Route
+
+pub type Tool {
+  Tool(
+    definition: types.Tool,
+    invoke: fn(Context, String) -> Result(Output, Failure),
+    recover: fn(Context) -> Option(Output),
+  )
+}
+
+/// Why a tool call produced no result.
+pub type Failure {
+  /// The call did not work. The model is told why and the turn continues.
+  Refused(String)
+  /// The turn ends: the host could not record what the call did, and the
+  /// model must not be invited to retry something that may already have run.
+  Fatal(String)
+}
+
+/// A tool result: text, plus images the provider shows the model beside it.
+pub type Output {
+  Output(text: String, images: List(types.Image), failed: Bool)
+}
+
+/// Build a tool output containing only text, with no images.
+pub fn text(value: String) -> Output {
+  Output(value, [], False)
+}
+
+/// `tool` run on `arguments`, with a crash answered as a refusal: an
+/// extension's bug costs the model one call rather than the turn.
+pub fn invoke(
+  tool: Tool,
+  context: Context,
+  arguments: String,
+) -> Result(Output, Failure) {
+  case protect.attempt(fn() { tool.invoke(context, arguments) }) {
+    Ok(result) -> result
+    Error(crash) ->
+      Error(Refused(
+        tool.definition.name
+        <> " crashed: "
+        <> crash
+        <> ". Its effects are unknown; inspect them before any retry.",
+      ))
+  }
+}
+
+/// `tool`'s saved result for an interrupted call, or `None` if it saved
+/// nothing or crashed looking.
+pub fn recover(tool: Tool, context: Context) -> Option(Output) {
+  case protect.attempt(fn() { tool.recover(context) }) {
+    Ok(saved) -> saved
+    Error(_) -> None
+  }
+}
+
+/// A prepared contribution. Copies borrow its resources; the runtime adopts
+/// and closes the accepted composition. Resource close callbacks must be idempotent.
+pub type Managed {
+  Managed(
+    context: String,
+    instructions: String,
+    tools: List(Tool),
+    python_modules: List(String),
+    routes: List(Route),
+    commands: List(command.Command),
+    warnings: List(String),
+    /// Hears the session's events; see `SessionEvent`.
+    observe: fn(Session, SessionEvent) -> Nil,
+    /// Asked as each turn goes, and may steer it; see `hook.Event`.
+    hook: Option(fn(hook.Event) -> hook.Verdict),
+    close: fn() -> Nil,
+    /// Hands the contribution's resources from its preparation to the
+    /// runtime; called only by the runtime, before the composition is
+    /// published. Refusal closes the entire candidate, including contributions
+    /// already adopted. A contribution without resources answers `Ok(Nil)`.
+    adopt: fn() -> Result(Nil, String),
+  )
+}
+
+/// A contribution with explicitly attached lifecycle callbacks. Copies borrow
+/// its resources; only the runtime adopts or closes the accepted composition.
+pub opaque type Owned {
+  Owned(value: Managed)
+}
+
+/// Attach adoption and close callbacks to a prepared contribution.
+/// Construction invokes neither callback. The runtime adopts the winner and
+/// closes rejected or replaced resources. `close` must be idempotent.
+pub fn owned(
+  contribution: Managed,
+  adopt: fn() -> Result(Nil, String),
+  close: fn() -> Nil,
+) -> Owned {
+  Owned(Managed(..contribution, adopt:, close:))
+}
+
+/// Host projection for composition and lifecycle integration; does not transfer
+/// ownership or change the resource's lifetime.
+pub fn owned_value(owned: Owned) -> Managed {
+  owned.value
+}
+
+/// Whom a resource allocated during session preparation belongs to: the
+/// preparation process until the runtime adopts the composition, then the
+/// runtime alone. A resource watches both from the moment it exists, so it
+/// ends with whichever goes first, and never depends on its handle reaching
+/// the runtime.
+pub opaque type PreparationOwner {
+  PreparationOwner(preparer: process.Pid, runtime: process.Pid)
+}
+
+/// The calling process preparing a composition for `runtime`.
+pub fn preparation_owner(runtime: process.Pid) -> PreparationOwner {
+  PreparationOwner(preparer: process.self(), runtime:)
+}
+
+/// The process that created this preparation owner. Resources monitor it
+/// until adoption transfers their lifetime to the runtime.
+pub fn preparer(owner: PreparationOwner) -> process.Pid {
+  owner.preparer
+}
+
+/// The runtime process that may adopt resources allocated during preparation.
+/// Resources monitor it from startup and retain that monitor after adoption.
+pub fn runtime_owner(owner: PreparationOwner) -> process.Pid {
+  owner.runtime
+}
+
+/// What a session reports to its managed extensions as it works, in order.
+/// `observe` runs inside the session actor, so it must only send and return.
+pub type SessionEvent {
+  /// A provider call of a turn succeeded.
+  CallSent(call: SentCall)
+  /// A turn ended; a cancelled one was stopped before it finished.
+  TurnEnded(cancelled: Bool)
+  /// A forced compaction rewrote the history the next turn sends.
+  Compacted
+  /// Something new reached the session: a submit, a note, a wake, or a
+  /// change of model, effort, workspace, or extensions.
+  Stirred
+  /// An idle session came back after a daemon restart, still waiting on
+  /// work that will wake it, and rebuilt its last turn call: the request it
+  /// sent, checked against that call's prefix identity, with the call's
+  /// usage. Its timing is the latest send of that prefix, the turn call or
+  /// one of the `pings` background calls that repeated it since.
+  Restored(call: SentCall, pings: Int)
+}
+
+/// One successful provider call, as it went out.
+pub type SentCall {
+  SentCall(
+    request: types.Request,
+    /// The prefix identity its request row carries.
+    prefix: requests.Prefix,
+    usage: Option(types.Usage),
+    /// Where the request asked the provider to cache.
+    marks: List(types.CacheMark),
+    /// The saved profile, endpoint, and protocol it was sent through.
+    profile: String,
+    endpoint: String,
+    protocol: types.Protocol,
+    started_ms: Int,
+    finished_ms: Int,
+  )
+}
+
+/// What a managed extension can ask of the session reporting to it.
+pub type Session {
+  Session(
+    id: String,
+    /// Sends `request` on the session's upstream as exclusive work that
+    /// never reaches the transcript or the stream; its provider request row
+    /// carries `prefix` and the kind `background`. Blocks until the call
+    /// ends and answers its usage and reply text; fails at once while
+    /// another run holds the session or its kernel is released.
+    call: fn(types.Request, requests.Prefix) ->
+      Result(compaction.Answer, String),
+    /// Asks the session to prepare its extensions again, noting `reason` in
+    /// the transcript. Answers at once; the session declines while a turn is
+    /// running, so call it again when the next one ends.
+    refresh: fn(String) -> Nil,
+    /// Whether work that will wake the session is under way: a background
+    /// job not started as a service, local or on a remote host, or an open
+    /// child (or one beneath it) in a turn or itself waiting on such a job.
+    awaited: fn() -> Bool,
+  )
+}
+
+pub type Prepared {
+  Prepared(extension: String, value: Managed)
+}
+
+/// Locally known facts about one model, read from a catalog rather than guessed.
+pub type ModelInfo {
+  ModelInfo(
+    model: String,
+    provider: String,
+    /// The window a session gets unless its cap is raised.
+    context_tokens: Option(Int),
+    /// The largest window the provider allows once the user raises the cap;
+    /// `None` when it offers nothing past `context_tokens`.
+    max_context_tokens: Option(Int),
+    max_output_tokens: Option(Int),
+    input_modalities: List(String),
+    endpoint: Option(String),
+    environment: List(String),
+    source: String,
+    efforts: List(String),
+  )
+}
+
+/// A ModelInfo with only identity filled in: the base a catalog constructor
+/// record-updates per model rather than passing dummy values for every field.
+pub fn blank_model(model: String, provider: String) -> ModelInfo {
+  ModelInfo(model, provider, None, None, None, [], None, [], "", [])
+}
+
+/// Picks the default reasoning effort: "medium" when supported, otherwise the
+/// first available tier above medium (e.g. "high", "xhigh", "max"), or the
+/// highest tier available. Models without reasoning return `None`.
+pub fn default_effort(efforts: List(String)) -> Option(String) {
+  case efforts {
+    [] -> None
+    _ ->
+      list.find(efforts, fn(e) { e == "medium" })
+      |> result.lazy_or(fn() {
+        list.find(efforts, fn(e) { e == "high" || e == "xhigh" || e == "max" })
+      })
+      |> result.lazy_or(fn() { list.last(efforts) })
+      |> option.from_result
+  }
+}
+
+pub type ModelCatalog {
+  ModelCatalog(
+    lookup: fn(String, Option(String)) -> Option(ModelInfo),
+    list: fn(String, Option(String)) -> Listing,
+    /// Refetches a file this catalog keeps besides its model list (the
+    /// models.dev download), whatever its age, and reports a failed fetch.
+    reload: Option(fn() -> Result(Nil, String)),
+  )
+}
+
+/// What a catalog lists for one provider or endpoint.
+pub type Listing {
+  /// Not this catalog's provider or endpoint.
+  Unlisted
+  /// Ids the catalog already holds.
+  Local(ids: List(String))
+  /// Ids a provider must be asked for. The host caches them under `key`,
+  /// which names everything the list depends on (endpoint, account); a
+  /// failed `fetch` returns an error, never a fallback. `fallback` shows
+  /// until the first fetch lands.
+  Remote(
+    key: String,
+    fetch: fn() -> Result(List(String), String),
+    fallback: List(String),
+  )
+}
+
+pub type ModelContext {
+  ModelContext(
+    home: String,
+    session: String,
+    profile: String,
+    provider: String,
+    model: String,
+    protocol: types.Protocol,
+    effort: Option(String),
+    /// Whether this session explicitly requested provider fast mode.
+    fast: Bool,
+    cyber_access: Option(String),
+  )
+}
+
+/// Where a session's requests go. A provider streams albedo's request types
+/// over whatever wire it speaks and explains failures the user can act on.
+pub type Upstream {
+  Upstream(
+    /// The provider base url; catalogs use it to tell shared model ids apart.
+    endpoint: String,
+    /// The shape of the replay items this upstream produces and accepts.
+    protocol: types.Protocol,
+    stream: fn(types.Request, fn(types.Event) -> types.Control) ->
+      Result(types.Turn, types.Error),
+    explain: fn(types.Error) -> Option(String),
+    /// The non-secret label of the account that served the most recent
+    /// request, when the provider has an account pool to name one from.
+    account: fn() -> Option(String),
+    /// Where this upstream marks a request's cached prefixes; empty when the
+    /// provider decides what to cache on its own.
+    cache_marks: fn(types.Request) -> List(types.CacheMark),
+    images: types.ImageLimits,
+    /// The output limit a request that names none is sent with. A provider
+    /// declares `NoCeiling`, or `ProviderCeiling` when its wire takes none;
+    /// `runtime.upstream` replaces `NoCeiling` with the model's catalogued
+    /// ceiling, or `FallbackCeiling` without one, and fills it into every
+    /// request.
+    output: OutputCeiling,
+  )
+}
+
+pub type OutputCeiling {
+  /// The model's own output ceiling, the window it shares with the prompt
+  /// when the catalogue knows one, and the catalogue that gave them.
+  ModelCeiling(tokens: Int, window: Option(Int), source: String)
+  /// No catalogue gives the model a ceiling, so requests get `output_fallback`,
+  /// clamped to the window when the catalogue knows one.
+  FallbackCeiling(window: Option(Int))
+  /// What a provider declares; a request without a limit goes without one.
+  NoCeiling
+  /// The provider applies its own output limit, so albedo fills none: it
+  /// refuses the field (the ChatGPT backend), or routes by it (OpenRouter).
+  ProviderCeiling
+}
+
+/// The output limit a request is sent with, and whether the window clamped it.
+pub type OutputLimit {
+  OutputLimit(tokens: Int, clamped: Bool)
+}
+
+/// The model's ceiling, or less when the window leaves less room after an
+/// upper bound on the prompt: providers refuse a prompt plus limit over the
+/// window. Never below `output_floor`; a prompt that close to the window is
+/// compaction's to shrink.
+pub fn output_limit(
+  tokens: Int,
+  window: Option(Int),
+  request: types.Request,
+) -> OutputLimit {
+  case output_room(window, request) {
+    Some(room) if room < tokens -> OutputLimit(room, True)
+    _ -> OutputLimit(tokens, False)
+  }
+}
+
+/// The output `window` leaves after an upper bound on `request`'s prompt,
+/// never below `output_floor`: that bound counts bytes at three a token, so a
+/// long history with images can put it past the window while the provider's
+/// count is far below, and a 1,024 floor then cut replies off mid-thinking.
+pub fn output_room(window: Option(Int), request: types.Request) -> Option(Int) {
+  use window <- option.map(window)
+  int.max(window - compaction.request_upper_bound(request), output_floor)
+}
+
+const output_floor = 32_768
+
+/// The output limit for a model no catalogue gives one: the median of
+/// models.dev's output limits (2,119 models, November 2026).
+pub const output_fallback = 65_536
+
+pub type FastMode {
+  FastAvailable(mode: String, source: String)
+  FastUnavailable(reason: String)
+  FastUnknown(reason: String)
+}
+
+pub type ModelProvider {
+  ModelProvider(
+    catalog_provider: String,
+    resolve: fn(ModelContext) -> Option(Result(Upstream, String)),
+    /// None when this adapter does not implement fast mode.
+    fast_mode: Option(fn(ModelContext) -> FastMode),
+  )
+}
+
+/// What an extension deletes when a session is deleted: its rows for the
+/// session, inside the delete's transaction.
+pub type Cleaner =
+  fn(sqlight.Connection, String) -> Result(Nil, String)
+
+pub type Plugin {
+  ContextPlugin(load: fn(String) -> Result(String, String))
+  /// A static session contribution: instructions, tools, Python modules, and
+  /// routes. `tools` may be empty, as in a module-only binding. Static
+  /// declarations must not do I/O or allocate resources. Functions stored in
+  /// them run later at their host boundary.
+  ToolPlugin(
+    instructions: String,
+    tools: List(Tool),
+    python_modules: List(String),
+    routes: List(Route),
+  )
+  /// Prepares a session snapshot with the store, session ID, and workspace.
+  /// Legacy resource allocators have only returned-value cleanup: the host
+  /// closes returned values, and a failing callback releases its allocations.
+  /// Use `OwnedManagedPlugin` for resources that must survive preparation
+  /// handoff safely. `empty()` supplies no-op lifecycle callbacks.
+  ManagedPlugin(
+    prepare: fn(store.Store, String, String) -> Result(Managed, String),
+  )
+  /// Allocates resources that watch both preparer and runtime before any
+  /// observable work. Either owner dying ends the resource before adoption.
+  /// Only the runtime may adopt it, through a bounded control call that drops
+  /// the preparer monitor and keeps the runtime monitor. Business work waits
+  /// for adoption; repeated adoption by that runtime succeeds. Some attaches
+  /// the lifecycle explicitly; None retains no resource or contribution.
+  OwnedManagedPlugin(
+    prepare: fn(PreparationOwner, store.Store, String, String) ->
+      Result(Option(Owned), String),
+  )
+  /// Session commands shared by the CLI menu and the kernel's `commands` object.
+  CommandPlugin(commands: List(command.Command))
+  CompactionPlugin(strategy: compaction.Strategy)
+  /// A layer over whichever compaction strategy is active.
+  NotesPlugin(notes: compaction.Notes)
+  /// Stored folds any compaction strategy can read through its context.
+  FoldPlugin(folds: compaction.Folds)
+  /// A catalog answers only for models and providers it actually lists.
+  ModelsPlugin(catalog: ModelCatalog)
+  /// A provider turns one tagged saved profile into its upstream.
+  ModelProviderPlugin(provider: ModelProvider)
+  /// Authenticated capability for the exact selected account; unavailable is False,
+  /// a failed verification is Error. Only Codex contributes Blue.
+  CyberAccessPlugin(check: fn(ModelContext) -> Result(Bool, String))
+  /// One authenticated account snapshot for all models in a picker page.
+  /// None is unverified metadata; never infer unsupported from a missing field.
+  CyberCatalogPlugin(
+    check: fn(ModelContext) -> Result(List(#(String, Option(Bool))), String),
+  )
+  /// A browser sign-in the daemon runs on behalf of clients.
+  LoginPlugin(login: oauth.Login)
+  /// Sign-ins named at request time, such as one per configured MCP server.
+  /// `resolve(home, provider)` is None for a provider it does not serve, and
+  /// may reach the network to describe one it does.
+  LoginResolverPlugin(
+    resolve: fn(String, String) -> Option(Result(oauth.Login, String)),
+  )
+  /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
+  /// is enabled globally.
+  ServicePlugin(service: Service)
+  /// Runs once per install after the schema transaction commits, in registry
+  /// and plugin order, before later core data migrations in `server.start`.
+  /// An extension ties its long-lived resources to the store lifetime itself,
+  /// for example with `store.stop_before_close`. The host does not roll back an
+  /// earlier successful startup if a later startup or dependency check fails.
+  StartupPlugin(start: fn(store.Store) -> Result(Nil, String))
+  /// A bounded read-only sidebar, independent of command invocation.
+  GlancePlugin(
+    read: fn(store.Store, String, String) -> Result(page.Glance, String),
+    resource_url: fn(String, String) -> String,
+  )
+  /// Human client bindings for this extension's actual command catalog.
+  ClientPlugin(commands: List(client_api.Command))
+  /// SQLite upgrades owned by this extension, applied by the host at startup.
+  MigrationPlugin(migration: Migration)
+  /// Rows this extension keeps for a session, deleted with it. Every
+  /// installed extension's runs, enabled or not: its rows still belong to the
+  /// session.
+  CleanPlugin(clean: Cleaner)
+  /// Versioned durable-state declarations, including disabled extensions.
+  TransferPlugin(adapter: transfer.Adapter)
+  /// A web search this extension answers with its own sign-in.
+  SearchPlugin(provider: web_search.Provider)
+  WorktreePlugin(provider: worktree.Provider)
+  /// An image-generation driver using this extension's own credentials.
+  ImagegenPlugin(provider: imagegen.Provider)
+  /// The settings this extension reads from its own section of
+  /// extensions.json, which the daemon lists and saves for it.
+  SettingsPlugin(declaration: settings.Declaration)
+}
+
+pub type Migration {
+  /// Applied immediately after the owning extension creates its tables.
+  SchemaMigration(apply: fn(sqlight.Connection) -> Result(Nil, String))
+  /// Applied after core data upgrades, with the same pre-upgrade backup path.
+  /// Returns the number of rows rewritten for startup reporting.
+  DataMigration(
+    name: String,
+    run: fn(store.Store, String) -> Result(Int, String),
+  )
+}
+
+/// Admission policy enforced by daemon ingress before reading the body.
+pub type Authorization {
+  DaemonToken
+  LocalAccess
+  /// The service verifies the buffered body before admitting any work.
+  SignedBody
+}
+
+/// Handles a buffered request below the extension's mount point. The live
+/// request is available for streaming responses, not for reading the body.
+pub type Service {
+  Service(
+    admission: fn(List(String), http.Method) -> Admission,
+    handle: fn(
+      Daemon,
+      List(String),
+      request.Request(BitArray),
+      request.Request(mist.Connection),
+    ) -> response.Response(mist.ResponseData),
+  )
+}
+
+pub type Admission {
+  Admission(authorization: Authorization, body_limit: Int)
+  RelayAdmission(authorization: Authorization, body_limit: Int)
+}
+
+/// What a service can reach. It serves requests outside any session, so
+/// upstreams resolve with the global extension selection.
+pub type Daemon {
+  Daemon(
+    home: String,
+    /// The daemon's serialized durable store, also used by session ledgers.
+    ledger: store.Store,
+    /// The upstream a saved profile resolves to for `model`, with `session`
+    /// naming the conversation for providers that keep per-session identity.
+    upstream: fn(String, String, String) -> Result(Upstream, String),
+    /// Catalog model ids for a provider extension and endpoint.
+    models: fn(String, Option(String)) -> List(String),
+    sessions: fn() -> List(session_info.Info),
+    searches: fn() -> Result(List(web_search.Provider), String),
+    /// Announce committed changes to clients. This does not write feature state.
+    invalidate: fn(List(String), List(String), Bool) -> Nil,
+  )
+}
+
+pub type Extension {
+  Extension(
+    name: String,
+    description: String,
+    requires: List(String),
+    plugins: List(Plugin),
+    initialise: fn(store.Store) -> Result(Nil, String),
+  )
+}
+
+pub type Summary {
+  Summary(
+    name: String,
+    description: String,
+    enabled: Bool,
+    /// The session has its own choice for this extension; otherwise it
+    /// follows the global default.
+    overridden: Bool,
+    /// What sessions without their own choice get.
+    global_enabled: Bool,
+    context: Bool,
+    tools: List(String),
+    python_modules: List(String),
+    requires: List(String),
+    plugins: List(String),
+    /// Why the daemon will not run this extension, when it quarantined it.
+    quarantined: Option(String),
+  )
+}
+
+/// An installed extension the daemon will not run, with the reason. No
+/// session selects it; it is listed so the failure is visible.
+pub type Quarantined {
+  Quarantined(name: String, description: String, reason: String)
+}
+
+/// The initialiser of an extension that keeps no tables.
+pub fn no_initialise(_ledger: store.Store) -> Result(Nil, String) {
+  Ok(Nil)
+}
+
+/// Declare an extension that loads one shipped Python module and instructions.
+/// `requires` names extension dependencies. This allocates no resources and
+/// registers no host routes or direct model tools.
+pub fn python_module(
+  name: String,
+  description: String,
+  module: String,
+  instructions: String,
+  requires: List(String),
+) -> Extension {
+  Extension(
+    name,
+    description,
+    requires,
+    [ToolPlugin(instructions, [], [module], [])],
+    no_initialise,
+  )
+}
+
+/// Install every extension, quarantining each one the daemon cannot run:
+/// a blank or repeated name, a missing requirement, an initialiser that
+/// fails or raises, or a default selection it makes invalid. The daemon
+/// starts on the rest; only storage the host owns stops it.
+pub fn install(
+  installed: List(Extension),
+  default_enabled: List(String),
+  ledger: store.Store,
+) -> Result(#(List(Extension), List(Quarantined)), String) {
+  use #(installed, rejected) <- result.map(
+    store.initialise(ledger, fn() {
+      use _ <- result.try(
+        store.query(ledger, fn(db) {
+          store.exec(
+            db,
+            "CREATE TABLE IF NOT EXISTS session_extensions(session TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),PRIMARY KEY(session,name));",
+          )
+        }),
+      )
+      let #(installed, unnamed) = distinctly_named(installed)
+      let #(installed, unstarted) = started(installed, ledger)
+      let #(installed, unmet) = satisfied(installed)
+      let #(installed, conflicting) = agreeable(installed, default_enabled)
+      let #(installed, dependents) = satisfied(installed)
+      Ok(#(
+        installed,
+        list.flatten([unnamed, unstarted, unmet, conflicting, dependents]),
+      ))
+    }),
+  )
+  let #(installed, failed) =
+    sift(installed, fn(_, extension) {
+      protect.guarded(fn() {
+        list.try_each(extension.plugins, fn(plugin) {
+          case plugin {
+            StartupPlugin(start) ->
+              startup.measure("startup " <> extension.name, fn() {
+                start(ledger)
+              })
+            _ -> Ok(Nil)
+          }
+        })
+      })
+    })
+  let #(installed, dependents) = satisfied(installed)
+  #(installed, list.flatten([rejected, failed, dependents]))
+}
+
+fn quarantined(extension: Extension, reason: String) -> Quarantined {
+  Quarantined(extension.name, extension.description, reason)
+}
+
+/// Split `installed` in order: each extension `check` accepts is kept, and
+/// each one it refuses is quarantined with the reason it gave. `check` sees
+/// what has been kept so far, since a conflict is with an earlier one.
+fn sift(
+  installed: List(Extension),
+  check: fn(List(Extension), Extension) -> Result(Nil, String),
+) -> #(List(Extension), List(Quarantined)) {
+  let #(kept, rejected) =
+    list.fold(installed, #([], []), fn(state, extension) {
+      let #(kept, rejected) = state
+      case check(kept, extension) {
+        Ok(_) -> #([extension, ..kept], rejected)
+        Error(reason) -> #(kept, [quarantined(extension, reason), ..rejected])
+      }
+    })
+  #(list.reverse(kept), list.reverse(rejected))
+}
+
+/// Extensions with a name of their own, and the ones whose name is blank,
+/// already taken by an earlier one, or a settings section the daemon owns.
+fn distinctly_named(
+  installed: List(Extension),
+) -> #(List(Extension), List(Quarantined)) {
+  let reserved = core_settings.names()
+  sift(installed, fn(kept, extension) {
+    let taken =
+      list.any(kept, fn(other: Extension) { other.name == extension.name })
+    case
+      string.trim(extension.name),
+      taken,
+      list.contains(reserved, extension.name)
+    {
+      "", _, _ -> Error("its name is blank")
+      _, True, _ -> Error("another installed extension has this name")
+      _, _, True -> Error("the daemon's own settings section has this name")
+      _, False, False -> Ok(Nil)
+    }
+  })
+}
+
+/// Extensions whose tables and schema upgrades are in place, and the ones
+/// whose initialiser failed or raised.
+fn started(
+  installed: List(Extension),
+  ledger: store.Store,
+) -> #(List(Extension), List(Quarantined)) {
+  sift(installed, fn(_, extension) {
+    store.initialise(ledger, fn() {
+      use _ <- result.try(settings_declared(extension))
+      use _ <- result.try(
+        list.try_each(extension.plugins, fn(plugin) {
+          case plugin {
+            ClientPlugin(commands) -> client_api.validate_commands(commands)
+            _ -> Ok(Nil)
+          }
+        }),
+      )
+      use _ <- result.try(extension.initialise(ledger))
+      list.try_each(extension.plugins, fn(plugin) {
+        case plugin {
+          MigrationPlugin(SchemaMigration(apply)) -> store.query(ledger, apply)
+          _ -> Ok(Nil)
+        }
+      })
+    })
+    |> result.map_error(fn(error) { "it did not install: " <> error })
+  })
+}
+
+/// Whether `extension` declares its settings in a way the daemon can serve:
+/// at most once, under its own name, each key once, with defaults its own
+/// check accepts.
+fn settings_declared(extension: Extension) -> Result(Nil, String) {
+  let declarations =
+    plugin_values([extension], fn(_, plugin) {
+      case plugin {
+        SettingsPlugin(declaration) -> Ok(declaration)
+        _ -> Error(Nil)
+      }
+    })
+  case declarations {
+    [] -> Ok(Nil)
+    [declaration] -> {
+      let keys = list.map(declaration.fields, fn(field) { field.key })
+      use <- bool.guard(
+        declaration.section != extension.name,
+        Error("its settings are declared for " <> declaration.section),
+      )
+      use <- bool.guard(
+        list.length(list.unique(keys)) != list.length(keys),
+        Error("it declares a setting twice"),
+      )
+      settings.sound(declaration)
+      |> result.map_error(fn(reason) {
+        "its settings' defaults are refused: " <> reason
+      })
+    }
+    _ -> Error("it declares its settings more than once")
+  }
+}
+
+/// The declared settings sections: the daemon's own, then each installed
+/// extension's in registry order.
+pub fn declared_settings(
+  installed: List(Extension),
+) -> List(declared_settings.Declared) {
+  list.append(
+    core_settings.declared(),
+    list.filter_map(installed, fn(extension) {
+      list.find_map(extension.plugins, fn(plugin) {
+        case plugin {
+          SettingsPlugin(declaration) ->
+            Ok(declared_settings.Declared(extension.description, declaration))
+          _ -> Error(Nil)
+        }
+      })
+    }),
+  )
+}
+
+/// Extensions whose requirements are all installed, and the ones missing
+/// one. Quarantine cascades: what an absent extension was needed for cannot
+/// run either.
+fn satisfied(
+  installed: List(Extension),
+) -> #(List(Extension), List(Quarantined)) {
+  let names = list.map(installed, fn(extension) { extension.name })
+  let unmet = fn(extension: Extension) {
+    list.filter(extension.requires, fn(name) { !list.contains(names, name) })
+  }
+  case list.partition(installed, fn(extension) { unmet(extension) == [] }) {
+    #(kept, []) -> #(kept, [])
+    #(kept, missing) -> {
+      let #(kept, cascaded) = satisfied(kept)
+      let rejected =
+        list.map(missing, fn(extension) {
+          quarantined(
+            extension,
+            "it requires "
+              <> string.join(unmet(extension), ", ")
+              <> ", which is not installed",
+          )
+        })
+      #(kept, list.append(rejected, cascaded))
+    }
+  }
+}
+
+/// Extensions the default selection can run, and the ones it cannot: a
+/// default-enabled extension whose requirement is not enabled with it, or
+/// one that conflicts with another already enabled by default.
+fn agreeable(
+  installed: List(Extension),
+  default_enabled: List(String),
+) -> #(List(Extension), List(Quarantined)) {
+  let enabled = fn(name) { list.contains(default_enabled, name) }
+  sift(installed, fn(kept, extension) {
+    use <- bool.guard(!enabled(extension.name), Ok(Nil))
+    use _ <- result.try(
+      case list.find(extension.requires, fn(name) { !enabled(name) }) {
+        Ok(missing) ->
+          Error("the default selection does not enable " <> missing)
+        Error(_) -> Ok(Nil)
+      },
+    )
+    let selection =
+      list.filter([extension, ..kept], fn(other: Extension) {
+        enabled(other.name)
+      })
+    case conflict(selection) {
+      Some(reason) -> Error("the default selection cannot have " <> reason)
+      None -> Ok(Nil)
+    }
+  })
+}
+
+/// Why these extensions cannot all be enabled at once, if they cannot.
+pub fn conflict(selected: List(Extension)) -> Option(String) {
+  let strategies =
+    plugin_values(selected, fn(_, plugin) {
+      case plugin {
+        CompactionPlugin(strategy) -> Ok(strategy)
+        _ -> Error(Nil)
+      }
+    })
+  let contributions =
+    list.flat_map(selected, fn(extension) {
+      list.map(declared(extension), Prepared(extension.name, _))
+    })
+  case
+    module_clash(contributions),
+    duplicate_capabilities(list.map(contributions, fn(item) { item.value })),
+    list.length(strategies) > 1
+  {
+    Some(reason), _, _ -> Some(reason)
+    None, True, _ -> Some("duplicate capabilities")
+    None, _, True -> Some("multiple compaction strategies")
+    None, _, _ -> None
+  }
+}
+
+/// Installed extensions' data upgrades, in registry/plugin order, not session
+/// selection order. Each migration owns its markers and transaction boundaries.
+pub fn migrate(
+  installed: List(Extension),
+  ledger: store.Store,
+  backup: String,
+) -> Result(List(#(String, Int)), String) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      MigrationPlugin(DataMigration(name, run)) -> Ok(#(name, run))
+      _ -> Error(Nil)
+    }
+  })
+  |> list.try_map(fn(migration) {
+    migration.1(ledger, backup)
+    |> result.map(fn(count) { #(migration.0, count) })
+  })
+}
+
+/// Every installed owner's transfer declarations, regardless of selection.
+pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      TransferPlugin(adapter) -> Ok(adapter)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The installed extension named `name`, if there is one.
+pub fn named(
+  installed: List(Extension),
+  name: String,
+) -> Result(Extension, Nil) {
+  list.find(installed, fn(extension) { extension.name == name })
+}
+
+/// Every plugin payload `pick` accepts across these extensions, in registry
+/// order, with the owning extension's name.
+pub fn plugin_values(
+  installed: List(Extension),
+  pick: fn(String, Plugin) -> Result(a, Nil),
+) -> List(a) {
+  installed
+  |> list.flat_map(fn(extension) {
+    extension.plugins
+    |> list.filter_map(fn(plugin) { pick(extension.name, plugin) })
+  })
+}
+
+/// A managed contribution with nothing in it, for record updates.
+pub fn empty() -> Managed {
+  Managed(
+    "",
+    "",
+    [],
+    [],
+    [],
+    [],
+    [],
+    fn(_, _) { Nil },
+    None,
+    fn() { Nil },
+    fn() { Ok(Nil) },
+  )
+}
+
+/// A static plugin's contribution, known without loading or preparing it.
+pub fn declare(plugin: Plugin) -> Option(Managed) {
+  case plugin {
+    ToolPlugin(instructions, tools, modules, routes) ->
+      Some(
+        Managed(
+          ..empty(),
+          instructions: instructions,
+          tools: tools,
+          python_modules: modules,
+          routes: routes,
+        ),
+      )
+    CommandPlugin(commands) -> Some(Managed(..empty(), commands: commands))
+    _ -> None
+  }
+}
+
+/// Host composition helper: collect static tool and command contributions.
+/// Managed preparation callbacks are not called.
+pub fn declared(extension: Extension) -> List(Managed) {
+  extension.plugins |> list.map(declare) |> option.values
+}
+
+/// The aggregate command routes are included so capability validation sees
+/// them: a plugin route cannot squat the "commands" namespace.
+pub fn contribution_routes(values: List(Managed)) -> List(Route) {
+  list.append(
+    list.flat_map(values, fn(value) { value.routes }),
+    command.routes(list.flat_map(values, fn(value) { value.commands })),
+  )
+}
+
+/// Python modules are compared by `module_clash`, which names the extensions.
+pub fn duplicate_capabilities(values: List(Managed)) -> Bool {
+  let tools =
+    values
+    |> list.flat_map(fn(value) { value.tools })
+    |> list.map(fn(tool) { tool.definition.name })
+  let commands =
+    values
+    |> list.flat_map(fn(value) { value.commands })
+    |> list.map(fn(command) { command.name })
+  tools != list.unique(tools)
+  || overlapping_routes(
+    list.map(contribution_routes(values), fn(route) { route.0 }),
+  )
+  || commands != list.unique(commands)
+}
+
+/// Host composition helper: return the first compaction strategy in the supplied
+/// extension order, or `None`. Pass the applicable enabled selection.
+pub fn compaction(installed: List(Extension)) -> Option(compaction.Strategy) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      CompactionPlugin(value) -> Ok(value)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.first
+  |> option.from_result
+}
+
+/// Every installed extension's session cleanup, in registry order.
+pub fn cleaners(installed: List(Extension)) -> List(Cleaner) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      CleanPlugin(clean) -> Ok(clean)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Every enabled notes layer, in registry order.
+pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      NotesPlugin(value) -> Ok(value)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Every enabled fold provider, in registry order.
+pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      FoldPlugin(value) -> Ok(value)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The enabled models catalogs with their extensions' names, in registry order.
+fn catalogs(installed: List(Extension)) -> List(#(String, ModelCatalog)) {
+  plugin_values(installed, fn(name, plugin) {
+    case plugin {
+      ModelsPlugin(catalog) -> Ok(#(name, catalog))
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// How long every catalog together may take to reload.
+const reload_timeout_ms = 60_000
+
+/// Refetch every saved profile's model list and every file a catalog keeps,
+/// all at once. `profiles` are the saved profiles' extensions and endpoints.
+/// The outcomes come back once per catalog in registry order, named by its
+/// extension; one still fetching at the deadline is reported as such.
+pub fn reload_catalogs(
+  installed: List(Extension),
+  profiles: List(#(String, Option(String))),
+) -> List(#(String, Result(Nil, String))) {
+  let files =
+    plugin_values(installed, fn(name, plugin) {
+      case plugin {
+        ModelsPlugin(ModelCatalog(reload: Some(reload), ..)) ->
+          Ok(#(name, reload))
+        _ -> Error(Nil)
+      }
+    })
+  // Profiles sharing a list refetch it once.
+  let lists =
+    list.filter_map(profiles, fn(profile) {
+      remote_listing(installed, profile.0, profile.1)
+    })
+    |> list.map(fn(remote) { #(#(remote.0, remote.1), remote.2) })
+    |> dict.from_list
+    |> dict.to_list
+    |> list.map(fn(entry) {
+      let #(#(owner, key), fetch) = entry
+      #(owner, fn() {
+        model_lists.refetch(owner, key, fetch) |> result.replace(Nil)
+      })
+    })
+  let reloads =
+    list.index_map(list.append(files, lists), fn(item, i) { #(i, item) })
+  let answers = process.new_subject()
+  list.each(reloads, fn(entry) {
+    let #(i, #(_, reload)) = entry
+    process.spawn_unlinked(fn() {
+      process.send(answers, #(i, result.flatten(protect.attempt(reload))))
+    })
+  })
+  let expired = process.new_subject()
+  let timer = clock.send_after(expired, reload_timeout_ms, Nil)
+  let received =
+    process.new_selector()
+    |> process.select_map(answers, Some)
+    |> process.select_map(expired, fn(_) { None })
+    |> gather(list.length(reloads), dict.new())
+  process.cancel_timer(timer)
+  let late =
+    "still fetching after " <> int.to_string(reload_timeout_ms / 1000) <> "s"
+  catalogs(installed)
+  |> list.filter_map(fn(entry) {
+    let outcomes =
+      list.filter_map(reloads, fn(reload) {
+        let #(i, #(owner, _)) = reload
+        use <- bool.guard(owner != entry.0, Error(Nil))
+        Ok(dict.get(received, i) |> result.unwrap(Error(late)))
+      })
+    case outcomes, result.partition(outcomes) {
+      [], _ -> Error(Nil)
+      _, #(_, []) -> Ok(#(entry.0, Ok(Nil)))
+      _, #(_, failed) ->
+        Ok(#(entry.0, Error(string.join(list.reverse(failed), "; "))))
+    }
+  })
+}
+
+fn gather(
+  selector: process.Selector(Option(#(Int, a))),
+  left: Int,
+  received: Dict(Int, a),
+) -> Dict(Int, a) {
+  case left {
+    0 -> received
+    _ ->
+      case process.selector_receive_forever(selector) {
+        Some(#(i, outcome)) ->
+          gather(selector, left - 1, dict.insert(received, i, outcome))
+        None -> received
+      }
+  }
+}
+
+/// The first enabled catalog that knows this model answers, with any matching
+/// `context-limits.json` cap applied as its default window.
+pub fn model_info(
+  installed: List(Extension),
+  model: String,
+  endpoint: Option(String),
+) -> Option(ModelInfo) {
+  first_answer(catalogs(installed), model, endpoint)
+}
+
+/// `model_info` with the catalog of the extension named `owner` asked first,
+/// so a profile without a base url gets its own provider's facts for an id
+/// that an earlier catalog also lists, such as Antigravity's Claude models.
+pub fn provider_model_info(
+  installed: List(Extension),
+  owner: String,
+  model: String,
+  endpoint: Option(String),
+) -> Option(ModelInfo) {
+  let #(own, others) =
+    list.partition(catalogs(installed), fn(entry) { entry.0 == owner })
+  first_answer(list.append(own, others), model, endpoint)
+}
+
+fn first_answer(
+  catalogs: List(#(String, ModelCatalog)),
+  model: String,
+  endpoint: Option(String),
+) -> Option(ModelInfo) {
+  catalogs
+  |> list.fold_until(None, fn(_, entry) {
+    case { entry.1 }.lookup(model, endpoint) {
+      Some(info) -> list.Stop(Some(with_context_limit(info, endpoint)))
+      None -> list.Continue(None)
+    }
+  })
+}
+
+fn with_context_limit(info: ModelInfo, endpoint: Option(String)) -> ModelInfo {
+  let target_endpoint = option.or(info.endpoint, endpoint)
+  case
+    context_limits.lookup_endpoint(info.provider, target_endpoint, info.model)
+  {
+    None -> info
+    Some(entry) -> {
+      let ceiling = case info.max_context_tokens, info.context_tokens {
+        Some(max), Some(ctx) -> Some(int.max(max, ctx))
+        Some(max), None -> Some(max)
+        None, Some(ctx) -> Some(ctx)
+        None, None -> None
+      }
+      let max_context = case ceiling {
+        Some(max) if max > entry.context_tokens -> Some(max)
+        _ -> None
+      }
+      ModelInfo(
+        ..info,
+        context_tokens: Some(entry.context_tokens),
+        max_context_tokens: max_context,
+        source: info.source <> "; context-limits (" <> entry.id <> ")",
+      )
+    }
+  }
+}
+
+/// The first enabled catalog that lists this provider or endpoint answers.
+fn model_names(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+) -> List(String) {
+  catalogs(installed)
+  |> list.fold_until([], fn(_, entry) {
+    case listed(entry.0, { entry.1 }.list(provider, endpoint)) {
+      [] -> list.Continue([])
+      names -> list.Stop(names)
+    }
+  })
+}
+
+/// The ids a listing from the catalog of extension `owner` shows, a remote
+/// one through the host's cache.
+pub fn listed(owner: String, listing: Listing) -> List(String) {
+  case listing {
+    Unlisted -> []
+    Local(ids) -> ids
+    Remote(key, fetch, fallback) -> model_lists.ids(owner, key, fetch, fallback)
+  }
+}
+
+/// The remote list behind a provider and endpoint, with the catalog owning it.
+fn remote_listing(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
+  catalog_provider(installed, provider)
+  |> result.try(fn(catalog_provider) {
+    catalogs(installed)
+    |> list.find_map(fn(entry) {
+      case { entry.1 }.list(catalog_provider, endpoint) {
+        Remote(key, fetch, _) -> Ok(#(entry.0, key, fetch))
+        _ -> Error(Nil)
+      }
+    })
+  })
+}
+
+/// The first plugin payload `pick` accepts in the extension named `name`.
+fn plugin_payload(
+  installed: List(Extension),
+  name: String,
+  pick: fn(Plugin) -> Result(a, Nil),
+) -> Result(a, Nil) {
+  named(installed, name)
+  |> result.try(fn(extension) { list.find_map(extension.plugins, pick) })
+}
+
+/// The model ids an extension's profiles can use at `endpoint`, from the
+/// catalogs that list its declared models.dev namespace.
+pub fn provider_model_names(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+) -> List(String) {
+  catalog_provider(installed, provider)
+  |> result.map(model_names(installed, _, endpoint))
+  |> result.unwrap([])
+}
+
+/// Whether `provider_model_names` answers without waiting on a first fetch:
+/// the first catalog that lists the provider's namespace has its ids at hand.
+pub fn provider_model_names_ready(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+) -> Bool {
+  case catalog_provider(installed, provider) {
+    Error(Nil) -> True
+    Ok(catalog_provider) ->
+      catalogs(installed)
+      |> list.find_map(fn(entry) {
+        case { entry.1 }.list(catalog_provider, endpoint) {
+          Unlisted | Local([]) -> Error(Nil)
+          Local(_) -> Ok(True)
+          Remote(key, _, _) -> Ok(model_lists.ready(entry.0, key))
+        }
+      })
+      |> result.unwrap(True)
+  }
+}
+
+/// The catalog namespace the extension named `provider` declares.
+fn catalog_provider(
+  installed: List(Extension),
+  provider: String,
+) -> Result(String, Nil) {
+  plugin_payload(installed, provider, fn(plugin) {
+    case plugin {
+      ModelProviderPlugin(value) -> Ok(value.catalog_provider)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Normalizes an endpoint url: empty or whitespace becomes `None`.
+pub fn clean_endpoint(endpoint: String) -> Option(String) {
+  case string.trim(endpoint) {
+    "" -> None
+    url -> Some(url)
+  }
+}
+
+/// The service an enabled extension mounts, if any.
+pub fn service(
+  selected: List(Extension),
+  name: String,
+) -> Result(Service, Nil) {
+  plugin_payload(selected, name, fn(plugin) {
+    case plugin {
+      ServicePlugin(service) -> Ok(service)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Every web search the extensions answer, in registry order.
+pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      SearchPlugin(provider) -> Ok(provider)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Collect worktree providers in the supplied extension order.
+/// The caller supplies the applicable enabled selection.
+pub fn worktrees(installed: List(Extension)) -> List(worktree.Provider) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      WorktreePlugin(provider) -> Ok(provider)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Image-generation drivers from the applicable active selection, in registry order.
+pub fn imagegens(installed: List(Extension)) -> List(imagegen.Provider) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      ImagegenPlugin(provider) -> Ok(provider)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Collect static sign-in declarations in the supplied extension order.
+/// Dynamic login resolvers are handled separately by `resolve_login`.
+pub fn logins(installed: List(Extension)) -> List(oauth.Login) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      LoginPlugin(login) -> Ok(login)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The sign-in a resolver names for `provider`, when no static one does.
+pub fn resolve_login(
+  installed: List(Extension),
+  home: String,
+  provider: String,
+) -> Option(Result(oauth.Login, String)) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      LoginResolverPlugin(resolve) -> Ok(resolve)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.find_map(fn(resolve) {
+    resolve(home, provider) |> option.to_result(Nil)
+  })
+  |> option.from_result
+}
+
+/// Ask the matching provider extension about Fast mode for this context.
+/// A provider without a callback reports unavailable; an absent matching
+/// provider reports unknown. The provider callback may resolve credentials.
+pub fn fast_mode(
+  installed: List(Extension),
+  context: ModelContext,
+) -> FastMode {
+  installed
+  |> list.find_map(fn(extension) {
+    case extension.name == context.provider {
+      False -> Error(Nil)
+      True ->
+        extension.plugins
+        |> list.find_map(fn(plugin) {
+          case plugin {
+            ModelProviderPlugin(provider) ->
+              Ok(case provider.fast_mode {
+                Some(check) -> check(context)
+                None ->
+                  FastUnavailable(
+                    "provider extension does not implement fast mode",
+                  )
+              })
+            _ -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> result.unwrap(FastUnknown(
+    "no enabled model provider extension handles this profile",
+  ))
+}
+
+/// Ask the matching provider's catalogue callback for per-model access facts.
+/// Return an error when no enabled provider implements the callback.
+/// An absent per-model fact means unverified, not unsupported.
+pub fn cyber_catalog(
+  installed: List(Extension),
+  context: ModelContext,
+) -> Result(List(#(String, Option(Bool))), String) {
+  installed
+  |> list.find_map(fn(item) {
+    case item.name == context.provider {
+      False -> Error(Nil)
+      True ->
+        item.plugins
+        |> list.find_map(fn(plugin) {
+          case plugin {
+            CyberCatalogPlugin(check) -> Ok(check(context))
+            _ -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> result.unwrap(Error(
+    "no enabled model provider extension verifies Daybreak Blue",
+  ))
+}
+
+/// Verify access through the matching provider callback. An absent callback
+/// returns `Ok(False)`; a callback verification error propagates.
+pub fn cyber_access(
+  installed: List(Extension),
+  context: ModelContext,
+) -> Result(Bool, String) {
+  installed
+  |> list.find_map(fn(item) {
+    case item.name == context.provider {
+      False -> Error(Nil)
+      True ->
+        item.plugins
+        |> list.find_map(fn(plugin) {
+          case plugin {
+            CyberAccessPlugin(check) -> Ok(check(context))
+            _ -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> result.unwrap(Ok(False))
+}
+
+/// Resolve an upstream through providers in the supplied extension order.
+/// The first `Some` result wins, including an error. Return an error if no
+/// provider handles the context. Resolution may perform credential I/O.
+pub fn upstream(
+  installed: List(Extension),
+  context: ModelContext,
+) -> Result(Upstream, String) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      ModelProviderPlugin(provider) -> Ok(provider.resolve)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.fold_until(
+    Error("no enabled model provider extension handles this profile"),
+    fn(_, resolve) {
+      case resolve(context) {
+        None ->
+          list.Continue(Error(
+            "no enabled model provider extension handles this profile",
+          ))
+        Some(answer) -> list.Stop(answer)
+      }
+    },
+  )
+}
+
+/// Python modules more than one extension may name: a module name is its
+/// file, so they all get the same code, which the kernel loads once. `mcp` is
+/// the binding `mcp` and `editor-mcp` both serve.
+const shared_modules = ["mcp"]
+
+/// Why these contributions cannot load together: a python module outside
+/// `shared_modules` that two of them name.
+pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
+  let named =
+    list.flat_map(contributions, fn(item) {
+      list.map(item.value.python_modules, fn(module) {
+        #(canonical_module(module), item.extension)
+      })
+    })
+    |> list.filter(fn(entry) {
+      !list.contains(list.map(shared_modules, canonical_module), entry.0)
+    })
+  list.find_map(named, fn(entry) {
+    case list.filter(named, fn(other) { other.0 == entry.0 }) {
+      [#(module, first), #(_, second), ..] ->
+        Ok(
+          "python module "
+          <> module
+          <> " comes from both "
+          <> first
+          <> " and "
+          <> second,
+        )
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}
+
+fn canonical_module(name: String) -> String {
+  case string.contains(name, ".") {
+    True -> name
+    False -> "albedo_plugins." <> name
+  }
+}
+
+fn overlapping_routes(routes: List(String)) -> Bool {
+  case routes {
+    [] -> False
+    [route, ..rest] ->
+      route == ""
+      || list.any(rest, fn(other) {
+        route == other
+        || string.starts_with(route, other <> ".")
+        || string.starts_with(other, route <> ".")
+      })
+      || overlapping_routes(rest)
+  }
+}

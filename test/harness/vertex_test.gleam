@@ -243,6 +243,15 @@ pub fn from_text_recognizes_a_service_account_key_test() -> Nil {
     ))
 }
 
+pub fn a_malformed_service_account_key_is_reported_before_any_request_test() -> Nil {
+  assert auth.access_token(auth.ServiceAccount(
+      "sa@example.com",
+      "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n",
+      "http://127.0.0.1:9/token",
+    ))
+    == Error("invalid Vertex service-account private key")
+}
+
 pub fn from_text_recognizes_a_plain_refresh_token_and_defaults_its_endpoint_test() -> Nil {
   assert auth.from_text(
       "{\"type\":\"authorized_user\",\"client_id\":\"client-id\",\"client_secret\":\"client-secret\",\"refresh_token\":\"refresh\"}",

@@ -4,6 +4,8 @@ import albedo/clock
 
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/schema
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/ids
 import albedo/openai_api
 import albedo/openai_api/replay
 import albedo/openai_api/types.{
@@ -290,7 +292,7 @@ fn add(
         None, _ -> False
       }
       let parts = case message.parts, exact {
-        Some(#(_, parts)), True -> list.map(parts, encode_value)
+        Some(#(_, parts)), True -> list.map(parts, types.encode_value)
         _, _ -> portable_parts(message, model)
       }
       Ok(push(History(..history, calls: calls), "model", parts))
@@ -356,7 +358,7 @@ fn arguments(call: types.ToolCall) -> Json {
   case json.parse(call.arguments, decode.dict(decode.string, decode.dynamic)) {
     Ok(_) ->
       json.parse(call.arguments, decode.dynamic)
-      |> result.map(encode_value)
+      |> result.map(types.encode_value)
       |> result.unwrap(json.object([]))
     Error(_) -> json.object([])
   }
@@ -529,7 +531,7 @@ fn step(input: List(Input)) -> Int {
 }
 
 fn trajectory(context: Context) -> String {
-  uuid(context.session <> ":trajectory")
+  ids.seeded_uuid(context.session <> ":trajectory")
 }
 
 fn labels(context: Context, input: List(Input)) -> Json {
@@ -549,7 +551,7 @@ fn labels(context: Context, input: List(Input)) -> Json {
 
 fn request_id(context: Context, input: List(Input)) -> String {
   "agent/"
-  <> uuid(new_request_id())
+  <> ids.seeded_uuid(ids.random_hex(16))
   <> "/"
   <> int.to_string(clock.system_ms())
   <> "/"
@@ -581,14 +583,10 @@ fn optional(
   }
 }
 
-@external(erlang, "albedo_antigravity", "encode")
-pub fn encode_value(value: Dynamic) -> Json
-
-@external(erlang, "albedo_antigravity", "session_number")
-fn session_number(seed: String) -> String
-
-@external(erlang, "albedo_antigravity", "uuid")
-fn uuid(seed: String) -> String
-
-@external(erlang, "albedo_native", "new_id")
-fn new_request_id() -> String
+/// The negative decimal session number the antigravity/hub client sends: the
+/// first 63 bits of the seed's SHA-256 after a skipped sign bit.
+pub fn session_number(seed: String) -> String {
+  let assert <<_:size(1), value:size(63), _:bits>> =
+    digest.sha256(<<seed:utf8>>)
+  "-" <> int.to_string(value)
+}

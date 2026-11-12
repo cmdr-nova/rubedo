@@ -1,9 +1,9 @@
 //// Bounded, read-only observations of an already prepared provider request.
 //// This module never prepares history, invokes tools, or calls a provider.
 
-import albedo/daemon/message_content as events
 import albedo/daemon/usage
 import albedo/harness/compaction as context_size
+import albedo/harness/sdk/message_content as events
 import albedo/openai_api/request as provider_request
 import albedo/openai_api/types
 import gleam/int

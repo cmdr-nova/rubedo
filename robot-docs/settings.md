@@ -20,13 +20,13 @@ Conditional patches require `If-Match`. A missing precondition returns
 read projections, including secret-presence information.
 [`settings.declared`](../src/albedo/harness/settings/declared.gleam) handles
 declared extension settings. Provider validation belongs to
-[daemon configuration](../src/albedo/daemon/configuration.gleam). Do not assume
+[SDK profile decoding](../src/albedo/harness/sdk/profiles.gleam). Do not assume
 every provider setting is a secret or that a presence indicator returns the
 credential value.
 
 ## Typed extension updates
 
-[`settings.update`](../src/albedo/harness/settings.gleam) changes one
+[`settings.update`](../src/albedo/harness/sdk/settings.gleam) changes one
 `extensions.json` section using its existing `Section(a)`, an encoder
 `fn(a) -> List(settings.Edit)`, and a callback `fn(a) -> Result(a, String)`. Use
 `load_section` to read the same declaration. A missing document or section uses

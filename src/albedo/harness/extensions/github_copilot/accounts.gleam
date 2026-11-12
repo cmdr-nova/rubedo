@@ -2,18 +2,22 @@
 //// Selection remembers only for model requests; listing uses discovery access.
 
 import albedo/clock
-import albedo/harness/credentials
 import albedo/harness/extensions/github_copilot/wire
-import albedo/harness/http
-import albedo/harness/oauth
-import albedo/harness/rotation
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/env
+import albedo/harness/sdk/http
+import albedo/harness/sdk/memo
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -210,7 +214,10 @@ pub fn discovery(home: String, endpoint: String) -> Result(Access, String) {
 }
 
 pub fn expire(access: Access) -> Nil {
-  forget(fingerprint(github_token(credentials.value(access.account))))
+  memo.remove(
+    sessions(),
+    fingerprint(github_token(credentials.value(access.account))),
+  )
 }
 
 pub fn mark(
@@ -285,24 +292,165 @@ pub fn headers(token: String, github: Bool) -> List(#(String, String)) {
   ]
 }
 
+/// GitHub's API host for the Copilot token and entitlement lookups, and its
+/// web host for device sign-in. Both are read from the environment on each
+/// use so a test can point a running daemon at a local server.
+fn github_api() -> String {
+  override("COPILOT_GITHUB_API", "https://api.github.com")
+}
+
+fn github_web() -> String {
+  override("COPILOT_GITHUB_WEB", "https://github.com")
+}
+
+fn override(name: String, default: String) -> String {
+  case env.get(name) {
+    "" -> default
+    value -> model_catalog.root(value)
+  }
+}
+
+/// copilot.vim's public GitHub OAuth app: the device flow GitHub allows for a
+/// Copilot client, borrowed the way every third-party client borrows one.
+const client_id = "Iv1.b507a08c87ecfe98"
+
+/// GitHub's device sign-in. It is built when a sign-in starts, so the web
+/// host override is read then.
+pub fn device_flow() -> oauth.DeviceFlow {
+  oauth.DeviceFlow(
+    server: github_web(),
+    code_path: "/login/device/code",
+    token_path: "/login/oauth/access_token",
+    payload: oauth.Form(
+      code: [#("client_id", client_id), #("scope", "read:user")],
+      token: [
+        #("client_id", client_id),
+        #("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+      ],
+    ),
+    headers: [
+      #("accept", "application/json"),
+      #("user-agent", wire.identity.editor_version),
+    ],
+    progress: "Waiting for authorization in your browser…",
+    instructions: fn(code, _url) {
+      "Confirm code "
+      <> code
+      <> " in your browser, then authorize GitHub Copilot."
+    },
+    credential: device_credential,
+  )
+}
+
+/// A GitHub token is only worth storing if the account can chat: OAuth itself
+/// succeeds for any GitHub account. A failed entitlement lookup is not a
+/// denial, so only an explicit `chat_enabled: false` blocks the sign-in.
+fn device_credential(
+  token: Dict(String, Dynamic),
+) -> Result(Dict(String, Dynamic), String) {
+  let access = field(token, "access_token", decode.string, "")
+  let user = copilot_user(access) |> result.unwrap(dict.new())
+  case field(user, "chat_enabled", decode.bool, True) {
+    False -> Error(entitlement_error(user))
+    True -> Ok(oauth_credential(access, user))
+  }
+}
+
+fn entitlement_error(user: Dict(String, Dynamic)) -> String {
+  case field(user, "can_signup_for_limited", decode.bool, False) {
+    True ->
+      "This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at "
+      <> "https://github.com/features/copilot/plans and connect again."
+    False ->
+      "This GitHub account has no GitHub Copilot access; it needs an active Copilot "
+      <> "subscription or a seat from an organization."
+  }
+}
+
+/// The stored credential for a GitHub token and its entitlement record,
+/// which is empty when the lookup failed.
+fn oauth_credential(
+  access: String,
+  user: Dict(String, Dynamic),
+) -> Dict(String, Dynamic) {
+  let login = field(user, "login", decode.string, "")
+  let #(id, label) = case login {
+    "" -> #(fingerprint(access), "GitHub Copilot")
+    _ -> #(login, login)
+  }
+  let api =
+    field(user, "endpoints", decode.at(["api"], decode.string), "")
+    |> model_catalog.root
+  [
+    #("type", "oauth"),
+    #("access", access),
+    #("accountId", id),
+    #("login", login),
+    #("label", label),
+    ..case api {
+      "" -> []
+      _ -> [#("endpointsApi", api)]
+    }
+  ]
+  |> list.map(fn(entry) { #(entry.0, dynamic.string(entry.1)) })
+  |> dict.from_list
+}
+
+/// The signed-in account's Copilot entitlement record, or an error when it
+/// could not be fetched or was not a JSON object.
+fn copilot_user(access: String) -> Result(Dict(String, Dynamic), Nil) {
+  case
+    http.get(
+      github_api() <> "/copilot_internal/user",
+      headers(access, True),
+      http.Timeouts(10_000, 5000),
+    )
+  {
+    Ok(#(200, body)) ->
+      json.parse_bits(body, decode.dict(decode.string, decode.dynamic))
+      |> result.replace_error(Nil)
+    _ -> Error(Nil)
+  }
+}
+
+fn field(
+  values: Dict(String, Dynamic),
+  name: String,
+  decoder: decode.Decoder(value),
+  default: value,
+) -> value {
+  dict.get(values, name)
+  |> result.try(fn(value) {
+    decode.run(value, decoder) |> result.replace_error(Nil)
+  })
+  |> result.unwrap(default)
+}
+
+/// Minted Copilot session tokens by GitHub token fingerprint. They live in
+/// memory only, so a restart mints again.
+fn sessions() -> memo.Memo(Session) {
+  let decoder = {
+    use token <- decode.field(1, decode.string)
+    use endpoint <- decode.field(2, decode.string)
+    decode.success(Session(token, endpoint))
+  }
+  memo.new("github_copilot/sessions", decoder)
+}
+
 fn token(github: String) -> Result(Session, String) {
   case github {
     "" -> Error("This GitHub Copilot account has no GitHub token; run /login")
     _ ->
-      case cached(fingerprint(github)) {
-        Some(value) -> Ok(value)
-        None -> mint(github)
+      case memo.get(sessions(), fingerprint(github)) {
+        Ok(value) -> Ok(value)
+        Error(Nil) -> mint(github)
       }
   }
 }
 
 fn mint(github: String) -> Result(Session, String) {
-  let base = case credentials.environment("COPILOT_GITHUB_API") {
-    "" -> "https://api.github.com"
-    value -> model_catalog.root(value)
-  }
   use #(status, body) <- result.try(http.get(
-    base <> "/copilot_internal/v2/token",
+    github_api() <> "/copilot_internal/v2/token",
     headers(github, True),
     http.Timeouts(10_000, 5000),
   ))
@@ -354,7 +502,7 @@ fn mint(github: String) -> Result(Session, String) {
               "" -> default_endpoint
               endpoint -> endpoint
             })
-          remember(fingerprint(github), value, expires)
+          memo.put_until(sessions(), fingerprint(github), value, until: expires)
           Ok(value)
         }
       }
@@ -362,10 +510,15 @@ fn mint(github: String) -> Result(Session, String) {
     401 -> Error("GitHub rejected this token; run /login to sign in again")
     403 | 404 -> {
       let value = Session(github, default_endpoint)
-      remember(fingerprint(github), value, clock.system_ms() + 300_000)
+      memo.put_until(
+        sessions(),
+        fingerprint(github),
+        value,
+        until: clock.system_ms() + 300_000,
+      )
       Ok(value)
     }
-    _ -> Error(failure("GitHub Copilot token exchange", status, body))
+    _ -> Error(http.failure("GitHub Copilot token exchange", status, body))
   }
 }
 
@@ -378,17 +531,10 @@ fn number() -> decode.Decoder(Int) {
   ])
 }
 
-@external(erlang, "albedo_provider", "fingerprint")
-fn fingerprint(value: String) -> String
-
-@external(erlang, "albedo_github_copilot", "cached_session")
-fn cached(id: String) -> Option(Session)
-
-@external(erlang, "albedo_github_copilot", "remember_session")
-fn remember(id: String, value: Session, expires: Int) -> Nil
-
-@external(erlang, "albedo_github_copilot", "forget_session")
-fn forget(id: String) -> Nil
-
-@external(erlang, "albedo_http", "failure")
-fn failure(action: String, status: Int, body: BitArray) -> String
+// Preserve the account IDs and cache keys used by existing Copilot credentials.
+fn fingerprint(value: String) -> String {
+  case value {
+    "" -> ""
+    _ -> rotation.key_label(value)
+  }
+}

@@ -1,6 +1,7 @@
 //// Zen's profile/environment credentials, independent of model lane selection.
 
-import albedo/harness/credentials
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/env
 import albedo/openai_api/catalog
 import gleam/dynamic/decode
 import gleam/result
@@ -35,7 +36,7 @@ pub fn access(
 }
 
 fn environment(name: String) -> String {
-  credentials.environment(name) |> string.trim
+  env.get(name) |> string.trim
 }
 
 fn base_url(value: String) -> String {

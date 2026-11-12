@@ -5,8 +5,8 @@
 //// request reaches the builder with the inputs that broke pairing here; the
 //// fold damage this repairs is only visible at the request boundary.
 
-import albedo/daemon/message_content
 import albedo/daemon/tool_results
+import albedo/harness/sdk/message_content
 import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/json

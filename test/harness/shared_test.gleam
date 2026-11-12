@@ -2,7 +2,7 @@
 //// handle must fail loudly rather than answer a stale value; neither shows
 //// through the daemon's behaviour until memory or a wrong catalog does.
 
-import albedo/harness/protect
+import albedo/harness/sdk/protect
 import albedo/shared
 import gleam/int
 import gleam/list

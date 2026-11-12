@@ -4,10 +4,11 @@
 //// process environment. The handles and message numbers the session uses
 //// are in `refs`.
 
-import albedo/daemon/mail
+import albedo/clock
+
 import albedo/daemon/store
-import albedo/daemon/usage
 import albedo/harness/extensions/discord/refs
+import albedo/harness/sdk/mail
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/json
@@ -365,7 +366,7 @@ pub fn create(
               sqlight.text(name),
               sqlight.text(token),
               sqlight.text(owner_id),
-              sqlight.int(usage.now()),
+              sqlight.int(clock.system_ms()),
             ],
           ),
         )
@@ -615,7 +616,7 @@ pub fn allow(
           sqlight.text(bot),
           sqlight.text(user_id),
           sqlight.nullable(sqlight.text, name),
-          sqlight.int(usage.now()),
+          sqlight.int(clock.system_ms()),
         ],
       ),
     )
@@ -724,7 +725,7 @@ pub fn refuse(
         sqlight.text(user_id),
         sqlight.text(username),
         sqlight.text(text_scalars.take(content, 200)),
-        sqlight.int(usage.now()),
+        sqlight.int(clock.system_ms()),
       ],
     ),
   )

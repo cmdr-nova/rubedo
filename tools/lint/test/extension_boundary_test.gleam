@@ -1,0 +1,172 @@
+//// Parses real imports and attributes to catch boundary visitor regressions.
+//// Daemon scenarios cannot exercise lint policy or native-file indexing.
+
+import albedo_lint/index
+import albedo_lint/rules/extension_cross_import
+import albedo_lint/rules/extension_daemon_import
+import albedo_lint/rules/extension_external
+import albedo_lint/rules/extension_harness_import
+import argv
+import glance
+import gleam/dict
+import gleam/list
+import glinter/rule
+import simplifile
+
+pub fn main() {
+  let assert [root] = argv.load().arguments
+  let directory = root <> "/src/albedo/harness/extensions/alpha/nested"
+  let assert Ok(_) = simplifile.create_directory_all(directory)
+  let assert Ok(_) =
+    simplifile.write(directory <> "/alpha_native.erl", "-module(alpha_native).")
+  let other = root <> "/src/albedo/harness/extensions/beta"
+  let assert Ok(_) = simplifile.create_directory_all(other)
+  let assert Ok(_) =
+    simplifile.write(other <> "/beta_native.erl", "-module(beta_native).")
+  let sdk = root <> "/src/albedo/harness/sdk"
+  let assert Ok(_) = simplifile.create_directory_all(sdk)
+  let assert Ok(_) =
+    simplifile.write(sdk <> "/sdk_native.erl", "-module(sdk_native).")
+  let indexed = index.build(root)
+  let assert Ok("alpha") = dict.get(indexed.native_owners, "alpha_native")
+  let assert Ok("beta") = dict.get(indexed.native_owners, "beta_native")
+  let assert Error(_) = dict.get(indexed.native_owners, "sdk_native")
+
+  check(
+    root,
+    extension_daemon_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/daemon/mail",
+    1,
+  )
+  check(
+    root,
+    extension_daemon_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/daemon/store\nimport albedo/daemon/http_api",
+    0,
+  )
+  check(
+    root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/runtime/catalog\nimport albedo/harness/runtime/preparation",
+    2,
+  )
+  check(
+    root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/compaction\nimport albedo/harness/cache_ttl\nimport albedo/harness/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/extension/selection",
+    0,
+  )
+  check(
+    root,
+    extension_cross_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/extensions/beta/helper",
+    1,
+  )
+  check(
+    root,
+    extension_cross_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/extensions/alpha/nested/helper\nimport albedo/harness/sdk/http",
+    0,
+  )
+  check(
+    root,
+    extension_cross_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/extensions/models/catalogue\nimport albedo/harness/extensions/lcm/core\nimport albedo/harness/extensions/lcm/graph\nimport albedo/harness/extensions/rolling/strategy\nimport albedo/harness/extensions/python/jobs\nimport albedo/harness/extensions/python/resources\nimport albedo/harness/extensions/memory/linked",
+    0,
+  )
+  check(
+    root,
+    extension_cross_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/extensions/models/extension\nimport albedo/harness/extensions/python/kernel\nimport albedo/harness/extensions/rolling/extension",
+    3,
+  )
+  check(
+    root,
+    extension_external.rule,
+    "alpha/imports.gleam",
+    "@external(erlang, \"erlang\", \"system_time\")\npub fn now() -> Int",
+    1,
+  )
+  check(
+    root,
+    extension_external.rule,
+    "alpha/imports.gleam",
+    "@external(erlang, \"beta_native\", \"run\")\npub fn run() -> Nil",
+    1,
+  )
+  check(
+    root,
+    extension_external.rule,
+    "alpha/imports.gleam",
+    "@external(erlang, \"sdk_native\", \"run\")\npub fn run() -> Nil",
+    1,
+  )
+  check(
+    root,
+    extension_external.rule,
+    "alpha/imports.gleam",
+    "@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil",
+    0,
+  )
+  check(
+    root,
+    extension_external.rule,
+    "alpha/imports.gleam",
+    "@external(javascript, \"other\", \"run\")\npub fn run() -> Nil",
+    0,
+  )
+  list.each(
+    [
+      extension_daemon_import.rule,
+      extension_harness_import.rule,
+      extension_cross_import.rule,
+      extension_external.rule,
+    ],
+    fn(make_rule) {
+      check(
+        root,
+        make_rule,
+        "../sdk/host.gleam",
+        "import albedo/daemon/mail\nimport albedo/harness/context_limits\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"erlang\", \"system_time\")\npub fn now() -> Int",
+        0,
+      )
+    },
+  )
+  let source =
+    "import albedo/daemon/mail as mailbox\nimport albedo/harness/runtime/catalog.{type Catalog}\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil"
+  let assert Ok(_) = simplifile.create_directory_all(root <> "/test")
+  let assert Ok(_) = simplifile.write(root <> "/test/copy.gleam", source)
+  let assert Ok(_) = simplifile.write(other <> "/copy.gleam", source)
+  list.each(
+    [
+      extension_daemon_import.rule,
+      extension_harness_import.rule,
+      extension_cross_import.rule,
+      extension_external.rule,
+    ],
+    fn(make_rule) { check(root, make_rule, "alpha/imports.gleam", source, 1) },
+  )
+}
+
+fn check(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  relative: String,
+  source: String,
+  count: Int,
+) {
+  let file = root <> "/src/albedo/harness/extensions/" <> relative
+  let assert Ok(_) = simplifile.write(file, source)
+  let indexed = index.build(root)
+  let assert Ok(module) = glance.module(source)
+  let errors = rule.run_on_module(make_rule(indexed), module, source)
+  let assert True = list.length(errors) == count
+}

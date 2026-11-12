@@ -2,7 +2,7 @@
 %% kernel is attached. Mirrors albedo_output.read_window for a finished job
 %% (test/harness/job_window_test.py pages one file through both).
 -module(albedo_job_window).
--export([read/6, window/6, decode/1, listing/1]).
+-export([read/6, window/6, listing/1]).
 
 -define(PREVIEW, 65536).
 

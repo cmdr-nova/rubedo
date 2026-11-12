@@ -7,19 +7,20 @@
 //// its reasoning efforts included, and the picker lists the chat models the
 //// API itself publishes.
 
-import albedo/harness/extension
 import albedo/harness/extensions/mistral/accounts
+import albedo/harness/extensions/mistral/sign_in
 import albedo/harness/extensions/mistral/wire
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/key_accounts
-import albedo/harness/oauth
-import albedo/harness/rotation
-import albedo/harness/settings
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import gleam/bool
-import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -56,7 +57,7 @@ pub fn login() -> oauth.Login {
     "mints an api key for your mistral account",
     oauth.Model,
     provider_name,
-    oauth.Device(native_device_start),
+    oauth.Device(sign_in.device_start),
     fn(_) { Ok("") },
     fn(_, _, _) { Error("Mistral uses browser sign-in") },
     account,
@@ -185,33 +186,19 @@ fn list_models(
   }
 }
 
-@external(erlang, "albedo_mistral", "device_start")
-fn native_device_start() -> Result(
-  #(
-    String,
-    String,
-    fn(fn(String) -> Nil) -> Result(Dict(String, Dynamic), String),
-  ),
-  String,
-)
-
 /// How /login names a saved key: its label, else its masked key.
 fn account(credential: Dynamic) -> oauth.Account {
-  case credential_text(credential, "apiKey") {
+  case credentials.text(credential, "apiKey") {
     "" -> oauth.Account("", "invalid Mistral account", "", False)
     key -> {
       let id = rotation.key_label(key)
-      let label = case credential_text(credential, "label") {
+      let label = case credentials.text(credential, "label") {
         "" -> id
         label -> label
       }
       oauth.Account(id, label, "", oauth.selected(credential))
     }
   }
-}
-
-fn credential_text(credential: Dynamic, field: String) -> String {
-  decode.run(credential, decode.at([field], decode.string)) |> result.unwrap("")
 }
 
 fn listing(home: String, endpoint: String) -> Result(String, Nil) {

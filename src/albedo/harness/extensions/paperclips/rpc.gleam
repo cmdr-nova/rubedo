@@ -4,7 +4,7 @@
 
 import albedo/daemon/store
 import albedo/harness/extensions/paperclips/ledger as paperclips
-import albedo/harness/rpc
+import albedo/harness/sdk/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

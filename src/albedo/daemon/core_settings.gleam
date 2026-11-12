@@ -4,7 +4,7 @@
 
 import albedo/daemon/family
 import albedo/harness/repetition
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import albedo/harness/settings/declared
 import gleam/list
 

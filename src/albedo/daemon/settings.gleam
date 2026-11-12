@@ -1,6 +1,6 @@
 //// Daemon-owned persisted settings. Wire values are decoded before mutation.
 
-import albedo/harness/oauth
+import albedo/harness/sdk/oauth
 import albedo/harness/settings/declared
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

@@ -4,11 +4,12 @@
 //// session id, so a title shared by two unrelated sessions cannot misdirect.
 
 import albedo/clock
+import albedo/harness/sdk/session_identity.{Address, Here, Member, Stub, There} as identity
 
 import albedo/daemon/operations
 import albedo/daemon/store
 import albedo/daemon/usage
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/int
@@ -18,15 +19,8 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub type Member {
-  Member(
-    session: String,
-    parent: String,
-    name: String,
-    depth: Int,
-    closed: Bool,
-  )
-}
+pub type Member =
+  identity.Member
 
 pub type Facts {
   Facts(
@@ -467,9 +461,8 @@ pub fn closed(db: store.Store, session: String) -> Result(Bool, String) {
   }
 }
 
-pub type Address {
-  Address(session: String, name: String)
-}
+pub type Address =
+  identity.Address
 
 /// Who `to` means when `caller` says it: "parent", a session id, or the name
 /// of a child, a sibling, or the parent, searched in that order.
@@ -547,23 +540,14 @@ pub fn resolve(
 
 /// A relative of a session that lives on another daemon: who it is to the
 /// session, the daemon (`peer`, its identity) and the host it runs on.
-pub type Stub {
-  Stub(
-    member: String,
-    relation: String,
-    name: String,
-    peer: String,
-    host: String,
-  )
-}
+pub type Stub =
+  identity.Stub
 
 /// Where `to` lives when `caller` says it: a session here, or one on another
 /// daemon, named by a stub a move left (`family_remote`) or by a letter it
 /// wrote from there (`mail_remote`).
-pub type Destination {
-  Here(Address)
-  There(Address, peer: String, host: String)
-}
+pub type Destination =
+  identity.Destination
 
 /// `resolve`, then the caller's relatives and correspondents on other daemons.
 pub fn locate(

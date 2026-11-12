@@ -2,8 +2,9 @@
 import albedo/daemon/conversation
 import albedo/daemon/migrations/session_titles
 import albedo/daemon/store
-import albedo/daemon/transcript
 import albedo/harness/runtime
+import albedo/harness/sdk/session_info
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{None, Some}
@@ -17,14 +18,14 @@ fn temporary_database() -> String
 fn cleanup(path: String) -> Nil
 
 fn session(id: String) -> conversation.Info {
-  conversation.Info(
+  session_info.Info(
     id,
     "new session",
     "/tmp",
     "provider",
     "model",
     types.Responses,
-    conversation.Idle,
+    session_info.Idle,
     None,
     None,
     False,
@@ -43,14 +44,14 @@ pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
       ledger,
       "session",
       [types.User("earlier title"), types.Assistant("not the title")],
-      conversation.Model,
+      session_info.Model,
     )
   let assert Ok(_) =
     conversation.commit(
       ledger,
       "session",
       [types.User("  latest\naccepted 👩‍💻  ")],
-      conversation.Model,
+      session_info.Model,
     )
   let assert Ok(_) =
     conversation.commit(
@@ -60,7 +61,7 @@ pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
         types.Assistant("must not replace it"),
         types.ToolOutput("call", "output", []),
       ],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert Ok([before]) = conversation.list(ledger)
   before.title |> should.equal("latest accepted 👩‍💻")
@@ -97,14 +98,14 @@ pub fn migration_recovers_placeholder_titles_and_activity_order_test() -> Nil {
       ledger,
       "second",
       [types.User("older prompt")],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert Ok(_) =
     conversation.commit(
       ledger,
       "first",
       [types.User("newest prompt")],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert Ok(_) =
     store.query(ledger, fn(db) {
@@ -138,7 +139,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
       ledger,
       "timestamped",
       [types.User("legacy")],
-      conversation.Idle,
+      session_info.Idle,
     )
 
   // Recreate the legacy transcript shape. Migration adds a nullable column and
@@ -167,7 +168,7 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
 
   let new_inputs = [types.User("current"), types.Assistant("answer")]
   let assert Ok(timestamp) =
-    conversation.commit(ledger, "timestamped", new_inputs, conversation.Idle)
+    conversation.commit(ledger, "timestamped", new_inputs, session_info.Idle)
   let assert True = timestamp > 1_000_000_000_000
   let assert Ok(entries) = conversation.load_entries(ledger, "timestamped")
   entries

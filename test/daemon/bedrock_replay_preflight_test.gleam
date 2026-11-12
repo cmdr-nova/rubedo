@@ -2,6 +2,8 @@
 //// from producing native history. A fake runtime provider and explicit home
 //// exercise the real queue/configuration boundaries without auth or HTTP.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/active_output
 import albedo/daemon/conversation
 import albedo/daemon/event_buffer
@@ -15,12 +17,12 @@ import albedo/daemon/session_state
 import albedo/daemon/session_switch
 import albedo/daemon/store
 import albedo/daemon/tool_progress
-import albedo/daemon/transcript
 import albedo/daemon/turn
-import albedo/harness/extension
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/erlang/process
 import gleam/json
@@ -133,14 +135,14 @@ fn fake_provider() -> extension.Extension {
 
 fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
   let info =
-    conversation.Info(
+    session_info.Info(
       "child",
       "fixture",
       home,
       "converse",
       origin,
       types.ChatCompletions,
-      conversation.Idle,
+      session_info.Idle,
       None,
       None,
       False,
@@ -149,7 +151,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.create(ledger, info)
   let assert Ok(_) =
-    conversation.create(ledger, conversation.Info(..info, id: "parent"))
+    conversation.create(ledger, session_info.Info(..info, id: "parent"))
   session_state.State(
     title_job: None,
     title_revision: 0,
@@ -247,7 +249,7 @@ fn remember(
       runtime.ledger(state.host),
       state.info.id,
       inputs,
-      conversation.Idle,
+      session_info.Idle,
       Some(state.info.provider),
     )
   session_history.remember_response(state, inputs, timestamp, None)
@@ -366,7 +368,7 @@ pub fn blue_rename_skips_capability_lookup_and_preserves_saved_intent_test() -> 
   use home <- with_home
   use original <- fixture(home)
   let info =
-    conversation.Info(
+    session_info.Info(
       ..original.info,
       id: "blue-unrelated-rename",
       cyber_access: Some("daybreak_blue"),
@@ -390,7 +392,7 @@ pub fn busy_blue_switch_clears_intent_for_same_and_changed_model_test() -> Nil {
   use original <- fixture(home)
   list.each([origin, target], fn(model) {
     let info =
-      conversation.Info(
+      session_info.Info(
         ..original.info,
         id: "blue-" <> model,
         cyber_access: Some("daybreak_blue"),
@@ -438,7 +440,7 @@ pub fn untyped_and_plaintext_history_accept_cross_model_and_other_modes_are_unch
     let same_profile =
       session_state.State(
         ..state,
-        info: conversation.Info(..state.info, provider: profile),
+        info: session_info.Info(..state.info, provider: profile),
         history: Some(
           list.map(entries, fn(entry) {
             transcript.Entry(..entry, provider: Some(profile))

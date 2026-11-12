@@ -22,7 +22,9 @@ import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/store
 import albedo/daemon/transfers
-import albedo/harness/settings
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -74,11 +76,11 @@ pub fn send(
   from: String,
   to: String,
   body: String,
-  kind: mail.Kind,
-) -> Result(mail.Receipt, String) {
+  kind: mail_value.Kind,
+) -> Result(mail_value.Receipt, String) {
   use destination <- result.try(family.locate(db, from, to))
   case destination {
-    family.Here(address) ->
+    identity.Here(address) ->
       case moved_to(db, address.session) {
         None -> mail.send_to(db, from, address, body, kind)
         Some(#(peer, host)) -> {
@@ -97,7 +99,7 @@ pub fn send(
           receipt(db, letter.id, address)
         }
       }
-    family.There(address, peer, host) -> {
+    identity.There(address, peer, host) -> {
       use _ <- result.try(mail.check(body, Some(from), address.session))
       let letter =
         Wire(
@@ -118,18 +120,21 @@ pub fn send(
 fn receipt(
   db: store.Store,
   id: String,
-  address: family.Address,
-) -> Result(mail.Receipt, String) {
+  address: identity.Address,
+) -> Result(mail_value.Receipt, String) {
   use forwarding <- result.map(mail.forwarding_text(db, id))
-  mail.Receipt(id, address.session, address.name, "queued", forwarding)
+  mail_value.Receipt(id, address.session, address.name, "queued", forwarding)
 }
 
 /// A letter the dispatcher found for a moved session: one from a session
 /// here is pushed to where it moved; False for anything else, which the
 /// caller refuses as before.
-pub fn forward(db: store.Store, letter: mail.Letter) -> Bool {
+pub fn forward(db: store.Store, letter: mail_value.Letter) -> Bool {
   let agent = case letter.kind {
-    mail.Task | mail.RequestLetter | mail.Message | mail.Answer(_) -> True
+    mail_value.Task
+    | mail_value.RequestLetter
+    | mail_value.Message
+    | mail_value.Answer(_) -> True
     _ -> False
   }
   case agent, letter.sender {
@@ -152,7 +157,7 @@ pub fn forward(db: store.Store, letter: mail.Letter) -> Bool {
   }
 }
 
-fn wire(letter: mail.Letter, sender: String) -> Wire {
+fn wire(letter: mail_value.Letter, sender: String) -> Wire {
   Wire(
     letter.id,
     letter.recipient,
@@ -468,7 +473,7 @@ fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
           letter.sender,
           letter.recipient,
           name,
-          mail.kind_name(mail.Message),
+          mail.kind_name(mail_value.Message),
           body,
         )
       case admit_here(db, peer, host, back) {
@@ -553,7 +558,7 @@ fn admit_here(
         False -> None
       }
       let stored =
-        mail.Letter(
+        mail_value.Letter(
           letter.id,
           letter.recipient,
           sender,
@@ -568,7 +573,7 @@ fn admit_here(
             use inserted <- result.try(mail.insert(
               connection,
               stored,
-              mail.Inbox,
+              mail_value.Inbox,
             ))
             case inserted, local {
               True, False ->
@@ -590,7 +595,9 @@ fn admit_here(
       case inserted {
         Ok(True) -> {
           let _ =
-            mail.deliver(mail.Letter(..stored, sender: Some(letter.sender)))
+            mail.deliver(
+              mail_value.Letter(..stored, sender: Some(letter.sender)),
+            )
           Ok(Nil)
         }
         Ok(False) -> Error(Full)

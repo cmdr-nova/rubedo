@@ -12,7 +12,7 @@ admits `GET /extensions/proxy/v1/models` and
 `POST /extensions/proxy/v1/chat/completions`. The default admission requires the
 daemon token. If `ALBEDO_PROXY_ALLOW_ANONYMOUS` is exactly `1`, these routes use
 local access instead, as defined by
-[`allow_anonymous`](../src/albedo/harness/extensions/proxy/albedo_proxy.erl).
+[`allow_anonymous`](../src/albedo/harness/extensions/proxy/extension.gleam).
 
 The models response names entries as `<profile>/<model>`. A profile with a
 custom endpoint lists its saved model. Other profiles use the provider catalog

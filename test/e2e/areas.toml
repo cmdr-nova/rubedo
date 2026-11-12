@@ -1,6 +1,42 @@
 # Ordered path-to-E2E mapping for the local fast gate. First matching rule wins.
 # An unmapped daemon change uses the smoke set in test/e2e/e2e_select.py.
 [areas]
+"src/albedo/harness/sdk/image_codec.gleam" = [
+  "imagegen_test.py",
+  "image_limits_test.py",
+  "kernel_state_test.py",
+  "compaction_test.py",
+  "integration_test.py",
+]
+"src/albedo/harness/sdk/albedo_image_codec.erl" = [
+  "imagegen_test.py",
+  "image_limits_test.py",
+  "kernel_state_test.py",
+  "compaction_test.py",
+  "integration_test.py",
+]
+
+"src/albedo/harness/sdk/file.gleam" = [
+  "model_catalogs_test.py",
+  "bedrock_effort_catalog_test.py",
+  "provider_protocols_test.py",
+  "antigravity_test.py",
+  "memory_test.py",
+  "hooks_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/albedo_sdk_file.erl" = [
+  "model_catalogs_test.py",
+  "bedrock_effort_catalog_test.py",
+  "provider_protocols_test.py",
+  "antigravity_test.py",
+  "memory_test.py",
+  "hooks_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+
 # ACP adapter: before the daemon and harness rules below, which would shadow it.
 "cli/internal/acp/**" = ["acp_test.py", "acp_daemon_test.py"]
 "cli/internal/app/**" = ["acp_test.py", "acp_daemon_test.py"]
@@ -66,6 +102,12 @@
   "kernel_wedge_test.py",
   "kernel_detach_test.py",
 ]
+"priv/python/albedo_helper_lifetime.py" = [
+  "hooks_test.py",
+  "agents_python_test.py",
+]
+"priv/python/albedo_hook_command.py" = ["hooks_test.py"]
+"priv/python/albedo_verifier.py" = ["agents_python_test.py"]
 "priv/python/**" = ["python_test.py", "cell_limits_test.py", "prompt_test.py"]
 "src/albedo/daemon/http_terminals.gleam" = ["terminals_test.py"]
 "src/albedo/daemon/albedo_terminals.erl" = ["terminals_test.py"]
@@ -98,12 +140,77 @@
   "integration_test.py",
   "lifecycle_test.py",
 ]
+"src/albedo/harness/sdk/memo.gleam" = [
+  "github_copilot_test.py",
+  "bedrock_effort_catalog_test.py",
+]
+"src/albedo/harness/sdk/albedo_sdk_memo.erl" = [
+  "github_copilot_test.py",
+  "bedrock_effort_catalog_test.py",
+]
+"src/albedo/harness/sdk/once.gleam" = ["model_catalogs_test.py"]
+"src/albedo/harness/sdk/albedo_sdk_once.erl" = ["model_catalogs_test.py"]
 "src/albedo/harness/extensions/github_copilot/**" = ["github_copilot_test.py"]
-"src/albedo/harness/albedo_device_flow.erl" = [
+"src/albedo/harness/sdk/digest.gleam" = [
+  "webhooks_test.py",
+  "proxy_test.py",
+  "antigravity_test.py",
+  "credentials_test.py",
+  "accounts_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+  "key_endpoints_test.py",
+  "output_ceiling_test.py",
+  "compaction_progress_test.py",
+  "provider_protocols_test.py",
+  "model_catalogs_test.py",
+  "mistral_test.py",
+]
+"src/albedo/harness/sdk/ids.gleam" = [
+  "webhooks_test.py",
+  "proxy_test.py",
+  "antigravity_test.py",
+  "accounts_test.py",
+  "provider_protocols_test.py",
+]
+"src/albedo/harness/sdk/*env*" = [
+  "proxy_test.py",
+  "github_copilot_test.py",
+  "mistral_test.py",
+  "perplexity_test.py",
+  "opencode_go_login_test.py",
+  "bedrock_effort_catalog_test.py",
+  "key_endpoints_test.py",
+]
+"src/albedo/harness/sdk/credentials.gleam" = [
+  "credentials_test.py",
+  "accounts_test.py",
+  "github_copilot_test.py",
+  "mistral_test.py",
+  "opencode_go_login_test.py",
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "model_catalogs_test.py",
+]
+"src/albedo/harness/sdk/oauth.gleam" = [
+  "github_copilot_test.py",
+  "opencode_go_login_test.py",
+  "mistral_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
+"src/albedo/harness/sdk/albedo_device_flow.erl" = [
   "github_copilot_test.py",
   "opencode_go_login_test.py",
 ]
-"src/albedo/harness/albedo_provider.erl" = [
+"src/albedo/harness/sdk/*helper*" = ["hooks_test.py", "agents_python_test.py"]
+"src/albedo/harness/sdk/*rsa*" = [
+  "fast_mode_test.py",
+  "provider_protocols_test.py",
+]
+"src/albedo/harness/sdk/albedo_provider.erl" = [
   "github_copilot_test.py",
   "opencode_go_login_test.py",
   "mistral_test.py",
@@ -128,11 +235,17 @@
   "mistral_test.py",
   "key_endpoints_test.py",
 ]
-"src/albedo/harness/albedo_auth_accounts.erl" = [
+"src/albedo/harness/sdk/albedo_auth_accounts.erl" = [
   "account_rotation_test.py",
   "accounts_test.py",
 ]
-"src/albedo/harness/albedo_key_accounts.erl" = [
+"src/albedo/harness/sdk/key_accounts.gleam" = [
+  "key_endpoints_test.py",
+  "account_rotation_test.py",
+  "fast_mode_test.py",
+  "perplexity_test.py",
+]
+"src/albedo/harness/sdk/albedo_key_accounts.erl" = [
   "key_endpoints_test.py",
   "account_rotation_test.py",
 ]
@@ -195,18 +308,26 @@
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/harness/albedo_http.erl" = [
+"src/albedo/harness/sdk/albedo_http.erl" = [
   "antigravity_test.py",
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
+  "mcp_http_test.py",
+  "github_copilot_test.py",
+  "bedrock_effort_catalog_test.py",
+  "fast_mode_test.py",
+  "mistral_test.py",
+  "opencode_go_login_test.py",
+  "model_catalogs_test.py",
+  "provider_protocols_test.py",
 ]
 "src/albedo/harness/extensions/imagegen/**" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/imagegen*.gleam" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/albedo_codex_images.erl" = [
   "imagegen_test.py",
 ]
-"src/albedo/harness/imagegen.gleam" = ["imagegen_test.py"]
+"src/albedo/harness/sdk/imagegen.gleam" = ["imagegen_test.py"]
 "priv/python/albedo_plugins/imagegen.py" = ["imagegen_test.py"]
 "test/e2e/_imagegen_support.py" = ["imagegen_test.py"]
 "src/albedo/harness/runtime/reload.gleam" = [
@@ -214,6 +335,313 @@
   "kernel_upgrade_test.py",
   "kernel_swap_wakes_test.py",
 ]
+"src/albedo/harness/sdk/http.gleam" = [
+  "mcp_http_test.py",
+  "antigravity_test.py",
+  "github_copilot_test.py",
+  "bedrock_effort_catalog_test.py",
+  "fast_mode_test.py",
+  "mistral_test.py",
+  "opencode_go_login_test.py",
+  "model_catalogs_test.py",
+  "provider_protocols_test.py",
+]
+"src/albedo/harness/sdk/subprocess.gleam" = [
+  "bedrock_effort_catalog_test.py",
+  "shell_commands_test.py",
+]
+
+"src/albedo/harness/sdk/command.gleam" = [
+  "shell_commands_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
+"src/albedo/clock.gleam" = [
+  "discord_test.py",
+  "lcm_preparation_test.py",
+  "antigravity_test.py",
+  "bedrock_effort_catalog_test.py",
+]
+"src/albedo/albedo_clock.erl" = [
+  "discord_test.py",
+  "lcm_preparation_test.py",
+  "antigravity_test.py",
+  "bedrock_effort_catalog_test.py",
+]
+"src/albedo/harness/sdk/profiles.gleam" = [
+  "settings_test.py",
+  "profile_rename_test.py",
+  "provider_protocols_test.py",
+  "fast_mode_test.py",
+  "bedrock_effort_catalog_test.py",
+  "key_endpoints_test.py",
+  "accounts_test.py",
+]
+"src/albedo/harness/sdk/history.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/transcript.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/projection.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/message_content.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/note.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/session_info.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+]
+"src/albedo/harness/sdk/image.gleam" = [
+  "imagegen_test.py",
+  "image_limits_test.py",
+  "kernel_state_test.py",
+  "compaction_test.py",
+]
+"src/albedo/harness/sdk/albedo_sdk_image.erl" = [
+  "imagegen_test.py",
+  "image_limits_test.py",
+  "kernel_state_test.py",
+  "compaction_test.py",
+]
+"src/albedo/harness/sdk/images.gleam" = [
+  "imagegen_test.py",
+  "image_limits_test.py",
+  "kernel_state_test.py",
+  "compaction_test.py",
+]
+"src/albedo/harness/sdk/letter.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/mail.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/family.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/session_identity.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/session_control.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/session_transfer.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/request_history.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/wake.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/webhook_address.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/notifications.gleam" = [
+  "agents_test.py",
+  "agents_python_test.py",
+  "agents_swarm_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "worktrees_test.py",
+  "paperclips_test.py",
+  "schedule_test.py",
+  "links_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "persistent_agent_test.py",
+  "shell_commands_test.py",
+]
+"src/albedo/harness/sdk/editor_mcp.gleam" = [
+  "acp_test.py",
+  "acp_daemon_test.py",
+  "mcp_test.py",
+  "mcp_ownership_test.py",
+]
+"src/albedo/harness/sdk/editor_overlay.gleam" = [
+  "acp_test.py",
+  "acp_daemon_test.py",
+  "mcp_test.py",
+  "mcp_ownership_test.py",
+]
+"src/albedo/harness/sdk/opencode_gateway.gleam" = [
+  "provider_protocols_test.py",
+  "opencode_go_login_test.py",
+]
+"src/albedo/harness/sdk/term.gleam" = ["model_catalogs_test.py"]
+"src/albedo/harness/sdk/text.gleam" = ["antigravity_test.py"]
+"src/albedo/harness/sdk/albedo_sdk_text.erl" = ["antigravity_test.py"]
+"src/albedo/harness/sdk/bytes.gleam" = ["bedrock_effort_catalog_test.py"]
+"src/albedo/harness/location.gleam" = [
+  "links_test.py",
+  "worktrees_test.py",
+  "move_test.py",
+]
+
 "src/albedo/harness/**" = [
   "integration_test.py",
   "context_test.py",

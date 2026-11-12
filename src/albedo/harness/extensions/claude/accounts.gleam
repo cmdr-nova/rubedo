@@ -2,12 +2,14 @@
 //// credentials; the token protocol and freshness policy belong here.
 
 import albedo/clock
-import albedo/harness/credentials
-import albedo/harness/http
-import albedo/harness/usage_feed
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/http
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/usage_feed
 import albedo/text_scalars
 import gleam/bit_array
-import gleam/crypto
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
 import gleam/int
@@ -29,8 +31,12 @@ pub type Account {
 
 pub fn decoder() -> decode.Decoder(Account) {
   use kind <- decode.field("type", decode.string)
-  use access <- decode.optional_field("access", "", text())
-  use refresh <- decode.optional_field("refresh", "", text())
+  use access <- decode.optional_field("access", "", credentials.lenient_text())
+  use refresh <- decode.optional_field(
+    "refresh",
+    "",
+    credentials.lenient_text(),
+  )
   use expires <- decode.optional_field(
     "expires",
     Some(0),
@@ -56,15 +62,35 @@ pub fn decoder() -> decode.Decoder(Account) {
   }
 }
 
-fn text() -> decode.Decoder(String) {
-  decode.one_of(decode.string, [decode.success("")])
+pub fn identity(account: Account) -> String {
+  account_identity(account.account_id, account.email, account.refresh)
 }
 
-pub fn identity(account: Account) -> String {
-  case account.account_id, account.email {
-    None, None -> credentials.fingerprint(account.refresh)
+fn account_identity(
+  id: Option(String),
+  email: Option(String),
+  refresh: String,
+) -> String {
+  case id, email {
+    None, None -> credentials.fingerprint(refresh)
     None, Some(email) -> email
     Some(id), _ -> id
+  }
+}
+
+/// Presence stops fallback, including empty or malformed legacy identity fields.
+pub fn login_identity(credential: Dynamic) -> String {
+  account_identity(
+    present_text(credential, "accountId"),
+    present_text(credential, "email"),
+    credentials.text(credential, "refresh"),
+  )
+}
+
+fn present_text(credential: Dynamic, field: String) -> Option(String) {
+  case decode.run(credential, decode.at([field], decode.dynamic)) {
+    Error(_) -> None
+    Ok(value) -> Some(decode.run(value, decode.string) |> result.unwrap(""))
   }
 }
 
@@ -299,7 +325,7 @@ pub fn profile(
       case decode.run(payload, decode.at(["account", "uuid"], decode.string)) {
         Ok(uuid) ->
           case string.byte_size(uuid) == 36 {
-            True -> Ok(#(uuid, device(uuid), session_uuid(session)))
+            True -> Ok(#(uuid, device(uuid), ids.seeded_uuid(session)))
             False -> Error("Claude profile has no account UUID")
           }
         _ -> Error("Claude profile has no account UUID")
@@ -310,13 +336,5 @@ pub fn profile(
 }
 
 fn device(uuid: String) -> String {
-  "albedo:claude-device:"
-  <> uuid
-  |> bit_array.from_string
-  |> crypto.hash(crypto.Sha256, _)
-  |> bit_array.base16_encode
-  |> string.lowercase
+  "albedo:claude-device:" <> digest.hex(digest.sha256(<<uuid:utf8>>))
 }
-
-@external(erlang, "albedo_antigravity", "uuid")
-fn session_uuid(session: String) -> String

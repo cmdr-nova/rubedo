@@ -1,11 +1,11 @@
 //// Mail between sessions for the model: one call, `mail.submit`. The daemon
 //// derives the sender from the calling session, so python never names one.
 
-import albedo/daemon/forwarding
-import albedo/daemon/mail
 import albedo/daemon/store
-import albedo/harness/extension
-import albedo/harness/host
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/host
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/mail
 import gleam/dynamic/decode
 import gleam/json
 import gleam/result
@@ -46,8 +46,8 @@ fn handle(
       }
       case decode.run(args, decoder) {
         Ok(#(to, body)) ->
-          forwarding.send(db, session, to, body, mail.RequestLetter)
-          |> result.map(mail.receipt_json)
+          mail.send(db, session, to, body, mail_value.RequestLetter)
+          |> result.map(mail_value.receipt_json)
           |> result.map_error(fn(m) { #("invalid", m) })
         Error(_) ->
           Error(#("invalid", "mail.request(to, body) takes two strings"))
@@ -68,8 +68,8 @@ fn handle(
             True -> "[blocker] " <> body
             False -> body
           }
-          forwarding.send(db, session, to, body, mail.Message)
-          |> result.map(mail.receipt_json)
+          mail.send(db, session, to, body, mail_value.Message)
+          |> result.map(mail_value.receipt_json)
           |> result.map_error(fn(m) { #("invalid", m) })
         }
         Error(_) ->

@@ -26,6 +26,9 @@ class Console(ThreadingHTTPServer):
         self.authorized = False
         self.seen = []
         self.lock = threading.Lock()
+        self.org_requested = threading.Event()
+        self.org_release = threading.Event()
+        self.org_release.set()
 
     @property
     def url(self):
@@ -69,6 +72,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/user":
             return self.json(200, {"id": "user-1", "email": "ana@example.com"})
         if self.path == "/api/orgs":
+            self.console.org_requested.set()
+            if not self.console.org_release.wait(10):
+                return self.json(500, {"error": "fixture_not_released"})
             return self.json(200, [ORG])
         self.json(404, {"error": "not_found"})
 

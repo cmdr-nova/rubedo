@@ -4,13 +4,14 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/conversation
 import albedo/daemon/store
+import albedo/harness/sdk/editor_mcp
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
 pub type Candidate {
   Candidate(
-    servers: List(acp.McpServer),
+    servers: List(editor_mcp.McpServer),
     catalogues: acp_attachments.Catalogues,
     identities: String,
   )
@@ -27,7 +28,7 @@ pub type Failure {
 /// Fingerprinting may read the key from disk and runs before actor publication.
 pub fn candidate(
   home: String,
-  servers: List(acp.McpServer),
+  servers: List(editor_mcp.McpServer),
   catalogues: acp_attachments.Catalogues,
 ) -> Result(Candidate, String) {
   acp.identities(home, servers)

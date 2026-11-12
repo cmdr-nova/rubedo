@@ -1,28 +1,30 @@
 //// Model → tools → model. The session owns cancellation and durable commits.
 
+import albedo/harness/sdk/session_info
+
 import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/image_fit
-import albedo/daemon/message_content
-import albedo/daemon/note
-import albedo/daemon/projection
 import albedo/daemon/requests
 import albedo/daemon/store
 import albedo/daemon/stream_trace
 import albedo/daemon/tool_progress
 import albedo/daemon/tool_results
-import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/harness/cache_fade
 import albedo/harness/cache_ttl
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/view as python_view
-import albedo/harness/hook
 import albedo/harness/repetition
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/message_content
+import albedo/harness/sdk/note
+import albedo/harness/sdk/projection
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
@@ -459,8 +461,8 @@ fn converse(
   use _ <- result.try(state.commit(
     replay,
     case turn.tool_calls {
-      [] -> conversation.Idle
-      _ -> conversation.Tool
+      [] -> session_info.Idle
+      _ -> session_info.Tool
     },
     turn.thought_ms,
     None,
@@ -542,11 +544,11 @@ fn converse(
           repeating(repeated),
         )
       let state = Loop(..state, repeats:)
-      use _ <- result.try(commit_hooked(state, added, conversation.Tool))
+      use _ <- result.try(commit_hooked(state, added, session_info.Tool))
       use steering <- result.try(state.drain_steering())
       use _ <- result.try(state.commit(
         [],
-        conversation.Model,
+        session_info.Model,
         None,
         None,
         conversation.no_follow,
@@ -789,7 +791,7 @@ fn run_tool(
       use Invoked(call, output, failed, added, halt) <- result.try(invoked)
       use #(_, position) <- result.try(state.commit(
         [output],
-        conversation.Tool,
+        session_info.Tool,
         None,
         Some(conversation.ToolIdentity(
           progress_id,
@@ -1004,7 +1006,7 @@ fn prompted(
         }
         None -> {
           let added = list.map(verdict.context, types.User)
-          use _ <- result.try(commit_hooked(state, added, conversation.Model))
+          use _ <- result.try(commit_hooked(state, added, session_info.Model))
           Ok(Some(unshift(inputs, [added])))
         }
       }
@@ -1038,7 +1040,7 @@ fn stopping(
           list.append(option.values([block]), verdict.context),
           types.User,
         )
-      use _ <- result.try(commit_hooked(state, held, conversation.Model))
+      use _ <- result.try(commit_hooked(state, held, session_info.Model))
       Ok(held)
     }
   }

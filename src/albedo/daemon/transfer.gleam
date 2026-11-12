@@ -4,8 +4,8 @@
 //// transfer carries or as an exclusion with its reason. Extensions declare
 //// their own tables through `extension.TransferPlugin`.
 
-import albedo/harness/extension
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
 import albedo/transfer.{RowId, Shift, Transcript}
 import gleam/bool
 import gleam/list

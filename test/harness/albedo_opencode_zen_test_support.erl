@@ -41,7 +41,7 @@ reused_upstream_lanes() ->
                 Context =
                     {model_context, unicode:characters_to_binary(Home), <<"zen-lanes-session">>,
                         Profile, <<"opencode-zen">>, Resolved, chat_completions, none, false, none},
-                {ok, Upstream} = 'albedo@harness@extension':upstream(
+                {ok, Upstream} = 'albedo@harness@sdk@extension':upstream(
                     ['albedo@harness@extensions@opencode_zen@extension':extension()], Context
                 ),
                 Stream = element(4, Upstream),

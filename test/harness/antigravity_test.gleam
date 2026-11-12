@@ -860,3 +860,10 @@ pub fn thinking_and_answer_stay_within_the_output_room_test() -> Nil {
   // Less room: thinking shrinks to leave 1024 tokens for the answer.
   assert sent(Some(8000)) == #(8000, 6976)
 }
+
+pub fn normalized_absolute_reset_precedes_relative_delay_test() -> Nil {
+  let body =
+    "{\"error\":{\"code\":429,\"details\":[{\"reason\":\"QUOTA_EXHAUSTED\",\"metadata\":{\"quotaResetTimeStamp\":\"2026-02-30T00:00:00Z\",\"quotaResetDelay\":\"60s\"}}]}}"
+  let assert Ok(limit) = accounts.parse_limit(body, None, 1_767_225_600_000)
+  assert limit.until == 1_772_409_600_000
+}

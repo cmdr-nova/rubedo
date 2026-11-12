@@ -1,11 +1,11 @@
 //// OpenCode Go catalog: model context limits, modalities, reasoning effort,
 //// and live /models entitlement discovery.
 
-import albedo/harness/extension
-import albedo/harness/extensions/models/extension as models
+import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/opencode_go/accounts
-import albedo/harness/model_lists
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/model_lists
+import albedo/harness/sdk/settings
 import albedo/openai_api/catalog as model_catalog
 import gleam/bool
 import gleam/int

@@ -3,7 +3,7 @@
 //// the item's `content`, where an answer's text lives too, so the history
 //// read it as thinking and then again as a reply.
 
-import albedo/daemon/message_content
+import albedo/harness/sdk/message_content
 import albedo/openai_api/types
 import gleam/json
 import gleam/option

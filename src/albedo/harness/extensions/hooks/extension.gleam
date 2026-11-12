@@ -3,10 +3,14 @@
 //// for its Claude Code event (priv/python/albedo_hook_command.py) and answers
 //// their merged verdict. See robot-docs/hooks.md.
 
-import albedo/harness/extension
-import albedo/harness/hook
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/file
+import albedo/harness/sdk/helper
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/settings
+import gleam/dict
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -133,5 +137,48 @@ fn raw(text: String) -> String {
 
 /// Runs the commands `config` sets for `event`, answering the helper's
 /// verdict, or `{}` without starting it when there are none.
-@external(erlang, "albedo_hooks", "fire")
-fn run(config: String, event: String, request: String) -> Result(String, String)
+fn run(
+  config: String,
+  event: String,
+  request: String,
+) -> Result(String, String) {
+  case configured(config, event) {
+    False -> Ok("{}")
+    // The helper enforces each command's own timeout; this only stops
+    // waiting on a helper that outlives every one of them.
+    True ->
+      case helper.run("albedo_hook_command.py", "hook", request, 660_000) {
+        helper.Exited(0, output) -> Ok(string.trim(output))
+        helper.Exited(status, output) ->
+          Error("its helper exited " <> int.to_string(status) <> ": " <> output)
+        helper.StartFailed(reason) -> Error(reason)
+        helper.TimedOut -> Error("its helper did not answer")
+      }
+  }
+}
+
+/// Whether `config` may set a command for `event`. A missing or unreadable
+/// file sets none, and neither does a `hooks` object without a non-empty list
+/// for the event. Anything else, including a file that does not parse, starts
+/// the helper so it can report the problem.
+pub fn configured(config: String, event: String) -> Bool {
+  case file.read(config) {
+    Error(_) -> False
+    Ok(bytes) -> {
+      let hooks =
+        decode.at(["hooks"], decode.dict(decode.string, decode.dynamic))
+      case json.parse_bits(bytes, hooks) {
+        Error(_) -> True
+        Ok(hooks) ->
+          case dict.get(hooks, event) {
+            Ok(commands) ->
+              case decode.run(commands, decode.list(decode.dynamic)) {
+                Ok([_, ..]) -> True
+                _ -> False
+              }
+            Error(_) -> False
+          }
+      }
+    }
+  }
+}

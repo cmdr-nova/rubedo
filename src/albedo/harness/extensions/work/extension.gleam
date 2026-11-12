@@ -1,12 +1,12 @@
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/command.{Argument}
-import albedo/harness/extension as harness_extension
-import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/migrations/cwd
 import albedo/harness/extensions/work/rpc
-import albedo/harness/host
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command.{Argument}
+import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/host
+import albedo/harness/sdk/service as http_service
 import gleam/http
 
 import albedo/harness/extensions/work/service

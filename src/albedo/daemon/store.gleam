@@ -4,7 +4,7 @@ import albedo/actor_call
 import albedo/clock
 import albedo/daemon/store/checkpoint
 import albedo/daemon/store/readers
-import albedo/harness/protect
+import albedo/harness/sdk/protect
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

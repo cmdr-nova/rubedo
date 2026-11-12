@@ -4,19 +4,17 @@
     pack_fit/3,
     unpack/2,
     unpack_fit/2,
-    unpack_trace/1,
     pack_list/1,
     unpack_list/2,
     row_atoms/0,
     classify/1,
-    elide_tool_images/1,
-    elision_marker/1
+    elide_tool_images/1
 ]).
 %% A replay item is stored without its JSON, which unpack rebuilds.
 pack({replay, {replay_item, Protocol, Value, _Json}}) ->
     term_to_binary({1, {replay, {replay_item, Protocol, Value}}});
 pack(Input) ->
-    term_to_binary({1, albedo_images:pack(Input)}).
+    term_to_binary({1, albedo_image_codec:pack(Input)}).
 
 %% binary_to_term/2 with `safe` rejects atoms that do not exist yet; a stored
 %% image reference is decoded here, so this module keeps its atom alive.
@@ -57,14 +55,14 @@ unpack(Bytes, Read) ->
 %% An image fit row (see transcript.ImageFit): its note, the source payload
 %% hash, and the fitted image, already stored.
 pack_fit(Note, Source, Image) ->
-    term_to_binary({1, {image_fit, {user, Note}, Source, albedo_images:pack_image(Image)}}).
+    term_to_binary({1, {image_fit, {user, Note}, Source, albedo_image_codec:pack_image(Image)}}).
 
 %% {ok, ImageFit} for an image fit row, with its image's reader attached;
 %% {error, nil} for any other row.
 unpack_fit(Bytes, Read) ->
     try binary_to_term(Bytes, [safe]) of
         {1, {image_fit, {user, Note}, Source, Image}} when is_binary(Note), is_binary(Source) ->
-            case albedo_images:load(Image, Read) of
+            case albedo_image_codec:load(Image, Read) of
                 {ok, Loaded} -> {ok, {image_fit, Note, Source, Loaded}};
                 error -> {error, nil}
             end;
@@ -75,19 +73,9 @@ unpack_fit(Bytes, Read) ->
     end.
 
 attached(Input, Read) ->
-    case albedo_images:attach(Input, Read) of
+    case albedo_image_codec:attach(Input, Read) of
         {ok, _} = Ok -> Ok;
         error -> {error, nil}
-    end.
-
-unpack_trace(Bytes) ->
-    try binary_to_term(Bytes, [safe]) of
-        {1, #{<<"activities">> := A, <<"changes">> := C} = Trace} when is_list(A), is_list(C) ->
-            {ok, Trace};
-        _ ->
-            {error, nil}
-    catch
-        _:_ -> {error, nil}
     end.
 
 %% A pinned prompt's context inputs, each packed like a transcript entry.
@@ -95,7 +83,7 @@ pack_list(Inputs) -> term_to_binary({1, [pack(I) || I <- Inputs]}).
 unpack_list(Bytes, Read) ->
     try binary_to_term(Bytes, [safe]) of
         {1, Packed} when is_list(Packed) ->
-            case albedo_images:results([unpack(P, Read) || P <- Packed]) of
+            case albedo_image_codec:results([unpack(P, Read) || P <- Packed]) of
                 {ok, _} = Ok -> Ok;
                 error -> {error, nil}
             end;
@@ -110,15 +98,15 @@ unpack_list(Bytes, Read) ->
 elide_tool_images(Bytes) ->
     try binary_to_term(Bytes, [safe]) of
         {1, {tool_output, Id, Text, [_ | _]}} when is_binary(Id), is_binary(Text) ->
-            Row = term_to_binary({1, {tool_output, Id, elision_marker(Text), []}}),
-            {ok, {Id, Row, albedo_images:hashes(Bytes)}};
+            Row = term_to_binary(
+                {1, {tool_output, Id, 'albedo@harness@sdk@image_codec':elision_marker(Text), []}}
+            ),
+            {ok, {Id, Row, albedo_image_codec:hashes(Bytes)}};
         _ ->
             {error, nil}
     catch
         _:_ -> {error, nil}
     end.
-
-elision_marker(Text) -> <<Text/binary, "\n[image elided and is no longer available]">>.
 
 %% Classification is derived from a valid payload, never from its textual tags.
 classify(Bytes) ->

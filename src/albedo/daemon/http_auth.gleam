@@ -5,12 +5,12 @@ import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/settings
-import albedo/harness/extension
 import albedo/harness/extension/selection
-import albedo/harness/oauth
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
-import albedo/harness/settings as extension_settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/settings as extension_settings
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bytes_tree

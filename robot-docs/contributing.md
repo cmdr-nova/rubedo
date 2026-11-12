@@ -9,13 +9,14 @@ Add capabilities through typed [plugins](plugins.md). Keep HTTP admission and
 wire encoding in daemon adapters, composition and kernel lifecycle in the
 [runtime](runtime.md), and feature state with its owning extension. The
 interfaces are defined in
-[`extension.gleam`](../src/albedo/harness/extension.gleam).
+[`extension.gleam`](../src/albedo/harness/sdk/extension.gleam).
 
-Use the command's `Context.state` operations or supplied session callbacks to
-reach session behavior. Do not mutate a session's state from an extension.
-Resolve cross-extension dependencies from the applicable active selection, using
-[`host.Context`](../src/albedo/harness/host.gleam) or `extension.Daemon` rather
-than a captured installation registry. See [commands](commands.md) and
+Use the command's `Context.state` operations, typed SDK session operations, or
+supplied session callbacks to reach session behavior. Do not mutate a session's
+state from an extension. Resolve cross-extension dependencies from the
+applicable active selection, using
+[`host.Context`](../src/albedo/harness/sdk/host.gleam) or `extension.Daemon`
+rather than a captured installation registry. See [commands](commands.md) and
 [extensions](extensions.md).
 
 Add an actor when ordering, concurrency, or resource lifetime requires one. A
@@ -27,7 +28,7 @@ Keep process state, ports, monitors, external-term handling, and native binary
 operations in their Erlang owners. Reuse Gleam functions for validation and text
 projection. Keep typed values through internal operations and encode JSON at the
 wire boundary. Do not encode an observation to JSON and parse it again to add
-fields. See [`command.StateOp`](../src/albedo/harness/command.gleam).
+fields. See [`command.StateOp`](../src/albedo/harness/sdk/command.gleam).
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../src/albedo/daemon/active_output.gleam). Its
@@ -36,6 +37,10 @@ operations. Do not reconstruct output by replaying events when a typed
 projection is available.
 
 ## Reuse runtime helpers
+
+For extension imports and native bindings, follow the
+[SDK import contract](extensions.md#sdk-imports-and-native-bindings). Keep
+shared extension helpers under `albedo/harness/sdk/` and call their Gleam APIs.
 
 Use [`clock`](../src/albedo/clock.gleam) for timestamps and deadlines. Use
 system time for durable timestamps and monotonic time for elapsed durations.
@@ -50,8 +55,9 @@ purposes.
 Use [`shared`](../src/albedo/shared.gleam) for long-lived immutable values
 shared across processes. Release a handle at the end of its owner's lifetime. Do
 not turn changing provider caches into repeatedly replaced compound persistent
-terms. Capture compact arguments in stored callbacks rather than the whole actor
-state.
+terms. Use [`sdk/memo`](../src/albedo/harness/sdk/memo.gleam) for changing
+per-key caches with expiry. Capture compact arguments in stored callbacks rather
+than the whole actor state.
 [`session_namespace.watch_kernel`](../src/albedo/daemon/session_namespace.gleam)
 demonstrates that pattern.
 
@@ -78,7 +84,7 @@ Give each allocated resource a cleanup owner. Use the owned preparation contract
 when a resource must survive handoff. A resource must establish its lifecycle
 monitors before reporting readiness, and adoption must finish before
 publication. Make close callbacks idempotent.
-[`extension/worker.gleam`](../src/albedo/harness/extension/worker.gleam) and
+[`sdk/worker.gleam`](../src/albedo/harness/sdk/worker.gleam) and
 [`composition.adopt`](../src/albedo/harness/extension/composition.gleam)
 implement these contracts. Legacy managed callbacks do not acquire them
 automatically.
@@ -103,6 +109,9 @@ Use [`store.read` or `snapshot`](../src/albedo/daemon/store.gleam) for pure
 observations. Keep mutations and read-modify-write work on the writer through
 `query`. Use `query_then` when an actor must remain responsive while a write
 commits. Publish the result after commit, not after enqueueing.
+
+Keep SDK mail insertion and stored-image writes on the connection supplied by
+the feature transaction. Notify clients after that transaction commits.
 
 Inside a snapshot, use the supplied connection for related reads. Do not write,
 retain the connection, or call Store-level APIs from the callback. Do not wait

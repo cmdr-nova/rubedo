@@ -1,17 +1,19 @@
 //// Transcript projection, provider attribution, and interrupted tool recovery.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/active_output
 import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/http_history
 import albedo/daemon/image_fit
-import albedo/daemon/message_content
-import albedo/daemon/projection
 import albedo/daemon/session_state
 import albedo/daemon/store
 import albedo/daemon/tool_results
-import albedo/daemon/transcript
 import albedo/harness/runtime
+import albedo/harness/sdk/message_content
+import albedo/harness/sdk/projection
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/int
 import gleam/list
@@ -86,7 +88,7 @@ pub fn rename_profiles(
     )
   session_state.State(
     ..state,
-    info: conversation.Info(..state.info, provider: rename(state.info.provider)),
+    info: session_info.Info(..state.info, provider: rename(state.info.provider)),
     history: history,
   )
 }
@@ -278,7 +280,7 @@ fn remember_with(
     _, _ ->
       case boundary {
         Error(_) -> entries
-        Ok(conversation.Snapshot(upper: last, ..)) -> {
+        Ok(transcript.Snapshot(upper: last, ..)) -> {
           let first = last - list.length(entries) + 1
           let #(_, entries) =
             list.map_fold(entries, first, fn(seq, entry) {

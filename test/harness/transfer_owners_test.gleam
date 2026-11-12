@@ -4,11 +4,12 @@
 //// target's offsets or seed rows below them, so it cannot show that a
 //// shifted id or transcript sequence still resolves where its owner looks.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
-import albedo/harness/extension
 import albedo/harness/extensions/artifacts/ledger as artifacts
 import albedo/harness/extensions/artifacts/transfer as artifacts_transfer
 import albedo/harness/extensions/lcm/graph
@@ -23,7 +24,8 @@ import albedo/harness/extensions/schedule/transfer as schedule_transfer
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/transfer as work_transfer
 import albedo/harness/runtime
-import albedo/harness/tool
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import albedo/transfer
 import albedo/transfer/codec
@@ -70,14 +72,14 @@ fn ledger(
     let assert Ok(_) =
       conversation.create(
         ledger,
-        conversation.Info(
+        session_info.Info(
           session.0,
           "fixture",
           session.1,
           "fixture",
           "fixture",
           types.Responses,
-          conversation.Idle,
+          session_info.Idle,
           None,
           None,
           False,

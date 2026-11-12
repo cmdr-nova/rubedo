@@ -1,0 +1,101 @@
+# Extension API reference
+
+The public functions in [`albedo/harness/sdk`](../src/albedo/harness/sdk) are
+the shared Gleam API for extensions. Each function's `///` comment describes its
+behavior beside its signature. Gleam generates the function reference, type
+definitions, and module search from those sources. The source comments are
+canonical; this page does not maintain a second copy of the signatures.
+
+[Write an extension](extensions.md) provides a complete command and settings
+example. [Extension composition](../robot-docs/extensions.md) describes
+installation and selection, and [plugins](../robot-docs/plugins.md) describes
+contribution lifetimes and host callbacks.
+
+## Build the function reference
+
+From the repository root:
+
+```sh
+nix develop -c gleam docs build
+```
+
+Open `build/dev/docs/albedo/index.html` in a browser. Search for
+`albedo/harness/sdk/` or a function name. Each module page lists its public
+functions with argument labels, argument and result types, and documentation.
+Public types include the record fields and callbacks needed to use those
+functions. For example, the settings reference is at
+`build/dev/docs/albedo/albedo/harness/sdk/settings.html`, and `#update` selects
+its atomic settings update function.
+
+Rebuild after changing source documentation or public declarations. Generated
+HTML stays under the ignored `build/` directory. It is not a separately
+maintained or published API snapshot.
+
+The compiler also renders other public Albedo modules. Their presence in the
+HTML does not make them supported extension imports. The
+[SDK import contract](../robot-docs/extensions.md#sdk-imports-and-native-bindings)
+defines which daemon, domain, and cross-extension modules may be used. The SDK
+ships with Albedo and follows the checkout's version.
+
+## Find an operation
+
+The
+[SDK module overview](../robot-docs/extensions.md#sdk-imports-and-native-bindings)
+and
+[session data and effects](../robot-docs/extensions.md#session-data-and-effects)
+link the available modules by purpose. These are useful starting points for
+common tasks:
+
+| Task                         | Starting API                                                                                                                                                           | Contract                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Declare contributions        | [`extension.Extension`, `Plugin`](../src/albedo/harness/sdk/extension.gleam)                                                                                           | Declarations describe capabilities. Preparation and invocation callbacks perform effects.          |
+| Add a command                | [`command.Command`](../src/albedo/harness/sdk/command.gleam)                                                                                                           | `Context.state` reaches session operations through the actor's bridge.                             |
+| Add a kernel host route      | [`host.Route`, `Context`](../src/albedo/harness/sdk/host.gleam), [`rpc.args`](../src/albedo/harness/sdk/rpc.gleam)                                                     | Decode foreign arguments once. Return JSON or a code/message pair.                                 |
+| Serve a client resource      | [`service.json`](../src/albedo/harness/sdk/service.gleam), [`client_api`](../src/albedo/harness/sdk/client_api.gleam)                                                  | The service owns HTTP behavior; client declarations describe how to invoke it.                     |
+| Read or change settings      | [`settings.Section`, `load_section`, `update`](../src/albedo/harness/sdk/settings.gleam)                                                                               | Use the same typed settings for schema and decoding. Update callbacks run under the settings lock. |
+| Resolve provider credentials | [`credentials`](../src/albedo/harness/sdk/credentials.gleam), [`key_accounts`](../src/albedo/harness/sdk/key_accounts.gleam)                                           | Keep the selected snapshot through the request, attribution, and cooldown update.                  |
+| Observe session history      | [`history.snapshot`, `fold_sources`](../src/albedo/harness/sdk/history.gleam)                                                                                          | Capture an append boundary once and retain it through related reads.                               |
+| Send durable mail            | [`mail.insert`, `deliver`, `send`](../src/albedo/harness/sdk/mail.gleam)                                                                                               | Insert on the caller's transaction when effects must commit together. Notify after commit.         |
+| Own a session worker         | [`worker.start`, `observer`](../src/albedo/harness/sdk/worker.gleam)                                                                                                   | Monitor preparation and runtime owners; attach adoption and close callbacks.                       |
+| Call external services       | [`http`](../src/albedo/harness/sdk/http.gleam), [`subprocess`](../src/albedo/harness/sdk/subprocess.gleam), [`concurrent`](../src/albedo/harness/sdk/concurrent.gleam) | Choose explicit deadlines and preserve caller lifetime for concurrent work.                        |
+
+## Read function and callback contracts
+
+A `Result(a, String)` carries the module's diagnostic, not a universal HTTP
+status. Host routes use `Result(Json, #(String, String))` for code and message.
+HTTP handlers use [`http_api.Failure`](../src/albedo/daemon/http_api.gleam).
+Identified OAuth operations return `#(status, code, message)` errors. Keep those
+boundaries explicit when adapting an operation.
+
+Time parameters are documented where they are used. HTTP and worker timeouts are
+durations in milliseconds. Credential expiry and cooldown marks are Unix
+millisecond timestamps. History sequence numbers are positions, not times.
+
+An opaque handle does not imply a live lease or exclusive ownership.
+[`credentials.Stored`](../src/albedo/harness/sdk/credentials.gleam) is an
+immutable credential snapshot.
+[`extension.Owned`](../src/albedo/harness/sdk/extension.gleam) attaches resource
+callbacks; copies borrow the same resources. Only the composition owner adopts
+or closes them. Follow the
+[shared lifecycle rules](../robot-docs/contributing.md#preserve-extension-lifecycle-boundaries).
+
+Some SDK functions support the host itself. For example, `extension.install`,
+`declared`, and `contribution_routes` collect and validate declarations.
+Extension authors normally construct `Extension` and `Plugin` values instead of
+installing or composing them manually. The reference includes these public
+functions and identifies their role.
+
+## Maintain the reference
+
+When adding a public SDK function, document its purpose, argument meanings that
+are not evident from their types, result and error behavior, and effects.
+Include units, ordering, limits, snapshot validity, or cleanup duties where they
+matter. Put this information in `///` comments on the declaration, before any
+`@external` attribute. Document callback restrictions with the type or function
+that accepts the callback.
+
+Keep examples in [Write an extension](extensions.md) aligned with those
+contracts. Verify examples against the current compiler and run any daemon
+scenario through the [shared harness](../robot-docs/testing.md). Documentation
+changes follow the [repository checks](../AGENTS.md#use-the-project-tools) and
+[documentation rules](../robot-docs/AGENTS.md).

@@ -1,9 +1,10 @@
 //// Cell source and terminal results survive kernel loss. Never replay automatically.
 
 import albedo/cell_title
-import albedo/daemon/images
 import albedo/daemon/store
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/images
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -50,7 +51,7 @@ pub fn begin(
   session: String,
   code: String,
 ) -> Result(String, String) {
-  begin_named(storage, new_id(), session, code)
+  begin_named(storage, ids.random_hex(16), session, code)
 }
 
 /// The id a tool call's cell is saved under, without saving it: the cell is
@@ -64,7 +65,7 @@ pub fn name_call(
   use _ <- result.try(within_limit(code))
   let primary = session <> "/" <> call_id
   case exists(storage, primary) {
-    True -> Ok(primary <> "-" <> new_id())
+    True -> Ok(primary <> "-" <> ids.random_hex(16))
     False -> Ok(primary)
   }
 }
@@ -299,9 +300,6 @@ pub fn first_line(source: String) -> String {
   cell_title.first_line(source)
 }
 
-@external(erlang, "albedo_native", "new_id")
-fn new_id() -> String
-
 @external(erlang, "albedo_native", "pack_cell")
 fn pack(outcome: Result(python.Outcome, python.Error)) -> BitArray
 
@@ -409,7 +407,7 @@ pub fn prepare(
     False -> Ok(Nil)
   })
   use source <- result.try(rewritten(original, replacements))
-  let new_id = new_id()
+  let new_id = ids.random_hex(16)
   use _ <- result.try(
     store.write(
       storage,
@@ -499,8 +497,8 @@ pub fn traces_in(
   }
 }
 
-@external(erlang, "albedo_conversation", "pack")
+@external(erlang, "albedo_native", "pack_trace")
 fn pack_trace(value: Dynamic) -> BitArray
 
-@external(erlang, "albedo_conversation", "unpack_trace")
+@external(erlang, "albedo_native", "unpack_trace")
 fn unpack_trace(bytes: BitArray) -> Result(Dynamic, Nil)

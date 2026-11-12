@@ -1,10 +1,9 @@
-import albedo/daemon/bus
 import albedo/daemon/http_api as api
-import albedo/harness/client_api
-import albedo/harness/extension
 import albedo/harness/extensions/paperclips/ledger
 import albedo/harness/extensions/paperclips/notifications
 import albedo/harness/extensions/paperclips/presentation
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/extension
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
@@ -146,7 +145,7 @@ pub fn dispatch(
         |> result.map_error(failure),
       )
       Ok(
-        api.reply(201, change(item, api.NotRequested))
+        api.reply(201, change(daemon, item, api.NotRequested))
         |> response.set_header("location", url(item.id)),
       )
     }
@@ -219,7 +218,7 @@ pub fn dispatch(
         Some(_), None ->
           api.Failed("the paperclip records no session to answer")
       }
-      Ok(api.reply(200, change(changed, notification)))
+      Ok(api.reply(200, change(daemon, changed, notification)))
     }
     Delete, ["items", id] -> {
       use id <- result.try(identifier(id))
@@ -231,7 +230,7 @@ pub fn dispatch(
         ledger.delete_observed(daemon.ledger, id, current.revision)
         |> result.map_error(failure),
       )
-      bus.invalidate([url(id), "/extensions/paperclips/items"], [], True)
+      daemon.invalidate([url(id), "/extensions/paperclips/items"], [], True)
       Ok(api.reply(
         200,
         json.object([
@@ -291,8 +290,12 @@ fn resource(item: ledger.Vent) -> json.Json {
   api.resource(url(item.id), etag(item), value(item))
 }
 
-fn change(item: ledger.Vent, notification: api.Notification) -> json.Json {
-  bus.invalidate([url(item.id), "/extensions/paperclips/items"], [], True)
+fn change(
+  daemon: extension.Daemon,
+  item: ledger.Vent,
+  notification: api.Notification,
+) -> json.Json {
+  daemon.invalidate([url(item.id), "/extensions/paperclips/items"], [], True)
   json.object([
     #("resource", resource(item)),
     #("notification", api.notification(notification)),

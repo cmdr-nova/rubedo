@@ -77,7 +77,7 @@ rather than infer success from a requested transition.
 Session deletion coordinates closure with the runtime and durable state.
 [`session_deletion.gleam`](../src/albedo/daemon/session_deletion.gleam) owns the
 daemon deletion path. Agent code cannot invoke deletion through `agents.delete`.
-See [agents](agents.md).
+See [agents](agent-sessions.md).
 
 ## Generated titles
 

@@ -26,7 +26,7 @@ adapter.
 | Session watch                                          | [Session actor](../src/albedo/daemon/session.gleam) and [`http_session_stream.gleam`](../src/albedo/daemon/http_session_stream.gleam)                                                 | A captured cursor belongs to one actor generation and its durable high-water mark.                                                  |
 | Collection watch                                       | [`bus.gleam`](../src/albedo/daemon/bus.gleam) and [`http_events.gleam`](../src/albedo/daemon/http_events.gleam)                                                                       | The bus bounds admission before subscriber mailboxes.                                                                               |
 | Settings and credentials                               | [`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) and [settings adapter](../src/albedo/daemon/albedo_settings_http.erl)                                      | The home lock coordinates participating readers and durable publication. Runtime application is separate.                           |
-| Provider login                                         | [`oauth.gleam`](../src/albedo/harness/oauth.gleam)                                                                                                                                    | Live listeners belong to the OAuth owner. Admission and terminal records are durable, but a restart does not recreate the listener. |
+| Provider login                                         | [`oauth.gleam`](../src/albedo/harness/sdk/oauth.gleam)                                                                                                                                | Live listeners belong to the OAuth owner. Admission and terminal records are durable, but a restart does not recreate the listener. |
 | Prepared context                                       | [`context_snapshot.gleam`](../src/albedo/daemon/context_snapshot.gleam)                                                                                                               | Only the latest immutable prepared snapshot is retained. Observation does not prepare a request.                                    |
 | Extension data                                         | [Owning extension](../robot-docs/extensions.md#boundaries-to-preserve)                                                                                                                | Each extension owns its validation, permissions, migrations, and deletion behavior.                                                 |
 
@@ -67,7 +67,7 @@ the recovery sequence:
    the home directory. This is the commit decision, before any destination
    replacement.
 4. Recovery replaces destination files sequentially through
-   [`albedo_credentials.write`](../src/albedo/harness/albedo_credentials.erl).
+   [`albedo_credentials.write`](../src/albedo/harness/sdk/albedo_credentials.erl).
    Each write uses a private temporary file with mode `0600`, syncs the bytes,
    and renames the file. Recovery then syncs the home directory.
 5. The owner removes the recovery record and syncs the directory before

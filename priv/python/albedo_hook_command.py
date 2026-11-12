@@ -7,14 +7,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import signal
 import subprocess
-import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import albedo_proc
+from albedo_helper_lifetime import Commands, read_request
 
 CONTEXT_LIMIT = 10_000
 OUTPUT_LIMIT = 1 << 20
@@ -41,7 +39,9 @@ def matches(matcher: str, subject: str) -> bool:
     return matcher in ("", "*") or re.search(matcher, subject) is not None
 
 
-def execute(command: str, payload: dict, timeout: float) -> tuple[int, str, str]:
+def execute(
+    commands: Commands, command: str, payload: dict, timeout: float
+) -> tuple[int, str, str]:
     """One command in its own process group, the payload on stdin; output
     goes to files, so a backgrounded child holding a pipe cannot hang us."""
     cwd = payload["cwd"] if os.path.isdir(payload["cwd"]) else None
@@ -49,32 +49,26 @@ def execute(command: str, payload: dict, timeout: float) -> tuple[int, str, str]
         with tempfile.TemporaryFile() as err:
             stdin.write(json.dumps(payload).encode())
             stdin.seek(0)
-            process = subprocess.Popen(
+            process = commands.start(
                 command,
-                shell=True,
                 cwd=cwd,
                 stdin=stdin,
                 stdout=out,
                 stderr=err,
-                start_new_session=True,
-            )
-            group = albedo_proc.Group(
-                process.pid, albedo_proc.leader_token(process.pid)
             )
             try:
-                process.wait(timeout)
+                commands.wait(process, timeout)
             except subprocess.TimeoutExpired:
                 raise TimeoutError(f"timed out after {timeout:g}s") from None
             finally:
-                albedo_proc.send_signal(group, signal.SIGKILL)
-                process.wait()
+                commands.finish(process)
             out.seek(0)
             err.seek(0)
             text = [f.read(OUTPUT_LIMIT).decode(errors="replace") for f in (out, err)]
             return process.returncode, text[0], text[1]
 
 
-def judge(definition: dict, payload: dict) -> dict:
+def judge(commands: Commands, definition: dict, payload: dict) -> dict:
     """What one command said, in the shape the hooks extension decodes. A
     command that fails or answers nonsense fails open with a note."""
     event = payload["hook_event_name"]
@@ -84,7 +78,7 @@ def judge(definition: dict, payload: dict) -> dict:
             raise ValueError("only command hooks are supported")
         if type(timeout) not in (int, float) or not 0 < timeout < float("inf"):
             raise ValueError("timeout must be a positive number of seconds")
-        status, stdout, stderr = execute(command, payload, timeout)
+        status, stdout, stderr = execute(commands, command, payload, timeout)
         if status == 2:
             return verdict(block=stderr.strip() or "blocked by a hook")
         if status != 0:
@@ -127,7 +121,8 @@ def answer(event: str, output: object) -> dict:
 
 
 def main() -> None:
-    request = json.loads(sys.stdin.readline())
+    request = json.loads(read_request())
+    commands = Commands()
     event, payload = request["event"], request["input"]
     result = verdict()
     try:
@@ -142,7 +137,7 @@ def main() -> None:
         result["notes"].append(f"{request['config']} failed open: {error!r}")
         definitions = []
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for extra in pool.map(lambda item: judge(item, payload), definitions):
+        for extra in pool.map(lambda item: judge(commands, item, payload), definitions):
             merge(result, extra)
     # These blocks reach the model as input of their own, not as a refusal.
     if result["block"] is not None and event in ("PostToolUse", "Stop"):

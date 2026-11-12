@@ -4,11 +4,13 @@
 //// soon as the backend lists it.
 
 import albedo/clock
+import albedo/harness/sdk/file
 import gleam/bit_array
 import gleam/crypto
 
-import albedo/harness/extension
-import albedo/harness/http
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/http
+import albedo/harness/sdk/once
 import albedo/openai_api/types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -67,17 +69,42 @@ fn fetch(
   }
 }
 
-@external(erlang, "albedo_codex_models", "write")
-fn native_write(home: String, encoded: String) -> Result(Nil, String)
+fn write_cache(home: String, encoded: String) -> Result(Nil, String) {
+  file.home_write(home, "codex-models.json", encoded)
+  |> result.replace_error("Codex model cache could not be written")
+}
 
-@external(erlang, "albedo_codex_models", "refresh_async")
-fn native_refresh_async(
-  account: String,
-  job: fn() -> Result(Nil, String),
-) -> Nil
+fn read_cache(home: String) -> Result(BitArray, Nil) {
+  use content <- result.try(file.home_read_optional(home, "codex-models.json"))
+  case content {
+    Some(bytes) -> Ok(bytes)
+    None -> {
+      // Older caches treated UTF-8 filename bytes as Unicode codepoints.
+      let legacy_home = legacy_path(<<home:utf8>>)
+      use _ <- result.try(case legacy_home == home {
+        True -> Error(Nil)
+        False -> Ok(Nil)
+      })
+      use bytes <- result.try(file.home_read(legacy_home, "codex-models.json"))
+      use _ <- result.try(
+        json.parse_bits(bytes, cache_decoder()) |> result.replace_error(Nil),
+      )
+      use text <- result.try(bit_array.to_string(bytes))
+      let _ = file.home_write(home, "codex-models.json", text)
+      Ok(bytes)
+    }
+  }
+}
 
-@external(erlang, "albedo_codex_models", "read")
-fn native_read(home: String) -> Result(BitArray, Nil)
+fn legacy_path(bytes: BitArray) -> String {
+  case bytes {
+    <<byte, rest:bytes>> -> {
+      let assert Ok(codepoint) = string.utf_codepoint(byte)
+      string.from_utf_codepoints([codepoint]) <> legacy_path(rest)
+    }
+    _ -> ""
+  }
+}
 
 /// Brings one account's list up to date, waiting for the network.
 pub fn refresh(
@@ -101,9 +128,13 @@ pub fn reload(
 /// Brings one account's list up to date without waiting.
 pub fn refresh_later(home: String, access: String, account: String) -> Nil {
   let now = clock.os_system_ms()
-  native_refresh_async(account, fn() {
-    refresh_at(home, access, account, max_age_ms, now, fetch)
-  })
+  let _ =
+    once.new("codex/model_refresh")
+    |> once.start(account, fn() {
+      let _ = refresh_at(home, access, account, max_age_ms, now, fetch)
+      Nil
+    })
+  Nil
 }
 
 /// Every model the backend lists for any signed-in account, by its priority.
@@ -322,7 +353,7 @@ fn verified_models(
   account: String,
 ) -> Result(List(Model), String) {
   use bytes <- result.try(
-    native_read(home)
+    read_cache(home)
     |> result.replace_error("Codex model metadata is unavailable"),
   )
   use fields <- result.try(
@@ -450,7 +481,7 @@ fn unique_models(accounts: List(List(Model))) -> List(Model) {
 }
 
 fn cache(home: String) -> Result(Cache, Nil) {
-  use bytes <- result.try(native_read(home))
+  use bytes <- result.try(read_cache(home))
   json.parse_bits(bytes, cache_decoder()) |> result.replace_error(Nil)
 }
 
@@ -559,7 +590,7 @@ fn refresh_with(
   get: fn(String, List(#(String, String))) -> Result(Response, Nil),
   force: Bool,
 ) -> Result(Nil, String) {
-  let cached = case native_read(home) {
+  let cached = case read_cache(home) {
     Ok(bytes) ->
       json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
       |> result.unwrap(dict.new())
@@ -671,7 +702,7 @@ fn save(
   home: String,
   fields: dict.Dict(String, json.Json),
 ) -> Result(Nil, String) {
-  native_write(home, json.to_string(encode_object(fields)))
+  write_cache(home, json.to_string(encode_object(fields)))
 }
 
 fn check_version(

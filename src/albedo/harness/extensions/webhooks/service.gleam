@@ -1,12 +1,12 @@
 //// Bearer management and raw signed intake share one canonical mount.
 
-import albedo/daemon/bus
 import albedo/daemon/http_api as api
-import albedo/daemon/mail
-import albedo/daemon/moves
-import albedo/daemon/webhook_intake
-import albedo/harness/extension
 import albedo/harness/extensions/webhooks/ledger as hooks
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/mail
+import albedo/harness/sdk/session_transfer as moves
+import albedo/harness/sdk/webhook_address as webhook_intake
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/http.{type Method, Delete, Get, Patch, Post}
@@ -198,7 +198,7 @@ fn dispatch(
           }
         }),
       )
-      changed(provisioned.hook)
+      changed(daemon, provisioned.hook)
       Ok(
         api.reply(201, change(provisioned.hook, Some(provisioned.secret)))
         |> response.set_header(
@@ -267,7 +267,7 @@ fn dispatch(
         hooks.patch(daemon.ledger, hooks.Human, current, definition)
         |> result.map_error(failure),
       )
-      changed(hook)
+      changed(daemon, hook)
       Ok(api.reply(200, change(hook, None)))
     }
     Delete, ["hooks", id] -> {
@@ -287,7 +287,7 @@ fn dispatch(
         )
         |> result.map_error(failure),
       )
-      changed(hook)
+      changed(daemon, hook)
       Ok(api.reply(
         200,
         json.object([
@@ -322,7 +322,7 @@ fn dispatch(
         )
         |> result.map_error(failure),
       )
-      changed(provisioned.hook)
+      changed(daemon, provisioned.hook)
       Ok(api.reply(200, change(provisioned.hook, Some(provisioned.secret))))
     }
     Post, ["hooks", id, "deliveries"] -> {
@@ -359,7 +359,7 @@ fn dispatch(
         }),
       )
       mail.waiting()
-      bus.invalidate(
+      daemon.invalidate(
         [
           "/extensions/webhooks/hooks/" <> id,
           "/extensions/webhooks/hooks/" <> id <> "/deliveries",
@@ -413,7 +413,7 @@ fn dispatch(
       )
       let #(encoding, data) = case bit_array.to_string(body) {
         Ok(text) -> #("utf8", text)
-        Error(_) -> #("base64", base64(body))
+        Error(_) -> #("base64", digest.base64(body))
       }
       Ok(api.reply(
         200,
@@ -458,7 +458,7 @@ fn dispatch(
         hooks.patch_permission(daemon.ledger, current, enabled)
         |> result.map_error(failure),
       )
-      bus.invalidate(
+      daemon.invalidate(
         ["/extensions/webhooks/permissions/" <> session],
         [session],
         False,
@@ -581,8 +581,8 @@ fn change(hook: hooks.Hook, secret: Option(String)) -> json.Json {
   })
 }
 
-fn changed(hook: hooks.Hook) -> Nil {
-  bus.invalidate(
+fn changed(daemon: extension.Daemon, hook: hooks.Hook) -> Nil {
+  daemon.invalidate(
     ["/extensions/webhooks/hooks", configuration_url(hook.id)],
     [hook.session],
     False,
@@ -622,6 +622,3 @@ fn receipt_fields(item: hooks.Receipt) -> List(#(String, json.Json)) {
 fn receipt(item: hooks.Receipt) -> json.Json {
   json.object(receipt_fields(item))
 }
-
-@external(erlang, "albedo_webhooks", "base64")
-fn base64(body: BitArray) -> String

@@ -1,19 +1,9 @@
 -module(albedo_openai_auth).
-%% JWT decoding and atomic revoked-account/profile pruning.
--export([codex_revoke/4, claims/1]).
+%% Atomic revoked-account/profile pruning.
+-export([codex_revoke/4]).
 -define(STORE, <<"openai-codex">>).
 
 credentials(Data) -> albedo_credentials:oauth(Data, ?STORE).
-claims(Token) ->
-    Value = token_identity(Token),
-    {
-        maps:get(<<"accountId">>, Value, <<>>),
-        maps:get(<<"accountUserId">>, Value, <<>>),
-        maps:get(<<"email">>, Value, <<>>),
-        maps:get(<<"plan">>, Value, <<>>)
-    }.
-lower(Value) when is_binary(Value) -> string:lowercase(Value);
-lower(_) -> undefined.
 
 %% Drops the account whose access token the server rejected, so the next turn
 %% picks a sibling or asks for /login instead of replaying a revoked token.
@@ -91,27 +81,4 @@ prune_rotation(Profile, RemovedIds) ->
             end;
         _ ->
             Profile
-    end.
-
-token_identity(Token) when is_binary(Token) ->
-    case binary:split(Token, <<".">>, [global]) of
-        [_, Payload, _] -> decode_claims(Payload);
-        _ -> #{}
-    end;
-token_identity(_) ->
-    #{}.
-
-decode_claims(Payload) ->
-    try
-        Claims = json:decode(base64:decode(Payload, #{mode => urlsafe, padding => false})),
-        Auth = maps:get(<<"https://api.openai.com/auth">>, Claims, #{}),
-        Profile = maps:get(<<"https://api.openai.com/profile">>, Claims, #{}),
-        maps:filter(fun(_, V) -> is_binary(V) andalso V =/= <<>> end, #{
-            <<"accountId">> => maps:get(<<"chatgpt_account_id">>, Auth, undefined),
-            <<"accountUserId">> => maps:get(<<"chatgpt_account_user_id">>, Auth, undefined),
-            <<"email">> => lower(maps:get(<<"email">>, Profile, undefined)),
-            <<"plan">> => maps:get(<<"chatgpt_plan_type">>, Auth, undefined)
-        })
-    catch
-        _:_ -> #{}
     end.

@@ -129,11 +129,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             if not found:
                 return False
             return (
-                self.inspection.evaluate(
-                    "Names = Call(erlang, registered, []), "
-                    '[Name] = [N || N <- Names, lists:prefix("albedo_registry", atom_to_list(N))], '
-                    "Subject = Call('gleam@erlang@process', named_subject, [Name]), "
-                    "{ok, Runtime} = Call('albedo@daemon@registry', host, [Subject]), "
+                self.inspect_runtime(
                     "io:write(Call('albedo@harness@runtime', spare_available, [Runtime]))"
                 )
                 == "true"
@@ -141,6 +137,15 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
 
         wait_until(available, 15, "the runtime did not refill its fresh spare")
         return found
+
+    def inspect_runtime(self, expression):
+        return self.inspection.evaluate(
+            "Names = Call(erlang, registered, []), "
+            '[Name] = [N || N <- Names, lists:prefix("albedo_registry", atom_to_list(N))], '
+            "Subject = Call('gleam@erlang@process', named_subject, [Name]), "
+            "{ok, Runtime} = Call('albedo@daemon@registry', host, [Subject]), "
+            + expression
+        )
 
     def value(self, code):
         result, _ = self.cell(code)
@@ -363,9 +368,14 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     # exclusive: runs the daemon's timers faster
     @exclusive
     def test_ready_spares_exit_after_a_scaled_quiet_minute(self):
-        # At 12x the minute without a wake that keeps spares warm is 5 s.
-        self.boot(scale="12")
+        # Establish a ready spare before starting the accelerated quiet window.
+        # Under load, boot and inspection can consume the entire five seconds.
+        self.boot()
         self.ready()
+        self.inspect_runtime(
+            "Call(persistent_term, put, [{albedo_clock, scale}, 12]), "
+            "Call('albedo@harness@runtime', want_spares, [Runtime])"
+        )
         wait_until(
             lambda: not self.spare_pids(), 20, "ready spares outlived the quiet minute"
         )

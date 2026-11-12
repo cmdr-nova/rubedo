@@ -180,17 +180,19 @@ def fan_out():
 await asyncio.to_thread(fan_out)
 """
 
-# Grows past the cap a MiB at a time while most of its time goes to a slice
-# copy, which checks for no signal, so the interrupt lands in the `del` right
-# after it. `del` runs the namespace's own __delitem__, and CPython reports
-# anything raised there as a NameError.
+# Grows to the cap a MiB at a time, then holds that memory while copying and
+# deleting. The kernel baseline takes it above the sampled cap, but bounded
+# growth leaves room below the allocation fuse even if sampling is delayed.
+# `del` runs Namespace.__delitem__, where CPython can misreport an interrupt
+# as a NameError. The slice copy gives the sampler time to signal before del.
 DELETE_HOG = """
 held = []
 copy = bytearray(4 << 20)
 source = bytes(4 << 20)
 x = 0
 while True:
-    held.append(bytearray(1 << 20))
+    if len(held) < 96:
+        held.append(bytearray(1 << 20))
     for _ in range(20):
         copy[:] = source
         del x

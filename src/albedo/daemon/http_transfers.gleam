@@ -2,12 +2,12 @@
 //// activates. All answer under the daemon token.
 
 import albedo/daemon/child_models
-import albedo/daemon/configuration
 import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
+import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import albedo/transfer
 import gleam/bit_array

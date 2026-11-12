@@ -24,16 +24,16 @@ GUARD = Path(__file__).with_name("albedo_antigravity_offline.erl")
 # No inets entry point in the private build can contact a provider. Retain
 # the production exports so an added front door fails fixture setup.
 HTTP_STUB = """-module(albedo_http).
--export([get_response/4, get_body/4, post_body/6, get/4, post/6, request/6, fetch/4, failure/3, tls_options/1, locations/2]).
+-export([get_response/4, get_body/4, post_body/6, get/4, post/6, request/6, request_sdk/6, fetch/4, failure/3, locations/2]).
 get_response(_, _, _, _) -> {error, <<"offline fixture">>}.
 get_body(_, _, _, _) -> {error, <<"offline fixture">>}.
 post_body(_, _, _, _, _, _) -> {error, <<"offline fixture">>}.
 get(U, H, T, C) -> request(get, U, H, none, T, C).
 post(U, H, K, B, T, C) -> request(post, U, H, {K, B}, T, C).
 request(_, _, _, _, _, _) -> {error, offline_fixture}.
+request_sdk(_, _, _, _, _, _) -> {error, <<"offline fixture">>}.
 fetch(_, _, _, _) -> {error, <<"offline fixture">>}.
 failure(_, _, _) -> <<"offline fixture">>.
-tls_options(_) -> error(offline_fixture).
 locations(Urls, _) -> Urls.
 """
 
@@ -58,7 +58,7 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
             marker, marker.replace("parse_url(URL)", f"parse_url({routed})")
         )
     )
-    original = (ROOT / "src/albedo/harness/albedo_http.erl").read_text()
+    original = (ROOT / "src/albedo/harness/sdk/albedo_http.erl").read_text()
 
     def exports(text: str) -> set[str]:
         return set(

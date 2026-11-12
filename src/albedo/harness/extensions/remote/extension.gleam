@@ -1,7 +1,7 @@
 //// Remote kernels: the session's tools on another machine over SSH.
 
-import albedo/harness/extension as harness_extension
-import albedo/harness/settings
+import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/settings
 import gleam/dynamic/decode
 
 /// The kernel's Python reads these (`albedo_plugins/remote.py`); they are

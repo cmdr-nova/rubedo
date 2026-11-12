@@ -4,11 +4,11 @@
 //// ignored or recorded as a DM request.
 
 import albedo/clock
-import albedo/daemon/mail
 import albedo/daemon/store
-import albedo/daemon/usage
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/refs
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/mail
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode
@@ -159,7 +159,7 @@ pub fn ingest_reaction(
   bot: String,
   self_id: Option(String),
   reaction: Reaction,
-) -> Result(Option(mail.Letter), String) {
+) -> Result(Option(mail_value.Letter), String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use recipient <- result.try(recipient(connection, bot))
@@ -215,7 +215,7 @@ fn reaction_delivery(
   self_id: Option(String),
   owner: String,
   reaction: Reaction,
-) -> Result(Option(mail.Delivery), String) {
+) -> Result(Option(mail_value.Delivery), String) {
   case reaction.guild_id {
     None -> {
       use allowed <- result.try(ledger.whitelisted(
@@ -225,7 +225,7 @@ fn reaction_delivery(
         reaction.author.id,
       ))
       case allowed {
-        True -> Ok(Some(mail.AfterTool))
+        True -> Ok(Some(mail_value.AfterTool))
         False -> Ok(None)
       }
     }
@@ -250,8 +250,8 @@ fn reaction_delivery(
             False -> Ok(None)
             True -> {
               let delivery = case config.delivery {
-                "tool" -> mail.AfterTool
-                _ -> mail.AfterTurn
+                "tool" -> mail_value.AfterTool
+                _ -> mail_value.AfterTurn
               }
               Ok(Some(delivery))
             }
@@ -299,7 +299,7 @@ pub fn ingest(
   bot: String,
   self_id: Option(String),
   message: Message,
-) -> Result(Option(mail.Letter), String) {
+) -> Result(Option(mail_value.Letter), String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use found <- result.try(recipient(connection, bot))
@@ -348,7 +348,7 @@ fn direct(
   owner: String,
   own: Bool,
   message: Message,
-) -> Result(Option(mail.Letter), String) {
+) -> Result(Option(mail_value.Letter), String) {
   use allowed <- result.try(ledger.whitelisted(
     connection,
     bot,
@@ -372,7 +372,7 @@ fn direct(
         message.channel_id,
         message.id,
       ))
-      store_letter(connection, bot, session, mail.AfterTool, message)
+      store_letter(connection, bot, session, mail_value.AfterTool, message)
     }
     False, False ->
       ledger.refuse(
@@ -406,7 +406,7 @@ fn guild(
   session: String,
   own: Bool,
   message: Message,
-) -> Result(Option(mail.Letter), String) {
+) -> Result(Option(mail_value.Letter), String) {
   use config <- result.try(ledger.channel_config(
     connection,
     bot,
@@ -426,8 +426,8 @@ fn guild(
         True -> Ok(None)
         False -> {
           let delivery = case config.delivery {
-            "tool" -> mail.AfterTool
-            _ -> mail.AfterTurn
+            "tool" -> mail_value.AfterTool
+            _ -> mail_value.AfterTurn
           }
           store_letter(connection, bot, session, delivery, message)
         }
@@ -442,9 +442,9 @@ fn store_letter(
   connection: sqlight.Connection,
   bot: String,
   session: String,
-  delivery: mail.Delivery,
+  delivery: mail_value.Delivery,
   message: Message,
-) -> Result(Option(mail.Letter), String) {
+) -> Result(Option(mail_value.Letter), String) {
   use channel <- result.try(refs.channel(
     connection,
     bot,
@@ -491,9 +491,9 @@ fn store_event_letter(
   connection: sqlight.Connection,
   id: String,
   session: String,
-  delivery: mail.Delivery,
+  delivery: mail_value.Delivery,
   body: String,
-) -> Result(Option(mail.Letter), String) {
+) -> Result(Option(mail_value.Letter), String) {
   // A letter the daemon this session moved from delivered after its export
   // counts as delivered here too (`transfers.record_occurrences`).
   use existing <- result.try(store.rows(
@@ -506,16 +506,16 @@ fn store_event_letter(
     [_, ..] -> Ok(None)
     [] -> {
       let letter =
-        mail.Letter(
+        mail_value.Letter(
           id,
           session,
           None,
           "discord",
-          mail.Event(delivery),
+          mail_value.Event(delivery),
           body,
-          usage.now(),
+          clock.system_ms(),
         )
-      use stored <- result.try(mail.insert(connection, letter, mail.Inbox))
+      use stored <- result.try(mail.insert(connection, letter, mail_value.Inbox))
       case stored {
         True -> Ok(Some(letter))
         False -> Ok(None)
@@ -562,8 +562,81 @@ fn reaction_body(
 /// When a message was sent, in the daemon machine's local time with its
 /// offset ("10:37am UTC-4"), dated when it was not today; `now_ms` stands in
 /// for a missing timestamp.
-@external(erlang, "albedo_discord", "local_stamp")
-fn local_stamp(sent: Option(String), now_ms: Int) -> String
+pub fn local_stamp(sent: Option(String), now_ms: Int) -> String {
+  let ms = case sent {
+    Some(text) -> clock.parse_rfc3339(text) |> result.unwrap(now_ms)
+    None -> now_ms
+  }
+  let clock.LocalParts(date, #(hour, minute, _), _, offset) =
+    clock.local_parts(ms)
+  let #(year, month_number, day) = date
+  let today = clock.local_parts(now_ms).date
+  let prefix = case date == today, year == today.0 {
+    True, _ -> ""
+    False, True -> month(month_number) <> " " <> int.to_string(day) <> " "
+    False, False ->
+      month(month_number)
+      <> " "
+      <> int.to_string(day)
+      <> " "
+      <> int.to_string(year)
+      <> " "
+  }
+  prefix <> time_text(hour, minute, offset)
+}
+
+fn two(value: Int) -> String {
+  string.pad_start(int.to_string(value), 2, "0")
+}
+
+fn month(value: Int) -> String {
+  case value {
+    1 -> "Jan"
+    2 -> "Feb"
+    3 -> "Mar"
+    4 -> "Apr"
+    5 -> "May"
+    6 -> "Jun"
+    7 -> "Jul"
+    8 -> "Aug"
+    9 -> "Sep"
+    10 -> "Oct"
+    11 -> "Nov"
+    _ -> "Dec"
+  }
+}
+
+fn time_text(hour: Int, minute: Int, offset: Int) -> String {
+  let half = case hour < 12 {
+    True -> "am"
+    False -> "pm"
+  }
+  let hour = case hour % 12 {
+    0 -> 12
+    hour_12 -> hour_12
+  }
+  int.to_string(hour) <> ":" <> two(minute) <> half <> " " <> zone(offset)
+}
+
+fn zone(minutes: Int) -> String {
+  case minutes {
+    0 -> "UTC"
+    _ -> {
+      let sign = case minutes < 0 {
+        True -> "-"
+        False -> "+"
+      }
+      let minutes = int.absolute_value(minutes)
+      "UTC"
+      <> sign
+      <> int.to_string(minutes / 60)
+      <> case minutes % 60 {
+        0 -> ""
+        rest -> ":" <> two(rest)
+      }
+    }
+  }
+}
 
 /// The leading `[discord …]` of an event: where it happened, and the
 /// channel's handle for answering there.

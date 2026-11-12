@@ -4,9 +4,9 @@
 //// value that should be shared (installed extensions) shows as nothing and
 //// a per-session one (the composition) shows what it actually costs.
 
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
 import gleam/int
 import gleam/io
 import gleam/list

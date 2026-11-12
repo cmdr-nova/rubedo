@@ -121,7 +121,7 @@ export interface Totals {
 }
 
 const PAGE = 200;
-/** How deep agents nest (robot-docs/agents.md). */
+/** How deep agents nest (robot-docs/agent-sessions.md). */
 const DEPTH = 3;
 /** A gap shorter than this between a parent's steps is not waiting. */
 const WAIT_MIN = 1500;

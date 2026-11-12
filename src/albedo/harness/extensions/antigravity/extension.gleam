@@ -3,18 +3,18 @@
 //// transport, so history, projection, and tools stay provider-neutral.
 
 import albedo/clock
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/search as antigravity_search
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/wire
-import albedo/harness/oauth
-import albedo/harness/rotation
-import albedo/harness/settings
-import albedo/harness/web_search
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
@@ -460,7 +460,7 @@ fn account(credential: Dynamic) -> oauth.Account {
         Ok(email) -> email
       }
       oauth.Account(
-        native_account_id(credential),
+        accounts.login_identity(credential),
         label,
         limit_detail(credential, clock.system_ms()),
         oauth.selected(credential),
@@ -503,6 +503,3 @@ fn limit_detail(credential: Dynamic, now: Int) -> String {
       |> string.join(" · ")
   }
 }
-
-@external(erlang, "albedo_antigravity", "account_id")
-fn native_account_id(credential: Dynamic) -> String

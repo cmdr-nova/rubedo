@@ -3,14 +3,15 @@
 import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/mail
-import albedo/daemon/message_content as events
-import albedo/daemon/note
 import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
-import albedo/daemon/transcript
 import albedo/harness/extensions/skills/catalog as skills
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/message_content as events
+import albedo/harness/sdk/note
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dynamic/decode
@@ -46,7 +47,7 @@ pub type Entry {
     tool_failed: Bool,
     thinking_ms: Option(Int),
     turn_type: String,
-    letter: Option(mail.Letter),
+    letter: Option(mail_value.Letter),
     phase: Option(String),
     /// Attached files a person sent with a user entry, as recorded at admission.
     files: List(operations.FileMetadata),
@@ -369,7 +370,7 @@ fn user_view(
           Some(#(
             "user",
             case ownership.letter {
-              Some(letter) if letter.kind != mail.Webhook -> letter.body
+              Some(letter) if letter.kind != mail_value.Webhook -> letter.body
               _ -> display.text
             },
             None,
@@ -624,7 +625,7 @@ pub fn checkpoint(entry: Entry) -> Option(json.Json) {
   })
 }
 
-fn mail_metadata(letter: mail.Letter) -> json.Json {
+fn mail_metadata(letter: mail_value.Letter) -> json.Json {
   json.object([
     #("mail_id", json.string(letter.id)),
     #("sender_session_id", json.nullable(letter.sender, json.string)),

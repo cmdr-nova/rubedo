@@ -176,5 +176,5 @@ fn migrate_row(
   read: fn(String) -> Result(String, Nil),
 ) -> Migration
 
-@external(erlang, "albedo_images", "decode_legacy_base64")
+@external(erlang, "albedo_image_codec", "decode_legacy_base64")
 fn decode_legacy_base64(data: String) -> Result(BitArray, Nil)

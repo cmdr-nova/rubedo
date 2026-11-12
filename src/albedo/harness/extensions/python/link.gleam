@@ -16,7 +16,7 @@
 
 import albedo/clock
 import albedo/daemon/store
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

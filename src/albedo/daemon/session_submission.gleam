@@ -2,12 +2,12 @@
 
 import albedo/daemon/child_failure
 import albedo/daemon/events as view
-import albedo/daemon/mail
-import albedo/daemon/note
 import albedo/daemon/operations
 import albedo/daemon/session_state
 import albedo/daemon/turn.{type Submission}
 import albedo/harness/runtime
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/note
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{None, Some}
@@ -87,7 +87,7 @@ pub fn failed_child(
   submission: Submission,
 ) -> Result(child_failure.Entry, Nil) {
   case submission.source {
-    turn.Mail(_, mail.Answer(unreviewed: True)) ->
+    turn.Mail(_, mail_value.Answer(unreviewed: True)) ->
       child_failure.parse_letter(submission.text)
     _ -> Error(Nil)
   }

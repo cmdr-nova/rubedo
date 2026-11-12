@@ -11,6 +11,7 @@
 
 import albedo/harness/extensions/perplexity/fast
 import albedo/openai_api
+import albedo/openai_api/request as request_encoding
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{
   type Client, type Input, type Request, type Tool, AnyTool, Assistant, AutoTool,
@@ -226,7 +227,10 @@ fn parts(text: String, images: List(types.Image)) -> Json {
       let #(mime_type, _, _, _) = types.image_meta(image)
       json.object([
         #("type", json.string("input_image")),
-        #("image_url", data_url(mime_type, types.image_data(image))),
+        #(
+          "image_url",
+          request_encoding.data_url(mime_type, types.image_data(image)),
+        ),
       ])
     })
   let parts = case text {
@@ -301,6 +305,3 @@ fn optional(
     Some(value) -> [#(key, encode(value)), ..fields]
   }
 }
-
-@external(erlang, "albedo_openai_json", "data_url")
-fn data_url(mime_type: String, data: types.ImageData) -> Json

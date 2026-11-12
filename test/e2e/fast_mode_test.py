@@ -604,6 +604,51 @@ class FastModeCommandAuthorizationTests(unittest.TestCase):
 class DocumentedProviderFastModeTests(unittest.TestCase):
     """Native callbacks are checked without auth probes or inference on those hosts."""
 
+    def test_missing_key_is_unknown_before_model_or_endpoint_eligibility(self):
+        provider = Provider(lambda _request: text("unexpected request"))
+        self.addCleanup(provider.close)
+        profiles = {
+            name: {
+                "extension": name,
+                "baseUrl": provider.url,
+                "model": "undocumented-model",
+                "protocol": "responses",
+                "accountIds": ["missing-fast-mode-account"],
+            }
+            for name in ("openai", "perplexity")
+        }
+        with Albedo(provider, providers=profiles) as app:
+            for name, prefix in (
+                (
+                    "openai",
+                    "could not select an OpenAI API key account to check its endpoint: ",
+                ),
+                ("perplexity", "could not select a Perplexity API key account: "),
+            ):
+                with self.subTest(provider=name):
+                    app.profile = name
+                    session = app.session()
+                    route = f"/sessions/{session}/fast-mode"
+                    with app.api(route) as response:
+                        initial = json.load(response)
+                        revision = response.headers["ETag"]
+                    self.assertEqual(initial["support"]["status"], "unknown")
+                    self.assertTrue(initial["support"]["detail"].startswith(prefix))
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        app.api(
+                            route,
+                            {"state": "on"},
+                            method="PATCH",
+                            headers={"If-Match": revision},
+                        )
+                    self.assertEqual(
+                        json.load(caught.exception)["code"], "fast_unknown"
+                    )
+                    with app.api(route) as response:
+                        self.assertFalse(json.load(response)["fast"])
+                        self.assertEqual(response.headers["ETag"], revision)
+            self.assertEqual(provider.requests, [])
+
     def test_documented_profile_modes_toggle_without_native_inference(self):
         profiles = {
             "native-openai": {

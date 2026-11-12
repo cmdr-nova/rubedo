@@ -75,6 +75,13 @@ preview as complete output. The job and capture implementations are in
 [run.py](../priv/python/albedo_plugins/run.py) and
 [albedo_capture.py](../priv/python/albedo_capture.py).
 
+The public [`python/jobs`](../src/albedo/harness/extensions/python/jobs.gleam)
+API owns live and saved job observations. A failed live read falls back to the
+saved book only when it is unavailable and the kernel is dead. Missing output or
+a rejected request does not trigger that fallback.
+[`python/resources`](../src/albedo/harness/extensions/python/resources.gleam)
+provides recorded kernel-process attribution to the agents extension.
+
 Cells that outlast the foreground timeout (`status=backgrounded`) also appear in
 the job observation (`running_jobs`, `/jobs`, and `/jobs/recent`) with
 `kind: "cell"` and their title comment or first line, expose their live output

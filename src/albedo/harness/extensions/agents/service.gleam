@@ -2,14 +2,15 @@
 //// that daemon authorized a handle call there and asks it here, through its
 //// relay. `act` is the call itself, shared with the tool.
 
-import albedo/daemon/agents
-import albedo/daemon/family
 import albedo/daemon/http_api
 import albedo/daemon/store
-import albedo/harness/extension
-import albedo/harness/rpc
-import albedo/harness/search
-import albedo/harness/tool
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/family
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/search
+import albedo/harness/sdk/session_control as agents
+import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/tool
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -58,22 +59,14 @@ pub fn act(
   case op {
     "switch" -> {
       use model <- result.try(text(args, "model"))
-      use changed <- result.try(
-        agents.call(agents.Switch(caller, target, model)),
-      )
-      case changed {
-        agents.Switched(model, pending) ->
-          Ok(
-            json.object([
-              #("model", json.string(model)),
-              #("pending", json.bool(pending)),
-            ]),
-          )
-        _ -> Error("switch answered unexpectedly")
-      }
+      use #(model, pending) <- result.map(agents.switch(caller, target, model))
+      json.object([
+        #("model", json.string(model)),
+        #("pending", json.bool(pending)),
+      ])
     }
     "close" ->
-      agents.call(agents.Close(target))
+      agents.close(target)
       |> result.replace(json.bool(True))
     "cancel" -> {
       use tree <- result.try(tree_flag(args))
@@ -81,7 +74,7 @@ pub fn act(
       case child {
         Some(member) -> stop_all(db, [member], tree)
         None ->
-          agents.call(agents.Stop(target))
+          agents.stop(target)
           |> result.replace(json.array([], json.string))
       }
     }
@@ -140,7 +133,7 @@ pub fn tree_flag(args: dynamic.Dynamic) -> Result(Bool, String) {
 /// Answers the sessions that were running.
 pub fn stop_all(
   db: store.Store,
-  members: List(family.Member),
+  members: List(identity.Member),
   tree: Bool,
 ) -> Result(json.Json, String) {
   use stopped <- result.try(stop_each(db, members, tree))
@@ -149,15 +142,11 @@ pub fn stop_all(
 
 fn stop_each(
   db: store.Store,
-  members: List(family.Member),
+  members: List(identity.Member),
   tree: Bool,
 ) -> Result(List(String), String) {
   list.try_fold(members, [], fn(stopped, member) {
-    use reply <- result.try(agents.call(agents.Stop(member.session)))
-    let running = case reply {
-      agents.Stopped(running) -> running
-      _ -> False
-    }
+    use running <- result.try(agents.stop(member.session))
     let stopped = case running {
       True -> list.append(stopped, [member.session])
       False -> stopped

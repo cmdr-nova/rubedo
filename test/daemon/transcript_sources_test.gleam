@@ -1,14 +1,16 @@
 //// Fit composition and legacy backfill faults require packed database fixtures
 //// and exact source bounds that the HTTP E2E API does not expose.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/history
 import albedo/daemon/image_fit
 import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/store
-import albedo/daemon/transcript
 import albedo/harness/runtime
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/crypto
@@ -55,14 +57,14 @@ pub fn reverse_fits_preserve_chains_repeated_sources_and_reuse_test() -> Nil {
 }
 
 fn session() -> conversation.Info {
-  conversation.Info(
+  session_info.Info(
     "session",
     "new session",
     "/tmp",
     "provider",
     "model",
     types.Responses,
-    conversation.Idle,
+    session_info.Idle,
     None,
     None,
     False,
@@ -78,7 +80,7 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
   let assert Ok(_) = conversation.create(ledger, session())
   let inputs = list.repeat(types.User("[note] daemon boundary"), 260)
   let assert Ok(_) =
-    conversation.commit(ledger, "session", inputs, conversation.Idle)
+    conversation.commit(ledger, "session", inputs, session_info.Idle)
   let assert Ok(_) =
     store.write(ledger, "UPDATE transcript SET row_class=NULL", [])
   // A corrupt row in the third batch is healed into a user-role note and
@@ -103,15 +105,15 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
   quarantined |> should.equal([#(260, <<0>>)])
   let assert Ok(snapshot) = conversation.snapshot(ledger, "session")
   let assert Ok(stats) = conversation.source_stats(ledger, snapshot, 128)
-  stats |> should.equal(conversation.SourceStats(Some(260), True, 132))
+  stats |> should.equal(transcript.SourceStats(Some(260), True, 132))
   let assert Ok(selected) =
     conversation.fold_sources(ledger, snapshot, 128, 132, [], fn(acc, row) {
-      conversation.Continue([row.source.seq, ..acc])
+      transcript.Continue([row.source.seq, ..acc])
     })
   selected |> should.equal([132, 131, 130, 129, 128])
   let assert Ok(first) =
     conversation.fold_sources(ledger, snapshot, 1, 260, 0, fn(_, row) {
-      conversation.Stop(row.source.seq)
+      transcript.Stop(row.source.seq)
     })
   first |> should.equal(1)
   runtime.stop(host)
@@ -138,7 +140,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       ledger,
       "session",
       [types.UserImage("before", [original])],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert Ok(_) =
     conversation.commit_fits(
@@ -152,7 +154,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       ledger,
       "session",
       [types.UserImage("reuse", [original])],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert Ok(before_last_fit) = conversation.snapshot(ledger, "session")
   let assert Ok(_) =
@@ -168,7 +170,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   let assert Ok(full) = conversation.load_sources(ledger, "session")
   let assert Ok(range) =
     conversation.fold_sources(ledger, snapshot, 1, 3, [], fn(acc, row) {
-      conversation.Continue([row, ..acc])
+      transcript.Continue([row, ..acc])
     })
   // Image reader functions are fresh closures, so compare content fingerprints.
   list.reverse(range)
@@ -178,12 +180,12 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   )
   let assert Ok(reused) =
     conversation.fold_sources(ledger, snapshot, 3, 3, [], fn(acc, row) {
-      conversation.Continue([fingerprint(row.entry.input), ..acc])
+      transcript.Continue([fingerprint(row.entry.input), ..acc])
     })
   reused |> should.equal([fingerprint(types.UserImage("reuse", [third]))])
   let assert Ok(before) =
     conversation.fold_sources(ledger, before_last_fit, 3, 3, [], fn(acc, row) {
-      conversation.Continue([fingerprint(row.entry.input), ..acc])
+      transcript.Continue([fingerprint(row.entry.input), ..acc])
     })
   before |> should.equal([fingerprint(types.UserImage("reuse", [original]))])
   let assert Ok(_) = history.fork(ledger, "session", "branch", 2)

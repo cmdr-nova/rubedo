@@ -1,19 +1,19 @@
 //// Claude over Anthropic Messages: a subscription through Claude Code OAuth,
 //// or a Console API key set as the profile's `apiKey`.
 
-import albedo/daemon/configuration
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/claude/accounts
 import albedo/harness/extensions/claude/catalog
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/search as claude_search
 import albedo/harness/extensions/claude/wire
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/oauth
-import albedo/harness/rotation
-import albedo/harness/settings
-import albedo/harness/web_search
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict
@@ -344,20 +344,14 @@ fn ensure_files(
 @external(erlang, "albedo_claude_files", "reject")
 fn reject_files(home: String, owner: String, body: String) -> Nil
 
-/// How /login names a stored subscription. Its id is the native identity
-/// that refresh and account selection use.
+/// Login shares the account identity rule with refresh and selection.
 fn account(credential: Dynamic) -> oauth.Account {
   case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
     Error(_) -> oauth.Account("", "invalid Claude account", "", False)
     Ok(_) -> {
       // A stored id that is not text has no name /login can show.
-      let id =
-        decode.run(native_identity(credential), decode.string)
-        |> result.unwrap("")
+      let id = accounts.login_identity(credential)
       oauth.Account(id, "Claude Pro/Max", "", oauth.selected(credential))
     }
   }
 }
-
-@external(erlang, "albedo_claude_auth", "identity")
-fn native_identity(credential: Dynamic) -> Dynamic

@@ -10,8 +10,10 @@ Start with the [project README](../README.md) for installation and usage.
   and provider rules.
 - [Robot documentation](../robot-docs/README.md): subsystem behavior and links
   to its implementation.
-- [Add an extension](extensions.md): contribution types, host routes, and
-  preparation.
+- [Write an extension](extensions.md): a working Gleam example, settings, host
+  routes, and resource ownership.
+- [Extension API reference](extension-api.md): public SDK function documentation
+  and the generated signature and type reference.
 
 ## Operate the daemon
 

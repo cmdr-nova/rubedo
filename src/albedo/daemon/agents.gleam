@@ -4,7 +4,7 @@
 //// imports the server; the server registers the handler when it starts.
 
 import albedo/daemon/conversation
-import albedo/daemon/family
+import albedo/harness/sdk/session_identity as identity
 import gleam/json
 import gleam/option.{type Option}
 
@@ -48,7 +48,7 @@ pub type Op {
 }
 
 pub type Reply {
-  Spawned(member: family.Member)
+  Spawned(member: identity.Member)
   Started(info: conversation.Info)
   RunningState(Bool)
   Stopped(Bool)

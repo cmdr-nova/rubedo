@@ -238,7 +238,7 @@ candidate(Home, <<"providers">>, Patch, Docs, _, _, _) ->
                             end,
                         <<"protocol">> => maps:get(<<"protocol">>, Complete, <<"responses">>)
                     },
-                    {ok, Validated} = 'albedo@daemon@configuration':normalize_profile(
+                    {ok, Validated} = 'albedo@harness@sdk@profiles':normalize_profile(
                         Name, Standard
                     ),
                     Valid = maps:merge(
@@ -461,7 +461,7 @@ rename_profiles(Renames, Profiles0, Keys0, Default0) ->
                 <<"a profile is already named ", To/binary>>
             ),
             {Profile, Rest} = maps:take(From, Profiles),
-            {ok, _} = 'albedo@daemon@configuration':normalize_profile(To, Profile),
+            {ok, _} = 'albedo@harness@sdk@profiles':normalize_profile(To, Profile),
             {
                 Rest#{To => Profile},
                 case maps:take(From, Keys) of
@@ -734,7 +734,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
             {Bound, maps:remove(Name, Keys), Accounts};
         {true, {ok, Key}} ->
             text(Key, 1, 16384),
-            {ok, _} = 'albedo@daemon@configuration':normalize_profile(Name, Profile#{
+            {ok, _} = 'albedo@harness@sdk@profiles':normalize_profile(Name, Profile#{
                 <<"apiKey">> => Key
             }),
             Endpoint = maps:get(<<"baseUrl">>, Profile, <<>>),
@@ -773,7 +773,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
             {Profile, maps:remove(Name, Keys), Accounts};
         {false, {ok, Key}} ->
             text(Key, 1, 16384),
-            {ok, _} = 'albedo@daemon@configuration':normalize_profile(Name, Profile#{
+            {ok, _} = 'albedo@harness@sdk@profiles':normalize_profile(Name, Profile#{
                 <<"apiKey">> => Key
             }),
             {Profile, Keys#{Name => #{<<"apiKey">> => Key}}, Accounts}
@@ -786,7 +786,7 @@ validate_provider_accounts(Home, Docs, Providers, Logins) ->
     Keys = object(<<"providers">>, Creds),
     maps:foreach(
         fun(Name, Profile) ->
-            {ok, Normalized} = 'albedo@daemon@configuration':normalize_profile(Name, Profile),
+            {ok, Normalized} = 'albedo@harness@sdk@profiles':normalize_profile(Name, Profile),
             Extension = maps:get(<<"extension">>, Normalized),
             ensure(
                 lists:member(Extension, Providers),
@@ -877,7 +877,7 @@ projection({error, invalid_section}) -> throw({settings, <<"invalid settings sec
 projection({error, invalid_value}) -> erlang:error(invalid_settings_value).
 
 saved_config(Document) ->
-    case 'albedo@daemon@configuration':named_config(Document) of
+    case 'albedo@harness@sdk@profiles':named_config(Document) of
         {ok, Value} -> Value;
         {error, Reason} -> throw({settings, Reason})
     end.

@@ -1,4 +1,3 @@
-import albedo/harness/extension
 import albedo/harness/extensions/agents/extension as agents
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/artifacts/extension as artifacts
@@ -48,6 +47,7 @@ import albedo/harness/extensions/web_search/extension as web_search
 import albedo/harness/extensions/webhooks/extension as webhooks
 import albedo/harness/extensions/work/extension as work
 import albedo/harness/extensions/worktrees/extension as worktrees
+import albedo/harness/sdk/extension
 
 pub type Config {
   Config(extensions: List(extension.Extension), default_enabled: List(String))

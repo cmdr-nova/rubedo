@@ -3,12 +3,12 @@
 //// It answers only for the Copilot API, or a base url a Copilot profile names,
 //// so a shared model id elsewhere stays another catalog's to describe.
 
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/github_copilot/accounts
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/http
-import albedo/harness/settings
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/http
+import albedo/harness/sdk/settings
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

@@ -14,13 +14,13 @@ import albedo/daemon/shell_commands
 import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/daemon/tool_progress
-import albedo/daemon/transcript
 import albedo/daemon/turn.{type Submission}
 import albedo/daemon/usage
 import albedo/harness/extension/selection
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/admission
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
 import gleam/int

@@ -1,17 +1,14 @@
 //// Session-owned MCP clients and dynamically discovered capabilities.
 
-import albedo/daemon/acp
-import albedo/daemon/acp_attachments
-import albedo/daemon/acp_session
-import albedo/daemon/conversation
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
-import albedo/harness/rpc
-import albedo/harness/settings
+import albedo/harness/sdk/editor_mcp
+import albedo/harness/sdk/editor_overlay
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/settings
 import albedo/openai_api/types
-import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -217,21 +214,18 @@ fn prepare_editor(
   session: String,
   workspace: String,
 ) -> Result(Option(extension.Owned), String) {
-  use marker <- result.try(conversation.acp_marker(ledger, session))
-  use <- bool.guard(option.is_none(marker), Ok(None))
-  use overlay <- result.try(acp_session.resolve_overlay(marker, session, True))
+  use overlay <- result.try(editor_overlay.resolve(ledger, session))
   case overlay {
     None -> Ok(None)
-    Some(overlay) ->
-      open_editor(owner, session, overlay, workspace) |> result.map(Some)
+    Some(overlay) -> open_editor(owner, overlay, workspace) |> result.map(Some)
   }
 }
 
 /// Candidate catalogues remain local until the overlay is accepted.
 pub fn probe_editor(
-  servers: List(acp.McpServer),
+  servers: List(editor_mcp.McpServer),
   workspace: String,
-) -> Result(acp_attachments.Catalogues, String) {
+) -> Result(editor_mcp.Catalogues, String) {
   native_probe_overlay(encode_editor(servers), workspace)
 }
 
@@ -239,37 +233,25 @@ pub fn probe_editor(
 fn native_probe_overlay(
   servers: String,
   workspace: String,
-) -> Result(acp_attachments.Catalogues, String)
+) -> Result(editor_mcp.Catalogues, String)
 
 fn open_editor(
   owner: extension.PreparationOwner,
-  session: String,
-  overlay: acp_attachments.Overlay,
+  overlay: editor_mcp.Overlay,
   workspace: String,
 ) -> Result(extension.Owned, String) {
   use handle <- result.try(native_prepare_overlay(
     encode_editor(overlay.servers),
     workspace,
-    fn(server, fingerprint) {
-      dict.get(overlay.catalogues, #(server, fingerprint))
-      |> option.from_result
-    },
-    fn(server, fingerprint, catalogue) {
-      acp_attachments.save_catalogue(
-        session,
-        overlay.revision,
-        server,
-        fingerprint,
-        catalogue,
-      )
-    },
+    overlay.lookup,
+    overlay.save,
     extension.preparer(owner),
     extension.runtime_owner(owner),
   ))
   finish_preparation(handle, "editor_mcp", [], fn(_, _) { Nil })
 }
 
-fn encode_editor(servers: List(acp.McpServer)) -> String {
+fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {
   json.array(servers, fn(server) {
     json.object([
       #("name", json.string(server.name)),

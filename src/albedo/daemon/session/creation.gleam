@@ -7,6 +7,7 @@ import albedo/daemon/operations
 import albedo/daemon/side_question
 import albedo/daemon/store
 import albedo/harness/location
+import albedo/harness/sdk/editor_mcp
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -47,7 +48,7 @@ pub type Intent {
   /// never reach the encoded intent; their identities do.
   AcpSession(
     workspace: String,
-    servers: List(acp.McpServer),
+    servers: List(editor_mcp.McpServer),
     identities: List(acp.Identity),
   )
 }

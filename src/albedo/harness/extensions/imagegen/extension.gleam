@@ -1,15 +1,17 @@
 //// Shared image generation tools. Providers supply only the authenticated
 //// generation request; references, admission and publication stay shared.
 
-import albedo/daemon/conversation
-import albedo/daemon/image
-import albedo/daemon/images
+import albedo/harness/sdk/digest
+
 import albedo/daemon/store
-import albedo/daemon/transcript
-import albedo/harness/extension
-import albedo/harness/host
-import albedo/harness/imagegen
-import albedo/harness/rpc
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/host
+import albedo/harness/sdk/image
+import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/images
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -169,11 +171,11 @@ fn rows(
     Ok(upper) ->
       conversation.fold_sources(
         context.store,
-        conversation.Snapshot(context.session, upper, 0),
+        transcript.Snapshot(context.session, upper, 0),
         after + 1,
         upper,
         [],
-        fn(acc, row) { conversation.Continue([row, ..acc]) },
+        fn(acc, row) { transcript.Continue([row, ..acc]) },
       )
       |> result.map(list.reverse)
   }
@@ -282,7 +284,7 @@ fn resolve_reference(
         images.bytes(context.store, selected)
         |> result.replace_error("transcript image payload unavailable"),
       )
-      Ok(#(mime, encode_base64(bytes)))
+      Ok(#(mime, digest.base64(bytes)))
     }
   })
   use validated <- result.try(image.from_base64(data))
@@ -403,6 +405,3 @@ fn cancel(session: String, call_id: String) -> Nil
 
 @external(erlang, "albedo_imagegen_calls", "valid_id")
 fn valid_id(id: String) -> Bool
-
-@external(erlang, "albedo_images", "encode_base64")
-fn encode_base64(bytes: BitArray) -> String

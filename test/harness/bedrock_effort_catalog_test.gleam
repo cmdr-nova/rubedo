@@ -2,10 +2,10 @@
 // that a loopback provider cannot exercise under the fixed AWS host policy.
 
 import albedo/daemon/session_provider
-import albedo/harness/extension as harness
 import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
+import albedo/harness/sdk/extension as harness
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{type Option, None, Some}

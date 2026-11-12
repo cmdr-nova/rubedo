@@ -6,7 +6,7 @@ import (
 )
 
 // The order and folding of an agent's siblings, the same rule as the web
-// client's agents menu and tree (web/src/lib/agentTree.ts); robot-docs/agents.md
+// client's agents menu and tree (web/src/lib/agentTree.ts); robot-docs/agent-sessions.md
 // "the order of agents" describes it once for both.
 
 // agentRank is where an agent goes among its siblings, lowest first: working,

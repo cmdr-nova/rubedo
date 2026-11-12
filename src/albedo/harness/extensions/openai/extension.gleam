@@ -1,12 +1,12 @@
 //// Generic OpenAI-compatible provider authentication and client construction.
 
-import albedo/daemon/configuration
-import albedo/harness/extension
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
-import albedo/harness/key_accounts
-import albedo/harness/rotation
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/cost
@@ -151,20 +151,16 @@ fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
       context.protocol,
       context.fast,
     )
-  case pool.current() {
-    Error(reason) ->
-      extension.FastUnknown(
-        "could not select an OpenAI API key account to check its endpoint: "
-        <> reason,
+  use connection <- key_accounts.fast_mode(
+    pool,
+    selection_error_prefix: "could not select an OpenAI API key account to check its endpoint: ",
+  )
+  case fast.supports(context.model, connection.client.base_url) {
+    True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
+    False ->
+      extension.FastUnavailable(
+        "OpenAI Fast mode is documented only for listed models on https://api.openai.com/v1",
       )
-    Ok(connection) ->
-      case fast.supports(context.model, connection.client.base_url) {
-        True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
-        False ->
-          extension.FastUnavailable(
-            "OpenAI Fast mode is documented only for listed models on https://api.openai.com/v1",
-          )
-      }
   }
 }
 

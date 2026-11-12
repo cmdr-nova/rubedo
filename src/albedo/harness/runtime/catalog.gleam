@@ -4,12 +4,12 @@ import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/capabilities
 import albedo/harness/capability_catalog
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extensions/skills/catalog as skills
 import albedo/harness/instruction_files
 import albedo/harness/project_files
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/settings
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}

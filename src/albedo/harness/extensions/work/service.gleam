@@ -1,12 +1,11 @@
-import albedo/daemon/bus
 import albedo/daemon/http_api as api
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/notifications
-import albedo/harness/page
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/page
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
 import gleam/http/request
@@ -147,7 +146,10 @@ pub fn dispatch(
       )
       let target = option_target(value.5, value.3)
       Ok(
-        api.reply(201, change(item, workspace, notify(target, item, "added")))
+        api.reply(
+          201,
+          change(daemon, item, workspace, notify(target, item, "added")),
+        )
         |> response.set_header("location", url(item.id, workspace)),
       )
     }
@@ -232,6 +234,7 @@ pub fn dispatch(
       Ok(api.reply(
         200,
         change(
+          daemon,
           changed,
           workspace,
           notify(option_target(fields.5, changed.session), changed, "changed"),
@@ -251,7 +254,7 @@ pub fn dispatch(
         work.delete(daemon.ledger, workspace, id, current.revision)
         |> result.map_error(failure),
       )
-      bus.invalidate(
+      daemon.invalidate(
         [
           url(id, workspace),
           "/extensions/work/items?workspace=" <> uri.percent_encode(workspace),
@@ -346,11 +349,12 @@ fn resource(item: work.Item, workspace: String) -> json.Json {
 }
 
 fn change(
+  daemon: extension.Daemon,
   item: work.Item,
   workspace: String,
   notification: api.Notification,
 ) -> json.Json {
-  bus.invalidate(
+  daemon.invalidate(
     [
       url(item.id, workspace),
       "/extensions/work/items?workspace=" <> uri.percent_encode(workspace),

@@ -3,7 +3,6 @@
 -include_lib("kernel/include/file.hrl").
 
 -export([
-    home/0,
     builtin_root/0,
     catalog/3,
     discover/3,
@@ -53,8 +52,6 @@ xml_codepoint(Codepoint) when
     unicode:characters_to_binary([Codepoint]);
 xml_codepoint(_) ->
     <<16#EF, 16#BF, 16#BD>>.
-
-home() -> albedo_daemon:env(<<"HOME">>).
 
 %% Skills shipped with albedo live in priv/skills; the empty string disables them.
 builtin_root() ->

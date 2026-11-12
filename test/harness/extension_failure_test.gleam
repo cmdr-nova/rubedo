@@ -5,17 +5,19 @@
 //// because the daemon only loads albedo's own registry, so the rule is
 //// checked here against deliberately broken extensions.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extensions
 import albedo/harness/runtime
-import albedo/harness/settings
-import albedo/harness/tool
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -44,14 +46,14 @@ fn host(
   let assert Ok(_) =
     conversation.create(
       ledger,
-      conversation.Info(
+      session_info.Info(
         "broken-extension-test",
         "new session",
         "/tmp",
         "provider",
         "model",
         types.Responses,
-        conversation.Idle,
+        session_info.Idle,
         None,
         None,
         False,

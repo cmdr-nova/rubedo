@@ -1,7 +1,7 @@
 //// How many calls run at once, the order their answers come back in, and
 //// what a nested map does are scheduling properties no HTTP test can pin.
 
-import albedo/harness/concurrent
+import albedo/harness/sdk/concurrent
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list

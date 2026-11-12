@@ -2,7 +2,13 @@
 
 Plugins are contributions declared by an [extension](extensions.md), not
 independently installed packages.
-[`Plugin`](../src/albedo/harness/extension.gleam) defines the host contracts.
+[`Plugin`](../src/albedo/harness/sdk/extension.gleam) defines the host
+contracts. See the
+[SDK helper contracts](extensions.md#sdk-imports-and-native-bindings) for HTTP,
+subprocesses, cache expiry, and background jobs. The
+[extension API reference](../docs/extension-api.md) provides function-level
+documentation; [Write an extension](../docs/extensions.md) gives a complete
+command and settings example.
 
 ## Session contributions
 
@@ -11,7 +17,7 @@ tools, Python modules, and routes without allocating resources or doing I/O in
 the declaration. `ManagedPlugin` prepares a session contribution.
 `OwnedManagedPlugin` adds a preparation owner for resources that must survive
 handoff safely. `CommandPlugin` contributes session commands. See
-[extension.gleam](../src/albedo/harness/extension.gleam).
+[extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)
 collects these contributions in registry order. Managed contributions can
@@ -26,9 +32,10 @@ responsibility.
 
 ## Host route context
 
-[`host.Context`](../src/albedo/harness/host.gleam) supplies the store, session
-ID, workspace, and the loaded search, worktree, and image generation providers
-to kernel host routes.
+[`host.Context`](../src/albedo/harness/sdk/host.gleam) supplies the store,
+session ID, workspace, and the loaded search, worktree, and image generation
+providers to kernel host routes. Its `progress` and `read_shell_output`
+callbacks are bound to that session.
 [`kernels.kernel_routes`](../src/albedo/harness/runtime/kernels.gleam) builds it
 from the same loaded `Cached` snapshot as the route composition. Reloads replace
 the callback for later calls. Calls already running keep their captured context,
@@ -43,7 +50,7 @@ and the process working directory can differ from it.
 ## Image generation drivers
 
 `ImagegenPlugin` contributes a named
-[`imagegen.Provider`](../src/albedo/harness/imagegen.gleam). Its `generate`
+[`imagegen.Provider`](../src/albedo/harness/sdk/imagegen.gleam). Its `generate`
 callback receives validated reference images and the session, profile, and call
 identities. It returns encoded image data and optional request and generation
 identifiers. The shared [image generation extension](imagegen.md) owns driver
@@ -55,7 +62,7 @@ ensure any resource-owning child terminates when that worker dies.
 
 ## Owned worker helper
 
-[`worker.observer(owner, run, observed, wait_ms)`](../src/albedo/harness/extension/worker.gleam)
+[`worker.observer(owner, run, observed, wait_ms)`](../src/albedo/harness/sdk/worker.gleam)
 starts an owned worker with `worker.start` and returns its opaque
 `extension.Owned` contribution. The contribution starts from
 `extension.empty()`. Its `observe` sends `observed(handle, event)` to the worker
@@ -72,7 +79,7 @@ startup, migrations, settings, cleanup, and state transfer. `ServicePlugin`
 defines an admission policy and a body limit for its routes. `MigrationPlugin`
 distinguishes schema migrations from data migrations. `CleanPlugin` runs for
 installed extensions when a session is deleted, including extensions that are
-disabled. See [extension.gleam](../src/albedo/harness/extension.gleam).
+disabled. See [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 Startup callbacks run after the schema transaction commits. The host does not
 roll back an earlier successful startup if a later startup or dependency check
@@ -80,7 +87,7 @@ fails. Extensions own the lifetime of long-lived startup resources.
 
 ## Persisted extension settings
 
-Use [`settings.Section`](../src/albedo/harness/settings.gleam) for a typed
+Use [`settings.Section`](../src/albedo/harness/sdk/settings.gleam) for a typed
 section decoder and validation. `settings.update(section, encode, change)`
 performs a locked read-modify-write of that section without extension-owned
 native code. Follow the
@@ -93,9 +100,11 @@ multi-document mutations retain specialized owners.
 `ServicePlugin` serves routes below `/extensions/<name>/` while the extension is
 enabled globally. Session selection does not control these routes. The
 [daemon ingress](../src/albedo/daemon/server.gleam) applies the service's
-admission policy before calling its handler.
+admission policy before calling its handler. After a successful feature write,
+use the supplied `Daemon.invalidate` callback to notify clients. See the
+[session data and effects contract](extensions.md#session-data-and-effects).
 
-[`service.json(body_limit, handle)`](../src/albedo/harness/extension/service.gleam)
+[`service.json(body_limit, handle)`](../src/albedo/harness/sdk/service.gleam)
 supplies daemon-token authentication and a fixed body limit. Its handler
 receives the daemon, path segments below the mount, and a buffered
 `Request(BitArray)`. It returns a response or `http_api.Failure`. The adapter
@@ -105,7 +114,7 @@ event stream with `406 not_acceptable`.
 Route dispatch, query and body decoding, and domain error mapping remain
 extension-owned. Services that stream, serve non-JSON content, or need different
 admission policies use
-[`extension.Service`](../src/albedo/harness/extension.gleam) directly. See
+[`extension.Service`](../src/albedo/harness/sdk/extension.gleam) directly. See
 [Expose a JSON service](../docs/extensions.md#expose-a-json-service) for
 registration steps.
 
@@ -118,17 +127,17 @@ precondition checks.
 
 ## Client declarations
 
-[`client_api`](../src/albedo/harness/client_api.gleam) owns typed field kinds,
-declarative request bindings, and resource pages. `ClientPlugin` commands are
-validated during installation, before the extension initializer runs. A
+[`client_api`](../src/albedo/harness/sdk/client_api.gleam) owns typed field
+kinds, declarative request bindings, and resource pages. `ClientPlugin` commands
+are validated during installation, before the extension initializer runs. A
 malformed command quarantines its extension with the command and field in the
 error. Installation behavior is owned by
-[`extension.install`](../src/albedo/harness/extension.gleam). After preparation,
-[composition](../src/albedo/harness/extension/composition.gleam) requires each
-client binding to name a command contributed by the same extension. A missing
-command makes that extension inactive for the session, closes its prepared
-contributions, and reports the extension and command names. Commands prepared by
-managed plugins are checked at this stage.
+[`extension.install`](../src/albedo/harness/sdk/extension.gleam). After
+preparation, [composition](../src/albedo/harness/extension/composition.gleam)
+requires each client binding to name a command contributed by the same
+extension. A missing command makes that extension inactive for the session,
+closes its prepared contributions, and reports the extension and command names.
+Commands prepared by managed plugins are checked at this stage.
 
 Build page actions with `client_api.actions`, which returns validated `Actions`
 or an error naming the action. `Page` requires this validated value. JSON

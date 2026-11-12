@@ -1,9 +1,9 @@
 //// Subscription-backed image driver. No retry or paid API fallback.
 
-import albedo/daemon/configuration
 import albedo/harness/extensions/codex/imagegen_config
-import albedo/harness/imagegen
-import albedo/harness/settings
+import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode

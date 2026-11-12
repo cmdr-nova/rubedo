@@ -13,12 +13,12 @@ import albedo/actor_call
 import albedo/clock
 import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
+import albedo/harness/sdk/http as service_http
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/json
@@ -1416,14 +1416,13 @@ fn shut(state: State, failure: StartError) -> Nil {
     Pipe(port, ..), _ -> close_port(port)
     Web(url, headers, auth, Some(session), _), era -> {
       let _ =
-        http_request(
-          atom.create("delete"),
+        service_http.request(
+          "DELETE",
           url,
           post_headers(headers, Some(session), era, [])
             |> bearer(current_token(auth)),
-          atom.create("none"),
-          delete_ms,
-          delete_ms,
+          None,
+          service_http.Timeouts(delete_ms, delete_ms),
         )
       Nil
     }
@@ -1469,13 +1468,3 @@ fn close_port(port: Port) -> Nil
 
 @external(erlang, "albedo_mcp_stdio", "classify")
 fn classify(port: Port, message: Dynamic) -> PortMessage
-
-@external(erlang, "albedo_http", "request")
-fn http_request(
-  method: Atom,
-  url: String,
-  headers: List(#(String, String)),
-  body: Atom,
-  timeout: Int,
-  connect: Int,
-) -> Dynamic

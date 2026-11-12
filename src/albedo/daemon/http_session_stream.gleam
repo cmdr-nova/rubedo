@@ -6,7 +6,7 @@ import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/session
 import albedo/daemon/store
-import albedo/harness/protect
+import albedo/harness/sdk/protect
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
 import gleam/http/response

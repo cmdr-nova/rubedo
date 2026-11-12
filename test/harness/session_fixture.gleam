@@ -1,5 +1,7 @@
 //// Native session facts needed by a component runtime's composition capture.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/harness/runtime
@@ -18,14 +20,14 @@ pub fn create(host: runtime.Runtime, id: String, workspace: String) -> Nil {
   let assert Ok(_) =
     conversation.create(
       ledger,
-      conversation.Info(
+      session_info.Info(
         id,
         "component session",
         workspace,
         "provider",
         "model",
         types.Responses,
-        conversation.Idle,
+        session_info.Idle,
         None,
         None,
         False,

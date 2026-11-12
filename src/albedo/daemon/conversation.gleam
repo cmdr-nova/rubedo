@@ -2,9 +2,7 @@ import albedo/daemon/family
 import albedo/daemon/image_fit
 import albedo/daemon/images
 import albedo/daemon/mail
-import albedo/daemon/message_content as events
 import albedo/daemon/migrations/conversation_columns
-import albedo/daemon/note
 import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/requests
@@ -13,13 +11,22 @@ import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/tool_results
-import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/cache_fade
 import albedo/harness/extensions/python/cell_storage
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/skills/catalog as skills
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/message_content as events
+import albedo/harness/sdk/note
+import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/session_info.{
+  Idle, Importing, Info, Interrupted, Model, Tool,
+}
+import albedo/harness/sdk/transcript.{
+  Continue, ImageBefore, ImageFound, Snapshot, SourceStats, Stop,
+}
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -35,21 +42,8 @@ import gleam/set
 import gleam/string
 import sqlight
 
-pub type Info {
-  Info(
-    id: String,
-    title: String,
-    cwd: String,
-    provider: String,
-    model: String,
-    protocol: types.Protocol,
-    stage: Stage,
-    last_assistant_at: Option(Int),
-    effort: Option(String),
-    fast: Bool,
-    cyber_access: Option(String),
-  )
-}
+pub type Info =
+  session_info.Info
 
 pub type RunCompletion {
   RunCompletion(session_id: String, run_id: String, stage: Stage, state: String)
@@ -177,7 +171,7 @@ pub type ChildCreation {
     name: String,
     input: operations.Request,
     payload: BitArray,
-    task: mail.Letter,
+    task: mail_value.Letter,
   )
 }
 
@@ -382,7 +376,7 @@ pub fn create_child_identified(
               && child.task.id == child.input.id
               && child.task.recipient == child.info.id
               && child.task.sender == Some(child.parent_id)
-              && child.task.kind == mail.Task
+              && child.task.kind == mail_value.Task
             {
               True -> Ok(Nil)
               False -> Error("invalid child task identity")
@@ -405,7 +399,7 @@ pub fn create_child_identified(
           use inserted <- result.try(mail.insert(
             db,
             child.task,
-            mail.IdentifiedInput,
+            mail_value.IdentifiedInput,
           ))
           use _ <- result.try(case inserted {
             True -> Ok(Nil)
@@ -471,13 +465,8 @@ pub fn finish_turn(
 /// a session left at `Model` or `Tool`; `Interrupted` is a turn that ended
 /// cancelled or failed and is not resumed. `Importing` is a session a transfer
 /// has inserted but not yet activated (`daemon/transfers`); it is not resumed.
-pub type Stage {
-  Idle
-  Model
-  Tool
-  Interrupted
-  Importing
-}
+pub type Stage =
+  session_info.Stage
 
 /// The stored and reported spelling of a stage.
 pub fn stage_name(stage: Stage) -> String {
@@ -1174,6 +1163,27 @@ pub fn list(store: store.Store) -> Result(List(Info), String) {
   )
 }
 
+/// Sessions in `cwd` in activity order, each with its family name ("" for
+/// a root).
+pub fn list_with_family(
+  db: store.Store,
+  cwd: String,
+) -> Result(List(#(Info, String)), String) {
+  store.read(
+    db,
+    "SELECT "
+      <> info_columns
+      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!='importing' AND (?='' OR cwd=?) ORDER BY activity_seq DESC,rowid DESC",
+    [sqlight.text(cwd), sqlight.text(cwd)],
+    {
+      use info <- decode.then(info_decoder())
+      // info_columns has 11 fields; the appended family name follows cyber_access.
+      use name <- decode.field(11, decode.string)
+      decode.success(#(info, name))
+    },
+  )
+}
+
 /// When each session last committed a turn, or was created, in milliseconds.
 pub fn activity(store: store.Store) -> Result(List(#(String, Int)), String) {
   store.read(
@@ -1321,7 +1331,7 @@ pub fn create_child(
   parent: String,
   name: String,
   verifier: String,
-) -> Result(#(Info, family.Member), String) {
+) -> Result(#(Info, identity.Member), String) {
   use limits <- result.try(family.limits())
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
@@ -1740,9 +1750,8 @@ fn scan_rows(
 }
 
 /// Captured append boundary shared by metadata and range reads.
-pub type Snapshot {
-  Snapshot(session: String, upper: Int, continuation_upper: Int)
-}
+pub type Snapshot =
+  transcript.Snapshot
 
 /// The history's boundary as the writer sees it: inside a run `query_then`
 /// queued, right after that run's own commit and before any queued later.
@@ -1786,9 +1795,8 @@ pub fn snapshot(
   })
 }
 
-pub type SourceStats {
-  SourceStats(latest_user: Option(Int), uncovered: Bool, uncovered_users: Int)
-}
+pub type SourceStats =
+  transcript.SourceStats
 
 pub fn source_stats(
   ledger: store.Store,
@@ -1874,10 +1882,8 @@ pub fn rows_before(
   })
 }
 
-pub type FoldStep(a) {
-  Continue(a)
-  Stop(a)
-}
+pub type FoldStep(a) =
+  transcript.FoldStep(a)
 
 type FitSchedule =
   List(#(Int, image_fit.Replacements))
@@ -2196,10 +2202,8 @@ pub fn read_input(
 /// the newest user row that contains images; later image-fit rows do not replace
 /// the original bytes. Payload readers run after the row snapshot has closed.
 /// Each search reads at most one history page; ImageBefore resumes it.
-pub type UploadedImage {
-  ImageFound(types.Image)
-  ImageBefore(Int)
-}
+pub type UploadedImage =
+  transcript.UploadedImage
 
 pub fn uploaded_image(
   ledger: store.Store,
@@ -2331,7 +2335,7 @@ pub type TranscriptOwnership {
     input_id: Option(String),
     display: Option(operations.Display),
     image_fit: Option(transcript.ImageFit),
-    letter: Option(mail.Letter),
+    letter: Option(mail_value.Letter),
   )
 }
 

@@ -1,9 +1,10 @@
 //// Antigravity's model table: limits, thinking controls, and the request
 //// labels captured from the real antigravity/hub client.
 
-import albedo/harness/extension
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/settings
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/file
+import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode
@@ -108,7 +109,7 @@ fn decode_discovered(
   home: String,
   decoder: decode.Decoder(a),
 ) -> Result(a, Nil) {
-  use bytes <- result.try(native_discovered(home))
+  use bytes <- result.try(read_discovered(home))
   json.parse_bits(bytes, decoder) |> result.replace_error(Nil)
 }
 
@@ -380,8 +381,9 @@ fn list_models(
   }
 }
 
-@external(erlang, "albedo_antigravity", "discovered")
-fn native_discovered(home: String) -> Result(BitArray, Nil)
+fn read_discovered(home: String) -> Result(BitArray, Nil) {
+  file.home_read(home, "antigravity.json")
+}
 
 @external(erlang, "albedo_antigravity", "refresh")
 fn refresh(home: String) -> Nil

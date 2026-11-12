@@ -7,11 +7,11 @@
 //// once held it for seconds per spawn, failing every request meanwhile.
 
 import albedo/clock
-import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/session_provider
-import albedo/harness/model_lists
 import albedo/harness/runtime
+import albedo/harness/sdk/model_lists
+import albedo/harness/sdk/profiles as configuration
 import albedo/text_scalars
 import gleam/dict
 import gleam/erlang/process

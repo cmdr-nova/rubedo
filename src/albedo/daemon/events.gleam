@@ -11,12 +11,12 @@ import albedo/daemon/session_activity
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
 import albedo/daemon/tool_progress as progress
-import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
-import albedo/harness/page
+import albedo/harness/sdk/page
+import albedo/harness/sdk/transcript
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/dynamic/decode

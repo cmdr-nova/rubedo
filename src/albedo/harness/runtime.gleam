@@ -1,21 +1,15 @@
 //// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
 
 import albedo/clock
-import albedo/daemon/configuration
 import albedo/daemon/session_configuration
 import albedo/daemon/store
-import albedo/harness/command
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
-import albedo/harness/hook
-import albedo/harness/oauth
-import albedo/harness/protect
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot
 import albedo/harness/runtime/catalog as session_catalog
@@ -25,7 +19,13 @@ import albedo/harness/runtime/reload
 import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
-import albedo/harness/settings
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/settings
 import albedo/openai_api/types
 import albedo/shared
 import albedo/startup

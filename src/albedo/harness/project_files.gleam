@@ -6,7 +6,7 @@
 //// every few seconds, so composing one session reads the host once.
 
 import albedo/harness/location
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import gleam/bit_array
 import gleam/dict

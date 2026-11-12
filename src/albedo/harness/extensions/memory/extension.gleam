@@ -5,13 +5,13 @@
 //// A workspace writes only its own memory and reads its whole link group.
 
 import albedo/clock
-import albedo/harness/extension
-import albedo/harness/host
 import albedo/harness/links
-import albedo/harness/rpc
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/file
+import albedo/harness/sdk/host
+import albedo/harness/sdk/rpc
 import albedo/transfer
 import gleam/bit_array
-import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -196,7 +196,7 @@ fn install(
         name -> Error("not a memory file: " <> name)
       })
       use bytes <- result.try(
-        read_file(file.path)
+        file.read(file.path)
         |> result.replace_error("cannot read staged " <> file.name),
       )
       bit_array.to_string(bytes)
@@ -216,6 +216,3 @@ fn install(
       |> result.replace([])
   }
 }
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, dynamic.Dynamic)

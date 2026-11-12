@@ -1,7 +1,7 @@
 //// Native desktop GUI automation via cua-driver.
 
-import albedo/harness/extension
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/settings
 import gleam/dynamic/decode
 
 /// The kernel's Python reads these (`albedo_plugins/cua.py`); they are

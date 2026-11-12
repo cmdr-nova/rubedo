@@ -3,12 +3,18 @@
 //// application inference profile ARN names none, so GetInferenceProfile
 //// resolves it once and the answer is kept in
 //// `$ALBEDO_HOME/bedrock-inference-profiles.json`.
+//// Cache read-modify-write is unlocked; concurrent saves can lose an entry.
 
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
+import albedo/harness/sdk/file
+import albedo/harness/sdk/http
+import albedo/harness/sdk/memo
+import albedo/openai_api/types
 import gleam/bit_array
 import gleam/bool
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -32,6 +38,23 @@ pub fn catalogued_id(home: String, model: String) -> Option(String) {
   }
 }
 
+/// How long a failed resolution is not retried.
+const retry_after_ms = 600_000
+
+/// Application inference profile ARNs whose resolution failed lately.
+fn failures() -> memo.Memo(Nil) {
+  memo.new(
+    "bedrock/profile_failures",
+    decode.optional(decode.dynamic)
+      |> decode.then(fn(value) {
+        case value {
+          None -> decode.success(Nil)
+          Some(_) -> decode.failure(Nil, "Nil")
+        }
+      }),
+  )
+}
+
 /// Resolves `model` when it is an application inference profile not yet
 /// resolved. AWS requires `bedrock:GetInferenceProfile` to invoke one, so the
 /// credentials that invoke it may ask; `auth` is called only then. A failure
@@ -46,16 +69,20 @@ pub fn resolve(
     Ok(Arn(resource: "application-inference-profile", partition:, region:, ..)),
       Error(Nil)
     -> {
-      case recently_failed(model) {
-        True -> Nil
-        False ->
+      case memo.get(failures(), model) {
+        Ok(Nil) -> Nil
+        Error(Nil) ->
           case
             auth()
             |> result.replace_error(Nil)
             |> result.try(ask(model, partition, region, _, now))
           {
-            Ok(id) -> save(home, model, id)
-            Error(Nil) -> failed(model)
+            Ok(id) -> {
+              memo.remove(failures(), model)
+              save(home, model, id)
+            }
+            Error(Nil) ->
+              memo.put_for(failures(), model, Nil, for: retry_after_ms)
           }
       }
     }
@@ -110,7 +137,11 @@ fn ask(
       )
   }
   use #(status, _, body) <- result.try(
-    http_get("https://" <> host <> path, headers, 10_000, 5000)
+    http.get_with_headers(
+      "https://" <> host <> path,
+      headers,
+      http.Timeouts(10_000, 5000),
+    )
     |> result.replace_error(Nil),
   )
   use <- bool.guard(status != 200, Error(Nil))
@@ -129,22 +160,45 @@ fn ask(
   }
 }
 
-@external(erlang, "albedo_http", "get")
-fn http_get(
-  url: String,
-  headers: List(#(String, String)),
-  timeout: Int,
-  connect: Int,
-) -> Result(#(Int, Dynamic, BitArray), Dynamic)
+pub fn saved(home: String, arn: String) -> Result(String, Nil) {
+  use value <- result.try(dict.get(
+    result.unwrap(read_saved(home), dict.new()),
+    arn,
+  ))
+  case decode.run(value, decode.string) {
+    Ok(model) if model != "" -> Ok(model)
+    _ -> Error(Nil)
+  }
+}
 
-@external(erlang, "albedo_bedrock_profiles", "saved")
-fn saved(home: String, arn: String) -> Result(String, Nil)
+pub fn save(home: String, arn: String, model: String) -> Nil {
+  case read_saved(home) {
+    Error(Nil) -> Nil
+    Ok(saved) -> {
+      let entries =
+        saved
+        |> dict.map_values(fn(_, value) { types.encode_value(value) })
+        |> dict.insert(arn, json.string(model))
+        |> dict.to_list
+        |> json.object
+        |> json.to_string
+      let _ = file.home_write(home, "bedrock-inference-profiles.json", entries)
+      Nil
+    }
+  }
+}
 
-@external(erlang, "albedo_bedrock_profiles", "save")
-fn save(home: String, arn: String, model: String) -> Nil
-
-@external(erlang, "albedo_bedrock_profiles", "recently_failed")
-fn recently_failed(arn: String) -> Bool
-
-@external(erlang, "albedo_bedrock_profiles", "failed")
-fn failed(arn: String) -> Nil
+fn read_saved(home: String) -> Result(dict.Dict(String, Dynamic), Nil) {
+  use content <- result.try(file.home_read_optional(
+    home,
+    "bedrock-inference-profiles.json",
+  ))
+  case content {
+    None -> Ok(dict.new())
+    Some(bytes) ->
+      Ok(
+        json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
+        |> result.unwrap(dict.new()),
+      )
+  }
+}

@@ -1,14 +1,15 @@
 //// Start supervised programs from Python, without a shell.
 
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/command.{Data}
-import albedo/harness/extension as harness_extension
-import albedo/harness/extension/service as http_service
-import albedo/harness/extensions/python/kernel
+import albedo/harness/extensions/python/jobs as kernel
 import albedo/harness/extensions/run/service
-import albedo/harness/host
-import albedo/harness/rpc
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command.{Data}
+import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/host
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/service as http_service
+import albedo/harness/sdk/wake
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}
@@ -59,13 +60,6 @@ fn command() -> command.Command {
   )
 }
 
-/// A session's answer to a job wake. `Busy` is the kernel's retry signal.
-pub type Wake {
-  Delivered
-  Busy
-  Unavailable(reason: String)
-}
-
 /// The kernel's wake route: a finished background job reports itself here, and
 /// the submit closure its session registered turns the notice into an ordinary
 /// user turn, so the model never polls for completion. The reply's code is the
@@ -80,10 +74,10 @@ fn route(
     "jobs.completed" ->
       case rpc.args(args, notice_decoder(), Nil) {
         Ok(#(display, text)) ->
-          case deliver(session, display, text) {
-            Delivered -> Ok(json.string("delivered"))
-            Busy -> Error(#("busy", "session is busy"))
-            Unavailable(reason) -> Error(#("unavailable", reason))
+          case wake.deliver(session, "job", display, text) {
+            wake.Delivered -> Ok(json.string("delivered"))
+            wake.Busy -> Error(#("busy", "session is busy"))
+            wake.Unavailable(reason) -> Error(#("unavailable", reason))
           }
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
@@ -96,6 +90,3 @@ fn notice_decoder() -> decode.Decoder(#(String, String)) {
   use text <- decode.field("text", decode.string)
   decode.success(#(display, text))
 }
-
-@external(erlang, "albedo_wakes", "deliver")
-fn deliver(session: String, display: String, text: String) -> Wake

@@ -3,7 +3,7 @@
 //// backup propagation, disabled-but-installed owners, and failure short-circuit.
 
 import albedo/daemon/store
-import albedo/harness/extension
+import albedo/harness/sdk/extension
 import gleam/dynamic/decode
 import gleam/result
 import gleeunit/should

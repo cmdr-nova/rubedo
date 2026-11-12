@@ -1,6 +1,7 @@
 //// Catalog interpretation and selection over the native revision-cached index.
 
-import albedo/harness/extension
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/term
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -100,12 +101,12 @@ fn attributed(
 fn unattributed(
   candidates: List(Candidate),
 ) -> Result(extension.ModelInfo, LookupError) {
-  let models = sorted(candidates) |> list.map(fn(entry) { entry.1 })
+  let models = term.sort(candidates) |> list.map(fn(entry) { entry.1 })
   case models {
     [] -> Error(MissingModel)
     [first, ..] -> {
       let limits = list.map(models, fn(model) { #(model.1, model.2) })
-      let matched = case unique(limits) {
+      let matched = case term.unique_sorted(limits) {
         [_] -> "model id"
         _ ->
           "model id; smallest limits of "
@@ -188,11 +189,6 @@ pub fn list_provider(
 
 // Preserve native tuple ordering, including duplicate aliases from one provider,
 // and numeric equality in the index's raw limit pairs.
-@external(erlang, "lists", "sort")
-fn sorted(values: List(a)) -> List(a)
-
-@external(erlang, "lists", "usort")
-fn unique(values: List(a)) -> List(a)
 
 /// Projection built inside the native parse worker; only the reduced index is
 /// published. A legacy catalog may also need a trimmed file replacement.
@@ -277,7 +273,7 @@ fn project_provider(
           }
         })
         |> list.filter(fn(id) { id != "" })
-        |> unique
+        |> term.unique_sorted
       use index <- result.try(
         list.try_fold(models, acc.1, fn(index, entry) {
           use model <- result.try(project_model(entry.1))
@@ -308,7 +304,7 @@ fn project_provider(
 
 fn project_model(raw: Dynamic) -> Result(IndexedModel, Nil) {
   case object(raw) {
-    Error(_) -> Ok(#("", null(), null(), [], []))
+    Error(_) -> Ok(#("", term.json_null(), term.json_null(), [], []))
     Ok(fields) -> {
       let limits = field_object(fields, "limit")
       let inputs = field_object(fields, "modalities")
@@ -376,7 +372,7 @@ fn field_object(
 }
 
 fn raw_field(fields: Dict(String, Dynamic), name: String) -> Dynamic {
-  dict.get(fields, name) |> result.unwrap(null())
+  dict.get(fields, name) |> result.unwrap(term.json_null())
 }
 
 fn text_field(fields: Dict(String, Dynamic), name: String) -> String {
@@ -447,11 +443,8 @@ pub fn env_for_host(
   dict.values(providers)
   |> list.filter(fn(provider) { provider.0 == host })
   |> list.flat_map(fn(provider) { provider.2 })
-  |> unique
+  |> term.unique_sorted
 }
 
 @external(erlang, "albedo_models", "host")
 fn host(value: Dynamic) -> String
-
-@external(erlang, "albedo_openai_json", "null")
-fn null() -> Dynamic

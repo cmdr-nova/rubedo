@@ -1,10 +1,10 @@
-import albedo/daemon/family
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extensions/worktrees/transfer
-import albedo/harness/host
 import albedo/harness/location
-import albedo/harness/rpc
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/family
+import albedo/harness/sdk/host
+import albedo/harness/sdk/rpc
 import albedo/harness/worktree
 import gleam/dynamic/decode
 import gleam/json

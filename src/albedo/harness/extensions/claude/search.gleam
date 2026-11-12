@@ -3,7 +3,7 @@
 //// the sources.
 
 import albedo/harness/extensions/claude/wire
-import albedo/harness/web_search
+import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool

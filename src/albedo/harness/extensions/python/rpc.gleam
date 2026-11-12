@@ -1,7 +1,8 @@
 import albedo/daemon/store
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
-import albedo/harness/rpc
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/wake
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -38,10 +39,10 @@ pub fn handle(
             decode.success(#(display, text))
           }
           use #(display, text) <- result.try(parse(args, decoder))
-          case deliver(session, "cell", display, text) {
-            Delivered -> Ok(json.string("delivered"))
-            Busy -> Error("session is busy")
-            Unavailable(reason) -> Error(reason)
+          case wake.deliver(session, "cell", display, text) {
+            wake.Delivered -> Ok(json.string("delivered"))
+            wake.Busy -> Error("session is busy")
+            wake.Unavailable(reason) -> Error(reason)
           }
         }
         "cells.list" -> {
@@ -201,17 +202,3 @@ fn to_json(cell: journal.Cell) -> json.Json {
     #("duration", json.nullable(duration(cell), json.float)),
   ])
 }
-
-type Wake {
-  Delivered
-  Busy
-  Unavailable(String)
-}
-
-@external(erlang, "albedo_wakes", "deliver")
-fn deliver(
-  session: String,
-  origin: String,
-  display: String,
-  text: String,
-) -> Wake

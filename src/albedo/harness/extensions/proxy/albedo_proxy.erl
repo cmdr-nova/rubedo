@@ -1,7 +1,5 @@
 -module(albedo_proxy).
--export([conversation/1, unique/0, pack/1, unpack/1, allow_anonymous/0, log_unknown_fields/1]).
-
-allow_anonymous() -> os:getenv("ALBEDO_PROXY_ALLOW_ANONYMOUS") =:= "1".
+-export([pack/1, unpack/1, log_unknown_fields/1]).
 
 log_unknown_fields([]) ->
     nil;
@@ -10,13 +8,6 @@ log_unknown_fields(Names) ->
     nil.
 
 -define(MAX_STATE, 4194304).
-
-%% Names one client conversation for upstream identity without storing it.
-conversation(Seed) ->
-    <<"proxy-",
-        (binary:encode_hex(binary:part(crypto:hash(sha256, Seed), 0, 12), lowercase))/binary>>.
-
-unique() -> erlang:unique_integer([positive]).
 
 %% Provider state made safe for a tool-call id: [A-Za-z0-9_-] only.
 pack(Json) -> base64:encode(zlib:compress(Json), #{mode => urlsafe, padding => false}).

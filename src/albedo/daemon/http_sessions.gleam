@@ -5,7 +5,6 @@ import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/bus
 import albedo/daemon/child_models
-import albedo/daemon/configuration
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/family
@@ -17,7 +16,6 @@ import albedo/daemon/http_session_resource
 import albedo/daemon/http_session_stream
 import albedo/daemon/http_side_questions
 import albedo/daemon/http_wire
-import albedo/daemon/image
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/operations
@@ -35,12 +33,14 @@ import albedo/daemon/turn
 import albedo/daemon/uploads
 import albedo/daemon/usage
 import albedo/harness/cache_ttl
-import albedo/harness/command
 import albedo/harness/extensions/skills/catalog as skills
 import albedo/harness/extensions/skills/mentions
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/command
+import albedo/harness/sdk/image
+import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/dynamic/decode

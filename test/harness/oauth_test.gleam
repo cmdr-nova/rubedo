@@ -1,6 +1,6 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
 import albedo/daemon/http_api
-import albedo/harness/oauth
+import albedo/harness/sdk/oauth
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

@@ -2,7 +2,7 @@
 // the E2E fake provider carries no such frame. A plan that covers a call
 // reports zero charged beside what it counted and beside the list price, so a
 // reader that drops a zero must still keep the other two figures.
-import albedo/harness/extensions/opencode_go/wire as opencode
+import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/dynamic
@@ -22,7 +22,7 @@ pub fn opencode_keeps_every_figure_it_was_told_test() -> Nil {
   let counted = 0.00000405
   let listed = 0.00000675
   let covered =
-    opencode.cost(frame(
+    gateway.cost(frame(
       "{\"usage\":{\"cost\":0,\"opencode\":{\"billing_source\":\"go\",\"allowance\":0.00000405,\"list_cost\":0.00000675}}}",
     ))
   assert covered
@@ -36,12 +36,12 @@ pub fn opencode_keeps_every_figure_it_was_told_test() -> Nil {
   // Nothing was charged, and nothing was counted either: the list price is
   // what the call would have cost.
   let assert Some(listed_only) =
-    opencode.cost(frame(
+    gateway.cost(frame(
       "{\"usage\":{\"cost\":0,\"opencode\":{\"list_cost\":0.00000675}}}",
     ))
   assert cost.amount(listed_only) == Some(#(cost.Listed, listed))
   // A gateway that bills the balance directly names only what it charged.
-  let assert Some(billed) = opencode.cost(frame("{\"usage\":{\"cost\":0.25}}"))
+  let assert Some(billed) = gateway.cost(frame("{\"usage\":{\"cost\":0.25}}"))
   assert cost.amount(billed) == Some(#(cost.Charged, 0.25))
-  assert opencode.cost(frame("{}")) == None
+  assert gateway.cost(frame("{}")) == None
 }

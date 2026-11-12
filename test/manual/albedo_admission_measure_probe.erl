@@ -13,7 +13,7 @@ burst_json(Ids, Cwd) ->
             {open, fun() -> 'albedo@harness@runtime':open_session(Host, Id, Cwd) end},
             {observe, fun() ->
                 'albedo@harness@runtime':observe_composition(
-                    Host, 'albedo@harness@settings':home(), Id
+                    Host, 'albedo@harness@sdk@settings':home(), Id
                 )
             end},
             {reset, fun() -> 'albedo@harness@runtime':reset_session(Host, Id) end}

@@ -6,10 +6,12 @@
 //// one `transfers` row per role. Each owner declares its tables and files
 //// (`albedo/transfer`); this module never names an extension's table.
 
+import albedo/harness/sdk/session_info
+
 import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/store
-import albedo/harness/protect
+import albedo/harness/sdk/protect
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
 import gleam/bit_array
@@ -1207,7 +1209,7 @@ fn insert_step(
             db,
             "UPDATE sessions SET stage=? WHERE id IN (SELECT value FROM json_each(?))",
             [
-              sqlight.text(conversation.stage_name(conversation.Importing)),
+              sqlight.text(conversation.stage_name(session_info.Importing)),
               sqlight.text(sessions_json(found)),
             ],
           )
@@ -1310,9 +1312,9 @@ fn install(
       // the count the sessions row arrived with.
       "UPDATE sessions SET stage=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE id IN (SELECT value FROM json_each(?)) AND stage=?",
       [
-        sqlight.text(conversation.stage_name(conversation.Idle)),
+        sqlight.text(conversation.stage_name(session_info.Idle)),
         sqlight.text(sessions_json(current)),
-        sqlight.text(conversation.stage_name(conversation.Importing)),
+        sqlight.text(conversation.stage_name(session_info.Importing)),
       ],
     ))
     use _ <- result.try(

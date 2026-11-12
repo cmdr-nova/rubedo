@@ -1,15 +1,13 @@
 //// Sessions as agents find them: every session, most recently active first,
 //// narrowed to one directory and to those a query names or talks about.
 
-import albedo/daemon/conversation
 import albedo/daemon/store
-import albedo/harness/search
+import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/search
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/list
 import gleam/result
 import gleam/string
-import sqlight
 
 /// One message row that contains the query, with the text around it.
 pub type Hit {
@@ -35,7 +33,7 @@ pub fn find(
   query: String,
   cwd: String,
 ) -> Result(List(Found), String) {
-  use listed <- result.try(listed(db, cwd))
+  use listed <- result.try(conversation.sessions(db, cwd))
   case string.trim(query) {
     "" -> Ok(list.map(listed, fn(pair) { Found(pair.0, []) }))
     _ -> {
@@ -73,27 +71,6 @@ pub fn find(
       |> Ok
     }
   }
-}
-
-/// Sessions in `cwd` in activity order, each with its family name ("" for
-/// a root).
-fn listed(
-  db: store.Store,
-  cwd: String,
-) -> Result(List(#(conversation.Info, String)), String) {
-  store.read(
-    db,
-    "SELECT "
-      <> conversation.info_columns
-      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!='importing' AND (?='' OR cwd=?) ORDER BY activity_seq DESC,rowid DESC",
-    [sqlight.text(cwd), sqlight.text(cwd)],
-    {
-      use info <- decode.then(conversation.info_decoder())
-      // info_columns has 11 fields; the appended family name follows cyber_access.
-      use name <- decode.field(11, decode.string)
-      decode.success(#(info, name))
-    },
-  )
 }
 
 fn hit_list(hits: Dict(String, List(Hit)), session: String) -> List(Hit) {

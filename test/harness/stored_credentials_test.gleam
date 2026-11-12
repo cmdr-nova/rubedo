@@ -1,7 +1,7 @@
 //// Renewal callbacks can reenter storage; these tests check their write
 //// postconditions without provider HTTP or background quota timing.
 
-import albedo/harness/credentials
+import albedo/harness/sdk/credentials
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}

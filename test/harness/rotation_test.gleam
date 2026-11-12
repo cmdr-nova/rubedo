@@ -3,7 +3,6 @@
 
 import albedo/clock
 import albedo/gemini_api/stream as gemini_stream
-import albedo/harness/accounts
 import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/codex/extension as codex
@@ -11,9 +10,11 @@ import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
-import albedo/harness/key_accounts
-import albedo/harness/oauth
-import albedo/harness/rotation
+import albedo/harness/sdk/accounts
+import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/opencode_gateway as gateway
+import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
@@ -758,7 +759,7 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
       types.defaults,
     )
   let assert Ok(resp_ex) =
-    opencode_go_wire.encode_responses(
+    gateway.encode_responses(
       client.connection,
       opencode_go_wire.headers(client),
       follow_up,

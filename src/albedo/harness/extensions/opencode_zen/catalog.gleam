@@ -3,10 +3,11 @@
 //// release, with models.dev's `opencode` namespace filling in the context
 //// limits, modalities, and reasoning tiers a bare id cannot carry.
 
-import albedo/harness/extension
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/model_lists
-import albedo/harness/settings
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/extensions/opencode_zen/client
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/model_lists
+import albedo/harness/sdk/settings
 import albedo/openai_api/catalog as model_catalog
 import gleam/bool
 import gleam/int
@@ -91,14 +92,11 @@ fn list_key(endpoint: Option(String)) -> String {
   string.remove_suffix(option.unwrap(endpoint, default_base_url), "/")
 }
 
-@external(erlang, "albedo_opencode_zen", "user_agent")
-fn user_agent() -> String
-
 fn models(_home: String, endpoint: String) -> Result(List(String), String) {
   use #(status, body) <- result.try(model_catalog.fetch(
     endpoint,
     "",
-    user_agent(),
+    client.user_agent(),
     10_000,
   ))
   case status {

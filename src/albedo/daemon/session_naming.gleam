@@ -1,11 +1,12 @@
 //// Who named a session, the model's own choice, and bounded title inference.
 
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/session_info
+
 import albedo/clock
 import albedo/daemon/bus
-import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/events as view
-import albedo/daemon/message_content
 import albedo/daemon/operations
 import albedo/daemon/requests
 import albedo/daemon/session_configuration as config
@@ -15,10 +16,12 @@ import albedo/daemon/session_run
 import albedo/daemon/session_state.{type State, State, TitleJob}
 import albedo/daemon/store
 import albedo/daemon/turn
-import albedo/harness/command
 import albedo/harness/loop
-import albedo/harness/protect
 import albedo/harness/runtime
+import albedo/harness/sdk/command
+import albedo/harness/sdk/message_content
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/protect
 import albedo/openai_api
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -33,9 +36,6 @@ import gleam/string
 import sqlight
 
 const longest = 80
-
-@external(erlang, "albedo_native", "new_id")
-fn new_id() -> String
 
 fn reply(name: String, source: String, message: String) -> json.Json {
   json.object([
@@ -161,7 +161,7 @@ pub fn suggest(
           let state =
             State(
               ..state,
-              info: conversation.Info(..state.info, title: display),
+              info: session_info.Info(..state.info, title: display),
             )
           let base = "/sessions/" <> state.info.id
           bus.invalidate(["/sessions", base], [state.info.id], False)
@@ -392,7 +392,7 @@ fn generate(
       session_run.stoppable(upstream, owner, stop),
       info.id,
       profile.name,
-      new_id(),
+      ids.random_hex(16),
       None,
     )
   let prefix = requests.prefix(prompt, [], req.input, req.input, None)

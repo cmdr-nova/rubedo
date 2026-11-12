@@ -1,14 +1,15 @@
 //// Existing VACUUM INTO backup behavior for image migrations.
 
 import albedo/daemon/store
+import albedo/harness/sdk/file
 import gleam/result
 import sqlight
 
 pub fn image_store(ledger: store.Store, backup: String) -> Result(Nil, String) {
-  case backup_exists(backup) {
+  case file.is_regular(backup) {
     True -> Ok(Nil)
     False -> {
-      ensure_dir(backup)
+      file.ensure_parent(backup)
       store.query(ledger, fn(db) {
         store.run(db, "VACUUM INTO ?", [sqlight.text(backup)])
       })
@@ -16,9 +17,3 @@ pub fn image_store(ledger: store.Store, backup: String) -> Result(Nil, String) {
     }
   }
 }
-
-@external(erlang, "albedo_images", "ensure_dir")
-fn ensure_dir(path: String) -> Nil
-
-@external(erlang, "albedo_images", "backup_exists")
-fn backup_exists(path: String) -> Bool

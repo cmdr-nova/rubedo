@@ -1,5 +1,6 @@
 //// Derived summary tree. The transcript remains the authority for every leaf.
 
+import albedo/clock
 import albedo/daemon/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -832,5 +833,82 @@ pub fn spans(
 /// A moment in the daemon machine's local time with its offset and weekday
 /// ("Sun Nov 1 2026, 8:53am UTC-5"). It never says "today", so a memory's
 /// header reads the same on every later request.
-@external(erlang, "albedo_lcm_stamp", "stamp")
-pub fn stamp(ms: Int) -> String
+pub fn stamp(ms: Int) -> String {
+  let clock.LocalParts(
+    #(year, month_number, day),
+    #(hour, minute, _),
+    weekday,
+    offset,
+  ) = clock.local_parts(ms)
+  let weekday = case weekday {
+    1 -> "Mon"
+    2 -> "Tue"
+    3 -> "Wed"
+    4 -> "Thu"
+    5 -> "Fri"
+    6 -> "Sat"
+    _ -> "Sun"
+  }
+  weekday
+  <> " "
+  <> month(month_number)
+  <> " "
+  <> int.to_string(day)
+  <> " "
+  <> int.to_string(year)
+  <> ", "
+  <> time_text(hour, minute, offset)
+}
+
+fn two(value: Int) -> String {
+  string.pad_start(int.to_string(value), 2, "0")
+}
+
+fn month(value: Int) -> String {
+  case value {
+    1 -> "Jan"
+    2 -> "Feb"
+    3 -> "Mar"
+    4 -> "Apr"
+    5 -> "May"
+    6 -> "Jun"
+    7 -> "Jul"
+    8 -> "Aug"
+    9 -> "Sep"
+    10 -> "Oct"
+    11 -> "Nov"
+    _ -> "Dec"
+  }
+}
+
+fn time_text(hour: Int, minute: Int, offset: Int) -> String {
+  let half = case hour < 12 {
+    True -> "am"
+    False -> "pm"
+  }
+  let hour = case hour % 12 {
+    0 -> 12
+    hour_12 -> hour_12
+  }
+  int.to_string(hour) <> ":" <> two(minute) <> half <> " " <> zone(offset)
+}
+
+fn zone(minutes: Int) -> String {
+  case minutes {
+    0 -> "UTC"
+    _ -> {
+      let sign = case minutes < 0 {
+        True -> "-"
+        False -> "+"
+      }
+      let minutes = int.absolute_value(minutes)
+      "UTC"
+      <> sign
+      <> int.to_string(minutes / 60)
+      <> case minutes % 60 {
+        0 -> ""
+        rest -> ":" <> two(rest)
+      }
+    }
+  }
+}

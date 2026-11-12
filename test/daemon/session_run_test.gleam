@@ -1,12 +1,14 @@
 //// Worker call timeouts and helper cleanup require acknowledgment races and
 //// process monitors that the external E2E API cannot control.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/session_run
 import albedo/daemon/store
 import albedo/daemon/turn
-import albedo/harness/extension
+import albedo/harness/sdk/extension
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
 import gleam/list
@@ -127,7 +129,7 @@ fn ledger() -> store.Store {
 fn commit(owner: Subject(Owner)) -> Result(#(Int, option.Option(Int)), String) {
   session_run.commit_fn(owner, ledger(), "run", messages(), waiting: 20)(
     [],
-    conversation.Tool,
+    session_info.Tool,
     None,
     None,
     conversation.no_follow,

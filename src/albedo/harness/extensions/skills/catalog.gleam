@@ -1,5 +1,7 @@
 //// Immutable Agent Skills catalog snapshots and on-demand activation.
 
+import albedo/harness/sdk/env
+
 import albedo/harness/project_files
 import gleam/dynamic/decode
 import gleam/json
@@ -401,8 +403,9 @@ fn find(catalog: Catalog, name: String) -> Result(Skill, String) {
   |> result.replace_error("unknown skill name; the session catalog lists them")
 }
 
-@external(erlang, "albedo_skills", "home")
-pub fn native_home() -> String
+pub fn native_home() -> String {
+  env.get("HOME")
+}
 
 @external(erlang, "albedo_skills", "builtin_root")
 pub fn native_builtin() -> String

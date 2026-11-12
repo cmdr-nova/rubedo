@@ -5,7 +5,7 @@
 //// the credential landing in argv instead of stdin, responses not replayed,
 //// or the command environment growing beyond the allowlist.
 
-import albedo/harness/usage_feed
+import albedo/harness/sdk/usage_feed
 import gleam/json
 import gleam/option.{None, Some}
 import gleam/string

@@ -1,7 +1,7 @@
 //// Catalog discovery may be anonymous and never selects a session account.
 
-import albedo/harness/credentials
-import albedo/harness/key_accounts
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/key_accounts
 import albedo/openai_api/catalog
 import gleam/list
 import gleam/option.{Some}

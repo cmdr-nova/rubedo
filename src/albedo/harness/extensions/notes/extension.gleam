@@ -5,12 +5,12 @@
 //// later request. The durable transcript is an input only: the notes live in
 //// their own table.
 
-import albedo/daemon/note
 import albedo/daemon/store
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extensions/notes/transfer
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/note
+import albedo/harness/sdk/settings
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/int

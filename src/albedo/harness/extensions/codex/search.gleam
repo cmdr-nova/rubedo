@@ -3,7 +3,7 @@
 //// become the sources.
 
 import albedo/harness/extensions/codex/wire
-import albedo/harness/web_search
+import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/types

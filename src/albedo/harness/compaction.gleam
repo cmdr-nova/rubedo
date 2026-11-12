@@ -1,7 +1,7 @@
 //// Optional request-history projection, not a transcript rewrite.
 
-import albedo/daemon/note
 import albedo/daemon/store
+import albedo/harness/sdk/note
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import albedo/text_scalars

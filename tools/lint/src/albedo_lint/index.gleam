@@ -1,9 +1,10 @@
 //// What the rules need to know about the checkout and glinter does not tell
 //// a module rule: which file a module came from, and which extension
-//// created each table.
+//// created each table and owns each Erlang module.
 
 import gleam/dict.{type Dict}
 import gleam/list
+import gleam/result
 import gleam/string
 import simplifile
 
@@ -12,9 +13,11 @@ pub type Index {
     /// A module's source text to its path under the project, such as
     /// `src/albedo/clock.gleam`. glinter hands a module rule the source and
     /// not the path.
-    paths: Dict(String, String),
+    paths: Dict(String, List(String)),
     /// Each table created inside one extension to that extension's name.
     table_owners: Dict(String, String),
+    /// Erlang module names to their owning extension.
+    native_owners: Dict(String, String),
   )
 }
 
@@ -33,15 +36,21 @@ pub fn build(root: String) -> Index {
       }
     })
   Index(
-    paths: list.map(files, fn(file) { #(file.1, file.0) }) |> dict.from_list,
+    paths: list.fold(files, dict.new(), fn(paths, file) {
+      dict.insert(paths, file.1, [
+        file.0,
+        ..result.unwrap(dict.get(paths, file.1), [])
+      ])
+    }),
     table_owners: owned_tables(files),
+    native_owners: owned_natives(prefix),
   )
 }
 
 /// The path of the file a module's source was read from, or an empty one.
 pub fn path_of(index: Index, source: String) -> String {
   case dict.get(index.paths, source) {
-    Ok(path) -> path
+    Ok(paths) -> list.first(paths) |> result.unwrap("")
     Error(_) -> ""
   }
 }
@@ -49,7 +58,7 @@ pub fn path_of(index: Index, source: String) -> String {
 /// The extension a path belongs to, when it is inside one.
 pub fn extension_of(path: String) -> Result(String, Nil) {
   case string.split(path, "src/albedo/harness/extensions/") {
-    [_, rest] ->
+    ["", rest] ->
       case string.split(rest, "/") {
         [name, _, ..] -> Ok(name)
         _ -> Error(Nil)
@@ -102,4 +111,29 @@ pub fn identifier(text: String) -> String {
     string.contains("abcdefghijklmnopqrstuvwxyz0123456789_", character)
   })
   |> string.concat
+}
+
+fn owned_natives(prefix: String) -> Dict(String, String) {
+  case simplifile.get_files(prefix <> "src/albedo/harness/extensions") {
+    Error(_) -> dict.new()
+    Ok(files) ->
+      files
+      |> list.filter(string.ends_with(_, ".erl"))
+      |> list.filter_map(fn(file) {
+        use extension <- result.try(
+          extension_of(string.drop_start(file, string.length(prefix))),
+        )
+        let name = string.split(file, "/") |> list.last |> result.unwrap("")
+        Ok(#(string.drop_end(name, 4), extension))
+      })
+      |> dict.from_list
+  }
+}
+
+/// Every extension owner of this source, including identical files.
+pub fn extensions_of(index: Index, source: String) -> List(String) {
+  dict.get(index.paths, source)
+  |> result.unwrap([])
+  |> list.filter_map(extension_of)
+  |> list.unique
 }

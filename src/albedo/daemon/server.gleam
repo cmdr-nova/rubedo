@@ -2,7 +2,7 @@ import albedo/clock
 import albedo/daemon/acp_attachments
 import albedo/daemon/active_output
 import albedo/daemon/api_digest
-import albedo/daemon/configuration
+import albedo/daemon/bus
 import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
 import albedo/daemon/http_api
@@ -28,10 +28,11 @@ import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
 import albedo/daemon/settings
 import albedo/daemon/transfers
 import albedo/daemon/webhook_intake
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/runtime
-import albedo/harness/usage_feed
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/usage_feed
 import albedo/startup
 import gleam/bit_array
 import gleam/bool
@@ -696,6 +697,7 @@ fn daemon(
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
     fn() { registry.list(registry) |> result.unwrap([]) },
     fn() { runtime.global(host) |> result.map(extension.searches) },
+    bus.invalidate,
   )
 }
 

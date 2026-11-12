@@ -1,7 +1,6 @@
 //// Parent-requested model changes, applied only between provider requests.
 
 import albedo/daemon/mail
-import albedo/daemon/note
 import albedo/daemon/session_configure
 import albedo/daemon/session_history
 import albedo/daemon/session_state
@@ -9,6 +8,8 @@ import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/note
 import albedo/openai_api/types
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -57,7 +58,7 @@ pub fn apply_pending(
               pending.caller,
               Some(state.info.id),
               "model switch",
-              mail.Message,
+              mail_value.Message,
               "Model switch to "
                 <> pending.provider
                 <> "/"

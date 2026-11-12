@@ -1,10 +1,10 @@
 //// A moved session's bot with its channels, people, cursors and refs, and
 //// the source's bot a move turns off.
 
-import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/extensions/discord/ledger as discord
 import albedo/harness/extensions/discord/manager
+import albedo/harness/sdk/letter as mail_value
 import albedo/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -76,8 +76,8 @@ fn refuse(
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
   let events = [
-    mail.kind_name(mail.Event(mail.AfterTool)),
-    mail.kind_name(mail.Event(mail.AfterTurn)),
+    mail_value.kind_name(mail_value.Event(mail_value.AfterTool)),
+    mail_value.kind_name(mail_value.Event(mail_value.AfterTurn)),
   ]
   case list.contains(events, arrival.kind) {
     False -> Ok(None)

@@ -91,8 +91,12 @@ that guarded requests never replay implicitly when changing this path.
 The [Mistral wire module](../src/albedo/harness/extensions/mistral/wire.gleam)
 normalizes streamed thinking parts, projects replay for the current reasoning
 effort, and maps tool IDs before using the shared Chat Completions codec. It
-leaves stored replay unchanged. Browser device sign-in remains in the
-[native sign-in module](../src/albedo/harness/extensions/mistral/albedo_mistral.erl).
+leaves stored replay unchanged. The
+[sign-in module](../src/albedo/harness/extensions/mistral/sign_in.gleam) builds
+the browser sign-in's requests and PKCE pair, checks that returned URLs stay
+under the console, and builds the stored key account. The
+[native sign-in module](../src/albedo/harness/extensions/mistral/albedo_mistral.erl)
+sends the requests and runs the status poll, which a person's input interrupts.
 
 ## Related pages
 

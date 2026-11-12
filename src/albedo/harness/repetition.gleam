@@ -3,7 +3,7 @@
 //// compares with the one before it, so a turn keeps one step and a count.
 //// See robot-docs/sessions.md, "Repeating steps".
 
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/int

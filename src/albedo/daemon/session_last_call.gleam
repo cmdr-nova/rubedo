@@ -9,11 +9,11 @@ import albedo/daemon/requests
 import albedo/daemon/session_history
 import albedo/daemon/session_provider
 import albedo/daemon/session_state
-import albedo/daemon/transcript
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bool
 import gleam/list

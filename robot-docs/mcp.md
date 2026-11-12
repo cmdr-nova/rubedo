@@ -43,6 +43,14 @@ configured server name. See `editor_extension` and `prepare_editor` in
 [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam), and
 [ACP](acp.md).
 
+The shared server configuration types live in
+[`sdk/editor_mcp`](../src/albedo/harness/sdk/editor_mcp.gleam).
+[`sdk/editor_overlay.resolve`](../src/albedo/harness/sdk/editor_overlay.gleam)
+authorizes the marker and captures catalogue lookup/save operations for that
+revision. The attachment owner rejects a save after the overlay changes. Keep
+this captured capability through preparation rather than looking up a newer
+overlay halfway through it.
+
 ## From Python
 
 `await mcp.tools()` lists operations, `await mcp.search(query)` ranks them, and

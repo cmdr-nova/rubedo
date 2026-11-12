@@ -16,6 +16,7 @@ import albedo/daemon/store
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/location
 import albedo/harness/runtime
+import albedo/harness/sdk/editor_mcp
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -155,7 +156,7 @@ pub fn install_created(
   ledger: store.Store,
   id: String,
   digest: acp.Digest,
-  servers: List(acp.McpServer),
+  servers: List(editor_mcp.McpServer),
   catalogues: acp_attachments.Catalogues,
 ) -> Result(Nil, http_api.Failure) {
   use #(_, generation) <- result.try(take_attachment(ledger, id, digest))
@@ -194,7 +195,7 @@ fn overlay_failed(detail: String) -> http_api.Failure {
 /// Validate a candidate overlay and start every server once. Nothing is
 /// published; a failure leaves the session as it was.
 pub fn validate_and_probe_overlay(
-  servers: List(acp.McpServer),
+  servers: List(editor_mcp.McpServer),
   workspace: String,
 ) -> Result(acp_attachments.Catalogues, http_api.Failure) {
   use configured <- result.try(

@@ -7,7 +7,7 @@ and [quota](quota.md) for consumers of those choices.
 
 ## Credentials
 
-[`albedo_credentials`](../src/albedo/harness/albedo_credentials.erl) owns
+[`albedo_credentials`](../src/albedo/harness/sdk/albedo_credentials.erl) owns
 `creds.json` under the Albedo home. Its `accounts` section holds provider
 accounts, `providers` holds profile API keys, and `mcp` holds MCP credentials.
 The file can contain secrets, but account records also contain metadata. Its
@@ -22,9 +22,9 @@ precedence.
 
 ## Accounts
 
-[`albedo_auth_accounts`](../src/albedo/harness/albedo_auth_accounts.erl) builds
-the account projection used by the auth API. It includes saved OAuth and key
-accounts and environment key accounts, together with profiles that select or
+[`albedo_auth_accounts`](../src/albedo/harness/sdk/albedo_auth_accounts.erl)
+builds the account projection used by the auth API. It includes saved OAuth and
+key accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
 value. Environment accounts cannot be renamed through `rename_account`.
 
@@ -35,7 +35,7 @@ endpoint produce `key_exists`. Conflicting identity content produces `conflict`.
 
 ## Typed key accounts
 
-[`key_accounts.gleam`](../src/albedo/harness/key_accounts.gleam) selects
+[`key_accounts.gleam`](../src/albedo/harness/sdk/key_accounts.gleam) selects
 profile-bound key accounts for OpenAI, Perplexity, and Mistral model requests.
 `Profile` supplies the home, credential store, and profile name. `select`
 returns an opaque `Account` snapshot with its identity, original endpoint, key,
@@ -53,11 +53,11 @@ environment discovery. The shared `select` operation does not acquire saved
 sibling accounts for an unbound profile; provider-owned selection can have a
 different policy. Selection and affinity updates stay in the caller's process.
 
-The [native adapter](../src/albedo/harness/albedo_key_accounts.erl) validates
-saved identity, key, and original endpoint under the settings lock before
-recording a limit. Deleted or replaced credentials are refused without marking
-the replacement. Renaming is allowed, and an in-flight request retains its
-captured label. A snapshot is not a revocation lease: it cannot prevent an
+The [native adapter](../src/albedo/harness/sdk/albedo_key_accounts.erl)
+validates saved identity, key, and original endpoint under the settings lock
+before recording a limit. Deleted or replaced credentials are refused without
+marking the replacement. Renaming is allowed, and an in-flight request retains
+its captured label. A snapshot is not a revocation lease: it cannot prevent an
 already selected request from using a subsequently deleted key.
 
 Environment and inline limits use the existing process registry rather than
@@ -93,12 +93,26 @@ source.
 
 ## Stored credentials and renewal
 
-[`credentials.gleam`](../src/albedo/harness/credentials.gleam) exposes opaque
-`Stored(a)` snapshots. Providers supply a decoder and retain their own
-credential types, identity rules, expiry policy, and HTTP protocol. Account
-reads and binding do not establish session affinity. Ordering and affinity stay
-in the calling process. A separate read followed by binding is a snapshot, not a
+[`credentials.gleam`](../src/albedo/harness/sdk/credentials.gleam) exposes
+opaque `Stored(a)` snapshots. Providers supply a decoder and retain their own
+credential types, identity rules, expiry policy, and HTTP protocol. Decoders use
+`lenient_text` for string fields that older stored credentials may hold as
+another type, and `/login` listings use `text` to read one string field from a
+raw credential. Both read a missing or non-string field as `""`. Account reads
+and binding do not establish session affinity. Ordering and affinity stay in the
+calling process. A separate read followed by binding is a snapshot, not a
 transaction across both operations.
+
+Login identity projections in
+[`claude/accounts`](../src/albedo/harness/extensions/claude/accounts.gleam),
+[`antigravity/accounts`](../src/albedo/harness/extensions/antigravity/accounts.gleam),
+and
+[`opencode_go/accounts`](../src/albedo/harness/extensions/opencode_go/accounts.gleam)
+can display incomplete legacy rows. A non-string refresh value is treated as
+empty for this projection. Claude retains a present account ID or email, and
+Antigravity uses its email or the empty-token fingerprint. OpenCode Go preserves
+field presence when choosing its token fallback. Listing a row does not make its
+credentials usable for a request or bypass renewal validation.
 
 `renew` rereads the captured public and provider identity under the existing
 per-home settings lock. Its callback runs in that same process and rechecks
@@ -119,17 +133,17 @@ Keep the returned snapshot beside the transport that consumes it. `mark` and
 match. They do not mark a replacement credential. Inline and environment limits
 remain transient, with their source rechecked before recording a limit.
 Immutable labels and process-local served-account reporting survive the stream
-helper boundary. [`rotation.Pool`](../src/albedo/harness/rotation.gleam) owns
-retry budgets. Claude's one-time 401 renewal uses that owner without adding 429
-hopping.
+helper boundary. [`rotation.Pool`](../src/albedo/harness/sdk/rotation.gleam)
+owns retry budgets. Claude's one-time 401 renewal uses that owner without adding
+429 hopping.
 
-[`google_oauth.gleam`](../src/albedo/harness/google_oauth.gleam) shares Google's
-token protocol between model and service accounts. Provider modules retain
-project provisioning, entitlement checks, cache policy, and request encoding.
-[Quota](quota.md) uses typed provider projections and the same renewal path,
-without session selection or sign-in. Failed renewal retains the account for a
-failed-authentication reading when its stored access token remains usable as an
-input to the feed.
+[`google_oauth.gleam`](../src/albedo/harness/sdk/google_oauth.gleam) shares
+Google's token protocol between model and service accounts. Provider modules
+retain project provisioning, entitlement checks, cache policy, and request
+encoding. [Quota](quota.md) uses typed provider projections and the same renewal
+path, without session selection or sign-in. Failed renewal retains the account
+for a failed-authentication reading when its stored access token remains usable
+as an input to the feed.
 
 Antigravity's
 [account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
@@ -142,7 +156,7 @@ gain snapshot replacement protection.
 
 ## Sign-in
 
-[`oauth.gleam`](../src/albedo/harness/oauth.gleam) defines the sign-in
+[`oauth.gleam`](../src/albedo/harness/sdk/oauth.gleam) defines the sign-in
 interface. Provider extensions own their token exchanges and account projection.
 Native capabilities retain browser/device admission, cryptography, file caches,
 and process-owned resources.
@@ -152,8 +166,8 @@ separate owners. Ordinary credential snapshots do not replace their contracts.
 
 ## Service and catalog reads
 
-[`credentials.gleam`](../src/albedo/harness/credentials.gleam) supplies typed
-read-only profile, stored-key, and service-section projections. Provider
+[`credentials.gleam`](../src/albedo/harness/sdk/credentials.gleam) supplies
+typed read-only profile, stored-key, and service-section projections. Provider
 discovery does not establish session affinity. OAuth discovery can renew stored
 credentials or mint cached session tokens. Keep credential values out of
 diagnostics and public responses.
@@ -166,7 +180,7 @@ endpoint-compatible selected saved keys, then its environment keys. These
 policies live in each provider's `accounts.gleam`, not in a universal resolver.
 
 Exa reads its `exa.apiKey` service section through `credentials.service`.
-[`http.gleam`](../src/albedo/harness/http.gleam) owns ordinary GET/JSON POST
+[`http.gleam`](../src/albedo/harness/sdk/http.gleam) owns ordinary GET/JSON POST
 bindings with explicit request/connect timeouts. Streaming, provider status
 interpretation, and authentication policy remain with their existing owners. MCP
 credentials retain their stricter permission checks and resource-bound OAuth

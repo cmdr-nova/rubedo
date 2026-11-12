@@ -4,10 +4,8 @@
 
 import albedo/clock
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extensions/python/kernel as python
-import albedo/harness/protect
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/measurement
@@ -17,6 +15,8 @@ import albedo/harness/runtime/reload
 import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/protect
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}

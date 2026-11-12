@@ -4,7 +4,7 @@
 //// (`albedo_resources.py`); the daemon only knows who owns what.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/link
+import albedo/harness/extensions/python/resources.{type Kernel}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json
@@ -12,12 +12,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
-
-/// A session's recorded kernel: its pid and group, and the job groups it
-/// reported, as the JSON the kernel link stores them.
-pub type Kernel {
-  Kernel(pid: Option(Int), pgid: Option(Int), groups: String)
-}
 
 pub type Owner {
   Owner(id: String, name: String, cwd: String, kernel: Option(Kernel))
@@ -30,7 +24,7 @@ const select =
 
 /// The session `id` (or named `id`), with its kernel when one is recorded.
 pub fn one(db: store.Store, id: String) -> Result(Owner, String) {
-  let kernels = recorded_kernels(db)
+  let kernels = resources.recorded_kernels(db)
   use found <- result.try(store.read(
     db,
     select
@@ -49,7 +43,7 @@ pub fn one(db: store.Store, id: String) -> Result(Owner, String) {
 
 /// Every session that has a kernel recorded.
 pub fn all(db: store.Store) -> Result(List(Owner), String) {
-  let kernels = recorded_kernels(db)
+  let kernels = resources.recorded_kernels(db)
   use rows <- result.map(store.read(db, select, [], row_decoder(kernels)))
   list.filter(rows, fn(owner) { option.is_some(owner.kernel) })
 }
@@ -69,55 +63,6 @@ pub fn to_json(owner: Owner) -> json.Json {
         ])
       }),
     ),
-  ])
-}
-
-fn recorded_kernels(db: store.Store) -> Dict(String, Kernel) {
-  let staged =
-    link.stages(db)
-    |> result.unwrap([])
-    |> list.fold(dict.new(), fn(acc, record) {
-      dict.insert(acc, record.session, parse_owned(record.owned))
-    })
-  link.all(db)
-  |> list.fold(staged, fn(acc, record) {
-    dict.insert(acc, record.session, parse_owned(record.owned))
-  })
-}
-
-fn parse_owned(owned: String) -> Kernel {
-  let pid =
-    json.parse(owned, decode.at(["pid"], decode.optional(decode.int)))
-    |> result.unwrap(None)
-  let pgid =
-    json.parse(owned, decode.at(["pgid"], decode.optional(decode.int)))
-    |> result.unwrap(None)
-  let groups =
-    json.parse(
-      owned,
-      decode.at(["groups"], decode.dict(decode.string, decode.dynamic)),
-    )
-    |> result.map(fn(entries) {
-      json.object(
-        dict.to_list(entries)
-        |> list.map(fn(entry) { #(entry.0, encode_group(entry.1)) }),
-      )
-      |> json.to_string
-    })
-    |> result.unwrap("{}")
-  Kernel(pid, pgid, groups)
-}
-
-fn encode_group(raw: decode.Dynamic) -> json.Json {
-  let pgid =
-    decode.run(raw, decode.at(["pgid"], decode.optional(decode.int)))
-    |> result.unwrap(None)
-  let leader =
-    decode.run(raw, decode.at(["leader"], decode.optional(decode.string)))
-    |> result.unwrap(None)
-  json.object([
-    #("pgid", json.nullable(pgid, json.int)),
-    #("leader", json.nullable(leader, json.string)),
   ])
 }
 

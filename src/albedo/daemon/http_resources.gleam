@@ -3,7 +3,6 @@
 
 import albedo/clock
 import albedo/daemon/changes
-import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/folders
 import albedo/daemon/hosts
@@ -15,10 +14,11 @@ import albedo/daemon/storage_report
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/cache_ttl
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/location
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
 import albedo/harness/ssh
 import albedo/openai_api/types
 import gleam/bytes_tree

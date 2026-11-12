@@ -1,13 +1,15 @@
 //// ChatGPT subscription policy. The shared credential SDK owns guarded storage.
 
 import albedo/clock
-import albedo/harness/credentials
-import albedo/harness/http
-import albedo/harness/oauth
-import albedo/harness/rotation
-import albedo/harness/usage_feed
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/http
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/usage_feed
 import albedo/text_scalars
 import gleam/bit_array
+import gleam/bool
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
@@ -29,22 +31,26 @@ pub type Account {
   )
 }
 
-fn text() -> decode.Decoder(String) {
-  decode.one_of(decode.string, [decode.success("")])
-}
-
 /// Permissive fields for legacy stored accounts shown by /login.
 pub fn fields() -> decode.Decoder(Account) {
-  use access <- decode.optional_field("access", "", text())
-  use refresh <- decode.optional_field("refresh", "", text())
+  use access <- decode.optional_field("access", "", credentials.lenient_text())
+  use refresh <- decode.optional_field(
+    "refresh",
+    "",
+    credentials.lenient_text(),
+  )
   use expires <- decode.optional_field(
     "expires",
     Some(0),
     decode.one_of(decode.map(decode.int, Some), [decode.success(None)]),
   )
-  use id <- decode.optional_field("accountId", "", text())
-  use user <- decode.optional_field("accountUserId", "", text())
-  use email <- decode.optional_field("email", "", text())
+  use id <- decode.optional_field("accountId", "", credentials.lenient_text())
+  use user <- decode.optional_field(
+    "accountUserId",
+    "",
+    credentials.lenient_text(),
+  )
+  use email <- decode.optional_field("email", "", credentials.lenient_text())
   decode.success(Account(access, refresh, expires, id, user, email))
 }
 
@@ -94,9 +100,65 @@ pub fn plan(value: Account) -> String {
   plan
 }
 
-/// JWT parsing is a native binary/base64 capability, not account selection.
-@external(erlang, "albedo_openai_auth", "claims")
-fn claims(token: String) -> #(String, String, String, String)
+/// Reads account ID, account user ID, email, and plan from the
+/// `https://api.openai.com/auth` and `https://api.openai.com/profile` claims.
+/// Email is lowercased. Missing or non-string fields become empty strings.
+/// Invalid tokens or non-object claim containers return four empty strings.
+/// Padded and unpadded URL-safe base64 are accepted. The signature is not checked.
+pub fn claims(token: String) -> #(String, String, String, String) {
+  let empty = #("", "", "", "")
+  case string.split(token, ".") {
+    [_, payload, _] -> payload_claims(payload) |> result.unwrap(empty)
+    _ -> empty
+  }
+}
+
+fn payload_claims(
+  payload: String,
+) -> Result(#(String, String, String, String), Nil) {
+  // The URL-safe alphabet only: the standard one's + and / are malformed.
+  use <- bool.guard(
+    string.contains(payload, "+") || string.contains(payload, "/"),
+    Error(Nil),
+  )
+  let payload =
+    payload
+    |> string.replace(" ", "")
+    |> string.replace("\t", "")
+    |> string.replace("\n", "")
+    |> string.replace("\r", "")
+  use bytes <- result.try(bit_array.base64_url_decode(payload))
+  let members = decode.dict(decode.string, decode.dynamic)
+  let decoder = {
+    use auth <- decode.optional_field(
+      "https://api.openai.com/auth",
+      dict.new(),
+      members,
+    )
+    use profile <- decode.optional_field(
+      "https://api.openai.com/profile",
+      dict.new(),
+      members,
+    )
+    decode.success(#(auth, profile))
+  }
+  use #(auth, profile) <- result.map(
+    json.parse_bits(bytes, decoder) |> result.replace_error(Nil),
+  )
+  let text = fn(members, key) {
+    dict.get(members, key)
+    |> result.try(fn(value) {
+      decode.run(value, decode.string) |> result.replace_error(Nil)
+    })
+    |> result.unwrap("")
+  }
+  #(
+    text(auth, "chatgpt_account_id"),
+    text(auth, "chatgpt_account_user_id"),
+    string.lowercase(text(profile, "email")),
+    text(auth, "chatgpt_plan_type"),
+  )
+}
 
 pub fn public_email(value: Dynamic) -> String {
   decode.run(value, fields()) |> result.map(email) |> result.unwrap("")
@@ -228,7 +290,11 @@ pub fn parse_refresh(
 ) -> Result(Account, String) {
   let decoder = {
     use access <- decode.field("access_token", decode.string)
-    use refresh <- decode.optional_field("refresh_token", "", text())
+    use refresh <- decode.optional_field(
+      "refresh_token",
+      "",
+      credentials.lenient_text(),
+    )
     use seconds <- decode.field("expires_in", decode.int)
     decode.success(#(access, refresh, seconds))
   }
@@ -280,7 +346,11 @@ pub fn exchange(
           "expires_in",
           decode.one_of(decode.float, [decode.map(decode.int, int.to_float)]),
         )
-        use token <- decode.optional_field("id_token", "", text())
+        use token <- decode.optional_field(
+          "id_token",
+          "",
+          credentials.lenient_text(),
+        )
         decode.success(#(access, refresh, seconds, token))
       }
       case json.parse_bits(body, decoder) {

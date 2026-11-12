@@ -1,7 +1,8 @@
 //// Validate editable session changes without preparing or reloading a kernel.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/bus
-import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/session_configuration as config
 import albedo/daemon/session_history
@@ -10,11 +11,12 @@ import albedo/daemon/session_state
 import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/harness/context_limits
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
@@ -276,7 +278,7 @@ pub fn change(
       let state =
         session_state.State(
           ..state,
-          info: conversation.Info(
+          info: session_info.Info(
             ..state.info,
             title: config.display_name(saved),
             provider: saved.provider_profile,

@@ -1,10 +1,10 @@
 //// Webhook permissions, hooks and deliveries of moved sessions, and the
 //// source's hooks a move retires.
 
-import albedo/daemon/mail
 import albedo/daemon/store
-import albedo/daemon/webhook_intake
 import albedo/harness/extensions/webhooks/ledger as hooks
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -81,7 +81,7 @@ fn refuse(
   db: store.Store,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
-  case arrival.kind == mail.kind_name(mail.Webhook) {
+  case arrival.kind == mail_value.kind_name(mail_value.Webhook) {
     False -> Ok(None)
     True ->
       hooks.refuse_delivery(db, arrival.id)

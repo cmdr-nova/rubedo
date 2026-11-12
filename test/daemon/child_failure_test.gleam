@@ -8,6 +8,7 @@ import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_submission
 import albedo/daemon/turn
+import albedo/harness/sdk/letter as mail_value
 import albedo/openai_api/types
 import gleam/int
 import gleam/list
@@ -103,7 +104,7 @@ fn letter(id: String, agent: String, error: String) -> turn.Submission {
     text,
     text,
     id,
-    turn.Mail(id, mail.Answer(unreviewed: True)),
+    turn.Mail(id, mail_value.Answer(unreviewed: True)),
     [],
     None,
     None,

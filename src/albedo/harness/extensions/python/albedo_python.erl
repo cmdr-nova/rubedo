@@ -2130,7 +2130,7 @@ host_call(Host, Method, Args) ->
     end.
 
 host_error(Code, Message) ->
-    'albedo@harness@rpc':reply({error, {Code, Message}}).
+    'albedo@harness@sdk@rpc':reply({error, {Code, Message}}).
 
 %% Job ownership bookkeeping shared by the main loop and the startup and
 %% shutdown drains: a started job's group is recorded; a job proven gone

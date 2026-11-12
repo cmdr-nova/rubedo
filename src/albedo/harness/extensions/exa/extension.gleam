@@ -2,11 +2,11 @@
 //// under `exa.apiKey`; extensions.json may point `exa.endpoint` at another
 //// host.
 
-import albedo/harness/credentials
-import albedo/harness/extension
-import albedo/harness/http
-import albedo/harness/settings
-import albedo/harness/web_search
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/http
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/dynamic/decode

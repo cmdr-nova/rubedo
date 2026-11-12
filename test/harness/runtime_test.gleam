@@ -3,12 +3,12 @@
 import albedo/daemon/conversation
 import albedo/daemon/session
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/extension
 import gleam/erlang/process
 import gleam/int
 import gleam/list

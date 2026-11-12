@@ -3,7 +3,8 @@
 //// sources.
 
 import albedo/harness/extensions/antigravity/wire
-import albedo/harness/web_search
+import albedo/harness/sdk/http
+import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bool
@@ -63,7 +64,7 @@ pub fn run(
   let found = list.reverse(heard.found)
   // Grounding links are Google redirects titled with the bare domain; one
   // HEAD each, side by side, finds the page they stand for.
-  let pages = locations(list.map(found, fn(source) { source.url }), 5000)
+  let pages = http.locations(list.map(found, fn(source) { source.url }), 5000)
   let found =
     list.map2(found, pages, fn(source, page) {
       web_search.Source(..source, url: page)
@@ -117,9 +118,6 @@ fn split_last(
     _ -> Error(Nil)
   }
 }
-
-@external(erlang, "albedo_http", "locations")
-fn locations(urls: List(String), timeout_ms: Int) -> List(String)
 
 /// A Cloud Code chunk wraps Gemini's own response; thought parts are left
 /// out of the answer.

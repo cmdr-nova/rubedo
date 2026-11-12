@@ -1,10 +1,10 @@
 //// Bounded, read-only access to this session's durable transcript rows, for
 //// history an archive frame renders illegibly or its budget dropped.
 
-import albedo/harness/host
-import albedo/harness/rpc
-import albedo/harness/search
-import albedo/harness/tool
+import albedo/harness/sdk/host
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/search
+import albedo/harness/sdk/tool
 import gleam/dynamic/decode
 import gleam/option.{None}
 import gleam/result

@@ -3,14 +3,14 @@
 //// The helpers here read or step that state without talking to a kernel.
 
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
 import albedo/openai_api/types
 import albedo/shared.{type Shared}
 import gleam/dict.{type Dict}

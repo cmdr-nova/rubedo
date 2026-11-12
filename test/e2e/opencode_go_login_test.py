@@ -71,7 +71,16 @@ class OpencodeGoLoginTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertTrue(state["url"].startswith(self.console.url), state)
 
+        self.console.org_requested.clear()
+        self.console.org_release.clear()
+        self.addCleanup(self.console.org_release.set)
         self.console.authorize()
+        self.assertTrue(self.console.org_requested.wait(10))
+        token_at = self.console.requests("/auth/device/token")[-1]["at"]
+        while time.time_ns() // 1_000_000 <= int(token_at * 1000):
+            time.sleep(0.001)
+        lookups_finished_ms = time.time_ns() // 1_000_000
+        self.console.org_release.set()
         while state["state"] in ("waiting", "exchanging"):
             with app.api(f"/auth/logins/{login}") as response:
                 state = json.load(response)
@@ -86,6 +95,7 @@ class OpencodeGoLoginTests(unittest.TestCase):
         self.assertEqual(account["refresh"], REFRESH_TOKEN, account)
         self.assertEqual(account["orgId"], ORG["id"], account)
         self.assertEqual(account["email"], "ana@example.com", account)
+        self.assertGreaterEqual(account["expires"], lookups_finished_ms + 3_540_000)
 
         # The code request carried the console's own client identity and asked
         # for an organization scope; the polls named the device code.

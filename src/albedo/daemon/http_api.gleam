@@ -7,6 +7,7 @@ import albedo/daemon/session/creation
 import albedo/daemon/uploads
 import albedo/harness/context_limits
 import albedo/harness/location
+import albedo/harness/sdk/editor_mcp
 import albedo/harness/ssh
 import albedo/text_scalars
 import gleam/bit_array
@@ -118,7 +119,7 @@ pub type Input {
 }
 
 pub type AcpAttach {
-  AcpAttach(workspace: String, servers: List(acp.McpServer))
+  AcpAttach(workspace: String, servers: List(editor_mcp.McpServer))
 }
 
 pub type Interrupt {
@@ -767,7 +768,7 @@ pub fn require_attachment_token(
   )
 }
 
-fn mcp_servers() -> decode.Decoder(List(acp.McpServer)) {
+fn mcp_servers() -> decode.Decoder(List(editor_mcp.McpServer)) {
   use servers <- decode.then(
     decode.list(
       object(["name", "command", "args", "env"], {
@@ -783,11 +784,11 @@ fn mcp_servers() -> decode.Decoder(List(acp.McpServer)) {
             object(["name", "value"], {
               use name <- decode.field("name", env_name())
               use value <- decode.field("value", bounded_string(32_768, False))
-              decode.success(acp.EnvVariable(name, value))
+              decode.success(editor_mcp.EnvVariable(name, value))
             }),
           ),
         )
-        decode.success(acp.McpServer(name, command, args, env))
+        decode.success(editor_mcp.McpServer(name, command, args, env))
       }),
     ),
   )

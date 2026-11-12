@@ -38,7 +38,8 @@ go -C cli build -o bin/albedo ./cmd/albedo
 
 scratch="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/gate-$$"
 mkdir -p "$scratch"
-trap 'rm -rf "$scratch"' EXIT
+# An interrupted gate still stops what it started before removing the snapshot.
+trap 'test/reap-daemons.sh "$scratch" || true; rm -rf "$scratch"' EXIT
 ALBEDO_TEST_DAEMON="$(test/snapshot-daemon.sh "$scratch/daemon")"
 export ALBEDO_TEST_DAEMON
 
@@ -104,6 +105,7 @@ changed() {
 }
 
 suite "gleam test" gleam test
+suite "lint rules" tools/lint/test.sh
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...
 suite "API contract" go -C cli/tools/apigen test .
@@ -126,4 +128,10 @@ else
   suite "python e2e" python3 test/e2e/run.py "${selected[@]}"
 fi
 settle
+# Kernels a suite detached get their grace period to leave; anything from this
+# gate's snapshot still running after that was leaked by a scenario.
+if ! test/reap-daemons.sh "$scratch" "$((ALBEDO_KERNEL_GRACE_SECONDS + 10))"; then
+  failed=1
+  echo "FAILED  leaked test processes"
+fi
 exit "$failed"

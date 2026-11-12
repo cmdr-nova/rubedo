@@ -14,18 +14,18 @@
 //// The former honours runtime death at its next receive. A synchronous form
 //// call can delay that receive, so owner cleanup has no hard deadline.
 
-import albedo/daemon/conversation
-import albedo/daemon/note
-import albedo/daemon/requests
 import albedo/daemon/store
-import albedo/daemon/transcript
 import albedo/harness/compaction
-import albedo/harness/concurrent
-import albedo/harness/extension
-import albedo/harness/extension/worker
-import albedo/harness/extensions/lcm/extension as lcm
+import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/graph
-import albedo/harness/settings
+import albedo/harness/sdk/concurrent
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/note
+import albedo/harness/sdk/request_history as requests
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/transcript
+import albedo/harness/sdk/worker
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
@@ -425,7 +425,7 @@ fn compact(
       covered + 1,
       snapshot.upper,
       [],
-      fn(rows, item) { conversation.Continue([item, ..rows]) },
+      fn(rows, item) { transcript.Continue([item, ..rows]) },
     )
     |> result.map(list.reverse),
   )
@@ -741,7 +741,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
         entry.0.first_seq,
         entry.0.last_seq,
         [],
-        fn(rows, item) { conversation.Continue([item, ..rows]) },
+        fn(rows, item) { transcript.Continue([item, ..rows]) },
       )
       |> result.map(fn(rows) { #(entry.0, entry.1, list.reverse(rows)) })
     }),
@@ -901,8 +901,8 @@ fn form(
           [],
           fn(rows, item) {
             case sent_before(item, call.started_ms) {
-              True -> conversation.Continue([item, ..rows])
-              False -> conversation.Stop(rows)
+              True -> transcript.Continue([item, ..rows])
+              False -> transcript.Stop(rows)
             }
           },
         )
@@ -942,11 +942,11 @@ fn form(
 /// The last row the call's request carried: the rows before the response
 /// its provider request row is attached to, when that row is this call's.
 fn carried_through(
-  last: Option(#(requests.Row, List(requests.Row))),
+  last: Option(requests.LastTurn),
   call: extension.SentCall,
 ) -> Option(Int) {
   case last {
-    Some(#(row, _))
+    Some(row)
       if row.head_hash == call.prefix.head_hash
       && row.inputs == call.prefix.inputs
     -> option.map(row.seq, fn(seq) { seq - 1 })

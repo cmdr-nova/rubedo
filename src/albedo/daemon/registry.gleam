@@ -1,5 +1,10 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/session_info
+
 import albedo/actor_call
 import albedo/clock
 import albedo/startup
@@ -8,7 +13,6 @@ import albedo/daemon/acp
 import albedo/daemon/agents
 import albedo/daemon/bus
 import albedo/daemon/child_models
-import albedo/daemon/configuration
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/forwarding
@@ -30,14 +34,15 @@ import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
 import albedo/daemon/usage
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
 import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/location
-import albedo/harness/oauth
 import albedo/harness/runtime
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import albedo/transfer
 import gleam/dict.{type Dict}
@@ -118,7 +123,7 @@ pub type Message {
   /// An agent's creator committed it; hold and start the new session.
   HoldAgent(
     conversation.Info,
-    Option(family.Member),
+    Option(identity.Member),
     Subject(Result(Nil, String)),
   )
   Host(Subject(Result(runtime.Runtime, String)))
@@ -217,14 +222,14 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           None,
         ))
         let info =
-          conversation.Info(
-            new_id(),
+          session_info.Info(
+            ids.random_hex(16),
             "new session",
             location.to_string(workspace),
             provider.name,
             model,
             provider.protocol,
-            conversation.Idle,
+            session_info.Idle,
             None,
             effort,
             False,
@@ -359,7 +364,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           let provider =
             list.key_find(renames, info.provider)
             |> result.unwrap(info.provider)
-          #(conversation.Info(..info, provider: provider), worker)
+          #(session_info.Info(..info, provider: provider), worker)
         })
       actor.continue(State(..state, sessions: sessions))
     }
@@ -1069,14 +1074,14 @@ fn create_peer(
     )
   use effort <- result.try(agent_effort(efforts, requested_effort))
   let info =
-    conversation.Info(
-      id: new_id(),
+    session_info.Info(
+      id: ids.random_hex(16),
       title: name,
       cwd: location.to_string(workspace),
       provider: provider.name,
       model: selected_model,
       protocol: provider.protocol,
-      stage: conversation.Idle,
+      stage: session_info.Idle,
       last_assistant_at: None,
       effort: effort,
       fast: False,
@@ -1097,7 +1102,7 @@ fn create_peer(
     },
     // A peer's letter that cannot be posted leaves it started and idle.
     letter: fn(_) {
-      let _ = post_task(db, info.id, caller, mail.RequestLetter, task)
+      let _ = post_task(db, info.id, caller, mail_value.RequestLetter, task)
       Ok(Nil)
     },
     reply: fn(_) { agents.Started(info) },
@@ -1139,11 +1144,11 @@ fn create_child(
     )
   use effort <- result.try(agent_effort(efforts, requested_effort))
   let info =
-    conversation.Info(
-      id: new_id(),
+    session_info.Info(
+      id: ids.random_hex(16),
       title: name,
       cwd: resolved_cwd,
-      stage: conversation.Idle,
+      stage: session_info.Idle,
       last_assistant_at: None,
       provider: provider.name,
       model: selected_model,
@@ -1158,7 +1163,7 @@ fn create_child(
       |> result.map(fn(created) { #(created.0, Some(created.1)) })
     },
     // The letter is durable, so a failed hand-off is the dispatcher's.
-    letter: fn(_) { post_task(db, info.id, parent, mail.Task, task) },
+    letter: fn(_) { post_task(db, info.id, parent, mail_value.Task, task) },
     reply: fn(member) {
       case member {
         Some(member) -> agents.Spawned(member)
@@ -1173,9 +1178,10 @@ fn create_child(
 pub opaque type AgentPlan {
   Answered(agents.Reply)
   CreateAgent(
-    commit: fn() -> Result(#(conversation.Info, Option(family.Member)), String),
+    commit: fn() ->
+      Result(#(conversation.Info, Option(identity.Member)), String),
     letter: fn(conversation.Info) -> Result(Nil, String),
-    reply: fn(Option(family.Member)) -> agents.Reply,
+    reply: fn(Option(identity.Member)) -> agents.Reply,
   )
 }
 
@@ -1184,7 +1190,7 @@ fn post_task(
   db: store.Store,
   recipient: String,
   sender: String,
-  kind: mail.Kind,
+  kind: mail_value.Kind,
   task: String,
 ) -> Result(Nil, String) {
   use letter <- result.try(mail.post(
@@ -1426,9 +1432,6 @@ fn await_drain(
   }
 }
 
-@external(erlang, "albedo_native", "new_id")
-fn new_id() -> String
-
 fn watch(worker: session.Session) -> Nil {
   case process.subject_owner(worker) {
     Ok(pid) -> {
@@ -1542,14 +1545,14 @@ fn create_checked(
             selected_effort(state, provider.name, model, effort)
             |> result.map_error(session_creation.failure),
           )
-          Ok(conversation.Info(
+          Ok(session_info.Info(
             id,
             "new session",
             location.to_string(workspace),
             provider.name,
             model,
             provider.protocol,
-            conversation.Idle,
+            session_info.Idle,
             None,
             effort,
             False,
@@ -1569,14 +1572,14 @@ fn create_checked(
             selected_effort(state, provider.name, provider.model, None)
             |> result.map_error(session_creation.failure),
           )
-          Ok(conversation.Info(
+          Ok(session_info.Info(
             id,
             "new session",
             location.to_string(workspace),
             provider.name,
             provider.model,
             provider.protocol,
-            conversation.Idle,
+            session_info.Idle,
             None,
             effort,
             False,
@@ -1590,10 +1593,10 @@ fn create_checked(
             |> result.map_error(session_creation.failure),
           )
           Ok(
-            conversation.Info(
+            session_info.Info(
               ..above,
               id: id,
-              stage: conversation.Idle,
+              stage: session_info.Idle,
               last_assistant_at: None,
             ),
           )
@@ -1616,14 +1619,14 @@ fn create_checked(
             |> result.map_error(session_creation.failure),
           )
           Ok(
-            conversation.Info(
+            session_info.Info(
               ..above,
               id: id,
               title: address,
               provider: provider.name,
               model: model,
               protocol: provider.protocol,
-              stage: conversation.Idle,
+              stage: session_info.Idle,
               last_assistant_at: None,
               effort: effort,
               fast: False,
@@ -1703,12 +1706,12 @@ fn commit_creation(
     }
     session_creation.ChildSession(parent, address, _, input_id, task, _, _) -> {
       let letter =
-        mail.Letter(
+        mail_value.Letter(
           input_id,
           id,
           Some(parent),
           family.name_of(db, parent),
-          mail.Task,
+          mail_value.Task,
           task,
           usage.now(),
         )
@@ -1717,7 +1720,7 @@ fn commit_creation(
           mail.display(letter),
           mail.text(letter),
           "",
-          turn.Mail(input_id, mail.Task),
+          turn.Mail(input_id, mail_value.Task),
           [],
           Some(input_id),
           Some(input_id),

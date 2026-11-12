@@ -1,5 +1,5 @@
-import albedo/harness/command
 import albedo/harness/extensions/paperclips/ledger
+import albedo/harness/sdk/command
 import gleam/int
 import gleam/json
 import gleam/option.{None, Some}

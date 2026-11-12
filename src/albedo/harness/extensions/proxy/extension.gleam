@@ -4,11 +4,14 @@
 
 import albedo/clock
 
-import albedo/daemon/configuration
 import albedo/daemon/http_api
-import albedo/daemon/projection
-import albedo/harness/extension
 import albedo/harness/extensions/proxy/chat
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/env
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/projection
 import albedo/openai_api/types
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -50,8 +53,9 @@ fn admission(path: List(String), method: Method) -> extension.Admission {
   }
 }
 
-@external(erlang, "albedo_proxy", "allow_anonymous")
-fn allow_anonymous() -> Bool
+fn allow_anonymous() -> Bool {
+  env.get("ALBEDO_PROXY_ALLOW_ANONYMOUS") == "1"
+}
 
 fn handle(
   daemon: extension.Daemon,
@@ -221,7 +225,11 @@ fn complete(
     )
   }
   let reply =
-    chat.Reply(chat.id(unique()), clock.system_seconds(), completion.requested)
+    chat.Reply(
+      chat.id(ids.unique_int()),
+      clock.system_seconds(),
+      completion.requested,
+    )
   case resolved, completion.stream {
     Error(message), _ -> respond(400, chat.error(message))
     Ok(#(profile, upstream, request)), False ->
@@ -323,8 +331,9 @@ fn respond(status: Int, value: Json) -> response.Response(mist.ResponseData) {
   ))
 }
 
-@external(erlang, "albedo_proxy", "conversation")
-fn conversation(seed: String) -> String
-
-@external(erlang, "albedo_proxy", "unique")
-fn unique() -> Int
+/// Names one client conversation for upstream identity without storing it:
+/// `proxy-` and the first 12 bytes of the seed's SHA-256 as lowercase hex.
+pub fn conversation(seed: String) -> String {
+  let assert <<head:bytes-size(12), _:bytes>> = digest.sha256(<<seed:utf8>>)
+  "proxy-" <> digest.hex(head)
+}

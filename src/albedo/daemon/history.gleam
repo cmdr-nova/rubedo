@@ -1,17 +1,19 @@
 //// Durable prefix forks and rewinds. These operations never start a session
 //// actor; a rewind runs inside the actor of the session it cuts.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/images
-import albedo/daemon/message_content as events
-import albedo/daemon/note
 import albedo/daemon/operations
 import albedo/daemon/session_configuration
 import albedo/daemon/shell_commands
 import albedo/daemon/store
-import albedo/daemon/transcript
 import albedo/daemon/usage
 import albedo/harness/extensions/lcm/graph as lcm_graph
+import albedo/harness/sdk/message_content as events
+import albedo/harness/sdk/note
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
@@ -78,7 +80,7 @@ pub fn fork_identified(
                   sqlight.text(request.branch_id),
                 ]),
               )
-              conversation.Info(..info, title: title)
+              session_info.Info(..info, title: title)
             }
           })
           conversation.record_creation_in(
@@ -125,7 +127,7 @@ fn fork_in(
   )
   use source <- result.try(conversation.read_info(db, source_id))
   use desired <- result.try(session_configuration.read_in(db, source_id))
-  let source = conversation.Info(..source, cwd: desired.workspace)
+  let source = session_info.Info(..source, cwd: desired.workspace)
   use rows <- result.try(read_prefix(db, source_id, checkpoint))
   use _ <- result.try(case list.last(rows) {
     Ok(row) if row.seq == checkpoint -> Ok(Nil)
@@ -149,14 +151,14 @@ fn fork_in(
     source.provider,
     pending,
   ))
-  Ok(conversation.Info(
+  Ok(session_info.Info(
     branch_id,
     title,
     source.cwd,
     source.provider,
     source.model,
     source.protocol,
-    conversation.Idle,
+    session_info.Idle,
     None,
     source.effort,
     source.fast,

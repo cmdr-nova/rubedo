@@ -1,10 +1,10 @@
-import albedo/harness/extension
 import albedo/harness/extensions/webhooks/command
 import albedo/harness/extensions/webhooks/ledger
 import albedo/harness/extensions/webhooks/rpc
 import albedo/harness/extensions/webhooks/service
 import albedo/harness/extensions/webhooks/transfer
-import albedo/harness/host
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/host
 
 pub fn extension() -> extension.Extension {
   extension.Extension(

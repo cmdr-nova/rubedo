@@ -3,11 +3,10 @@
 //// job's output.
 
 import albedo/daemon/http_api as api
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
-import albedo/harness/extensions/python/job_book
-import albedo/harness/extensions/python/kernel
+import albedo/harness/extensions/python/jobs as job_book
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
 import gleam/http.{Get, Post}
 import gleam/http/request
 import gleam/http/response
@@ -58,23 +57,6 @@ fn refusal(failure: job_book.Failure) -> String {
   }
 }
 
-/// `live`, or the saved book once the kernel it asked stopped under it: a
-/// release saves the book before it stops the kernel.
-fn from_book(
-  attached: kernel.Kernel,
-  live: fn() -> Result(a, job_book.Failure),
-  saved: fn() -> Result(a, job_book.Failure),
-) -> Result(a, job_book.Failure) {
-  case live() {
-    Error(job_book.Unavailable(_)) as failed ->
-      case kernel.alive(attached) {
-        True -> failed
-        False -> saved()
-      }
-    answered -> answered
-  }
-}
-
 pub fn dispatch(
   daemon: extension.Daemon,
   path: List(String),
@@ -98,7 +80,7 @@ pub fn dispatch(
           command.KernelJobs(fn(jobs, live_job_count) {
             json.object([
               #("page", descriptor(declared_actions, jobs, live_job_count)),
-              ..kernel.jobs_fields(jobs, live_job_count)
+              ..job_book.jobs_fields(jobs, live_job_count)
             ])
           }),
         )
@@ -126,7 +108,7 @@ pub fn dispatch(
           command.KernelRead(fn(attached) {
             case attached {
               Some(kernel) ->
-                from_book(kernel, fn() { job_book.list(kernel) }, fn() {
+                job_book.from_book(kernel, fn() { job_book.list(kernel) }, fn() {
                   job_book.saved_list(home, id)
                 })
               // A released kernel's book, read from disk: viewing never boots one.
@@ -162,7 +144,7 @@ pub fn dispatch(
           command.KernelRead(fn(attached) {
             case attached {
               Some(kernel) ->
-                from_book(
+                job_book.from_book(
                   kernel,
                   fn() { job_book.read(kernel, job, offset, limit) },
                   fn() { job_book.saved_read(home, id, job, offset, limit) },
@@ -187,7 +169,7 @@ pub fn dispatch(
 
 fn descriptor(
   declared_actions: client_api.Actions,
-  jobs: List(kernel.Job),
+  jobs: List(job_book.Job),
   live_job_count: Option(Int),
 ) -> json.Json {
   let count =
@@ -228,7 +210,7 @@ fn descriptor(
   ))
 }
 
-fn order_jobs(jobs: List(kernel.Job)) -> List(kernel.Job) {
+fn order_jobs(jobs: List(job_book.Job)) -> List(job_book.Job) {
   let ids = list.map(jobs, fn(j) { j.id })
   let roots =
     list.filter(jobs, fn(j) {

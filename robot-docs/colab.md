@@ -6,11 +6,11 @@ depends on `python` and `remote`. It provides account login and the kernel's
 
 ## Account access
 
-The extension's `colab.account` route calls `native_signed_in` and returns an
+The extension's `colab.account` route calls `accounts.signed_in` and returns an
 access token and email to the kernel. The kernel does not need to read
 `creds.json`, but it does receive the token.
-[albedo_colab_auth.erl](../src/albedo/harness/extensions/colab/albedo_colab_auth.erl)
-owns account selection and token handling.
+[accounts.gleam](../src/albedo/harness/extensions/colab/accounts.gleam) owns
+account selection and token handling.
 
 ## Runtimes and connections
 

@@ -3,7 +3,7 @@
 
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
-import albedo/harness/rpc
+import albedo/harness/sdk/rpc
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode

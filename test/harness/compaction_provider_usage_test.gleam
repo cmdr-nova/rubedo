@@ -2,10 +2,10 @@
 //// requires the optional native renderer. Projecting tests the decision itself.
 
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/extensions
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{None, Some}

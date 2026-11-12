@@ -1,7 +1,7 @@
 -module(albedo_claude_files).
 %% Anthropic Files API upload cache in <home>/claude-files.json.
 %% Failures and provider rejections fall back to inline base64.
--export([ensure/5, file_source/3, reject/3, upload/4]).
+-export([ensure/5, file_source/3, reject/3]).
 
 -define(VERSION, <<"2023-06-01">>).
 -define(BETA, <<"files-api-2025-04-14">>).
@@ -43,77 +43,29 @@ missing([], _, _) ->
 upload_all(_Endpoint, _Auth, [], Cache) ->
     Cache;
 upload_all(Endpoint, Auth, Missing, Cache) ->
-    Entries = parallel(
+    Entries = 'albedo@harness@sdk@concurrent':map(
+        Missing,
+        ?CONCURRENCY,
         fun({Key, Mime, Data}) ->
             case image_bytes(Data) of
-                {ok, Bytes} -> {Key, upload(Endpoint, Auth, Mime, Bytes)};
-                error -> {Key, {error, nil}}
+                {ok, Bytes} ->
+                    case upload(Endpoint, Auth, Mime, Bytes) of
+                        {ok, Entry} -> {ok, {Key, Entry}};
+                        {error, _} -> {error, <<"upload failed">>}
+                    end;
+                error ->
+                    {error, <<"image unavailable">>}
             end
-        end,
-        Missing
+        end
     ),
     lists:foldl(
         fun
-            ({Key, {ok, Entry}}, Acc) -> Acc#{Key => Entry};
-            ({_, {error, _}}, Acc) -> Acc
+            ({ok, {Key, Entry}}, Acc) -> Acc#{Key => Entry};
+            ({error, _}, Acc) -> Acc
         end,
         Cache,
         Entries
     ).
-
-%% Runs F over Items at most ?CONCURRENCY at once; monitored, so a worker
-%% that dies mid-claim turns its items into inline fallbacks instead of a hang.
-parallel(F, Items) ->
-    Parent = self(),
-    Ref = make_ref(),
-    Count = length(Items),
-    Tuple = list_to_tuple(Items),
-    Claim = atomics:new(1, [{signed, false}]),
-    Loop = fun Worker() ->
-        case atomics:add_get(Claim, 1, 1) of
-            Index when Index =< Count ->
-                Parent ! {Ref, Index, safe(F, element(Index, Tuple))},
-                Worker();
-            _ ->
-                stop
-        end
-    end,
-    Monitors = [
-        erlang:monitor(process, Pid)
-     || Pid <- [
-            spawn(Loop)
-         || _ <- lists:seq(1, min(?CONCURRENCY, Count))
-        ]
-    ],
-    collect(Ref, Monitors, Count, Count, []).
-
-safe(F, Item) ->
-    try F(Item) of
-        Result -> Result
-    catch
-        _:_ -> {error, nil}
-    end.
-
-collect(_, _, _, 0, Acc) ->
-    [Value || {_, Value} <- lists:sort(Acc)];
-collect(Ref, Monitors, Count, Left, Acc) ->
-    receive
-        {Ref, Index, Value} ->
-            collect(Ref, Monitors, Count, Left - 1, [{Index, Value} | Acc]);
-        {'DOWN', MRef, process, _, _} ->
-            case lists:delete(MRef, Monitors) of
-                [] ->
-                    %% A dead worker's claimed items never arrive.
-                    Filled = [
-                        {Index, {error, nil}}
-                     || Index <- lists:seq(1, Count),
-                        not lists:keymember(Index, 1, Acc)
-                    ],
-                    [Value || {_, Value} <- lists:sort(lists:append(Acc, Filled))];
-                Remaining ->
-                    collect(Ref, Remaining, Count, Left, Acc)
-            end
-    end.
 
 input_images({user_image, _, Images}) -> Images;
 input_images({tool_output, _, _, Images}) -> Images;

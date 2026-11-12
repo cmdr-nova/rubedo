@@ -921,7 +921,7 @@ fn remote_find(
       #("dir", json.string(dir)),
       #("plans", json.object([])),
     ])
-  use answer <- result.try(gather(host, request, folders.exists_ms))
+  use answer <- result.try(gather(host, request, location.exists_ms))
   let decoder = {
     use directory <- decode.field("directory", decode.bool)
     use exists <- decode.optional_field(

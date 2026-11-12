@@ -1,14 +1,18 @@
 //// Google Colab extension: GPU/TPU instance management and remote execution.
 
-import albedo/harness/extension
 import albedo/harness/extensions/colab/accounts
-import albedo/harness/host
-import albedo/harness/oauth
-import albedo/harness/rpc
-import albedo/harness/settings
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/google_oauth
+import albedo/harness/sdk/host
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/settings
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/json
+import gleam/option
 import gleam/result
 import gleam/string
 
@@ -79,7 +83,7 @@ pub fn login() -> oauth.Login {
     oauth.Callback("127.0.0.1", 51_122, "/oauth-callback", False),
     fn(grant) {
       oauth.authorize_url("https://accounts.google.com/o/oauth2/v2/auth", [
-        #("client_id", client_id()),
+        #("client_id", accounts.app().client_id),
         #("response_type", "code"),
         #("redirect_uri", grant.redirect),
         #("scope", string.join(scopes, " ")),
@@ -89,10 +93,8 @@ pub fn login() -> oauth.Login {
       ])
       |> Ok
     },
-    fn(grant, code, progress) {
-      native_exchange(code, grant.redirect, progress)
-    },
-    native_account,
+    fn(grant, code, progress) { exchange(code, grant.redirect, progress) },
+    account,
   )
 }
 
@@ -104,15 +106,39 @@ const scopes = [
   "https://www.googleapis.com/auth/cloud-platform",
 ]
 
-@external(erlang, "albedo_colab_auth", "client_id")
-fn client_id() -> String
-
-@external(erlang, "albedo_colab_auth", "exchange")
-fn native_exchange(
+fn exchange(
   code: String,
   redirect: String,
   progress: fn(String) -> Nil,
-) -> Result(Dict(String, Dynamic), String)
+) -> Result(Dict(String, Dynamic), String) {
+  use tokens <- result.map(google_oauth.exchange(accounts.app(), code, redirect))
+  progress("getting user info")
+  let email =
+    google_oauth.email(
+      "https://www.googleapis.com/oauth2/v1/userinfo?alt=json",
+      tokens.access,
+    )
+  let fields = [
+    #("type", dynamic.string("oauth")),
+    #("access", dynamic.string(tokens.access)),
+    #("refresh", dynamic.string(tokens.refresh)),
+    #("expires", dynamic.int(option.unwrap(tokens.expires, 0))),
+  ]
+  dict.from_list(case email {
+    "" -> fields
+    email -> [#("email", dynamic.string(email)), ..fields]
+  })
+}
 
-@external(erlang, "albedo_colab_auth", "account")
-fn native_account(credential: Dynamic) -> oauth.Account
+fn account(credential: Dynamic) -> oauth.Account {
+  case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
+    Error(_) -> oauth.Account("colab", "colab", "", False)
+    Ok(_) -> {
+      let email = case credentials.text(credential, "email") {
+        "" -> "google-colab account"
+        email -> email
+      }
+      oauth.Account(email, email, "", oauth.selected(credential))
+    }
+  }
+}

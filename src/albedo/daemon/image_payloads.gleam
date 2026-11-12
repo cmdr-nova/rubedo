@@ -16,5 +16,5 @@ pub fn insert(
   })
 }
 
-@external(erlang, "albedo_images", "decode_base64")
+@external(erlang, "base64", "decode")
 fn decode_base64(data: String) -> BitArray

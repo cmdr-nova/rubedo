@@ -11,9 +11,9 @@
 //// only while the provider needs it, which also needs the limit each request
 //// ran under in the transcript.
 
-import albedo/daemon/image
-import albedo/daemon/note
-import albedo/daemon/transcript
+import albedo/harness/sdk/image
+import albedo/harness/sdk/note
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/crypto

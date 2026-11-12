@@ -4,7 +4,7 @@
 //// or file holds, and lands only when the section's owner accepts its whole
 //// resulting section.
 
-import albedo/harness/settings.{
+import albedo/harness/sdk/settings.{
   type Declaration, type Field, Capped, Text, Whole,
 }
 import gleam/dict.{type Dict}

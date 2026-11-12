@@ -8,6 +8,7 @@ import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/session_identity as identity
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -117,7 +118,7 @@ pub fn family(
           db,
           session,
           list.map(found, fn(stub) {
-            family.Stub(stub.1, stub.2, stub.3, origin, host)
+            identity.Stub(stub.1, stub.2, stub.3, origin, host)
           }),
         )
       })

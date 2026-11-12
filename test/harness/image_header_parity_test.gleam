@@ -4,7 +4,7 @@
 //// silently, and E2E only ever sends one well-formed PNG, so these fixtures
 //// hold both to one answer.
 
-import albedo/daemon/image
+import albedo/harness/sdk/image
 import albedo/openai_api/types
 
 import albedo/daemon/store
@@ -140,7 +140,7 @@ fn header_json(header: Option(#(String, Int, Int))) -> String {
   }
 }
 
-@external(erlang, "albedo_images", "encode_base64")
+@external(erlang, "albedo_image_codec", "encode_base64")
 fn encode_base64(bytes: BitArray) -> String
 
 /// A whole 2x3 PNG: signature, IHDR, and IEND, in 45 bytes.

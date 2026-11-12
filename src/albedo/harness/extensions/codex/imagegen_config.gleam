@@ -1,6 +1,6 @@
 //// Codex service settings, retaining the existing web search preference.
 
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import gleam/dynamic/decode
 import gleam/option.{type Option}
 import gleam/result

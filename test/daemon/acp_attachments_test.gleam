@@ -5,6 +5,7 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments as attachments
 import albedo/daemon/family
 import albedo/daemon/store
+import albedo/harness/sdk/editor_mcp
 import gleam/bit_array
 import gleam/dict
 import gleam/erlang/process
@@ -17,7 +18,7 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   let digest = acp.Digest(<<1, 2, 3>>)
   let assert Ok(Ok(#(_, generation))) =
     attachments.attach(ledger, "session", digest)
-  let server = acp.McpServer("server", "/server", [], [])
+  let server = editor_mcp.McpServer("server", "/server", [], [])
   let first = [#("server", "first", bit_array.from_string("first"))]
   let completed = process.new_subject()
   suspend(started.pid)

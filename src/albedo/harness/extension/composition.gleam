@@ -3,11 +3,11 @@
 //// tools, context, instructions, commands, routes, observers, and hooks.
 
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
-import albedo/harness/hook
-import albedo/harness/protect
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/protect
 import gleam/io
 import gleam/list
 import gleam/option

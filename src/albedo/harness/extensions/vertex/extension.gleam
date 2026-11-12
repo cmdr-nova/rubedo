@@ -4,11 +4,12 @@
 //// Credentials come from `GOOGLE_APPLICATION_CREDENTIALS` (or gcloud's
 //// default path).
 
-import albedo/daemon/configuration
-import albedo/harness/extension
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
+import albedo/harness/sdk/env
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -131,16 +132,14 @@ fn location_config(config: Config) -> Result(#(String, String), String) {
 fn setting(saved: Option(String), variable: String) -> String {
   case option.map(saved, string.trim) {
     Some(value) if value != "" -> value
-    _ -> env(variable)
+    _ -> env.get(variable)
   }
 }
 
 fn credentials_path() -> String {
-  case env("GOOGLE_APPLICATION_CREDENTIALS") {
-    "" -> env("HOME") <> "/.config/gcloud/application_default_credentials.json"
+  case env.get("GOOGLE_APPLICATION_CREDENTIALS") {
+    "" ->
+      env.get("HOME") <> "/.config/gcloud/application_default_credentials.json"
     path -> path
   }
 }
-
-@external(erlang, "albedo_daemon", "env")
-fn env(name: String) -> String

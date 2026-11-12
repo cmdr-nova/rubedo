@@ -1152,14 +1152,18 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
         def held(request):
             user = latest_user(request)
-            if "hold this turn" in user or "probe moved child" in user:
+            # The child's report reaches its parent as mail that quotes the
+            # task. Only the task itself is the child's turn; the parent has
+            # moved, and running this there would file the work a second time.
+            holding = "hold this turn" in user and 'kind="task"' in user
+            if holding or "probe moved child" in user:
                 if request["messages"][-1].get("role") == "tool":
                     return text("workspace probe finished")
-                if "hold this turn" in user:
+                if holding:
                     release.wait(30)
                 marker, work_title, vent_title = (
                     ("old-child-cwd", held_work_title, held_vent_title)
-                    if "hold this turn" in user
+                    if holding
                     else ("new-child-cwd", probe_work_title, probe_vent_title)
                 )
                 return python(

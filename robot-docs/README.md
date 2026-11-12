@@ -28,7 +28,7 @@ and the [repository agent instructions](../AGENTS.md).
 - [Runtime](runtime.md): startup, preparation, tool calls, and kernel ownership.
 - [Sessions](sessions.md): input, live output, cancellation, and history.
 - [Operations](operations.md): durable admission, receipts, and recovery.
-- [Agents](agents.md): child sessions, mail, and verification.
+- [Agents](agent-sessions.md): child sessions, mail, and verification.
 - [Workspaces](workspaces.md): locations, linked workspaces, and session moves.
 - [Worktrees](worktrees.md): checkout providers and session attachments.
 - [Settings](settings.md): configuration, preferences, and persistence.
@@ -49,6 +49,10 @@ and the [repository agent instructions](../AGENTS.md).
 ## Extensions and commands
 
 - [Extensions](extensions.md): installation, selection, and composition.
+- [Write an extension](../docs/extensions.md): a Gleam command and settings
+  example, registration, and an offline daemon scenario.
+- [Extension API reference](../docs/extension-api.md): function documentation,
+  signatures, types, and SDK navigation.
 - [Plugins](plugins.md): extension contribution contracts.
 - [Commands](commands.md): command catalogs, invocation, and clients.
 - [Hooks](hooks.md): model and Python call hooks, verdicts, and command helpers.

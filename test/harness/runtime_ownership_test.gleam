@@ -7,19 +7,19 @@
 //// requires. E2E cannot kill the runtime or a scheduler worker at a gate.
 
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extension/selection
-import albedo/harness/extension/worker
 import albedo/harness/extensions
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
-import albedo/harness/protect
 import albedo/harness/runtime
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/tool
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/tool
+import albedo/harness/sdk/worker
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}

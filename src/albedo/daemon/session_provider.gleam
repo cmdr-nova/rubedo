@@ -1,14 +1,16 @@
 //// Provider selection, reasoning effort, and on-demand upstream binding.
 
-import albedo/daemon/configuration
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/session_configuration
 import albedo/daemon/session_history
 import albedo/daemon/session_state
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types as albedo_types
 import gleam/dict
 import gleam/dynamic/decode
@@ -42,7 +44,7 @@ pub fn configured_client(
           _,
           provider.name,
         )),
-        info: conversation.Info(..state.info, provider: provider.name),
+        info: session_info.Info(..state.info, provider: provider.name),
       )
     _ -> state
   }

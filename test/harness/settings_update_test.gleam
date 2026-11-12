@@ -3,9 +3,9 @@
 
 import albedo/daemon/store
 import albedo/harness/extension/selection
-import albedo/harness/extensions/rolling/extension as rolling
+import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/snapcompact/extension as snapcompact
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -143,7 +143,7 @@ fn verify_global_choices() -> Nil {
   )
   |> should.equal(Ok(dict.from_list([#("other", True), #("skills", False)])))
 
-  let installed = [rolling.extension(), snapcompact.extension()]
+  let installed = [rolling_extension.extension(), snapcompact.extension()]
   selection.record_selected(
     ledger,
     "unused",

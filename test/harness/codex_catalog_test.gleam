@@ -2,10 +2,10 @@
 //// HTTP responses and real files catch refresh ordering, retention, and failures.
 
 import albedo/clock
-import albedo/harness/extension
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
+import albedo/harness/sdk/extension
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bit_array

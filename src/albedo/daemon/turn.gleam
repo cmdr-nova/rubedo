@@ -4,8 +4,10 @@
 //// effect but the cancel latch and its wake; these functions only decide, so
 //// the rules are testable without a kernel, a provider, or an actor.
 
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
-import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/harness/compaction
 import albedo/openai_api/types
@@ -27,7 +29,7 @@ pub type Source {
   /// A letter from the durable inbox, marked delivered when its input commits.
   /// Letters between agents steer a running turn; webhooks and events
   /// delivered after the turn wait in the queue until it ends.
-  Mail(id: String, kind: mail.Kind)
+  Mail(id: String, kind: mail_value.Kind)
   /// Something an extension tells the agent, such as a user's work ledger
   /// change. `origin` labels it in the transcript.
   Note(origin: String)
@@ -231,8 +233,8 @@ pub fn source_name(source: Source) -> String {
   case source {
     Chat -> "chat"
     JobWake -> "job"
-    Mail(_, mail.Webhook) -> "webhook"
-    Mail(_, mail.Event(_)) -> "event"
+    Mail(_, mail_value.Webhook) -> "webhook"
+    Mail(_, mail_value.Event(_)) -> "event"
     Mail(..) -> "mail"
     Note(origin) -> origin
     Shell(_) -> "shell"
@@ -252,8 +254,9 @@ type SourceRule {
 fn source_rule(source: Source) -> SourceRule {
   case source {
     JobWake -> RefusedWhenBusy
-    Mail(_, mail.Webhook) | Mail(_, mail.Event(mail.AfterTurn)) | Acp ->
-      WaitsForTurn
+    Mail(_, mail_value.Webhook)
+    | Mail(_, mail_value.Event(mail_value.AfterTurn))
+    | Acp -> WaitsForTurn
     Note(_) | Shell(_) -> SteersOnly
     _ -> StartsTurn
   }
@@ -444,8 +447,8 @@ pub fn clear_compaction(activity: Activity, id: String) -> Activity {
 /// The stage a finished run leaves in the ledger.
 pub fn final_stage(run: Run, outcome: Result(a, e)) -> conversation.Stage {
   case outcome, run.cancelled {
-    Ok(_), False -> conversation.Idle
-    _, _ -> conversation.Interrupted
+    Ok(_), False -> session_info.Idle
+    _, _ -> session_info.Interrupted
   }
 }
 

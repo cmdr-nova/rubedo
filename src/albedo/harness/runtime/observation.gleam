@@ -2,13 +2,13 @@
 //// it: the discovery inventory, the desired selection and its revision, and
 //// the observation an HTTP caller or the session actor reads.
 
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
-import albedo/harness/protect
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/settings
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/settings
 import albedo/shared
 import gleam/dict
 import gleam/list

@@ -1,13 +1,15 @@
 //// Cache accounting when a session prompt changes.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/conversation
 import albedo/daemon/events as view
-import albedo/daemon/note
 import albedo/daemon/requests
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/note
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -77,7 +79,7 @@ pub fn record_capability_change(
     runtime.ledger(state.host),
     state.info.id,
     [types.User(update)],
-    conversation.Idle,
+    session_info.Idle,
   ))
   Ok(session_history.remember(state, [types.User(update)], timestamp))
 }

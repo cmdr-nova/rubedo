@@ -1,3 +1,5 @@
+import albedo/harness/sdk/session_info
+
 // A session's spend is the total of its request rows, per statement, and it
 // belongs to the session rather than to a call or to a model: it must survive
 // an extension reload, and it must count the calls that no turn committed (a
@@ -19,14 +21,14 @@ fn temporary_database() -> String
 fn cleanup(path: String) -> Nil
 
 fn session() -> conversation.Info {
-  conversation.Info(
+  session_info.Info(
     "s",
     "new session",
     "/tmp",
     "claude",
     "opus",
     types.Responses,
-    conversation.Idle,
+    session_info.Idle,
     None,
     None,
     False,

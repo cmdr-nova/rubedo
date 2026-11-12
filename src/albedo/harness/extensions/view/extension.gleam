@@ -1,4 +1,4 @@
-import albedo/harness/extension
+import albedo/harness/sdk/extension
 
 /// Optional: it needs albedo-render, built by native/render/install.sh.
 pub fn extension() -> extension.Extension {

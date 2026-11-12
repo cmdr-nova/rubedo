@@ -1,5 +1,6 @@
 //// ChatGPT request shaping. The shared codec owns ordinary Responses encoding.
 
+import albedo/harness/sdk/ids
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/request as shared
@@ -54,7 +55,7 @@ pub fn headers(
     #("openai-beta", "responses=experimental"),
     #("x-codex-routing-hint", hint),
     #("session_id", client.session_id),
-    #("x-client-request-id", new_request_id()),
+    #("x-client-request-id", ids.random_hex(16)),
   ]
   openai_api.headers(client.connection, headers)
 }
@@ -86,9 +87,6 @@ pub fn stream(
     on_event,
   )
 }
-
-@external(erlang, "albedo_native", "new_id")
-fn new_request_id() -> String
 
 pub fn encode(
   session: String,

@@ -2,6 +2,8 @@
 //// prelude before retaining a frame, then checks its message CRC and typed
 //// headers before exposing any payload. EOF must end on a frame boundary.
 
+import albedo/harness/sdk/bytes
+
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/list
@@ -42,17 +44,6 @@ pub type HeaderValue {
 pub type Message {
   Message(headers: List(#(String, HeaderValue)), payload: BitArray)
 }
-
-@external(erlang, "erlang", "crc32")
-fn crc32(bytes: BitArray) -> Int
-
-// These existing native byte capabilities also serve the SSE parser. Framing
-// and protocol policy remain here; the helpers only compact/validate binaries.
-@external(erlang, "albedo_sse_bytes", "compact")
-fn compact(bytes: BitArray) -> BitArray
-
-@external(erlang, "albedo_sse_bytes", "utf8")
-fn utf8(bytes: BitArray) -> Result(String, Nil)
 
 pub fn new() -> Decoder {
   new_with_limit(max_message_bytes)
@@ -98,7 +89,10 @@ fn scan(
       case bit_array.byte_size(chunk) < needed {
         True ->
           Ok(#(
-            Decoder(Prelude(compact(bit_array.append(prefix, chunk))), limit),
+            Decoder(
+              Prelude(bytes.compact(bit_array.append(prefix, chunk))),
+              limit,
+            ),
             list.reverse(messages),
           ))
         False -> {
@@ -125,7 +119,7 @@ fn scan(
               let block = bit_array.concat(list.reverse([chunk, ..fragments]))
               #([block, ..blocks], [], 0)
             }
-            _ -> #(blocks, [compact(chunk), ..fragments], count + 1)
+            _ -> #(blocks, [bytes.compact(chunk), ..fragments], count + 1)
           }
           Ok(#(
             Decoder(
@@ -165,7 +159,9 @@ fn check_prelude(bytes: BitArray, limit: Int) -> Result(#(Int, Int), String) {
           case headers > total - 16 {
             True -> Error("event-stream headers exceed the message length")
             False ->
-              case crc32(<<total:size(32), headers:size(32)>>) == checksum {
+              case
+                bytes.crc32(<<total:size(32), headers:size(32)>>) == checksum
+              {
                 True -> Ok(#(total, headers))
                 False -> Error("event-stream prelude CRC mismatch")
               }
@@ -181,7 +177,7 @@ fn check_message(
 ) -> Result(Message, String) {
   let content_size = total - 4
   let assert <<content:bytes-size(content_size), checksum:size(32)>> = bytes
-  case crc32(content) == checksum {
+  case bytes.crc32(content) == checksum {
     False -> Error("event-stream message CRC mismatch")
     True -> {
       let payload_size = total - header_size - 16
@@ -192,7 +188,7 @@ fn check_message(
         _:size(32),
       >> = bytes
       use headers <- result.try(read_headers(headers, dict.new(), []))
-      Ok(Message(headers, compact(payload)))
+      Ok(Message(headers, bytes.compact(payload)))
     }
   }
 }
@@ -206,7 +202,7 @@ fn read_headers(
     <<>> -> Ok(list.reverse(headers))
     <<length, name:bytes-size(length), kind, rest:bytes>> if length > 0 -> {
       use name <- result.try(
-        utf8(name)
+        bytes.utf8(name)
         |> result.replace_error("event-stream header name is not UTF-8"),
       )
       case dict.has_key(seen, name) {
@@ -236,10 +232,10 @@ fn read_value(
     4, <<value:signed-size(32), rest:bytes>> -> Ok(#(HeaderInt(value), rest))
     5, <<value:signed-size(64), rest:bytes>> -> Ok(#(HeaderLong(value), rest))
     6, <<length:size(16), value:bytes-size(length), rest:bytes>> ->
-      Ok(#(HeaderBytes(compact(value)), rest))
+      Ok(#(HeaderBytes(bytes.compact(value)), rest))
     7, <<length:size(16), value:bytes-size(length), rest:bytes>> -> {
       use text <- result.try(
-        utf8(value)
+        bytes.utf8(value)
         |> result.replace_error("event-stream string header is not UTF-8"),
       )
       Ok(#(HeaderString(text), rest))
@@ -247,7 +243,7 @@ fn read_value(
     8, <<value:signed-size(64), rest:bytes>> ->
       Ok(#(HeaderTimestamp(value), rest))
     9, <<value:bytes-size(16), rest:bytes>> ->
-      Ok(#(HeaderUuid(compact(value)), rest))
+      Ok(#(HeaderUuid(bytes.compact(value)), rest))
     kind, _ if kind > 9 -> Error("event-stream header has an unknown value type")
     _, _ -> Error("event-stream header value is truncated")
   }
@@ -265,7 +261,7 @@ pub fn string_header(message: Message, name: String) -> Result(String, String) {
 /// JSON payload decoding remains the reducer's job. Framing guarantees only
 /// bytes; this explicit helper rejects malformed UTF-8 before JSON parsing.
 pub fn payload_text(message: Message) -> Result(String, String) {
-  utf8(message.payload)
+  bytes.utf8(message.payload)
   |> result.replace_error("event-stream payload is not UTF-8")
 }
 

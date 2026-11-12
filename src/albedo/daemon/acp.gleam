@@ -3,6 +3,7 @@
 //// this module owns their validation, durable identity, and the text the
 //// model reads. See robot-docs/acp.md.
 
+import albedo/harness/sdk/editor_mcp
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -13,20 +14,8 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub type EnvVariable {
-  EnvVariable(name: String, value: String)
-}
-
-/// A stdio MCP server an editor asks the session to use. `env` values are
-/// literal secrets: they live in daemon memory only.
-pub type McpServer {
-  McpServer(
-    name: String,
-    command: String,
-    args: List(String),
-    env: List(EnvVariable),
-  )
-}
+pub type McpServer =
+  editor_mcp.McpServer
 
 /// A durable overlay server identity without literal secret values.
 pub type Identity {

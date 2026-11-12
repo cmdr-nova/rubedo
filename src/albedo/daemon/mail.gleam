@@ -16,6 +16,11 @@ import albedo/daemon/family
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/store
 import albedo/daemon/usage
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/letter.{
+  Answer, Event, IdentifiedInput, Inbox, Letter, Message, Receipt, Webhook,
+} as mail_value
+import albedo/harness/sdk/session_identity as identity
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/json
@@ -25,55 +30,19 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub type Kind {
-  /// The brief a parent hands a child it spawned.
-  Task
-  /// A request that must be answered by the recipient.
-  RequestLetter
-  /// Anything one agent says to another.
-  Message
-  /// A child's answer. `unreviewed` marks one the daemon forwarded because the
-  /// child's run ended without replying.
-  Answer(unreviewed: Bool)
-  /// A signed HTTP delivery: outside data, not instructions. It waits for the
-  /// recipient's running turn to end.
-  Webhook
-  /// A message from an extension's outside channel, such as a Discord DM or
-  /// channel post, in the text its producer wrote. `delivery` says whether it
-  /// reaches a running turn after the current tool call or waits for the turn
-  /// to end.
-  Event(delivery: Delivery)
-}
+pub type Kind =
+  mail_value.Kind
 
 /// When an event reaches a session that is running a turn. A resting session
 /// takes either at once.
-pub type Delivery {
-  /// Steers the running turn after its current tool call, like a letter
-  /// between agents.
-  AfterTool
-  /// Waits for the running turn to end, then starts the next one together
-  /// with whatever else waited.
-  AfterTurn
-}
+pub type Delivery =
+  mail_value.Delivery
 
-pub type DeliveryOwner {
-  Inbox
-  IdentifiedInput
-}
+pub type DeliveryOwner =
+  mail_value.DeliveryOwner
 
-pub type Letter {
-  Letter(
-    id: String,
-    recipient: String,
-    /// The sending session; None for senders outside the daemon.
-    sender: Option(String),
-    /// How the recipient sees the sender: an agent's name, a hook's name.
-    sender_name: String,
-    kind: Kind,
-    body: String,
-    created_at: Int,
-  )
-}
+pub type Letter =
+  mail_value.Letter
 
 /// Undelivered letters one recipient may hold, matching the webhook inbox.
 const pending_limit = 1000
@@ -149,30 +118,11 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
 }
 
 pub fn kind_name(kind: Kind) -> String {
-  case kind {
-    Task -> "task"
-    RequestLetter -> "request"
-    Message -> "message"
-    Answer(False) -> "result"
-    Answer(True) -> "unreviewed"
-    Webhook -> "webhook"
-    Event(AfterTool) -> "event_tool"
-    Event(AfterTurn) -> "event_turn"
-  }
+  mail_value.kind_name(kind)
 }
 
 pub fn parse_kind(name: String) -> Result(Kind, Nil) {
-  case name {
-    "task" -> Ok(Task)
-    "request" -> Ok(RequestLetter)
-    "message" -> Ok(Message)
-    "result" -> Ok(Answer(False))
-    "unreviewed" -> Ok(Answer(True))
-    "webhook" -> Ok(Webhook)
-    "event_tool" -> Ok(Event(AfterTool))
-    "event_turn" -> Ok(Event(AfterTurn))
-    _ -> Error(Nil)
-  }
+  mail_value.parse_kind(name)
 }
 
 const columns = "id,recipient,sender,sender_name,kind,body,created_at"
@@ -578,26 +528,12 @@ fn is_webhook(text: String) -> Bool {
   }
 }
 
-pub type Receipt {
-  Receipt(
-    id: String,
-    recipient: String,
-    name: String,
-    status: String,
-    /// Where a letter for another daemon waits (`forwarding_text`).
-    forwarding: Option(String),
-  )
-}
+pub type Receipt =
+  mail_value.Receipt
 
 /// A receipt as both the HTTP route and the python tool report it.
 pub fn receipt_json(receipt: Receipt) -> json.Json {
-  json.object([
-    #("id", json.string(receipt.id)),
-    #("to", json.string(receipt.recipient)),
-    #("name", json.string(receipt.name)),
-    #("status", json.string(receipt.status)),
-    #("forwarding", json.nullable(receipt.forwarding, json.string)),
-  ])
+  mail_value.receipt_json(receipt)
 }
 
 /// One agent writes to another here, at `address` (`family.locate`). The
@@ -606,13 +542,13 @@ pub fn receipt_json(receipt: Receipt) -> json.Json {
 pub fn send_to(
   db: store.Store,
   from: String,
-  address: family.Address,
+  address: identity.Address,
   body: String,
   kind: Kind,
 ) -> Result(Receipt, String) {
   use letter <- result.try(post(
     db,
-    new_id(),
+    ids.random_hex(16),
     address.session,
     Some(from),
     family.name_of(db, from),
@@ -809,5 +745,6 @@ fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil
 @external(erlang, "albedo_mailbox", "deliver")
 fn mailbox_deliver(session: String, letter: Letter) -> Result(Bool, String)
 
-@external(erlang, "albedo_native", "new_id")
-pub fn new_id() -> String
+pub fn new_id() -> String {
+  ids.random_hex(16)
+}

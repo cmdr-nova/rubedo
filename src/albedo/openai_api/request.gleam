@@ -412,4 +412,4 @@ fn optional(
 fn flatten(json: Json) -> Json
 
 @external(erlang, "albedo_openai_json", "data_url")
-fn data_url(mime_type: String, data: types.ImageData) -> Json
+pub fn data_url(mime_type: String, data: types.ImageData) -> Json

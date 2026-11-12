@@ -1,9 +1,9 @@
-import albedo/harness/extension
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/rpc
 import albedo/harness/extensions/artifacts/service
 import albedo/harness/extensions/artifacts/transfer
-import albedo/harness/host
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/host
 
 pub fn extension() -> extension.Extension {
   extension.Extension(

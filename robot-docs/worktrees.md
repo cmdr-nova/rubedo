@@ -45,7 +45,7 @@ record. Closing an agent does not automatically delete its worktree. See
 The extension accepts a worktree for agent creation, or a request to create one
 for the agent. The agent's workspace then points into that checkout. See the
 [worktrees extension](../src/albedo/harness/extensions/worktrees/extension.gleam)
-and [agents](agents.md).
+and [agents](agent-sessions.md).
 
 ## Managed context
 
@@ -59,5 +59,5 @@ locations and links.
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
-- [Agents](agents.md)
+- [Agents](agent-sessions.md)
 - [Files extension](files.md)

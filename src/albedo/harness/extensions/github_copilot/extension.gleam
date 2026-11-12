@@ -7,17 +7,15 @@
 //// holds that token and Copilot's own headers, and `wire.gleam` picks the
 //// route each model is served on.
 
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/github_copilot/accounts
 import albedo/harness/extensions/github_copilot/catalog
 import albedo/harness/extensions/github_copilot/wire
-import albedo/harness/oauth
-import albedo/harness/rotation
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
 import albedo/openai_api/types
-import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -55,7 +53,7 @@ pub fn login() -> oauth.Login {
     "uses your copilot subscription",
     oauth.Model,
     provider_name,
-    oauth.Device(native_device_start),
+    oauth.device(accounts.device_flow),
     fn(_) { Ok("") },
     fn(_, _, _) { Error("GitHub Copilot uses device authorization") },
     account,
@@ -175,29 +173,19 @@ fn with_detail(prefix: String, body: String) -> String {
   }
 }
 
-@external(erlang, "albedo_github_copilot", "device_start")
-fn native_device_start() -> Result(
-  #(
-    String,
-    String,
-    fn(fn(String) -> Nil) -> Result(Dict(String, Dynamic), String),
-  ),
-  String,
-)
-
 /// How /login names a stored account: a GitHub sign-in by its login, or a
 /// pasted token by its masked label.
 fn account(credential: Dynamic) -> oauth.Account {
   case
-    credential_text(credential, "type"),
-    credential_text(credential, "apiKey")
+    credentials.text(credential, "type"),
+    credentials.text(credential, "apiKey")
   {
     "oauth", _ -> {
-      let id = credential_text(credential, "accountId")
+      let id = credentials.text(credential, "accountId")
       let label =
         [
-          credential_text(credential, "login"),
-          credential_text(credential, "label"),
+          credentials.text(credential, "login"),
+          credentials.text(credential, "label"),
           id,
         ]
         |> list.find(fn(text) { text != "" })
@@ -207,7 +195,7 @@ fn account(credential: Dynamic) -> oauth.Account {
     _, "" -> oauth.Account("", "invalid GitHub Copilot account", "", False)
     _, key -> {
       let id = rotation.key_label(key)
-      let label = case credential_text(credential, "label") {
+      let label = case credentials.text(credential, "label") {
         "" -> id
         label -> label
       }
@@ -227,8 +215,4 @@ fn kind_account(
     True -> oauth.Account(id, label, kind <> " · selected", True)
     False -> oauth.Account(id, label, kind, False)
   }
-}
-
-fn credential_text(credential: Dynamic, field: String) -> String {
-  decode.run(credential, decode.at([field], decode.string)) |> result.unwrap("")
 }

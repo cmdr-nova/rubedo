@@ -23,6 +23,31 @@ and
 Their configured severities and built-in rules are in `gleam.toml`. See
 [test execution](testing.md) for the full gate.
 
+## Extension boundary review
+
+Run `nix develop -c test/gleam-lint.sh --review` to inspect extension boundary
+diagnostics. The review profile is a standalone TOML file copied into a scratch
+project, with `src` and `test` linked to the checkout. It does not inherit root
+profile settings.
+
+The four rules are `albedo_extension_daemon_import`,
+`albedo_extension_harness_import`, `albedo_extension_external`, and
+`albedo_extension_cross_import`. They check direct daemon imports, host harness
+imports, non-owned Erlang bindings, and imports across extensions respectively.
+The [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns
+the allow-lists and replacement guidance. All four are errors in the default and
+review profiles. Cross-extension imports are permitted only through the explicit
+public feature modules listed in that contract.
+
+The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
+ownership of Erlang modules alongside Gleam source paths and table ownership.
+Rule tests parse source fixtures and run the real visitors without a daemon. Run
+them with `nix develop -c tools/lint/test.sh`.
+
+The boundary index retains every path with identical source text. A copied test
+file cannot hide an extension violation. When multiple extensions share the same
+source, the rules check each owner and deduplicate equivalent diagnostics.
+
 ## Related pages
 
 - [All topics](README.md)

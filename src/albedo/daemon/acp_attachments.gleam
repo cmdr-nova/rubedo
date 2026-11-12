@@ -10,6 +10,7 @@ import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/family
 import albedo/daemon/store
+import albedo/harness/sdk/editor_mcp
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
@@ -45,12 +46,12 @@ pub type View {
 
 /// Each tuple is a server name, configuration fingerprint, and encoded catalogue.
 pub type Catalogues =
-  List(#(String, String, BitArray))
+  editor_mcp.Catalogues
 
 pub type Overlay {
   Overlay(
     revision: Int,
-    servers: List(acp.McpServer),
+    servers: List(editor_mcp.McpServer),
     catalogues: Dict(#(String, String), BitArray),
   )
 }
@@ -91,7 +92,7 @@ pub opaque type Message {
     session: String,
     digest: acp.Digest,
     generation: Int,
-    servers: List(acp.McpServer),
+    servers: List(editor_mcp.McpServer),
     catalogues: Catalogues,
     reply: Subject(Result(Overlay, Nil)),
   )
@@ -228,7 +229,7 @@ pub fn publish(
   session: String,
   digest: acp.Digest,
   generation: Int,
-  servers: List(acp.McpServer),
+  servers: List(editor_mcp.McpServer),
   catalogues: Catalogues,
 ) -> Result(Result(Overlay, Nil), String) {
   // Publication runs while the session holds its idle boundary and has written

@@ -3,14 +3,16 @@
 //// and a note saying where and why it stopped. All of it is committed, so the
 //// transcript keeps what happened and the model can go on from it.
 
+import albedo/harness/sdk/session_info
+
 import albedo/daemon/active_output
 import albedo/daemon/conversation
-import albedo/daemon/projection
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/tool_progress
 import albedo/daemon/turn
 import albedo/harness/runtime
+import albedo/harness/sdk/projection
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/int
@@ -77,7 +79,7 @@ pub fn gather(
           ledger,
           session,
           inputs,
-          conversation.Model,
+          session_info.Model,
           Some(provider),
           thought_ms,
           run_id,

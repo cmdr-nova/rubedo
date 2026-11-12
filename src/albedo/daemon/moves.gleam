@@ -12,17 +12,18 @@
 //// the token never leaves the target. robot-docs/workspaces.md has the rest.
 
 import albedo/clock
-import albedo/daemon/configuration
 import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/http_api
 import albedo/daemon/mail
-import albedo/daemon/note
 import albedo/daemon/relays
 import albedo/daemon/session_notes
 import albedo/daemon/store
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/note
+import albedo/harness/sdk/profiles as configuration
 import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
 import gleam/bit_array
@@ -1793,7 +1794,7 @@ pub fn refuse(
 pub fn refuse_letter(
   ledger: store.Store,
   adapters: List(transfer.Adapter),
-  letter: mail.Letter,
+  letter: mail_value.Letter,
   reason: String,
 ) -> Nil {
   // A letter from a session here goes on to where the recipient moved.
@@ -1813,10 +1814,10 @@ pub fn refuse_letter(
     )
   case forwarded, letter.kind {
     True, _ -> Nil
-    False, mail.Task
-    | False, mail.RequestLetter
-    | False, mail.Message
-    | False, mail.Answer(_)
+    False, mail_value.Task
+    | False, mail_value.RequestLetter
+    | False, mail_value.Message
+    | False, mail_value.Answer(_)
     -> bounce(ledger, letter)
     False, kind ->
       refuse(
@@ -1831,7 +1832,7 @@ pub fn refuse_letter(
 /// where to send it instead. Written after the refusal settled, it is the
 /// reply an open request waits for. A sender that moved too is not written
 /// to, so two moved sessions do not bounce letters between them.
-fn bounce(ledger: store.Store, letter: mail.Letter) -> Nil {
+fn bounce(ledger: store.Store, letter: mail_value.Letter) -> Nil {
   case letter.sender, moved(ledger, letter.recipient) {
     Some(sender), Ok(Some(record)) ->
       case moved(ledger, sender) {
@@ -1844,7 +1845,7 @@ fn bounce(ledger: store.Store, letter: mail.Letter) -> Nil {
 
 fn write_back(
   ledger: store.Store,
-  letter: mail.Letter,
+  letter: mail_value.Letter,
   sender: String,
   record: Moved,
 ) -> Nil {
@@ -1859,7 +1860,15 @@ fn write_back(
     <> "); resend there"
   let from = Some(letter.recipient)
   case
-    mail.post(ledger, mail.new_id(), sender, from, name, mail.Message, body)
+    mail.post(
+      ledger,
+      mail.new_id(),
+      sender,
+      from,
+      name,
+      mail_value.Message,
+      body,
+    )
   {
     Ok(reply) -> {
       let _ = mail.deliver(reply)

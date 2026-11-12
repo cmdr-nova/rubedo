@@ -7,10 +7,10 @@ import albedo/daemon/session_namespace
 import albedo/daemon/session_prompt
 import albedo/daemon/session_state
 import albedo/daemon/turn
-import albedo/harness/extension
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/extension
 import gleam/list
 import gleam/option.{type Option, None, Some}
 

@@ -3,7 +3,8 @@
 
 import albedo/clock
 import albedo/harness/extensions/antigravity/errors
-import albedo/harness/http
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/http
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -147,7 +148,11 @@ fn settle(
 }
 
 fn status_decoder() -> decode.Decoder(Status) {
-  use project <- decode.optional_field("cloudaicompanionProject", "", text())
+  use project <- decode.optional_field(
+    "cloudaicompanionProject",
+    "",
+    credentials.lenient_text(),
+  )
   use current <- decode.optional_field(
     "currentTier",
     False,
@@ -162,7 +167,7 @@ fn status_decoder() -> decode.Decoder(Status) {
     "allowedTiers",
     [],
     rows({
-      use id <- decode.optional_field("id", "", text())
+      use id <- decode.optional_field("id", "", credentials.lenient_text())
       decode.success(id)
     }),
   )
@@ -170,9 +175,21 @@ fn status_decoder() -> decode.Decoder(Status) {
     "ineligibleTiers",
     [],
     rows({
-      use tier <- decode.optional_field("tierId", "", text())
-      use reason <- decode.optional_field("reasonMessage", "", text())
-      use url <- decode.optional_field("validationUrl", "", text())
+      use tier <- decode.optional_field(
+        "tierId",
+        "",
+        credentials.lenient_text(),
+      )
+      use reason <- decode.optional_field(
+        "reasonMessage",
+        "",
+        credentials.lenient_text(),
+      )
+      use url <- decode.optional_field(
+        "validationUrl",
+        "",
+        credentials.lenient_text(),
+      )
       decode.success(Denial(tier, reason, url))
     }),
   )
@@ -190,7 +207,11 @@ fn operation_decoder() -> decode.Decoder(Operation) {
     None,
     decode.one_of(
       {
-        use message <- decode.optional_field("message", "unknown error", text())
+        use message <- decode.optional_field(
+          "message",
+          "unknown error",
+          credentials.lenient_text(),
+        )
         decode.success(Some(message))
       },
       [decode.success(None)],
@@ -204,7 +225,7 @@ fn operation_decoder() -> decode.Decoder(Operation) {
       [decode.success(False)],
     ),
   )
-  use name <- decode.optional_field("name", "", text())
+  use name <- decode.optional_field("name", "", credentials.lenient_text())
   decode.success(case done, error, response, name {
     True, Some(message), _, _ ->
       Failed("onboardUser operation failed: " <> message)
@@ -221,10 +242,6 @@ fn rows(decoder: decode.Decoder(a)) -> decode.Decoder(List(a)) {
   |> decode.map(fn(values) {
     list.filter_map(values, fn(value) { decode.run(value, decoder) })
   })
-}
-
-fn text() -> decode.Decoder(String) {
-  decode.one_of(decode.string, [decode.success("")])
 }
 
 fn call(
@@ -281,10 +298,7 @@ fn call(
             }
             <> " to continue, then sign in again.",
           )
-        Error(_) -> Error(failure(path, status, body))
+        Error(_) -> Error(http.failure(path, status, body))
       }
   }
 }
-
-@external(erlang, "albedo_http", "failure")
-fn failure(path: String, status: Int, body: BitArray) -> String

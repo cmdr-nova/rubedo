@@ -5,9 +5,9 @@
 //// Credentials use `accounts.discovery_key`.
 
 import albedo/harness/extensions/perplexity/accounts
-import albedo/harness/http
-import albedo/harness/settings
-import albedo/harness/web_search
+import albedo/harness/sdk/http
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/dynamic/decode

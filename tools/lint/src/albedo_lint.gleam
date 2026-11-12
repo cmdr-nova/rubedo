@@ -4,6 +4,10 @@
 
 import albedo_lint/index
 import albedo_lint/rules/clock
+import albedo_lint/rules/extension_cross_import
+import albedo_lint/rules/extension_daemon_import
+import albedo_lint/rules/extension_external
+import albedo_lint/rules/extension_harness_import
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/text_scalars
 import argv
@@ -14,6 +18,11 @@ pub fn main() -> Nil {
   glinter.run(extra_rules: [
     text_scalars.rule(index),
     clock.rule(index),
+    extension_daemon_import.rule(index),
+    extension_harness_import.rule(index),
+    extension_external.rule(index),
+    extension_cross_import.rule(index),
+
     table_ownership.rule(index),
   ])
 }

@@ -1,7 +1,7 @@
 //// Where tool results sit in a transcript: right after the calls they answer.
 
-import albedo/daemon/message_content
-import albedo/daemon/transcript
+import albedo/harness/sdk/message_content
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict.{type Dict}

@@ -1,13 +1,13 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
 // The login callback identity is internal; /auth replaces it with a public id.
 import albedo/clock
-import albedo/harness/credentials as credential_sdk
-import albedo/harness/extension
 import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
-import albedo/harness/rotation
+import albedo/harness/sdk/credentials as credential_sdk
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/bit_array

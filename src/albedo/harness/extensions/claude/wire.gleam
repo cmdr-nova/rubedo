@@ -5,7 +5,7 @@ import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/schema
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/claude/fast as fast_mode
-import albedo/harness/rotation
+import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/decoding

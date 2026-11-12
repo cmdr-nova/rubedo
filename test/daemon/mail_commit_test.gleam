@@ -4,7 +4,9 @@ import albedo/daemon/family
 import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/runtime
-import albedo/harness/settings
+import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_info
+import albedo/harness/sdk/settings
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/option.{None, Some}
@@ -24,14 +26,14 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
   let assert Ok(_) = family.initialise(ledger)
   let assert Ok(_) = mail.initialise(ledger)
   let parent =
-    conversation.Info(
+    session_info.Info(
       "parent",
       "parent",
       "/tmp",
       "provider",
       "model",
       types.Responses,
-      conversation.Idle,
+      session_info.Idle,
       None,
       None,
       False,
@@ -39,7 +41,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
     )
   let assert Ok(_) = conversation.create(ledger, parent)
   let assert Ok(_) =
-    conversation.create(ledger, conversation.Info(..parent, id: "child"))
+    conversation.create(ledger, session_info.Info(..parent, id: "child"))
   let assert Ok(_) =
     store.query(ledger, fn(connection) {
       family.link_in(
@@ -57,7 +59,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
       "child",
       Some("parent"),
       "parent",
-      mail.Task,
+      mail_value.Task,
       "task",
     )
   let assert Ok(open_letter) =
@@ -67,7 +69,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
       "parent",
       None,
       "outside",
-      mail.Message,
+      mail_value.Message,
       "open",
     )
   let assert Ok(_) = family.close(ledger, "child")
@@ -77,7 +79,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
     ledger,
     "child",
     [types.User("task")],
-    conversation.Model,
+    session_info.Model,
     None,
     ["closed-letter"],
     [],
@@ -104,7 +106,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
     ledger,
     "child",
     [types.User("manual")],
-    conversation.Idle,
+    session_info.Idle,
   )
   |> should.be_ok
   mail.undelivered(ledger, "closed-letter") |> should.be_true

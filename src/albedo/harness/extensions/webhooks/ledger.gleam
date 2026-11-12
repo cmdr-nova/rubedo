@@ -1,11 +1,16 @@
 //// Durable hook definitions. All mutations run on the daemon store owner.
 
-import albedo/daemon/mail
+import albedo/clock
+import albedo/harness/sdk/letter as mail_value
+
 import albedo/daemon/store
-import albedo/daemon/usage
-import albedo/daemon/webhook_intake
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/mail
+import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/text_scalars
 import gleam/bit_array
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -156,26 +161,27 @@ fn move_inbox(connection: sqlight.Connection) -> Result(Nil, String) {
     delivery_decoder(),
   ))
   list.try_each(waiting, fn(delivery) {
-    mail.insert(connection, letter(delivery), mail.Inbox) |> result.replace(Nil)
+    mail.insert(connection, letter(delivery), mail_value.Inbox)
+    |> result.replace(Nil)
   })
 }
 
 /// A delivery as the letter its session reads: a bounded preview, with the
 /// whole payload a `webhooks.delivery(id)` call away.
-fn letter(delivery: Delivery) -> mail.Letter {
+fn letter(delivery: Delivery) -> mail_value.Letter {
   let preview =
     delivery.body
     |> bit_array.to_string
     |> result.map(fn(text) { text_scalars.take(text, 4000) })
     |> result.unwrap("[binary payload; read the delivery by id]")
-  mail.Letter(
+  mail_value.Letter(
     delivery.id,
     delivery.session,
     None,
     delivery.name,
-    mail.Webhook,
+    mail_value.Webhook,
     preview,
-    usage.now(),
+    clock.system_ms(),
   )
 }
 
@@ -1067,7 +1073,7 @@ fn enqueue(
     case inserted {
       [] -> Ok([])
       _ ->
-        case mail.insert(connection, letter(delivery), mail.Inbox) {
+        case mail.insert(connection, letter(delivery), mail_value.Inbox) {
           Ok(True) -> Ok(inserted)
           Ok(False) -> Error(Overloaded)
           Error(message) -> Error(Storage(message))
@@ -1134,19 +1140,56 @@ fn validate_name(name: String) -> Result(Nil, Error) {
   )
 }
 
-@external(erlang, "albedo_webhooks", "fingerprint")
-fn fingerprint(body: BitArray) -> String
+fn fingerprint(body: BitArray) -> String {
+  digest.sha256(body) |> digest.hex
+}
 
-@external(erlang, "albedo_webhooks", "verify")
-fn verify(
+/// Whether `signature` is `prefix` followed by exactly 64 hex characters that
+/// encode the HMAC-SHA-256 of `body` under `secret`. Either hex case is
+/// accepted, and the digests are compared in constant time.
+pub fn verify(
   body: BitArray,
   signature: String,
   secret: String,
   prefix: String,
-) -> Bool
+) -> Bool {
+  case decode.run(dynamic.string(signature), decode.string) {
+    Error(_) -> False
+    Ok(signature) -> verify_text(body, signature, secret, prefix)
+  }
+}
 
-@external(erlang, "albedo_webhooks", "new_id")
-fn new_id() -> String
+fn verify_text(
+  body: BitArray,
+  signature: String,
+  secret: String,
+  prefix: String,
+) -> Bool {
+  let signature = <<signature:utf8>>
+  let prefix = <<prefix:utf8>>
+  let size = bit_array.byte_size(prefix)
+  case signature {
+    <<head:bytes-size(size), hex:bytes-size(64)>> if head == prefix ->
+      case bit_array.to_string(hex) {
+        Ok(hex) ->
+          case bit_array.base16_decode(hex) {
+            Ok(supplied) ->
+              digest.secure_equal(
+                supplied,
+                digest.hmac_sha256(body, <<secret:utf8>>),
+              )
+            Error(Nil) -> False
+          }
+        Error(Nil) -> False
+      }
+    _ -> False
+  }
+}
 
-@external(erlang, "albedo_webhooks", "new_secret")
-fn new_secret() -> String
+fn new_id() -> String {
+  ids.random_hex(16)
+}
+
+fn new_secret() -> String {
+  ids.random_url(32)
+}

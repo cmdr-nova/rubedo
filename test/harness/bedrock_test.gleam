@@ -5,11 +5,11 @@
 // never real AWS credentials or network.
 
 import albedo/anthropic_api/stream as messages_stream
-import albedo/harness/extension as harness_extension
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
+import albedo/harness/sdk/extension as harness_extension
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/stream as reducer

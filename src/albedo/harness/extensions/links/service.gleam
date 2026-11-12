@@ -1,11 +1,11 @@
-import albedo/daemon/bus
 import albedo/daemon/http_api as api
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence
+import albedo/harness/extensions/memory/linked
 import albedo/harness/location
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
@@ -260,7 +260,7 @@ fn joined(
   members: List(String),
   others: List(String),
 ) -> List(#(String, String)) {
-  let memory = linked_memory(others)
+  let memory = linked.summary(others)
   let text =
     "The user linked this workspace with "
     <> string.join(others, ", ")
@@ -281,7 +281,7 @@ fn change(
     list.take(group.members, 200)
     |> api.bounded_items(100_000, 0, json.string)
     |> list.map(fn(item) { item.0 })
-  bus.invalidate(list.map(notes, fn(note) { url(note.0) }), [], True)
+  daemon.invalidate(list.map(notes, fn(note) { url(note.0) }), [], True)
   let targets =
     daemon.sessions()
     |> list.filter_map(fn(info) {
@@ -334,9 +334,6 @@ fn change(
     #("truncated", json.bool(list.length(targets) > 200)),
   ])
 }
-
-@external(erlang, "albedo_memory", "linked")
-fn linked_memory(workspaces: List(String)) -> String
 
 fn descriptor(
   group: ledger.Group,

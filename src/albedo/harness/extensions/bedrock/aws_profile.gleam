@@ -2,10 +2,12 @@
 //// Re-read each call; SSO, role chaining and instance metadata are not resolved.
 
 import albedo/harness/extensions/bedrock/sigv4
+import albedo/harness/sdk/env
+import albedo/harness/sdk/file
+import albedo/harness/sdk/subprocess
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -39,9 +41,9 @@ pub fn resolve() -> Result(sigv4.Credentials, String) {
 /// own `region` key in `~/.aws/config` (every other field there, including
 /// `credential_process`, is read the same way). `""` when none name one.
 pub fn region() -> String {
-  case env("AWS_REGION") {
+  case env.get("AWS_REGION") {
     "" ->
-      case env("AWS_DEFAULT_REGION") {
+      case env.get("AWS_DEFAULT_REGION") {
         "" -> profile_region()
         region -> region
       }
@@ -58,7 +60,7 @@ fn profile_region() -> String {
 }
 
 fn active_profile() -> String {
-  case env("AWS_PROFILE") {
+  case env.get("AWS_PROFILE") {
     "" -> "default"
     name -> name
   }
@@ -71,7 +73,8 @@ fn from_process(command: String) -> Result(sigv4.Credentials, String) {
     [program, ..args] -> {
       // A trusted user-configured AWS helper inherits the daemon environment.
       // The usage feed keeps its separate allowlist; supervision stays shared.
-      let #(status, output) = run_command(program, args, None, Some(15_000), [])
+      let #(status, output) =
+        subprocess.run_with_environment(program, args, None, Some(15_000), [])
       case status {
         0 -> credentials_from_process_output(output)
         _ -> Error("credential_process exited " <> int.to_string(status))
@@ -195,15 +198,15 @@ pub fn config_header(profile: String) -> String {
 }
 
 fn config_path() -> String {
-  case env("AWS_CONFIG_FILE") {
-    "" -> env("HOME") <> "/.aws/config"
+  case env.get("AWS_CONFIG_FILE") {
+    "" -> env.get("HOME") <> "/.aws/config"
     path -> path
   }
 }
 
 fn credentials_path() -> String {
-  case env("AWS_SHARED_CREDENTIALS_FILE") {
-    "" -> env("HOME") <> "/.aws/credentials"
+  case env.get("AWS_SHARED_CREDENTIALS_FILE") {
+    "" -> env.get("HOME") <> "/.aws/credentials"
     path -> path
   }
 }
@@ -277,21 +280,6 @@ fn collect(
 }
 
 fn read_file(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(read_file_raw(path) |> result.replace_error(Nil))
+  use bytes <- result.try(file.read(path) |> result.replace_error(Nil))
   bit_array.to_string(bytes) |> result.replace_error(Nil)
 }
-
-@external(erlang, "file", "read_file")
-fn read_file_raw(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "albedo_usage_core", "run_command")
-fn run_command(
-  command: String,
-  args: List(String),
-  stdin: option.Option(String),
-  timeout_ms: option.Option(Int),
-  environment: List(#(String, String)),
-) -> #(Int, String)
-
-@external(erlang, "albedo_daemon", "env")
-fn env(name: String) -> String

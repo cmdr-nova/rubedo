@@ -1,11 +1,12 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
 import albedo/clock
-import albedo/daemon/image
 import albedo/daemon/store
 import albedo/harness/extensions/python/link
 import albedo/harness/location
-import albedo/harness/settings
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/image
+import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -417,17 +418,6 @@ pub fn job_json(job: Job) -> json.Json {
   ])
 }
 
-/// Wire fields shared by the command result and the jobs resource page.
-pub fn jobs_fields(
-  jobs: List(Job),
-  live_job_count: Option(Int),
-) -> List(#(String, json.Json)) {
-  [
-    #("items", json.array(jobs, job_json)),
-    #("live_job_count", json.nullable(live_job_count, json.int)),
-  ]
-}
-
 /// Live background jobs the kernel still supervises, local groups plus remote
 /// jobs its remote plugin reported. Zero when the kernel cannot answer.
 @external(erlang, "albedo_python", "job_count")
@@ -617,7 +607,7 @@ pub fn local_with_plugins(
   host: fn(String, Dynamic) -> String,
   modules: List(String),
 ) -> Result(Kernel, Error) {
-  open(store, "local-" <> new_id(), cwd, host, modules)
+  open(store, "local-" <> ids.random_hex(16), cwd, host, modules)
   |> result.map(fn(opened) { opened.0 })
 }
 
@@ -633,9 +623,6 @@ fn fallback_paths() -> Result(#(String, String), Nil)
 /// else an hour.
 @external(erlang, "albedo_python", "grace")
 fn grace() -> Int
-
-@external(erlang, "albedo_native", "new_id")
-fn new_id() -> String
 
 /// How `open` came by the session's kernel.
 pub type Opened {
@@ -805,12 +792,12 @@ fn boot_fresh(
   staged: Bool,
 ) -> Result(#(Kernel, link.Record), Error) {
   use runs <- result.try(runs)
-  let kernel = text_scalars.take(new_id(), 16)
+  let kernel = text_scalars.take(ids.random_hex(16), 16)
   let record =
     link.Record(
       session: session,
       kernel: kernel,
-      token: new_id(),
+      token: ids.random_hex(16),
       run_dir: runs <> "/" <> kernel,
       cwd: cwd,
       modules: modules,

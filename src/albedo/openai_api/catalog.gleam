@@ -1,6 +1,6 @@
 //// OpenAI-compatible /models lists. Providers retain their eligibility filters.
 
-import albedo/harness/http
+import albedo/harness/sdk/http
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

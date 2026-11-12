@@ -4,8 +4,10 @@
 //// authorized before albedo runs.
 
 import albedo/clock
+import albedo/harness/sdk/file
+import albedo/harness/sdk/http
+import albedo/harness/sdk/rsa
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -163,10 +165,13 @@ fn service_account_token(
       #("exp", json.int(now + 3600)),
     ])
   let signing_input = b64(header) <> "." <> b64(claims)
-  use signature <- result.try(sign(
-    bit_array.from_string(private_key),
-    bit_array.from_string(signing_input),
-  ))
+  use signature <- result.try(
+    rsa.sign_rs256(
+      bit_array.from_string(private_key),
+      bit_array.from_string(signing_input),
+    )
+    |> result.replace_error("invalid Vertex service-account private key"),
+  )
   let assertion =
     signing_input <> "." <> bit_array.base64_url_encode(signature, False)
   post_for_token_as(
@@ -233,23 +238,34 @@ fn post_for_token_as(
 }
 
 fn read_file(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(read_file_raw(path) |> result.replace_error(Nil))
+  use bytes <- result.try(file.read(path) |> result.replace_error(Nil))
   bit_array.to_string(bytes) |> result.replace_error(Nil)
 }
 
-@external(erlang, "file", "read_file")
-fn read_file_raw(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "albedo_usage_core", "http_request")
 fn http_request(
   method: String,
   url: String,
   headers: List(#(String, String)),
   body: Option(String),
-) -> #(Int, String)
-
-@external(erlang, "albedo_vertex", "rs256_sign")
-fn sign(
-  private_key_pem: BitArray,
-  message: BitArray,
-) -> Result(BitArray, String)
+) -> #(Int, String) {
+  let content_type =
+    headers
+    |> list.find(fn(header) { string.lowercase(header.0) == "content-type" })
+    |> result.map(fn(header) { header.1 })
+    |> result.unwrap("application/json")
+  let headers =
+    list.filter(headers, fn(header) {
+      string.lowercase(header.0) != "content-type"
+    })
+  let body =
+    option.map(body, fn(text) {
+      http.Body(content_type, bit_array.from_string(text))
+    })
+  case http.request(method, url, headers, body, http.Timeouts(30_000, 10_000)) {
+    Ok(response) -> #(
+      response.status,
+      bit_array.to_string(response.body) |> result.unwrap(""),
+    )
+    Error(detail) -> #(0, detail)
+  }
+}

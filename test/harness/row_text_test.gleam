@@ -2,7 +2,7 @@
 //// fake provider of the E2E suite never sends the signatures and repeated
 //// copies real providers do, so those shapes are rendered here.
 
-import albedo/harness/tool
+import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import gleam/json
 import gleam/string

@@ -1,8 +1,6 @@
 //// Read-only capture and one metered inference attempt, outside the parent run.
 
-import albedo/daemon/configuration
 import albedo/daemon/conversation
-import albedo/daemon/note
 import albedo/daemon/requests
 import albedo/daemon/session_history
 import albedo/daemon/session_run
@@ -10,6 +8,9 @@ import albedo/daemon/shell_commands
 import albedo/daemon/turn
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/note
+import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import gleam/erlang/process
 import gleam/list
@@ -111,7 +112,14 @@ fn generate(
       request.input,
     )
   use reply <- result.try(loop.side(
-    loop.CallContext(ledger, upstream, info.id, profile.name, new_id(), None),
+    loop.CallContext(
+      ledger,
+      upstream,
+      info.id,
+      profile.name,
+      ids.random_hex(16),
+      None,
+    ),
     request,
     prefix,
   ))
@@ -131,6 +139,3 @@ fn generate(
   }
   Ok(Answer(text, boundary.upper))
 }
-
-@external(erlang, "albedo_native", "new_id")
-fn new_id() -> String

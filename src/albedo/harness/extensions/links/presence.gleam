@@ -1,5 +1,4 @@
 import albedo/clock
-import albedo/daemon/folders
 import albedo/harness/location
 import albedo/harness/ssh
 import gleam/erlang/process
@@ -21,7 +20,7 @@ fn presence(member: String, wait_ms: Int) -> Presence {
   case location.parse(member) {
     Error(_) -> Here
     Ok(at) ->
-      case folders.exists(at, wait_ms) {
+      case location.exists(at, wait_ms) {
         Ok(True) -> Here
         Ok(False) -> Gone
         Error(why) ->
@@ -44,7 +43,7 @@ pub fn presences(members: List(String), wait_ms: Int) -> List(Presence) {
         })
       #(member, answer, check)
     })
-  let deadline = clock.monotonic_ms() + wait_ms + folders.exists_ms + 1000
+  let deadline = clock.monotonic_ms() + wait_ms + location.exists_ms + 1000
   list.map(started, fn(started) {
     let #(member, answer, check) = started
     process.receive(answer, int.max(0, deadline - clock.monotonic_ms()))

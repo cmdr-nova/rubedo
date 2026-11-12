@@ -1,16 +1,16 @@
 //// The built-in session commands and the Python kernel's `commands` object.
 
 import albedo/harness/cache_ttl
-import albedo/harness/command.{
+import albedo/harness/context_limits
+import albedo/harness/extension/selection
+import albedo/harness/extensions/commands/client
+import albedo/harness/sdk/command.{
   type Command, type Context, Accounts, Argument, Command, Compact, CompactAtGet,
   CompactAtSet, ContextPage, ContextSummary, Data, EffortGet, EffortSelect,
   ModelCall, ModelGet, ModelSelect, NameGet, NameSelect, NameSuggest, Refresh,
   ReloadCatalogs, UserCall,
 }
-import albedo/harness/context_limits
-import albedo/harness/extension
-import albedo/harness/extension/selection
-import albedo/harness/extensions/commands/client
+import albedo/harness/sdk/extension
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

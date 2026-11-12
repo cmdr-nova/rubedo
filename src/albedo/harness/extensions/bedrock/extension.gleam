@@ -9,16 +9,17 @@
 //// flow: create a profile with `"extension": "bedrock"` directly.
 
 import albedo/clock
-import albedo/daemon/configuration
-import albedo/harness/extension
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/settings
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/sdk/env
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -208,10 +209,10 @@ pub fn effective_base_url(
 fn authenticate(config: Config) -> Result(wire.Auth, String) {
   case string.trim(config.api_key) {
     "" ->
-      case env("AWS_BEARER_TOKEN_BEDROCK") {
+      case env.get("AWS_BEARER_TOKEN_BEDROCK") {
         "" -> {
-          let access = env("AWS_ACCESS_KEY_ID")
-          let secret = env("AWS_SECRET_ACCESS_KEY")
+          let access = env.get("AWS_ACCESS_KEY_ID")
+          let secret = env.get("AWS_SECRET_ACCESS_KEY")
           case access == "" || secret == "" {
             False ->
               Ok(wire.SigV4(sigv4.Credentials(access, secret, session_token())))
@@ -232,7 +233,7 @@ fn authenticate(config: Config) -> Result(wire.Auth, String) {
 }
 
 fn session_token() -> Option(String) {
-  case env("AWS_SESSION_TOKEN") {
+  case env.get("AWS_SESSION_TOKEN") {
     "" -> None
     value -> Some(value)
   }
@@ -244,6 +245,3 @@ fn config_decoder() -> decode.Decoder(Config) {
   use api <- decode.optional_field("api", "messages", decode.string)
   decode.success(Config(base_url, api_key, api))
 }
-
-@external(erlang, "albedo_daemon", "env")
-fn env(name: String) -> String

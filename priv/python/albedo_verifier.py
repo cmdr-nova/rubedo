@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
-import sys
 import tempfile
 
-import albedo_proc
+from albedo_helper_lifetime import Commands, read_request
 
 OUTPUT_LIMIT = 8192
 TIMEOUT = 300.0
@@ -24,29 +22,26 @@ def tail_excerpt(text: str) -> str:
 
 
 def main() -> int:
-    request = json.loads(sys.stdin.readline())
+    request = json.loads(read_request())
+    commands = Commands()
     command = str(request["command"])
     cwd = request.get("cwd")
     cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else None
     with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as out:
-        process = subprocess.Popen(
+        process = commands.start(
             command,
-            shell=True,
             cwd=cwd,
             stdin=stdin,
             stdout=out,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
         )
-        group = albedo_proc.Group(process.pid, albedo_proc.leader_token(process.pid))
         timed_out = False
         try:
-            process.wait(TIMEOUT)
+            commands.wait(process, TIMEOUT)
         except subprocess.TimeoutExpired:
             timed_out = True
         finally:
-            albedo_proc.send_signal(group, signal.SIGKILL)
-            process.wait()
+            commands.finish(process)
         out.seek(0)
         raw = out.read(OUTPUT_LIMIT * 2).decode(errors="replace")
         excerpt = tail_excerpt(raw)

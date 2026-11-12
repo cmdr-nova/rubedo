@@ -21,8 +21,7 @@
     exchange/4,
     account/2,
     signed_in/3,
-    signed_out/1,
-    parse_challenge/1
+    signed_out/1
 ]).
 
 -define(SKEW_MS, 60000).

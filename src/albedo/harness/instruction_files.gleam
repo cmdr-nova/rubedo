@@ -3,7 +3,7 @@
 import albedo/daemon/store
 import albedo/harness/capabilities
 import albedo/harness/project_files
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

@@ -4,7 +4,8 @@
 import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extensions
-import albedo/harness/extensions/rolling/extension as rolling
+import albedo/harness/extensions/rolling/extension as rolling_extension
+import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -19,7 +20,7 @@ import harness/session_fixture
 import sqlight
 
 fn host(config: rolling.Config) -> #(runtime.Runtime, runtime.Session) {
-  let installed = [rolling.configured_extension(config)]
+  let installed = [rolling_extension.configured_extension(config)]
   let assert Ok(host) =
     runtime.start_with_config(
       ":memory:",

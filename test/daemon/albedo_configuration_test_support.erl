@@ -19,7 +19,7 @@ http_roundtrip() ->
         },
         ok = file:write_file(filename:join(Home, <<"config.json">>), json:encode(Config)),
         {Before, Tag0} = observe(Home),
-        {ok, PlainProvider} = 'albedo@daemon@configuration':named(Home, <<"aws">>),
+        {ok, PlainProvider} = 'albedo@harness@sdk@profiles':named(Home, <<"aws">>),
         null = maps:get(<<"api">>, profile(Before)),
         null = maps:get(<<"account_id">>, profile(Before)),
         null = maps:get(<<"account_ids">>, profile(Before)),
@@ -30,7 +30,7 @@ http_roundtrip() ->
         true = Tag1 =/= Tag0,
         <<"converse">> = maps:get(<<"api">>, profile(maps:get(<<"value">>, Resource))),
         {Observed1, Tag1} = observe(Home),
-        {ok, ConverseProvider} = 'albedo@daemon@configuration':named(Home, <<"aws">>),
+        {ok, ConverseProvider} = 'albedo@harness@sdk@profiles':named(Home, <<"aws">>),
         true = PlainProvider =/= ConverseProvider,
         <<"converse">> = maps:get(<<"api">>, profile(Observed1)),
         null = maps:get(<<"account_id">>, profile(Observed1)),
@@ -41,7 +41,7 @@ http_roundtrip() ->
         <<"converse">> = maps:get(<<"api">>, profile(Observed2)),
         <<"chat_completions">> = maps:get(<<"protocol">>, profile(Observed2)),
         <<"changed">> = maps:get(<<"model">>, profile(Observed2)),
-        {ok, BeforeMessagesProvider} = 'albedo@daemon@configuration':named(Home, <<"aws">>),
+        {ok, BeforeMessagesProvider} = 'albedo@harness@sdk@profiles':named(Home, <<"aws">>),
         Stored = albedo_settings_store:read(Home, <<"config.json">>),
         #{<<"keep">> := true} = maps:get(<<"unrelated">>, Stored),
         <<"keep">> = maps:get(<<"custom">>, maps:get(<<"aws">>, maps:get(<<"providers">>, Stored))),
@@ -70,7 +70,7 @@ http_roundtrip() ->
         {ok, _} = patch(Home, Tag2, #{<<"api">> => <<"messages">>}),
         {Observed3, _} = observe(Home),
         <<"messages">> = maps:get(<<"api">>, profile(Observed3)),
-        {ok, MessagesProvider} = 'albedo@daemon@configuration':named(Home, <<"aws">>),
+        {ok, MessagesProvider} = 'albedo@harness@sdk@profiles':named(Home, <<"aws">>),
         true = BeforeMessagesProvider =/= MessagesProvider,
         null = maps:get(<<"account_id">>, profile(Observed3)),
         null = maps:get(<<"account_ids">>, profile(Observed3)),
@@ -145,10 +145,10 @@ named_profile_isolation() ->
                 }
             )
         ),
-        {ok, _} = 'albedo@daemon@configuration':active(Home),
-        {ok, _} = 'albedo@daemon@configuration':named(Home, <<"good">>),
-        {error, _} = 'albedo@daemon@configuration':named(Home, <<"bad">>),
-        {ok, [_, _]} = 'albedo@daemon@configuration':profiles(Home),
+        {ok, _} = 'albedo@harness@sdk@profiles':active(Home),
+        {ok, _} = 'albedo@harness@sdk@profiles':named(Home, <<"good">>),
+        {error, _} = 'albedo@harness@sdk@profiles':named(Home, <<"bad">>),
+        {ok, [_, _]} = 'albedo@harness@sdk@profiles':profiles(Home),
         nil
     end).
 

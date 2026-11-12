@@ -1,4 +1,4 @@
-# Add an extension
+# Write an extension
 
 Use this guide to add capabilities through an extension. Read the
 [extension reference](../robot-docs/extensions.md),
@@ -6,12 +6,198 @@ Use this guide to add capabilities through an extension. Read the
 [shared contribution rules](../robot-docs/contributing.md) before choosing an
 owner.
 
+Follow the
+[SDK import contract](../robot-docs/extensions.md#sdk-imports-and-native-bindings)
+when choosing shared helpers, daemon imports, and native bindings. The
+[extension API reference](extension-api.md) covers every public SDK function and
+explains how to build the searchable reference with exact signatures.
+
+## Build a command extension
+
+This example adds `commands.greet(name)` to the model's Python namespace. It
+reads a declared `prefix` setting and returns a greeting. It needs no new
+Erlang, actor, database table, or provider credentials.
+
+Extensions are compiled into Albedo. Adding a source file does not install it
+into an already running daemon, and the SDK is currently part of this repository
+rather than a separately versioned package.
+
+Create `src/albedo/harness/extensions/greeting/extension.gleam`:
+
+```gleam
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/settings
+import gleam/dict
+import gleam/dynamic/decode
+import gleam/json
+import gleam/option.{None}
+import gleam/result
+
+pub fn extension() -> extension.Extension {
+  extension.Extension(
+    name: "greeting",
+    description: "A configurable greeting command.",
+    requires: ["commands"],
+    plugins: [
+      extension.SettingsPlugin(settings.declaration(configuration())),
+      extension.CommandPlugin([greet()]),
+    ],
+    initialise: extension.no_initialise,
+  )
+}
+
+fn configuration() -> settings.Section(String) {
+  let prefix =
+    settings.text(
+      "prefix",
+      "Greeting prefix",
+      "Text before the person's name.",
+      "Hello",
+    )
+  settings.section(
+    "greeting",
+    "Greeting",
+    settings.Tools,
+    [settings.field(prefix)],
+    {
+      use value <- settings.value(prefix)
+      decode.success(value)
+    },
+    fn(value) { Ok(value) },
+  )
+}
+
+fn greet() -> command.Command {
+  command.Command(
+    name: "/greet",
+    description: "Return a greeting for a person.",
+    arguments: [command.Argument("name", "The person's name.", True, [])],
+    model_callable: True,
+    user_turn: False,
+    page: False,
+    skill_activation: None,
+    run: fn(_context, _caller, arguments) {
+      use name <- result.try(
+        dict.get(arguments, "name")
+        |> result.replace_error("name is required"),
+      )
+      use prefix <- result.map(settings.load_section(configuration()))
+      command.Data(json.string(prefix <> ", " <> name <> "!"))
+    },
+  )
+}
+```
+
+The owners are [`sdk/command`](../src/albedo/harness/sdk/command.gleam) for
+command dispatch, [`sdk/settings`](../src/albedo/harness/sdk/settings.gleam) for
+settings validation and persistence, and the new `greeting` module for the
+command's behavior. The `commands` dependency supplies the Python binding.
+
+Add this import to
+[`src/albedo/harness/extensions.gleam`](../src/albedo/harness/extensions.gleam):
+
+```gleam
+import albedo/harness/extensions/greeting/extension as greeting
+```
+
+Add `greeting.extension()` to the first list in `declared()`. Leave the
+`default_enabled` list unchanged for an opt-in extension. Compile it:
+
+```sh
+nix develop -c gleam check
+```
+
+The command reads settings when invoked. The declaration only builds values, so
+a sealed build does not freeze a developer's home or environment into the
+extension. `settings.load_section` validates the saved section and returns the
+default prefix when the section or key is missing. Invalid saved settings return
+an error instead of silently replacing them.
+
+After rebuilding and starting that build, enable `greeting` for a session
+through `/extensions`. The model can then run:
+
+```python
+await commands.greet("Ada")
+# "Hello, Ada!"
+```
+
+`CommandPlugin` supplies the model command contract. To expose a human resource
+operation in the clients, also declare its HTTP operation with
+[`ClientPlugin`](#declare-client-operations). Do not assume that a slash name
+alone supplies a client HTTP endpoint.
+
+## Exercise the command without a live provider
+
+Create `test/e2e/greeting_test.py` while developing this example. The
+[shared harness](../test/e2e/harness.py) supplies the real daemon and Python
+kernel, with a local scripted provider:
+
+```python
+"""Exercise the greeting command through the model's Python binding."""
+
+import unittest
+
+from harness import Albedo, Provider, cell_output, exclusive, python, text
+
+
+def scripted(request):
+    if request["input"][-1].get("type") == "function_call_output":
+        return text("done")
+    return python('print(await commands.greet("Ada"))')
+
+
+class GreetingTests(unittest.TestCase):
+    @exclusive
+    def test_greeting_uses_saved_settings(self):
+        provider = Provider(scripted)
+        self.addCleanup(provider.close)
+        with Albedo(
+            provider,
+            protocol="responses",
+            prepare=lambda app: app.write_extensions({"greeting": {"prefix": "Hi"}}),
+        ) as app:
+            session = app.session()
+            app.patch_session(
+                session, {"selection": {"extensions": {"greeting": True}}}
+            )
+            app.prompt(session, "greet Ada").close()
+            app.idle(session)
+            outputs = [
+                cell_output(item["output"])
+                for entry in provider.requests
+                for item in entry["request"]["input"]
+                if item.get("type") == "function_call_output"
+            ]
+            self.assertIn("Hi, Ada!\n", outputs)
+```
+
+The test is exclusive because it writes global extension settings before daemon
+startup. Run it from the repository root with a compiled snapshot and CLI:
+
+```sh
+nix develop
+scratch=$(mktemp -d /tmp/albedo-greeting.XXXXXX)
+ALBEDO_TEST_DAEMON=$(test/snapshot-daemon.sh "$scratch/daemon")
+export ALBEDO_TEST_DAEMON
+go -C cli build -o bin/albedo ./cmd/albedo
+python3 test/e2e/run.py greeting_test.py
+test/reap-daemons.sh "$scratch"
+exit
+```
+
+Run the cleanup command even if the scenario fails. The scenario checks that
+selection, settings, the command declaration, host dispatch, and Python binding
+work together. For a production extension, replace the greeting scenario with
+its useful behavior and relevant failure or cleanup cases. Follow the
+[test policy](../.agents/skills/writing-tests/SKILL.md).
+
 ## Choose the contributions
 
 Declare the extension's name, description, requirements, plugins, and
-initializer with [`extension.Extension`](../src/albedo/harness/extension.gleam).
-Keep declarations free of I/O and environment capture. A sealed build caches
-them.
+initializer with
+[`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Keep
+declarations free of I/O and environment capture. A sealed build caches them.
 
 Choose plugin types from the current `Plugin` definition instead of copying an
 old inventory. Use `ToolPlugin` for static instructions, tools, Python modules,
@@ -27,10 +213,13 @@ extension that owns the data. See [migrations](../robot-docs/migrations.md) and
 
 ## Connect host routes
 
-Use [`host.Route`](../src/albedo/harness/host.gleam) for Python-to-host calls. A
-route receives `host.Context`, a method string, and dynamically typed arguments.
-It returns JSON or an error pair. The context supplies the store, the session
-ID, the loaded workspace, and the providers from the active composition.
+Use [`host.Route`](../src/albedo/harness/sdk/host.gleam) for Python-to-host
+calls. A route receives `host.Context`, a method string, and dynamically typed
+arguments. It returns JSON or an error pair. The context supplies the store, the
+session ID, the loaded workspace, and the providers from the active composition.
+Use its supplied callbacks for progress and captured user-command output. Other
+session operations and durable observations use the
+[typed SDK APIs](../robot-docs/extensions.md#session-data-and-effects).
 
 Declare routes that need only context values in `ToolPlugin`. Follow the
 [work route](../src/albedo/harness/extensions/work/extension.gleam), which
@@ -50,8 +239,8 @@ conditional edits, and notifications.
 
 Use `ClientPlugin` for human commands that read or change an HTTP resource.
 Start with
-[`client_api.operation_defaults`](../src/albedo/harness/client_api.gleam), then
-override the bindings and result constraints the operation needs. Reuse
+[`client_api.operation_defaults`](../src/albedo/harness/sdk/client_api.gleam),
+then override the bindings and result constraints the operation needs. Reuse
 `text_field`, `integer_field`, `choice_field`, and `form_body` when their
 defaults fit. Preserve custom labels, defaults, validators, and success
 statuses. Use a `FieldKind` variant when constructing a field directly. Build
@@ -75,7 +264,7 @@ session ID. Start from `extension.empty()` and fill the contribution fields you
 need.
 
 For an `OwnedManagedPlugin` whose worker only observes session events, use
-[`worker.observer`](../src/albedo/harness/extension/worker.gleam). Pass the
+[`worker.observer`](../src/albedo/harness/sdk/worker.gleam). Pass the
 preparation owner, the worker loop, the message constructor that wraps a session
 handle and event, and the startup wait in milliseconds. Wrap its owned result in
 `Some` and map its `Error(Nil)` to the extension startup message:
@@ -109,7 +298,7 @@ describe the required failure boundaries.
 ## Report hooks
 
 If the contribution steers turns, add a hook to its managed value. Use
-[`hook.Event` and `hook.Verdict`](../src/albedo/harness/hook.gleam) and the
+[`hook.Event` and `hook.Verdict`](../src/albedo/harness/sdk/hook.gleam) and the
 [hook reference](../robot-docs/hooks.md) for events, merge rules, refusal
 behavior, and output visibility. A hook that only observes work must send the
 event to its owner and return `hook.proceed` promptly.
@@ -130,7 +319,7 @@ boundary.
 ## Expose a JSON service
 
 For a buffered JSON API authenticated with the daemon token, import
-[`harness/extension/service`](../src/albedo/harness/extension/service.gleam) as
+[`harness/sdk/service`](../src/albedo/harness/sdk/service.gleam) as
 `http_service`. Add its result to the extension's plugin list:
 
 ```gleam

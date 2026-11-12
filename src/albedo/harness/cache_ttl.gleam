@@ -10,8 +10,8 @@
 //// replaces with measurements. The file I/O and revision cache live in
 //// `albedo_cache_ttl.erl`; this module owns merging, shapes, and matching.
 
-import albedo/daemon/configuration
-import albedo/harness/settings
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

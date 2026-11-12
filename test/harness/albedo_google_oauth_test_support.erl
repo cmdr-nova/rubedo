@@ -21,7 +21,7 @@ refresh(AccountsJson, {Status, Body}) ->
 signed_in(AccountsJson) ->
     Home = home(AccountsJson),
     try
-        albedo_colab_auth:signed_in(Home)
+        'albedo@harness@extensions@colab@accounts':signed_in(Home)
     after
         file:del_dir_r(Home)
     end.

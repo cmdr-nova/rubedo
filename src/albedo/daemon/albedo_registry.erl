@@ -1,9 +1,11 @@
 %% Shared ETS plumbing for session-id -> closure registries whose table must
 %% outlive every individual session. Each table's payload contract belongs to
 %% its own module: albedo_wakes carries turn submissions, albedo_mailbox
-%% carries letters, albedo_commands carries session state operations.
+%% carries letters, albedo_commands carries session state operations,
+%% albedo_sdk_memo carries expiring values and albedo_sdk_once carries the
+%% process that holds a single-flight claim.
 -module(albedo_registry).
--export([register/3, forget/2, lookup/2, call/6]).
+-export([register/3, forget/2, lookup/2, call/6, claim/3, release/3]).
 
 register(Table, Id, Fun) ->
     ensure_table(Table),
@@ -13,6 +15,22 @@ register(Table, Id, Fun) ->
 forget(Table, Id) ->
     try
         ets:delete(Table, Id)
+    catch
+        error:badarg -> ok
+    end,
+    nil.
+
+%% Stores Value under Id only when Id is absent, atomically against every other
+%% claim, and reports whether it did.
+claim(Table, Id, Value) ->
+    ensure_table(Table),
+    ets:insert_new(Table, {Id, Value}).
+
+%% Removes Id only while it still holds Value, so a holder cannot release a
+%% claim that a later holder has taken since.
+release(Table, Id, Value) ->
+    try
+        ets:delete_object(Table, {Id, Value})
     catch
         error:badarg -> ok
     end,

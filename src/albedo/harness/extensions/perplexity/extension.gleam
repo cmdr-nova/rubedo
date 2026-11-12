@@ -6,16 +6,16 @@
 //// still answers what it knows about each id. Searches go to the Search API;
 //// see `search.gleam`.
 
-import albedo/harness/extension
-import albedo/harness/extensions/models/extension as models
+import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/perplexity/accounts
 import albedo/harness/extensions/perplexity/fast
 import albedo/harness/extensions/perplexity/search
 import albedo/harness/extensions/perplexity/wire
-import albedo/harness/key_accounts
-import albedo/harness/rotation
-import albedo/harness/settings
-import albedo/harness/web_search
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
@@ -91,19 +91,16 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 
 fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
   let pool = pool(context.home, context.profile, context.session)
-  case pool.current() {
-    Error(reason) ->
-      extension.FastUnknown(
-        "could not select a Perplexity API key account: " <> reason,
+  use _ <- key_accounts.fast_mode(
+    pool,
+    selection_error_prefix: "could not select a Perplexity API key account: ",
+  )
+  case fast.supports(context.model) {
+    True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
+    False ->
+      extension.FastUnavailable(
+        "Perplexity priority tier is documented only for listed Agent API models",
       )
-    Ok(_) ->
-      case fast.supports(context.model) {
-        True -> extension.FastAvailable(mode: fast.mode, source: fast.source)
-        False ->
-          extension.FastUnavailable(
-            "Perplexity priority tier is documented only for listed Agent API models",
-          )
-      }
   }
 }
 

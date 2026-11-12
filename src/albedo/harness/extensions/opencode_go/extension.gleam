@@ -2,15 +2,14 @@
 //// Anthropic Messages, and Gemini wire formats.
 
 import albedo/clock
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
-import albedo/harness/oauth
-import albedo/harness/rotation
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
 import albedo/openai_api/types
-import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -45,7 +44,7 @@ pub fn login() -> oauth.Login {
     "qwen, glm, kimi, deepseek, mimo, minimax",
     oauth.Model,
     provider_name,
-    oauth.Device(native_device_start),
+    oauth.device(accounts.device_flow),
     fn(_) { Ok("") },
     fn(_, _, _) { Error("OpenCode Go uses device authorization") },
     account,
@@ -195,33 +194,16 @@ fn with_detail(prefix: String, body: String) -> String {
   }
 }
 
-@external(erlang, "albedo_opencode_go", "device_start")
-fn native_device_start() -> Result(
-  #(
-    String,
-    String,
-    fn(fn(String) -> Nil) -> Result(Dict(String, Dynamic), String),
-  ),
-  String,
-)
-
-/// How /login names a stored account. The label and id stay native because
-/// quota polling and credential resolution name accounts the same way.
+/// Login uses the account policy while retaining incomplete legacy rows.
 fn account(credential: Dynamic) -> oauth.Account {
   case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
     Error(_) -> oauth.Account("", "invalid OpenCode Go account", "", False)
     Ok(_) ->
       oauth.Account(
-        id: credential_identity(credential),
-        label: account_label(credential),
+        id: accounts.login_identity(credential),
+        label: accounts.login_label(credential),
         detail: oauth.limit_detail(credential, clock.system_ms()),
         selected: oauth.selected(credential),
       )
   }
 }
-
-@external(erlang, "albedo_opencode_go", "account_label")
-fn account_label(credential: Dynamic) -> String
-
-@external(erlang, "albedo_opencode_go", "credential_identity")
-fn credential_identity(credential: Dynamic) -> String

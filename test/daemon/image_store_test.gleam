@@ -2,11 +2,12 @@ import albedo/clock
 /// Image deduplication and legacy migration need database fixtures absent from E2E.
 import albedo/daemon/conversation
 import albedo/daemon/family
-import albedo/daemon/image
 import albedo/daemon/images
 import albedo/daemon/migrations/image_store
 import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/image
+import albedo/harness/sdk/session_info
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/list
@@ -34,7 +35,7 @@ fn old_fingerprint(source: String, text: String, data: String) -> String
 @external(erlang, "albedo_compaction", "fingerprint")
 fn fingerprint(value: a) -> String
 
-@external(erlang, "albedo_rolling", "legacy_fingerprint")
+@external(erlang, "albedo_sdk_image", "legacy_fingerprint")
 fn legacy_fingerprint(value: a) -> Result(String, Nil)
 
 fn test_image() -> types.Image {
@@ -43,14 +44,14 @@ fn test_image() -> types.Image {
 }
 
 fn session(id: String) -> conversation.Info {
-  conversation.Info(
+  session_info.Info(
     id,
     "new session",
     "/tmp",
     "provider",
     "model",
     types.Responses,
-    conversation.Idle,
+    session_info.Idle,
     None,
     None,
     False,
@@ -90,7 +91,7 @@ pub fn commit_keeps_one_payload_and_rows_load_references_test() -> Nil {
   let #(path, ledger) = ledger()
   let assert Ok(_) = conversation.create(ledger, session("s"))
   let assert Ok(_) =
-    conversation.commit(ledger, "s", inputs(), conversation.Idle)
+    conversation.commit(ledger, "s", inputs(), session_info.Idle)
 
   count(ledger, "SELECT count(*) FROM images") |> should.equal(1)
   count(ledger, "SELECT count(*) FROM images WHERE typeof(data)='blob'")
@@ -119,9 +120,9 @@ pub fn deleting_a_session_releases_only_unshared_payloads_test() -> Nil {
   let assert Ok(_) = conversation.create(ledger, session("a"))
   let assert Ok(_) = conversation.create(ledger, session("b"))
   let assert Ok(_) =
-    conversation.commit(ledger, "a", inputs(), conversation.Idle)
+    conversation.commit(ledger, "a", inputs(), session_info.Idle)
   let assert Ok(_) =
-    conversation.commit(ledger, "b", inputs(), conversation.Idle)
+    conversation.commit(ledger, "b", inputs(), session_info.Idle)
 
   let assert Ok(first) = conversation.capture(ledger, "a")
   let assert Ok(claim) =
@@ -193,7 +194,7 @@ pub fn migration_converts_text_images_without_changing_references_test() -> Nil 
       ledger,
       "s",
       [types.UserImage("look", [test_image()])],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert [types.UserImage(_, [image])] = loaded(ledger, "s")
   let assert types.StoredData(hash, _, _) = types.image_data(image)
@@ -229,7 +230,7 @@ pub fn failed_backup_keeps_text_images_untouched_test() -> Nil {
       ledger,
       "s",
       [types.UserImage("look", [test_image()])],
-      conversation.Idle,
+      session_info.Idle,
     )
   let assert Ok(_) =
     store.write(ledger, "UPDATE images SET data=?", [sqlight.text(png)])
@@ -247,7 +248,7 @@ pub fn fingerprints_ignore_where_a_payload_lives_test() -> Nil {
       ledger,
       "s",
       [types.UserImage("look", [test_image()])],
-      conversation.Idle,
+      session_info.Idle,
     )
   let stored = loaded(ledger, "s")
   let inline = [types.UserImage("look", [test_image()])]

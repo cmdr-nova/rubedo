@@ -35,5 +35,5 @@ the Python calls to the ledger.
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
-- [Agents](agents.md)
+- [Agents](agent-sessions.md)
 - [Storage migrations](migrations.md)

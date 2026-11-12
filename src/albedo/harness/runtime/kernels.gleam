@@ -1,16 +1,18 @@
 //// Kernel plumbing for the runtime actor: opening, resuming, and ending a
 //// session's Python kernel, and the routes a kernel's host calls come in on.
 
+import albedo/daemon/bus
+import albedo/daemon/shell_commands
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
-import albedo/harness/hook
-import albedo/harness/host
-import albedo/harness/rpc
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/host
+import albedo/harness/sdk/rpc
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
@@ -64,6 +66,10 @@ pub fn kernel_routes(
       extension.searches(composition.extensions(composed)),
       extension.worktrees(composition.extensions(composed)),
       extension.imagegens(composition.extensions(composed)),
+      fn(text) { bus.progress(id, text) },
+      fn(command, offset, limit) {
+        shell_commands.output(owner, id, command, offset, limit)
+      },
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

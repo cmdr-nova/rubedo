@@ -1,9 +1,9 @@
 //// Files attached to chat inputs. Save bytes beside pasted text, under the
 //// same retention policy, and add their paths to the model's message only.
 
-import albedo/daemon/note
 import albedo/daemon/operations
 import albedo/harness/location
+import albedo/harness/sdk/note
 import gleam/bit_array
 import gleam/crypto
 import gleam/json

@@ -17,6 +17,10 @@ created or moved. It resolves remote `~` through SSH, but accepts an absolute
 remote path without checking its existence at that point. A later operation can
 fail when the host or directory is unavailable.
 
+`location.exists` observes a local or remote folder without opening it. An
+unreachable host returns an error, not a missing-folder result. The remote probe
+and gather retain their separate time bounds.
+
 ## Linked workspaces
 
 [`links`](../src/albedo/harness/links.gleam) stores workspace group membership.

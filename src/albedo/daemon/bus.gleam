@@ -1,9 +1,9 @@
 //// Bounded daemon-wide canonical collection observations. Lifecycle changes
 //// invalidate resources; session owners publish one captured activity value.
 
+import albedo/harness/sdk/session_identity as identity
 import albedo/text_scalars
 
-import albedo/daemon/family
 import gleam/erlang/process
 import gleam/json
 import gleam/list
@@ -63,7 +63,7 @@ pub fn forget_running(session: String, owner: process.Pid) -> Nil
 @external(erlang, "albedo_bus", "running")
 pub fn is_running(session: String) -> Bool
 
-pub fn spawned(member: family.Member) -> Nil {
+pub fn spawned(member: identity.Member) -> Nil {
   invalidate(
     ["/sessions/" <> member.session, "/sessions/" <> member.parent],
     [member.session, member.parent],

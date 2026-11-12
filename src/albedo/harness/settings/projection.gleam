@@ -1,8 +1,8 @@
 //// Read-only projections at the native settings document boundary.
 //// Values not validated by the original reader remain raw until encoding.
 
-import albedo/daemon/configuration
 import albedo/harness/cache_ttl
+import albedo/harness/sdk/profiles as configuration
 import albedo/harness/settings/declared
 import albedo/openai_api/types
 import gleam/dict.{type Dict}

@@ -3,8 +3,8 @@
 //// https://docs.aws.amazon.com/bedrock/latest/userguide/latency-optimized-inference.html
 //// Checked 2026-10-30. IAM/model access and served latency remain upstream checks.
 
-import albedo/harness/extension
 import albedo/harness/extensions/bedrock/wire
+import albedo/harness/sdk/extension
 import albedo/openai_api/types
 import gleam/option.{Some}
 

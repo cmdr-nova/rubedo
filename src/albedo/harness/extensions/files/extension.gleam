@@ -1,8 +1,9 @@
-import albedo/daemon/conversation
-import albedo/daemon/images
-import albedo/harness/extension
-import albedo/harness/host
-import albedo/harness/rpc
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/host
+import albedo/harness/sdk/images
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/transcript
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -66,9 +67,9 @@ fn image(
         |> result.map_error(fn(message) { #("image_unavailable", message) }),
       )
       case lookup {
-        conversation.ImageBefore(before) ->
+        transcript.ImageBefore(before) ->
           Ok(json.object([#("before", json.int(before))]))
-        conversation.ImageFound(image) -> {
+        transcript.ImageFound(image) -> {
           use bytes <- result.try(
             images.bytes(context.store, image)
             |> result.replace_error(#(

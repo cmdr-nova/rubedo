@@ -27,6 +27,16 @@ allocations.
 for daemon scenarios. See [storage migrations](migrations.md) for upgrade
 coverage.
 
+A test daemon stops when the suite that started it exits, through
+`ALBEDO_PARENT_PID`. A daemon that a scenario installs as a service drops that
+variable, so the scenario's own cleanup must stop it. When the gate ends,
+[test/reap-daemons.sh](../test/reap-daemons.sh) waits for detached kernels to
+finish their grace period, then stops any process still running from the gate's
+snapshot and fails the gate, naming each process's `ALBEDO_HOME`. Fix the
+scenario that owns that home. Run the script on the scratch root to clear
+processes left by an interrupted run. That also stops the daemons of a gate
+still running in another checkout.
+
 ## Offline Antigravity scenarios
 
 [`antigravity_test.py`](../test/e2e/antigravity_test.py) drives the real adapter

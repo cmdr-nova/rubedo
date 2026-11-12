@@ -2,13 +2,15 @@
 //// limit cannot be attributed to a replacement credential with the same email.
 
 import albedo/clock
-import albedo/harness/credentials
 import albedo/harness/extensions/antigravity/catalog
-import albedo/harness/google_oauth
-import albedo/harness/oauth
-import albedo/harness/protect
-import albedo/harness/usage_feed
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/google_oauth
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/text as sdk_text
+import albedo/harness/sdk/usage_feed
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
 import gleam/int
@@ -90,10 +92,22 @@ pub fn decoder() -> decode.Decoder(Account) {
 }
 
 pub fn identity(account: Account) -> String {
-  case account.email {
-    "" -> credentials.fingerprint(account.tokens.refresh)
+  account_identity(account.email, account.tokens.refresh)
+}
+
+fn account_identity(email: String, refresh: String) -> String {
+  case email {
+    "" -> credentials.fingerprint(refresh)
     email -> string.lowercase(email)
   }
+}
+
+/// Login and locked credential reconciliation share the request identity rule.
+pub fn login_identity(credential: Dynamic) -> String {
+  account_identity(
+    credentials.text(credential, "email"),
+    credentials.text(credential, "refresh"),
+  )
 }
 
 fn renew(
@@ -461,12 +475,7 @@ fn model_text(value: decode.Dynamic) -> Result(Option(String), Nil) {
     Error(_) ->
       case decode.run(value, decode.list(decode.dynamic)) {
         Error(_) -> Ok(None)
-        Ok(_) ->
-          protect.attempt(fn() { unicode_binary(value) })
-          |> result.replace_error(Nil)
-          |> result.map(fn(converted) {
-            decode.run(converted, decode.string) |> option.from_result
-          })
+        Ok(_) -> sdk_text.from_characters(value)
       }
   }
 }
@@ -483,7 +492,7 @@ fn meter_of(value: Option(String)) -> Option(String) {
 
 fn absolute_reset(value: Option(String)) -> Option(Int) {
   option.then(value, fn(text) {
-    protect.attempt(fn() { timestamp_ms(text, [Unit(Millisecond)]) })
+    clock.parse_rfc3339(text)
     |> option.from_result
   })
 }
@@ -504,14 +513,10 @@ fn duration_ms(value: Option(String)) -> Result(Option(Int), Nil) {
     None -> Ok(None)
     Some(text) ->
       protect.attempt(fn() {
-        case
-          duration_matches(text, "([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)", [
-            Global,
-            Capture(AllButFirst, Binary),
-          ])
-        {
-          Nomatch -> Ok(None)
-          Match(parts) -> {
+        case sdk_text.captures(text, "([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)") {
+          Error(_) -> Error(Nil)
+          Ok([]) -> Ok(None)
+          Ok(parts) -> {
             use parts <- result.map(
               list.try_map(parts, fn(part) {
                 case part {
@@ -616,42 +621,3 @@ pub fn reconcile_marks(
     }),
   )
 }
-
-type CalendarUnit {
-  Millisecond
-}
-
-type CalendarOption {
-  Unit(CalendarUnit)
-}
-
-@external(erlang, "calendar", "rfc3339_to_system_time")
-fn timestamp_ms(text: String, options: List(CalendarOption)) -> Int
-
-type CaptureGroup {
-  AllButFirst
-}
-
-type CaptureFormat {
-  Binary
-}
-
-type RegexOption {
-  Global
-  Capture(CaptureGroup, CaptureFormat)
-}
-
-type RegexResult {
-  Match(List(List(String)))
-  Nomatch
-}
-
-@external(erlang, "re", "run")
-fn duration_matches(
-  text: String,
-  pattern: String,
-  options: List(RegexOption),
-) -> RegexResult
-
-@external(erlang, "unicode", "characters_to_binary")
-fn unicode_binary(value: decode.Dynamic) -> decode.Dynamic

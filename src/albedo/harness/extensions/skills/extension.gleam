@@ -8,15 +8,15 @@
 
 import albedo/daemon/store
 import albedo/harness/capabilities
-import albedo/harness/command
-import albedo/harness/extension as harness_extension
-import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/skills/catalog
 import albedo/harness/extensions/skills/loads
 import albedo/harness/extensions/skills/rpc
 import albedo/harness/extensions/skills/service
 import albedo/harness/extensions/skills/transfer
-import albedo/harness/settings
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/service as http_service
+import albedo/harness/sdk/settings
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}

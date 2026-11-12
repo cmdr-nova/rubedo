@@ -2,7 +2,7 @@ albedo
 albedo@@main
 albedo@clock
 albedo@daemon@acp_attachments
-albedo@daemon@configuration
+albedo@harness@sdk@profiles
 albedo@daemon@conversation
 albedo@daemon@core_settings
 albedo@daemon@family
@@ -30,9 +30,9 @@ albedo@daemon@store@checkpoint
 albedo@daemon@store@readers
 albedo@daemon@usage
 albedo@daemon@webhook_intake
-albedo@harness@command
+albedo@harness@sdk@command
 albedo@harness@compaction
-albedo@harness@extension
+albedo@harness@sdk@extension
 albedo@harness@extension@selection
 albedo@harness@extensions
 albedo@harness@extensions@artifacts@ledger
@@ -71,13 +71,13 @@ albedo@harness@extensions@webhooks@ledger
 albedo@harness@extensions@work@ledger
 albedo@harness@extensions@work@migrations@cwd
 albedo@harness@links
-albedo@harness@protect
+albedo@harness@sdk@protect
 albedo@harness@runtime
 albedo@harness@runtime@boot
 albedo@harness@runtime@state
-albedo@harness@settings
+albedo@harness@sdk@settings
 albedo@harness@settings@projection
-albedo@harness@web_search
+albedo@harness@sdk@web_search
 albedo@shared
 albedo@startup
 albedo_account_migration
@@ -86,7 +86,6 @@ albedo_active_output
 albedo_agents
 albedo_antigravity
 albedo_capabilities
-albedo_claude_auth
 albedo_clock
 albedo_code
 albedo_credentials
@@ -99,7 +98,6 @@ albedo_inspect
 albedo_lock
 albedo_mailbox
 albedo_openai_auth
-albedo_opencode_go
 albedo_operations
 albedo_protect
 albedo_python

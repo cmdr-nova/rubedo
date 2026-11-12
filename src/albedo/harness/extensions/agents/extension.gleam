@@ -4,23 +4,23 @@
 //// is checked here against the calling session, which the daemon supplies;
 //// python never names itself.
 
-import albedo/daemon/agents
-import albedo/daemon/bus
-import albedo/daemon/family
 import albedo/daemon/http_api
-import albedo/daemon/mail
-import albedo/daemon/moves
-import albedo/daemon/note
-import albedo/daemon/session_notes
 import albedo/daemon/store
-import albedo/harness/extension
-import albedo/harness/extension/service as http_service
 import albedo/harness/extensions/agents/resources
 import albedo/harness/extensions/agents/service
 import albedo/harness/extensions/agents/sessions
-import albedo/harness/hook
-import albedo/harness/host
-import albedo/harness/rpc
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/family
+import albedo/harness/sdk/helper
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/host
+import albedo/harness/sdk/mail
+import albedo/harness/sdk/note
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/service as http_service
+import albedo/harness/sdk/session_control as agents
+import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/session_transfer as moves
 import albedo/harness/worktree
 import albedo/text_scalars
 import gleam/bool
@@ -50,6 +50,7 @@ pub fn extension() -> extension.Extension {
             context.store,
             context.worktrees,
             context.session,
+            context.progress,
             method,
             args,
           )
@@ -131,7 +132,7 @@ fn session_at(db: store.Store, cwd: String) -> Bool {
 
 fn doctrine(
   db: store.Store,
-  member: family.Member,
+  member: identity.Member,
   workspace: String,
 ) -> String {
   "You are child agent \""
@@ -244,29 +245,41 @@ fn answered(
 
 fn verify_child(db: store.Store, session: String) -> Result(Nil, String) {
   case family.verifier(db, session) {
-    Ok(Some(#(cwd, command))) ->
-      case run_verifier(cwd, command) {
-        Ok(_) -> Ok(Nil)
-        Error(detail) -> Error(detail)
-      }
+    Ok(Some(#(cwd, command))) -> run_verifier(cwd, command)
     _ -> Ok(Nil)
   }
 }
 
-@external(erlang, "albedo_verifier", "check")
-fn run_verifier(cwd: String, command: String) -> Result(String, String)
+/// Runs a verifier command in `cwd`, in its own process group, through
+/// priv/python/albedo_verifier.py: it passes on exit 0, and otherwise fails
+/// with the helper's bounded detail. The helper stops the command after its
+/// own 300 s; the wait here only covers a helper that outlives that.
+fn run_verifier(cwd: String, command: String) -> Result(Nil, String) {
+  let request =
+    json.object([#("cwd", json.string(cwd)), #("command", json.string(command))])
+    |> json.to_string
+  case helper.run("albedo_verifier.py", "verifier", request, 305_000) {
+    helper.Exited(0, _) -> Ok(Nil)
+    helper.Exited(_, output) -> Error(string.trim(output))
+    helper.StartFailed(reason) -> Error(reason)
+    helper.TimedOut -> Error("verifier timed out")
+  }
+}
 
 fn handle(
   db: store.Store,
   worktrees: List(worktree.Provider),
   session: String,
+  progress: fn(String) -> Nil,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(db, worktrees, session, method, args) },
+    fn(method, args) {
+      dispatch(db, worktrees, session, progress, method, args)
+    },
     fn(message) { #("invalid", message) },
   )
 }
@@ -417,6 +430,7 @@ fn dispatch(
   db: store.Store,
   worktrees: List(worktree.Provider),
   session: String,
+  progress: fn(String) -> Nil,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
@@ -443,12 +457,8 @@ fn dispatch(
     }
     "agents.models" -> {
       use cyber_access <- result.try(cyber_arg(args))
-      case agents.call(agents.Models(session, cyber_access)) {
-        Ok(agents.AvailableModels(models)) ->
-          Ok(json.array(models, json.string))
-        Ok(_) -> Ok(json.array([], json.string))
-        Error(error) -> Error(error)
-      }
+      agents.models(session, cyber_access)
+      |> result.map(fn(models) { json.array(models, json.string) })
     }
     "agents.start" -> {
       use task <- result.try(service.text(args, "task"))
@@ -463,21 +473,16 @@ fn dispatch(
         |> result.unwrap("")
       use started <- result.try(
         with_worktree(db, worktrees, args, name, session, fn(dir) {
-          case
-            agents.call(agents.Start(
-              session,
-              task,
-              name,
-              model,
-              dir,
-              role,
-              effort,
-            ))
-          {
-            Ok(agents.Started(info)) -> Ok(#(info, info.id))
-            Ok(_) -> Error("start answered unexpectedly")
-            Error(error) -> Error(error)
-          }
+          agents.start(agents.Peer(
+            session,
+            task,
+            name,
+            model,
+            dir,
+            role,
+            effort,
+          ))
+          |> result.map(fn(info) { #(info, info.id) })
         }),
       )
       Ok(handle_json(db, started.id, None))
@@ -511,22 +516,17 @@ fn dispatch(
       use _ <- result.try(family.valid_name(name))
       use member <- result.try(
         with_worktree(db, worktrees, args, name, session, fn(dir) {
-          case
-            agents.call(agents.Spawn(
-              session,
-              name,
-              task,
-              model,
-              effort,
-              dir,
-              verifier,
-              cyber_access,
-            ))
-          {
-            Ok(agents.Spawned(member)) -> Ok(#(member, member.session))
-            Ok(_) -> Error("spawn answered unexpectedly")
-            Error(error) -> Error(error)
-          }
+          agents.spawn(agents.Child(
+            session,
+            name,
+            task,
+            model,
+            effort,
+            dir,
+            verifier,
+            cyber_access,
+          ))
+          |> result.map(fn(member) { #(member, member.session) })
         }),
       )
       Ok(handle_json(db, member.session, Some(member)))
@@ -535,12 +535,12 @@ fn dispatch(
       use to <- result.try(service.text(args, "to"))
       use destination <- result.try(family.locate(db, session, to))
       case destination {
-        family.Here(address) -> {
+        identity.Here(address) -> {
           use member <- result.try(family.get(db, address.session))
           Ok(status_json(db, address.session, member))
         }
         // Its handle names it; every call on it is refused (`elsewhere`).
-        family.There(address, _, _) ->
+        identity.There(address, _, _) ->
           Ok(
             json.object([
               #("id", json.string(address.session)),
@@ -702,7 +702,7 @@ fn dispatch(
           ))
       })
       use _ <- result.try(family.set_verifier(db, child, change.0))
-      use _ <- result.try(session_notes.record(
+      use _ <- result.try(agents.record_note(
         db,
         child,
         note.wrap("agents", change.1),
@@ -716,7 +716,7 @@ fn dispatch(
         _, True ->
           Error("progress is at most 512 characters; mail anything longer")
         _, False -> {
-          bus.progress(session, note)
+          progress(note)
           Ok(json.bool(True))
         }
       }
@@ -749,8 +749,8 @@ fn addressed(
   use id <- result.try(service.text(args, "id"))
   use destination <- result.try(family.locate(db, session, id))
   case destination {
-    family.Here(address) -> Ok(address.session)
-    family.There(address, _, host) -> Error(elsewhere(address.name, host))
+    identity.Here(address) -> Ok(address.session)
+    identity.There(address, _, host) -> Error(elsewhere(address.name, host))
   }
 }
 
@@ -798,7 +798,7 @@ fn parent_json(db: store.Store, id: String, depth: Int) -> json.Json {
 fn handle_json(
   db: store.Store,
   session: String,
-  member: Option(family.Member),
+  member: Option(identity.Member),
 ) -> json.Json {
   json.object(handle_fields(db, session, member))
 }
@@ -806,7 +806,7 @@ fn handle_json(
 fn handle_fields(
   db: store.Store,
   session: String,
-  member: Option(family.Member),
+  member: Option(identity.Member),
 ) -> List(#(String, json.Json)) {
   let #(name, depth, parent) = case member {
     Some(member) -> #(member.name, member.depth, Some(member.parent))
@@ -839,7 +839,7 @@ fn handle_fields(
 fn status_json(
   db: store.Store,
   session: String,
-  member: Option(family.Member),
+  member: Option(identity.Member),
 ) -> json.Json {
   json.object(status_fields(db, session, member))
 }
@@ -847,12 +847,9 @@ fn status_json(
 fn status_fields(
   db: store.Store,
   session: String,
-  member: Option(family.Member),
+  member: Option(identity.Member),
 ) -> List(#(String, json.Json)) {
-  let running = case agents.call(agents.Running(session)) {
-    Ok(agents.RunningState(running)) -> running
-    _ -> False
-  }
+  let running = agents.running(session)
   let closed = family.closed(db, session) |> result.unwrap(False)
   list.append(handle_fields(db, session, member), [
     #("running", json.bool(running)),
@@ -939,6 +936,6 @@ fn snapshot_fields(
   ]
 }
 
-fn member_status(db: store.Store, member: family.Member) -> json.Json {
+fn member_status(db: store.Store, member: identity.Member) -> json.Json {
   status_json(db, member.session, Some(member))
 }

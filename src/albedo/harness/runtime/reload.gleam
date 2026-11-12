@@ -1,16 +1,16 @@
 //// Apply saved extension choices beside the loaded composition. Kernel
 //// shutdown is irreversible; every outcome reports the surviving handle.
 
-import albedo/harness/extension
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
-import albedo/harness/protect
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/protect
 import albedo/shared
 import gleam/dict
 import gleam/erlang/process.{type Subject}

@@ -2,7 +2,7 @@
 //// This does not validate project entitlement or promise actual priority
 //// serving; Google enforces access and a response reports the tier used.
 
-import albedo/harness/extension
+import albedo/harness/sdk/extension
 import gleam/list
 
 /// Model IDs listed on Google's Priority PayGo page, paired with locations

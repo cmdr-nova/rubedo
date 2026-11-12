@@ -2,9 +2,9 @@
 
 import albedo/daemon/http_api as api
 import albedo/daemon/store
-import albedo/harness/extension
 import albedo/harness/extensions/skills/loads
-import albedo/harness/page
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/page
 import gleam/http.{Get}
 import gleam/http/request
 import gleam/http/response

@@ -9,14 +9,15 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/store
-import albedo/daemon/transcript
 import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/compaction
-import albedo/harness/extension
 import albedo/harness/loop
 import albedo/harness/repetition
 import albedo/harness/runtime
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/ids
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
 import gleam/list
@@ -468,9 +469,6 @@ fn abandon(
 @external(erlang, "erlang", "garbage_collect")
 fn collect_garbage() -> Bool
 
-@external(erlang, "albedo_native", "new_id")
-fn new_id() -> String
-
 @external(erlang, "albedo_inspect", "label")
 fn label(kind: String, id: String) -> Nil
 
@@ -695,7 +693,7 @@ pub fn start_background(
   reply: Subject(Result(compaction.Answer, String)),
   finished: fn(String, Int, Result(compaction.Answer, String)) -> message,
 ) -> session_state.State(message) {
-  let run_id = new_id()
+  let run_id = ids.random_hex(16)
   let owner = state.self
   let stop = turn.latch()
   let client = stoppable(client, owner, stop)

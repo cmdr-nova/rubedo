@@ -2,9 +2,10 @@
 //// account, newest first, with their limits, image input, and efforts.
 //// Nothing here names a model, so a new one appears once Anthropic lists it.
 
-import albedo/harness/credentials
 import albedo/harness/extensions/claude/accounts
-import albedo/harness/http
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/file
+import albedo/harness/sdk/http
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -48,7 +49,7 @@ pub fn reload(home: String) -> Result(Nil, String) {
 
 /// The cached list, empty before the first fetch lands.
 pub fn models(home: String) -> List(Model) {
-  native_read(home)
+  read_cache(home)
   |> result.try(fn(bytes) {
     json.parse_bits(bytes, decode.list(model_decoder()))
     |> result.replace_error(Nil)
@@ -82,7 +83,7 @@ pub fn save(home: String, models: List(Model)) -> Result(Nil, String) {
   models
   |> json.array(encode_model)
   |> json.to_string
-  |> native_write(home, _)
+  |> write_cache(home, _)
 }
 
 fn encode_model(model: Model) -> json.Json {
@@ -168,8 +169,9 @@ fn model_decoder() -> decode.Decoder(Model) {
   decode.success(Model(id, context, output, images, efforts))
 }
 
-@external(erlang, "albedo_claude_models", "read")
-fn native_read(home: String) -> Result(BitArray, Nil)
+fn read_cache(home: String) -> Result(BitArray, Nil) {
+  file.home_read(home, "claude-models.json")
+}
 
 /// A thousand models a page; more pages than this is a runaway cursor, and
 /// the rows gathered so far are kept.
@@ -246,8 +248,10 @@ fn page_decoder() -> decode.Decoder(Page) {
   )
 }
 
-@external(erlang, "albedo_claude_models", "write")
-fn native_write(home: String, encoded: String) -> Result(Nil, String)
+fn write_cache(home: String, encoded: String) -> Result(Nil, String) {
+  file.home_write(home, "claude-models.json", encoded)
+  |> result.replace_error("could not save the Claude model list")
+}
 
 fn console_key(home: String) -> Result(String, Nil) {
   credentials.profiles(home).entries

@@ -1,6 +1,7 @@
 //// AWS SigV4 signing for Amazon Bedrock, from credentials a caller hands in
 //// directly: no profile files, no SSO cache, no instance metadata.
 
+import albedo/clock
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/crypto
@@ -17,18 +18,8 @@ pub type Credentials {
   )
 }
 
-type Unit {
-  Second
-}
-
-@external(erlang, "calendar", "system_time_to_universal_time")
-fn universal_time(
-  time: Int,
-  unit: Unit,
-) -> #(#(Int, Int, Int), #(Int, Int, Int))
-
 fn amz_date(epoch_seconds: Int) -> #(String, String) {
-  let #(#(y, mo, d), #(h, mi, s)) = universal_time(epoch_seconds, Second)
+  let #(#(y, mo, d), #(h, mi, s)) = clock.utc_parts(epoch_seconds)
   let date = pad(y, 4) <> pad(mo, 2) <> pad(d, 2)
   #(date <> "T" <> pad(h, 2) <> pad(mi, 2) <> pad(s, 2) <> "Z", date)
 }

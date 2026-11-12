@@ -1,19 +1,19 @@
 //// ChatGPT Codex subscription provider layered on the OpenAI transport.
 
 import albedo/clock
-import albedo/harness/credentials
-import albedo/harness/extension
 import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/imagegen
 import albedo/harness/extensions/codex/imagegen_config
 import albedo/harness/extensions/codex/search as codex_search
 import albedo/harness/extensions/codex/wire
-import albedo/harness/extensions/models/extension as models
-import albedo/harness/oauth
-import albedo/harness/rotation
-import albedo/harness/settings
-import albedo/harness/web_search
+import albedo/harness/extensions/models/catalogue as models
+import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/oauth
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/web_search
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict

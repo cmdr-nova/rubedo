@@ -6,13 +6,13 @@
 
 import albedo/actor_call
 import albedo/clock
-import albedo/daemon/bus
-import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
+import albedo/harness/sdk/mail
+import albedo/harness/sdk/notifications as bus
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}

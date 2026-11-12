@@ -1,9 +1,9 @@
 # Hooks
 
 Hooks let managed extensions answer turn events.
-[`hook.gleam`](../src/albedo/harness/hook.gleam) defines the events and merge
-rules. The [runtime](runtime.md) exposes the composed hook to turns and kernel
-calls.
+[`hook.gleam`](../src/albedo/harness/sdk/hook.gleam) defines the events and
+merge rules. The [runtime](runtime.md) exposes the composed hook to turns and
+kernel calls.
 
 ## Events
 
@@ -12,18 +12,18 @@ a tool call before execution. `Called` carries the call, output, and start and
 finish times. Outer model calls report refusals through `Called`. An inner
 Python call refused before execution raises without that follow-up report.
 `Stopping` carries the reply and the number of times hooks have held the turn
-open. See [`hook.Event` and `hook.Call`](../src/albedo/harness/hook.gleam),
+open. See [`hook.Event` and `hook.Call`](../src/albedo/harness/sdk/hook.gleam),
 [the model loop](../src/albedo/harness/loop.gleam), and
 [Python reporting](../priv/python/albedo_plugins/hook.py).
 
 ## Combining verdicts
 
 A `Verdict` can block, replace call arguments, add context or notes, or halt the
-turn. [`hook.ask`](../src/albedo/harness/hook.gleam) calls every hook in order.
-The first block, argument replacement, and halt each win in the final verdict.
-Each hook's replacement updates the event passed to the next hook, even if an
-earlier replacement already won. Context and notes accumulate. A crashed hook
-adds a note and otherwise proceeds.
+turn. [`hook.ask`](../src/albedo/harness/sdk/hook.gleam) calls every hook in
+order. The first block, argument replacement, and halt each win in the final
+verdict. Each hook's replacement updates the event passed to the next hook, even
+if an earlier replacement already won. Context and notes accumulate. A crashed
+hook adds a note and otherwise proceeds.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes are published to the user by
@@ -53,14 +53,18 @@ boundary.
 
 Commands use the session workspace when it exists as a directory, otherwise the
 helper's inherited working directory. The
-[daemon launcher](../src/albedo/harness/extensions/hooks/albedo_hooks.erl) stops
-waiting for the entire helper after 660 seconds. The helper's normal cleanup
-path does not establish what happens to command descendants if the helper itself
-dies.
+[hooks extension](../src/albedo/harness/extensions/hooks/extension.gleam) stops
+waiting for the entire helper after 660 seconds. The
+[SDK helper owner](../src/albedo/harness/sdk/albedo_sdk_helper.erl) sends
+cancellation when that wait expires or the calling turn dies, then waits up to
+five seconds for cleanup acknowledgment. The Python helper serializes command
+creation with cancellation, kills registered groups, and reaps their leaders.
+Cleanup failure is returned as `StartFailed`. Commands that deliberately leave
+their registered process groups are outside this guarantee.
 
 ## Related pages
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
-- [Agents](agents.md)
+- [Agents](agent-sessions.md)
 - [Plugins](plugins.md)

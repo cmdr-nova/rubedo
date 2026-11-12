@@ -3,17 +3,11 @@
 
 -export([
     heal/3,
-    encode/1,
-    session_number/1,
-    uuid/1,
-    call_id/0,
     user_agent/1,
-    discovered/1,
     refresh/1,
     reload/1,
     exchange/4,
     discover/3,
-    account_id/1,
     client_id/0,
     client_secret/0,
     offered/1
@@ -32,15 +26,6 @@
 -define(MANIFEST_URL,
     "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml"
 ).
-%% The account's stable id: its email, or a hash of its refresh token.
-account_id(Credential) ->
-    case albedo_google_oauth:identity(Credential) of
-        {email, Email} ->
-            Email;
-        {refresh, Refresh} ->
-            'albedo@harness@credentials':fingerprint(Refresh)
-    end.
-
 %% ---- sign-in ------------------------------------------------------------
 
 client_id() -> base64:decode(?CLIENT_ID).
@@ -99,7 +84,9 @@ heal(Home, AccountId, Readings) ->
                         fun(V, Acc) ->
                             case
                                 is_map(V) andalso
-                                    (account_id(V) =:= AccountId orelse
+                                    ('albedo@harness@extensions@antigravity@accounts':login_identity(
+                                        V
+                                    ) =:= AccountId orelse
                                         maps:get(<<"email">>, V, <<>>) =:= AccountId)
                             of
                                 true -> reconciled(V, Readings, Now, Acc);
@@ -148,26 +135,6 @@ reconciled(V, Readings, Now, Acc) ->
 
 %% ---- request identity ---------------------------------------------------
 
-encode(Value) -> json:encode(Value).
-
-%% The negative decimal session number the antigravity/hub client sends:
-%% the first 63 bits of a SHA-256 digest.
-session_number(Seed) ->
-    <<Value:64, _/binary>> = crypto:hash(sha256, Seed),
-    <<"-", (integer_to_binary(Value band ((1 bsl 63) - 1)))/binary>>.
-
-uuid(Seed) ->
-    <<A:32, B:16, _:4, C:12, _:2, D:14, E:48, _/binary>> = crypto:hash(sha256, Seed),
-    iolist_to_binary(
-        io_lib:format(
-            "~8.16.0b-~4.16.0b-4~3.16.0b-~4.16.0b-~12.16.0b",
-            [A, B, C, 16#8000 bor D, E]
-        )
-    ).
-
-call_id() ->
-    <<"call_", (binary:encode_hex(crypto:strong_rand_bytes(9), lowercase))/binary>>.
-
 %% The backend gates newer models on this client version; os and arch are
 %% pinned to the reference darwin/arm64 build regardless of the host.
 user_agent(Home) ->
@@ -192,8 +159,6 @@ cached_version(Home) ->
 
 %% Model ids and their model_enum labels change server-side, so the
 %% catalog is whatever fetchAvailableModels last reported.
-discovered(Home) -> file:read_file(catalog_path(Home)).
-
 catalog_path(Home) -> filename:join(unicode:characters_to_list(Home), ?CATALOG).
 
 refresh(Home) ->

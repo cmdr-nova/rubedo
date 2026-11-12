@@ -1,5 +1,7 @@
 //// Bounded transcript pages and content reads over durable session history.
 
+import albedo/harness/sdk/transcript
+
 import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/http_history
@@ -95,7 +97,7 @@ pub fn project(
     conversation.read_range(
       ledger,
       conversation.Range(
-        conversation.Snapshot(id, cursor.upper, cursor.continuation_upper),
+        transcript.Snapshot(id, cursor.upper, cursor.continuation_upper),
         direction,
         cursor.rows,
         cursor.continuation_after,

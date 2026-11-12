@@ -5,7 +5,7 @@ import albedo/daemon/store
 import albedo/harness/extensions/git/extension as git
 import albedo/harness/extensions/jj/extension as jj
 import albedo/harness/extensions/work/ledger as work
-import albedo/harness/settings
+import albedo/harness/sdk/settings
 import albedo/harness/worktree
 import gleam/list
 import gleam/option.{None, Some}

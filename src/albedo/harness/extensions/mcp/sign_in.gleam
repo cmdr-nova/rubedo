@@ -3,7 +3,7 @@
 //// server's authorization server, registers albedo with it, and trades the
 //// code for tokens it keeps in creds.json.
 
-import albedo/harness/oauth
+import albedo/harness/sdk/oauth
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/option.{type Option, None, Some}

@@ -2,9 +2,9 @@
 //// serves loopback only, so neither an OpenRouter host nor a Bedrock ARN's
 //// model can be put in front of it.
 
-import albedo/harness/extension
 import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/openai/extension as openai
+import albedo/harness/sdk/extension
 import gleam/option.{None, Some}
 
 /// OpenRouter skips routes whose cap is below a request's limit, so it is

@@ -1,8 +1,9 @@
 //// One bounded live tail per session actor, shared by every subscriber.
 
+import albedo/harness/sdk/session_info
+
 import albedo/text_scalars
 
-import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/daemon/turn
 import albedo/harness/compaction
@@ -77,7 +78,7 @@ pub fn status(
           _, _, turn.Background(_) | _, _, turn.Summary(..) -> "generating"
           _, _, turn.Turn(Some(stage)) ->
             case stage {
-              conversation.Tool -> "running"
+              session_info.Tool -> "running"
               _ -> "generating"
             }
           _, _, turn.Turn(None) -> "preparing"

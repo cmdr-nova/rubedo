@@ -1,12 +1,11 @@
 import albedo/clock
-import albedo/daemon/bus
-import albedo/daemon/conversation
 import albedo/daemon/http_api as api
 import albedo/daemon/store
-import albedo/harness/client_api
-import albedo/harness/extension
 import albedo/harness/extensions/schedule/ledger
-import albedo/harness/page
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/page
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
 import gleam/http/request
@@ -136,7 +135,7 @@ pub fn dispatch(
         |> result.map_error(failure),
       )
       Ok(
-        api.reply(201, change(item))
+        api.reply(201, change(daemon, item))
         |> response.set_header("location", url(item.id)),
       )
     }
@@ -195,7 +194,7 @@ pub fn dispatch(
         )
         |> result.map_error(failure),
       )
-      Ok(api.reply(200, change(changed)))
+      Ok(api.reply(200, change(daemon, changed)))
     }
     Delete, ["jobs", id] -> {
       use id <- result.try(identifier(id))
@@ -207,7 +206,7 @@ pub fn dispatch(
         ledger.delete_observed(daemon.ledger, id, current.revision)
         |> result.map_error(failure),
       )
-      bus.invalidate(
+      daemon.invalidate(
         [url(id), "/extensions/schedule/jobs?session_id=" <> current.session],
         [current.session],
         False,
@@ -256,8 +255,8 @@ fn resource(item: ledger.Job) -> json.Json {
   api.resource(url(item.id), etag(item), value(item))
 }
 
-fn change(item: ledger.Job) -> json.Json {
-  bus.invalidate(
+fn change(daemon: extension.Daemon, item: ledger.Job) -> json.Json {
+  daemon.invalidate(
     [url(item.id), "/extensions/schedule/jobs?session_id=" <> item.session],
     [item.session],
     False,

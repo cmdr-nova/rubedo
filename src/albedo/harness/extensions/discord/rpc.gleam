@@ -10,7 +10,7 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/refs
 import albedo/harness/extensions/discord/service
-import albedo/harness/rpc
+import albedo/harness/sdk/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

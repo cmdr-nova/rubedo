@@ -33,16 +33,16 @@ intersects reported modalities and efforts. `select_provider` instead requires
 the named provider.
 
 When a model is missing, the
-[extension lookup](../src/albedo/harness/extensions/models/extension.gleam) can
+[catalogue lookup](../src/albedo/harness/extensions/models/catalogue.gleam) can
 infer low, medium, and high reasoning efforts from certain model names. That
 fallback does not supply catalog limits. A failed lookup otherwise returns no
 metadata.
 
 ## Model lists
 
-[`model_lists`](../src/albedo/harness/model_lists.gleam) exposes `ids`,
+[`model_lists`](../src/albedo/harness/sdk/model_lists.gleam) exposes `ids`,
 `refetch`, `saved`, and `ready` for provider-specific lists. The
-[native cache](../src/albedo/harness/albedo_model_lists.erl) stores lists
+[native cache](../src/albedo/harness/sdk/albedo_model_lists.erl) stores lists
 separately from the general catalog and applies success and failure expiry
 periods. Consumers must handle a missing or unavailable list. The
 [proxy](proxy.md) uses profile and catalog information when it lists models.
@@ -50,9 +50,16 @@ periods. Consumers must handle a missing or unavailable list. The
 OpenAI-compatible lists share
 [`catalog.ids`](../src/albedo/openai_api/catalog.gleam) for sorted, unique IDs.
 Providers retain eligibility, credential precedence, headers, timeouts, and HTTP
-status policy. The [ordinary HTTP client](../src/albedo/harness/http.gleam)
+status policy. The [ordinary HTTP client](../src/albedo/harness/sdk/http.gleam)
 preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.
+
+Codex reads `codex-models.json` from the correctly encoded home path. If that
+file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
+codepoints and validates the cache before copying its bytes to the canonical
+path. An unreadable canonical file does not trigger the fallback. The
+[Codex catalog](../src/albedo/harness/extensions/codex/catalog.gleam) owns this
+migration.
 
 ## Related pages
 

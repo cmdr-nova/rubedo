@@ -1,10 +1,5 @@
 //// The single model-facing tool. Host capabilities are ordinary Python functions.
 
-import albedo/daemon/conversation
-import albedo/daemon/shell_commands
-import albedo/harness/client_api
-import albedo/harness/command
-import albedo/harness/extension
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
@@ -13,7 +8,11 @@ import albedo/harness/extensions/python/migrations/kernel_links
 import albedo/harness/extensions/python/place
 import albedo/harness/extensions/python/rpc as cells
 import albedo/harness/extensions/python/transfer
-import albedo/harness/host
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/host
 import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/dict
@@ -77,7 +76,7 @@ fn read_shell_output(
         )),
       )
       use #(text, next) <- result.try(
-        shell_commands.output(context.store, context.session, id, offset, limit)
+        context.read_shell_output(id, offset, limit)
         |> result.map_error(fn(reason) { #("shell_output", reason) }),
       )
       Ok(

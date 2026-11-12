@@ -1,5 +1,5 @@
-import albedo/harness/extension
 import albedo/harness/location
+import albedo/harness/sdk/extension
 import albedo/harness/worktree
 import albedo/text_scalars
 import gleam/bool

@@ -5,10 +5,10 @@
 import albedo/daemon/store
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
-import albedo/harness/protect
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/protect
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}

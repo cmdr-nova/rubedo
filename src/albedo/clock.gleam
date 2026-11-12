@@ -49,3 +49,22 @@ pub fn send_after(
 pub fn sleep(milliseconds: Int) -> Nil {
   process.sleep(delay_ms(milliseconds))
 }
+
+/// Local calendar fields for a system timestamp in milliseconds.
+pub type LocalParts {
+  LocalParts(
+    date: #(Int, Int, Int),
+    time: #(Int, Int, Int),
+    weekday: Int,
+    offset_minutes: Int,
+  )
+}
+
+@external(erlang, "albedo_clock", "local_parts")
+pub fn local_parts(milliseconds: Int) -> LocalParts
+
+@external(erlang, "albedo_clock", "utc_parts")
+pub fn utc_parts(seconds: Int) -> #(#(Int, Int, Int), #(Int, Int, Int))
+
+@external(erlang, "albedo_clock", "parse_rfc3339")
+pub fn parse_rfc3339(text: String) -> Result(Int, Nil)

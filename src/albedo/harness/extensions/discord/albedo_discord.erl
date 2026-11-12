@@ -1,5 +1,5 @@
 -module(albedo_discord).
--export([open/2, call/3, close/1, manager_name/0, token_user/1, local_stamp/2, start_owned/3]).
+-export([open/2, call/3, close/1, manager_name/0, token_user/1, start_owned/3]).
 
 %% The Python bot helper under priv/python runs as one port per enabled bot.
 %% This owns the port, its line framing, and the request ids a bot's replies
@@ -200,63 +200,6 @@ token_user(Token) ->
     end.
 
 detail(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason])).
-
-%% When a message was sent, in the daemon machine's local time with its
-%% offset: "10:37am UTC-4", the date in front when it was not today there.
-%% A missing or unreadable timestamp is taken as NowMs.
-local_stamp(Sent, NowMs) ->
-    Ms =
-        case Sent of
-            {some, Text} ->
-                try
-                    calendar:rfc3339_to_system_time(binary_to_list(Text), [{unit, millisecond}])
-                catch
-                    _:_ -> NowMs
-                end;
-            none ->
-                NowMs
-        end,
-    {{Y, Mo, D} = Date, {H, M, _}} = Local = calendar:system_time_to_local_time(Ms, millisecond),
-    Utc = calendar:system_time_to_universal_time(Ms, millisecond),
-    Offset =
-        (calendar:datetime_to_gregorian_seconds(Local) -
-            calendar:datetime_to_gregorian_seconds(Utc)) div 60,
-    {{TodayY, _, _} = Today, _} = calendar:system_time_to_local_time(NowMs, millisecond),
-    Day =
-        if
-            Date =:= Today -> "";
-            Y =:= TodayY -> io_lib:format("~s ~B ", [month(Mo), D]);
-            true -> io_lib:format("~s ~B ~B ", [month(Mo), D, Y])
-        end,
-    Half =
-        if
-            H < 12 -> "am";
-            true -> "pm"
-        end,
-    Hour =
-        case H rem 12 of
-            0 -> 12;
-            Twelve -> Twelve
-        end,
-    iolist_to_binary([Day, io_lib:format("~B:~2..0B~s ", [Hour, M, Half]), zone(Offset)]).
-
-zone(0) ->
-    "UTC";
-zone(Minutes) ->
-    Sign =
-        if
-            Minutes < 0 -> "-";
-            true -> "+"
-        end,
-    case abs(Minutes) rem 60 of
-        0 -> io_lib:format("UTC~s~B", [Sign, abs(Minutes) div 60]);
-        Rest -> io_lib:format("UTC~s~B:~2..0B", [Sign, abs(Minutes) div 60, Rest])
-    end.
-
-month(Mo) ->
-    element(
-        Mo, {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
-    ).
 
 %% The fixed lock covers readiness, registration and failed-attempt cleanup.
 %% Ownership metadata belongs to the existing owner, and disappears with it.

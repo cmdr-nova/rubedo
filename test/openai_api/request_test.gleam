@@ -3,7 +3,7 @@
 
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/mistral/wire as mistral_wire
-import albedo/harness/extensions/opencode_go/wire as go_wire
+import albedo/harness/sdk/opencode_gateway as gateway
 
 import albedo/openai_api as openai
 import albedo/openai_api/request
@@ -122,7 +122,7 @@ pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() 
     )
   list.each(
     [
-      go_wire.encode_openai,
+      gateway.encode_openai,
       fn(protocol, request) {
         mistral_wire.encode("session", protocol, request)
       },

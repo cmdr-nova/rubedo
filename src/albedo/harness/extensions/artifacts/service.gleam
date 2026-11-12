@@ -3,10 +3,10 @@
 
 import albedo/clock
 import albedo/daemon/http_api as api
-import albedo/harness/extension
 import albedo/harness/extensions/artifacts/frame
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
+import albedo/harness/sdk/extension
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool

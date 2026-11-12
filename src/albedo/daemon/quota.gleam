@@ -18,16 +18,16 @@ import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
 import albedo/harness/extensions/claude/accounts as claude_accounts
 import albedo/harness/extensions/codex/accounts as codex_accounts
 import albedo/harness/extensions/opencode_go/accounts as go_accounts
-import albedo/harness/protect
+import albedo/harness/sdk/protect
 import albedo/openai_api/types
 import gleam/erlang/atom
 
-import albedo/daemon/configuration
 import albedo/daemon/store
 import albedo/harness/extensions/openai/extension as openai
-import albedo/harness/key_accounts
-import albedo/harness/settings
-import albedo/harness/usage_feed.{type Limit, type Report}
+import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/usage_feed.{type Limit, type Report}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

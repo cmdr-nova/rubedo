@@ -3,6 +3,7 @@
 
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/wire
+import albedo/harness/sdk/ids
 import albedo/openai_api/decoding
 import albedo/openai_api/fields
 import albedo/openai_api/replay
@@ -158,7 +159,7 @@ fn add(blocks: List(Block), part: Part) -> #(List(Block), List(types.Event)) {
         True -> call_id()
         False -> id
       }
-      let args = wire.encode_value(args)
+      let args = types.encode_value(args)
       let arguments = json.to_string(args)
       #([Call(types.ToolCall(id, name, arguments), args, signature), ..blocks], [
         types.ArgumentsDelta(list.length(calls), name, arguments),
@@ -570,5 +571,6 @@ fn to_usage(
   )
 }
 
-@external(erlang, "albedo_antigravity", "call_id")
-fn call_id() -> String
+fn call_id() -> String {
+  "call_" <> ids.random_hex(9)
+}

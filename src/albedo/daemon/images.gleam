@@ -287,24 +287,24 @@ fn elide_tool_images(
 @external(erlang, "albedo_native", "elide_cell_images")
 fn elide_cell_images(payload: BitArray) -> Result(BitArray, Nil)
 
-@external(erlang, "albedo_images", "externalize")
+@external(erlang, "albedo_image_codec", "externalize")
 fn split(
   input: types.Input,
   read: fn(String) -> Result(String, Nil),
 ) -> #(types.Input, List(#(String, String)))
 
 /// The candidates some payload names, found in one pass per payload.
-@external(erlang, "albedo_images", "referenced")
+@external(erlang, "albedo_image_codec", "referenced")
 fn referenced(
   payloads: List(BitArray),
   candidates: List(String),
 ) -> List(String)
 
-@external(erlang, "albedo_images", "hashes")
+@external(erlang, "albedo_image_codec", "hashes")
 fn hashes(payload: BitArray) -> List(String)
 
-@external(erlang, "albedo_images", "encode_base64")
+@external(erlang, "albedo_image_codec", "encode_base64")
 fn encode_base64(data: BitArray) -> String
 
-@external(erlang, "albedo_images", "decode_legacy_base64")
+@external(erlang, "albedo_image_codec", "decode_legacy_base64")
 fn decode_legacy_base64(data: String) -> Result(BitArray, Nil)
