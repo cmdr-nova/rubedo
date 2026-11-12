@@ -214,14 +214,101 @@ connect(Transport, Host, Port, Timeout) ->
         end,
     case Transport of
         tcp ->
-            gen_tcp:connect(Address, Port, Options, Timeout);
+            connect_tcp(Address, Port, Options, Timeout);
         tls ->
             case application:ensure_all_started(ssl) of
-                {ok, _} ->
-                    ssl:connect(Address, Port, Options ++ tls_options(Address), Timeout);
-                {error, Reason} ->
-                    {error, {ssl_not_started, Reason}}
+                {ok, _} -> connect_tls(Address, Port, Options, Timeout);
+                {error, Reason} -> {error, {ssl_not_started, Reason}}
             end
+    end.
+
+%% TLS starts on the connection that won the race, so a slow handshake on one
+%% address family never decides which family is used.
+connect_tls(Address, Port, Options, Timeout) ->
+    case connect_tcp(Address, Port, Options, Timeout) of
+        {ok, Socket} ->
+            case ssl:connect(Socket, tls_options(Address), Timeout) of
+                {ok, _} = Ok ->
+                    Ok;
+                {error, _} = Error ->
+                    gen_tcp:close(Socket),
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+%% An address literal connects directly. A name is tried over IPv6 and IPv4 at
+%% once: a host may publish only one family, or a network resolve only one,
+%% and a name that resolves for one family may not be reachable over it. The
+%% first connection wins and the other attempt is dropped.
+connect_tcp(Address, Port, Options, Timeout) when is_tuple(Address) ->
+    gen_tcp:connect(Address, Port, Options, Timeout);
+connect_tcp(Host, Port, Options, Timeout) ->
+    Owner = self(),
+    Ref = make_ref(),
+    Racers = [
+        spawn(fun() -> racer(Owner, Ref, Family, Host, Port, Options, Timeout) end)
+     || Family <- [inet, inet6]
+    ],
+    {Result, Losers} = race(Ref, Racers, [], Timeout + 1000),
+    %% A loser that is still connecting dies with its socket, and anything it
+    %% already sent must not linger in the caller's mailbox.
+    [exit(Loser, kill) || Loser <- Losers],
+    flush_race(Ref),
+    Result.
+
+%% Connects over one family and hands the socket over once the owner takes
+%% it. A racer whose owner has gone away exits, which closes its socket.
+racer(Owner, Ref, Family, Host, Port, Options, Timeout) ->
+    Monitor = erlang:monitor(process, Owner),
+    case gen_tcp:connect(Host, Port, [Family | Options], Timeout) of
+        {ok, Socket} ->
+            Owner ! {Ref, self(), Family, {ok, Socket}},
+            receive
+                {Ref, take} ->
+                    gen_tcp:controlling_process(Socket, Owner),
+                    Owner ! {Ref, taken};
+                {'DOWN', Monitor, process, Owner, _} ->
+                    ok
+            end;
+        {error, Reason} ->
+            Owner ! {Ref, self(), Family, {error, Reason}}
+    end.
+
+%% {Result, StillRacing}: the first socket to connect, or the errors once
+%% every family has failed.
+race(_, [], Errors, _) ->
+    {{error, race_error(lists:reverse(Errors))}, []};
+race(Ref, Racers, Errors, Wait) ->
+    receive
+        {Ref, Racer, _, {ok, Socket}} ->
+            Racer ! {Ref, take},
+            receive
+                {Ref, taken} -> {{ok, Socket}, lists:delete(Racer, Racers)}
+            after Wait -> {{error, timeout}, Racers}
+            end;
+        {Ref, Racer, Family, {error, Reason}} ->
+            race(Ref, lists:delete(Racer, Racers), [{Family, Reason} | Errors], Wait)
+    after Wait ->
+        {{error, timeout}, Racers}
+    end.
+
+flush_race(Ref) ->
+    receive
+        {Ref, _, _, _} -> flush_race(Ref);
+        {Ref, taken} -> flush_race(Ref)
+    after 0 ->
+        ok
+    end.
+
+%% What a failed race reports: the first error that is not just a family the
+%% host or this machine lacks, else the IPv4 one, as before the race.
+race_error(Errors) ->
+    Lacking = [nxdomain, eafnosupport, enetunreach, eaddrnotavail, einval],
+    case [Reason || {_, Reason} <- Errors, not lists:member(Reason, Lacking)] of
+        [Reason | _] -> Reason;
+        [] -> proplists:get_value(inet, Errors, nxdomain)
     end.
 
 %% A response body may stay silent for as long as the server takes, so

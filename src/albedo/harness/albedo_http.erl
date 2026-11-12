@@ -2,6 +2,11 @@
 %% One httpc front door for provider transports: inets/ssl started per call,
 %% verified TLS with SNI derived from the URL for https, plain for http.
 %% Callers keep their own status matching and error strings.
+%%
+%% httpc reaches a host over IPv4 only unless told otherwise, so a name that
+%% resolves to IPv6 alone fails with nxdomain. started/0 sets inet6fb4: IPv6
+%% first, IPv4 when that fails. Streaming requests race both families in
+%% albedo_openai_transport instead.
 
 -export([
     get_body/4,
@@ -48,8 +53,7 @@ body_response({error, Reason}) ->
     {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}.
 
 request(Method, Url, Headers, Body, Timeout, Connect) ->
-    _ = application:ensure_all_started(inets),
-    _ = application:ensure_all_started(ssl),
+    started(),
     UrlText = unicode:characters_to_list(Url),
     FormattedHeaders = [{to_list(K), to_list(V)} || {K, V} <- Headers],
     Request =
@@ -88,8 +92,7 @@ failure(What, Status, Body) ->
 %% Where each url redirects to, all asked at once with HEAD and not followed:
 %% the url itself when it does not redirect, fails, or takes past Timeout.
 locations(Urls, Timeout) ->
-    _ = application:ensure_all_started(inets),
-    _ = application:ensure_all_started(ssl),
+    started(),
     Parent = self(),
     Asks = [{spawn(fun() -> Parent ! {self(), location(Url, Timeout)} end), Url} || Url <- Urls],
     Deadline = erlang:monotonic_time(millisecond) + Timeout + 1000,
@@ -118,6 +121,11 @@ location(Url, Timeout) ->
         _ ->
             error
     end.
+
+started() ->
+    _ = application:ensure_all_started(inets),
+    _ = application:ensure_all_started(ssl),
+    ok = httpc:set_options([{ipfamily, inet6fb4}]).
 
 transport(Url) ->
     case uri_string:parse(Url) of
