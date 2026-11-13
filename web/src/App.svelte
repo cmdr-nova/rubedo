@@ -26,6 +26,7 @@
   import Rail from './lib/Rail.svelte';
   import { sessions } from './lib/sessions.svelte';
   import { mcp } from './lib/settings/mcp.svelte';
+  import { settingsNav } from './lib/settingsNav.svelte';
   import { slotOf, type Board } from './lib/board.svelte';
   import Tabs from './lib/Tabs.svelte';
   import { lazy } from './lib/lazy';
@@ -46,7 +47,8 @@
   /** What the palette opens with typed: `>` from ⌘⇧P, for commands only. */
   let paletteStart = $state('');
   let settingsOpen = $state(false);
-  function openSettings() {
+  function openSettings(section?: string) {
+    if (section) settingsNav.request = section;
     if (layout.phone) settingsOpen = true;
     else boards.openSettings();
   }
@@ -95,8 +97,8 @@
 
   $effect(() => localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed'));
 
-  // The MCP store owns sign-ins beyond Settings' lifetime; a reload
-  // mid-sign-in resumes.
+  // The MCP store stays fresh even with Settings closed, so the gear button
+  // can show the servers that need a sign-in; a reload mid-sign-in resumes.
   $effect(() => {
     const stop = mcp.watch();
     mcp.resume();
@@ -453,7 +455,15 @@
       category: 'settings',
       label: 'open',
       hint: shortcut(','),
-      run: openSettings,
+      run: () => openSettings(),
+    },
+    {
+      category: 'settings',
+      label: 'MCP servers',
+      detail: mcp.attention.length
+        ? `${mcp.attention.length} need sign-in`
+        : 'add, edit and sign in',
+      run: () => openSettings('mcp'),
     },
     {
       category: 'usage',
@@ -1088,10 +1098,14 @@
           class="icon"
           class:on={!!boards.board?.windows.settings}
           data-settings-toggle
-          aria-label="Settings"
+          aria-label={mcp.attention.length
+            ? `Settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
+            : 'Settings'}
           aria-pressed={boards.board?.selected === 'settings'}
-          title="Settings ({shortcut(',')})"
-          onclick={openSettings}
+          title={mcp.attention.length
+            ? `Settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
+            : `Settings (${shortcut(',')})`}
+          onclick={() => openSettings()}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
             ><path
@@ -1109,6 +1123,9 @@
               stroke-width="1.3"
             /></svg
           >
+          {#if mcp.attention.length}
+            <span class="attention" aria-hidden="true"></span>
+          {/if}
         </button>
       </div>
     </header>
@@ -1311,6 +1328,16 @@
     width: 30px;
     height: 30px;
     padding: 0;
+    position: relative;
+  }
+  .attention {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--danger);
   }
   .about {
     width: 24px;

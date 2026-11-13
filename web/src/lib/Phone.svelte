@@ -3,6 +3,7 @@
   import { layout } from './layout.svelte';
   import SessionPicker from './SessionPicker.svelte';
   import { sessions } from './sessions.svelte';
+  import { mcp } from './settings/mcp.svelte';
 
   // The client on a narrow screen: the session list, or one session's chat
   // filling the screen. A review opens inside the chat.
@@ -320,7 +321,9 @@
       <button
         class="icon"
         data-settings-toggle
-        aria-label="settings"
+        aria-label={mcp.attention.length
+          ? `settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
+          : 'settings'}
         onclick={onsettings}
       >
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
@@ -339,6 +342,9 @@
             stroke-width="1.3"
           /></svg
         >
+        {#if mcp.attention.length}
+          <span class="attention" aria-hidden="true"></span>
+        {/if}
       </button>
     </header>
   {/if}
@@ -457,6 +463,16 @@
     border: 0;
     border-radius: 10px;
     cursor: pointer;
+    position: relative;
+  }
+  .attention {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--danger);
   }
   .icon:active {
     background: var(--hover);

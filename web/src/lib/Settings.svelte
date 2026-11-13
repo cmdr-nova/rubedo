@@ -4,6 +4,7 @@
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
   import McpSettings from './settings/McpSettings.svelte';
   import { mcp } from './settings/mcp.svelte';
+  import { settingsNav } from './settingsNav.svelte';
   import ExtensionsView from './views/ExtensionsView.svelte';
   import { sessions } from './sessions.svelte';
   import WebSearchSettings from './settings/WebSearchSettings.svelte';
@@ -103,6 +104,14 @@
     content?.scrollTo({ top: 0 });
   }
 
+  // Another surface (the palette) can ask to open Settings on a section.
+  $effect(() => {
+    if (settingsNav.request) {
+      choose(settingsNav.request as Section);
+      settingsNav.request = null;
+    }
+  });
+
   export function canClose(): boolean {
     if (saving) return false;
     if (dirty || mcp.formDirty) {
@@ -169,6 +178,12 @@
           onclick={() => choose(section.id)}
         >
           {section.label}
+          {#if section.id === 'mcp' && mcp.attention.length}<span
+              class="count"
+              aria-hidden="true">{mcp.attention.length}</span
+            ><span class="visually-hidden"
+              >, {mcp.attention.length} need sign-in</span
+            >{/if}
           {#if section.id === 'configuration' && configurationDirty}<span
               class="draft"
               aria-label="unsaved changes">●</span
@@ -372,6 +387,24 @@
     margin-left: auto;
     color: var(--accent);
     font-size: 8px;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .count {
+    margin-left: auto;
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--danger);
+    color: var(--surface);
+    font-size: calc(11px * var(--ui-scale));
+    text-align: center;
   }
   /* Sections' sticky footers (Save/Revert) span this padding, so they read it. */
   .content {
