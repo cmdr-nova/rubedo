@@ -96,6 +96,8 @@ pub type State(message) {
     /// The run ended and its end is being committed; it holds the session
     /// until then.
     finishing: Bool,
+    /// Agent close waits for cancellation and durable turn completion.
+    pending_agent_close: Option(message),
     active_submissions: List(Submission),
     sequence: Int,
     events: event_buffer.Buffer,

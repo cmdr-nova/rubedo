@@ -53,6 +53,7 @@ import albedo/harness/cache_fade
 import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/extensions/python/link
 import albedo/harness/location
 import albedo/harness/loop
 import albedo/harness/runtime
@@ -443,6 +444,7 @@ pub type Message {
     automatic: Bool,
   )
   Deleted(Result(Nil, String), Subject(Result(Nil, String)))
+  CloseAgent(Subject(Result(Nil, String)))
   ExpireState(Subject(Bool))
   EvictHistory(Subject(Bool))
   /// Queued behind a handler that dropped a large part of the state. An idle
@@ -632,6 +634,7 @@ pub fn start(
         steering: steering,
         admitting: 0,
         finishing: False,
+        pending_agent_close: None,
         active_submissions: [],
         sequence: 0,
         events: event_buffer.new(),
@@ -1048,6 +1051,83 @@ pub fn rename_profiles(
 
 pub fn close(session: Session) -> Nil {
   actor.call(session, 30_000, Close)
+}
+
+/// Close an agent without deleting its transcript, files or saved namespace.
+/// A timeout leaves cleanup running; the durable closed row blocks new mail.
+pub fn close_agent(session: Session) -> Result(Nil, String) {
+  actor_call.try_call(session, 100_000, CloseAgent)
+  |> result.replace_error(
+    "agent is closed but cleanup is unconfirmed; repeat close to reconcile",
+  )
+  |> result.flatten
+}
+
+/// Save a live kernel before confirmed shutdown, including one whose session
+/// actor was lost. Reattachment must not start a fresh kernel in its place.
+/// Run outside actors: both snapshotting and runtime shutdown can wait.
+pub fn close_agent_kernel(
+  host: runtime.Runtime,
+  home: String,
+  id: String,
+  known: Option(runtime.Session),
+) -> Result(Nil, String) {
+  protect.guarded(fn() {
+    use recorded <- result.try(link.lookup(runtime.ledger(host), id))
+    let known =
+      option.then(known, fn(kernel) {
+        case runtime.alive(kernel) {
+          True -> Some(kernel)
+          False -> None
+        }
+      })
+    case known, recorded {
+      None, Some(record) -> runtime.reattach_session(host, id, record.cwd)
+      _, _ -> Nil
+    }
+    let kernel = case known {
+      Some(kernel) -> Some(kernel)
+      None ->
+        runtime.held_kernels(host)
+        |> list.find(fn(entry) { entry.0 == id })
+        |> result.map(fn(entry) { entry.1 })
+        |> option.from_result
+    }
+    use _ <- result.try(case kernel {
+      Some(kernel) ->
+        case runtime.alive(kernel) {
+          True ->
+            session_namespace.save_state_within(
+              home,
+              id,
+              kernel,
+              session_namespace.close_state_timeout,
+            )
+            |> result.replace(Nil)
+          False -> {
+            use recorded <- result.try(link.lookup(runtime.ledger(host), id))
+            case recorded {
+              None -> Ok(Nil)
+              Some(_) ->
+                Error(
+                  "agent is closed but its kernel owner stopped before saving; repeat close to reconcile",
+                )
+            }
+          }
+        }
+      None -> {
+        use recorded <- result.try(link.lookup(runtime.ledger(host), id))
+        case recorded {
+          Some(_) ->
+            Error(
+              "agent is closed but its recorded kernel could not be attached for saving; repeat close to reconcile",
+            )
+          None -> Ok(Nil)
+        }
+      }
+    })
+    runtime.delete_session(host, id)
+  })
 }
 
 /// Whether this session holds a kernel, and how long since a client last spoke.
@@ -2991,6 +3071,57 @@ fn handle(
       }
       answer(state, reply, claimed)
     }
+    CloseAgent(reply) -> {
+      use <- bool.lazy_guard(
+        state.closing || state.pending_agent_close != None,
+        fn() {
+          answer(
+            state,
+            reply,
+            Error("agent is closed; cleanup is still pending"),
+          )
+        },
+      )
+      use <- bool.lazy_guard(
+        operations.cancel(runtime.ledger(state.host), state.info.id) != Ok(Nil),
+        fn() { answer(state, reply, Error("could not cancel agent inputs")) },
+      )
+      let #(state, _) = stop_waiting(state)
+      use <- bool.lazy_guard(
+        turn.running(state.activity) != None || state.finishing,
+        fn() {
+          actor.continue(
+            session_state.State(
+              ..state,
+              pending_agent_close: Some(CloseAgent(reply)),
+            ),
+          )
+        },
+      )
+      case replacing_kernel(state) || state.booting != None {
+        True -> actor.continue(park(state, CloseAgent(reply)))
+        False -> {
+          let state = session_naming.cancel(state)
+          cancel_side_worker(state)
+          stop_shell_worker(state)
+          let #(home, host, id, kernel, self) = #(
+            state.home,
+            state.host,
+            state.info.id,
+            state.kernel,
+            state.self,
+          )
+          let _ =
+            process.spawn_unlinked(fn() {
+              let stopped = close_agent_kernel(host, home, id, kernel)
+              process.send(self, Deleted(stopped, reply))
+            })
+          actor.continue(
+            session_state.State(..state, closing: True, steering: []),
+          )
+        }
+      }
+    }
     CloseForDeletion(reply) -> {
       let state = withdraw_boot(state)
       let state = session_naming.cancel(state)
@@ -4194,7 +4325,7 @@ fn kernel_opened(
               state
             }
             // Nothing booted, so the restart has only saved variables to drop.
-            RestartKernel(_, _) -> {
+            RestartKernel(_, _) | CloseAgent(_) -> {
               process.send(state.self, work)
               state
             }
@@ -5447,6 +5578,15 @@ fn children_working(host: runtime.Runtime, id: String) -> Bool {
 }
 
 fn start_queued(state: State) -> State {
+  use <- bool.lazy_guard(
+    state.pending_agent_close != None
+      && turn.running(state.activity) == None
+      && !state.finishing,
+    fn() {
+      let _ = option.map(state.pending_agent_close, process.send(state.self, _))
+      session_state.State(..state, pending_agent_close: None)
+    },
+  )
   let state = flush_shell(session_state.State(..state, holding_failure: False))
   case turn.running(state.activity) {
     Some(_) -> state

@@ -2,6 +2,8 @@
 
 import http.client
 import json
+import os
+import signal
 import socket
 import sqlite3
 import tempfile
@@ -17,6 +19,7 @@ from harness import (
     Albedo,
     Provider,
     Reply,
+    alive,
     error,
     exclusive,
     latest_user,
@@ -26,6 +29,7 @@ from harness import (
     text,
 )
 from stream_support import StreamProbe
+from inspect_support import Inspection
 
 
 def wait_for(predicate, timeout=40):
@@ -103,9 +107,9 @@ class AgentsTests(unittest.TestCase):
         # The cached catalog lists a model for the fixture endpoint that no profile names.
         # models.json is daemon-wide, so only the exclusive catalog test writes it.
         def prepare(app):
-            if (
-                self._testMethodName
-                == "test_captured_subtree_deletion_blocks_new_child_admission"
+            if self._testMethodName in (
+                "test_captured_subtree_deletion_blocks_new_child_admission",
+                "test_close_saves_a_kernel_after_its_session_worker_dies",
             ):
                 app.env["ALBEDO_INSPECT"] = "1"
                 return
@@ -131,7 +135,10 @@ class AgentsTests(unittest.TestCase):
             prepare=prepare
             if catalog
             or self._testMethodName
-            == "test_captured_subtree_deletion_blocks_new_child_admission"
+            in (
+                "test_captured_subtree_deletion_blocks_new_child_admission",
+                "test_close_saves_a_kernel_after_its_session_worker_dies",
+            )
             else None,
         )
         self.app.__enter__()
@@ -1649,6 +1656,182 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             "await target.close()",
         )
         self.assertTrue(self.snapshot(peer)["closed"])
+
+    @exclusive
+    def test_close_saves_a_kernel_after_its_session_worker_dies(self) -> None:
+        parent = self.app.session()
+        child = self.spawn(parent)["id"]
+        self.app.idle(child)
+        pid = int(
+            self.execute(
+                child,
+                "import os\n"
+                "survivor = 'saved from orphan'\n"
+                "job = run('sleep', '300')\nawait job.spawning\n"
+                "print(os.getpid())",
+            ).strip()
+        )
+        probe = Inspection(self.app)
+        (self.app.home / "kernels" / f"{child}.state").unlink(missing_ok=True)
+        lookup = f"Call('albedo@daemon@session', live, [<<\"{child}\">>])"
+        probe.evaluate(
+            f"{{some, {{subject, Pid, _}}}} = {lookup}, "
+            "true = Call(erlang, exit, [Pid, kill])"
+        )
+        wait_for(lambda: probe.evaluate(f'io:format("~p", [{lookup}])') == "none")
+        self.assertTrue(alive(pid), "fixture did not retain a live orphan kernel")
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
+            kernel = db.execute(
+                "SELECT kernel FROM kernel_links WHERE session=?", (child,)
+            ).fetchone()[0]
+        # Losing the bridge must not be mistaken for losing detached Python.
+        probe.evaluate(
+            "Owner = Call(erlang, apply, [fun() -> "
+            "[Pid] = [P || P <- processes(), "
+            f'proc_lib:get_label(P) =:= {{albedo_kernel, <<"{kernel}">>}}], '
+            "Pid end, []]), true = Call(erlang, exit, [Owner, kill])"
+        )
+        self.assertTrue(alive(pid), "bridge loss stopped detached Python")
+        self.assertIn(
+            "True",
+            self.execute(
+                parent,
+                f"child = await agents.get({child!r})\nprint(await child.close())",
+            ),
+        )
+        self.assertFalse(alive(pid))
+        self.assertEqual(
+            self.execute(child, "print(survivor)").strip(), "saved from orphan"
+        )
+
+    def test_close_reconciles_a_kernel_that_has_died(self) -> None:
+        parent = self.app.session()
+        child = self.spawn(parent)["id"]
+        self.app.idle(child)
+        pid = int(
+            self.execute(
+                child,
+                "import os\njob = run('sleep', '300')\nawait job.spawning\nprint(os.getpid())",
+            ).strip()
+        )
+        os.kill(pid, signal.SIGKILL)
+        wait_for(lambda: not alive(pid))
+        self.assertIn(
+            "True",
+            self.execute(
+                parent,
+                f"child = await agents.get({child!r})\nprint(await child.close())",
+            ),
+        )
+        self.assertTrue(self.snapshot(child)["closed"])
+
+    def test_close_preserves_streamed_output_when_cancelling_a_turn(self) -> None:
+        parent = self.app.session()
+        child = self.spawn(parent)["id"]
+        self.app.idle(child)
+        pid = int(
+            self.execute(
+                child,
+                "import os\njob = run('sleep', '300')\n"
+                "await job.spawning\nprint(os.getpid())",
+            ).strip()
+        )
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        answer = self.provider.script
+        marker = "wait for close " + operation_id()
+        partial = "unfinished work that close must preserve"
+
+        def events():
+            yield {
+                "id": "close-stream",
+                "choices": [
+                    {"index": 0, "delta": {"role": "assistant", "content": partial}}
+                ],
+            }
+            entered.set()
+            if not release.wait(30):
+                raise AssertionError("close did not release provider fixture")
+
+        def hold(request):
+            if prompt_text(request) == marker:
+                return Reply("text", events=events())
+            return answer(request)
+
+        self.provider.script = hold
+        self.send(child, marker)
+        self.assertTrue(entered.wait(10), "child did not reach provider")
+        wait_for(lambda: partial in json.dumps(self.app.stream_page(child)))
+        output = self.execute(
+            parent,
+            f"child = await agents.get({child!r})\nprint(await child.close())",
+        )
+        self.assertIn("True", output)
+        self.assertFalse(alive(pid))
+        release.set()
+        self.app.idle(child)
+        self.assertTrue(self.snapshot(child)["closed"])
+        self.assertIn(partial, json.dumps(self.app.history(child)))
+
+    def test_close_stops_a_live_kernel_and_its_background_job(self) -> None:
+        parent = self.app.session()
+        child = self.spawn(parent)["id"]
+        self.app.idle(child)
+        pids = json.loads(
+            self.execute(
+                child,
+                "import os, json\n"
+                "survivor = 'saved before close'\n"
+                "job = run('sleep', '300')\n"
+                "process = await job.spawning\n"
+                "print(json.dumps([os.getpid(), process.pid]))",
+            )
+        )
+        self.assertTrue(all(alive(pid) for pid in pids), pids)
+        output = self.execute(
+            parent,
+            f"child = await agents.get({child!r})\n"
+            "print(await child.close())\n"
+            "print(await child.close())",
+        )
+        self.assertEqual(output.strip().splitlines(), ["True", "True"])
+        self.assertFalse([pid for pid in pids if alive(pid)], pids)
+        self.assertTrue(self.snapshot(child)["closed"])
+        self.assertTrue((self.app.home / "kernels" / f"{child}.state").is_file())
+        self.assertEqual(
+            self.execute(child, "print(survivor)").strip(), "saved before close"
+        )
+
+    def test_close_reports_save_failure_and_can_be_repeated(self) -> None:
+        parent = self.app.session()
+        child = self.spawn(parent)["id"]
+        self.app.idle(child)
+        pid = int(
+            self.execute(
+                child,
+                "import os\n"
+                "job = run('sleep', '300')\n"
+                "await job.spawning\n"
+                "print(os.getpid())",
+            ).strip()
+        )
+        target = self.app.home / "kernels" / f"{child}.state"
+        target.mkdir(parents=True, exist_ok=True)
+        output = self.execute(
+            parent,
+            f"child = await agents.get({child!r})\n"
+            "try:\n"
+            "    await child.close()\n"
+            "    print('unexpected success')\n"
+            "except Exception as error:\n"
+            "    print('cleanup failed', error)",
+        )
+        self.assertIn("cleanup failed", output)
+        self.assertTrue(self.snapshot(child)["closed"])
+        self.assertTrue(alive(pid))
+        target.rmdir()
+        self.assertIn("True", self.execute(parent, "print(await child.close())"))
+        self.assertFalse(alive(pid))
 
     def test_root_request_reminds_and_forwards_unreviewed(self):
         sender = self.app.session()

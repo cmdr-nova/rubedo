@@ -178,6 +178,8 @@ class Agent:
 
     async def close(self) -> bool:
         """Done with this child: stop it, keep its messages and files, free its kernel.
+        Returns True after kernel cleanup succeeds. A cleanup error leaves the child
+        closed; repeat close to reconcile. A timeout can leave cleanup pending.
         Its worktree, if any, is kept: remove it with worktrees.remove()."""
         wt = self.worktree
         closed = bool(await _act("agents.close", {"id": self.id}))

@@ -1173,10 +1173,11 @@ fn create_child(
   ))
 }
 
-/// What the registry decided about an agent request. A creation commits in
-/// the requesting process, so the registry never waits on the disk for it.
+/// What the registry decided about an agent request. Creation and cleanup run
+/// in the requesting process so the registry stays responsive.
 pub opaque type AgentPlan {
   Answered(agents.Reply)
+  CloseAgent(runtime.Runtime, String, String, Option(session.Session))
   CreateAgent(
     commit: fn() ->
       Result(#(conversation.Info, Option(identity.Member)), String),
@@ -1223,6 +1224,19 @@ fn run_agent_plan(
 ) -> Result(agents.Reply, String) {
   case plan {
     Answered(reply) -> Ok(reply)
+    CloseAgent(host, home, id, active) -> {
+      use _ <- result.try(case active {
+        Some(active) -> {
+          let outcome = session.close_agent(active)
+          case session.alive(active) {
+            True -> outcome
+            False -> session.close_agent_kernel(host, home, id, None)
+          }
+        }
+        None -> session.close_agent_kernel(host, home, id, None)
+      })
+      Ok(agents.Closed)
+    }
     CreateAgent(commit, letter, reply) -> {
       use #(info, member) <- result.try(commit())
       use _ <- result.try(call(registry, HoldAgent(info, member, _)))
@@ -1296,8 +1310,8 @@ fn agent_op(
       state,
       Ok(Answered(agents.RunningState(bus.is_running(id)))),
     )
-    // The registry never waits on a session: interrupts and releases run in
-    // their own processes, and running state comes from the status cache.
+    // The registry never waits on a session. Interrupts run in their own
+    // processes, and running state comes from the status cache.
     agents.Stop(id) -> {
       let running = bus.is_running(id)
       case worker(id), running {
@@ -1310,27 +1324,25 @@ fn agent_op(
       #(state, Ok(Answered(agents.Stopped(running))))
     }
     agents.Close(id) -> {
-      // Close the durable family row before the asynchronous kernel cleanup.
+      // Close the durable family row before returning a kernel cleanup plan.
       // An in-flight mail admission must observe the closed gate.
       let closed = family.close(runtime.ledger(state.host), id)
       case closed {
         Ok(_) -> {
           bus.closed(id)
-          case worker(id) {
-            Some(active) -> {
-              // Saving the kernel's variables can take a while.
-              process.spawn_unlinked(fn() {
-                let _ = session.interrupt(active)
-                session.release(active)
-              })
-              Nil
-            }
-            None -> Nil
-          }
         }
         Error(_) -> Nil
       }
-      #(state, closed |> result.replace(Answered(agents.Closed)))
+      #(
+        state,
+        closed
+          |> result.replace(CloseAgent(
+            state.host,
+            state.config.home,
+            id,
+            worker(id),
+          )),
+      )
     }
     // The agents seam answers these itself; listing can wait on endpoints,
     // and a restart on the kernel.

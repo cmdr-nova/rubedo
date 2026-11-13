@@ -90,6 +90,15 @@ through the session browser because deletion loses the child's work.
 [`dispatch`](../src/albedo/harness/extensions/agents/extension.gleam) and
 [session lifecycle](sessions.md).
 
+`Agent.close()` marks the family member closed before cleaning up, so new mail
+cannot enter during shutdown. It returns `True` after the kernel and its jobs
+stop. The session saves its namespace before shutdown and keeps the transcript,
+files, and worktree. Saving or shutdown failures raise an error while the family
+member remains closed. A timeout can leave cleanup pending. Repeat close to
+reconcile cleanup, including recorded kernels with no session worker. See
+[`registry.run_agent_plan`](../src/albedo/daemon/registry.gleam) and
+[`session.close_agent`](../src/albedo/daemon/session.gleam).
+
 ## Related pages
 
 - [All topics](README.md)

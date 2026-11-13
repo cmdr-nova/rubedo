@@ -177,6 +177,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     steering: [],
     admitting: 0,
     finishing: False,
+    pending_agent_close: None,
     active_submissions: [],
     sequence: 0,
     events: event_buffer.new(),
