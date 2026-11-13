@@ -61,6 +61,8 @@ pub type CallState {
   Answered
   /// Started by an earlier daemon that never answered: effects unknown.
   Unknown
+  /// The ledger could not record or read the call claim: do not run it.
+  Unavailable
 }
 
 /// The callbacks the erlang port owner persists through, bound to one kernel.
@@ -70,11 +72,12 @@ pub type Link {
     /// acknowledged up to the given seq (0 for nothing) in the same commit;
     /// an execute frame for a model's cell also saves the cell (id, source)
     /// there, so a cell is never saved without the frame that runs it.
-    persist: fn(Int, String, Int, Option(#(String, String))) -> Nil,
+    persist: fn(Int, String, Int, Option(#(String, String))) ->
+      Result(Nil, String),
     ack: fn(Int) -> Nil,
     pending: fn() -> List(#(Int, String)),
     call: fn(String) -> CallState,
-    reply: fn(String, Int, String, Int) -> Nil,
+    reply: fn(String, Int, String, Int) -> Result(Nil, String),
     record: fn(Dynamic) -> Nil,
     forget: fn() -> Result(Nil, String),
     own: fn(String) -> Nil,
@@ -722,13 +725,17 @@ pub fn forget_orphan(
 pub fn bind(storage: store.Store, record: Record) -> Link {
   Link(
     persist: fn(seq, frame, acked, cell) {
-      log(persist(storage, record, seq, frame, acked, cell))
+      let outcome = persist(storage, record, seq, frame, acked, cell)
+      log(outcome)
+      outcome
     },
     ack: fn(upto) { log(ack(storage, record, upto)) },
     pending: fn() { pending(storage, record) },
     call: fn(id) { call(storage, record, id) },
     reply: fn(id, seq, frame, acked) {
-      log(reply(storage, record, id, seq, frame, acked))
+      let outcome = reply(storage, record, id, seq, frame, acked)
+      log(outcome)
+      outcome
     },
     record: fn(fields) { log(identify(storage, record, fields)) },
     forget: fn() { forget(storage, record) },
@@ -892,7 +899,7 @@ pub fn call(storage: store.Store, record: Record, id: String) -> CallState {
     })
   case claimed {
     Ok([_]) -> Fresh
-    Error(_) -> Fresh
+    Error(_) -> Unavailable
     Ok(_) ->
       case
         store.read(
@@ -903,7 +910,8 @@ pub fn call(storage: store.Store, record: Record, id: String) -> CallState {
         )
       {
         Ok([option.Some(_)]) -> Answered
-        _ -> Unknown
+        Ok(_) -> Unknown
+        Error(_) -> Unavailable
       }
   }
 }

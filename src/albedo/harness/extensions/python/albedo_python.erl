@@ -56,6 +56,8 @@
 -export([classify/4, cpu_ms/1]).
 %% pure, for test/harness/cell_claim_test.gleam
 -export([claim_wait/2, late_claim/1]).
+%% for test/harness/kernel_link_test.gleam
+-export([handle_frame/2, host_reply/3]).
 
 -define(PROTOCOL, 1).
 %% Bridge, kernel and plugins, end to end. A kernel that exits fails at once
@@ -871,15 +873,21 @@ loop(S0) ->
     #{port := Port, active := Active} = S,
     receive
         {call, From, Ref, {execute, Id, Data, Timeout, Save}} when Active =:= none ->
-            Timer = albedo_clock:send_after(Timeout, self(), {deadline, Ref}),
-            Caller = monitor(process, From),
             Cell =
                 case Save of
                     {some, Source} -> {some, {Id, Source}};
                     none -> none
                 end,
-            S1 = (send_encoded(Data, S, Cell))#{active => {From, Ref, Timer, Caller, Id}},
-            loop(starting(Id, Data, Timeout, S1));
+            case send_encoded(Data, S, Cell) of
+                {ok, S1} ->
+                    Timer = albedo_clock:send_after(Timeout, self(), {deadline, Ref}),
+                    Caller = monitor(process, From),
+                    S2 = S1#{active => {From, Ref, Timer, Caller, Id}},
+                    loop(starting(Id, Data, Timeout, S2));
+                {error, Reason, S1} ->
+                    From ! {Ref, {error, persistence_error(Reason)}},
+                    loop(S1)
+            end;
         {call, From, Ref, {execute, _, _, _, _}} ->
             From ! {Ref, {error, busy}},
             loop(S);
@@ -908,16 +916,22 @@ loop(S0) ->
                             From ! {Ref, {error, <<"kernel is unreachable">>}},
                             loop(S);
                         _ ->
-                            Timer = albedo_clock:send_after(
-                                ?REMOTE_STOP_TIMEOUT, self(), {stop_timeout, Id, Ref}
-                            ),
-                            Caller = monitor(process, From),
-                            Stopping = maps:get(stopping, S, #{}),
-                            Waiters = maps:get(Id, Stopping, []),
-                            S1 = send(#{type => <<"job_stop">>, id => Id}, S),
-                            loop(S1#{
-                                stopping => Stopping#{Id => [{From, Ref, Timer, Caller} | Waiters]}
-                            })
+                            case send(#{type => <<"job_stop">>, id => Id}, S) of
+                                {ok, S1} ->
+                                    Timer = albedo_clock:send_after(
+                                        ?REMOTE_STOP_TIMEOUT, self(), {stop_timeout, Id, Ref}
+                                    ),
+                                    Caller = monitor(process, From),
+                                    Stopping = maps:get(stopping, S, #{}),
+                                    Waiters = maps:get(Id, Stopping, []),
+                                    loop(S1#{
+                                        stopping =>
+                                            Stopping#{Id => [{From, Ref, Timer, Caller} | Waiters]}
+                                    });
+                                {error, Reason, S1} ->
+                                    From ! {Ref, {error, persistence_error(Reason)}},
+                                    loop(S1)
+                            end
                     end;
                 Group ->
                     Reply = verdict(
@@ -943,9 +957,14 @@ loop(S0) ->
         {call, From, Ref, {ask, Kind, Fields, Timeout}} ->
             %% The caller is not monitored: a dead caller only costs a reply nobody reads.
             Rid = <<"ask-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
-            Timer = albedo_clock:send_after(Timeout, self(), {ask_timeout, Rid}),
-            S1 = send(Fields#{type => Kind, id => Rid}, S),
-            loop(S1#{asking => (maps:get(asking, S1, #{}))#{Rid => {From, Ref, Timer}}});
+            case send(Fields#{type => Kind, id => Rid}, S) of
+                {ok, S1} ->
+                    Timer = albedo_clock:send_after(Timeout, self(), {ask_timeout, Rid}),
+                    loop(S1#{asking => (maps:get(asking, S1, #{}))#{Rid => {From, Ref, Timer}}});
+                {error, Reason, S1} ->
+                    From ! {Ref, {error, persistence_error(Reason)}},
+                    loop(S1)
+            end;
         {call, From, Ref, {rebind, Host}} when is_function(Host, 2) ->
             From ! {Ref, {ok, nil}},
             loop(S#{host => Host});
@@ -1567,6 +1586,15 @@ handle_frame(#{<<"type">> := <<"call">>, <<"id">> := Id} = Message, S0 = #{calls
                         ),
                         S
                     );
+                unavailable ->
+                    host_reply(
+                        Id,
+                        host_error(
+                            <<"unavailable">>,
+                            <<"the kernel ledger is unavailable; could not verify call state">>
+                        ),
+                        S
+                    );
                 fresh ->
                     handle_call(Id, Message, false, S)
             end
@@ -1677,18 +1705,24 @@ host_reply(Id, Reply, S = #{calls := Calls, out := Out}) ->
         Reply,
         <<"}">>
     ]),
-    case maps:get(Id, Calls, false) of
-        %% Lost with the daemon, it is answered again when the kernel resends.
-        true -> ok;
-        false -> link_reply(S, Id, Seq, Frame)
-    end,
-    write_envelope(S, Seq, Frame),
-    S#{
-        calls => maps:remove(Id, Calls),
-        out => Seq,
-        acked => maps:get(in, S),
-        kdropped => maps:get(kack, S)
-    }.
+    Persisted =
+        case maps:get(Id, Calls, false) of
+            %% Lost with the daemon, it is answered again when the kernel resends.
+            true -> ok;
+            false -> link_reply(S, Id, Seq, Frame)
+        end,
+    case Persisted of
+        ok ->
+            write_envelope(S, Seq, Frame),
+            S#{
+                calls => maps:remove(Id, Calls),
+                out => Seq,
+                acked => maps:get(in, S),
+                kdropped => maps:get(kack, S)
+            };
+        {error, _} ->
+            S#{calls => maps:remove(Id, Calls)}
+    end.
 
 %% One host call's reply, with the fixed fallback when the host itself fails to answer.
 host_call(Host, Method, Args) ->
@@ -1769,9 +1803,13 @@ send_encoded(Frame, S) -> send_encoded(Frame, S, none).
 
 send_encoded(Frame, S = #{out := Out}, Cell) ->
     Seq = Out + 1,
-    link_persist(S, Seq, Frame, Cell),
-    write_envelope(S, Seq, Frame),
-    S#{out => Seq, acked => maps:get(in, S), kdropped => maps:get(kack, S)}.
+    case link_persist(S, Seq, Frame, Cell) of
+        ok ->
+            write_envelope(S, Seq, Frame),
+            {ok, S#{out => Seq, acked => maps:get(in, S), kdropped => maps:get(kack, S)}};
+        {error, Reason} ->
+            {error, Reason, S}
+    end.
 
 write_envelope(S = #{in := In}, Seq, Frame) ->
     write(S, [
@@ -1791,7 +1829,7 @@ interrupt_active(S = #{active := none}, _) ->
     S;
 interrupt_active(S = #{active := {_, Ref, _, _, Id}}, Reason) ->
     albedo_clock:send_after(2000, self(), {kill, Ref}),
-    send(#{type => <<"interrupt">>, id => Id, reason => Reason}, S).
+    send_best_effort(#{type => <<"interrupt">>, id => Id, reason => Reason}, S).
 
 answer_detached(S = #{active := {From, Ref, Timer, Caller, _}}) ->
     erlang:cancel_timer(Timer),
@@ -1908,7 +1946,7 @@ backstop(Id, Token, S = #{running := Running, port := Port}) ->
             S;
         #{Id := #{timer := Token}} ->
             albedo_clock:send_after(?BACKSTOP_KILL_MS, self(), {backstop_kill, Id, Token}),
-            send(#{type => <<"interrupt">>, id => Id, reason => <<"deadline">>}, S);
+            send_best_effort(#{type => <<"interrupt">>, id => Id, reason => <<"deadline">>}, S);
         _ ->
             S
     end.
@@ -2373,11 +2411,11 @@ remove_stop_caller(Caller, S) ->
             {found, S#{stopping => NewStopping}}
     end.
 
-%% The Gleam link: the durable outbox and host-call ledger. A storage failure
-%% is logged and never stops the kernel; the frame still goes out. Once the
-%% store is gone (its owner died) there is nothing left to record.
+%% The Gleam link: the durable outbox and host-call ledger. Call claims and
+%% outbound frame/reply persistence propagate failures so callers never execute
+%% or transmit under a false durable-write assumption.
 link_persist(S = #{link := {link, Persist, _, _, _, _, _, _, _, _, _}}, Seq, Frame, Cell) ->
-    guarded(S, fun() -> Persist(Seq, Frame, undropped(S), Cell) end).
+    persisted(guarded(S, fun() -> Persist(Seq, Frame, undropped(S), Cell) end)).
 link_ack(S = #{link := {link, _, Ack, _, _, _, _, _, _, _, _}}, Upto) ->
     guarded(S, fun() -> Ack(Upto) end).
 link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _, _}}) ->
@@ -2387,11 +2425,29 @@ link_pending(S = #{link := {link, _, _, Pending, _, _, _, _, _, _, _}}) ->
     end.
 link_call(S = #{link := {link, _, _, _, Call, _, _, _, _, _, _}}, Id) ->
     case guarded(S, fun() -> Call(Id) end) of
-        State when State =:= fresh; State =:= answered; State =:= unknown -> State;
-        _ -> fresh
+        State when State =:= fresh; State =:= answered; State =:= unknown; State =:= unavailable ->
+            State;
+        _ ->
+            unavailable
     end.
 link_reply(S = #{link := {link, _, _, _, _, Reply, _, _, _, _, _}}, Id, Seq, Frame) ->
-    guarded(S, fun() -> Reply(Id, Seq, Frame, undropped(S)) end).
+    persisted(guarded(S, fun() -> Reply(Id, Seq, Frame, undropped(S)) end)).
+
+persisted({ok, _}) -> ok;
+persisted(ok) -> ok;
+persisted({error, Reason}) -> {error, Reason};
+persisted(_) -> {error, <<"kernel ledger is unavailable">>}.
+
+persistence_error(Reason) when is_binary(Reason), Reason =/= <<>> ->
+    <<"kernel ledger persistence failed: ", Reason/binary>>;
+persistence_error(_) ->
+    <<"kernel ledger persistence failed">>.
+
+send_best_effort(Message, S) ->
+    case send(Message, S) of
+        {ok, S1} -> S1;
+        {error, _, S1} -> S1
+    end.
 %% The acknowledgment the outbox has not applied yet, or 0.
 undropped(#{kack := Ack, kdropped := Dropped}) when Ack > Dropped -> Ack;
 undropped(_) -> 0.
@@ -2428,7 +2484,7 @@ shutdown_state(S = #{target := Target}, TermMs, KillMs) ->
     S1 =
         case S of
             #{port := none} -> S;
-            _ -> send(#{type => <<"shutdown">>}, S)
+            _ -> send_best_effort(#{type => <<"shutdown">>}, S)
         end,
     Jobs = maps:get(groups, S1),
     {Settled, ShutdownJobs} =

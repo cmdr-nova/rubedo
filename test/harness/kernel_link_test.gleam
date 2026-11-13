@@ -88,3 +88,46 @@ pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test()
   link.lost(ledger, "s") |> should.equal([])
   store.close(ledger)
 }
+
+@external(erlang, "albedo_kernel_link_persistence_support", "failed_claim_does_not_execute_host_call")
+fn failed_claim_does_not_execute_host_call() -> Nil
+
+@external(erlang, "albedo_kernel_link_persistence_support", "failed_reply_persistence_does_not_advance_out_or_rerun_effect")
+fn failed_reply_persistence_does_not_advance_out_or_rerun_effect() -> Nil
+
+@external(erlang, "albedo_kernel_link_persistence_support", "failed_execute_persistence_returns_error_without_advancing_out")
+fn failed_execute_persistence_returns_error_without_advancing_out() -> Nil
+
+pub fn failed_claim_and_persistence_return_unavailable_or_error_test() -> Nil {
+  let #(ledger, record) = recorded()
+  let bound = link.bind(ledger, record)
+  let assert Ok(_) =
+    store.query(ledger, fn(db) {
+      let _ =
+        store.exec(
+          db,
+          "CREATE TRIGGER fail_calls BEFORE INSERT ON kernel_calls BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+      store.exec(
+        db,
+        "CREATE TRIGGER fail_outbox BEFORE INSERT ON kernel_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+      )
+    })
+  link.call(ledger, record, "c1") |> should.equal(link.Unavailable)
+  bound.call("c1") |> should.equal(link.Unavailable)
+  let assert Error(_) = bound.persist(1, "{}", 0, option.None)
+  let assert Error(_) = bound.reply("c1", 1, "{}", 0)
+  store.close(ledger)
+}
+
+pub fn failed_claim_does_not_execute_host_call_test() -> Nil {
+  failed_claim_does_not_execute_host_call()
+}
+
+pub fn failed_reply_persistence_does_not_advance_out_or_rerun_effect_test() -> Nil {
+  failed_reply_persistence_does_not_advance_out_or_rerun_effect()
+}
+
+pub fn failed_execute_persistence_returns_error_without_advancing_out_test() -> Nil {
+  failed_execute_persistence_returns_error_without_advancing_out()
+}
