@@ -6,6 +6,7 @@
     jsonField,
     loadedIn,
     madeIn,
+    picturesOf,
     type Block,
     type Displayed,
     type Made,
@@ -77,6 +78,7 @@
   const tools = $derived(
     steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : [])),
   );
+  const pictures = $derived(tools.flatMap(picturesOf));
   const summary = $derived(
     summarize(
       steps.flatMap((step): Step[] => {
@@ -322,9 +324,48 @@
       {/each}
     </div>
   {/if}
+  {#if pictures.length}
+    <div class="pictures">
+      {#each pictures as picture, index (index)}
+        <a
+          href={picture.src}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Tool image #{index + 1}"
+        >
+          <img
+            src={picture.src}
+            alt="Tool image #{index + 1}"
+            width={picture.width}
+            height={picture.height}
+            loading="lazy"
+          />
+        </a>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
+  .pictures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .pictures a {
+    display: block;
+    max-width: 100%;
+    line-height: 0;
+  }
+  .pictures img {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 360px;
+    object-fit: contain;
+    border-radius: 10px;
+  }
   .summary {
     display: flex;
     align-items: center;

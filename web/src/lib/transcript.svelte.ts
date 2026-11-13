@@ -249,8 +249,8 @@ interface Pending {
   error?: string;
 }
 
-/** The images a user entry carries; the daemon serves each under its reference. */
-const picturesOf = perEntry((entry: HistoryEntry): Picture[] =>
+/** The images an entry carries; the daemon serves each under its reference. */
+export const picturesOf = perEntry((entry: HistoryEntry): Picture[] =>
   entry.content.flatMap((part) =>
     part.kind === 'image' && part.image.reference
       ? [

@@ -100,6 +100,11 @@ bytes can expire while the history remains. See
 [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 [uploaded-file rules](contributing.md#handle-uploaded-files).
 
+[`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) also renders images
+from tool results, including `show_image`, using their history image references.
+These previews remain visible when tool details collapse. Selecting a preview
+opens the referenced image in a new tab.
+
 ## Context controls
 
 [`ContextChip.svelte`](../web/src/lib/chat/ContextChip.svelte) owns the chat's
