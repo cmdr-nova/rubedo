@@ -415,6 +415,78 @@ pub fn failed_reload_preparation_keeps_desired_and_loaded_test() -> Nil {
   cleanup_workspace(workspace)
 }
 
+/// Composition-level cleanup also has to prevent runtime publication. A later
+/// refusal must close the already adopted resource and the not-yet-adopted
+/// resource, settle the request, and leave the session able to prepare again.
+/// E2E cannot install a plugin that refuses this exact handoff.
+pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let refuser =
+    extension.Extension(
+      "refuser",
+      "refuses runtime adoption",
+      [],
+      [
+        extension.OwnedManagedPlugin(fn(owner, _, _, _) {
+          use started <- result.map(
+            worker.start(owner, serve, 5000)
+            |> result.replace_error("the owned worker did not start"),
+          )
+          let assert Ok(resource) = process.subject_owner(started.inbox)
+          process.send(notes, Started("refuser", process.self(), resource))
+          Some(extension.owned(
+            extension.empty(),
+            fn() { Error("adoption refused") },
+            started.close,
+          ))
+        }),
+      ],
+      extension.no_initialise,
+    )
+  let host =
+    killable_host(
+      [owned("first", notes, None), refuser, owned("last", notes, None)],
+      ["first", "refuser", "last"],
+    )
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let assert Ok(_) = store.query(runtime.ledger(host), link.apply)
+  session_fixture.create(host, "partial-adoption", workspace)
+  let reply = process.new_subject()
+  prepare_async(host, "partial-adoption", workspace, reply)
+  let assert #("first", preparer, first) = await_started(notes)
+  let assert #("refuser", _, refuser_resource) = await_started(notes)
+  let assert #("last", _, last) = await_started(notes)
+  let assert Ok(Error(_)) = process.receive(reply, 10_000)
+  await_down(preparer)
+  await_down(first)
+  await_down(refuser_resource)
+  await_down(last)
+  let assert Ok(loaded) =
+    runtime.observe_loaded(host, "partial-adoption", waiting: 5000)
+  loaded.loaded_revision |> should.equal(None)
+  loaded.kernel |> should.equal(None)
+  process.receive(reply, 0) |> should.equal(Error(Nil))
+  let assert Ok(_) =
+    selection.record(
+      runtime.ledger(host),
+      "partial-adoption",
+      selection.SetSession("refuser", False),
+    )
+  prepare_async(host, "partial-adoption", workspace, reply)
+  let assert #("first", _, replacement_first) = await_started(notes)
+  let assert #("last", _, replacement_last) = await_started(notes)
+  let assert Ok(Ok(prepared)) = process.receive(reply, 10_000)
+  runtime.tools(prepared)
+  |> list.map(fn(item) { item.name })
+  |> should.equal(["first", "last"])
+  process.is_alive(replacement_first) |> should.be_true
+  process.is_alive(replacement_last) |> should.be_true
+  runtime.stop(host)
+  await_down(replacement_first)
+  await_down(replacement_last)
+}
+
 /// The reload application worker is killed while its rebind waits on the
 /// kernel. The adopted candidate becomes the loaded composition, the old
 /// kernel is stopped and recorded as stopped, and the old composition is
