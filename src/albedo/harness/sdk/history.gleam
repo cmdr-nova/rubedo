@@ -349,7 +349,7 @@ fn fold_source_pages(
       let read = fn(hash) { images.read(db, hash) }
       use rows <- result.try(store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT 128",
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT 128",
         [sqlight.text(snapshot.session), sqlight.int(after), sqlight.int(upper)],
         transcript_codec.source_row(),
       ))

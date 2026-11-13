@@ -1,10 +1,12 @@
 """Durable transcript content, checkpoint forks, and retained execution traces."""
 
 import json
+import re
+import sqlite3
 import urllib.error
 import urllib.parse
 
-from harness import Reply, exclusive, operation_id
+from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
 
 from integration_support import IntegrationScenario
 
@@ -536,3 +538,130 @@ class HistoryContentTests(IntegrationScenario):
                 ) as response:
                     self.assertEqual(json.load(response)["state"], "complete")
                 self.assertEqual(retained_trace(), trace)
+
+    def test_model_requests_and_transcript_read_include_utc_timestamps(self):
+        def script(request):
+            items = request.get("input", [])
+            if items and items[-1].get("type") == "function_call_output":
+                return text("done")
+            return python("print(await transcript.read(1))")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            self.send(app, session, "first stamped turn")
+            turn1 = list(provider.requests)
+            self.assertGreaterEqual(len(turn1), 2)
+            second_inputs = turn1[1]["request"]["input"]
+            first_user = next(
+                item["content"]
+                for item in second_inputs
+                if item.get("role") == "user"
+                and "first stamped turn" in str(item.get("content"))
+            )
+            self.assertRegex(
+                first_user,
+                r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]\nfirst stamped turn$",
+            )
+            tool_out = next(
+                item["output"]
+                for item in second_inputs
+                if item.get("type") == "function_call_output"
+            )
+            header, stdout = tool_out.split("\n", 1)
+            parsed = json.loads(header)
+            self.assertRegex(parsed["at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+            self.assertRegex(
+                stdout, r"\[row #\d+ · \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]"
+            )
+            for item in second_inputs:
+                if item.get("role") == "assistant":
+                    self.assertFalse(
+                        re.match(
+                            r"^\[\d{4}-\d{2}-\d{2}T",
+                            str(item.get("content", "")),
+                        )
+                    )
+
+            # Reloaded history on the next turn reproduces the exact same timestamps.
+            next_start = len(provider.requests)
+            self.send(app, session, "second stamped turn")
+            turn2_inputs = provider.requests[next_start]["request"]["input"]
+            reloaded_user = next(
+                item["content"]
+                for item in turn2_inputs
+                if item.get("role") == "user"
+                and "first stamped turn" in str(item.get("content"))
+            )
+            reloaded_tool = next(
+                item["output"]
+                for item in turn2_inputs
+                if item.get("type") == "function_call_output"
+            )
+            self.assertEqual(reloaded_user, first_user)
+            self.assertEqual(reloaded_tool, tool_out)
+
+    @exclusive
+    def test_pre_upgrade_unstamped_rows_keep_prefix_while_new_turns_stamp(self):
+        def script(request):
+            items = request.get("input", [])
+            if items and items[-1].get("type") == "function_call_output":
+                return text("done")
+            return python("print(await transcript.read(1))")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            self.send(app, session, "pre-upgrade prompt")
+
+            def mark_pre_upgrade(_app):
+                with sqlite3.connect(app.home / "albedo.sqlite") as db:
+                    db.execute(
+                        "UPDATE transcript SET stamped = 0 WHERE session = ?",
+                        (session,),
+                    )
+
+            app.restart(prepare=mark_pre_upgrade)
+            start = len(provider.requests)
+            self.send(app, session, "post-upgrade prompt")
+            turn2_inputs = provider.requests[start]["request"]["input"]
+            legacy_user = next(
+                item["content"]
+                for item in turn2_inputs
+                if item.get("role") == "user"
+                and "pre-upgrade prompt" in str(item.get("content"))
+            )
+            self.assertEqual(legacy_user, "pre-upgrade prompt")
+            legacy_tool = next(
+                item["output"]
+                for item in turn2_inputs
+                if item.get("type") == "function_call_output"
+            )
+            legacy_header, _ = legacy_tool.split("\n", 1)
+            self.assertNotIn("at", json.loads(legacy_header))
+            new_user = next(
+                item["content"]
+                for item in turn2_inputs
+                if item.get("role") == "user"
+                and "post-upgrade prompt" in str(item.get("content"))
+            )
+            self.assertRegex(
+                new_user,
+                r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]\npost-upgrade prompt$",
+            )
+            turn2_outs = [
+                item["output"]
+                for item in provider.requests[start + 1]["request"]["input"]
+                if item.get("type") == "function_call_output"
+            ]
+            turn2_header, turn2_stdout = turn2_outs[-1].split("\n", 1)
+            self.assertRegex(
+                json.loads(turn2_header)["at"],
+                r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$",
+            )
+            self.assertRegex(
+                turn2_stdout,
+                r"\[row #1 · \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]\\n\[user\]\\npre-upgrade prompt",
+            )

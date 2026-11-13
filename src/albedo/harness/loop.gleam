@@ -46,7 +46,7 @@ pub type Selection {
     effort: Option(String),
     profile: String,
     upstream: extension.Upstream,
-    inputs: List(types.Input),
+    inputs: List(transcript.Entry),
   )
 }
 
@@ -80,7 +80,7 @@ pub type Loop {
       conversation.Follow,
     ) -> Result(#(Int, Option(Int)), String),
     /// Appends image fit rows ahead of the request that needs them.
-    commit_fits: fn(List(transcript.ImageFit)) -> Result(Nil, String),
+    commit_fits: fn(List(transcript.ImageFit)) -> Result(Int, String),
     record_context: fn(
       String,
       types.Protocol,
@@ -88,7 +88,7 @@ pub type Loop {
       Option(compaction.Observation),
       Bool,
     ) -> Nil,
-    drain_steering: fn() -> Result(List(types.Input), String),
+    drain_steering: fn() -> Result(#(Int, List(types.Input)), String),
     /// Reports the pin's compaction baseline (`Some`) or that compaction
     /// replaced the history the pinned prompt was cached with (`None`).
     report_pin: fn(Option(Int)) -> Nil,
@@ -112,7 +112,7 @@ pub type Loop {
     /// Commits what a provider attempt that failed for this reason streamed,
     /// with a note to continue from it, and answers what it wrote: nothing
     /// when the attempt showed nothing.
-    salvage: fn(String) -> Result(List(types.Input), String),
+    salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
     /// Attempts this step already spent on streams that broke after showing
     /// output; its next call counts its retries on from them.
     spent: Int,
@@ -238,7 +238,7 @@ fn limit_sent(
 pub fn run(
   state: Loop,
   id: String,
-  inputs: List(types.Input),
+  inputs: List(transcript.Entry),
   step: Int,
 ) -> Result(Nil, String) {
   use _ <- result.try(checkpoint(state))
@@ -275,7 +275,7 @@ pub fn run(
 /// compaction projection still match. This also works after a daemon restart.
 fn restored_usage(
   state: Loop,
-  inputs: List(types.Input),
+  inputs: List(transcript.Entry),
 ) -> Option(ReportedUsage) {
   let restored = {
     use last <- result.try(
@@ -346,12 +346,13 @@ fn restored_usage(
 fn converse(
   state: Loop,
   id: String,
-  inputs: List(types.Input),
+  inputs: List(transcript.Entry),
   step: Int,
 ) -> Result(Nil, String) {
   use inputs <- result.try(fit_history(state, inputs))
-  let original = list.reverse(inputs)
-  use prepared <- result.try(prepare(state, original, False))
+  let original_entries = list.reverse(inputs)
+  let original = list.map(original_entries, fn(entry) { entry.input })
+  use prepared <- result.try(prepare(state, original_entries, False))
   let #(state, history) = settle_pin(state, original, prepared.inputs)
   case state.pin {
     Unpinned ->
@@ -361,7 +362,9 @@ fn converse(
     Pinned(..) -> Nil
   }
   let state = warn_small(state, prepared.observation)
-  let request = request(state, request_prompt(state), history)
+  let history_entries = match_entries(original_entries, history)
+  let request = request(state, request_prompt(state), history_entries)
+  let prefix_original = request_entries(original_entries, state.upstream.images)
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -376,12 +379,12 @@ fn converse(
     state.publish,
     state.progress_delta,
   )
-  let answer = fn(request: types.Request, original: List(types.Input)) {
+  let answer = fn(request: types.Request) {
     call(
       call_context(state),
       requests.Turn,
       request,
-      request_prefix(request, original, prepared.observation),
+      request_prefix(request, prefix_original, prepared.observation),
       publish,
       fn(event) {
         case
@@ -411,7 +414,7 @@ fn converse(
     )
     |> result.map_error(describe(state.upstream, state.model, _))
   }
-  use called <- result.try(answer(request, original))
+  use called <- result.try(answer(request))
   use answered <- go_on(state, id, inputs, step, called)
   // A turn that ends with neither a reply nor a call left the user nothing.
   // Sending the same request again buys another full reasoning pass that
@@ -429,7 +432,6 @@ fn converse(
                 ..request,
                 input: list.append(request.input, [nudge]),
               ),
-              list.append(original, [nudge]),
             )
         }
       }
@@ -461,7 +463,7 @@ fn converse(
   let replay = list.map(turn.output, types.Replay)
   // The request row learns the seq of the row it produced, and the session
   // its usage, in the response's own commit.
-  use _ <- result.try(state.commit(
+  use #(replay_ts, _) <- result.try(state.commit(
     replay,
     case turn.tool_calls {
       [] -> session_info.Idle
@@ -479,6 +481,7 @@ fn converse(
       },
     ),
   ))
+  let replay_entries = stamped_entries(replay, Some(replay_ts))
   let speechless_turn = speechless(turn) && !state.allow_empty_reply()
   let state =
     Loop(
@@ -498,7 +501,8 @@ fn converse(
           Error(speechless_message(state.model))
         types.Complete -> {
           use held <- result.try(stopping(state, turn.output))
-          use steering <- result.try(state.drain_steering())
+          use #(steer_ts, steering) <- result.try(state.drain_steering())
+          let steering = stamped_entries(steering, Some(steer_ts))
           case held, steering {
             [], [] -> Ok(Nil)
             _, _ -> {
@@ -509,7 +513,7 @@ fn converse(
               run(
                 state,
                 id,
-                unshift(inputs, [replay, held, steering]),
+                unshift(inputs, [replay_entries, held, steering]),
                 step + 1,
               )
             }
@@ -547,8 +551,9 @@ fn converse(
           repeating(repeated),
         )
       let state = Loop(..state, repeats:)
-      use _ <- result.try(commit_hooked(state, added, session_info.Tool))
-      use steering <- result.try(state.drain_steering())
+      use added <- result.try(commit_hooked(state, added, session_info.Tool))
+      use #(steer_ts, steering) <- result.try(state.drain_steering())
+      let steering = stamped_entries(steering, Some(steer_ts))
       use _ <- result.try(state.commit(
         [],
         session_info.Model,
@@ -560,7 +565,8 @@ fn converse(
         state,
         id,
         unshift(inputs, [
-          list.map(replay, projection.elide_degenerate),
+          list.map(replay, projection.elide_degenerate)
+            |> stamped_entries(Some(replay_ts)),
           results,
           added,
           steering,
@@ -601,18 +607,27 @@ fn speechless(turn: types.Turn) -> Bool {
 /// the transcript carries the same copies.
 fn fit_history(
   state: Loop,
-  inputs: List(types.Input),
-) -> Result(List(types.Input), String) {
+  inputs: List(transcript.Entry),
+) -> Result(List(transcript.Entry), String) {
   use fits <- result.try(image_fit.needed(
     state.upstream.images,
-    list.reverse(inputs),
+    inputs |> list.reverse |> list.map(fn(entry) { entry.input }),
   ))
   case fits {
     [] -> Ok(inputs)
     _ -> {
-      use _ <- result.try(state.commit_fits(fits))
-      let notes = list.map(fits, fn(fit) { types.User(fit.note) })
-      list.map(inputs, fn(input) { list.fold(fits, input, image_fit.apply) })
+      use timestamp <- result.try(state.commit_fits(fits))
+      let notes =
+        fits
+        |> list.map(fn(fit) { types.User(fit.note) })
+        |> stamped_entries(Some(timestamp))
+      inputs
+      |> list.map(fn(entry) {
+        transcript.Entry(
+          ..entry,
+          input: list.fold(fits, entry.input, image_fit.apply),
+        )
+      })
       |> list.append(list.reverse(notes), _)
       |> Ok
     }
@@ -621,11 +636,15 @@ fn fit_history(
 
 /// Force the session's selected strategy without sending an ordinary assistant turn.
 /// The durable transcript remains unchanged; the next request uses the saved projection.
-pub fn compact(state: Loop, inputs: List(types.Input)) -> Result(Nil, String) {
+pub fn compact(
+  state: Loop,
+  inputs: List(transcript.Entry),
+) -> Result(Nil, String) {
   use _ <- result.try(checkpoint(state))
   // `inputs` accumulates newest-first; strategies read chronological history.
-  let original = list.reverse(inputs)
-  use prepared <- result.try(prepare(state, original, True))
+  let original_entries = list.reverse(inputs)
+  let original = list.map(original_entries, fn(entry) { entry.input })
+  use prepared <- result.try(prepare(state, original_entries, True))
   let history = prepared.inputs
   // The projection keeps a verbatim tail, so everything before the shared
   // suffix is what the strategy's replacement stands in for.
@@ -659,7 +678,8 @@ pub fn compact(state: Loop, inputs: List(types.Input)) -> Result(Nil, String) {
     False -> request_prompt(state)
   }
   // A forced compaction keeps the default options; an ordinary turn sets effort.
-  let compacted = request(state, prompt, history)
+  let compacted =
+    request(state, prompt, match_entries(original_entries, history))
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -680,15 +700,17 @@ pub fn compact(state: Loop, inputs: List(types.Input)) -> Result(Nil, String) {
 /// rewind removes. `extra` is the user's own wish for what it should keep.
 pub fn summarize_branch(
   state: Loop,
-  inputs: List(types.Input),
+  inputs: List(transcript.Entry),
   extra: Option(String),
 ) -> Result(String, String) {
+  let chronological = list.reverse(inputs)
   summarize(
     state,
+    chronological,
     compaction.SummaryRequest(
       state.model,
       None,
-      list.reverse(inputs),
+      list.map(chronological, fn(entry) { entry.input }),
       4096,
       case extra {
         Some(wish) ->
@@ -773,7 +795,7 @@ fn run_tool(
   output_index: Int,
   call: types.ToolCall,
 ) -> Result(
-  #(types.Input, List(types.Input), Result(repetition.Cell, Nil)),
+  #(transcript.Entry, List(types.Input), Result(repetition.Cell, Nil)),
   String,
 ) {
   let progress_id =
@@ -792,7 +814,7 @@ fn run_tool(
       // racing with that commit must not snapshot the just-finished call.
       state.progress_finish(progress_id)
       use Invoked(call, output, failed, added, halt) <- result.try(invoked)
-      use #(_, position) <- result.try(state.commit(
+      use #(timestamp, position) <- result.try(state.commit(
         [output],
         session_info.Tool,
         None,
@@ -829,7 +851,20 @@ fn run_tool(
       }
       case halt {
         Some(reason) -> Error("stopped by a hook: " <> reason)
-        None -> Ok(#(output, added, ran_cell(call, saved)))
+        None ->
+          Ok(#(
+            transcript.Entry(
+              output,
+              Some(timestamp),
+              None,
+              None,
+              None,
+              None,
+              True,
+            ),
+            added,
+            ran_cell(call, saved),
+          ))
       }
     }
   }
@@ -972,12 +1007,12 @@ fn commit_hooked(
   state: Loop,
   inputs: List(types.Input),
   stage: conversation.Stage,
-) -> Result(Nil, String) {
+) -> Result(List(transcript.Entry), String) {
   case inputs {
-    [] -> Ok(Nil)
+    [] -> Ok([])
     _ ->
       state.commit(inputs, stage, None, None, conversation.no_follow)
-      |> result.replace(Nil)
+      |> result.map(fn(committed) { stamped_entries(inputs, Some(committed.0)) })
   }
 }
 
@@ -987,11 +1022,13 @@ fn commit_hooked(
 /// hook saw it, so it stays in the transcript.
 fn prompted(
   state: Loop,
-  inputs: List(types.Input),
+  inputs: List(transcript.Entry),
   step: Int,
-) -> Result(Option(List(types.Input)), String) {
+) -> Result(Option(List(transcript.Entry)), String) {
   case step, inputs {
-    0, [types.User(text), ..] | 0, [types.UserImage(text, _), ..] -> {
+    0, [transcript.Entry(input: types.User(text), ..), ..]
+    | 0, [transcript.Entry(input: types.UserImage(text, _), ..), ..]
+    -> {
       use hook.Answer(verdict, _) <- result.try(hooked(
         state,
         hook.Prompted(text),
@@ -1006,7 +1043,11 @@ fn prompted(
         }
         None -> {
           let added = list.map(verdict.context, types.User)
-          use _ <- result.try(commit_hooked(state, added, session_info.Model))
+          use added <- result.try(commit_hooked(
+            state,
+            added,
+            session_info.Model,
+          ))
           Ok(Some(unshift(inputs, [added])))
         }
       }
@@ -1021,7 +1062,7 @@ fn prompted(
 fn stopping(
   state: Loop,
   output: List(types.ReplayItem),
-) -> Result(List(types.Input), String) {
+) -> Result(List(transcript.Entry), String) {
   case state.held >= max_held {
     True -> Ok([])
     False -> {
@@ -1040,8 +1081,7 @@ fn stopping(
           list.append(option.values([block]), verdict.context),
           types.User,
         )
-      use _ <- result.try(commit_hooked(state, held, session_info.Model))
-      Ok(held)
+      commit_hooked(state, held, session_info.Model)
     }
   }
 }
@@ -1074,9 +1114,10 @@ fn warn_small(
 /// view of `original`, the chronological history.
 fn prepare(
   state: Loop,
-  original: List(types.Input),
+  original_entries: List(transcript.Entry),
   force: Bool,
 ) -> Result(compaction.Prepared, String) {
+  let original = list.map(original_entries, fn(entry) { entry.input })
   runtime.prepare_view_scoped(
     state.host,
     state.prepared,
@@ -1084,7 +1125,7 @@ fn prepare(
     request_source(state.upstream, state.model),
     extension.clean_endpoint(state.upstream.endpoint),
     prompt_text(request_prompt(state)),
-    summarize(state, _),
+    summarize(state, original_entries, _),
     original,
     force,
     state.upstream.images,
@@ -1094,7 +1135,7 @@ fn prepare(
       rows
       |> list.reverse
       |> list.map(fn(row) {
-        transcript.Entry(row.1, None, row.0, None, None, None)
+        transcript.Entry(row.1, None, row.0, None, None, None, False)
       })
       |> projection.for_model(state.profile, state.upstream.protocol)
       // The projection answers newest first, as the session keeps history.
@@ -1118,13 +1159,68 @@ fn reported_tokens(
 
 /// Newest-first `inputs` with each newest-first batch unshifted ahead of it,
 /// earliest batch last.
-fn unshift(
-  inputs: List(types.Input),
-  batches: List(List(types.Input)),
-) -> List(types.Input) {
+fn unshift(inputs: List(a), batches: List(List(a))) -> List(a) {
   list.fold(batches, inputs, fn(accumulated, batch) {
     list.append(list.reverse(batch), accumulated)
   })
+}
+
+fn stamped_entries(
+  inputs: List(types.Input),
+  timestamp: Option(Int),
+) -> List(transcript.Entry) {
+  list.map(inputs, transcript.Entry(_, timestamp, None, None, None, None, True))
+}
+
+/// Re-attach `original`'s timestamps to `kept` inputs produced by compaction,
+/// matching the retained suffix verbatim first so duplicate messages map to
+/// their kept instance, and scanning forward for any earlier kept items.
+fn match_entries(
+  original: List(transcript.Entry),
+  kept: List(types.Input),
+) -> List(transcript.Entry) {
+  let original_inputs = list.map(original, fn(entry) { entry.input })
+  let suffix = compaction.common_suffix(original_inputs, kept)
+  let prefix_len = list.length(kept) - suffix
+  let orig_prefix_len = list.length(original) - suffix
+  let matched_prefix =
+    scan_entries(
+      list.take(original, orig_prefix_len),
+      list.take(kept, prefix_len),
+      [],
+    )
+  list.append(matched_prefix, list.drop(original, orig_prefix_len))
+}
+
+fn scan_entries(
+  original: List(transcript.Entry),
+  kept: List(types.Input),
+  acc: List(transcript.Entry),
+) -> List(transcript.Entry) {
+  case kept {
+    [] -> list.reverse(acc)
+    [input, ..rest_kept] ->
+      case drop_until(original, input) {
+        Some(#(matched, rest_orig)) ->
+          scan_entries(rest_orig, rest_kept, [matched, ..acc])
+        None ->
+          scan_entries(original, rest_kept, [
+            transcript.Entry(input, None, None, None, None, None, False),
+            ..acc
+          ])
+      }
+  }
+}
+
+fn drop_until(
+  entries: List(transcript.Entry),
+  target: types.Input,
+) -> Option(#(transcript.Entry, List(transcript.Entry))) {
+  case entries {
+    [] -> None
+    [head, ..tail] if head.input == target -> Some(#(head, tail))
+    [_, ..tail] -> drop_until(tail, target)
+  }
 }
 
 fn display_text(items: List(types.Input)) -> String {
@@ -1169,7 +1265,7 @@ fn call(
   on_event: fn(types.Event) -> types.Control,
   progress_event: fn(Int, types.Event) -> types.Control,
   reset_progress: fn(Int) -> Nil,
-  salvage: fn(String) -> Result(List(types.Input), String),
+  salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
   first: Int,
 ) -> Result(Attempt(Called), types.Error) {
   let input_chain =
@@ -1296,12 +1392,12 @@ type Attempt(a) {
   Answered(a)
   /// The stream broke after it showed output; `kept` is what was committed
   /// of it, and the turn goes on from there at attempt `next`.
-  Resumed(kept: List(types.Input), next: Int)
+  Resumed(timestamp: Int, kept: List(types.Input), next: Int)
 }
 
 /// For calls that keep nothing a broken stream showed, so never resume.
-fn keep_nothing(_reason: String) -> Result(List(types.Input), String) {
-  Ok([])
+fn keep_nothing(_reason: String) -> Result(#(Int, List(types.Input)), String) {
+  Ok(#(0, []))
 }
 
 /// The answer of a call that cannot resume.
@@ -1317,19 +1413,19 @@ fn whole(called: Attempt(a)) -> Result(a, types.Error) {
 fn go_on(
   state: Loop,
   id: String,
-  inputs: List(types.Input),
+  inputs: List(transcript.Entry),
   step: Int,
   called: Attempt(a),
   answered: fn(a) -> Result(Nil, String),
 ) -> Result(Nil, String) {
   case called {
     Answered(value) -> answered(value)
-    Resumed(kept, next) -> {
+    Resumed(timestamp, kept, next) -> {
       use kept <- result.try(
         kept
         |> list.reverse
-        |> list.map(transcript.Entry(_, None, None, None, None, None))
-        |> projection.for_model(state.profile, state.upstream.protocol),
+        |> stamped_entries(Some(timestamp))
+        |> projection.entries_for_model(state.profile, state.upstream.protocol),
       )
       run(
         Loop(..state, spent: next - 1),
@@ -1395,7 +1491,7 @@ fn retry_stream(
   publish: fn(view.Event) -> Bool,
   run_id: String,
   reset_progress: fn(Int) -> Nil,
-  salvage: fn(String) -> Result(List(types.Input), String),
+  salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
   attempt: Int,
   accepted_timeouts: Int,
 ) -> Result(Attempt(a), types.Error) {
@@ -1419,7 +1515,7 @@ fn retry_stream(
           }
           let delay = int.bitwise_shift_left(250, attempt - 1)
           // Before the retry notice, which discards the attempt's live output.
-          let kept = case salvage(reason) {
+          let #(salvage_ts, kept) = case salvage(reason) {
             Ok(kept) -> kept
             Error(error) -> {
               io.println_error(
@@ -1428,7 +1524,7 @@ fn retry_stream(
                 <> ": "
                 <> error,
               )
-              []
+              #(0, [])
             }
           }
           case publish(view.Retry(run_id, attempt + 1, reason, delay)) {
@@ -1447,7 +1543,7 @@ fn retry_stream(
                     attempt + 1,
                     accepted_timeouts,
                   )
-                kept -> Ok(Resumed(kept, attempt + 1))
+                kept -> Ok(Resumed(salvage_ts, kept, attempt + 1))
               }
             }
           }
@@ -1539,7 +1635,7 @@ fn prompt_text(prompt: Prompt) -> String {
 fn request(
   state: Loop,
   prompt: Prompt,
-  history: List(types.Input),
+  history: List(transcript.Entry),
 ) -> types.Request {
   request_for(
     state.model,
@@ -1588,16 +1684,29 @@ fn omitted_images(images: List(types.Image)) -> String {
   <> " image(s) omitted: this model reads text only]"
 }
 
+fn request_entries(
+  entries: List(transcript.Entry),
+  images: types.ImageLimits,
+) -> List(types.Input) {
+  let stamped =
+    list.map(entries, fn(entry) {
+      python_view.request_entry(entry.input, transcript.model_timestamp(entry))
+    })
+  case images.max_images {
+    Some(0) -> list.map(stamped, without_images)
+    _ -> stamped
+  }
+}
+
 fn request_for(
   model: String,
   effort: Option(String),
   kernel: runtime.Prepared,
   images: types.ImageLimits,
   prompt: Prompt,
-  history: List(types.Input),
+  history: List(transcript.Entry),
 ) -> types.Request {
-  let history =
-    list.append(prompt.opening, list.map(history, python_view.request_input))
+  let history = list.append(prompt.opening, request_entries(history, images))
   let #(instructions, history) = readable(images, prompt.instructions, history)
   types.Request(
     model,
@@ -1682,7 +1791,7 @@ pub fn rebuild(
   effort: Option(String),
   pin: Pin,
   upstream: extension.Upstream,
-  original: List(types.Input),
+  original: List(transcript.Entry),
 ) -> Result(#(types.Request, requests.Prefix), String) {
   rebuild_observed(host, kernel, model, effort, pin, upstream, original)
   |> result.map(fn(rebuilt) { #(rebuilt.0, rebuilt.1) })
@@ -1697,11 +1806,12 @@ pub fn rebuild_observed(
   effort: Option(String),
   pin: Pin,
   upstream: extension.Upstream,
-  original: List(types.Input),
+  original_entries: List(transcript.Entry),
 ) -> Result(
   #(types.Request, requests.Prefix, Option(compaction.Observation)),
   String,
 ) {
+  let original = list.map(original_entries, fn(entry) { entry.input })
   use prepared <- result.map(runtime.project_view_scoped(
     host,
     kernel,
@@ -1715,10 +1825,21 @@ pub fn rebuild_observed(
   let history = prepared.inputs
   let prompt = prompt_for(settled(pin, original, history), kernel)
   let request =
-    request_for(model, effort, kernel, upstream.images, prompt, history)
+    request_for(
+      model,
+      effort,
+      kernel,
+      upstream.images,
+      prompt,
+      match_entries(original_entries, history),
+    )
   #(
     request,
-    request_prefix(request, original, prepared.observation),
+    request_prefix(
+      request,
+      request_entries(original_entries, upstream.images),
+      prepared.observation,
+    ),
     prepared.observation,
   )
 }
@@ -1775,6 +1896,7 @@ fn retryable(error: types.Error) -> Bool {
 
 fn summarize(
   state: Loop,
+  original_entries: List(transcript.Entry),
   request: compaction.SummaryRequest,
 ) -> Result(String, String) {
   let compaction.SummaryRequest(
@@ -1786,8 +1908,21 @@ fn summarize(
     replay,
   ) = request
   let summary_request = case replay {
-    Some(current) -> replayed(state, model, current, instructions)
-    None -> separate(state, model, previous, evicted, instructions)
+    Some(current) ->
+      replayed(
+        state,
+        model,
+        match_entries(original_entries, current),
+        instructions,
+      )
+    None ->
+      separate(
+        state,
+        model,
+        previous,
+        match_entries(original_entries, evicted),
+        instructions,
+      )
   }
   let summary_request =
     types.Request(..summary_request, max_output_tokens: Some(max_output_tokens))
@@ -1829,7 +1964,7 @@ fn summarize(
 fn replayed(
   state: Loop,
   model: String,
-  current: List(types.Input),
+  current: List(transcript.Entry),
   instructions: String,
 ) -> types.Request {
   request_for(
@@ -1838,7 +1973,10 @@ fn replayed(
     state.prepared,
     state.upstream.images,
     request_prompt(state),
-    list.append(current, [types.User(note.wrap("compaction", instructions))]),
+    list.append(
+      current,
+      stamped_entries([types.User(note.wrap("compaction", instructions))], None),
+    ),
   )
 }
 
@@ -1885,20 +2023,28 @@ fn separate(
   state: Loop,
   model: String,
   previous: Option(String),
-  evicted: List(types.Input),
+  evicted: List(transcript.Entry),
   instructions: String,
 ) -> types.Request {
   let opening = case previous {
-    Some(previous) -> [
-      types.User("<previous-summary>\n" <> previous <> "\n</previous-summary>"),
-    ]
+    Some(previous) ->
+      stamped_entries(
+        [
+          types.User(
+            "<previous-summary>\n" <> previous <> "\n</previous-summary>",
+          ),
+        ],
+        None,
+      )
     None -> []
   }
+  let kept_evicted =
+    list.filter(evicted, fn(entry) { !compaction.superseded_note(entry.input) })
   let history =
     list.flatten([
       opening,
-      compaction.without_superseded(evicted),
-      [types.User(summary_close)],
+      kept_evicted,
+      stamped_entries([types.User(summary_close)], None),
     ])
   let base =
     request_for(

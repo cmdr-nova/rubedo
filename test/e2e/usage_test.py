@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 from datetime import datetime
 
-from harness import Albedo, Provider, Reply, exclusive, text, wait_until
+from harness import Albedo, Provider, Reply, exclusive, latest_user, text, wait_until
 
 FIRST = {
     "input_tokens": 100,
@@ -53,14 +53,7 @@ def encode(parameters):
 
 
 def reply(request):
-    user = next(
-        (
-            str(item.get("content", ""))
-            for item in reversed(request["input"])
-            if item.get("role") == "user"
-        ),
-        "",
-    )
+    user = latest_user(request)
     # A non-retryable error isolates one failed attempt. Upstream now treats
     # 429 as account rotation/backoff, not an immediate terminal response.
     if user == "fail this request":

@@ -7,7 +7,16 @@ import sqlite3
 import unittest
 import uuid
 
-from harness import Albedo, Provider, error, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    error,
+    exclusive,
+    latest_user,
+    operation_id,
+    python,
+    text,
+)
 from harness import wait_until
 
 
@@ -23,11 +32,7 @@ class ImageToolOutputTest(unittest.TestCase):
             inputs = request["input"]
             if inputs[-1].get("type") == "function_call_output":
                 return text("done")
-            user = next(
-                item["content"]
-                for item in reversed(inputs)
-                if item.get("role") == "user"
-            )
+            user = latest_user(request)
             if user == "show a valid image":
                 return python(
                     "import base64\nshow_image(base64.b64decode('" + PNG + "'))"
@@ -115,14 +120,7 @@ class ImageToolOutputTest(unittest.TestCase):
 
         def reply(request):
             inputs = request["input"]
-            user = next(
-                (
-                    str(item.get("content", ""))
-                    for item in reversed(inputs)
-                    if item.get("role") == "user"
-                ),
-                "",
-            )
+            user = latest_user(request)
             if "<newly-evicted-history>" in user:
                 return text("older conversation summary")
             if inputs[-1].get("type") != "function_call_output" and user == "show":
@@ -292,14 +290,7 @@ class ImageToolOutputTest(unittest.TestCase):
 
         def reply(request):
             inputs = request["input"]
-            user = next(
-                (
-                    str(item.get("content", ""))
-                    for item in reversed(inputs)
-                    if item.get("role") == "user"
-                ),
-                "",
-            )
+            user = latest_user(request)
             if "<newly-evicted-history>" in user:
                 attempts.append(fail_summary)
                 if fail_summary:

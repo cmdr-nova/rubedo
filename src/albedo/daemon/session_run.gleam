@@ -62,19 +62,22 @@ pub type Messages(message) {
     fits: fn(
       String,
       List(transcript.ImageFit),
-      Subject(Result(Nil, String)),
+      Subject(Result(Int, String)),
       Subject(Nil),
     ) -> message,
     salvage: fn(
       String,
       String,
-      Subject(Result(List(types.Input), String)),
+      Subject(Result(#(Int, List(types.Input)), String)),
       Subject(Nil),
     ) -> message,
     context: fn(String, context_snapshot.Snapshot, Bool, Subject(Nil)) ->
       message,
-    drain: fn(String, Subject(Result(List(types.Input), String)), Subject(Nil)) ->
-      message,
+    drain: fn(
+      String,
+      Subject(Result(#(Int, List(types.Input)), String)),
+      Subject(Nil),
+    ) -> message,
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
     shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
@@ -294,7 +297,7 @@ fn salvage_fn(
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
-) -> fn(String) -> Result(List(types.Input), String) {
+) -> fn(String) -> Result(#(Int, List(types.Input)), String) {
   fn(reason) {
     confirm_committed(
       owner,
@@ -312,7 +315,7 @@ fn fits_fn(
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
-) -> fn(List(transcript.ImageFit)) -> Result(Nil, String) {
+) -> fn(List(transcript.ImageFit)) -> Result(Int, String) {
   fn(fits) {
     confirm_committed(
       owner,
@@ -330,7 +333,7 @@ pub fn drain_fn(
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
-) -> fn() -> Result(List(types.Input), String) {
+) -> fn() -> Result(#(Int, List(types.Input)), String) {
   fn() {
     confirm_committed(
       owner,
@@ -484,16 +487,18 @@ fn delivery_client(
     let receipts =
       list.filter_map(request.input, fn(input) {
         case input {
-          types.User(text) ->
+          types.User(text) -> {
+            let body = transcript.unstamp_text(text)
             case
               string.starts_with(
-                text,
+                body,
                 "[Human shell command; not a model tool call]\n$ ",
               )
             {
-              True -> Ok(text)
+              True -> Ok(body)
               False -> Error(Nil)
             }
+          }
           _ -> Error(Nil)
         }
       })
@@ -510,8 +515,8 @@ fn delivery_client(
 
 /// What a run's worker sends the model as history.
 pub type History {
-  /// Inputs the session projected before starting it.
-  Given(List(types.Input))
+  /// Entries the session projected before starting it.
+  Given(List(transcript.Entry))
   /// The transcript through the turn's opening commit, which the worker reads
   /// and projects itself once the session opens the turn.
   ThroughOpening
@@ -630,18 +635,18 @@ pub fn start(
             case turn.await_open(stop), history {
               Some(_), Given(inputs) -> loop.run(worker, run_id, inputs, 0)
               Some(upper), ThroughOpening ->
-                session_history.opening_inputs(
+                session_history.opening_entries(
                   ledger,
                   session,
                   provider,
                   protocol,
                   upper,
                 )
-                |> result.try(fn(inputs) {
+                |> result.try(fn(entries) {
                   // The decoded rows are garbage now; the request built next
                   // need not stack on them.
                   let _ = collect_garbage()
-                  loop.run(worker, run_id, inputs, 0)
+                  loop.run(worker, run_id, entries, 0)
                 })
               None, _ -> Error("cancelled before the turn began")
             }

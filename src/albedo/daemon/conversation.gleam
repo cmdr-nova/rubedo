@@ -705,7 +705,7 @@ fn move_rows_in(
   let keyed = [sqlight.text(session), ..list.map(from, sqlight.int)]
   use rows <- result.try(store.rows(
     db,
-    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed,phase FROM transcript WHERE session=? AND seq IN ("
+    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed,phase,stamped FROM transcript WHERE session=? AND seq IN ("
       <> marks
       <> ")",
     keyed,
@@ -718,7 +718,7 @@ fn move_rows_in(
         Ok(#(_, values)) ->
           store.run(
             db,
-            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=?,phase=? WHERE session=? AND seq=?",
+            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=?,phase=?,stamped=? WHERE session=? AND seq=?",
             list.append(values, [sqlight.text(session), sqlight.int(move.1)]),
           )
       }
@@ -801,6 +801,7 @@ fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
   use calls_indexed <- decode.field(7, decode.int)
   use summary_indexed <- decode.field(8, decode.int)
   use phase <- decode.field(9, decode.optional(decode.string))
+  use stamped <- decode.field(10, decode.int)
   decode.success(
     #(seq, [
       sqlight.blob(payload),
@@ -812,6 +813,7 @@ fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
       sqlight.int(calls_indexed),
       sqlight.int(summary_indexed),
       sqlight.nullable(sqlight.text, phase),
+      sqlight.int(stamped),
     ]),
   )
 }
@@ -888,6 +890,7 @@ fn settle_since_in(
         None,
         Some(transcript.SourceRef(session, seq)),
         None,
+        False,
       )
     })
   case entries {
@@ -1723,7 +1726,7 @@ fn source_pages(
     store.snapshot(store, fn(db) {
       store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
         [
           sqlight.text(id),
           sqlight.int(after),
@@ -2036,7 +2039,7 @@ pub fn read_range(
     use rows <- result.try(
       store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1) FROM transcript WHERE session=? AND seq<=? AND "
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1) FROM transcript WHERE session=? AND seq<=? AND "
           <> predicate
           <> " ORDER BY seq "
           <> ordering
@@ -2049,9 +2052,9 @@ pub fn read_range(
         ],
         {
           use row <- decode.then(codec.source_row())
-          use turn_id <- decode.field(6, decode.optional(decode.string))
-          use input_id <- decode.field(7, decode.optional(decode.string))
-          use display <- decode.field(8, decode.optional(decode.bit_array))
+          use turn_id <- decode.field(7, decode.optional(decode.string))
+          use input_id <- decode.field(8, decode.optional(decode.string))
+          use display <- decode.field(9, decode.optional(decode.bit_array))
           decode.success(#(
             row,
             TranscriptOwnership(
@@ -2254,7 +2257,7 @@ pub fn append_capability_update(
       )
       use position <- result.try(store.one(
         db,
-        "INSERT INTO transcript(session,payload,timestamp,row_class) VALUES(?,?,?,'user') RETURNING seq",
+        "INSERT INTO transcript(session,payload,timestamp,row_class,stamped) VALUES(?,?,?,'user',1) RETURNING seq",
         [
           sqlight.text(id),
           sqlight.blob(codec.pack(types.User(update))),
@@ -2419,6 +2422,7 @@ pub fn response_entries(
         _,
         None,
         events.assistant_phase(input, phase),
+        True,
       )
       case input {
         types.Replay(item) if thought_ms != None ->
@@ -2448,7 +2452,7 @@ pub fn commit_fits(
         let assert [image] = stored
         store.run(
           db,
-          "INSERT INTO transcript(session,payload,timestamp,provider,row_class) VALUES(?,?,?,?,'image_fit')",
+          "INSERT INTO transcript(session,payload,timestamp,provider,row_class,stamped) VALUES(?,?,?,?,'image_fit',1)",
           [
             sqlight.text(id),
             sqlight.blob(codec.pack_fit(fit.note, fit.source, image)),
@@ -2474,7 +2478,7 @@ pub fn append_note_in(
   use _ <- result.try(
     store.run(
       db,
-      "INSERT INTO transcript(session,payload,timestamp,provider,row_class) VALUES(?,?,?,?,'user')",
+      "INSERT INTO transcript(session,payload,timestamp,provider,row_class,stamped) VALUES(?,?,?,?,'user',1)",
       [
         sqlight.text(id),
         sqlight.blob(codec.pack(input)),
@@ -2791,7 +2795,7 @@ fn commit_with_letters(
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase,stamped) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
               [
                 sqlight.text(id),
                 sqlight.blob(codec.pack(input)),

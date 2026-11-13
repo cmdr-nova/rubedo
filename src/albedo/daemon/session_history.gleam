@@ -27,9 +27,19 @@ pub fn projected_for(
   provider: String,
   protocol: types.Protocol,
 ) -> Result(List(types.Input), String) {
+  projected_entries(history, provider, protocol)
+  |> result.map(list.map(_, fn(entry) { entry.input }))
+}
+
+/// Projected newest-first transcript entries preserving source timestamps.
+pub fn projected_entries(
+  history: Option(List(transcript.Entry)),
+  provider: String,
+  protocol: types.Protocol,
+) -> Result(List(transcript.Entry), String) {
   case history {
     None -> Error("transcript is not loaded")
-    Some(history) -> projection.for_model(history, provider, protocol)
+    Some(history) -> projection.entries_for_model(history, provider, protocol)
   }
 }
 
@@ -159,6 +169,18 @@ pub fn opening_inputs(
   protocol: types.Protocol,
   upper: Int,
 ) -> Result(List(types.Input), String) {
+  opening_entries(ledger, session, provider, protocol, upper)
+  |> result.map(list.map(_, fn(entry) { entry.input }))
+}
+
+/// The projected transcript entries through `upper` with their timestamps.
+pub fn opening_entries(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  upper: Int,
+) -> Result(List(transcript.Entry), String) {
   conversation.load_entries_through(ledger, session, upper)
   |> result.try(fn(entries) {
     // Transcripts saved before results were kept beside their calls.
@@ -167,7 +189,11 @@ pub fn opening_inputs(
     |> result.replace(entries)
   })
   |> result.try(attributed(ledger, session, provider, _))
-  |> result.try(projection.for_model_chronological(_, provider, protocol))
+  |> result.try(projection.entries_for_model_chronological(
+    _,
+    provider,
+    protocol,
+  ))
   |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
 }
 
@@ -547,8 +573,24 @@ pub fn inputs_through(
   protocol: types.Protocol,
   upper: Int,
 ) -> Result(List(types.Input), String) {
+  entries_through(ledger, session, provider, protocol, upper)
+  |> result.map(list.map(_, fn(entry) { entry.input }))
+}
+
+/// Read-only projected entries through `upper` preserving source timestamps.
+pub fn entries_through(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  upper: Int,
+) -> Result(List(transcript.Entry), String) {
   conversation.load_entries_through(ledger, session, upper)
   |> result.map(fn(entries) { tool_results.settle_entries(entries).0 })
   |> result.try(attributed(ledger, session, provider, _))
-  |> result.try(projection.for_model_chronological(_, provider, protocol))
+  |> result.try(projection.entries_for_model_chronological(
+    _,
+    provider,
+    protocol,
+  ))
 }

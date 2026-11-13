@@ -12,7 +12,7 @@ of its own.
 import json
 import unittest
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, exclusive, latest_user, text
 
 
 def usage(prompt, cached):
@@ -39,14 +39,7 @@ CALLS = {
 
 
 def reply(request):
-    user = next(
-        (
-            str(item.get("content", ""))
-            for item in reversed(request["input"])
-            if item.get("role") == "user"
-        ),
-        "",
-    )
+    user = latest_user(request)
     prompt, cached, _ = CALLS.get(user, (1000, 0, None))
     return text(f"reply to {user}", usage=usage(prompt, cached))
 

@@ -22,9 +22,20 @@ pub fn for_model(
   provider: String,
   protocol: types.Protocol,
 ) -> Result(List(types.Input), String) {
+  entries_for_model(newest_first, provider, protocol)
+  |> result.map(list.map(_, fn(entry) { entry.input }))
+}
+
+/// Project newest-first transcript entries for a provider and protocol, keeping
+/// each projected item's source timestamp.
+pub fn entries_for_model(
+  newest_first: List(transcript.Entry),
+  provider: String,
+  protocol: types.Protocol,
+) -> Result(List(transcript.Entry), String) {
   newest_first
   |> list.reverse
-  |> for_model_chronological(provider, protocol)
+  |> entries_for_model_chronological(provider, protocol)
 }
 
 /// Project chronological transcript entries, returning newest-first inputs.
@@ -35,6 +46,16 @@ pub fn for_model_chronological(
   provider: String,
   protocol: types.Protocol,
 ) -> Result(List(types.Input), String) {
+  entries_for_model_chronological(entries, provider, protocol)
+  |> result.map(list.map(_, fn(entry) { entry.input }))
+}
+
+/// Project chronological transcript entries while preserving source timestamps.
+pub fn entries_for_model_chronological(
+  entries: List(transcript.Entry),
+  provider: String,
+  protocol: types.Protocol,
+) -> Result(List(transcript.Entry), String) {
   project(entries, provider, protocol, [], empty_chat())
 }
 
@@ -50,20 +71,23 @@ fn project(
   entries: List(transcript.Entry),
   provider: String,
   protocol: types.Protocol,
-  projected: List(types.Input),
+  projected: List(transcript.Entry),
   pending_chat: ChatSemantic,
-) -> Result(List(types.Input), String) {
+) -> Result(List(transcript.Entry), String) {
   case entries {
     [] -> flush_chat(projected, pending_chat)
     [entry, ..rest] -> {
       // Both continuations capture this row's position in the walk.
       let ahead = fn(inputs: List(types.Input)) {
         use projected <- result.try(flush_chat(projected, pending_chat))
+        let stamped =
+          inputs
+          |> list.map(fn(input) { transcript.Entry(..entry, input:) })
         project(
           rest,
           provider,
           protocol,
-          list.append(list.reverse(inputs), projected),
+          list.append(list.reverse(stamped), projected),
           empty_chat(),
         )
       }
@@ -299,9 +323,9 @@ fn chat_inputs(
 }
 
 fn flush_chat(
-  projected: List(types.Input),
+  projected: List(transcript.Entry),
   pending: ChatSemantic,
-) -> Result(List(types.Input), String) {
+) -> Result(List(transcript.Entry), String) {
   let ChatSemantic(text, calls) = pending
   case text, calls {
     [], [] -> Ok(projected)
@@ -310,7 +334,18 @@ fn flush_chat(
         list.reverse(text),
         list.reverse(calls),
       ))
-      Ok([types.Replay(item), ..projected])
+      Ok([
+        transcript.Entry(
+          types.Replay(item),
+          None,
+          None,
+          None,
+          None,
+          None,
+          False,
+        ),
+        ..projected
+      ])
     }
   }
 }

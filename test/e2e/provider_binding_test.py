@@ -5,7 +5,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from harness import exclusive
+from harness import exclusive, strip_timestamp
 
 from integration_support import IntegrationScenario, contents
 
@@ -219,7 +219,7 @@ class ProviderBindingTests(IntegrationScenario):
                 users = [contents(i) for i in inputs if i.get("role") == "user"]
                 restart, kernel = users[-2:]
                 self.assertTrue(
-                    restart.startswith(
+                    strip_timestamp(restart).startswith(
                         '<system-note origin="daemon restart">albedo restarted'
                     )
                 )

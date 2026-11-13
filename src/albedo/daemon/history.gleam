@@ -457,7 +457,7 @@ fn copy_prefix(
     db,
     // A branch starts with no rename notes, so the rows it copies carry the
     // profile they belong to now (conversation.renamed in SQL).
-    "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,phase) SELECT ?,payload,timestamp,COALESCE((SELECT r.to_name FROM session_profile_renames r WHERE r.session=t.session AND r.from_name=t.provider AND t.seq<=r.through_seq ORDER BY r.through_seq LIMIT 1),provider),thought_ms,row_class,turn_id,phase FROM transcript t WHERE session=? AND seq<=? ORDER BY seq",
+    "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,phase,stamped) SELECT ?,payload,timestamp,COALESCE((SELECT r.to_name FROM session_profile_renames r WHERE r.session=t.session AND r.from_name=t.provider AND t.seq<=r.through_seq ORDER BY r.through_seq LIMIT 1),provider),thought_ms,row_class,turn_id,phase,stamped FROM transcript t WHERE session=? AND seq<=? ORDER BY seq",
     [
       sqlight.text(branch_id),
       sqlight.text(source_id),
@@ -616,7 +616,7 @@ fn append_input(
 ) -> Result(Nil, String) {
   use position <- result.try(store.one(
     db,
-    "INSERT INTO transcript(session,payload,timestamp,provider,row_class,phase) VALUES(?,?,?,?,?,?) RETURNING seq",
+    "INSERT INTO transcript(session,payload,timestamp,provider,row_class,phase,stamped) VALUES(?,?,?,?,?,?,1) RETURNING seq",
     [
       sqlight.text(id),
       sqlight.blob(pack(input)),

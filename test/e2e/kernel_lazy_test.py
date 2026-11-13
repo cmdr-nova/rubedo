@@ -8,7 +8,17 @@ import threading
 import time
 import unittest
 
-from harness import Albedo, Provider, alive, exclusive, exclusive_class, python, text
+from harness import (
+    Albedo,
+    Provider,
+    alive,
+    exclusive,
+    exclusive_class,
+    is_note,
+    prompt_text,
+    python,
+    text,
+)
 from kernel_support import editable_daemon
 
 IDLE_SECONDS = 2
@@ -39,22 +49,6 @@ def inputs(record):
     return record["request"]["input"]
 
 
-def is_note(item):
-    return item.get("role") == "user" and str(item.get("content", "")).startswith(
-        "<system-note>"
-    )
-
-
-def prompt_of(request):
-    """The latest user prompt, not a system note that follows a tool result."""
-    users = [
-        item
-        for item in request["input"]
-        if item.get("role") == "user" and not is_note(item)
-    ]
-    return str(users[-1].get("content", "")).split("<system-note>")[0] if users else ""
-
-
 # exclusive: lazy kernels and the idle timeout are daemon-wide, and the tests
 # count every kernel the daemon runs
 @exclusive_class
@@ -72,7 +66,7 @@ class KernelLazyTests(unittest.TestCase):
 
         def script(request):
             last = request["input"][-1]
-            prompt = prompt_of(request)
+            prompt = prompt_text(request)
             if last.get("role") == "user" and not is_note(last):
                 if prompt in self.cells:
                     reply = python(self.cells[prompt])

@@ -24,6 +24,7 @@ from harness import (
     exclusive,
     error,
     operation_id,
+    strip_timestamp,
     text,
 )
 
@@ -257,9 +258,9 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertEqual(headers["x-github-api-version"], "2026-08-01")
         self.assertEqual(headers["x-initiator"], "user")
         self.assertEqual(request["request"]["model"], CHAT_MODEL)
-        self.assertEqual(
-            request["request"]["messages"][-1], {"role": "user", "content": "hello"}
-        )
+        msg = request["request"]["messages"][-1]
+        self.assertEqual(msg["role"], "user")
+        self.assertEqual(strip_timestamp(msg["content"]), "hello")
 
         answers = [
             entry

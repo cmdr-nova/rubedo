@@ -59,9 +59,10 @@ func TestTUIPastesAndImagesBecomeMarkersTheModelReceivesInPlace(t *testing.T) {
 	}
 	waitIdle(t, chat().SessionID, profile, 1)
 	requests := suite.provider.requests(profile)
-	body, _ := json.Marshal(requests[len(requests)-1])
-	want, _ := json.Marshal("first " + logs + "[Image #1] end")
-	if !strings.Contains(string(body), string(want)) {
-		t.Fatalf("the model did not receive the paste in place:\n%s", body)
+	requestBody, _ := requests[len(requests)-1]["body"].(map[string]any)
+	want := "first " + logs + "[Image #1] end"
+	if got := lastUserText(requestBody); !strings.Contains(got, want) {
+		body, _ := json.Marshal(requests[len(requests)-1])
+		t.Fatalf("the model did not receive the paste in place (%q):\n%s", got, body)
 	}
 }

@@ -741,7 +741,16 @@ func toolAnswered(request map[string]any) bool {
 	})
 }
 
-// lastUserText finds the prompt the daemon forwarded.
+func stripTimestampPrefix(text string) string {
+	if len(text) >= 23 && text[0] == '[' && text[21] == ']' && text[22] == '\n' {
+		if _, err := time.Parse(time.RFC3339, text[1:21]); err == nil {
+			return text[23:]
+		}
+	}
+	return text
+}
+
+// lastUserText finds the prompt the daemon forwarded without its UTC header.
 func lastUserText(request map[string]any) string {
 	messages, _ := request["messages"].([]any)
 	for _, raw := range slices.Backward(messages) {
@@ -751,13 +760,13 @@ func lastUserText(request map[string]any) string {
 		}
 		switch content := message["content"].(type) {
 		case string:
-			return content
+			return stripTimestampPrefix(content)
 		case []any:
 			var parts []string
 			for _, part := range content {
 				if item, ok := part.(map[string]any); ok {
 					if text, _ := item["text"].(string); text != "" {
-						parts = append(parts, text)
+						parts = append(parts, stripTimestampPrefix(text))
 					}
 				}
 			}

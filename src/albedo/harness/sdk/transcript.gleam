@@ -1,8 +1,10 @@
+import albedo/clock
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 /// A durable transcript item and the daemon time when it was accepted.
 /// Legacy rows have no timestamp; unknown time is never reconstructed.
@@ -16,7 +18,18 @@ pub type Entry {
     thought_ms: Option(Int),
     source: Option(SourceRef),
     phase: Option(String),
+    stamped: Bool,
   )
+}
+
+/// The timestamp this entry displays inside a model request. Rows written
+/// before stamping stay unstamped (`None`) so upgrading never mutates earlier
+/// prefixes or invalidates existing caches.
+pub fn model_timestamp(entry: Entry) -> Option(Int) {
+  case entry.stamped {
+    True -> entry.timestamp
+    False -> None
+  }
 }
 
 /// A durable position in one session's append-only transcript. Forks copy
@@ -72,4 +85,43 @@ pub type FoldStep(a) {
 pub type UploadedImage {
   ImageFound(types.Image)
   ImageBefore(Int)
+}
+
+/// Format `input` with its durable UTC timestamp for a model request. Assistant
+/// and native replay items stay untouched so models do not echo timestamps or
+/// invalidate provider signatures; legacy rows without a timestamp stay as-is.
+pub fn stamp(input: types.Input, at: Option(Int)) -> types.Input {
+  case at {
+    None -> input
+    Some(milliseconds) -> {
+      let header = "[" <> clock.utc_iso(milliseconds) <> "]"
+      case input {
+        types.User(text) -> types.User(header <> "\n" <> text)
+        types.UserImage(text, images) ->
+          types.UserImage(header <> "\n" <> text, images)
+        types.ToolOutput(id, output, images) ->
+          types.ToolOutput(
+            id,
+            case output {
+              "" -> header
+              _ -> header <> "\n" <> output
+            },
+            images,
+          )
+        types.Assistant(_) | types.Replay(_) -> input
+      }
+    }
+  }
+}
+
+/// Remove a leading `[YYYY-MM-DDTHH:MM:SSZ]\n` header added by `stamp`.
+pub fn unstamp_text(text: String) -> String {
+  case string.split_once(text, "]\n") {
+    Ok(#("[" <> iso, body)) ->
+      case clock.parse_rfc3339(iso) {
+        Ok(_) -> body
+        Error(Nil) -> text
+      }
+    _ -> text
+  }
 }

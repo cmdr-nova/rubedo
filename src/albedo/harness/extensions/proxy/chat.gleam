@@ -495,7 +495,7 @@ fn system(role: String) -> Bool {
 fn input(message: Message) -> Result(List(transcript.Entry), String) {
   let Message(role, parts, calls, call_id, thinking) = message
   let portable = fn(inputs) {
-    list.map(inputs, transcript.Entry(_, None, None, None, None, None))
+    list.map(inputs, transcript.Entry(_, None, None, None, None, None, False))
   }
   case role {
     "user" -> user(parts) |> result.map(portable)
@@ -596,6 +596,7 @@ fn carried(id: String) -> Result(List(transcript.Entry), Nil) {
           None,
           None,
           None,
+          False,
         )
       }),
     )

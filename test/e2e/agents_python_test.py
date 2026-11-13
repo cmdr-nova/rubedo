@@ -49,7 +49,7 @@ print('TASK_SEEN', 'count to three' in page.content)
 hits = await kid.search_messages('COUNT TO THREE')
 seq = hits.rows[0]['seq']
 row = await kid.messages(seq=seq, limit=200)
-print('FOUND', hits.count, row.content.startswith(f'[row #{seq}]'), 'count to three' in row.content)
+print('FOUND', hits.count, row.content.startswith(f'[row #{seq} · '), 'count to three' in row.content)
 """
 
 PEEK = """async def paged_sessions(query='', cwd=None):

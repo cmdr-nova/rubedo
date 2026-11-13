@@ -28,6 +28,7 @@ from harness import (
     exclusive_class,
     operation_id,
     python,
+    strip_timestamp,
     text,
 )
 
@@ -315,10 +316,10 @@ class PerplexityTests(unittest.TestCase):
         self.assertTrue(body["instructions"])
         # Perplexity discriminates its input items by type, and takes none of
         # the OpenAI fields it documents no support for.
-        self.assertEqual(
-            body["input"],
-            [{"type": "message", "role": "user", "content": "what is new"}],
-        )
+        self.assertEqual(len(body["input"]), 1)
+        self.assertEqual(body["input"][0]["type"], "message")
+        self.assertEqual(body["input"][0]["role"], "user")
+        self.assertEqual(strip_timestamp(body["input"][0]["content"]), "what is new")
         for absent in ("include", "parallel_tool_calls", "text", "prompt_cache_key"):
             self.assertNotIn(absent, body)
         answers = [

@@ -2,9 +2,17 @@
 //// fake provider of the E2E suite never sends the signatures and repeated
 //// copies real providers do, so those shapes are rendered here.
 
+import albedo/clock
+import albedo/daemon/conversation
+import albedo/harness/kernel/result_view as python_view
+import albedo/harness/runtime
+import albedo/harness/sdk/history
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/tool
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/json
+import gleam/option.{None, Some}
 import gleam/string
 import gleeunit/should
 
@@ -43,4 +51,100 @@ pub fn arguments_that_are_not_an_object_stay_as_sent_test() -> Nil {
     "{\"type\": \"function_call\", \"call_id\": \"c1\", \"name\": \"shell\", \"arguments\": \"ls -la\"}",
   )
   |> should.equal("[assistant]\n[call shell]\nls -la")
+}
+
+pub fn stamp_formats_utc_user_and_tool_inputs_without_touching_assistant_test() -> Nil {
+  // 2026-11-13T17:24:03Z = 1794590643s
+  let at = Some(1_794_590_643_000)
+  clock.utc_iso(1_794_590_643_000) |> should.equal("2026-11-13T17:24:03Z")
+  transcript.stamp(types.User("hello"), at)
+  |> should.equal(types.User("[2026-11-13T17:24:03Z]\nhello"))
+  transcript.stamp(types.Assistant("reply"), at)
+  |> should.equal(types.Assistant("reply"))
+  transcript.stamp(types.User("legacy"), None)
+  |> should.equal(types.User("legacy"))
+  transcript.stamp(types.ToolOutput("c1", "ok", []), at)
+  |> should.equal(types.ToolOutput("c1", "[2026-11-13T17:24:03Z]\nok", []))
+  transcript.unstamp_text("[2026-11-13T17:24:03Z]\nhello")
+  |> should.equal("hello")
+  transcript.unstamp_text("[not-a-timestamp]\nhello")
+  |> should.equal("[not-a-timestamp]\nhello")
+  transcript.model_timestamp(transcript.Entry(
+    types.User("pre-upgrade"),
+    at,
+    None,
+    None,
+    None,
+    None,
+    False,
+  ))
+  |> should.equal(None)
+  transcript.model_timestamp(transcript.Entry(
+    types.User("new-turn"),
+    at,
+    None,
+    None,
+    None,
+    None,
+    True,
+  ))
+  |> should.equal(at)
+}
+
+pub fn python_request_entry_embeds_at_in_json_header_test() -> Nil {
+  let stored =
+    json.object([
+      #("cell_id", json.string("c1")),
+      #("status", json.string("ok")),
+      #("duration", json.float(0.25)),
+      #("output", json.string("hi\n")),
+      #("value", json.string("")),
+      #("truncated", json.bool(False)),
+    ])
+    |> json.to_string
+  let assert types.ToolOutput("t1", body, []) =
+    python_view.request_entry(
+      types.ToolOutput("t1", stored, []),
+      Some(1_794_590_643_000),
+    )
+  let assert Ok(#(header, output)) = string.split_once(body, "\n")
+  output |> should.equal("hi\n")
+  string.contains(header, "\"at\":\"2026-11-13T17:24:03Z\"")
+  |> should.be_true
+}
+
+pub fn source_page_includes_utc_timestamp_in_header_test() -> Nil {
+  let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) =
+    conversation.create(
+      ledger,
+      session_info.Info(
+        "s1",
+        "title",
+        "/tmp",
+        "p",
+        "m",
+        types.Responses,
+        session_info.Idle,
+        None,
+        None,
+        False,
+        None,
+      ),
+    )
+  let assert Ok(_) =
+    conversation.commit(
+      ledger,
+      "s1",
+      [types.User("earlier message")],
+      session_info.Idle,
+    )
+  let assert Ok(snapshot) = history.snapshot(ledger, "s1")
+  let assert Ok(#(page, _, False)) =
+    tool.source_page(ledger, snapshot, 1, 1, "row", 0, 8000)
+  string.starts_with(page, "[row #1 · ") |> should.be_true
+  string.contains(page, "Z]\n[user]\nearlier message") |> should.be_true
+  runtime.stop(host)
 }

@@ -3,6 +3,7 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo/harness/sdk/search`.
 
+import albedo/clock
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
@@ -244,12 +245,17 @@ pub fn source_page(
         True -> ""
         False -> "\n\n"
       }
+      let when = case item.entry.timestamp {
+        Some(milliseconds) -> " · " <> clock.utc_iso(milliseconds)
+        None -> ""
+      }
       let text =
         separator
         <> "["
         <> label
         <> " #"
         <> int.to_string(item.source.seq)
+        <> when
         <> "]\n"
         <> row_text(item.entry.input)
       let page = consume(TextPage(..page, first: False), page.pending <> text)

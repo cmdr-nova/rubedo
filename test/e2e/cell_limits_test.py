@@ -10,6 +10,7 @@ from harness import (
     cell_result,
     exclusive_class,
     latest_user,
+    prompt_text,
     Provider,
     python,
     text,
@@ -249,12 +250,7 @@ class CellLimitsTests(unittest.TestCase):
             if user.startswith("<system-note>"):
                 # A fresh kernel's notice comes after the prompt that picks the cell.
                 self.notes.append(user)
-                user = next(
-                    message["content"]
-                    for message in reversed(request["messages"])
-                    if message.get("role") == "user"
-                    and not message["content"].startswith("<system-note>")
-                )
+                user = prompt_text(request)
             if "large spill" in user:
                 return python("print('p' * 2097152 + 'the end', end='')")
             if "page spill" in user:

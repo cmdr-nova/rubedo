@@ -6,7 +6,15 @@ import queue
 import threading
 import unittest
 
-from harness import Albedo, Provider, Reply, error, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    error,
+    latest_user,
+    text,
+    wait_until,
+)
 from provider_events import responses_events
 
 
@@ -98,7 +106,7 @@ class CompactionProgressTests(unittest.TestCase):
             self.main_entered.set()
             if not self.main_release.wait(30):
                 raise AssertionError("main assistant request was not released")
-        prompt = request["input"][-1].get("content", "")
+        prompt = latest_user(request)
         if isinstance(prompt, str) and prompt.startswith("large history "):
             return text("A" * 64_000)
         if prompt == "small newest unit":

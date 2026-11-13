@@ -3,10 +3,12 @@
 //// fields that are set, then the output as printed, so code and logs arrive
 //// unescaped (JSON-escaped Go source cost 28% more tokens).
 
+import albedo/clock
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -15,23 +17,36 @@ const stored_result = "{\"cell_id\":"
 
 /// `input` as the request carries it: a python result in its text view.
 pub fn request_input(input: types.Input) -> types.Input {
+  request_entry(input, None)
+}
+
+/// `input` as the request carries it with its UTC timestamp (`at` in python
+/// JSON headers, or a leading UTC line on other user and tool inputs).
+pub fn request_entry(input: types.Input, at: Option(Int)) -> types.Input {
   case input {
     types.ToolOutput(id, stored, images) ->
-      types.ToolOutput(id, model_text(stored), images)
-    _ -> input
+      case string.starts_with(stored, stored_result) {
+        True -> types.ToolOutput(id, model_text_at(stored, at), images)
+        False -> transcript.stamp(input, at)
+      }
+    _ -> transcript.stamp(input, at)
   }
 }
 
 /// The text view of a stored result, or `stored` itself when it is not one
 /// (a call that could not run has no status or output).
 pub fn model_text(stored: String) -> String {
+  model_text_at(stored, None)
+}
+
+fn model_text_at(stored: String, at: Option(Int)) -> String {
   case string.starts_with(stored, stored_result) {
     False -> stored
-    True -> json.parse(stored, text_decoder()) |> result.unwrap(stored)
+    True -> json.parse(stored, text_decoder(at)) |> result.unwrap(stored)
   }
 }
 
-fn text_decoder() -> decode.Decoder(String) {
+fn text_decoder(at: Option(Int)) -> decode.Decoder(String) {
   use cell_id <- decode.field("cell_id", decode.string)
   use status <- decode.field("status", decode.string)
   use duration <- decode.field("duration", decode.optional(decode.float))
@@ -52,6 +67,9 @@ fn text_decoder() -> decode.Decoder(String) {
     [
       Some(#("status", json.string(status))),
       option.map(duration, fn(seconds) { #("duration", json.float(seconds)) }),
+      option.map(at, fn(milliseconds) {
+        #("at", json.string(clock.utc_iso(milliseconds)))
+      }),
       // output.read pages a truncated result by its id, and cells.read a
       // failure without a repair note, which would otherwise name it.
       case status, repair, truncated {

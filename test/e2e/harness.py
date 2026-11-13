@@ -671,11 +671,11 @@ os.execv(sys.argv[3], sys.argv[3:])"""
 
 
 def latest_user(request):
-    """Return the last user's raw content from either provider protocol."""
+    """Return the last user's content without its leading UTC timestamp."""
     messages = request.get("messages", request.get("input", []))
     return next(
         (
-            item.get("content", "")
+            strip_timestamp(item.get("content", ""))
             for item in reversed(messages)
             if item.get("role") == "user"
         ),
@@ -754,15 +754,23 @@ def cell_output(raw):
     return cell_result(raw)["output"]
 
 
+_TIMESTAMP_LINE = re.compile(r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]\n")
+
+
+def strip_timestamp(text):
+    return _TIMESTAMP_LINE.sub("", text, count=1) if isinstance(text, str) else text
+
+
 def prompt_text(request):
-    """The last user's text without a trailing `<system-note>`: a daemon note
-    (a restore after a kernel release, a switch) rides on the user turn, and a
-    scripted provider keyed on the prompt must still match it. A note sent on
-    its own, after a cell's result, is not the prompt."""
+    """The last user's text without its leading UTC timestamp or a trailing
+    `<system-note>`: a daemon note (a restore after a kernel release, a switch)
+    rides on the user turn, and a scripted provider keyed on the prompt must
+    still match it. A note sent on its own, after a cell's result, is not the
+    prompt."""
     messages = request.get("messages", request.get("input", []))
     return next(
         (
-            str(item.get("content", "")).split("<system-note>")[0]
+            strip_timestamp(str(item.get("content", ""))).split("<system-note>")[0]
             for item in reversed(messages)
             if item.get("role") == "user" and not is_note(item)
         ),
@@ -772,9 +780,9 @@ def prompt_text(request):
 
 def is_note(item):
     """Whether a request item is a daemon note sent on its own."""
-    return item.get("role") == "user" and str(item.get("content", "")).startswith(
-        "<system-note>"
-    )
+    return item.get("role") == "user" and strip_timestamp(
+        str(item.get("content", ""))
+    ).startswith("<system-note>")
 
 
 def turn_notes(request):

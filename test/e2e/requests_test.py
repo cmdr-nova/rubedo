@@ -10,7 +10,7 @@ import urllib.error
 from datetime import datetime
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, Reply, text
+from harness import Albedo, Provider, Reply, latest_user, text
 
 FIRST = {
     "input_tokens": 100,
@@ -27,15 +27,7 @@ THIRD = {
 
 
 def reply(request):
-    inputs = request["input"]
-    user = next(
-        (
-            str(item.get("content", ""))
-            for item in reversed(inputs)
-            if item.get("role") == "user"
-        ),
-        "",
-    )
+    user = latest_user(request)
     if user == "hit the limit":
         # A spent quota fails at once; a brief limit would wait out the backoff.
         return Reply("error", "limit exceeded: insufficient_quota", status=429)

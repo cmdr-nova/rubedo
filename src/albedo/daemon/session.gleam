@@ -398,7 +398,7 @@ pub type Message {
   CommitFits(
     String,
     List(transcript.ImageFit),
-    Subject(Result(Nil, String)),
+    Subject(Result(Int, String)),
     Subject(Nil),
   )
   /// The worker's stream broke for this reason after it showed output, and
@@ -406,7 +406,7 @@ pub type Message {
   Salvage(
     String,
     String,
-    Subject(Result(List(types.Input), String)),
+    Subject(Result(#(Int, List(types.Input)), String)),
     Subject(Nil),
   )
   /// A write `write_then` queued has committed; this goes on from it.
@@ -434,7 +434,7 @@ pub type Message {
   RefreshRequested(String)
   DrainSteering(
     String,
-    Subject(Result(List(types.Input), String)),
+    Subject(Result(#(Int, List(types.Input)), String)),
     Subject(Nil),
   )
   ReadContext(Subject(context_snapshot.Snapshot))
@@ -2649,8 +2649,10 @@ fn handle(
             process.send(
               answer,
               result.map(written, fn(salvaged) {
-                option.map(salvaged, fn(salvaged) { salvaged.inputs })
-                |> option.unwrap([])
+                option.map(salvaged, fn(salvaged) {
+                  #(salvaged.timestamp, salvaged.inputs)
+                })
+                |> option.unwrap(#(0, []))
               }),
             )
             session_salvage.remember(state, written |> result.unwrap(None))
@@ -2658,7 +2660,7 @@ fn handle(
           |> actor.continue
         }
         _ -> {
-          process.send(answer, Ok([]))
+          process.send(answer, Ok(#(0, [])))
           actor.continue(state)
         }
       }
@@ -2678,7 +2680,10 @@ fn handle(
               conversation.commit_fits(ledger, session, fits, provider)
             }),
             fn(state, written) {
-              process.send(answer, result.replace(written, Nil))
+              process.send(
+                answer,
+                result.map(written, fn(outcome) { outcome.0 }),
+              )
               case written {
                 Ok(#(timestamp, boundary)) ->
                   session_history.remember_fits(
@@ -2727,7 +2732,7 @@ fn handle(
           actor.continue(state)
         }
         Ok([]) -> {
-          process.send(answer, Ok([]))
+          process.send(answer, Ok(#(0, [])))
           actor.continue(state)
         }
         Ok(queued) -> {
@@ -2766,7 +2771,10 @@ fn handle(
               )
             }),
             fn(state, written) {
-              process.send(answer, result.replace(written, inputs))
+              process.send(
+                answer,
+                result.map(written, fn(outcome) { #(outcome.0, inputs) }),
+              )
               case written {
                 Error(_) ->
                   session_state.State(
@@ -4546,7 +4554,7 @@ fn compact(
       None -> Error("no compaction strategy is enabled")
     })
     use state <- result.try(session_history.ensure_history(state))
-    use history <- result.try(projected_inputs(state))
+    use history <- result.try(projected_entries(state))
     use _ <- result.try(case history {
       [] -> Error("no conversation history to compact")
       _ -> Ok(Nil)
@@ -5199,7 +5207,10 @@ fn start_summary(
       |> session_history.tag_unknown_provider(state.info.provider)
       |> list.reverse
       |> Some
-      |> session_history.projected_for(state.info.provider, state.info.protocol)
+      |> session_history.projected_entries(
+        state.info.provider,
+        state.info.protocol,
+      )
       |> result.map_error(fn(error) {
         "cannot prepare model history: " <> error
       }),
@@ -5604,8 +5615,8 @@ fn run_messages() -> session_run.Messages(Message) {
   )
 }
 
-fn projected_inputs(state: State) -> Result(List(types.Input), String) {
-  session_history.projected_for(
+fn projected_entries(state: State) -> Result(List(transcript.Entry), String) {
+  session_history.projected_entries(
     state.history,
     state.info.provider,
     state.info.protocol,

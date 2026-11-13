@@ -81,7 +81,7 @@ class CutOffCallTests(unittest.TestCase):
         # Its result, not the stand-in naming the cell.
         self.assertRegex(
             outputs[-1],
-            r'^\{"status":"ok","duration":[0-9.]+\}\nended while albedo was down\n$',
+            r'^\{"status":"ok","duration":[0-9.]+,"at":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\nended while albedo was down\n$',
             outputs,
         )
 

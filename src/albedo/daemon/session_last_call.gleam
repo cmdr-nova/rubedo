@@ -105,7 +105,7 @@ fn rebuild(
           && turn.provider == through
         -> {
           use carried <- result.try(before(loaded.history, seq))
-          use inputs <- result.try(session_history.projected_for(
+          use inputs <- result.try(session_history.projected_entries(
             Some(carried),
             state.info.provider,
             state.info.protocol,

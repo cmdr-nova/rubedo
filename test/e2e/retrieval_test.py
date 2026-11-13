@@ -63,7 +63,10 @@ second = await agent.search_messages('CAFÉ', offset=1, limit=1)
 assert second.count == 3 and second.rows[0]['seq'] > seq, second
 end = await agent.search_messages('CAFÉ', offset=3, limit=1)
 assert end.count == 3 and end.rows == [] and end.next_offset is None, end
-prefix = len(f'[row #{{seq}}]\\n[user]\\n')
+full = await agent.messages(seq=seq, limit=200)
+header_line, _ = full.content.split('\\n', 1)
+assert header_line.startswith(f'[row #{{seq}} · ') and header_line.endswith('Z]'), header_line
+prefix = len(header_line + '\\n[user]\\n')
 accent = await agent.messages(seq=seq, offset=prefix, limit=1)
 assert accent.content == 'é', accent
 emoji = await agent.messages(seq=seq, offset=prefix+1, limit=1)
@@ -140,9 +143,14 @@ print('RETRIEVAL_PAGES_OK')
         row = self.retrieve(
             "transcript.read", {"seq": seq, "through": seq, "limit": 8000}
         )
+        header, body = row["content"].split("\n", 1)
+        self.assertRegex(
+            header,
+            rf"^\[row #{seq} · \d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}Z\]$",
+        )
         self.assertEqual(
-            row["content"],
-            f'[row #{seq}]\n[assistant]\n[call python]\ncode:\nprint("ROWMARK")\n'
+            body,
+            '[assistant]\n[call python]\ncode:\nprint("ROWMARK")\n'
             "print(2)\ntimeout_ms: 60000",
         )
         self.assertIsNone(row["next_offset"])
@@ -181,7 +189,7 @@ assert [r['seq'] for r in after.rows if r['kind'] == 'user'] == [second, third],
 before = await agent.search_messages('marker', before_seq=third)
 assert [r['seq'] for r in before.rows if r['kind'] == 'user'] == [first, second], before
 one = await agent.messages(first, through=first)
-assert one.content.startswith(f'[row #{{first}}]'), one
+assert one.content.startswith(f'[row #{{first}} · '), one
 assert f'[row #{{second}}]' not in one.content and one.next_offset is None, one
 try:
     await agent.messages(second, through=first)

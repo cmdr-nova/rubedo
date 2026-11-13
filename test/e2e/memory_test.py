@@ -4,7 +4,7 @@ import json
 import re
 import unittest
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, python, strip_timestamp, text
 
 
 class MemoryTests(unittest.TestCase):
@@ -75,7 +75,9 @@ class MemoryTests(unittest.TestCase):
                 notes,
             )
             self.assertTrue(notes.endswith("</memory.md>"), notes)
-            self.assertEqual(turns[asked + 2], ("user", "what do we know?"))
+            role, asked_msg = turns[asked + 2]
+            self.assertEqual(role, "user")
+            self.assertEqual(strip_timestamp(asked_msg), "what do we know?")
             other = app.root / "other-workspace"
             other.mkdir()
             isolated = app.session(workspace=other)

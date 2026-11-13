@@ -7,13 +7,22 @@ import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/option.{type Option, Some}
 import gleam/result
+import sqlight
 
 /// A transcript row as source reads select it: seq, payload, timestamp,
-/// provider, thought_ms, phase.
+/// provider, thought_ms, phase, stamped.
 pub type SourceRow =
-  #(Int, BitArray, Option(Int), Option(String), Option(Int), Option(String))
+  #(
+    Int,
+    BitArray,
+    Option(Int),
+    Option(String),
+    Option(Int),
+    Option(String),
+    Bool,
+  )
 
-/// Decodes the columns `seq,payload,timestamp,provider,thought_ms,phase`.
+/// Decodes the columns `seq,payload,timestamp,provider,thought_ms,phase,stamped`.
 pub fn source_row() -> decode.Decoder(SourceRow) {
   use seq <- decode.field(0, decode.int)
   use payload <- decode.field(1, decode.bit_array)
@@ -21,7 +30,16 @@ pub fn source_row() -> decode.Decoder(SourceRow) {
   use provider <- decode.field(3, decode.optional(decode.string))
   use thought_ms <- decode.field(4, decode.optional(decode.int))
   use phase <- decode.field(5, decode.optional(decode.string))
-  decode.success(#(seq, payload, timestamp, provider, thought_ms, phase))
+  use stamped <- decode.field(6, sqlight.decode_bool())
+  decode.success(#(
+    seq,
+    payload,
+    timestamp,
+    provider,
+    thought_ms,
+    phase,
+    stamped,
+  ))
 }
 
 /// One selected transcript row as its entry, keeping the row's source
@@ -44,6 +62,7 @@ pub fn sourced_entry(
       row.4,
       Some(transcript.SourceRef(session, row.0)),
       row.5,
+      row.6,
     ),
   ))
 }

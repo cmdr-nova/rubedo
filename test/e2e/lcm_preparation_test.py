@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, python, text
+from harness import Albedo, Provider, Reply, latest_user, python, text
 
 
 class LcmPreparationTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class LcmPreparationTests(unittest.TestCase):
                 return text("archived earlier conversation")
             if inputs[-1].get("type") == "function_call_output":
                 return text("tool finished")
-            if inputs[-1].get("content") == "newest tool unit":
+            if latest_user(request) == "newest tool unit":
                 return python("print('TAIL_TOOL_OUTPUT')")
             return text("ordinary answer")
 

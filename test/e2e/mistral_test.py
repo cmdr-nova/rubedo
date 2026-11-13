@@ -26,6 +26,7 @@ from harness import (
     exclusive_class,
     operation_id,
     python,
+    strip_timestamp,
     text,
 )
 
@@ -260,7 +261,9 @@ class MistralTests(IntegrationScenario):
         # models.dev lists none and high for this model but no default, so
         # Mistral decides until the session picks a level.
         self.assertNotIn("reasoning_effort", body)
-        self.assertEqual(body["messages"][-1], {"role": "user", "content": "hello"})
+        msg = body["messages"][-1]
+        self.assertEqual(msg["role"], "user")
+        self.assertEqual(strip_timestamp(msg["content"]), "hello")
 
         self.change(app, session, {"effort": "high"})
         self.ask(app, session, "again")

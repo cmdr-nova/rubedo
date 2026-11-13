@@ -200,7 +200,7 @@ print('byte overflow preserved')
                 if item.get("role") == "user"
                 and "<system-note" not in json.dumps(item.get("content"))
             ]
-            if prompts[-1] == "show":
+            if harness.strip_timestamp(prompts[-1]) == "show":
                 return python(
                     "import base64\nshow_image(base64.b64decode('" + WIDE_DATA + "'))"
                 )

@@ -6,12 +6,14 @@ import albedo/daemon/session_history
 import albedo/daemon/session_run
 import albedo/daemon/shell_commands
 import albedo/daemon/turn
+import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/note
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/erlang/process
 import gleam/list
@@ -60,7 +62,7 @@ fn generate(
     0 -> Error("there is no conversation to ask about yet")
     _ -> Ok(Nil)
   })
-  use inputs <- result.try(session_history.inputs_through(
+  use inputs <- result.try(session_history.entries_through(
     ledger,
     info.id,
     info.provider,
@@ -103,7 +105,9 @@ fn generate(
   let request =
     types.Request(
       ..request,
-      input: list.append(request.input, [types.User(prompt)]),
+      input: list.append(request.input, [
+        transcript.stamp(types.User(prompt), option.Some(usage.now())),
+      ]),
       options: types.Options(..request.options, patient: False),
     )
   let prefix =

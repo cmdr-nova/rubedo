@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from harness import Albedo, Provider, Reply, python, text
+from harness import Albedo, Provider, Reply, python, strip_timestamp, text
 from tool_progress_test import tool_events
 
 
@@ -97,12 +97,11 @@ class TurnSalvageTest(unittest.TestCase):
             app.idle(session)
             sent = messages(provider)
             cut = sent.index(("assistant", "partial visible answer"))
+            role, note_text = sent[cut + 1]
+            self.assertEqual(role, "user")
             self.assertEqual(
-                sent[cut + 1],
-                (
-                    "user",
-                    "<system-note>The user stopped this response here.</system-note>",
-                ),
+                strip_timestamp(note_text),
+                "<system-note>The user stopped this response here.</system-note>",
             )
             self.assertNotIn("weighing the options", json.dumps(sent))
 

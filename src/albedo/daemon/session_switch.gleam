@@ -10,6 +10,7 @@ import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/note
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -95,7 +96,7 @@ fn apply(
       False,
       None,
     ))
-    use inputs <- result.try(session_history.projected_for(
+    use inputs <- result.try(session_history.projected_entries(
       loaded.history,
       pending.provider,
       provider.protocol,
@@ -146,7 +147,18 @@ fn apply(
                 upstream.resolved_effort,
                 saved.provider_profile,
                 upstream,
-                [types.User(text), ..inputs],
+                [
+                  transcript.Entry(
+                    types.User(text),
+                    Some(timestamp),
+                    None,
+                    None,
+                    None,
+                    None,
+                    True,
+                  ),
+                  ..inputs
+                ],
               ),
             ),
           )

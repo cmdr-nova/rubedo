@@ -9,7 +9,17 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, cell_output, exclusive, operation_id, Provider, python, text
+from harness import (
+    Albedo,
+    cell_output,
+    exclusive,
+    latest_user,
+    operation_id,
+    Provider,
+    python,
+    strip_timestamp,
+    text,
+)
 
 
 SKILL = "---\nname: demo\ndescription: catalog-only fixture description\n---\nBODY_MUST_NOT_AUTOLOAD\n"
@@ -115,7 +125,7 @@ def capability_notes(request):
         item["content"]
         for item in request["input"]
         if item.get("role") == "user"
-        and str(item.get("content", "")).startswith(
+        and strip_timestamp(str(item.get("content", ""))).startswith(
             '<system-note origin="capabilities changed">'
         )
     ]
@@ -470,11 +480,7 @@ class ExtensionTests(unittest.TestCase):
         self.activate("/demo", arguments="slash argument")
         self.app.idle(self.sid)
         self.assertEqual(len(self.provider.requests), before + 1)
-        user = next(
-            item["content"]
-            for item in reversed(self.provider.requests[-1]["request"]["input"])
-            if item.get("role") == "user"
-        )
+        user = latest_user(self.provider.requests[-1]["request"])
         activation = json.loads(user.split("\n", 1)[1])
         self.assertEqual(
             (activation["name"], activation["arguments"], activation["source"]),
@@ -767,7 +773,7 @@ class ExtensionTests(unittest.TestCase):
             item["content"]
             for item in request["input"]
             if item.get("role") == "user"
-            and str(item.get("content", "")).startswith("<system-note")
+            and strip_timestamp(str(item.get("content", ""))).startswith("<system-note")
             and "capabilities changed" in item["content"]
         ]
         self.assertEqual(len(updates), 1)

@@ -1,6 +1,8 @@
 //// Wall timestamps and elapsed-time deadlines use distinct clocks.
 
 import gleam/erlang/process
+import gleam/int
+import gleam/string
 
 type Unit {
   Millisecond
@@ -68,3 +70,28 @@ pub fn utc_parts(seconds: Int) -> #(#(Int, Int, Int), #(Int, Int, Int))
 
 @external(erlang, "albedo_clock", "parse_rfc3339")
 pub fn parse_rfc3339(text: String) -> Result(Int, Nil)
+
+/// System timestamp in milliseconds formatted as UTC ISO-8601
+/// (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn utc_iso(milliseconds: Int) -> String {
+  let #(#(year, month, day), #(hour, minute, second)) =
+    utc_parts(int.max(0, milliseconds) / 1000)
+  pad(year, 4)
+  <> "-"
+  <> pad(month, 2)
+  <> "-"
+  <> pad(day, 2)
+  <> "T"
+  <> pad(hour, 2)
+  <> ":"
+  <> pad(minute, 2)
+  <> ":"
+  <> pad(second, 2)
+  <> "Z"
+}
+
+fn pad(value: Int, width: Int) -> String {
+  value
+  |> int.to_string
+  |> string.pad_start(to: width, with: "0")
+}
