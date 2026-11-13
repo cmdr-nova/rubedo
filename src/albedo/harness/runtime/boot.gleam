@@ -652,6 +652,16 @@ fn reattach_prepared(
   cwd: String,
   reply: Subject(Nil),
 ) -> runtime_state.State {
+  // A bridge owner can die while its detached Python process survives.
+  // Remove that stale handle so recorded recovery can adopt the process again.
+  let state = case dict.get(state.sessions, id) {
+    Ok(session) ->
+      case python.alive(session.kernel) {
+        True -> state
+        False -> runtime_state.without_session(state, id)
+      }
+    Error(_) -> state
+  }
   let busy =
     dict.has_key(state.sessions, id)
     || dict.has_key(state.booting, id)

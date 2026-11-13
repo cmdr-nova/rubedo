@@ -779,6 +779,19 @@ pub fn resume_kernels(runtime: Runtime, awaited: fn(String) -> Nil) -> Nil {
   Nil
 }
 
+/// Reattach only a recorded kernel, without starting a replacement. A caller
+/// reads held_kernels afterward to distinguish a live kernel from a dead record.
+pub fn reattach_session(runtime: Runtime, id: String, cwd: String) -> Nil {
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.Reattach(id, cwd, _),
+    60_000,
+    fn(reason) { panic as reason },
+  )
+}
+
 /// Whether the kernel held for session `id` runs a job that will wake it,
 /// one not started as a service. False when no kernel is held or it cannot
 /// say. Answers without the session's actor, so any session may ask it of

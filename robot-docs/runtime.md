@@ -23,6 +23,11 @@ kernel and calls its answer function when startup succeeds or fails. The
 synchronous `open_session` waits up to 180 seconds and returns
 `python.Unavailable` on timeout. Both paths validate the session ID.
 
+`reattach_session` asks the runtime to recover a recorded kernel without starting
+a replacement. A dead bridge handle does not prove the detached Python process
+has stopped. The runtime drops that stale handle before attempting reattachment,
+so callers can save the surviving namespace before cleanup.
+
 `prepared` extracts the kernel-free composition, instructions, and context from
 an open session. The runtime can inspect commands from a prepared composition
 without opening a kernel. The [session actor](sessions.md) decides when to
