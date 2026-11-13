@@ -32,6 +32,12 @@ func TestCompactionStatusShowsStageCountAndElapsed(t *testing.T) {
 	if got := m.statusLine(); !strings.Contains(got, "combining summaries 1/5") {
 		t.Fatalf("merging status = %q", got)
 	}
+	active := int64(3)
+	m.Status.Compaction.Total, m.Status.Compaction.Completed, m.Status.Compaction.Active = nil, 2, &active
+	if got := m.statusLine(); !strings.Contains(got, "combining summaries 2 completed · 3 active") {
+		t.Fatalf("merging active status = %q", got)
+	}
+	m.Status.Compaction.Total, m.Status.Compaction.Active = &total, nil
 	m.Status.Compaction.Stage, m.Status.Compaction.Completed = "notes", 2
 	if got := m.statusLine(); !strings.Contains(got, "rewriting notes 2/5") {
 		t.Fatalf("notes status = %q", got)

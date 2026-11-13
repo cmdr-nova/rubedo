@@ -25,6 +25,8 @@ pub type ProgressUpdate {
   CompactionStarted(strategy: String)
   StageStarted(stage: ProgressStage, total: Option(Int))
   StepCompleted
+  CallStarted
+  CallFinished
 }
 
 pub type Progress {
@@ -33,6 +35,7 @@ pub type Progress {
     stage: ProgressStage,
     completed: Int,
     total: Option(Int),
+    active: Int,
     started_at: Int,
   )
 }

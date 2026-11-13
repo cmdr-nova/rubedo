@@ -7,6 +7,7 @@ import {
   sendContinue,
   sendMessage,
   uuidv7,
+  type CompactionProgress,
   type ContentPart,
   type HistoryEntry,
   type Phase,
@@ -530,6 +531,8 @@ export class Transcript {
   running = $state(false);
   /** The phase the stream last reported, fresher than the session list's. */
   phase = $state<Phase | null>(null);
+  /** Live compaction progress the stream last reported, fresher than the session list's. */
+  compaction = $state<CompactionProgress | null>(null);
   streaming = $state(false);
   live = $state.raw<Live[]>([]);
   progress = $state.raw<Progress[]>([]);
@@ -760,6 +763,7 @@ export class Transcript {
         case 'reset': {
           const snapshot = batch.snapshot ?? {};
           this.phase = snapshot.status?.phase ?? null;
+          this.compaction = snapshot.status?.compaction ?? null;
           // A usage object with no measurement and no spend is not usage. A
           // spend alone still shows the cost of the session.
           if (snapshot.usage)
@@ -792,6 +796,7 @@ export class Transcript {
         }
         case 'status':
           this.phase = data.phase ?? null;
+          this.compaction = data.compaction ?? null;
           if (this.phase === 'idle') this.#commit(null);
           break;
         case 'usage':

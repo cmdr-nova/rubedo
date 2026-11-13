@@ -9593,6 +9593,9 @@ components:
             - type: integer
               minimum: 1
             - type: 'null'
+        active:
+          type: integer
+          minimum: 0
         started_at:
           type: string
           format: date-time

@@ -344,7 +344,8 @@ pub fn compact(
   let pressure = Pressure(context, history, uncovered, scale)
   use frontier <- result.try(
     case landing(pressure, frontier, capacity, config) {
-      Some(landing) -> relieve(pressure, frontier, landing, pressure_passes)
+      Some(landing) ->
+        relieve(pressure, frontier, landing, pressure_passes, False)
       None -> Ok(frontier)
     },
   )
@@ -467,6 +468,7 @@ fn relieve(
   frontier: List(graph.Node),
   landing: Int,
   passes: Int,
+  started: Bool,
 ) -> Result(List(graph.Node), String) {
   let context = pressure.context
   let requested = requested(pressure, frontier)
@@ -476,15 +478,38 @@ fn relieve(
     [] -> Ok(frontier)
     batch -> {
       let inputs = list.map(batch, node_input)
-      use merged <- result.try(summary_with_stage(
-        context,
-        None,
-        inputs,
-        merge_instructions,
-        parts_instructions,
-        node_text,
-        compaction.Merging,
-      ))
+      let #(merged, next_started) = case summary_parts(inputs) {
+        [] | [_] -> {
+          case started {
+            False ->
+              context.compacting(compaction.StageStarted(
+                compaction.Merging,
+                None,
+              ))
+            True -> Nil
+          }
+          let result =
+            whole_summary(context, None, inputs, merge_instructions, node_text)
+            |> result.map(fn(text) {
+              context.compacting(compaction.StepCompleted)
+              text
+            })
+          #(result, True)
+        }
+        _ -> #(
+          summary_with_stage(
+            context,
+            None,
+            inputs,
+            merge_instructions,
+            parts_instructions,
+            node_text,
+            compaction.Merging,
+          ),
+          False,
+        )
+      }
+      use merged <- result.try(merged)
       let replaced =
         list.fold(batch, 0, fn(total, node) {
           total + string.byte_size(node.summary)
@@ -502,7 +527,7 @@ fn relieve(
       use next <- result.try(graph.frontier(context.store, context.session))
       case batch {
         [_] -> Ok(next)
-        _ -> relieve(pressure, next, landing, passes - 1)
+        _ -> relieve(pressure, next, landing, passes - 1, next_started)
       }
     }
   }
@@ -955,6 +980,12 @@ pub fn summary_with(
   )
 }
 
+fn summary_parts(inputs: List(types.Input)) -> List(List(types.Input)) {
+  compaction.split_steps(inputs, fn(input) { input })
+  |> list.map(fn(step) { #(step, summary_cost(step)) })
+  |> compaction.chunk_units(summary_input_tokens)
+}
+
 pub fn summary_with_stage(
   context: compaction.Context,
   previous: Option(String),
@@ -964,11 +995,7 @@ pub fn summary_with_stage(
   render: fn(types.Input) -> Result(String, Nil),
   stage: compaction.ProgressStage,
 ) -> Result(String, String) {
-  let parts =
-    compaction.split_steps(inputs, fn(input) { input })
-    |> list.map(fn(step) { #(step, summary_cost(step)) })
-    |> compaction.chunk_units(summary_input_tokens)
-  case parts {
+  case summary_parts(inputs) {
     [] | [_] -> {
       context.compacting(compaction.StageStarted(stage, Some(1)))
       use text <- result.try(whole_summary(

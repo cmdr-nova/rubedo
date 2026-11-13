@@ -389,8 +389,8 @@
       ?.text.trim() ?? '',
   );
   const compaction = $derived(
-    session?.status?.phase === 'compacting'
-      ? (session.status.compaction ?? null)
+    view?.status?.phase === 'compacting'
+      ? (transcript.compaction ?? view.status.compaction ?? null)
       : null,
   );
   const compactionElapsed = $derived.by(() => {
@@ -414,10 +414,12 @@
     let count = '';
     if (hasBatchCount)
       count = ` ${compaction.completed}/${compaction.total} completed`;
-    else if (compaction.stage === 'summarizing' && compaction.completed > 0)
+    else if (compaction.completed > 0)
       count = ` ${compaction.completed} completed`;
+    const active =
+      (compaction.active ?? 0) > 0 ? ` · ${compaction.active} active` : '';
     const strategy = compaction.strategy ? ` · ${compaction.strategy}` : '';
-    return `compacting${strategy} · ${stages[compaction.stage]}${count}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
+    return `compacting${strategy} · ${stages[compaction.stage]}${count}${active}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
   });
   $effect(() => {
     if (compaction) return clock.use();

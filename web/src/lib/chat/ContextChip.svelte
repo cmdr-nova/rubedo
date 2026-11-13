@@ -463,8 +463,21 @@
     (queue.inflight && queue.compact) || session.status?.phase === 'compacting',
   );
   const stubView = $derived.by(() => {
-    if (isCompacting)
-      return { state: 'compacting', top: '(>_<)', sub: 'compacting' };
+    if (isCompacting) {
+      const progress = session.status?.compaction;
+      let sub = 'compacting';
+      if (progress) {
+        if (
+          progress.total !== null &&
+          (progress.stage === 'summarizing' || progress.total > 1)
+        )
+          sub = `${progress.completed}/${progress.total}`;
+        else if (progress.completed > 0) sub = `${progress.completed} done`;
+        else if ((progress.active ?? 0) > 0) sub = `${progress.active} active`;
+        else sub = progress.stage;
+      }
+      return { state: 'compacting', top: '(>_<)', sub };
+    }
     if (queue.compact)
       return { state: 'queued', top: '( · ω · )', sub: 'queued' };
     if (queue.lastState === 'compacted')

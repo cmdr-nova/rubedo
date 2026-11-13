@@ -439,6 +439,7 @@ pub fn status(value: session_activity.Status) -> json.Json {
           #("stage", json.string(compaction.progress_stage(progress.stage))),
           #("completed", json.int(progress.completed)),
           #("total", json.nullable(progress.total, json.int)),
+          #("active", json.int(progress.active)),
           #("started_at", timestamp(progress.started_at)),
         ])
       }),

@@ -141,7 +141,7 @@ class CompactionProgressTests(unittest.TestCase):
         self.addCleanup(release.set)
         return release, returned
 
-    def progress(self, stage, completed, total, started=None):
+    def progress(self, stage, completed, total, started=None, active=None):
         def matches():
             status = self.read()["status"]
             progress = status.get("compaction")
@@ -151,6 +151,7 @@ class CompactionProgressTests(unittest.TestCase):
                 and progress["stage"] == stage
                 and progress["completed"] == completed
                 and progress["total"] == total
+                and (active is None or progress.get("active") == active)
             )
 
         wait_until(matches, 20, f"missing {stage} {completed}/{total} progress")
@@ -179,15 +180,15 @@ class CompactionProgressTests(unittest.TestCase):
         self.app.prompt(self.session, "compact during an ordinary turn").close()
         first, first_returned = self.gate("summarizing")
         second, _ = self.gate("summarizing")
-        status = self.progress("summarizing", 0, 2)
+        status = self.progress("summarizing", 0, 2, active=2)
         started, run_id = status["compaction"]["started_at"], status["run_id"]
         first.set()
         self.assertTrue(first_returned.wait(20))
-        self.progress("summarizing", 1, 2, started)
+        self.progress("summarizing", 1, 2, started, active=1)
         second.set()
 
         merge, _ = self.gate("merging")
-        self.progress("merging", 0, 1, started)
+        self.progress("merging", 0, 1, started, active=1)
         merge.set()
         notes, _ = self.gate("notes")
         total = self.read()["status"]["compaction"]["total"]

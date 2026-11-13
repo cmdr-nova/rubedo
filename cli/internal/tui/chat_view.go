@@ -225,7 +225,7 @@ func (m ChatModel) compactionStatusLine() string {
 	count := ""
 	if progress.Total != nil && (progress.Stage == "summarizing" || *progress.Total > 1) {
 		count = fmt.Sprintf("%d/%d", progress.Completed, *progress.Total)
-	} else if progress.Stage == "summarizing" && progress.Completed > 0 {
+	} else if progress.Completed > 0 {
 		count = fmt.Sprintf("%d completed", progress.Completed)
 	}
 	if count != "" {
@@ -233,6 +233,9 @@ func (m ChatModel) compactionStatusLine() string {
 			label = shortStage
 		}
 		label += " " + count
+	}
+	if progress.Active != nil && *progress.Active > 0 {
+		label += fmt.Sprintf(" · %d active", *progress.Active)
 	}
 	if started, err := time.Parse(time.RFC3339, progress.StartedAt); err == nil {
 		elapsed := time.Since(started).Milliseconds()

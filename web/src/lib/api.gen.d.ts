@@ -2971,6 +2971,7 @@ export interface components {
             stage: "preparing" | "summarizing" | "merging" | "notes";
             completed: number;
             total: number | null;
+            active?: number;
             /** Format: date-time */
             started_at: string;
         };

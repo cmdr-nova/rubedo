@@ -4,6 +4,7 @@
 import type { components } from './api.gen';
 
 export type Phase = components['schemas']['SessionStatus']['phase'];
+export type CompactionProgress = components['schemas']['CompactionProgress'];
 
 export type Session = components['schemas']['SessionSummary'];
 export type PreferencePatch = components['schemas']['PreferencePatch'];

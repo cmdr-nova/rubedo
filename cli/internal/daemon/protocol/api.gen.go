@@ -683,6 +683,7 @@ type CompactionObservation struct {
 
 // CompactionProgress Live progress for the current compaction, not a durable transcript entry. Counts cover the current stage or batch, not the whole compaction.
 type CompactionProgress struct {
+	Active    *int64 `json:"active,omitempty"`
 	Completed int64  `json:"completed"`
 	Stage     string `json:"stage"`
 	StartedAt string `json:"started_at"`

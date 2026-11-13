@@ -51,6 +51,19 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
   let cancelled = turn.cancel(compacting, [])
   turn.progress(cancelled, "a", compaction.StepCompleted, 2)
   |> should.equal(cancelled)
+  let with_calls =
+    turn.progress(compacting, "a", compaction.CallStarted, 2)
+    |> turn.progress("a", compaction.CallStarted, 2)
+    |> turn.progress("a", compaction.CallFinished, 3)
+  let assert Some(progress) =
+    session_activity.status(with_calls, False, None).compaction
+  progress.active |> should.equal(1)
+  let cleared_calls =
+    turn.progress(with_calls, "a", compaction.CallFinished, 4)
+    |> turn.progress("a", compaction.CallFinished, 5)
+  let assert Some(progress) =
+    session_activity.status(cleared_calls, False, None).compaction
+  progress.active |> should.equal(0)
   phase(turn.clear_compaction(compacting, "a")) |> should.equal("running")
   phase(turn.committed(compacting, "a", session_info.Model))
   |> should.equal("generating")

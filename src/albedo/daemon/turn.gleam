@@ -417,7 +417,14 @@ pub fn progress(
     Some(run) if !run.cancelled -> {
       let progress = case update, run.compaction {
         compaction.CompactionStarted(strategy), _ ->
-          Some(compaction.Progress(strategy, compaction.Preparing, 0, None, now))
+          Some(compaction.Progress(
+            strategy,
+            compaction.Preparing,
+            0,
+            None,
+            0,
+            now,
+          ))
         compaction.StageStarted(stage, total), Some(progress) ->
           Some(compaction.Progress(..progress, stage:, completed: 0, total:))
         compaction.StepCompleted, Some(progress) -> {
@@ -429,6 +436,15 @@ pub fn progress(
             }),
           )
         }
+        compaction.CallStarted, Some(progress) ->
+          Some(compaction.Progress(..progress, active: progress.active + 1))
+        compaction.CallFinished, Some(progress) ->
+          Some(
+            compaction.Progress(
+              ..progress,
+              active: int.max(0, progress.active - 1),
+            ),
+          )
         _, None -> None
       }
       Running(Run(..run, compaction: progress))

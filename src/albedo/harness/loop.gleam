@@ -1791,7 +1791,8 @@ fn summarize(
   }
   let summary_request =
     types.Request(..summary_request, max_output_tokens: Some(max_output_tokens))
-  use called <- result.try(
+  state.report_compacting(compaction.CallStarted)
+  let outcome =
     call(
       call_context(state),
       requests.Summarizer,
@@ -1813,8 +1814,9 @@ fn summarize(
     |> result.map_error(fn(error) {
       "summarizer provider request failed: "
       <> describe(state.upstream, model, error)
-    }),
-  )
+    })
+  state.report_compacting(compaction.CallFinished)
+  use called <- result.try(outcome)
   compaction.reply_text(visible_text(called.turn), called.turn.finish)
 }
 
