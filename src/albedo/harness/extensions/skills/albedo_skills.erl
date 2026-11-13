@@ -389,19 +389,7 @@ valid_selected_skill(
     end.
 
 read_instructions(Path) ->
-    case file:open(Path, [read, binary, raw]) of
-        {ok, Io} ->
-            try
-                case file:pread(Io, 0, ?MAX_SKILL_BYTES + 1) of
-                    eof -> {ok, <<>>};
-                    Read -> Read
-                end
-            after
-                file:close(Io)
-            end;
-        Error ->
-            Error
-    end.
+    'albedo@harness@sdk@file':read_prefix(Path, ?MAX_SKILL_BYTES + 1).
 
 %% An empty workspace has no project skills here: it is on another host.
 roots(Workspace, Home) ->
@@ -775,15 +763,8 @@ read_file_page(Path, Offset, Limit) ->
         ->
             {error, <<"offset exceeds resource size">>};
         {ok, #file_info{type = regular, size = Size}} ->
-            case file:open(Path, [read, binary, raw]) of
-                {ok, Io} ->
-                    Read = file:pread(Io, Offset, Limit),
-                    ok = file:close(Io),
-                    Chunk =
-                        case Read of
-                            eof -> <<>>;
-                            {ok, Bytes} -> Bytes
-                        end,
+            case 'albedo@harness@sdk@file':read_range(Path, Offset, Limit) of
+                {ok, Chunk} ->
                     Next = Offset + byte_size(Chunk),
                     Truncated = Next < Size,
                     {Encoding, Content} = encode_chunk(Chunk),

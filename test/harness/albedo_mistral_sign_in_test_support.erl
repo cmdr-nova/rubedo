@@ -3,7 +3,7 @@
 %% recording every request it was sent.
 -module(albedo_mistral_sign_in_test_support).
 -export([
-    deadline_boundary/0, start/3, requests/1, stop/1, queue_inputs/1, expires_in/1, with_server/4
+    cancellation/0, requests/1, queue_inputs/1, expires_in/1, with_server/4
 ]).
 
 %% ExpiresAt is the start response's `expires_at`. PollUrlOrigin replaces the
@@ -30,10 +30,6 @@ requests(Server) ->
         {Server, Requests} -> lists:reverse(Requests)
     after 5000 -> error(no_requests)
     end.
-
-stop(Server) ->
-    exit(Server, kill),
-    nil.
 
 queue_inputs(Count) ->
     [self() ! {input, <<>>} || _ <- lists:seq(1, Count)],
@@ -131,28 +127,51 @@ flush_inputs() ->
     after 0 -> ok
     end.
 
-%% The clock advances after the first pending response. No scheduler delay can
-%% change which deadline start/2 accepted or force its fallback deadline.
-deadline_boundary() ->
-    with_server(<<"2026-01-01T00:00:01Z">>, [{200, <<"{\"status\":\"pending\"}">>}], <<>>, fun(
-        Base, Server
-    ) ->
-        put(mistral_clock, [1767225600000, 1767225600000, 1767225602000]),
-        Now = fun() ->
-            [Time | Rest] = get(mistral_clock),
-            put(mistral_clock, Rest),
-            Time
+%% Synchronize at the completion worker's progress callback, then cancel through
+%% the actual OAuth owner. Monitoring proves worker death without a sleep.
+cancellation() ->
+    with_server(expires_in(600), [], <<>>, fun(Base, Server) ->
+        {Root, _, Home} = albedo_skills_test_support:fixture(),
+        Parent = self(),
+        Start = fun() ->
+            {ok, {Url, Instructions, Complete}} =
+                'albedo@harness@extensions@mistral@sign_in':device_start_at(Base),
+            {ok,
+                {Url, Instructions, fun(Progress) ->
+                    Complete(fun(Text) ->
+                        Parent ! {poll_wait, self()},
+                        Progress(Text)
+                    end)
+                end}}
         end,
-        Native =
-            {native, Base, <<Base/binary, "/api">>, <<"{}">>, fun(_, _) -> true end,
-                fun(_) -> <<"{}">> end, fun(_) -> #{} end},
+        Login =
+            {login, <<"mistral">>, <<"Mistral">>, <<>>, model, <<"mistral">>, {device, Start},
+                fun(_) -> {error, <<"unused">>} end, fun(_, _, _) -> {error, <<"unused">>} end, fun(
+                    _
+                ) ->
+                    {account, <<"key">>, <<"key">>, <<>>, false}
+                end},
+        Id = albedo_oauth_test_support:identity(),
         try
-            {ok, {_, _, Complete}} = albedo_mistral:start(Native, Now),
-            queue_inputs(1),
-            {error, <<"Mistral sign-in expired.">>} = Complete(fun(_) -> nil end),
-            2 = length(requests(Server)),
+            {ok, _} = albedo_oauth:start_identified(
+                Home, Id, <<"mistral">>, {some, Login}, <<"{}">>
+            ),
+            Worker =
+                receive
+                    {poll_wait, Pid} -> Pid
+                after 5000 -> error(no_poll_wait)
+                end,
+            Monitor = monitor(process, Worker),
+            {ok, Cancelled} = albedo_oauth:cancel_identified(Home, Id, [Login]),
+            #{<<"state">> := <<"cancelled">>} = json:decode(Cancelled),
+            receive
+                {'DOWN', Monitor, process, Worker, _} -> ok
+            after 5000 -> error(worker_survived)
+            end,
+            [] = albedo_auth_accounts:accounts(Home, Login),
+            [{<<"POST">>, <<"/api/vibe/sign-in">>, _}] = requests(Server),
             nil
         after
-            erase(mistral_clock)
+            albedo_skills_test_support:cleanup(Root)
         end
     end).

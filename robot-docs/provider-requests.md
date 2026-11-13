@@ -98,9 +98,44 @@ effort, and maps tool IDs before using the shared Chat Completions codec. It
 leaves stored replay unchanged. The
 [sign-in module](../src/albedo/harness/extensions/mistral/sign_in.gleam) builds
 the browser sign-in's requests and PKCE pair, checks that returned URLs stay
-under the console, and builds the stored key account. The
-[native sign-in module](../src/albedo/harness/extensions/mistral/albedo_mistral.erl)
-sends the requests and runs the status poll, which a person's input interrupts.
+under the console, builds the stored key account, and runs the status poll. See
+[sign-in ownership](auth.md#sign-in) for deadlines, input wakes, and
+cancellation.
+
+## Claude image uploads
+
+[`claude/files`](../src/albedo/harness/extensions/claude/files.gleam) owns Files
+API multipart requests, response IDs and expiration, and inline fallback. It
+uses SDK HTTP requests and four linked concurrent workers. A reader or upload
+failure leaves that image inline while successful uploads remain reusable.
+Stopping the caller stops its workers. A stopped batch does not publish partial
+cache state. The provider extension still supplies the account identity,
+credential header, and approved endpoint. Uploads do not choose another
+credential destination.
+
+The persistent `claude-files.json` format remains an account object containing
+content keys and entries with `id`, `bytes`, and optional millisecond
+`expires_at`. Content keys hash the base64 payload. Fresh callers reuse saved
+handles. Expired handles and unreadable caches fall back inline. An unreadable
+cache is left unchanged. Newly uploaded handles become visible only after a
+successful cache write. A failed write leaves those images inline.
+
+The shared [`file.with_lock`](../src/albedo/harness/sdk/file.gleam) uses the
+existing daemon mutex owner with a separate home/file key. A batch holds this
+mutex across reload, upload, and save. Batches for one home serialize, including
+batches from sibling sessions, so a save cannot overwrite a newer sibling
+snapshot. This mutex does not hold the settings or credential transaction lock
+and does not coordinate separate OS processes.
+
+Wire projection reads the saved cache afresh. A file-related 4xx rejection
+quarantines the caller's home/account and attempts to purge that account under
+the same mutex. Earlier uploads settle before the purge, preventing late
+completion from restoring rejected handles after a successful purge. Other
+accounts survive the purge. If persistence fails, the caller remains
+quarantined. Later callers can upload fresh handles, while the quarantined
+caller continues inline. Quarantine is process-local and does not survive
+restart. Keep this persistent cache with its feature owner. Transient memo
+entries do not replace it.
 
 ## Related pages
 

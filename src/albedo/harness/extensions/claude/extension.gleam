@@ -4,6 +4,7 @@
 import albedo/harness/extensions/claude/accounts
 import albedo/harness/extensions/claude/catalog
 import albedo/harness/extensions/claude/fast
+import albedo/harness/extensions/claude/files
 import albedo/harness/extensions/claude/search as claude_search
 import albedo/harness/extensions/claude/wire
 import albedo/harness/extensions/models/catalogue as models
@@ -126,7 +127,7 @@ fn resolve(
                   ))
               }
           })
-          ensure_files(
+          files.ensure(
             context.home,
             wire.auth_header(auth),
             owner,
@@ -145,7 +146,7 @@ fn resolve(
             Error(types.HttpError(status, body))
               if status >= 400 && status < 500
             -> {
-              reject_files(context.home, owner, body)
+              files.reject(context.home, owner, body)
               outcome
             }
             _ -> outcome
@@ -331,18 +332,6 @@ fn unlisted_info(id: String) -> Option(extension.ModelInfo) {
     environment: [],
   )
 }
-
-@external(erlang, "albedo_claude_files", "ensure")
-fn ensure_files(
-  home: String,
-  auth: #(String, String),
-  owner: String,
-  endpoint: String,
-  request: types.Request,
-) -> Nil
-
-@external(erlang, "albedo_claude_files", "reject")
-fn reject_files(home: String, owner: String, body: String) -> Nil
 
 /// Login shares the account identity rule with refresh and selection.
 fn account(credential: Dynamic) -> oauth.Account {

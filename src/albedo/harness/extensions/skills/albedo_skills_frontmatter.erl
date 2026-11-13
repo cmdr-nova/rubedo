@@ -1,21 +1,7 @@
 -module(albedo_skills_frontmatter).
-%% Bounded file I/O and lossless adaptation of yamerl's failsafe terms.
+%% Lossless adaptation of yamerl's failsafe terms.
 %% Extraction and metadata policy belong to skills/frontmatter.gleam.
--export([read_prefix/2, parse_yaml/1]).
-
-read_prefix(Path, Limit) ->
-    case file:open(Path, [read, binary, raw]) of
-        {ok, Io} ->
-            try file:pread(Io, 0, Limit) of
-                {ok, Data} -> {ok, Data};
-                eof -> {ok, <<>>};
-                {error, _} -> {error, <<"SKILL.md cannot be read">>}
-            after
-                ok = file:close(Io)
-            end;
-        {error, _} ->
-            {error, <<"SKILL.md cannot be read">>}
-    end.
+-export([parse_yaml/1]).
 
 parse_yaml(Yaml) ->
     _ = application:ensure_all_started(yamerl),

@@ -34,3 +34,33 @@ pub fn ensure_parent(path: String) -> Nil
 /// Whether a path names a regular file.
 @external(erlang, "albedo_sdk_file", "is_regular")
 pub fn is_regular(path: String) -> Bool
+
+/// Failures from bounded byte reads. EOF is a successful empty byte array.
+pub type ReadError {
+  InvalidRange
+  Unavailable
+}
+
+/// Read at most `limit` bytes from the start, closing the descriptor on every
+/// outcome. Negative bounds are rejected. This does not resolve symlinks or
+/// validate file identity; the feature owns those checks.
+pub fn read_prefix(path: String, limit: Int) -> Result(BitArray, ReadError) {
+  read_range(path, 0, limit)
+}
+
+/// Read at most `limit` bytes at a nonnegative byte offset. A zero limit or
+/// offset at or beyond EOF returns empty bytes. The descriptor is always closed.
+@external(erlang, "albedo_sdk_file", "read_range")
+pub fn read_range(
+  path: String,
+  offset: Int,
+  limit: Int,
+) -> Result(BitArray, ReadError)
+
+/// Serialize a callback for one home and file name within this daemon. Waits
+/// until granted; caller death releases the lock. Nested calls for the same key
+/// are unsupported. This is independent of the settings/credentials lock and
+/// does not coordinate other OS processes. The callback owns read/merge/write
+/// policy. Do not acquire another lock from it in an inconsistent order.
+@external(erlang, "albedo_sdk_file", "with_lock")
+pub fn with_lock(home: String, name: String, run: fn() -> a) -> Result(a, Nil)

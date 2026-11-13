@@ -1,5 +1,5 @@
-//// Mistral sign-in requests and URL checks, pinned to the native sign-in's
-//// output on fixed inputs.
+//// Mistral URL and PKCE invariants, plus scripted protocol transitions.
+//// Queued input wakes make failure sequences deterministic without timer races.
 
 import albedo/harness/extensions/mistral/sign_in
 import albedo/harness/sdk/oauth
@@ -176,6 +176,40 @@ pub fn a_poll_url_off_the_console_is_refused_test() -> Nil {
   assert list.length(seen) == 1
 }
 
-// The console deadline must end polling before the fallback deadline.
-@external(erlang, "albedo_mistral_sign_in_test_support", "deadline_boundary")
-pub fn the_sign_in_expires_when_the_console_says_test() -> Nil
+// Boundary arithmetic is deterministic here; scheduler timing cannot test it.
+pub fn console_expiry_uses_a_monotonic_duration_test() -> Nil {
+  assert sign_in.expiry_deadline("2026-01-01T00:00:01Z", 1_767_225_600_000, 123)
+    == 1123
+  assert sign_in.expiry_deadline("bad", 1_767_225_600_000, 123) == 600_123
+  assert sign_in.expiry_deadline("2026-01-01T00:00:00Z", 1_767_225_600_000, 123)
+    == 600_123
+}
+
+pub fn terminal_and_malformed_statuses_never_exchange_test() -> Nil {
+  let cases = [
+    #(410, "{}", "Mistral sign-in expired."),
+    #(200, "{\"status\":\"expired\"}", "Mistral sign-in expired."),
+    #(200, "{\"status\":\"denied\"}", "Mistral sign-in was denied."),
+    #(
+      200,
+      "{\"status\":\"error\",\"message\":\"refused\"}",
+      "Mistral sign-in failed: refused",
+    ),
+    #(200, "{\"status\":\"error\",\"message\":42}", "Mistral sign-in failed."),
+    #(
+      200,
+      "{\"status\":\"completed\",\"exchange_token\":\"\"}",
+      "Mistral sign-in returned an unknown state.",
+    ),
+    #(200, "not json", "Mistral sign-in returned an unknown state."),
+  ]
+  list.each(cases, fn(case_) {
+    let #(outcome, seen) = run(expires_in(600), [#(case_.0, case_.1)], "", 1)
+    assert outcome == Error(case_.2)
+    assert list.length(seen) == 2
+  })
+}
+
+// Cancellation must terminate the real OAuth completion worker before polling.
+@external(erlang, "albedo_mistral_sign_in_test_support", "cancellation")
+pub fn cancellation_stops_the_poll_worker_without_saving_a_key_test() -> Nil

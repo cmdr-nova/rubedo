@@ -6,6 +6,7 @@
 
 -export([
     callback_issuer/0,
+    wait_for_input/1,
     start_identified/5,
     get_identified/3,
     input_identified/5,
@@ -971,3 +972,10 @@ encode_login(Home, Flow, Logins) ->
             ]
         })
     ).
+
+%% Device completion workers use the existing input mailbox protocol.
+wait_for_input(Milliseconds) ->
+    receive
+        {input, _} -> nil
+    after albedo_clock:delay(Milliseconds) -> nil
+    end.

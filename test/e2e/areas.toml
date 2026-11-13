@@ -1,6 +1,11 @@
 # Ordered path-to-E2E mapping for the local fast gate. First matching rule wins.
 # An unmapped daemon change uses the smoke set in test/e2e/e2e_select.py.
 [areas]
+"src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
+"src/albedo/harness/sdk/albedo_sdk_subscriptions.erl" = ["artifacts_test.py"]
+"src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
+"src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
+
 "src/albedo/harness/sdk/image_codec.gleam" = [
   "imagegen_test.py",
   "image_limits_test.py",
@@ -17,6 +22,7 @@
 ]
 
 "src/albedo/harness/sdk/file.gleam" = [
+  "skills_test.py",
   "model_catalogs_test.py",
   "bedrock_effort_catalog_test.py",
   "provider_protocols_test.py",
@@ -27,6 +33,7 @@
   "kernel_state_test.py",
 ]
 "src/albedo/harness/sdk/albedo_sdk_file.erl" = [
+  "skills_test.py",
   "model_catalogs_test.py",
   "bedrock_effort_catalog_test.py",
   "provider_protocols_test.py",

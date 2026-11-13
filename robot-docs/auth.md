@@ -161,6 +161,26 @@ interface. Provider extensions own their token exchanges and account projection.
 Native capabilities retain browser/device admission, cryptography, file caches,
 and process-owned resources.
 
+Mistral's
+[sign-in policy](../src/albedo/harness/extensions/mistral/sign_in.gleam) uses
+the custom `oauth.Device` callback rather than RFC 8628 `DeviceFlow`. It
+validates returned console URLs before polling or exchanging the token, keeps
+the PKCE verifier through exchange, and saves the minted key in the existing
+key-account format. Polls wait three seconds, with submitted input waking the
+wait early. A pending response resets the consecutive failure count; the third
+transport or non-success status failure ends the attempt. Terminal provider
+states and malformed success responses end it immediately.
+
+The initial future `expires_at` is converted from wall time to a monotonic
+duration. Missing, malformed, or past values use ten minutes. Expiry is checked
+before each wait, preserving a poll already admitted before the deadline. The
+deadline duration and waits use the same test timer scale.
+`oauth.wait_for_input` consumes one input wake in the completion worker. The
+existing [OAuth owner](../src/albedo/harness/sdk/albedo_oauth.erl) terminates
+that worker on cancellation, including during waits and HTTP calls. Keep
+provider polling policy in the extension rather than adding another lifecycle
+owner.
+
 MCP resource-bound OAuth and cloud signing/process authentication retain their
 separate owners. Ordinary credential snapshots do not replace their contracts.
 

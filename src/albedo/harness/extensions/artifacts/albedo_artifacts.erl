@@ -1,7 +1,5 @@
 -module(albedo_artifacts).
--export([bridge/0, listen/1, wait/3, changed/1]).
-
--define(WAITS, albedo_artifact_waits).
+-export([bridge/0]).
 
 %% The page bridge (priv/artifacts/bridge.js), read once per daemon.
 bridge() ->
@@ -22,42 +20,3 @@ bridge() ->
         Source ->
             {ok, Source}
     end.
-
-%% Tabs on `latest/` waiting for an artifact's next version, keyed by
-%% {Artifact, Ref}. A waiter registers before it reads the version, so a save
-%% lands either in that read or in a wake.
-listen(Id) ->
-    Ref = make_ref(),
-    albedo_registry:register(?WAITS, {Id, Ref}, self()),
-    Ref.
-
-wait(Id, Ref, Timeout) ->
-    receive
-        {?MODULE, Ref} -> ok
-    after Timeout -> ok
-    end,
-    albedo_registry:forget(?WAITS, {Id, Ref}),
-    %% A wake sent between the timeout and the forget.
-    receive
-        {?MODULE, Ref} -> ok
-    after 0 -> ok
-    end,
-    nil.
-
-%% Wakes every waiter on an artifact once, taking them off the table, so a
-%% waiter killed mid-wait is not kept past the next change.
-changed(Id) ->
-    Waiting =
-        try
-            ets:match(?WAITS, {{Id, '$1'}, '$2'})
-        catch
-            error:badarg -> []
-        end,
-    lists:foreach(
-        fun([Ref, Pid]) ->
-            albedo_registry:forget(?WAITS, {Id, Ref}),
-            Pid ! {?MODULE, Ref}
-        end,
-        Waiting
-    ),
-    nil.

@@ -1,17 +1,23 @@
-//// Tabs open on an artifact's `latest/` address hold a request open until the
-//// agent saves a newer version; saving or deleting the artifact wakes them.
+//// Artifact version policy stays here; the SDK owns subscription lifetime.
 
-pub type Listening
+import albedo/harness/sdk/subscriptions
 
-/// Registers the caller as waiting on an artifact. Listen before reading the
-/// version, so a save in between is in that read or wakes the wait.
-@external(erlang, "albedo_artifacts", "listen")
-pub fn listen(artifact: String) -> Listening
+/// Register before reading the artifact version to avoid missing an update.
+pub fn listen(artifact: String) -> subscriptions.Subscription {
+  subscriptions.subscribe("artifacts", artifact)
+}
 
-/// Waits for a wake or `timeout` milliseconds, then stops listening.
-@external(erlang, "albedo_artifacts", "wait")
-pub fn wait(artifact: String, listening: Listening, timeout: Int) -> Nil
+/// Wait for a change or timeout, releasing the subscription in either case.
+pub fn wait(listening: subscriptions.Subscription, timeout: Int) -> Nil {
+  subscriptions.wait(listening, timeout)
+}
 
-/// Wakes every tab waiting on an artifact: a version was saved or it was deleted.
-@external(erlang, "albedo_artifacts", "changed")
-pub fn changed(artifact: String) -> Nil
+/// Release a subscription when the version read already settled the request.
+pub fn close(listening: subscriptions.Subscription) -> Nil {
+  subscriptions.close(listening)
+}
+
+/// Wake current artifact waiters after a save or deletion has committed.
+pub fn changed(artifact: String) -> Nil {
+  subscriptions.publish("artifacts", artifact)
+}

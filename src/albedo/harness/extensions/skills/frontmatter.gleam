@@ -1,5 +1,6 @@
 //// Skill metadata policy. Native code only reads bounded bytes and adapts yamerl terms.
 
+import albedo/harness/sdk/file
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/list
@@ -19,9 +20,6 @@ pub type Yaml {
   Other
 }
 
-@external(erlang, "albedo_skills_frontmatter", "read_prefix")
-fn read_prefix(path: String, limit: Int) -> Result(BitArray, String)
-
 @external(erlang, "albedo_skills_frontmatter", "parse_yaml")
 fn parse_yaml(yaml: BitArray) -> Result(List(Yaml), String)
 
@@ -31,7 +29,10 @@ pub fn read(
   path: String,
   directory_name: String,
 ) -> Result(#(String, String), String) {
-  use bytes <- result.try(read_prefix(path, max_frontmatter_bytes + 1))
+  use bytes <- result.try(
+    file.read_prefix(path, max_frontmatter_bytes + 1)
+    |> result.replace_error("SKILL.md cannot be read"),
+  )
   parse(bytes, directory_name)
 }
 

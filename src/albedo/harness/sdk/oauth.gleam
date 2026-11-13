@@ -361,3 +361,10 @@ pub fn callback_issuer() -> Option(String)
 pub fn authorize_url(base: String, query: List(#(String, String))) -> String {
   base <> "?" <> uri.query_to_string(query)
 }
+
+/// Wait in a `Device` completion worker until the interval elapses or one
+/// submitted input arrives. The input is consumed only as a wake signal.
+/// Uses the shared test timer scale. Cancellation remains owned by OAuth,
+/// which terminates the worker, including during this wait or HTTP calls.
+@external(erlang, "albedo_oauth", "wait_for_input")
+pub fn wait_for_input(milliseconds: Int) -> Nil

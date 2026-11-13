@@ -43,6 +43,30 @@ declared in the
 [extension instructions](../src/albedo/harness/extensions/artifacts/extension.gleam).
 Treat page content as executable code, not as trusted daemon code.
 
+## Waiting for versions
+
+[`waiting`](../src/albedo/harness/extensions/artifacts/waiting.gleam) owns the
+artifact wait policy. Latest-version requests register before re-reading the
+version, wait up to 25 seconds if it has not advanced, then read storage again.
+Saving and deleting publish only after the ledger operation commits. Keep
+version and storage decisions in the artifact extension.
+
+The typed [`sdk/subscriptions`](../src/albedo/harness/sdk/subscriptions.gleam)
+capability supplies one-shot wakeups in the stable `artifacts` namespace, keyed
+by artifact ID. It carries no version or event history. Multiple requests can
+wait on the same key. Each call admits one subscription without a global cap, so
+callers must bound concurrent requests. Registration returns only after the
+subscription is visible to publishers.
+
+The native notifier monitors the subscribing process and removes its registry
+entry on owner death. `wait` explicitly closes on wake or timeout. `close` waits
+for notifier exit and drains its wake before returning, including when a publish
+races the timeout. Close immediately when the version read settles the request.
+Handles belong to their creating process and must not be transferred. The daemon
+observation bus and `notifications.invalidate` do not implement this keyed wait
+contract. Follow the shared [commit and lifetime rules](contributing.md) when
+adding callers.
+
 ## Clients
 
 The [terminal client](../cli/internal/tui/artifact.go) presents artifacts to the

@@ -138,7 +138,10 @@ The SDK also provides these helpers.
   callbacks, never while constructing cached declarations.
 - [`sdk/file`](../src/albedo/harness/sdk/file.gleam): File reads and private
   atomic cache writes. `home_read_optional` distinguishes absence from read
-  failure so a save can preserve an unreadable existing file.
+  failure so a save can preserve an unreadable existing file. Bounded prefix and
+  range reads close descriptors on every outcome. `with_lock` serializes a
+  complete cache update within this daemon; it is separate from credential
+  transactions and does not coordinate other OS processes.
 - [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
   helpers with bounded stdout and timeouts.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
@@ -152,6 +155,11 @@ The SDK also provides these helpers.
 - [`sdk/once`](../src/albedo/harness/sdk/once.gleam): Single-flight work shared
   by concurrent callers. The returned process runs the job; killing it cancels
   that job.
+
+- [`sdk/subscriptions`](../src/albedo/harness/sdk/subscriptions.gleam): One-shot
+  keyed wakeups with owner-death and explicit close cleanup. Subscribe before
+  reading state and publish after commit. Handles belong to their creating
+  process; callers must bound concurrent subscriptions.
 
 Four lint rules enforce extension boundaries in the commit and review profiles:
 

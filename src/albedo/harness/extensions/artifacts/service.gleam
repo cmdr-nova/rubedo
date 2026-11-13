@@ -298,11 +298,11 @@ fn newer(
   let listening = waiting.listen(id)
   case read() {
     Ok(latest) if latest <= after -> {
-      waiting.wait(id, listening, 25_000)
+      waiting.wait(listening, 25_000)
       read()
     }
     settled -> {
-      waiting.wait(id, listening, 0)
+      waiting.close(listening)
       settled
     }
   }

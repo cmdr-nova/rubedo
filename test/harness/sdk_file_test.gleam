@@ -77,3 +77,20 @@ pub fn failed_atomic_replacement_preserves_destination_test() -> Nil {
 
 @external(erlang, "albedo_sdk_c_test_support", "failed_write")
 fn failed_write(home: String) -> Nil
+
+// Range reads count bytes, including partial UTF-8 and exact EOF boundaries.
+pub fn bounded_read_byte_ranges_test() -> Nil {
+  use home <- home
+  assert file.home_write(home, "bytes", "aéz") == Ok(Nil)
+  let path = home <> "/bytes"
+  assert file.read_prefix(path, 2) == Ok(<<97, 195>>)
+  assert file.read_range(path, 1, 2) == Ok(<<195, 169>>)
+  assert file.read_range(path, 3, 65_536) == Ok(bit_array.from_string("z"))
+  assert file.read_range(path, 4, 10) == Ok(<<>>)
+  assert file.read_range(path, 100, 10) == Ok(<<>>)
+  assert file.read_range(path, 0, 0) == Ok(<<>>)
+  assert file.read_range(path, -1, 1) == Error(file.InvalidRange)
+  assert file.read_range(path, 0, -1) == Error(file.InvalidRange)
+  assert file.read_prefix(path <> "/missing", 10) == Error(file.Unavailable)
+  assert file.read_prefix(home, 10) == Error(file.Unavailable)
+}

@@ -5,6 +5,7 @@ import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/schema
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/claude/fast as fast_mode
+import albedo/harness/extensions/claude/files
 import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/cost
@@ -626,7 +627,9 @@ fn image_block(files: Files, image: types.Image, cache: Bool) -> Json {
     #("type", json.string("image")),
     #(
       "source",
-      case file_source(files.home, files.account, types.image_data(image)) {
+      case
+        files.file_source(files.home, files.account, types.image_data(image))
+      {
         Ok(source) -> source
         Error(Nil) ->
           json.object([
@@ -758,10 +761,3 @@ fn canonical_name(name: String) -> String {
 
 @external(erlang, "albedo_claude_billing", "billing_block")
 fn billing_block(version: String, first_user: String) -> Json
-
-@external(erlang, "albedo_claude_files", "file_source")
-fn file_source(
-  home: String,
-  account: String,
-  data: types.ImageData,
-) -> Result(Json, Nil)
