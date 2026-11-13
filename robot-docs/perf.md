@@ -127,6 +127,13 @@ baseline. Disk metrics use the larger of three times baseline noise and the
 configured floor. Other metrics also include 5% of the baseline in that maximum.
 A result over its ceiling fails even without a baseline.
 
+The allocator peak from
+[`albedo_perf_probe`](../test/perf/albedo_perf_probe.erl) sums each allocator
+instance's high-water mark. Those maxima need not occur together, so this is an
+upper bound on simultaneous allocated memory. Its comparison floor accounts for
+variation between repeated batches on unchanged production code. Keep the
+calibration runs and environment beside its entry in `budgets.toml`.
+
 ## Output safety
 
 [`safety.py`](../test/perf/safety.py) scans output for supplied environment

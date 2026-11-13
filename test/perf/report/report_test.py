@@ -182,7 +182,18 @@ class BaselineTest(unittest.TestCase):
             "commit": "c" * 40,
             "gated": {"turn_peak_beam_blocks": {"value": 5995912, "noise": 215456}},
         }
-        self.assertEqual(compare(result, chosen)["verdict"], "pass")
+        # Keep the comparison rules that exposed the bug independent of later
+        # recalibration of the real metric's noise floor.
+        budgets = {
+            "metrics": {
+                "turn_peak_beam_blocks": {
+                    "kind": "memory",
+                    "ceiling": 6500000,
+                    "floor": 600000,
+                }
+            }
+        }
+        self.assertEqual(compare(result, chosen, budgets)["verdict"], "pass")
 
     def test_repeated_lower_passes_can_lower_the_baseline(self) -> None:
         records = [

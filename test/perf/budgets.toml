@@ -54,13 +54,21 @@ kind = "memory"
 ceiling = 1_900_000
 floor = 300_000
 
-# BEAM allocator high-water over the same turns, from the allocators' own
-# max-since-last-call counters: exact, no sampling, and not moved by carrier
-# reuse as USS is. 5.28 to 5.91 MB, MAD 142 KB.
+# Sum of allocator-instance high-water marks over the same turns. These maxima
+# need not coincide, so scheduling changes the upper bound without changing
+# production code. The original ceiling came from 5.28 to 5.91 MB batches.
+# Recalibrated the noise floor from three five-run replay batches on unchanged
+# production code (12 CPUs, 3915 MiB, Linux 6.18.35): medians 5,253,096,
+# 5,995,912 and 6,399,544 B; largest MAD 215,456 B; median spread 1,146,448 B.
+# This covers the spread and three times MAD while preserving the ceiling.
+# Command: python3 test/perf/run.py --mode replay --runs 5 --out /tmp/perf.json
+# Reports: https://sites.wisp.place/okami.mom/albedo-perf/b708ac1/
+#          https://sites.wisp.place/okami.mom/albedo-perf/5c7a8a2/
+#          https://sites.wisp.place/okami.mom/albedo-perf/017d19a/
 [metrics.turn_peak_beam_blocks]
 kind = "memory"
 ceiling = 6_500_000
-floor = 600_000
+floor = 1_200_000
 
 # The daemon's peak during the turn that starts coding's kernel.
 # 5.59 to 6.25 MB, MAD 127 KB.
