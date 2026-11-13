@@ -178,36 +178,41 @@
   const LEGIBLE_PX = 8;
   let element = $state<HTMLElement>();
 
-  function readableAt(under: Element | null): boolean {
+  function scaleAt(under: Element | null): number {
     const id = under?.closest<HTMLElement>('.window-slot')?.dataset.id;
+    return drawn.zoom * (id ? board.windowZoom(id) : 1);
+  }
+
+  function readableAt(under: Element | null): boolean {
     const text = prefs.text.own ? prefs.text.canvas : prefs.text.ui;
-    return (
-      text * drawn.zoom * (id ? board.windowZoom(id) : 1) * devicePixelRatio >=
-      LEGIBLE_PX
-    );
+    return text * scaleAt(under) * devicePixelRatio >= LEGIBLE_PX;
+  }
+
+  function hasRoom(box: HTMLElement, dy: number): boolean {
+    if (dy === 0)
+      return (
+        box.scrollTop > 0 ||
+        box.scrollTop + box.clientHeight < box.scrollHeight - 1
+      );
+    return dy < 0
+      ? box.scrollTop > 0
+      : box.scrollTop + box.clientHeight < box.scrollHeight - 1;
   }
 
   /** What an up-down scroll over `under` moves: the innermost box with room that way, else the window's own scroller. */
-  function scrollerAt(
-    under: HTMLElement | null,
-    dy: number,
-  ): HTMLElement | null {
+  function scrollerAt(under: Element | null, dy: number): HTMLElement | null {
     if (!readableAt(under)) return null;
     let fallback: HTMLElement | null = null;
     for (
-      let box = under;
+      let box: Element | null = under;
       box && !box.classList.contains('window-slot');
       box = box.parentElement
     ) {
+      if (!(box instanceof HTMLElement)) continue;
       if (box.scrollHeight <= box.clientHeight + 1) continue;
       const overflow = getComputedStyle(box).overflowY;
       if (overflow !== 'auto' && overflow !== 'scroll') continue;
-      if (
-        dy < 0
-          ? box.scrollTop > 0
-          : box.scrollTop + box.clientHeight < box.scrollHeight - 1
-      )
-        return box;
+      if (hasRoom(box, dy)) return box;
       if (box.classList.contains('nowheel')) fallback ??= box;
     }
     return fallback;
@@ -217,11 +222,8 @@
   function scrollsSideways(event: WheelEvent, under: Element | null) {
     if (!readableAt(under)) return false;
     for (const target of event.composedPath()) {
-      if (
-        !(target instanceof HTMLElement) ||
-        target.classList.contains('window-slot')
-      )
-        break;
+      if (!(target instanceof HTMLElement)) continue;
+      if (target.classList.contains('window-slot')) break;
       const overflow = getComputedStyle(target).overflowX;
       if (
         (overflow === 'auto' || overflow === 'scroll') &&
@@ -347,12 +349,52 @@
   $effect(() => {
     if (!element) return;
     let gesture: 'scroller' | 'stuck' | 'canvas' | null = null;
+    let activeScroller: HTMLElement | null = null;
+    let activeScale = 1;
+    let startTop = 0;
+    let gestureMoved = false;
+    let unmovedDelta = 0;
+    let probeArmed = false;
+    let probeGen = 0;
     let lastWheel = 0;
+    const measuredScale = (target: HTMLElement, fallback: number) =>
+      target.clientHeight
+        ? target.getBoundingClientRect().height / target.clientHeight ||
+          fallback
+        : fallback;
+    const armStuck = (target: HTMLElement, from: number, delta: number) => {
+      unmovedDelta += delta;
+      if (probeArmed || Math.abs(unmovedDelta) < 8) return;
+      probeArmed = true;
+      const gen = probeGen;
+      const check = (left: number) => {
+        if (
+          gen !== probeGen ||
+          gesture !== 'scroller' ||
+          activeScroller !== target
+        ) {
+          probeArmed = false;
+          return;
+        }
+        if (target.scrollTop !== from) {
+          probeArmed = false;
+          gestureMoved = true;
+          return;
+        }
+        if (left > 1) {
+          requestAnimationFrame(() => check(left - 1));
+          return;
+        }
+        probeArmed = false;
+        gesture = 'stuck';
+        activeScale = measuredScale(target, activeScale);
+        target.scrollTop += unmovedDelta;
+      };
+      requestAnimationFrame(() => check(4));
+    };
     const wheel = (event: WheelEvent) => {
       if (!here(event.target)) return;
-      const rect = element!.getBoundingClientRect();
-      const under = (document.elementFromPoint(event.clientX, event.clientY) ??
-        event.target) as HTMLElement | null;
+      const under = event.target as Element;
       if (event.altKey) {
         const slot = under?.closest<HTMLElement>('.window-slot');
         if (slot?.dataset.id) {
@@ -361,10 +403,10 @@
           return;
         }
       }
-      const readable = readableAt(under);
       if (event.ctrlKey || event.metaKey) {
         // A readable window that zooms itself (a trace's timeline) takes the pinch.
-        if (readable && under?.closest('.zooms-itself')) return;
+        if (readableAt(under) && under?.closest('.zooms-itself')) return;
+        const rect = element!.getBoundingClientRect();
         event.preventDefault();
         board.zoomAt(
           zoomFactor(event),
@@ -373,57 +415,79 @@
         );
         return;
       }
+      if (event.timeStamp - lastWheel > 140) {
+        gesture = null;
+        activeScroller = null;
+        gestureMoved = false;
+        unmovedDelta = 0;
+        probeArmed = false;
+        probeGen++;
+      }
+      lastWheel = event.timeStamp;
+      const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
+      if (
+        (gesture === 'scroller' || gesture === 'stuck') &&
+        activeScroller &&
+        activeScroller.isConnected &&
+        under &&
+        activeScroller.contains(under) &&
+        (hasRoom(activeScroller, event.deltaY) ||
+          activeScroller.classList.contains('nowheel'))
+      ) {
+        if (
+          !vertical &&
+          Math.abs(event.deltaX) > 2 &&
+          !activeScroller.closest('.holds-wheel') &&
+          scrollsSideways(event, under)
+        )
+          return;
+        const by = pixels(event, event.deltaY) / activeScale;
+        if (gesture === 'stuck') {
+          event.preventDefault();
+          activeScroller.scrollTop += by;
+          return;
+        }
+        if (activeScroller.scrollTop !== startTop) gestureMoved = true;
+        if (!gestureMoved && by && hasRoom(activeScroller, event.deltaY))
+          armStuck(activeScroller, startTop, by);
+        return;
+      }
+      const readable = readableAt(under);
       // A menu floating over the canvas, or a view that pans and zooms itself (the agents tree), keeps
       // every scroll over it, even with nothing left to scroll.
       if (readable && under?.closest('.holds-wheel')) return;
-      if (event.timeStamp - lastWheel > 140) gesture = null;
-      lastWheel = event.timeStamp;
-      const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
       if (!vertical && readable && under?.closest('.zooms-itself')) return;
       if (!vertical && gesture !== 'canvas' && scrollsSideways(event, under))
         return;
       const scroller =
         gesture === 'canvas' ? null : scrollerAt(under, event.deltaY);
-      // A two-finger scroll over a window often starts with a 1-2 px sideways wobble as
-      // both fingers land; calling preventDefault on that first event cancels native
-      // scrolling of the window for the whole gesture.
-      if (
-        scroller &&
-        (gesture === 'scroller' ||
-          gesture === 'stuck' ||
-          vertical ||
-          Math.abs(event.deltaX) <= 6)
-      ) {
-        const scale = scroller.clientHeight
-          ? scroller.getBoundingClientRect().height / scroller.clientHeight
-          : 1;
-        const by = pixels(event, event.deltaY) / scale;
-        if (gesture === 'stuck') {
-          event.preventDefault();
-          scroller.scrollTop += by;
+      // A two-finger scroll over a window often starts with a small sideways wobble as
+      // fingers land; keep native scrolling unless the sideways intent is clear.
+      const sidewaysSwipe =
+        Math.abs(event.deltaX) > 16 &&
+        Math.abs(event.deltaX) > Math.abs(event.deltaY) * 2;
+      if (scroller && !sidewaysSwipe) {
+        if (
+          event.deltaY === 0 &&
+          Math.abs(event.deltaX) <= 8 &&
+          gesture === null
+        )
           return;
-        }
-        if (Math.abs(event.deltaY) > 0) gesture = 'scroller';
-        // The browser scrolls the window. After a pinch over empty canvas, or a pan under
-        // a still pointer, its scroll can stay latched on the canvas and the window never
-        // moves; when a frame passes with room to scroll and no movement, the rest of that
-        // gesture is moved here, by the fingers' own deltas.
-        const from = scroller.scrollTop;
-        const room =
-          by < 0
-            ? from > 0
-            : from + scroller.clientHeight < scroller.scrollHeight - 1;
-        if (room && by)
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              if (gesture !== 'scroller' || scroller.scrollTop !== from) return;
-              gesture = 'stuck';
-              scroller.scrollTop += by;
-            }),
-          );
+        activeScroller = scroller;
+        activeScale = scaleAt(under) || 1;
+        startTop = scroller.scrollTop;
+        gestureMoved = false;
+        unmovedDelta = 0;
+        probeArmed = false;
+        probeGen++;
+        const by = pixels(event, event.deltaY) / activeScale;
+        gesture = Math.abs(event.deltaY) > 0 ? 'scroller' : null;
+        if (by && hasRoom(scroller, event.deltaY))
+          armStuck(scroller, startTop, by);
         return;
       }
       gesture = 'canvas';
+      activeScroller = null;
       event.preventDefault();
       const { x, y, zoom } = board.shownOf(canvas.id);
       board.setView(
@@ -559,6 +623,7 @@
       panOnDrag
       autoPanOnNodeDrag={!framed}
       noPanClass={framed ? `nopan-${canvas.id}` : undefined}
+      preventScrolling={false}
       panOnScroll={false}
       zoomOnScroll={false}
       zoomOnPinch={false}
