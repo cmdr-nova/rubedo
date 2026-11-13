@@ -7,8 +7,11 @@ cleanup so their process group IDs cannot be reused while we signal them.
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -16,6 +19,63 @@ import time
 from typing import IO
 
 import albedo_proc
+
+_DARWIN_P_PID = 1
+_DARWIN_WNOHANG = 0x1
+_DARWIN_WEXITED = 0x4
+_DARWIN_WNOWAIT = 0x20
+_DARWIN_SIGINFO_BYTES = 104
+_DARWIN_SI_PID_OFFSET = 12
+
+
+def _darwin_libc() -> ctypes.CDLL | None:
+    if sys.platform != "darwin":
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
+    libc.waitid.restype = ctypes.c_int
+    return libc
+
+
+_DARWIN_LIBC = _darwin_libc()
+
+
+def _exited_unreaped(pid: int) -> bool:
+    waitid = getattr(os, "waitid", None)
+    if waitid is not None:
+        try:
+            return (
+                waitid(
+                    getattr(os, "P_PID"),
+                    pid,
+                    getattr(os, "WEXITED")
+                    | getattr(os, "WNOWAIT")
+                    | getattr(os, "WNOHANG"),
+                )
+                is not None
+            )
+        except ChildProcessError:
+            return True
+    if _DARWIN_LIBC is None:
+        raise RuntimeError("os.waitid is unavailable on this platform")
+    info = ctypes.create_string_buffer(_DARWIN_SIGINFO_BYTES)
+    ctypes.set_errno(0)
+    if (
+        _DARWIN_LIBC.waitid(
+            _DARWIN_P_PID,
+            pid,
+            info,
+            _DARWIN_WEXITED | _DARWIN_WNOWAIT | _DARWIN_WNOHANG,
+        )
+        == -1
+    ):
+        err = ctypes.get_errno()
+        if err == errno.ECHILD:
+            return True
+        if err == errno.EINTR:
+            return False
+        raise OSError(err, os.strerror(err))
+    return struct.unpack_from("=i", info.raw, _DARWIN_SI_PID_OFFSET)[0] == pid
 
 
 def read_request() -> bytes:
@@ -73,13 +133,7 @@ class Commands:
         while True:
             # WNOWAIT pins the leader even after it exits, including while
             # descendants remain in its group. Popen.wait would reap it.
-            try:
-                status = os.waitid(
-                    os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG
-                )
-            except ChildProcessError:
-                return
-            if status is not None:
+            if _exited_unreaped(process.pid):
                 return
             if time.monotonic() >= deadline:
                 raise subprocess.TimeoutExpired(process.args, timeout)
@@ -113,6 +167,10 @@ def stop(group: int) -> None:
         os.killpg(group, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        # Darwin returns EPERM when only the un-reaped zombie leader remains.
+        if sys.platform != "darwin" or albedo_proc.live_members(group) != []:
+            raise
 
 
 def await_stopped(group: int) -> None:
