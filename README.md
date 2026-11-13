@@ -70,6 +70,13 @@ nix build .#albedo-server --out-link result-server
 ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
+Without nix, you need Gleam v1.19.0
+```
+gleam compile
+```
+```
+```
+
 To install the client and declare a login user service with home-manager, import
 `albedo.homeModules.default`. See
 [Manage albedo with home-manager](docs/home-manager.md) for configuration and
