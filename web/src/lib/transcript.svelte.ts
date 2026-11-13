@@ -1135,8 +1135,9 @@ export class Transcript {
             previous && at(entry) - previous >= AWAY_MS
               ? formatGap(at(entry) - previous)
               : null;
+          const label = entry.mail?.sender_label?.trim().toLowerCase();
           const from =
-            entry.mail?.sender_label?.toLowerCase() ??
+            (label || null) ??
             (entry.turn_type && !['user', 'chat'].includes(entry.turn_type)
               ? entry.turn_type
               : null);

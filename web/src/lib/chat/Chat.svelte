@@ -290,17 +290,19 @@
 
   const rootId = $derived(session?.root_id ?? sessionId);
   const needsFamily = $derived(
-    transcript.blocks.some(
-      (block) =>
-        block.kind === 'user' &&
-        block.mail?.senderId &&
-        block.mail.kind !== 'result' &&
-        block.mail.kind !== 'unreviewed' &&
-        block.mail.senderId !== session?.parent_id,
-    ),
+    !!session &&
+      transcript.blocks.some(
+        (block) =>
+          block.kind === 'user' &&
+          block.mail?.senderId &&
+          block.mail.kind !== 'result' &&
+          block.mail.kind !== 'unreviewed' &&
+          block.mail.senderId !== session.parent_id,
+      ),
   );
   let family = $state.raw<Session[]>([]);
   $effect(() => {
+    family = [];
     if (!needsFamily) return;
     return watchFamily(rootId, (found) => {
       if (found) family = found;
@@ -1107,7 +1109,8 @@
         {#if group.kind === 'user'}
           {@const unseen = group.state === 'sending' || group.state === 'sent'}
           {@const agentRole = agentBubbleRole(group, sessionId, knownSessions)}
-          {@const senderLabel = group.from ?? (agentRole ? 'agent' : null)}
+          {@const senderLabel =
+            (group.from?.trim() || null) ?? (agentRole ? 'agent' : null)}
           <div
             class="user"
             class:incoming={agentRole !== null}
@@ -1937,7 +1940,7 @@
     align-self: flex-end;
     width: 64%;
     height: 72px;
-    border-radius: 16px 16px 4px 16px;
+    border-radius: 16px 16px 2px 16px;
     background: var(--bubble);
   }
   .skeleton .line {
@@ -2043,7 +2046,7 @@
     justify-content: flex-start;
   }
   .user.incoming .bubble {
-    border-radius: 16px 16px 16px 4px;
+    border-radius: 16px 16px 16px 2px;
   }
   .user.subagent {
     --bubble-accent: var(--subagent);
@@ -2223,7 +2226,7 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     background: var(--bubble);
-    border-radius: 16px 16px 4px 16px;
+    border-radius: 16px 16px 2px 16px;
   }
   .bubble > * {
     margin: 0;
