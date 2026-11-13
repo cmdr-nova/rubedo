@@ -13,7 +13,13 @@ import {
   type SettingsRead,
   type SettingsSaved,
 } from '../api';
-import { needsSignIn, patchFor, sameDefinition, type Draft, type McpServer } from './mcp';
+import {
+  needsSignIn,
+  patchFor,
+  sameDefinition,
+  type Draft,
+  type McpServer,
+} from './mcp';
 import { SignInFlow } from './sign-in-flow.svelte';
 
 type Definitions = Record<string, Omit<McpServer, 'name'>>;
@@ -53,7 +59,10 @@ const byName = (definitions: Definitions): McpServer[] =>
 
 const inert = (body: Record<string, unknown> | null) => {
   const text = JSON.stringify(body);
-  return text === JSON.stringify({}) || text === JSON.stringify({ secrets: { oauth: null } });
+  return (
+    text === JSON.stringify({}) ||
+    text === JSON.stringify({ secrets: { oauth: null } })
+  );
 };
 
 class McpStore {
@@ -145,7 +154,8 @@ class McpStore {
   }
 
   #retime() {
-    const wanted = this.#watchers > 0 && (this.#visible || this.signIns.size > 0);
+    const wanted =
+      this.#watchers > 0 && (this.#visible || this.signIns.size > 0);
     if (wanted && !this.#timer) {
       this.#timer = setInterval(() => {
         if (document.visibilityState === 'hidden' && !this.signIns.size) return;
@@ -201,7 +211,9 @@ class McpStore {
     const attempt = (etag: string) =>
       patchSettingsGroup<MCPSettings>('mcp', etag, {
         definitions: { [name]: body },
-        ...(opts.validate === undefined ? {} : { validate_connection: opts.validate }),
+        ...(opts.validate === undefined
+          ? {}
+          : { validate_connection: opts.validate }),
       });
     try {
       return this.#adopt(await attempt(this.etag));
@@ -215,7 +227,12 @@ class McpStore {
       if (fresh) throw new Conflicted(name, 'taken');
     } else if (body === null) {
       if (!fresh)
-        return { ...read, warnings: [], compositionChanged: false, validation: 'not_applicable' };
+        return {
+          ...read,
+          warnings: [],
+          compositionChanged: false,
+          validation: 'not_applicable',
+        };
       if (!same) throw new Conflicted(name, 'changed');
     } else {
       if (!fresh) throw new Conflicted(name, 'removed');
@@ -288,7 +305,10 @@ class McpStore {
       return true;
     } catch (error) {
       if (error instanceof Conflicted && error.reason === 'removed') {
-        this.#fail('', `${name} was removed somewhere else, so the edit was not saved.`);
+        this.#fail(
+          '',
+          `${name} was removed somewhere else, so the edit was not saved.`,
+        );
         return true;
       }
       if (error instanceof Conflicted) {
@@ -313,10 +333,14 @@ class McpStore {
     const base = this.server(name);
     this.#begin(name);
     try {
-      const saved = await this.write(name, { enabled: on }, {
-        base,
-        ...(on && !force ? {} : { validate: false }),
-      });
+      const saved = await this.write(
+        name,
+        { enabled: on },
+        {
+          base,
+          ...(on && !force ? {} : { validate: false }),
+        },
+      );
       this.#say(
         on
           ? `Turned ${name} on.${reloadTail(saved)}`
@@ -328,9 +352,15 @@ class McpStore {
       } else if (on && !force) {
         // the probe could not reach it; the card offers "turn on anyway"
         this.forceEnable = name;
-        this.#fail(name, `${name} could not be reached, so it stays off. ${message(error)}`);
+        this.#fail(
+          name,
+          `${name} could not be reached, so it stays off. ${message(error)}`,
+        );
       } else {
-        this.#fail(name, `Could not turn ${on ? 'on' : 'off'} ${name}: ${message(error)}`);
+        this.#fail(
+          name,
+          `Could not turn ${on ? 'on' : 'off'} ${name}: ${message(error)}`,
+        );
       }
     } finally {
       this.busy.delete(name);
@@ -362,8 +392,14 @@ class McpStore {
     const base = this.server(name);
     this.#begin(name);
     try {
-      await this.write(name, { secrets: { oauth: null } }, { base, validate: false });
-      this.#say(`Signed out of ${name}. It asks again the next time a session uses it.`);
+      await this.write(
+        name,
+        { secrets: { oauth: null } },
+        { base, validate: false },
+      );
+      this.#say(
+        `Signed out of ${name}. It asks again the next time a session uses it.`,
+      );
     } catch (error) {
       this.#fail(
         name,
@@ -388,7 +424,10 @@ class McpStore {
     this.checking.add(name);
     try {
       await this.write(name, {}, { base });
-      this.lastCheck = { ...this.lastCheck, [name]: { ok: true, at: new Date() } };
+      this.lastCheck = {
+        ...this.lastCheck,
+        [name]: { ok: true, at: new Date() },
+      };
     } catch (error) {
       if (error instanceof Conflicted && error.reason === 'removed') {
         const { [name]: _gone, ...rest } = this.lastCheck;
@@ -435,14 +474,25 @@ class McpStore {
     } catch {
       saved = null;
     }
-    const entry = saved as { name?: unknown; id?: unknown; url?: unknown } | null;
-    if (!entry || typeof entry.name !== 'string' || typeof entry.id !== 'string') {
+    const entry = saved as {
+      name?: unknown;
+      id?: unknown;
+      url?: unknown;
+    } | null;
+    if (
+      !entry ||
+      typeof entry.name !== 'string' ||
+      typeof entry.id !== 'string'
+    ) {
       sessionStorage.removeItem(RESUME_KEY);
       return;
     }
     if (this.signIns.has(entry.name)) return; // already followed (a second call)
     const flow = this.#flow(entry.name, true);
-    void flow.resume(entry.id, typeof entry.url === 'string' ? entry.url : null);
+    void flow.resume(
+      entry.id,
+      typeof entry.url === 'string' ? entry.url : null,
+    );
   }
 
   /**
@@ -486,7 +536,9 @@ class McpStore {
   #signedIn(name: string) {
     this.#drop(name);
     void this.refresh().then(() => {
-      this.#say(`Signed in to ${name}. Its tools join each session on its next turn.`);
+      this.#say(
+        `Signed in to ${name}. Its tools join each session on its next turn.`,
+      );
     });
   }
 

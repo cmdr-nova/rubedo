@@ -47,18 +47,24 @@ const resolveImports = (code, imports) =>
       `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
   );
 const compile = async (file) =>
-  compileModule(stripTypeScriptTypes(await source(file), { mode: 'transform' }), {
-    filename: file.replace('.ts', '.js'),
-    generate: 'client',
-  }).js.code;
+  compileModule(
+    stripTypeScriptTypes(await source(file), { mode: 'transform' }),
+    {
+      filename: file.replace('.ts', '.js'),
+      generate: 'client',
+    },
+  ).js.code;
 const mcpURL = moduleURL(
   stripTypeScriptTypes(await source('mcp.ts'), { mode: 'transform' }),
 );
 const flowURL = moduleURL(
-  resolveImports(await compile('sign-in-flow.svelte.ts'), new Map([
-    ['../api', apiURL],
-    ['../markdown', markdownURL],
-  ])),
+  resolveImports(
+    await compile('sign-in-flow.svelte.ts'),
+    new Map([
+      ['../api', apiURL],
+      ['../markdown', markdownURL],
+    ]),
+  ),
 );
 const storage = new Map();
 globalThis.sessionStorage = {
@@ -68,11 +74,14 @@ globalThis.sessionStorage = {
 };
 const { mcp, RESUME_KEY } = await import(
   moduleURL(
-    resolveImports(await compile('mcp.svelte.ts'), new Map([
-      ['../api', apiURL],
-      ['./mcp', mcpURL],
-      ['./sign-in-flow.svelte', flowURL],
-    ])),
+    resolveImports(
+      await compile('mcp.svelte.ts'),
+      new Map([
+        ['../api', apiURL],
+        ['./mcp', mcpURL],
+        ['./sign-in-flow.svelte', flowURL],
+      ]),
+    ),
   )
 );
 const { draftFor } = await import(mcpURL);
@@ -92,11 +101,25 @@ const definition = (extra = {}) => ({
   startup_timeout_ms: 20000,
   call_timeout_ms: 60000,
   secret_presence: { bearer_token: false, headers: [], environment: [] },
-  auth: { state: 'none', account: null, expires_at: null, reason: null, step_up: null, client: null },
+  auth: {
+    state: 'none',
+    account: null,
+    expires_at: null,
+    reason: null,
+    step_up: null,
+    client: null,
+  },
   ...extra,
 });
 const signedIn = (extra = {}) =>
-  definition({ auth: { ...definition().auth, state: 'signed_in', expires_at: '2026-11-13T00:00:00Z' }, ...extra });
+  definition({
+    auth: {
+      ...definition().auth,
+      state: 'signed_in',
+      expires_at: '2026-11-13T00:00:00Z',
+    },
+    ...extra,
+  });
 const read = (definitions, etag) => ({ etag, value: { definitions } });
 const saved = (definitions, etag, compositionChanged = true) => ({
   ...read(definitions, etag),
@@ -110,18 +133,31 @@ const stale = () => new api.ApiError(412, 'settings changed');
 function start(definitions, etag = 'e1') {
   api.reset();
   mcp.dismiss();
-  mcp.servers = Object.entries(definitions).map(([name, d]) => ({ ...d, name }));
+  mcp.servers = Object.entries(definitions).map(([name, d]) => ({
+    ...d,
+    name,
+  }));
   mcp.etag = etag;
   mcp.lastCheck = {};
 }
 
 test('add retries once when a 412 was only auth churn elsewhere', async () => {
   start({ other: definition() });
-  api.replies.patches.push(stale(), saved({ other: signedIn(), linear: definition() }, 'e3'));
+  api.replies.patches.push(
+    stale(),
+    saved({ other: signedIn(), linear: definition() }, 'e3'),
+  );
   api.replies.reads.push(read({ other: signedIn() }, 'e2'));
-  const draft = { ...draftFor(), url: 'https://mcp.linear.app/mcp', name: 'linear' };
+  const draft = {
+    ...draftFor(),
+    url: 'https://mcp.linear.app/mcp',
+    name: 'linear',
+  };
   assert.equal(await mcp.add(draft), true);
-  assert.deepEqual(api.calls.patches.map((p) => p.etag), ['e1', 'e2']);
+  assert.deepEqual(
+    api.calls.patches.map((p) => p.etag),
+    ['e1', 'e2'],
+  );
   assert.equal(mcp.problem, null);
   assert.match(mcp.notice, /Added linear/);
 });
@@ -130,18 +166,40 @@ test('add says the name is taken when the 412 was that very name', async () => {
   start({});
   api.replies.patches.push(stale());
   api.replies.reads.push(read({ linear: definition() }, 'e2'));
-  const draft = { ...draftFor(), url: 'https://mcp.linear.app/mcp', name: 'linear' };
+  const draft = {
+    ...draftFor(),
+    url: 'https://mcp.linear.app/mcp',
+    name: 'linear',
+  };
   assert.equal(await mcp.add(draft), false);
-  assert.equal(api.calls.patches.length, 1, 'never overwrites the other server');
+  assert.equal(
+    api.calls.patches.length,
+    1,
+    'never overwrites the other server',
+  );
   assert.equal(mcp.problem.owner, 'new');
   assert.match(mcp.problem.text, /just added somewhere else/);
-  assert.equal(mcp.problem.probe, false, 'no "add without checking" for a conflict');
+  assert.equal(
+    mcp.problem.probe,
+    false,
+    'no "add without checking" for a conflict',
+  );
 });
 
 test('turning on retries an auth-only 412 (its own probe can cause one)', async () => {
   start({ s: definition({ enabled: false }) });
   api.replies.patches.push(stale(), saved({ s: definition() }, 'e3'));
-  api.replies.reads.push(read({ s: definition({ enabled: false, auth: { ...definition().auth, state: 'needs_sign_in' } }) }, 'e2'));
+  api.replies.reads.push(
+    read(
+      {
+        s: definition({
+          enabled: false,
+          auth: { ...definition().auth, state: 'needs_sign_in' },
+        }),
+      },
+      'e2',
+    ),
+  );
   await mcp.setEnabled('s', true);
   assert.equal(api.calls.patches.length, 2);
   assert.equal(mcp.problem, null);
@@ -152,11 +210,17 @@ test('turning on retries an auth-only 412 (its own probe can cause one)', async 
 test('turning off does not overwrite a real edit made elsewhere', async () => {
   start({ s: definition() });
   api.replies.patches.push(stale());
-  api.replies.reads.push(read({ s: definition({ url: 'https://moved.example/mcp' }) }, 'e2'));
+  api.replies.reads.push(
+    read({ s: definition({ url: 'https://moved.example/mcp' }) }, 'e2'),
+  );
   await mcp.setEnabled('s', false);
   assert.equal(api.calls.patches.length, 1);
   assert.match(mcp.problem.text, /changed somewhere else/);
-  assert.equal(mcp.server('s').url, 'https://moved.example/mcp', 'the card shows it as it is');
+  assert.equal(
+    mcp.server('s').url,
+    'https://moved.example/mcp',
+    'the card shows it as it is',
+  );
 });
 
 test('removing a server someone else already removed is just done', async () => {
@@ -182,17 +246,25 @@ test('a second 412 is a conflict, never "could not connect"', async () => {
   const base = { ...definition(), name: 's' };
   start({ s: definition() });
   api.replies.patches.push(stale(), stale());
-  api.replies.reads.push(read({ s: signedIn() }, 'e2'), read({ s: signedIn() }, 'e3'));
+  api.replies.reads.push(
+    read({ s: signedIn() }, 'e2'),
+    read({ s: signedIn() }, 'e3'),
+  );
   assert.equal(await mcp.save(draftFor(base), base), false);
   assert.equal(api.calls.patches.length, 2, 'retries once, then stops');
-  assert.match(mcp.problem.text, /changed somewhere else, so nothing was saved/);
+  assert.match(
+    mcp.problem.text,
+    /changed somewhere else, so nothing was saved/,
+  );
   assert.equal(mcp.problem.probe, false);
 });
 
 test('a failed probe on save offers saving without checking', async () => {
   const base = { ...definition(), name: 's' };
   start({ s: definition() });
-  api.replies.patches.push(new api.ApiError(503, 'settings could not be published'));
+  api.replies.patches.push(
+    new api.ApiError(503, 'settings could not be published'),
+  );
   assert.equal(await mcp.save(draftFor(base), base), false);
   assert.equal(mcp.problem.owner, 's');
   assert.equal(mcp.problem.probe, true);
@@ -220,10 +292,10 @@ test('the no-op check retries a 412 and records the result', async () => {
   api.replies.patches.push(stale(), saved({ s: signedIn() }, 'e3', false));
   api.replies.reads.push(read({ s: signedIn() }, 'e2'));
   await mcp.check('s');
-  assert.deepEqual(api.calls.patches.map((p) => p.body), [
-    { definitions: { s: {} } },
-    { definitions: { s: {} } },
-  ]);
+  assert.deepEqual(
+    api.calls.patches.map((p) => p.body),
+    [{ definitions: { s: {} } }, { definitions: { s: {} } }],
+  );
   assert.equal(mcp.lastCheck.s.ok, true);
 });
 
@@ -231,7 +303,10 @@ test('a refresh that started before a write does not undo it', async () => {
   start({ s: definition() });
   let releaseRead;
   api.replies.reads.push(
-    () => new Promise((done) => (releaseRead = () => done(read({ s: definition() }, 'e1')))),
+    () =>
+      new Promise(
+        (done) => (releaseRead = () => done(read({ s: definition() }, 'e1'))),
+      ),
   );
   const refreshing = mcp.refresh();
   api.replies.patches.push(saved({}, 'e2'));
@@ -239,20 +314,41 @@ test('a refresh that started before a write does not undo it', async () => {
   releaseRead();
   await refreshing;
   assert.equal(mcp.etag, 'e2');
-  assert.equal(mcp.server('s'), undefined, 'the removed server does not come back');
+  assert.equal(
+    mcp.server('s'),
+    undefined,
+    'the removed server does not come back',
+  );
 });
 
 test('two cards can write at once without clearing each other', async () => {
   start({ a: definition(), b: definition() });
   let releaseA;
   api.replies.patches.push(
-    () => new Promise((done) => (releaseA = () => done(saved({ a: definition({ enabled: false }), b: definition() }, 'e2')))),
-    saved({ a: definition({ enabled: false }), b: definition({ enabled: false }) }, 'e3'),
+    () =>
+      new Promise(
+        (done) =>
+          (releaseA = () =>
+            done(
+              saved(
+                { a: definition({ enabled: false }), b: definition() },
+                'e2',
+              ),
+            )),
+      ),
+    saved(
+      { a: definition({ enabled: false }), b: definition({ enabled: false }) },
+      'e3',
+    ),
   );
   const a = mcp.setEnabled('a', false);
   const b = mcp.setEnabled('b', false);
   await b;
-  assert.equal(mcp.isBusy('a'), true, "b finishing does not re-enable a's buttons");
+  assert.equal(
+    mcp.isBusy('a'),
+    true,
+    "b finishing does not re-enable a's buttons",
+  );
   assert.equal(mcp.isBusy('b'), false);
   releaseA();
   await a;

@@ -73,17 +73,26 @@ test('credential: stored bearer token', () => {
 
 test('credential: bearer token from an env var', () => {
   const s = server({ bearer_token_env_var: 'LINEAR_TOKEN' });
-  assert.deepEqual(credential(s), { kind: 'bearer-env', variable: 'LINEAR_TOKEN' });
+  assert.deepEqual(credential(s), {
+    kind: 'bearer-env',
+    variable: 'LINEAR_TOKEN',
+  });
 });
 
 test('credential: a public Authorization header switches oauth off', () => {
-  const s = server({ headers: { Authorization: { source: 'literal', value: 'Bearer x' } } });
+  const s = server({
+    headers: { Authorization: { source: 'literal', value: 'Bearer x' } },
+  });
   assert.deepEqual(credential(s), { kind: 'auth-header' });
 });
 
 test('credential: a stored Authorization header too, case-insensitively', () => {
   const s = server({
-    secret_presence: { bearer_token: false, environment: [], headers: ['aUthorization'] },
+    secret_presence: {
+      bearer_token: false,
+      environment: [],
+      headers: ['aUthorization'],
+    },
   });
   assert.deepEqual(credential(s), { kind: 'auth-header' });
 });
@@ -122,7 +131,9 @@ test('needsSignIn: enabled × state × step_up', () => {
     false,
   );
   assert.equal(
-    needsSignIn(server({ bearer_token_env_var: 'T', auth: { state: 'needs_sign_in' } })),
+    needsSignIn(
+      server({ bearer_token_env_var: 'T', auth: { state: 'needs_sign_in' } }),
+    ),
     false,
   );
 });
@@ -144,8 +155,14 @@ test('chip precedence', () => {
     chip(server({ auth: { state: 'signed_in', step_up: 'w' } }), false),
     'needs wider access',
   );
-  assert.equal(chip(server({ auth: { state: 'signed_in' } }), false), 'signed in');
-  assert.equal(chip(server({ auth: { state: 'signed_out' } }), false), 'signed out');
+  assert.equal(
+    chip(server({ auth: { state: 'signed_in' } }), false),
+    'signed in',
+  );
+  assert.equal(
+    chip(server({ auth: { state: 'signed_out' } }), false),
+    'signed out',
+  );
   assert.equal(chip(server({ enabled: false }), false), 'off');
   assert.equal(chip(server(), false), 'on');
   // a bearer server shows no auth chip even with a leftover record
@@ -173,7 +190,7 @@ test('summary: http url, stdio command line, cwd', () => {
         cwd: '/home/x',
       }),
     ),
-    "stdio · /usr/bin/env python3 bridge.py · in /home/x",
+    'stdio · /usr/bin/env python3 bridge.py · in /home/x',
   );
 });
 
@@ -183,7 +200,9 @@ test('authLine: each oauth state', () => {
     'No sign-in asked for. If the server asks, it shows here.',
   );
   assert.equal(
-    authLine(server({ auth: { state: 'needs_sign_in', reason: 'token expired' } })),
+    authLine(
+      server({ auth: { state: 'needs_sign_in', reason: 'token expired' } }),
+    ),
     'Needs sign-in · token expired',
   );
   assert.equal(
@@ -196,15 +215,29 @@ test('authLine: each oauth state', () => {
   );
   // non-OAuth http servers name their credential, never a leftover sign-in
   assert.equal(
-    authLine(server({ bearer_token_env_var: 'T', auth: { state: 'signed_in' } })),
+    authLine(
+      server({ bearer_token_env_var: 'T', auth: { state: 'signed_in' } }),
+    ),
     "Uses a bearer token from $T on the daemon's machine",
   );
   assert.equal(
-    authLine(server({ secret_presence: { bearer_token: true, environment: [], headers: [] } })),
+    authLine(
+      server({
+        secret_presence: { bearer_token: true, environment: [], headers: [] },
+      }),
+    ),
     'Uses a saved bearer token',
   );
   assert.equal(
-    authLine(server({ secret_presence: { bearer_token: false, environment: [], headers: ['Authorization'] } })),
+    authLine(
+      server({
+        secret_presence: {
+          bearer_token: false,
+          environment: [],
+          headers: ['Authorization'],
+        },
+      }),
+    ),
     'Sends its own Authorization header',
   );
   // stdio says nothing
@@ -219,7 +252,10 @@ test('authLine: token renewal formats across midnight', () => {
   const today = new Date('2026-11-12T21:14:00');
   const other = new Date('2026-11-09T09:00:00');
   assert.equal(
-    authLine(server({ auth: { state: 'signed_in', expires_at: today.toISOString() } }), now),
+    authLine(
+      server({ auth: { state: 'signed_in', expires_at: today.toISOString() } }),
+      now,
+    ),
     'Signed in · token renews 21:14',
   );
   const line = authLine(
@@ -232,8 +268,17 @@ test('authLine: token renewal formats across midnight', () => {
 // --- command lines (the TUI's rules) ---
 
 test('splitCommand: quotes and escapes', () => {
-  assert.deepEqual(splitCommand('npx -y @x/server-thing'), ['npx', '-y', '@x/server-thing']);
-  assert.deepEqual(splitCommand("sh -c 'a b' \"c d\""), ['sh', '-c', 'a b', 'c d']);
+  assert.deepEqual(splitCommand('npx -y @x/server-thing'), [
+    'npx',
+    '-y',
+    '@x/server-thing',
+  ]);
+  assert.deepEqual(splitCommand('sh -c \'a b\' "c d"'), [
+    'sh',
+    '-c',
+    'a b',
+    'c d',
+  ]);
   assert.deepEqual(splitCommand('a "b\'c" d\\\\e'), ['a', "b'c", 'd\\e']);
   assert.throws(() => splitCommand('a "b'), /unterminated quote/);
   assert.throws(() => splitCommand("a 'b"), /unterminated quote/);
@@ -245,20 +290,20 @@ test('joinCommand quotes only when needed, and round-trips', () => {
   assert.equal(joinCommand('/bin/x', ['a b']), "/bin/x 'a b'");
   assert.equal(joinCommand('/a b/x', []), "'/a b/x'");
   assert.equal(joinCommand('x', ["it's"]), "x 'it'\\''s'");
-  const line = "python3 '/a b/c.py' --tag \"two words\"";
-  assert.deepEqual(splitCommand(line).flatMap((a) => [a]), [
-    'python3',
-    '/a b/c.py',
-    '--tag',
-    'two words',
-  ]);
-  assert.equal(joinCommand(...[line.split(' ')[0], splitCommand(line).slice(1)]).length > 0, true);
-  assert.deepEqual(splitCommand(joinCommand('python3', ['/a b/c.py', '--tag', 'two words'])), [
-    'python3',
-    '/a b/c.py',
-    '--tag',
-    'two words',
-  ]);
+  const line = 'python3 \'/a b/c.py\' --tag "two words"';
+  assert.deepEqual(
+    splitCommand(line).flatMap((a) => [a]),
+    ['python3', '/a b/c.py', '--tag', 'two words'],
+  );
+  assert.equal(
+    joinCommand(...[line.split(' ')[0], splitCommand(line).slice(1)]).length >
+      0,
+    true,
+  );
+  assert.deepEqual(
+    splitCommand(joinCommand('python3', ['/a b/c.py', '--tag', 'two words'])),
+    ['python3', '/a b/c.py', '--tag', 'two words'],
+  );
 });
 
 test('nameFromUrl strips mcp/api/www and handles IPs', () => {
@@ -274,7 +319,10 @@ test('nameFromCommand finds the package', () => {
     'filesystem',
   );
   assert.equal(nameFromCommand(['uvx', 'mcp-server-git']), 'git');
-  assert.equal(nameFromCommand(['/usr/bin/python3', '/x/bridge.py']), 'bridge-py');
+  assert.equal(
+    nameFromCommand(['/usr/bin/python3', '/x/bridge.py']),
+    'bridge-py',
+  );
   assert.equal(nameFromCommand([]), '');
 });
 
@@ -290,32 +338,46 @@ test('draftFor: blank http draft with suggestions untouched', () => {
 test('problems: name rules', () => {
   const d = { ...draftFor(), url: 'https://x.example/mcp', name: 'bad name!' };
   assert.match(problems(d, []).name, /letters, digits/);
-  assert.match(problems({ ...d, name: 'thing' }, ['thing']).name, /already exists/);
+  assert.match(
+    problems({ ...d, name: 'thing' }, ['thing']).name,
+    /already exists/,
+  );
   assert.equal(problems({ ...d, name: 'thing' }, []).name, undefined);
 });
 
 test('problems: address rules', () => {
   const base = draftFor();
   assert.match(problems({ ...base }, []).url, /Enter an address/);
-  assert.match(problems({ ...base, url: 'ftp://x/' }, []).url, /Enter an address/);
-  assert.match(problems({ ...base, url: 'https://me:pw@x.example/' }, []).url, /username/);
-  assert.match(problems({ ...base, url: 'https://x.example/#frag' }, []).url, /fragment/);
-  assert.equal(problems({ ...base, url: 'https://x.example/mcp' }, []).url, undefined);
+  assert.match(
+    problems({ ...base, url: 'ftp://x/' }, []).url,
+    /Enter an address/,
+  );
+  assert.match(
+    problems({ ...base, url: 'https://me:pw@x.example/' }, []).url,
+    /username/,
+  );
+  assert.match(
+    problems({ ...base, url: 'https://x.example/#frag' }, []).url,
+    /fragment/,
+  );
+  assert.equal(
+    problems({ ...base, url: 'https://x.example/mcp' }, []).url,
+    undefined,
+  );
 });
 
 test('problems: command, token, headers, timeouts', () => {
   const stdio = { ...draftFor(), transport: 'stdio', name: 'x' };
   assert.match(problems(stdio, []).command, /Enter the command/);
-  assert.match(
-    problems({ ...stdio, command: "a 'b" }, []).command,
-    /quotes/,
-  );
-  const http = { ...draftFor(), url: 'https://x/', name: 'x', signIn: 'bearer' };
+  assert.match(problems({ ...stdio, command: "a 'b" }, []).command, /quotes/);
+  const http = {
+    ...draftFor(),
+    url: 'https://x/',
+    name: 'x',
+    signIn: 'bearer',
+  };
   assert.match(problems(http, []).token, /Enter the token/);
-  assert.equal(
-    problems({ ...http, tokenStored: true }, []).token,
-    undefined,
-  );
+  assert.equal(problems({ ...http, tokenStored: true }, []).token, undefined);
   const badHeader = {
     ...draftFor(),
     url: 'https://x/',
@@ -383,7 +445,15 @@ test('patchFor: a new stdio server', () => {
 test('patchFor: edit keeps a stored token when blank, replaces when typed, removes when asked', () => {
   const base = server({
     secret_presence: { bearer_token: true, environment: [], headers: [] },
-    auth: { state: 'signed_in', account: 'a', expires_at: null, scope: null, step_up: null, reason: null, client: null },
+    auth: {
+      state: 'signed_in',
+      account: 'a',
+      expires_at: null,
+      scope: null,
+      step_up: null,
+      reason: null,
+      client: null,
+    },
   });
   const d = { ...draftFor(base), signIn: 'bearer', name: 'test' };
   assert.equal(patchFor(d, base).secrets, undefined);
@@ -414,38 +484,58 @@ test('patchFor: switching to an env var also drops the stored token', () => {
   const base = server({
     secret_presence: { bearer_token: true, environment: [], headers: [] },
   });
-  const d = { ...draftFor(base), signIn: 'bearer-env', envVariable: 'TOKEN', name: 'test' };
+  const d = {
+    ...draftFor(base),
+    signIn: 'bearer-env',
+    envVariable: 'TOKEN',
+    name: 'test',
+  };
   const patch = patchFor(d, base);
   assert.equal(patch.bearer_token_env_var, 'TOKEN');
   assert.equal(patch.secrets.bearer_token, null);
 });
 
 test('patchFor: header moves plain→secret and secret→plain', () => {
-  const base = server({ headers: { 'X-Key': { source: 'literal', value: 'plain-value' } } });
+  const base = server({
+    headers: { 'X-Key': { source: 'literal', value: 'plain-value' } },
+  });
   const d = {
     ...draftFor(base),
     name: 'test',
-    headers: [{ name: 'X-Key', value: 'secret-value', kept: 'secret', stored: false }],
+    headers: [
+      { name: 'X-Key', value: 'secret-value', kept: 'secret', stored: false },
+    ],
   };
   const patch = patchFor(d, base);
   assert.equal(patch.headers['X-Key'], undefined);
   assert.equal(patch.secrets.headers['X-Key'], 'secret-value');
 
   const stored = server({
-    secret_presence: { bearer_token: false, environment: [], headers: ['X-Key'] },
+    secret_presence: {
+      bearer_token: false,
+      environment: [],
+      headers: ['X-Key'],
+    },
   });
   const d2 = {
     ...draftFor(stored),
     name: 'test',
-    headers: [{ name: 'X-Key', value: 'now-plain', kept: 'plain', stored: false }],
+    headers: [
+      { name: 'X-Key', value: 'now-plain', kept: 'plain', stored: false },
+    ],
   };
   const patch2 = patchFor(d2, stored);
-  assert.deepEqual(patch2.headers['X-Key'], { source: 'literal', value: 'now-plain' });
+  assert.deepEqual(patch2.headers['X-Key'], {
+    source: 'literal',
+    value: 'now-plain',
+  });
   assert.equal(patch2.secrets.headers['X-Key'], null);
 });
 
 test('patchFor: removing a public header sends null; removing a stored one too', () => {
-  const base = server({ headers: { 'X-A': { source: 'literal', value: '1' } } });
+  const base = server({
+    headers: { 'X-A': { source: 'literal', value: '1' } },
+  });
   const d = { ...draftFor(base), name: 'test', headers: [] };
   assert.equal(patchFor(d, base).headers['X-A'], null);
 
@@ -461,9 +551,21 @@ test('patchFor: removing a public header sends null; removing a stored one too',
 
 test('patchFor: an edited url on a signed-in server signs it out', () => {
   const base = server({
-    auth: { state: 'signed_in', account: 'a', expires_at: null, scope: null, step_up: null, reason: null, client: null },
+    auth: {
+      state: 'signed_in',
+      account: 'a',
+      expires_at: null,
+      scope: null,
+      step_up: null,
+      reason: null,
+      client: null,
+    },
   });
-  const d = { ...draftFor(base), name: 'test', url: 'https://other.example/mcp' };
+  const d = {
+    ...draftFor(base),
+    name: 'test',
+    url: 'https://other.example/mcp',
+  };
   assert.equal(patchFor(d, base).secrets.oauth, null);
   // same url: no sign-out
   const same = patchFor({ ...draftFor(base), name: 'test' }, base);
@@ -492,26 +594,55 @@ test('patchFor: tools and timeouts', () => {
 test('patchFor: an untouched edit leaves timeouts alone; clearing restores the default', () => {
   const base = server({ startup_timeout_ms: 1500, call_timeout_ms: 90000 });
   const untouched = patchFor(draftFor(base), base);
-  assert.equal('startup_timeout_ms' in untouched, false, '1500 ms is not rewritten as 2000');
+  assert.equal(
+    'startup_timeout_ms' in untouched,
+    false,
+    '1500 ms is not rewritten as 2000',
+  );
   assert.equal('call_timeout_ms' in untouched, false);
-  const cleared = patchFor({ ...draftFor(base), startupSeconds: '', callSeconds: '' }, base);
+  const cleared = patchFor(
+    { ...draftFor(base), startupSeconds: '', callSeconds: '' },
+    base,
+  );
   assert.equal(cleared.startup_timeout_ms, 20000);
   assert.equal(cleared.call_timeout_ms, 60000);
-  assert.equal(patchFor({ ...draftFor(base), callSeconds: '120' }, base).call_timeout_ms, 120000);
+  assert.equal(
+    patchFor({ ...draftFor(base), callSeconds: '120' }, base).call_timeout_ms,
+    120000,
+  );
   // an add with empty fields sends nothing (the daemon's defaults)
   const fresh = patchFor({ ...draftFor(), name: 'x', url: 'https://x/' });
   assert.equal('startup_timeout_ms' in fresh, false);
 });
 
 test('patchFor: a client id typed and then hidden (not oauth) is not sent', () => {
-  const d = { ...draftFor(), name: 'x', url: 'https://x/', clientId: 'cid', clientSecret: 's' };
+  const d = {
+    ...draftFor(),
+    name: 'x',
+    url: 'https://x/',
+    clientId: 'cid',
+    clientSecret: 's',
+  };
   assert.equal(patchFor(d).secrets.oauth_client.client_id, 'cid');
-  assert.equal(patchFor({ ...d, signIn: 'bearer', token: 't' }).secrets.oauth_client, undefined);
+  assert.equal(
+    patchFor({ ...d, signIn: 'bearer', token: 't' }).secrets.oauth_client,
+    undefined,
+  );
 });
 
 test('sameDefinition ignores auth only', () => {
   const a = server();
-  const b = server({ auth: { state: 'signed_in', account: 'x', expires_at: null, scope: null, step_up: null, reason: null, client: null } });
+  const b = server({
+    auth: {
+      state: 'signed_in',
+      account: 'x',
+      expires_at: null,
+      scope: null,
+      step_up: null,
+      reason: null,
+      client: null,
+    },
+  });
   assert.equal(sameDefinition(a, b), true);
   assert.equal(sameDefinition(a, server({ url: 'https://other/' })), false);
 });

@@ -48,7 +48,9 @@
     if (!server.enabled || !oauthCapable(server)) return '';
     if (server.auth.state === 'signed_in') return line ?? '';
     if (server.auth.state === 'needs_sign_in' && server.auth.reason)
-      return server.auth.reason.charAt(0).toUpperCase() + server.auth.reason.slice(1);
+      return (
+        server.auth.reason.charAt(0).toUpperCase() + server.auth.reason.slice(1)
+      );
     return '';
   });
   // "on"/"off" is the toggle's job; the chip only says what the toggle cannot.
@@ -70,7 +72,9 @@
     [...mcp.signIns.keys()].find((name) => name !== server.name),
   );
   const signInTitle = $derived(
-    otherSigning ? `Finish or cancel the sign-in to ${otherSigning} first` : undefined,
+    otherSigning
+      ? `Finish or cancel the sign-in to ${otherSigning} first`
+      : undefined,
   );
   const toggleLabel = $derived(
     server.enabled ? `Turn off ${server.name}` : `Turn on ${server.name}`,
@@ -85,8 +89,10 @@
     return parts.length ? parts.join(', ') : 'none';
   });
   const publicEntries = $derived(
-    Object.entries(server.transport === 'http' ? server.headers : server.environment).map(
-      ([name, ref]) => (ref.source === 'env' ? `${name} from $${ref.value}` : `${name} (plain)`),
+    Object.entries(
+      server.transport === 'http' ? server.headers : server.environment,
+    ).map(([name, ref]) =>
+      ref.source === 'env' ? `${name} from $${ref.value}` : `${name} (plain)`,
     ),
   );
   const tools = $derived(
@@ -107,10 +113,19 @@
   });
 
   const when = (at: Date) =>
-    at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    at.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
 </script>
 
-<li class="row" class:attention={t === 'attention'} class:off={!server.enabled} class:open>
+<li
+  class="row"
+  class:attention={t === 'attention'}
+  class:off={!server.enabled}
+  class:open
+>
   <div class="head" class:has-primary={pinned && !signing}>
     <button
       class="disclose"
@@ -125,7 +140,14 @@
       <span class="glyph" data-tone={t} aria-hidden="true">
         {#if server.transport === 'http'}
           <svg viewBox="0 0 16 16" width="15" height="15"
-            ><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.3" /><path
+            ><circle
+              cx="8"
+              cy="8"
+              r="6.2"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+            /><path
               d="M1.8 8h12.4M8 1.8c1.9 1.8 2.8 3.9 2.8 6.2S9.9 12.4 8 14.2C6.1 12.4 5.2 10.3 5.2 8S6.1 3.6 8 1.8z"
               fill="none"
               stroke="currentColor"
@@ -149,7 +171,9 @@
       <span class="who">
         <span class="title">
           <strong>{server.name}</strong>
-          {#if status}<span class="chip" data-tone={signing ? 'busy' : t}>{status}</span>{/if}
+          {#if status}<span class="chip" data-tone={signing ? 'busy' : t}
+              >{status}</span
+            >{/if}
         </span>
         <span class="address" title={summary(server)}
           >{server.transport === 'http'
@@ -157,7 +181,12 @@
             : joinCommand(server.command ?? '', server.arguments)}</span
         >
       </span>
-      <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+      <svg
+        class="chevron"
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        aria-hidden="true"
         ><path
           d="m4.5 6.5 3.5 3.5 3.5-3.5"
           fill="none"
@@ -201,14 +230,19 @@
       {#if stepUp}<p class="warn">Needs wider access: {stepUp}</p>{/if}
       {#if check}
         <p class={check.ok ? 'good' : 'warn'}>
-          {check.ok ? 'Reachable' : 'Could not connect'} · checked {when(check.at)}
+          {check.ok ? 'Reachable' : 'Could not connect'} · checked {when(
+            check.at,
+          )}
         </p>
       {/if}
       {#if problem}
         <p class="warn" role="alert">{problem}</p>
         {#if mcp.forceEnable === server.name}
           <div>
-            <button disabled={busy} onclick={() => mcp.setEnabled(server.name, true, true)}>
+            <button
+              disabled={busy}
+              onclick={() => mcp.setEnabled(server.name, true, true)}
+            >
               turn on anyway
             </button>
           </div>
@@ -218,12 +252,16 @@
   {/if}
 
   {#if signing && flow}
-    <McpSignInPanel name={server.name} flow={flow} oncancel={() => mcp.cancelSignIn(server.name)} />
+    <McpSignInPanel
+      name={server.name}
+      {flow}
+      oncancel={() => mcp.cancelSignIn(server.name)}
+    />
   {/if}
 
   <div class="more" id="{id}-more" hidden={!open}>
     {#if editing}
-      <McpServerForm mode="edit" server={server} onclose={oneditclose} />
+      <McpServerForm mode="edit" {server} onclose={oneditclose} />
     {:else if expanded}
       <dl class="facts">
         <dt>connects by</dt>
@@ -233,9 +271,13 @@
           <dd class="mono">{server.url}</dd>
         {:else}
           <dt>command</dt>
-          <dd class="mono">{joinCommand(server.command ?? '', server.arguments)}</dd>
+          <dd class="mono">
+            {joinCommand(server.command ?? '', server.arguments)}
+          </dd>
           <dt>runs in</dt>
-          <dd class:mono={!!server.cwd}>{server.cwd ?? "the session's workspace"}</dd>
+          <dd class:mono={!!server.cwd}>
+            {server.cwd ?? "the session's workspace"}
+          </dd>
         {/if}
         {#if line}
           <dt>sign-in</dt>
@@ -249,7 +291,11 @@
         <dd>{stored}</dd>
         {#if oauthCapable(server) && server.auth.client}
           <dt>sign-in client</dt>
-          <dd>{server.auth.client === 'registered' ? 'registered by albedo' : 'your own client id'}</dd>
+          <dd>
+            {server.auth.client === 'registered'
+              ? 'registered by albedo'
+              : 'your own client id'}
+          </dd>
         {/if}
         <dt>tools</dt>
         <dd>{tools}</dd>
@@ -262,7 +308,10 @@
       </dl>
       {#if removing}
         <div class="bar confirm" role="group" aria-label="Remove {server.name}">
-          <span>Remove <strong>{server.name}</strong>? Its saved credentials and sign-in go too.</span>
+          <span
+            >Remove <strong>{server.name}</strong>? Its saved credentials and
+            sign-in go too.</span
+          >
           <span class="spacer"></span>
           <button class="ghost" onclick={() => (removing = false)}>keep</button>
           <button
@@ -283,7 +332,9 @@
               title={signInTitle}
               onclick={() => mcp.signIn(server.name)}>sign in again</button
             >
-            <button disabled={busy} onclick={() => mcp.signOut(server.name)}>sign out</button>
+            <button disabled={busy} onclick={() => mcp.signOut(server.name)}
+              >sign out</button
+            >
           {:else if oauth && !pinned}
             <button
               bind:this={signInButton}
@@ -304,8 +355,10 @@
           {/if}
           <button disabled={busy} onclick={onedit}>edit</button>
           <span class="spacer"></span>
-          <button class="ghost danger-text" disabled={busy} onclick={() => (removing = true)}
-            >remove…</button
+          <button
+            class="ghost danger-text"
+            disabled={busy}
+            onclick={() => (removing = true)}>remove…</button
           >
         </div>
       {/if}
@@ -321,7 +374,9 @@
     border-radius: 10px;
     background: var(--surface);
     min-width: 0;
-    transition: border-color 120ms, box-shadow 120ms;
+    transition:
+      border-color 120ms,
+      box-shadow 120ms;
   }
   .row.open {
     box-shadow: var(--shadow-raised, none);

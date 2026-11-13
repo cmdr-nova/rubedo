@@ -48,7 +48,9 @@
   // the daemon, whatever the radio says; this follows the rows as typed.
   const authHeader = $derived(
     draft.transport === 'http' &&
-      draft.headers.some((row) => row.name.trim().toLowerCase() === 'authorization'),
+      draft.headers.some(
+        (row) => row.name.trim().toLowerCase() === 'authorization',
+      ),
   );
 
   // An empty add form is not wrong yet: a field's problem shows once it has
@@ -82,7 +84,9 @@
       return;
     }
     try {
-      draft.name = draft.command.trim() ? nameFromCommand(splitCommand(draft.command)) : '';
+      draft.name = draft.command.trim()
+        ? nameFromCommand(splitCommand(draft.command))
+        : '';
     } catch {
       /* the command problem is reported on its own field */
     }
@@ -138,62 +142,83 @@
 </script>
 
 {#snippet issue(key: keyof Draft)}
-  {#if shown(key)}<span class="error" id={at(`${key}-error`)}>{shown(key)}</span>{/if}
+  {#if shown(key)}<span class="error" id={at(`${key}-error`)}>{shown(key)}</span
+    >{/if}
 {/snippet}
 
 {#snippet sourceRows(rows: SourceRow[], kind: 'header' | 'variable')}
   {#if rows.length}
-    <div class="table" role="group" aria-label={kind === 'header' ? 'headers' : 'environment variables'}>
+    <div
+      class="table"
+      role="group"
+      aria-label={kind === 'header' ? 'headers' : 'environment variables'}
+    >
       <div class="tr th" aria-hidden="true">
         <span>name</span><span>value</span><span>kept as</span><span></span>
       </div>
       {#each rows as row, index (index)}
         <div class="tr">
-        <input
-          bind:value={row.name}
-          placeholder={kind === 'header' ? 'X-Api-Key' : 'API_TOKEN'}
-          autocomplete="off"
-          spellcheck="false"
-          disabled={row.kept === 'secret' && row.stored}
-          aria-label="{kind} name"
-        />
-        {#if row.kept === 'secret' && row.stored}
-          <span class="stored">
-            <span>stored</span>
-            <button type="button" class="link" onclick={() => replaceStored(row)}>replace</button>
-          </span>
-        {:else if row.kept === 'secret'}
           <input
-            type="password"
-            bind:value={row.value}
-            placeholder="secret value"
-            autocomplete="new-password"
-            aria-label="{kind} secret value"
-          />
-        {:else if row.kept === 'env'}
-          <input
-            class="mono"
-            bind:value={row.value}
-            placeholder="ENV_VAR_NAME"
+            bind:value={row.name}
+            placeholder={kind === 'header' ? 'X-Api-Key' : 'API_TOKEN'}
             autocomplete="off"
             spellcheck="false"
-            aria-label="{kind} value from environment variable"
+            disabled={row.kept === 'secret' && row.stored}
+            aria-label="{kind} name"
           />
-        {:else}
-          <input bind:value={row.value} placeholder="value" autocomplete="off" aria-label="{kind} value" />
-        {/if}
-        <select bind:value={row.kept} onchange={() => rekept(row)} aria-label="{kind} kept as">
-          <option value="secret">secret</option>
-          <option value="env">env var</option>
-          <option value="plain">plain</option>
-        </select>
-        <button
-          type="button"
-          class="icon"
-          aria-label="Remove {kind} {row.name || index + 1}"
-          onclick={() => removeRow(kind === 'header' ? draft.headers : draft.environment, index)}
-          >✕</button
-        >
+          {#if row.kept === 'secret' && row.stored}
+            <span class="stored">
+              <span>stored</span>
+              <button
+                type="button"
+                class="link"
+                onclick={() => replaceStored(row)}>replace</button
+              >
+            </span>
+          {:else if row.kept === 'secret'}
+            <input
+              type="password"
+              bind:value={row.value}
+              placeholder="secret value"
+              autocomplete="new-password"
+              aria-label="{kind} secret value"
+            />
+          {:else if row.kept === 'env'}
+            <input
+              class="mono"
+              bind:value={row.value}
+              placeholder="ENV_VAR_NAME"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="{kind} value from environment variable"
+            />
+          {:else}
+            <input
+              bind:value={row.value}
+              placeholder="value"
+              autocomplete="off"
+              aria-label="{kind} value"
+            />
+          {/if}
+          <select
+            bind:value={row.kept}
+            onchange={() => rekept(row)}
+            aria-label="{kind} kept as"
+          >
+            <option value="secret">secret</option>
+            <option value="env">env var</option>
+            <option value="plain">plain</option>
+          </select>
+          <button
+            type="button"
+            class="icon"
+            aria-label="Remove {kind} {row.name || index + 1}"
+            onclick={() =>
+              removeRow(
+                kind === 'header' ? draft.headers : draft.environment,
+                index,
+              )}>✕</button
+          >
         </div>
       {/each}
     </div>
@@ -212,7 +237,9 @@
   {#if mode === 'add'}
     <header>
       <strong>New MCP server</strong>
-      <span>The daemon connects to it once before saving, to check it works.</span>
+      <span
+        >The daemon connects to it once before saving, to check it works.</span
+      >
     </header>
   {/if}
 
@@ -221,13 +248,27 @@
       <div class="field">
         <span class="label" id={at('transport')}>connects by</span>
         <div class="control">
-          <div class="segmented" role="radiogroup" aria-labelledby={at('transport')}>
+          <div
+            class="segmented"
+            role="radiogroup"
+            aria-labelledby={at('transport')}
+          >
             <label>
-              <input type="radio" name="{uid}-transport" value="http" bind:group={draft.transport} />
+              <input
+                type="radio"
+                name="{uid}-transport"
+                value="http"
+                bind:group={draft.transport}
+              />
               <span>http address</span>
             </label>
             <label>
-              <input type="radio" name="{uid}-transport" value="stdio" bind:group={draft.transport} />
+              <input
+                type="radio"
+                name="{uid}-transport"
+                value="stdio"
+                bind:group={draft.transport}
+              />
               <span>stdio command</span>
             </label>
           </div>
@@ -264,10 +305,13 @@
             autocomplete="off"
             spellcheck="false"
             aria-invalid={!!shown('command')}
-            aria-describedby="{at('command-hint')} {shown('command') ? at('command-error') : ''}"
+            aria-describedby="{at('command-hint')} {shown('command')
+              ? at('command-error')
+              : ''}"
           />
           <span class="hint" id={at('command-hint')}
-            >Split like a shell, but no shell runs it. A bare name is looked up on the daemon's PATH.</span
+            >Split like a shell, but no shell runs it. A bare name is looked up
+            on the daemon's PATH.</span
           >
           {@render issue('command')}
         </div>
@@ -302,7 +346,10 @@
             aria-invalid={!!shown('name')}
             aria-describedby={at('name-hint')}
           />
-          <span class="hint" id={at('name-hint')}>Letters, digits, - and _. Filled in for you; can't be changed later.</span>
+          <span class="hint" id={at('name-hint')}
+            >Letters, digits, - and _. Filled in for you; can't be changed
+            later.</span
+          >
           {@render issue('name')}
         </div>
       </div>
@@ -312,17 +359,36 @@
       <div class="field">
         <span class="label" id={at('signin')}>sign-in</span>
         <div class="control">
-          <div class="segmented" role="radiogroup" aria-labelledby={at('signin')}>
+          <div
+            class="segmented"
+            role="radiogroup"
+            aria-labelledby={at('signin')}
+          >
             <label>
-              <input type="radio" name="{uid}-signin" value="oauth" bind:group={draft.signIn} />
+              <input
+                type="radio"
+                name="{uid}-signin"
+                value="oauth"
+                bind:group={draft.signIn}
+              />
               <span>OAuth</span>
             </label>
             <label>
-              <input type="radio" name="{uid}-signin" value="bearer" bind:group={draft.signIn} />
+              <input
+                type="radio"
+                name="{uid}-signin"
+                value="bearer"
+                bind:group={draft.signIn}
+              />
               <span>bearer token</span>
             </label>
             <label>
-              <input type="radio" name="{uid}-signin" value="bearer-env" bind:group={draft.signIn} />
+              <input
+                type="radio"
+                name="{uid}-signin"
+                value="bearer-env"
+                bind:group={draft.signIn}
+              />
               <span>token from env</span>
             </label>
           </div>
@@ -336,7 +402,9 @@
             <input
               type="password"
               bind:value={draft.token}
-              placeholder={draft.tokenStored ? 'stored — leave blank to keep it' : 'token'}
+              placeholder={draft.tokenStored
+                ? 'stored — leave blank to keep it'
+                : 'token'}
               autocomplete="new-password"
               aria-label="bearer token"
               aria-invalid={!!shown('token')}
@@ -351,7 +419,8 @@
                 }}>remove saved token</button
               >
             {:else if draft.removeToken}
-              <span class="hint">The saved token is removed when you save.</span>
+              <span class="hint">The saved token is removed when you save.</span
+              >
             {/if}
             {@render issue('token')}
           {:else}
@@ -364,7 +433,9 @@
               aria-label="environment variable holding the token"
               aria-invalid={!!shown('envVariable')}
             />
-            <span class="hint">Read on the daemon's machine when a session connects.</span>
+            <span class="hint"
+              >Read on the daemon's machine when a session connects.</span
+            >
             {@render issue('envVariable')}
           {/if}
         </div>
@@ -372,15 +443,25 @@
     {/if}
 
     <div class="field">
-      <span class="label">{draft.transport === 'http' ? 'headers' : 'environment'}</span>
+      <span class="label"
+        >{draft.transport === 'http' ? 'headers' : 'environment'}</span
+      >
       <div class="control">
         {#if draft.transport === 'http'}
           {@render sourceRows(draft.headers, 'header')}
-          <button type="button" class="link" onclick={() => addRow(draft.headers)}>+ add a header</button>
+          <button
+            type="button"
+            class="link"
+            onclick={() => addRow(draft.headers)}>+ add a header</button
+          >
           {@render issue('headers')}
         {:else}
           {@render sourceRows(draft.environment, 'variable')}
-          <button type="button" class="link" onclick={() => addRow(draft.environment)}>+ add a variable</button>
+          <button
+            type="button"
+            class="link"
+            onclick={() => addRow(draft.environment)}>+ add a variable</button
+          >
           {@render issue('environment')}
         {/if}
       </div>
@@ -394,9 +475,18 @@
     onclick={() => (draft.more = !draft.more)}
   >
     <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-      ><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg
+      ><path
+        d="m6 4 4 4-4 4"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      /></svg
     >
-    tools, timeouts{draft.transport === 'http' && draft.signIn === 'oauth' ? ' and sign-in client' : ''}
+    tools, timeouts{draft.transport === 'http' && draft.signIn === 'oauth'
+      ? ' and sign-in client'
+      : ''}
   </button>
 
   {#if draft.more}
@@ -404,17 +494,36 @@
       <div class="field">
         <span class="label" id={at('tools')}>tools</span>
         <div class="control">
-          <div class="segmented" role="radiogroup" aria-labelledby={at('tools')}>
+          <div
+            class="segmented"
+            role="radiogroup"
+            aria-labelledby={at('tools')}
+          >
             <label>
-              <input type="radio" name="{uid}-tools" value="all" bind:group={draft.tools} />
+              <input
+                type="radio"
+                name="{uid}-tools"
+                value="all"
+                bind:group={draft.tools}
+              />
               <span>all</span>
             </label>
             <label>
-              <input type="radio" name="{uid}-tools" value="only" bind:group={draft.tools} />
+              <input
+                type="radio"
+                name="{uid}-tools"
+                value="only"
+                bind:group={draft.tools}
+              />
               <span>only these</span>
             </label>
             <label>
-              <input type="radio" name="{uid}-tools" value="except" bind:group={draft.tools} />
+              <input
+                type="radio"
+                name="{uid}-tools"
+                value="except"
+                bind:group={draft.tools}
+              />
               <span>all except</span>
             </label>
           </div>
@@ -437,12 +546,22 @@
           <div class="units">
             <label class="unit">
               <span>start</span>
-              <input bind:value={draft.startupSeconds} placeholder="20" inputmode="numeric" autocomplete="off" />
+              <input
+                bind:value={draft.startupSeconds}
+                placeholder="20"
+                inputmode="numeric"
+                autocomplete="off"
+              />
               <span>s</span>
             </label>
             <label class="unit">
               <span>each call</span>
-              <input bind:value={draft.callSeconds} placeholder="60" inputmode="numeric" autocomplete="off" />
+              <input
+                bind:value={draft.callSeconds}
+                placeholder="60"
+                inputmode="numeric"
+                autocomplete="off"
+              />
               <span>s</span>
             </label>
           </div>
@@ -456,8 +575,10 @@
           <div class="control">
             {#if draft.clientStored === 'configured' && !draft.forgetClient}
               <span class="hint"
-                >A client id is saved. <button class="link" type="button" onclick={() => (draft.forgetClient = true)}
-                  >forget it</button
+                >A client id is saved. <button
+                  class="link"
+                  type="button"
+                  onclick={() => (draft.forgetClient = true)}>forget it</button
                 ></span
               >
             {:else if draft.forgetClient}
@@ -487,7 +608,8 @@
                 />
               </div>
               <span class="hint"
-                >Only if the server won't let albedo register itself. Register this redirect address with it:
+                >Only if the server won't let albedo register itself. Register
+                this redirect address with it:
                 <code>http://127.0.0.1:33418/callback</code></span
               >
             {/if}
@@ -501,7 +623,9 @@
     <div class="problem" role="alert">{problem.text}</div>
   {/if}
   {#if tried && !valid}
-    <div class="problem" role="alert">Fix the fields marked above to {mode === 'add' ? 'add' : 'save'} it.</div>
+    <div class="problem" role="alert">
+      Fix the fields marked above to {mode === 'add' ? 'add' : 'save'} it.
+    </div>
   {/if}
 
   <footer>
@@ -511,11 +635,12 @@
       </button>
     {/if}
     <span class="spacer"></span>
-    <button type="button" class="ghost" onclick={close} disabled={saving}>cancel</button>
+    <button type="button" class="ghost" onclick={close} disabled={saving}
+      >cancel</button
+    >
     <button type="submit" class="primary" disabled={saving}>
-      {#if saving}<span class="spinner" aria-hidden="true"></span>checking and saving…{:else}{mode === 'add'
-          ? 'add server'
-          : 'save changes'}{/if}
+      {#if saving}<span class="spinner" aria-hidden="true"></span>checking and
+        saving…{:else}{mode === 'add' ? 'add server' : 'save changes'}{/if}
     </button>
   </footer>
 </form>

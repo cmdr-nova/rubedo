@@ -149,7 +149,10 @@ test('resume follows an existing login to completion without starting one', asyn
   const running = signIn.resume('mid', 'https://sign.in/mid');
   assert.deepEqual(api.calls.starts, [], 'resume must not start a login');
   await settle();
-  assert.deepEqual(api.calls.reads.map((r) => r.args), [{ id: 'mid' }]);
+  assert.deepEqual(
+    api.calls.reads.map((r) => r.args),
+    [{ id: 'mid' }],
+  );
   api.calls.reads[0].resolve({
     ...login('mid'),
     state: 'complete',

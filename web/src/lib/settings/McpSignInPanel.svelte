@@ -23,7 +23,12 @@
   }
 </script>
 
-<div class="signin" class:failed={!!flow.problem} role="group" aria-label="Signing in to {name}">
+<div
+  class="signin"
+  class:failed={!!flow.problem}
+  role="group"
+  aria-label="Signing in to {name}"
+>
   {#if flow.problem}
     <p class="status bad" role="alert">{flow.problem}</p>
     <div class="actions">
@@ -36,7 +41,11 @@
       <p class="status" role="status">{flow.progress}</p>
     </div>
     <div class="actions">
-      {#if flow.url}<a class="button primary" href={flow.url} target="_blank" rel="noopener noreferrer"
+      {#if flow.url}<a
+          class="button primary"
+          href={flow.url}
+          target="_blank"
+          rel="noopener noreferrer"
           >open sign-in page <span aria-hidden="true">↗</span></a
         >{/if}
       <button class="ghost" onclick={oncancel}>cancel</button>

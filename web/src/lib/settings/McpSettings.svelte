@@ -34,7 +34,10 @@
     const total = servers.length;
     const off = servers.filter((s) => !s.enabled).length;
     const parts = [`${total} server${total === 1 ? '' : 's'}`];
-    if (pinnedCount) parts.push(`${pinnedCount} need${pinnedCount === 1 ? 's' : ''} your sign-in`);
+    if (pinnedCount)
+      parts.push(
+        `${pinnedCount} need${pinnedCount === 1 ? 's' : ''} your sign-in`,
+      );
     if (off) parts.push(`${off} off`);
     return parts.join(' · ');
   });
@@ -54,7 +57,8 @@
   // Only one form at a time; leaving one with typing in it asks first.
   function leaveForm(): boolean {
     if (!mcp.formDirty) return true;
-    if (!confirm('Discard the changes in the open MCP server form?')) return false;
+    if (!confirm('Discard the changes in the open MCP server form?'))
+      return false;
     mcp.formDirty = false;
     return true;
   }
@@ -102,8 +106,8 @@
     {#if mcp.extensionOn === false}
       <div class="banner">
         <span
-          ><strong>The MCP extension is off.</strong> Servers stay saved, but no
-          session connects to them until it is on.</span
+          ><strong>The MCP extension is off.</strong> Servers stay saved, but no session
+          connects to them until it is on.</span
         >
         <button onclick={() => onopen?.('extensions')}>open extensions</button>
       </div>
@@ -114,7 +118,9 @@
     {#if mcp.notice}
       <div class="banner note" role="status">
         <span>{mcp.notice}</span>
-        <button class="ghost" aria-label="Dismiss" onclick={() => mcp.dismiss()}>✕</button>
+        <button class="ghost" aria-label="Dismiss" onclick={() => mcp.dismiss()}
+          >✕</button
+        >
       </div>
     {/if}
 
@@ -154,7 +160,8 @@
           Add one by its address (http) or by the command that starts it
           (stdio).
         </p>
-        <button class="primary" onclick={startAdd}>add your first server</button>
+        <button class="primary" onclick={startAdd}>add your first server</button
+        >
       </div>
     {/if}
 
@@ -167,7 +174,7 @@
             <li class="group" role="presentation">everything else</li>
           {/if}
           <McpServerCard
-            server={server}
+            {server}
             pinned={index < pinnedCount}
             editing={editingName === server.name}
             onedit={() => startEdit(server.name)}

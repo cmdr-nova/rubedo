@@ -40,12 +40,12 @@ export type Credential =
  */
 export function credential(s: McpServer): Credential {
   if (s.transport === 'stdio') return { kind: 'process' };
-  if (s.bearer_token_env_var) return { kind: 'bearer-env', variable: s.bearer_token_env_var };
+  if (s.bearer_token_env_var)
+    return { kind: 'bearer-env', variable: s.bearer_token_env_var };
   if (s.secret_presence.bearer_token) return { kind: 'bearer' };
-  const names = [
-    ...Object.keys(s.headers),
-    ...s.secret_presence.headers,
-  ].map((name) => name.toLowerCase());
+  const names = [...Object.keys(s.headers), ...s.secret_presence.headers].map(
+    (name) => name.toLowerCase(),
+  );
   if (names.includes('authorization')) return { kind: 'auth-header' };
   return { kind: 'oauth' };
 }
@@ -75,7 +75,8 @@ export function tone(s: McpServer): ServerTone {
 export function chip(s: McpServer, signing: boolean): string {
   if (signing) return 'signing in';
   if (!s.enabled) return 'off';
-  if (needsSignIn(s)) return s.auth.step_up ? 'needs wider access' : 'needs sign-in';
+  if (needsSignIn(s))
+    return s.auth.step_up ? 'needs wider access' : 'needs sign-in';
   if (oauthCapable(s) && s.auth.state === 'signed_in') return 'signed in';
   if (oauthCapable(s) && s.auth.state === 'signed_out') return 'signed out';
   return 'on';
@@ -85,7 +86,7 @@ export function chip(s: McpServer, signing: boolean): string {
 export function summary(s: McpServer): string {
   const address =
     s.transport === 'http'
-      ? s.url ?? ''
+      ? (s.url ?? '')
       : joinCommand(s.command ?? '', s.arguments);
   const where = s.cwd ? ` · in ${s.cwd}` : '';
   return `${s.transport} · ${address}${where}`;
@@ -122,7 +123,9 @@ export function authLine(s: McpServer, now = new Date()): string | null {
   const a = s.auth;
   if (a.state === 'signed_in') {
     const who = a.account ? `Signed in as ${a.account}` : 'Signed in';
-    return a.expires_at ? `${who} · token renews ${renews(a.expires_at, now)}` : who;
+    return a.expires_at
+      ? `${who} · token renews ${renews(a.expires_at, now)}`
+      : who;
   }
   if (a.state === 'needs_sign_in')
     return a.reason ? `Needs sign-in · ${a.reason}` : 'Needs sign-in';
@@ -199,10 +202,7 @@ export function nameFromUrl(raw: string): string {
   const labels = parsed.hostname.split('.');
   while (labels.length > 1 && ['mcp', 'api', 'www'].includes(labels[0]))
     labels.shift();
-  if (
-    labels.length === 4 &&
-    parsed.hostname.replace(/[0-9.]/g, '') === ''
-  )
+  if (labels.length === 4 && parsed.hostname.replace(/[0-9.]/g, '') === '')
     return cleanName(`mcp-${parsed.hostname.replaceAll('.', '-')}`);
   return cleanName(labels[0]);
 }
@@ -211,7 +211,20 @@ export function nameFromUrl(raw: string): string {
 export function nameFromCommand(argv: string[]): string {
   if (!argv.length) return '';
   let target = argv[0].split('/').pop() ?? '';
-  if (['npx', 'uvx', 'bunx', 'pnpx', 'pipx', 'node', 'python', 'python3', 'uv', 'docker'].includes(target)) {
+  if (
+    [
+      'npx',
+      'uvx',
+      'bunx',
+      'pnpx',
+      'pipx',
+      'node',
+      'python',
+      'python3',
+      'uv',
+      'docker',
+    ].includes(target)
+  ) {
     for (const arg of argv.slice(1)) {
       if (!arg.startsWith('-') && arg !== 'run' && arg !== 'tool') {
         target = arg;
@@ -289,7 +302,10 @@ export function draftFor(s?: McpServer): Draft {
       forgetClient: false,
       more: false,
     };
-  const rows = (map: Record<string, ValueSource>, stored: string[]): SourceRow[] => [
+  const rows = (
+    map: Record<string, ValueSource>,
+    stored: string[],
+  ): SourceRow[] => [
     ...Object.entries(map).map(([name, ref]) => ({
       name,
       value: ref.source === 'literal' ? ref.value : ref.value,
@@ -298,7 +314,12 @@ export function draftFor(s?: McpServer): Draft {
     })),
     ...stored
       .filter((name) => !(name in map))
-      .map((name) => ({ name, value: '', kept: 'secret' as const, stored: true })),
+      .map((name) => ({
+        name,
+        value: '',
+        kept: 'secret' as const,
+        stored: true,
+      })),
   ];
   const storedHeaders = s.secret_presence.headers.filter(
     (name) => !(name in s.headers),
@@ -362,11 +383,15 @@ function addressProblem(raw: string): string | undefined {
   } catch {
     return 'Enter an address starting with http:// or https://';
   }
-  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname)
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname
+  )
     return 'Enter an address starting with http:// or https://';
   if (parsed.username || parsed.password)
     return 'Leave the username and password out; sign-in happens over OAuth';
-  if (parsed.hash) return "Leave the fragment out (#…); the server's address is the part before it";
+  if (parsed.hash)
+    return "Leave the fragment out (#…); the server's address is the part before it";
   return undefined;
 }
 
@@ -399,9 +424,11 @@ export function problems(
       argv = [];
       out.command = 'Check the quotes in the command';
     }
-    if (!out.command && !argv.length) out.command = 'Enter the command that starts the server';
+    if (!out.command && !argv.length)
+      out.command = 'Enter the command that starts the server';
     if (d.cwd.trim() && !d.cwd.trim().startsWith('/'))
-      out.cwd = 'Enter an absolute path, or leave it empty for the session workspace';
+      out.cwd =
+        'Enter an absolute path, or leave it empty for the session workspace';
   }
   const seen = (rows: SourceRow[], what: 'headers' | 'environment') => {
     const nameRule = what === 'headers' ? HEADER : ENV;
@@ -426,7 +453,8 @@ export function problems(
       }
       names.add(label.toLowerCase());
       if (row.kept === 'env' && !ENV.test(row.value)) {
-        out[what] = `${label}: enter an environment variable name like API_TOKEN`;
+        out[what] =
+          `${label}: enter an environment variable name like API_TOKEN`;
         return;
       }
       if (row.value.includes('\n')) {
@@ -453,15 +481,16 @@ export function problems(
   const call = seconds(d.callSeconds, 1, 3600);
   if (call) out.callSeconds = call;
   if (d.tools !== 'all' && !toolList(d.toolList).length)
-    out.toolList = d.tools === 'only' ? 'Name at least one tool' : 'Name at least one tool to leave out';
+    out.toolList =
+      d.tools === 'only'
+        ? 'Name at least one tool'
+        : 'Name at least one tool to leave out';
   return out;
 }
 
 // --- the PATCH body (§5.3) ---
 
-type SecretPatch = NonNullable<
-  components['schemas']['MCPSecretsPatch']
->;
+type SecretPatch = NonNullable<components['schemas']['MCPSecretsPatch']>;
 
 /**
  * The body for one definition. The public shape is sent whole; the maps
@@ -487,7 +516,11 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
     if (d.token) secrets.bearer_token = d.token;
     else if (d.removeToken && editing?.secret_presence.bearer_token)
       secrets.bearer_token = null;
-  } else if (editing && editing.secret_presence.bearer_token && !(http && d.signIn === 'bearer')) {
+  } else if (
+    editing &&
+    editing.secret_presence.bearer_token &&
+    !(http && d.signIn === 'bearer')
+  ) {
     // the mode moved off a stored token; say so rather than leave it behind
     secrets.bearer_token = null;
   }
@@ -501,8 +534,7 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
     const changes: Record<string, ValueSource | null> = {};
     const keptPublic = new Set<string>();
     for (const row of rows)
-      if (row.kept !== 'secret')
-        keptPublic.add(row.name.trim().toLowerCase());
+      if (row.kept !== 'secret') keptPublic.add(row.name.trim().toLowerCase());
     // a public entry whose name is now a secret row is dropped by the daemon
     // when the secret lands; say nothing about it here
     for (const name of Object.keys(base)) {
@@ -559,8 +591,16 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
     return names;
   };
   if (http) {
-    secretChanges(d.headers, editing?.secret_presence.headers ?? [], secretHeaders);
-    headers = publicChanges(d.headers, editing?.headers ?? {}, nowSecret(d.headers));
+    secretChanges(
+      d.headers,
+      editing?.secret_presence.headers ?? [],
+      secretHeaders,
+    );
+    headers = publicChanges(
+      d.headers,
+      editing?.headers ?? {},
+      nowSecret(d.headers),
+    );
   } else {
     secretChanges(
       d.environment,
@@ -594,12 +634,20 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
       http && d.signIn === 'bearer-env' ? d.envVariable.trim() : null,
     headers: http ? headers : null,
     environment: http ? null : environment,
-    enabled_tools:
-      d.tools === 'only' ? toolList(d.toolList) : null,
-    disabled_tools:
-      d.tools === 'except' ? toolList(d.toolList) : [],
-    ...timeout('startup_timeout_ms', d.startupSeconds, editing?.startup_timeout_ms, DEFAULT_STARTUP_MS),
-    ...timeout('call_timeout_ms', d.callSeconds, editing?.call_timeout_ms, DEFAULT_CALL_MS),
+    enabled_tools: d.tools === 'only' ? toolList(d.toolList) : null,
+    disabled_tools: d.tools === 'except' ? toolList(d.toolList) : [],
+    ...timeout(
+      'startup_timeout_ms',
+      d.startupSeconds,
+      editing?.startup_timeout_ms,
+      DEFAULT_STARTUP_MS,
+    ),
+    ...timeout(
+      'call_timeout_ms',
+      d.callSeconds,
+      editing?.call_timeout_ms,
+      DEFAULT_CALL_MS,
+    ),
   };
   if (Object.keys(secrets).length) patch.secrets = secrets;
   // the saved sign-in belongs to the old address; sign out so the card is honest
@@ -627,8 +675,11 @@ function timeout(
 ): Partial<Record<typeof key, number>> {
   const text = raw.trim();
   if (!text)
-    return current !== undefined && current !== fallback ? { [key]: fallback } : {};
-  if (current !== undefined && text === String(Math.round(current / 1000))) return {};
+    return current !== undefined && current !== fallback
+      ? { [key]: fallback }
+      : {};
+  if (current !== undefined && text === String(Math.round(current / 1000)))
+    return {};
   return { [key]: Number(text) * 1000 };
 }
 
