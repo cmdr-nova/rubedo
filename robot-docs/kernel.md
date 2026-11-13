@@ -108,9 +108,9 @@ claim another daemon's processes.
 [`open_inner`](../src/albedo/harness/extensions/python/kernel.gleam) reconciles
 staged records and tries to reattach before starting a fresh kernel. For a local
 fresh boot, if the current Python tree fails to start, it can try the last tree
-that booted successfully. A remote kernel uses a staged bundle and does not have
-that local fallback. Opening with a spare also requires spare cleanup to
-succeed.
+that booted successfully, after recorded cleanup of the failed launch succeeds.
+A remote kernel uses a staged bundle and does not have that local fallback.
+Opening with a spare also requires spare cleanup to succeed.
 
 [`upgrade`](../src/albedo/harness/extensions/python/kernel.gleam) snapshots the
 old namespace, starts a replacement, and restores state before retiring the old
@@ -123,6 +123,50 @@ runtime operations for opening, staging, upgrading, stopping, and reconciling
 kernels. The Python interface exposes job inspection, interruption, stopping,
 and liveness operations in
 [`kernel.gleam`](../src/albedo/harness/extensions/python/kernel.gleam).
+
+## Native lifecycle boundaries
+
+[`launch.gleam`](../src/albedo/harness/extensions/python/launch.gleam) selects
+reserved-spare adoption, current-tree zygote use, and cold fallback.
+[`albedo_python_spare.erl`](../src/albedo/harness/extensions/python/albedo_python_spare.erl)
+owns spare custodians and zygote mechanisms.
+[`albedo_python_launch.erl`](../src/albedo/harness/extensions/python/albedo_python_launch.erl)
+owns cold launcher ports and local socket relays. The existing driver in
+[`albedo_python.erl`](../src/albedo/harness/extensions/python/albedo_python.erl)
+retains protocol state, acknowledgments, job ownership, and checked cleanup.
+These module boundaries do not introduce additional processes or a second pool.
+
+A launcher reaching EOF permits a socket connection attempt. Protocol readiness
+and runtime publication happen afterward. Request cancellation withdraws its
+waiter while runtime reconciliation retains responsibility for the launch. A
+late ready kernel is retired. The cold launcher still waits for EOF before its
+relay handles owner-death messages, so monitor installation does not guarantee
+cleanup of a launcher permanently blocked before EOF.
+
+[`recovery.gleam`](../src/albedo/harness/extensions/python/recovery.gleam) owns
+attachment decisions, retry backoff, remote grace, and retry-token checks. The
+driver retains timers and connection identities. A broken transport alone does
+not prove kernel death. Local process evidence distinguishes a busy kernel from
+a stopped or absent process. Repeated connection failures do not extend an
+already established remote grace deadline. Replay and host-call uncertainty stay
+with the driver and session link.
+
+[`termination.gleam`](../src/albedo/harness/extensions/python/termination.gleam)
+interprets checked process-group results. Each requested label needs exactly one
+confirmation, and every reported group must be gone before cleanup succeeds. The
+driver keeps collecting late job ownership during shutdown. Native signal
+helpers check process identities and groups and perform the termination ladder.
+Incomplete confirmation or failed record forgetting retains cleanup ownership
+for another stop. Runtime failed-stop fencing and cleanup credits remain with
+[the runtime owner](runtime.md#admission-and-worker-lifetime).
+
+A spare handle retains its checked process identity and cleanup callback after
+custodian death. A handle-local completion marker distinguishes acknowledged
+adoption or cleanup from disappearance. Failed adoption cleanup keeps the
+custodian available for stop, and a dead custodian's handle can retry checked
+cleanup. An uncertain direct zygote fork cannot trigger cold fallback. Before
+adoption, that fork reports its identity to the existing driver for startup
+cleanup and records it through the session link.
 
 ## Fresh spare kernels
 

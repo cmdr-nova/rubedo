@@ -722,6 +722,11 @@ fn open_inner(
           case fallback_booter(store, cwd, host, wanted) {
             Error(Nil) -> result.map(failed, booted(_, None))
             Ok(#(modules, runs, boot)) -> {
+              // Startup can fail after learning a fork's identity. Confirm its
+              // recorded cleanup before replacing it with the fallback tree.
+              use _ <- result.try(
+                stop_recorded(store, session) |> result.map_error(Unavailable),
+              )
               io.println_error(
                 "kernel for "
                 <> session

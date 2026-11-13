@@ -1,13 +1,14 @@
 """Lazy kernels: a turn holds no Python kernel until its first tool call."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import threading
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, exclusive_class, python, text
+from harness import Albedo, Provider, alive, exclusive, exclusive_class, python, text
 from kernel_support import editable_daemon
 
 IDLE_SECONDS = 2
@@ -58,6 +59,10 @@ def prompt_of(request):
 # count every kernel the daemon runs
 @exclusive_class
 class KernelLazyTests(unittest.TestCase):
+    launch_gate: Path
+    launch_waiting: Path
+    launch_release: int
+
     def setUp(self):
         self.model_gate = threading.Event()
         self.model_waiting = threading.Event()
@@ -299,6 +304,85 @@ class KernelLazyTests(unittest.TestCase):
                 for item in inputs(self.provider.requests[-1])
             )
         )
+
+    # exclusive: gates a real cold launcher before it imports the kernel/link
+    @exclusive
+    def test_cancel_before_launcher_identity_retires_it_after_readiness(self) -> None:
+        def prepare(app: Albedo) -> None:
+            launcher, bundle = editable_daemon(app.root)
+            self.launch_gate = app.root / "launch-gate"
+            self.launch_waiting = app.root / "launch-waiting"
+            os.mkfifo(self.launch_gate, 0o600)
+            self.launch_release = os.open(self.launch_gate, os.O_RDWR | os.O_NONBLOCK)
+            self.addCleanup(os.close, self.launch_release)
+            kernel = bundle / "albedo_kernel.py"
+            prelude = (
+                "import os as _os\n"
+                f"if _os.path.exists({str(self.launch_gate)!r}):\n"
+                f"    with open({str(self.launch_gate)!r}) as _gate:\n"
+                f"        with open({str(self.launch_waiting) + '.tmp'!r}, 'w') as _marker:\n"
+                "            _marker.write(str(_os.getpid()))\n"
+                f"        _os.replace({str(self.launch_waiting) + '.tmp'!r}, {str(self.launch_waiting)!r})\n"
+                "        _gate.read(1)\n"
+            )
+            kernel.write_text(prelude + kernel.read_text())
+            app.env.update(
+                ALBEDO_DAEMON=str(launcher),
+                ALBEDO_KERNEL_SPARES="0",
+                ALBEDO_KERNEL_ZYGOTE="0",
+                ALBEDO_TEST_TIME_SCALE="100",
+            )
+
+        with Albedo(self.provider, protocol="responses", prepare=prepare) as app:
+            session = app.session()
+            written = app.workspace / "cancelled-cell"
+            self.cells["cancel launch"] = f"open({str(written)!r}, 'w').write('ran')"
+            try:
+                with app.prompt(session, "cancel launch") as response:
+                    input_id = json.load(response)["id"]
+                self.assertTrue(
+                    wait_until(self.launch_waiting.exists),
+                    "launcher never reached its gate",
+                )
+                pid = int(self.launch_waiting.read_text())
+                with app.api(
+                    f"/sessions/{session}/inputs/{input_id}/cancel", {}
+                ) as response:
+                    self.assertEqual(
+                        json.load(response)["result"], "interrupt_requested"
+                    )
+
+                def interrupted() -> bool:
+                    with app.api(f"/sessions/{session}/inputs/{input_id}") as response:
+                        return (json.load(response).get("turn") or {}).get(
+                            "state"
+                        ) == "interrupted"
+
+                self.assertTrue(wait_until(interrupted, timeout=2))
+                # Withdrawal settles the turn but lets the launcher report its
+                # identity. Killing it here would lose reconciliation authority.
+                self.assertTrue(alive(pid))
+                self.assertFalse(written.exists())
+            finally:
+                # Holding both ends lets cleanup release the real launcher even
+                # if the assertion failed before its reader reached the gate.
+                os.write(self.launch_release, b"g")
+                self.launch_gate.unlink(missing_ok=True)
+            self.assertTrue(
+                wait_until(lambda: not alive(pid)), "withdrawn launcher was not retired"
+            )
+            app.idle(session)
+            self.assertFalse(
+                written.exists(), "withdrawn launch ran its cancelled cell"
+            )
+            self.cells["after cancellation"] = "print('after cancellation', 6 * 7)"
+            self.turn(app, session, "after cancellation")
+            self.assertTrue(
+                any(
+                    "after cancellation 42" in item.get("output", "")
+                    for item in inputs(self.provider.requests[-1])
+                )
+            )
 
     # exclusive: boots with the spare pool on
     @exclusive

@@ -95,13 +95,6 @@
 %% (native code holding its GIL) leaves the call to the stand-in instead.
 -define(CLAIM_TIMEOUT, 1000).
 -define(REATTACH_MAX_MS, 2000).
-%% consecutive failed attaches before giving up
--define(REATTACH_TRIES, 40).
--define(REMOTE_REATTACH_MAX_MS, 30000).
-%% past a remote kernel's grace before it is given up
--define(GRACE_MARGIN_S, 60).
-%% without a fork before the zygote exits
--define(ZYGOTE_IDLE_MS, 60000).
 %% saved trees kept besides the newest
 -define(GOOD_KEPT, 4).
 %% bytes of kernel.log a failed boot reports
@@ -119,447 +112,54 @@
 %% past that interrupt before the kernel is ended
 -define(BACKSTOP_KILL_MS, 2000).
 
-%% A custodian owns the launcher until a detached spare is adopted or stopped.
-start_spare(Owner) ->
-    Parent = self(),
-    Ref = make_ref(),
-    {Pid, Mon} = spawn_monitor(fun() -> spare_start(Owner, Parent, Ref) end),
-    receive
-        {Ref, Result} ->
-            demonitor(Mon, [flush]),
-            Result;
-        {'DOWN', Mon, process, Pid, Reason} ->
-            {error, {unavailable, detail(Reason)}}
-    after ?STARTUP_TIMEOUT ->
-        Pid ! stop,
-        demonitor(Mon, [flush]),
-        {error, {unavailable, <<"spare startup timed out">>}}
-    end.
+%% The facade retains its exported FFI while the custodian owns spare channels.
+start_spare(Owner) -> albedo_python_spare:start(Owner, fun cleanup_spare/1).
+stop_spare(Spare) -> albedo_python_spare:stop(Spare).
+spare_current(Spare) -> albedo_python_spare:current(Spare).
 
-spare_current({spare, Pid}) -> is_process_alive(Pid).
-
-stop_spare({spare, Pid}) ->
-    case spare_request(Pid, stop) of
-        {error, lost} -> {ok, nil};
-        Result -> Result
-    end.
-
-spare_request(Pid, Request) ->
-    Alias = alias(),
-    Mon = monitor(process, Pid),
-    Pid ! {spare_call, Alias, Mon, Request},
-    Result =
-        receive
-            {Mon, Reply} -> Reply;
-            {'DOWN', Mon, process, Pid, _} -> {error, lost}
-        after ?STARTUP_TIMEOUT + ?HELPER_WAIT -> {error, <<"spare did not answer">>}
-        end,
-    unalias(Alias),
-    demonitor(Mon, [flush]),
-    Result.
-
-spare_start(Owner, Parent, Ref) ->
-    process_flag(trap_exit, true),
-    Watch = monitor(process, Owner),
-    Ready =
-        case zygote_path(Owner) of
-            {ok, Path} ->
-                case spare_ready(spare_connect(Path), Watch, Owner) of
-                    stale ->
-                        spare_ready(spare_port(), Watch, Owner);
-                    {error, Failed} ->
-                        log({zygote_fork_failed, Failed}),
-                        spare_ready(spare_port(), Watch, Owner);
-                    Forked ->
-                        Forked
-                end;
-            none ->
-                spare_ready(spare_port(), Watch, Owner)
-        end,
-    case Ready of
-        {ok, Chan, Fields = #{<<"pid">> := Pid}} ->
-            albedo_inspect:label(<<"albedo_spare">>, integer_to_binary(Pid)),
-            Parent ! {Ref, {ok, {spare, self()}}},
-            spare_wait(Chan, Watch, target_of(Fields));
-        {error, Reason} ->
-            Parent ! {Ref, {error, Reason}};
-        owner_down ->
-            ok
-    end.
-
-%% A spare's stdio is a port to a fresh interpreter, or a connection to a
-%% child the zygote forked for it; both carry the same lines.
-spare_port() ->
-    case paths() of
-        {error, Reason} ->
-            {error, Reason};
-        {ok, {Python, Bridge}} ->
-            Script = filename:join(filename:dirname(Bridge), <<"albedo_spare.py">>),
-            Executable = albedo_process_name:python(Python, "spare"),
-            %% No exit_status: with it, erts holds the eof until the process exits.
-            {ok,
-                open_port(
-                    {spawn_executable, binary_to_list(Executable)},
-                    [
-                        binary,
-                        {line, 1048576},
-                        use_stdio,
-                        eof,
-                        hide,
-                        {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]},
-                        {env, clean_environment()}
-                    ]
-                )}
-    end.
-
-spare_connect(Path) ->
-    case
-        gen_tcp:connect(
-            {local, Path},
-            0,
-            [local, binary, {packet, line}, {buffer, 1048576}, {active, true}],
-            1000
-        )
-    of
-        {ok, Socket} -> {ok, Socket};
-        {error, Reason} -> {error, {unavailable, detail(Reason)}}
-    end.
-
-spare_ready({error, Reason}, _, _) ->
-    {error, Reason};
-spare_ready({ok, Chan}, Watch, Owner) ->
-    Line =
-        receive
-            {Chan, {data, {eol, Data}}} -> {line, Data};
-            {tcp, Chan, Data} -> {line, string:trim(Data, trailing, "\n")};
-            {Chan, eof} -> closed;
-            {tcp_closed, Chan} -> closed;
-            {'DOWN', Watch, process, Owner, _} -> owner_down
-        after ?STARTUP_TIMEOUT -> timeout
-        end,
-    case Line of
-        {line, Text} ->
-            case
-                try
-                    json:decode(Text)
-                catch
-                    _:_ -> #{}
-                end
-            of
-                Ready = #{<<"ready">> := Bundle, <<"pid">> := Pid} when
-                    is_binary(Bundle), is_integer(Pid), Pid > 1
-                ->
-                    {ok, Chan, Ready};
-                %% A zygote whose bundle changed refuses the fork and exits.
-                #{<<"stale">> := _} ->
-                    chan_close(Chan),
-                    stale;
-                _ ->
-                    chan_close(Chan),
-                    {error, {unavailable, <<"invalid spare readiness">>}}
-            end;
-        closed ->
-            chan_close(Chan),
-            {error, {unavailable, <<"spare exited before imports completed">>}};
-        timeout ->
-            chan_close(Chan),
-            {error, {unavailable, <<"spare imports timed out">>}};
-        owner_down ->
-            chan_close(Chan),
-            owner_down
-    end.
-
-%% A gen_tcp socket is a port too, so only the driver tells them apart.
-chan_send(Chan, Data) ->
-    case socket_chan(Chan) of
-        true -> gen_tcp:send(Chan, Data);
-        false -> port_command(Chan, Data)
-    end.
-
-chan_close(Chan) ->
-    case socket_chan(Chan) of
-        true -> gen_tcp:close(Chan);
-        false -> catch port_close(Chan)
-    end.
-
-socket_chan(Chan) -> erlang:port_info(Chan, name) =:= {name, "tcp_inet"}.
-
-spare_wait(Chan, Watch, Target) ->
-    receive
-        {spare_call, From, Ref, stop} ->
-            case spare_cleanup(Chan, Target) of
-                {ok, nil} ->
-                    From ! {Ref, {ok, nil}};
-                Error ->
-                    From ! {Ref, Error},
-                    spare_wait(Chan, Watch, Target)
-            end;
-        {spare_call, From, Ref, {adopt, Spec}} ->
-            chan_send(Chan, adoption(Spec)),
-            spare_adopting(Chan, Watch, Target, From, Ref, maps:get(run_dir, Spec));
-        stop ->
-            spare_cleanup(Chan, Target);
-        {'DOWN', Watch, process, _, _} ->
-            spare_cleanup(Chan, Target);
-        {Chan, eof} ->
-            spare_cleanup(Chan, Target);
-        {tcp_closed, Chan} ->
-            spare_cleanup(Chan, Target);
-        {'EXIT', Chan, _} ->
-            spare_cleanup(Chan, Target)
-    end.
-
-%% The adopted kernel closes its stdout once its socket listens; a spare that
-%% died closes it too, so the socket decides.
-spare_adopting(Chan, Watch, Target, From, Ref, RunDir) ->
-    receive
-        {Chan, {data, _}} ->
-            spare_adopting(Chan, Watch, Target, From, Ref, RunDir);
-        {tcp, Chan, _} ->
-            spare_adopting(Chan, Watch, Target, From, Ref, RunDir);
-        Closed when Closed =:= {Chan, eof}; Closed =:= {tcp_closed, Chan} ->
-            Socket = <<RunDir/binary, "/", ?SOCKET>>,
-            case gen_tcp:connect({local, Socket}, 0, [local], 1000) of
-                {ok, Connection} ->
-                    gen_tcp:close(Connection),
-                    chan_close(Chan),
-                    From ! {Ref, {ok, nil}};
-                {error, _} ->
-                    case spare_cleanup(Chan, Target) of
-                        {ok, nil} -> From ! {Ref, {error, lost}};
-                        Error -> From ! {Ref, Error}
-                    end
-            end;
-        {'DOWN', Watch, process, _, _} ->
-            spare_cleanup(Chan, Target),
-            From ! {Ref, {error, <<"spare owner stopped">>}}
-    after ?STARTUP_TIMEOUT ->
-        spare_cleanup(Chan, Target),
-        From ! {Ref, {error, <<"spare adoption timed out">>}}
-    end.
-
-spare_cleanup(Chan, Target) ->
-    chan_close(Chan),
+%% Keep checked signals and process identity with the existing stop authority.
+cleanup_spare(Fields) ->
     case
         verdict(
-            supervise(#{remote => none}, [target_spec(<<"spare">>, Target)], ?TERM_MS, ?KILL_MS)
+            supervise(
+                #{remote => none},
+                [target_spec(<<"spare">>, target_of(Fields))],
+                ?TERM_MS,
+                ?KILL_MS
+            )
         )
     of
         ok -> {ok, nil};
         Error -> Error
     end.
 
-%% The one line a spare adopts: the session's identity and the environment a
-%% launched kernel gets, the daemon's with clean_environment/0 applied.
-adoption(Spec) ->
-    Changes = clean_environment(),
-    Inherited = [
-        {Name, Value}
-     || Entry <- os:getenv(),
-        [Name, Value] <- [string:split(Entry, "=")],
-        not lists:keymember(Name, 1, Changes)
-    ],
-    Environment = maps:from_list([
-        {unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
-     || {Name, Value} <- Inherited ++ Changes, Value =/= false
-    ]),
-    [json:encode(Spec#{environment => Environment}), $\n].
-
-%% A cold open with no spare in hand forks one from a zygote that is already
-%% running (a fork costs ~5 ms of CPU where a launch costs ~100), adopting it
-%% at once; without a zygote, or when the fork fails, the caller launches.
-forked_launch(S) ->
-    case whereis(albedo_zygote) of
-        undefined ->
-            error;
-        Holder ->
-            Alias = alias(),
-            Mon = monitor(process, Holder),
-            Holder ! {zygote_path, Alias, Mon, any},
-            Path =
-                receive
-                    {Mon, {ok, P}} -> P;
-                    {Mon, _} -> none;
-                    {'DOWN', Mon, process, Holder, _} -> none
-                after ?STARTUP_TIMEOUT -> none
-                end,
-            unalias(Alias),
-            demonitor(Mon, [flush]),
-            case Path of
-                none -> error;
-                _ -> forked_adopt(Path, S)
-            end
-    end.
-
-forked_adopt(Path, S) ->
-    %% no owner to watch: the relay waits itself
-    Watch = make_ref(),
-    case spare_ready(spare_connect(Path), Watch, self()) of
-        {ok, Chan, Ready} ->
-            Ref = make_ref(),
-            Spec = #{
-                cwd => maps:get(cwd, S),
-                run_dir => maps:get(run_dir, S),
-                modules => maps:get(modules, S),
-                token => maps:get(token, S)
-            },
-            chan_send(Chan, adoption(Spec)),
-            spare_adopting(Chan, Watch, target_of(Ready), self(), Ref, maps:get(run_dir, Spec)),
-            receive
-                {Ref, {ok, nil}} -> ok;
-                {Ref, _} -> error
-            end;
-        stale ->
-            error;
-        Failed ->
-            log({zygote_fork_failed, Failed}),
-            error
-    end.
-
-%% The zygote: one interpreter per daemon that imported what a spare imports
-%% and forks a child per spare (albedo_zygote.py). Linux only unless
-%% ALBEDO_KERNEL_ZYGOTE=1; 0 turns it off. It serves the first runtime owner
-%% that asks, stops with that owner, and exits on its own once the bundle
-%% changes, so the next spare starts a fresh one. None means "use a port".
-zygote_path(Owner) ->
-    Enabled =
-        case os:getenv("ALBEDO_KERNEL_ZYGOTE") of
-            "0" -> false;
-            "1" -> true;
-            _ -> os:type() =:= {unix, linux}
+warm_launch(S, Launch, Owner) ->
+    Spec = maps:with([cwd, run_dir, modules, token], S),
+    'albedo@harness@extensions@python@launch':start(
+        maps:get(fallback, S, false),
+        maps:get(spare, S, none),
+        fun() ->
+            albedo_python_spare:fork(
+                Spec,
+                fun cleanup_spare/1,
+                fun(Fields) -> remember_launch(Owner, Fields) end
+            )
         end,
-    case Enabled of
-        false ->
-            none;
-        true ->
-            Holder =
-                case whereis(albedo_zygote) of
-                    undefined -> zygote_holder(Owner);
-                    Pid -> Pid
-                end,
-            Alias = alias(),
-            Mon = monitor(process, Holder),
-            Holder ! {zygote_path, Alias, Mon, Owner},
-            Result =
-                receive
-                    {Mon, Reply} -> Reply;
-                    {'DOWN', Mon, process, Holder, _} -> none
-                after ?STARTUP_TIMEOUT -> none
-                end,
-            unalias(Alias),
-            demonitor(Mon, [flush]),
-            Result
-    end.
+        fun(Spare) -> albedo_python_spare:adopt(Spare, Spec) end,
+        fun() -> albedo_python_launch:cold(Launch) end
+    ).
 
-%% The holder is registered before it starts, so spares warming together
-%% share one zygote rather than one of them starting a spare directly.
-zygote_holder(Owner) ->
-    Pid = spawn(fun() ->
-        receive
-            start -> zygote_start(Owner)
-        end
-    end),
-    try register(albedo_zygote, Pid) of
-        true ->
-            Pid ! start,
-            Pid
-    catch
-        error:badarg ->
-            exit(Pid, kill),
-            case whereis(albedo_zygote) of
-                undefined -> zygote_holder(Owner);
-                Holder -> Holder
-            end
-    end.
-
-zygote_start(Owner) ->
-    albedo_inspect:label(<<"albedo_zygote">>, <<>>),
-    Watch = monitor(process, Owner),
-    Dir = filename:join(
-        os:getenv("TMPDIR", "/tmp"),
-        "albedo-z-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))
-    ),
-    Path = filename:join(Dir, "s"),
-    case {file:make_dir(Dir), paths()} of
-        {ok, {ok, {Python, Bridge}}} ->
-            ok = file:change_mode(Dir, 8#700),
-            Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
-            Executable = albedo_process_name:python(Python, "zygote"),
-            Port = open_port(
-                {spawn_executable, binary_to_list(Executable)},
-                [
-                    binary,
-                    {line, 1048576},
-                    use_stdio,
-                    eof,
-                    hide,
-                    {args, ["-u", binary_to_list(Script), Path]},
-                    {env, clean_environment()}
-                ]
-            ),
-            Ready =
-                receive
-                    {Port, {data, {eol, _}}} -> ok;
-                    {Port, eof} -> closed
-                after ?STARTUP_TIMEOUT -> timeout
-                end,
-            case Ready of
-                ok -> zygote_loop(Owner, Watch, Port, list_to_binary(Path));
-                closed -> log({zygote_failed, <<"exited before it was ready">>});
-                timeout -> log({zygote_failed, <<"imports timed out">>})
-            end,
-            catch port_close(Port);
-        {{error, Reason}, _} ->
-            log({zygote_failed, {make_dir, Dir, Reason}});
-        {_, {error, Reason}} ->
-            log({zygote_failed, Reason})
-    end,
-    file:del_dir_r(Dir).
-
-%% It exits once a minute passes with no fork asked of it; the next spare
-%% starts another.
-zygote_loop(Owner, Watch, Port, Path) ->
+%% The driver records a direct fork before adoption can fail. A failed launch
+%% then uses the existing checked cleanup and durable reconciliation path.
+remember_launch(Owner, Fields) ->
+    Monitor = monitor(process, Owner),
+    Owner ! {self(), {launch_identity, Fields, Monitor}},
     receive
-        {zygote_path, From, Ref, Asker} ->
-            From !
-                {Ref,
-                    case Asker of
-                        Owner -> {ok, Path};
-                        any -> {ok, Path};
-                        _ -> none
-                    end},
-            zygote_loop(Owner, Watch, Port, Path);
-        {'DOWN', Watch, process, Owner, _} ->
+        {Monitor, recorded} ->
+            demonitor(Monitor, [flush]),
             ok;
-        {Port, eof} ->
-            ok;
-        {Port, {data, _}} ->
-            zygote_loop(Owner, Watch, Port, Path)
-    after albedo_clock:delay(?ZYGOTE_IDLE_MS) -> ok
-    end.
-
-warm_launch(S = #{fallback := true}, Launch) when map_get(spare, S) =:= none ->
-    %% The zygote imported the daemon's own tree, the one that just failed.
-    launch(Launch);
-warm_launch(S, Launch) ->
-    case maps:get(spare, S, none) of
-        none ->
-            case forked_launch(S) of
-                ok -> 0;
-                error -> launch(Launch)
-            end;
-        {some, {spare, Pid}} ->
-            Spec = #{
-                cwd => maps:get(cwd, S),
-                run_dir => maps:get(run_dir, S),
-                modules => maps:get(modules, S),
-                token => maps:get(token, S)
-            },
-            case spare_request(Pid, {adopt, Spec}) of
-                {ok, nil} -> 0;
-                {error, lost} -> launch(Launch);
-                {error, _} -> ?GONE
-            end
+        {'DOWN', Monitor, process, Owner, _} ->
+            error
     end.
 
 %% Boot is the Gleam kernel.Boot record; Link is kernel.Link.
@@ -733,7 +333,12 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
     Warm = (maps:with([spare, cwd, run_dir, modules, token], S))#{fallback => not primary(Bridge)},
     Relay = spawn(fun() ->
         albedo_inspect:label(<<"albedo_relay">>, Kernel),
-        relay(Owner, Launch, Socket, Warm)
+        albedo_python_launch:relay(Owner, Socket, fun() ->
+            case Launch of
+                none -> 0;
+                _ -> warm_launch(Warm, Launch, Owner)
+            end
+        end)
     end),
     {ok, handshake(S#{bundle => bundle_digest(filename:dirname(Bridge))}, Relay, [])}.
 
@@ -762,85 +367,9 @@ handshake(S, Port, First) ->
         hello_by => erlang:monotonic_time(millisecond) + albedo_clock:delay(?REATTACH_MAX_MS)
     }.
 
-%% Owns a local kernel's socket for Owner and speaks as a bridge port would:
-%% {self(), {data, Frame}} and {self(), {exit_status, Status}} go out,
-%% {Owner, {command, Frame}} and {Owner, close} come in. Starting a kernel
-%% waits until it listens, without a bridge process.
-relay(Owner, Launch, Socket, Warm) ->
-    Watch = monitor(process, Owner),
-    Status =
-        case Launch of
-            none -> 0;
-            _ -> warm_launch(Warm, Launch)
-        end,
-    Connected =
-        Status =:= 0 andalso
-            gen_tcp:connect({local, Socket}, 0, [local, binary, {packet, 4}, {active, true}]),
-    case Connected of
-        {ok, Connection} ->
-            relay_loop(Owner, Watch, Connection);
-        false ->
-            Owner ! {self(), {exit_status, Status}};
-        {error, Gone} when Gone =:= enoent; Gone =:= econnrefused; Gone =:= enotdir ->
-            Owner ! {self(), {exit_status, ?GONE}};
-        {error, _} ->
-            Owner ! {self(), {exit_status, 1}}
-    end.
-
+%% Keep the previously exported hibernate continuation callable.
 relay_loop(Owner, Watch, Connection) ->
-    receive
-        {tcp, Connection, Data} ->
-            Owner ! {self(), {data, Data}},
-            relay_loop(Owner, Watch, Connection);
-        {Owner, {command, Data}} ->
-            _ = gen_tcp:send(Connection, Data),
-            relay_loop(Owner, Watch, Connection);
-        {tcp_closed, Connection} ->
-            Owner ! {self(), {exit_status, 0}};
-        {tcp_error, Connection, _} ->
-            Owner ! {self(), {exit_status, 0}};
-        {Owner, close} ->
-            gen_tcp:close(Connection);
-        {'DOWN', Watch, process, Owner, _} ->
-            gen_tcp:close(Connection)
-    after albedo_clock:delay(100) ->
-        erlang:hibernate(?MODULE, relay_loop, [Owner, Watch, Connection])
-    end.
-
-%% Starts the kernel itself, the token as its one line of stdin. The kernel
-%% closes its stdout once it listens (or exits); 0 then means "try the socket".
-%% No exit_status: with it, erts holds the eof until the kernel exits.
-launch({Python, Args, Cwd, Token}) ->
-    Executable = albedo_process_name:python(Python, "kernel"),
-    try
-        open_port(
-            {spawn_executable, binary_to_list(Executable)},
-            [
-                binary,
-                eof,
-                use_stdio,
-                hide,
-                {args, [binary_to_list(A) || A <- Args]},
-                {cd, binary_to_list(Cwd)},
-                {env, clean_environment()}
-            ]
-        )
-    of
-        Port ->
-            port_command(Port, [Token, $\n]),
-            launched(Port)
-    catch
-        _:_ -> 1
-    end.
-
-launched(Port) ->
-    receive
-        {Port, eof} ->
-            catch port_close(Port),
-            0;
-        {Port, {data, _}} ->
-            launched(Port)
-    end.
+    albedo_python_launch:relay_loop(Owner, Watch, Connection).
 
 %% albedo_bundle.digest() of the tree at Root: sha256 over each .py file's
 %% relative path and bytes, ordered by path components as pathlib sorts.
@@ -883,6 +412,11 @@ python_files(Root, Dir) ->
 startup(S = #{port := Port}, Mode, Parent, Ref, Deadline) ->
     After = max(1, hello_deadline(S, Mode, Deadline) - erlang:monotonic_time(millisecond)),
     receive
+        {Port, {launch_identity, Fields, Identity}} ->
+            Target = target_of(Fields),
+            link_record(S, maps:with([<<"pid">>, <<"pgid">>, <<"leader">>], Fields)),
+            Port ! {Identity, recorded},
+            startup(S#{target => Target}, Mode, Parent, Ref, Deadline);
         {Port, {data, Data}} when byte_size(Data) =< 8388608 ->
             case wire(Data, S) of
                 {frame, #{<<"type">> := <<"ready">>} = Ready, S1} ->
@@ -1044,12 +578,12 @@ unreachable(S = #{port := Port}, Parent, Ref, Reason) ->
 %% is gone is gone, a stopped one is unreachable, and a busy one is handed to
 %% the session as is, its hello still awaited on this connection.
 no_hello_at_attach(S, Parent, Ref) ->
-    case held_up(S) of
-        gone ->
+    case 'albedo@harness@extensions@python@recovery':no_hello(held_up(S)) of
+        confirm_loss ->
             startup_fail(S, Parent, Ref, lost);
-        stopped ->
+        retry_connection ->
             unreachable(S, Parent, Ref, stopped);
-        busy ->
+        await_hello ->
             log({kernel_busy_at_attach, maps:get(kernel, S)}),
             started(await_hello(S#{busy => true}), Parent, Ref)
     end.
@@ -1521,8 +1055,20 @@ loop(S0) ->
                 %% background again since: nothing to do.
                 _ -> loop(S)
             end;
-        {reattach, Token} when Port =:= none, map_get(reattach, S) =:= Token ->
-            reattach(S#{reattach => none});
+        {reattach, Token} ->
+            Armed =
+                case maps:get(reattach, S) of
+                    none -> none;
+                    Identity -> {some, Identity}
+                end,
+            case
+                'albedo@harness@extensions@python@recovery':accepts_timer(
+                    {reattach_timer, Armed, Port =/= none}, Token
+                )
+            of
+                true -> reattach(S#{reattach => none});
+                false -> loop(S)
+            end;
         {hello_timeout, Port} when Port =/= none, map_get(greeted, S) =:= false -> no_hello(S);
         flush_ack ->
             loop(flush_ack(S));
@@ -1597,33 +1143,53 @@ reattach_later(S) ->
     albedo_clock:send_after(backoff(S), self(), {reattach, Token}),
     S#{reattach => Token}.
 
-%% When a remote kernel's connection dropped, its grace started at the
-%% latest: once that has surely passed, the kernel has ended itself.
-lost_at(S = #{remote := none}) ->
-    S;
-lost_at(S = #{give_up := none, grace := Grace}) ->
-    S#{give_up => erlang:monotonic_time(millisecond) + (Grace + ?GRACE_MARGIN_S) * 1000};
+recovery_place(#{remote := none}) -> local;
+recovery_place(_) -> remote.
+
+%% Start remote grace only once; subsequent bridge failures cannot extend it.
 lost_at(S) ->
-    S.
+    GiveUp = 'albedo@harness@extensions@python@recovery':lost_at(
+        recovery_place(S),
+        recovery_give_up(S),
+        maps:get(grace, S, 0),
+        erlang:monotonic_time(millisecond)
+    ),
+    %% Keep the native state's existing integer-or-none representation.
+    S#{
+        give_up =>
+            case GiveUp of
+                {some, By} -> By;
+                none -> none
+            end
+    }.
 
-%% A host out of reach is asked less often than a local bridge that died.
-backoff(#{retries := Tries, remote := none}) -> min(?REATTACH_MAX_MS, 50 bsl min(Tries, 10));
-backoff(#{retries := Tries}) -> min(?REMOTE_REATTACH_MAX_MS, 50 bsl min(Tries, 10)).
+backoff(S) ->
+    'albedo@harness@extensions@python@recovery':backoff(recovery_place(S), maps:get(retries, S)).
 
-reattach(S = #{remote := {some, _}, give_up := GiveUp}) when is_integer(GiveUp) ->
-    case erlang:monotonic_time(millisecond) >= GiveUp of
-        true -> expire(S);
-        false -> attach_again(S)
-    end;
-%% Out of tries without proof the kernel is gone: its record becomes an
-%% orphan, so the session's next open boots a fresh kernel and the
-%% maintenance sweep ends this one at the idle limit.
-reattach(S = #{retries := Tries}) when Tries >= ?REATTACH_TRIES ->
-    log({kernel_unreachable, maps:get(kernel, S), link_orphan(S)}),
-    release(S),
-    nil;
+recovery_give_up(S) ->
+    case maps:get(give_up, S, none) of
+        By when is_integer(By) -> {some, By};
+        none -> none
+    end.
+
 reattach(S) ->
-    attach_again(S).
+    case
+        'albedo@harness@extensions@python@recovery':reattach(
+            recovery_place(S),
+            maps:get(retries, S),
+            recovery_give_up(S),
+            erlang:monotonic_time(millisecond)
+        )
+    of
+        expire ->
+            expire(S);
+        orphan ->
+            log({kernel_unreachable, maps:get(kernel, S), link_orphan(S)}),
+            release(S),
+            nil;
+        attach_again ->
+            attach_again(S)
+    end.
 
 %% A remote kernel unreachable for longer than its grace has exited by itself
 %% and reaped its own jobs: forget it without reaching for the host again.
@@ -1658,14 +1224,14 @@ attach_again(S = #{retries := Tries}) ->
 %% for on this connection without spending tries, since ending it would lose
 %% its computation. Reset is what replaces a kernel that never comes back.
 no_hello(S = #{port := Port}) ->
-    case held_up(S) of
-        gone ->
+    case 'albedo@harness@extensions@python@recovery':no_hello(held_up(S)) of
+        confirm_loss ->
             close_port(Port),
             bridge_lost(S, ?GONE);
-        stopped ->
+        retry_connection ->
             close_port(Port),
             bridge_lost(S, no_hello);
-        busy ->
+        await_hello ->
             loop(notice(S, await_hello(S#{busy => true})))
     end.
 
@@ -1673,7 +1239,7 @@ no_hello(S = #{port := Port}) ->
 %% there is not gone: macOS refuses a connect once a kernel that stopped
 %% accepting has a full backlog, which Linux does not refuse.
 gone(#{remote := none, target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
-    process_state(Pid) =:= gone;
+    'albedo@harness@extensions@python@recovery':confirmed_gone(local, process_state(Pid) =/= gone);
 gone(_) ->
     true.
 
@@ -1749,10 +1315,13 @@ await_hello(S = #{remote := none, port := Port}) ->
 await_hello(S) ->
     S.
 
-hello_deadline(#{remote := none, greeted := false, hello_by := By}, attach, Deadline) ->
-    min(By, Deadline);
-hello_deadline(_, _, Deadline) ->
-    Deadline.
+hello_deadline(S, Mode, Deadline) ->
+    'albedo@harness@extensions@python@recovery':hello_deadline(
+        recovery_place(S),
+        Mode =:= attach andalso not maps:get(greeted, S),
+        maps:get(hello_by, S, Deadline),
+        Deadline
+    ).
 
 %% One message from the bridge, decoded and unwrapped.
 wire(Data, S) ->
@@ -2934,6 +2503,19 @@ track(_, S) ->
 supervise(_, [], _, _) ->
     {ok, []};
 supervise(S, Targets, TermMs, KillMs) ->
+    Answer = supervise_targets(S, Targets, TermMs, KillMs),
+    case Answer of
+        {ok, Verdicts} ->
+            Expected = [maps:get(label, Target) || Target <- Targets],
+            case termination_outcome(Expected, Verdicts) of
+                confirmed_termination -> Answer;
+                {unconfirmed_cleanup, Reason} -> {unconfirmed_cleanup, Reason, Verdicts}
+            end;
+        _ ->
+            Answer
+    end.
+
+supervise_targets(S, Targets, TermMs, KillMs) ->
     Request = iolist_to_binary(
         json:encode(#{targets => Targets, term_ms => TermMs, kill_ms => KillMs})
     ),
@@ -3105,15 +2687,46 @@ decode_answer(#{<<"ok">> := true, <<"targets">> := Targets}) when is_list(Target
 decode_answer(#{<<"ok">> := false, <<"error">> := Error}) -> {error, Error};
 decode_answer(_) -> {error, <<"termination helper returned no verdict">>}.
 
+verdict({unconfirmed_cleanup, Reason, _Verdicts}) ->
+    {error, Reason};
 verdict({ok, Verdicts}) ->
     verdict(Verdicts);
 verdict({error, Reason}) when is_binary(Reason) -> {error, Reason};
 verdict({error, Reason}) ->
     {error, detail(Reason)};
 verdict(Verdicts) when is_list(Verdicts) ->
-    case [V || V <- Verdicts, maps:get(<<"gone">>, V, false) =:= false] of
-        [] -> ok;
-        Survived -> {error, iolist_to_binary(lists:join("; ", [describe(V) || V <- Survived]))}
+    case termination_outcome([], Verdicts) of
+        confirmed_termination -> ok;
+        {unconfirmed_cleanup, Reason} -> {error, Reason}
+    end.
+
+%% External terms stay at the native boundary. The typed owner decides whether
+%% these observations acknowledge complete termination, never just signal delivery.
+termination_outcome(Expected, Verdicts) ->
+    Observed = lists:map(
+        fun
+            (V = #{<<"label">> := Label, <<"gone">> := Gone}) when
+                is_binary(Label), is_boolean(Gone)
+            ->
+                {Label, Gone,
+                    case Gone of
+                        true -> <<>>;
+                        false -> termination_detail(V)
+                    end};
+            (_) ->
+                {<<>>, false, <<"termination helper returned an invalid target verdict">>}
+        end,
+        Verdicts
+    ),
+    'albedo@harness@extensions@python@termination':assess(Expected, Observed).
+
+%% Diagnostics are untrusted helper output too. A malformed explanation cannot
+%% turn a failed confirmation into a crashing cleanup owner.
+termination_detail(V) ->
+    try
+        iolist_to_binary(describe(V))
+    catch
+        _:_ -> <<"termination helper returned invalid target diagnostics">>
     end.
 
 describe(V) ->
@@ -3193,6 +2806,8 @@ reap_start(S = #{port := Port}) ->
         end,
     report(startup_reaped, reap_finish(record_lost(S, Supervised), Result)).
 
+record_lost(S, {unconfirmed_cleanup, Reason, _Verdicts}) ->
+    record_lost(S, {error, Reason});
 record_lost(S = #{lost := true, groups := Groups}, {ok, Verdicts}) ->
     Signaled =
         #{
