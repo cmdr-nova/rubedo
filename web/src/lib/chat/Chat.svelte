@@ -97,6 +97,7 @@
   import ShellCommand from './ShellCommand.svelte';
   import { pendingShell, resolveShell } from './shellAttempts';
   import type { Scope } from '../changeset';
+  import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
@@ -125,6 +126,7 @@
   const shellCommandView = lazy(
     () => import('../views/ShellCommandView.svelte'),
   );
+  const agentsView = lazy(() => import('../views/AgentsView.svelte'));
   const extensionsView = lazy(() => import('../views/ExtensionsView.svelte'));
   const cdDialog = lazy(() => import('./CdDialog.svelte'));
   import type { Panel } from './panel';
@@ -166,6 +168,11 @@
   $effect(() => {
     if (extensionsOpen) extensionsBack?.focus({ preventScroll: true });
   });
+  let agentsBack = $state<HTMLButtonElement>();
+  let agentsOpen = $state(false);
+  $effect(() => {
+    if (agentsOpen) agentsBack?.focus({ preventScroll: true });
+  });
   let sessionMenu = $state(false);
   function openExtensions() {
     history.pushState({ ...history.state, sheet: 'extensions' }, '');
@@ -175,6 +182,29 @@
   function closeExtensions() {
     if (history.state?.sheet === 'extensions') history.back();
     else extensionsOpen = false;
+  }
+  function openAgentsTree() {
+    history.pushState({ ...history.state, sheet: 'agents' }, '');
+    agentsOpen = true;
+    sessionMenu = false;
+  }
+  function closeAgents() {
+    if (history.state?.sheet === 'agents') history.back();
+    else agentsOpen = false;
+  }
+  function openAgent(agent: Session, replaceSheet = false) {
+    sessions.adopt(agent);
+    agentsOpen = false;
+    if (full) {
+      layout.focusSession(agent.id);
+      return;
+    }
+    if (replaceSheet) {
+      history.replaceState({ session: agent.id }, '');
+      layout.session = agent.id;
+    } else {
+      layout.open(agent.id);
+    }
   }
 
   /** The phone's diff client, open as a sheet over the chat. */
@@ -261,6 +291,7 @@
     const back = () => {
       if (history.state?.sheet !== 'changes') shown = null;
       if (history.state?.sheet !== 'extensions') extensionsOpen = false;
+      if (history.state?.sheet !== 'agents') agentsOpen = false;
     };
     addEventListener('popstate', back);
     return () => removeEventListener('popstate', back);
@@ -957,6 +988,35 @@
   }
 </script>
 
+{#if agentsOpen}
+  <div class="extensions-page agents-page">
+    <header class="bar">
+      <button
+        class="back"
+        bind:this={agentsBack}
+        onclick={closeAgents}
+        aria-label="back to chat"
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+          ><path
+            d="M10 3 5 8l5 5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          /></svg
+        >
+      </button>
+      <h1>agents</h1>
+    </header>
+    {#await agentsView() then AgentsView}<AgentsView
+        sessionId={rootId}
+        onopen={(agent) => openAgent(agent, true)}
+      />{/await}
+  </div>
+{/if}
+
 {#if extensionsOpen}
   <div class="extensions-page">
     <header>
@@ -984,14 +1044,14 @@
 
 <div
   class="chat"
-  inert={extensionsOpen}
+  inert={extensionsOpen || agentsOpen}
   class:inline
   class:full
   style:--dock={inline ? `${dockHeight}px` : undefined}
 >
   <div class="file-drop" aria-hidden="true">
     <span>drop files here</span><small
-      >{session?.location.host
+      >{session?.location?.host
         ? 'images join your next message; files need a local workspace'
         : 'images and files join your next message'}</small
     >
@@ -1035,6 +1095,9 @@
               fill="currentColor"
             /><circle cx="13" cy="8" r="1" fill="currentColor" /></svg
           >{/snippet}
+        {#if session?.parent_id}
+          <li><button onclick={openAgentsTree}>agent tree</button></li>
+        {/if}
         <li><button onclick={openExtensions}>extensions</button></li>
         <li>
           <button
@@ -1046,6 +1109,13 @@
         </li>
       </MenuButton>
       <span class="top-tools">
+        <AgentsButton
+          {sessionId}
+          {rootId}
+          busy={running}
+          onopen={(agent) => openAgent(agent)}
+          ontree={openAgentsTree}
+        />
         <ArtifactsButton
           {sessionId}
           busy={running}
@@ -1602,7 +1672,7 @@
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <Composer
-      remote={!!session?.location.host}
+      remote={!!session?.location?.host}
       tools={full ? tools : chips}
       draft={draftOf(sessionId)}
       onsend={send}
@@ -1727,6 +1797,18 @@
     color: var(--text);
     font: inherit;
     cursor: pointer;
+  }
+  .agents-page {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .agents-page .bar button.back {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    background: none;
+    color: var(--muted);
+    border-radius: 10px;
   }
 
   /* The chat reads a size up from the rest of the canvas; everything in it,

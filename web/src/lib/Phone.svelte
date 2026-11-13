@@ -21,6 +21,9 @@
   const session = $derived(
     layout.session ? sessions.byId.get(layout.session) : undefined,
   );
+  $effect(() => {
+    if (layout.session) void sessions.ensure(layout.session);
+  });
 
   // The way out of a chat is a drawer, not a gesture taken from the browser,
   // and the drawer and the composer are one surface: the handle above the
