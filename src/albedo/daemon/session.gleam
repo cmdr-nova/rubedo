@@ -1135,11 +1135,6 @@ pub fn report(session: Session) -> Report {
   actor.call(session, 5000, Idle)
 }
 
-/// Release the kernel if nothing is attached or running. True when one was released.
-pub fn release(session: Session) -> Bool {
-  actor.call(session, 40_000, Release(_, automatic: False))
-}
-
 /// Delete the saved variables unless a kernel, turn or boot uses them now.
 /// True when they were deleted.
 pub fn expire_state(session: Session) -> Bool {

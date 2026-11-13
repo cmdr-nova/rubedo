@@ -161,7 +161,9 @@ actor(Id) ->
         erlang:garbage_collect(Pid)
     end),
     {Released, ClearMetric} = actor_measure(Pid, context_clear, fun() ->
-        DidRelease = 'albedo@daemon@session':release(Session),
+        DidRelease = 'gleam@otp@actor':call(
+            Session, 40000, fun(Reply) -> {release, Reply, false} end
+        ),
         _ = 'albedo@daemon@session':report(Session),
         _ = 'albedo@daemon@session':report(Session),
         erlang:garbage_collect(Pid),

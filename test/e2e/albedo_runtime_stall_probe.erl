@@ -39,7 +39,9 @@ start(Id, Kind, Path) ->
                 capture ->
                     'albedo@daemon@session':capture(Session);
                 release ->
-                    'albedo@daemon@session':release(Session);
+                    'gleam@otp@actor':call(
+                        Session, 40000, fun(Reply) -> {release, Reply, false} end
+                    );
                 unload ->
                     'gleam@otp@actor':call(
                         Session,
