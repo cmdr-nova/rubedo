@@ -243,6 +243,16 @@ export interface ExtensionChoices {
   globalETag: string;
 }
 
+/** Whether the mcp extension is on globally; null when it is not listed. */
+export async function mcpExtensionEnabled(
+  signal?: AbortSignal,
+): Promise<boolean | null> {
+  const listed = (await listGlobalExtensions(signal)).find(
+    (extension) => extension.id === 'mcp',
+  );
+  return listed ? listed.enabled : null;
+}
+
 /** Every extension candidate in a session's catalog. */
 async function sessionCatalog(
   sessionId: string,
@@ -1384,7 +1394,14 @@ export function latestFrameUrl(artifact: Pick<Artifact, 'id' | 'key'>): string {
 
 /** A global settings group as read: the validator `If-Match` needs, and the value. */
 export type SettingsRead<T> = { etag: string; value: T };
-export type SettingsSaved<T> = { etag: string; value: T; warnings: string[] };
+export type SettingsSaved<T> = {
+  etag: string;
+  value: T;
+  warnings: string[];
+  /** Whether loaded sessions need a reload to apply the change. */
+  compositionChanged: boolean;
+  validation: 'passed' | 'skipped' | 'not_applicable';
+};
 export type ProviderSettings = components['schemas']['ProviderSettings'];
 export type ProviderSettingsPatch =
   components['schemas']['ProviderSettingsPatch'];
@@ -1422,7 +1439,11 @@ export async function patchSettingsGroup<T>(
 ): Promise<SettingsSaved<T>> {
   const change = await request<{
     resource: { etag: string; value: T };
-    application?: { warnings?: { code: string; detail: string }[] };
+    application?: {
+      composition_changed?: boolean;
+      validation?: 'passed' | 'skipped' | 'not_applicable';
+      warnings?: { code: string; detail: string }[];
+    };
   }>('PATCH', `/settings?group=${encodeURIComponent(group)}`, {
     body: patch,
     headers: { 'if-match': etag },
@@ -1430,7 +1451,13 @@ export async function patchSettingsGroup<T>(
   const warnings = (change.application?.warnings ?? []).map(
     (warning) => warning.detail || warning.code,
   );
-  return { etag: change.resource.etag, value: change.resource.value, warnings };
+  return {
+    etag: change.resource.etag,
+    value: change.resource.value,
+    warnings,
+    compositionChanged: change.application?.composition_changed ?? false,
+    validation: change.application?.validation ?? 'not_applicable',
+  };
 }
 
 export type UsageDay = components['schemas']['UsageDay'];
