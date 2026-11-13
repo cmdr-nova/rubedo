@@ -36,6 +36,11 @@ export type Block =
       /** Cards for the generic files sent, from the payload or the entry's metadata. */
       files: { name: string; size: number }[];
       from: string | null;
+      mail?: {
+        senderId: string | null;
+        kind: NonNullable<HistoryEntry['mail']>['kind'];
+      } | null;
+      turnType?: HistoryEntry['turn_type'];
       gap: string | null;
       at: number;
       state: 'sending' | 'sent' | 'seen' | 'failed';
@@ -975,7 +980,13 @@ export class Transcript {
   #receipt(): string | null {
     for (const block of this.blocks.toReversed()) {
       if (block.kind === 'assistant' || block.kind === 'failure') return null;
-      if (block.kind === 'user' && !block.from) return block.key;
+      if (
+        block.kind === 'user' &&
+        !block.from &&
+        !block.mail &&
+        block.turnType !== 'agent'
+      )
+        return block.key;
     }
     return null;
   }
@@ -1130,6 +1141,12 @@ export class Transcript {
               ? entry.turn_type
               : null);
           const skill = jsonField(entry, 'skill') as SkillLoad | undefined;
+          const mail = entry.mail
+            ? {
+                senderId: entry.mail.sender_session_id,
+                kind: entry.mail.kind,
+              }
+            : null;
           blocks.push({
             kind: 'user',
             key: entry.id,
@@ -1137,6 +1154,8 @@ export class Transcript {
             images: picturesOf(entry),
             files: filesOf(entry),
             from,
+            mail,
+            turnType: entry.turn_type,
             gap,
             at: at(entry),
             state: 'seen',

@@ -84,6 +84,11 @@
   --brand-from: var(--seed-accent);
   --brand-to: oklch(from var(--seed-accent) l c calc(h + 40));
   --you: oklch(from var(--seed-accent) 0.5 0.09 calc(h - 130));
+  /* Incoming mail bubbles: theme-derived angles kept consistent between light and dark. */
+  --subagent: oklch(from var(--seed-accent) 0.49 0.13 calc(h - 70));
+  --bubble-subagent: color-mix(in oklab, var(--field), var(--subagent) 15%);
+  --peer: oklch(from var(--seed-accent) 0.49 0.13 calc(h + 85));
+  --bubble-agent: color-mix(in oklab, var(--field), var(--peer) 15%);
   /* madoromi's young leaves (wakaba) and crimson (beni) */
   --added: #5e8933;
   --danger: #ce2700;
@@ -163,6 +168,10 @@
     var(--surface) calc(60% - 20% * var(--contrast))
   );
   --you: oklch(from var(--seed-accent) 0.82 0.08 calc(h - 130));
+  --subagent: oklch(from var(--seed-accent) 0.8 0.11 calc(h - 70));
+  --bubble-subagent: color-mix(in oklab, var(--field), var(--subagent) 17%);
+  --peer: oklch(from var(--seed-accent) 0.8 0.11 calc(h + 85));
+  --bubble-agent: color-mix(in oklab, var(--field), var(--peer) 17%);
   --added: #c1dd4a;
   --danger: #ff8b79;
   --dots: color-mix(in oklab, var(--seed-fg) calc(26% * var(--k)), transparent);

@@ -74,7 +74,9 @@
     type Session,
   } from '../api';
   import type { Usage } from '../context';
+  import { watchFamily } from '../agents';
   import { sessions } from '../sessions.svelte';
+  import { agentBubbleRole } from './mailRole';
   import { compose, drafts, finishNotes } from '../notes';
   import { draftOf } from './drafts';
   import {
@@ -284,6 +286,31 @@
   const answering = $derived(transcript.live.some((item) => item.text.trim()));
   $effect(() => {
     transcript.running = running;
+  });
+
+  const rootId = $derived(session?.root_id ?? sessionId);
+  const needsFamily = $derived(
+    transcript.blocks.some(
+      (block) =>
+        block.kind === 'user' &&
+        block.mail?.senderId &&
+        block.mail.kind !== 'result' &&
+        block.mail.kind !== 'unreviewed' &&
+        block.mail.senderId !== session?.parent_id,
+    ),
+  );
+  let family = $state.raw<Session[]>([]);
+  $effect(() => {
+    if (!needsFamily) return;
+    return watchFamily(rootId, (found) => {
+      if (found) family = found;
+    });
+  });
+  const knownSessions = $derived.by(() => {
+    if (!family.length) return sessions.byId;
+    const merged = new Map(sessions.byId);
+    for (const member of family) merged.set(member.id, member);
+    return merged;
   });
   // Untracked: what the callback reads must not rerun this, or two chats of
   // one session (a window and the full-screen chat) overwrite each other forever.
@@ -1079,15 +1106,55 @@
       {#each transcript.groups as group (group.key)}
         {#if group.kind === 'user'}
           {@const unseen = group.state === 'sending' || group.state === 'sent'}
+          {@const agentRole = agentBubbleRole(group, sessionId, knownSessions)}
+          {@const senderLabel = group.from ?? (agentRole ? 'agent' : null)}
           <div
             class="user"
+            class:incoming={agentRole !== null}
+            class:subagent={agentRole === 'subagent'}
+            class:other-agent={agentRole === 'agent'}
             class:failed={group.state === 'failed'}
             data-entry={group.key}
             data-block={group.key}
           >
-            {#if group.from || group.gap}
-              <span class="plate"
-                ><span class:you={!group.from}>{group.from ?? 'you'}</span
+            {#if senderLabel || group.gap}
+              <span
+                class="plate"
+                title={agentRole ? `${agentRole} · ${senderLabel}` : undefined}
+                >{#if agentRole === 'subagent'}<svg
+                    class="subagent"
+                    viewBox="0 0 16 16"
+                    width="12"
+                    height="12"
+                    aria-hidden="true"
+                    ><path
+                      d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /><circle
+                      cx="3"
+                      cy="8"
+                      r="1.4"
+                      fill="currentColor"
+                    /><circle
+                      cx="13"
+                      cy="4"
+                      r="1.4"
+                      fill="currentColor"
+                    /><circle
+                      cx="13"
+                      cy="12"
+                      r="1.4"
+                      fill="currentColor"
+                    /></svg
+                  >{/if}<span
+                  class:you={!senderLabel}
+                  class:subagent={agentRole === 'subagent'}
+                  class:other-agent={agentRole === 'agent'}
+                  >{senderLabel ?? 'you'}</span
                 >{#if group.gap}<span class="meta">{' · '}{group.gap}</span
                   >{/if}</span
               >
@@ -1930,9 +1997,15 @@
     margin-top: 6px;
   }
   .plate {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: var(--muted);
     font-size: calc(12px * var(--canvas-scale));
     font-weight: 560;
+  }
+  .plate svg {
+    flex: none;
   }
   .plate .meta {
     font-weight: 400;
@@ -1955,6 +2028,36 @@
   }
   .you {
     color: var(--you);
+  }
+  .plate .subagent {
+    color: var(--subagent);
+  }
+  .plate .other-agent {
+    color: var(--peer);
+  }
+  .user.incoming {
+    align-items: flex-start;
+  }
+  .user.incoming .attached-files,
+  .user.incoming .pictures {
+    justify-content: flex-start;
+  }
+  .user.incoming .bubble {
+    border-radius: 16px 16px 16px 4px;
+  }
+  .user.subagent {
+    --bubble-accent: var(--subagent);
+  }
+  .user.subagent .bubble {
+    background: var(--bubble-subagent);
+    border: 1px solid color-mix(in oklab, var(--subagent) 34%, transparent);
+  }
+  .user.other-agent {
+    --bubble-accent: var(--peer);
+  }
+  .user.other-agent .bubble {
+    background: var(--bubble-agent);
+    border: 1px dashed color-mix(in oklab, var(--peer) 34%, transparent);
   }
   .agent {
     display: block;
@@ -2131,7 +2234,8 @@
   .bubble blockquote {
     padding-left: 10px;
     color: var(--muted);
-    border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
+    border-left: 2px solid
+      color-mix(in oklab, var(--bubble-accent, var(--accent)) 45%, transparent);
   }
   .bubble pre {
     overflow-x: auto;

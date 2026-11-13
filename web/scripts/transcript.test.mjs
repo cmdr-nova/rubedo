@@ -765,3 +765,33 @@ test('display activities surface on live poll, summarize in bursts, and parse ma
   assert.equal(transcript.displayed.length, 3);
   assert.equal(transcript.displayed[0].title, 'design notes');
 });
+
+test('user blocks keep mail sender metadata and do not carry user read receipts', async () => {
+  api.reset([
+    {
+      ...message('user', 1, 1, 'hello', 't1'),
+      turn_type: 'user',
+    },
+    message('assistant', 2, 2, 'on it', 't1'),
+    {
+      ...message('user', 3, 3, 'finished the check', 't2'),
+      turn_type: 'agent',
+      mail: {
+        mail_id: 'mail-1',
+        sender_session_id: 'child-1',
+        sender_label: 'Scout',
+        kind: 'result',
+      },
+    },
+  ]);
+  const transcript = new Transcript('session');
+  await transcript.load();
+  const [human, agent] = transcript.blocks.filter((b) => b.kind === 'user');
+  assert.equal(human.from, null);
+  assert.equal(human.mail, null);
+  assert.equal(human.turnType, 'user');
+  assert.equal(agent.from, 'scout');
+  assert.deepEqual(agent.mail, { senderId: 'child-1', kind: 'result' });
+  assert.equal(agent.turnType, 'agent');
+  assert.equal(transcript.receipt, null);
+});
