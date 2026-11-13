@@ -7,7 +7,8 @@
     ensure_parent/1,
     is_regular/1,
     read_range/3,
-    with_lock/3
+    with_lock/3,
+    with_lock_timeout/4
 ]).
 
 read(Path) ->
@@ -58,8 +59,11 @@ read_range(Path, Offset, Limit) ->
     end.
 
 with_lock(Home, Name, Run) ->
+    with_lock_timeout(Home, Name, infinity, Run).
+
+with_lock_timeout(Home, Name, Timeout, Run) ->
     Path = filename:absname(filename:join(Home, Name)),
-    case albedo_lock:trans({?MODULE, Path}, Run, infinity) of
+    case albedo_lock:trans({?MODULE, Path}, Run, Timeout) of
         {ok, Value} -> {ok, Value};
         busy -> {error, nil}
     end.

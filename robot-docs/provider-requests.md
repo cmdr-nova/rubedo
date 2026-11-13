@@ -120,22 +120,27 @@ handles. Expired handles and unreadable caches fall back inline. An unreadable
 cache is left unchanged. Newly uploaded handles become visible only after a
 successful cache write. A failed write leaves those images inline.
 
-The shared [`file.with_lock`](../src/albedo/harness/sdk/file.gleam) uses the
-existing daemon mutex owner with a separate home/file key. A batch holds this
-mutex across reload, upload, and save. Batches for one home serialize, including
-batches from sibling sessions, so a save cannot overwrite a newer sibling
-snapshot. This mutex does not hold the settings or credential transaction lock
-and does not coordinate separate OS processes.
+The shared [`file.with_lock`](../src/albedo/harness/sdk/file.gleam) protects
+short cache reads and merges. Image readers and HTTP uploads run outside that
+lock. A separate home-wide upload slot admits one batch with four workers;
+`file.with_lock_timeout` waits at most 50 milliseconds for this optional work. A
+busy slot leaves missing images inline. Empty and fully cached requests skip
+upload admission. Locks are daemon-local and independent of credential
+transactions; they do not coordinate separate OS processes.
 
-Wire projection reads the saved cache afresh. A file-related 4xx rejection
-quarantines the caller's home/account and attempts to purge that account under
-the same mutex. Earlier uploads settle before the purge, preventing late
-completion from restoring rejected handles after a successful purge. Other
-accounts survive the purge. If persistence fails, the caller remains
-quarantined. Later callers can upload fresh handles, while the quarantined
-caller continues inline. Quarantine is process-local and does not survive
-restart. Keep this persistent cache with its feature owner. Transient memo
-entries do not replace it.
+A file-related 4xx rejection quarantines the caller and advances the account's
+in-memory generation under the cache lock before attempting a purge. Uploads
+capture that generation and discard results if it has changed before the merge.
+Fresh reference tokens also reject old results after generation storage is lost.
+A failed purge still fences earlier uploads, although existing saved handles may
+remain available to other callers. Other accounts survive the purge. Later
+callers may upload fresh handles; caller-local quarantine ends with its process.
+
+Wire encoding loads one fresh account snapshot per request and projects all
+images from it without further disk reads. A later request observes sibling
+purges. This snapshot cannot revoke a request that has already been assembled.
+Keep this persistent cache with its feature owner; transient memo entries do not
+replace it.
 
 ## Related pages
 

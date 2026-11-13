@@ -64,3 +64,14 @@ pub fn read_range(
 /// policy. Do not acquire another lock from it in an inconsistent order.
 @external(erlang, "albedo_sdk_file", "with_lock")
 pub fn with_lock(home: String, name: String, run: fn() -> a) -> Result(a, Nil)
+
+/// Like `with_lock`, but wait at most `wait_ms` milliseconds for admission.
+/// Return `Error(Nil)` without running the callback when busy. The acquisition
+/// timeout does not limit a callback that has already acquired the lock.
+@external(erlang, "albedo_sdk_file", "with_lock_timeout")
+pub fn with_lock_timeout(
+  home: String,
+  name: String,
+  wait_ms: Int,
+  run: fn() -> a,
+) -> Result(a, Nil)

@@ -1,6 +1,6 @@
 //// Claude Files policy and persistent, account-scoped content cache.
-//// The file mutex covers the complete upload batch and rejection. No callback
-//// under it acquires the settings lock; HTTP and worker lifetime stay in SDK.
+//// Short file transactions capture and merge uploads; network work runs outside
+//// them. Rejection generations fence stale completion.
 
 import albedo/clock
 import albedo/harness/sdk/concurrent
@@ -30,9 +30,17 @@ type Entry {
 type Cache =
   Dict(String, Dynamic)
 
-/// Upload missing request images, retaining partial successes. Failure leaves
-/// uncached images inline. Four linked workers run at once; caller termination
-/// stops the batch and releases its home/file mutex without publishing it.
+/// One immutable projection snapshot, loaded once for a wire request. A later
+/// request reloads it; this does not revoke an already assembled request.
+pub opaque type Snapshot {
+  Snapshot(entries: Dict(String, Entry))
+}
+
+type Generation
+
+/// Upload missing images without holding the cache mutation lock. A busy
+/// home-wide upload slot falls back inline after 50 ms instead of queueing
+/// behind network work. Each admitted batch has four linked workers.
 pub fn ensure(
   home: String,
   auth: #(String, String),
@@ -40,27 +48,7 @@ pub fn ensure(
   endpoint: String,
   request: types.Request,
 ) -> Nil {
-  let _ =
-    protect.attempt(fn() {
-      file.with_lock(home, cache_name, fn() {
-        let _ = ensure_locked(home, auth, account, endpoint, request)
-        Nil
-      })
-    })
-  Nil
-}
-
-fn ensure_locked(
-  home: String,
-  auth: #(String, String),
-  account: String,
-  endpoint: String,
-  request: types.Request,
-) -> Result(Nil, Nil) {
-  use cache <- result.try(load(home))
-  use previous <- result.try(account_entries(cache, account))
-  let current = dict.filter(previous, fn(_, entry) { !expired(entry) })
-  let missing =
+  let images =
     request.input
     |> list.flat_map(fn(item) {
       case item {
@@ -68,62 +56,119 @@ fn ensure_locked(
         _ -> []
       }
     })
-    |> list.fold(dict.new(), fn(images, image) {
-      dict.insert(images, types.image_identity(image), image)
-    })
-    |> dict.to_list
-    |> list.filter(fn(item) { !dict.has_key(current, item.0) })
-  let uploaded = case quarantined(home, account) || auth.1 == "" {
-    True -> []
-    False ->
-      concurrent.map(missing, 4, fn(item) {
-        use entry <- result.try(upload(endpoint, auth, item.1))
-        Ok(#(item.0, entry))
-      })
-  }
-  let next =
-    list.fold(uploaded, current, fn(entries, uploaded) {
-      case uploaded {
-        Ok(#(key, entry)) -> dict.insert(entries, key, entry)
-        Error(_) -> entries
-      }
-    })
-  case next == previous {
-    True -> Ok(Nil)
-    False -> save_account(home, cache, account, next)
-  }
-}
-
-/// Read a fresh persistent handle for wire projection. Expired, unavailable,
-/// or caller-quarantined entries fall back to the image's inline representation.
-pub fn file_source(
-  home: String,
-  account: String,
-  data: types.ImageData,
-) -> Result(json.Json, Nil) {
-  case quarantined(home, account) {
-    True -> Error(Nil)
+  case images == [] || quarantined(home, account) || auth.1 == "" {
+    True -> Nil
     False -> {
-      use cache <- result.try(load(home))
-      use entries <- result.try(account_entries(cache, account))
-      use entry <- result.try(dict.get(entries, identity(data)))
-      case expired(entry) {
-        True -> Error(Nil)
-        False ->
-          Ok(
-            json.object([
-              #("type", json.string("file")),
-              #("file_id", json.string(entry.id)),
-            ]),
-          )
-      }
+      let _ =
+        protect.attempt(fn() {
+          let Snapshot(cached) = snapshot(home, account)
+          let missing =
+            images
+            |> list.fold(dict.new(), fn(images, image) {
+              dict.insert(images, types.image_identity(image), image)
+            })
+            |> dict.to_list
+            |> list.filter(fn(item) { !dict.has_key(cached, item.0) })
+          case missing {
+            [] -> Nil
+            _ -> {
+              let _ =
+                file.with_lock_timeout(home, "claude-files.upload", 50, fn() {
+                  ensure_admitted(home, auth, account, endpoint, missing)
+                })
+              Nil
+            }
+          }
+        })
+      Nil
     }
   }
 }
 
-/// Quarantine this caller's account after a file-related provider rejection and
-/// purge shared handles under the upload mutex. An earlier batch must finish
-/// before this purge, so its stale completion cannot resurrect rejected IDs.
+fn ensure_admitted(
+  home: String,
+  auth: #(String, String),
+  account: String,
+  endpoint: String,
+  missing: List(#(String, types.Image)),
+) -> Result(Nil, Nil) {
+  use prepared <- result.try(
+    file.with_lock(home, cache_name, fn() {
+      use cache <- result.try(load(home))
+      use entries <- result.try(account_entries(cache, account))
+      let entries = dict.filter(entries, fn(_, entry) { !expired(entry) })
+      Ok(#(
+        generation(home, account),
+        list.filter(missing, fn(item) { !dict.has_key(entries, item.0) }),
+      ))
+    }),
+  )
+  use #(ticket, missing) <- result.try(prepared)
+  let uploaded =
+    concurrent.map(missing, 4, fn(item) {
+      use entry <- result.try(upload(endpoint, auth, item.1))
+      Ok(#(item.0, entry))
+    })
+    |> list.filter_map(fn(value) { value })
+  case uploaded {
+    [] -> Ok(Nil)
+    _ -> {
+      use saved <- result.try(
+        file.with_lock(home, cache_name, fn() {
+          case generation(home, account) == ticket {
+            False -> Ok(Nil)
+            True -> {
+              use cache <- result.try(load(home))
+              use entries <- result.try(account_entries(cache, account))
+              let entries =
+                dict.filter(entries, fn(_, entry) { !expired(entry) })
+              let entries =
+                list.fold(uploaded, entries, fn(entries, item) {
+                  dict.insert(entries, item.0, item.1)
+                })
+              save_account(home, cache, account, entries)
+            }
+          }
+        }),
+      )
+      saved
+    }
+  }
+}
+
+/// Capture fresh handles once per encoding. Invalid or quarantined caches
+/// yield an empty snapshot and therefore inline image fallback.
+pub fn snapshot(home: String, account: String) -> Snapshot {
+  let entries = case quarantined(home, account) {
+    True -> Error(Nil)
+    False -> {
+      use cache <- result.try(load(home))
+      account_entries(cache, account)
+    }
+  }
+  Snapshot(
+    entries
+    |> result.unwrap(dict.new())
+    |> dict.filter(fn(_, entry) { !expired(entry) }),
+  )
+}
+
+/// Project a file handle from the current request's snapshot without disk I/O.
+pub fn source(
+  snapshot: Snapshot,
+  data: types.ImageData,
+) -> Result(json.Json, Nil) {
+  use entry <- result.try(dict.get(snapshot.entries, identity(data)))
+  Ok(
+    json.object([
+      #("type", json.string("file")),
+      #("file_id", json.string(entry.id)),
+    ]),
+  )
+}
+
+/// Quarantine this caller and fence in-flight uploads before purging handles.
+/// Advancing the generation even on a failed purge prevents stale publication.
 pub fn reject(home: String, account: String, body: String) -> Nil {
   case string.contains(body, "file_id") || string.contains(body, "file_0") {
     False -> Nil
@@ -132,6 +177,7 @@ pub fn reject(home: String, account: String, body: String) -> Nil {
       let _ =
         protect.attempt(fn() {
           file.with_lock(home, cache_name, fn() {
+            let _ = invalidate(home, account)
             use cache <- result.try(load(home))
             save_account(home, cache, account, dict.new())
           })
@@ -140,6 +186,12 @@ pub fn reject(home: String, account: String, body: String) -> Nil {
     }
   }
 }
+
+@external(erlang, "albedo_claude_files", "generation")
+fn generation(home: String, account: String) -> Generation
+
+@external(erlang, "albedo_claude_files", "invalidate")
+fn invalidate(home: String, account: String) -> Generation
 
 fn identity(data: types.ImageData) -> String {
   case data {

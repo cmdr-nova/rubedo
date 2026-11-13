@@ -30,10 +30,6 @@ type Message {
   Message(role: String, blocks: List(Json))
 }
 
-type Files {
-  Files(home: String, account: String)
-}
-
 type History {
   History(messages: List(Message), calls: Dict(String, String))
 }
@@ -130,7 +126,7 @@ pub fn encode_for_mode(
     request,
     "Anthropic Messages",
   ))
-  let files = Files(home, owner(auth))
+  let files = files.snapshot(home, owner(auth))
   use history <- result.try(
     list.try_fold(
       mark_last(request.input, fn(input, last) {
@@ -354,7 +350,7 @@ fn add(
   history: History,
   input: types.Input,
   model: String,
-  files: Files,
+  files: files.Snapshot,
   last: Bool,
 ) -> Result(History, types.Error) {
   case input {
@@ -621,24 +617,19 @@ fn tool_block(tool: types.Tool, last: Bool) -> Json {
   ])
 }
 
-fn image_block(files: Files, image: types.Image, cache: Bool) -> Json {
+fn image_block(files: files.Snapshot, image: types.Image, cache: Bool) -> Json {
   let #(mime, _, _, _) = types.image_meta(image)
   json.object([
     #("type", json.string("image")),
-    #(
-      "source",
-      case
-        files.file_source(files.home, files.account, types.image_data(image))
-      {
-        Ok(source) -> source
-        Error(Nil) ->
-          json.object([
-            #("type", json.string("base64")),
-            #("media_type", json.string(mime)),
-            #("data", types.base64_string(types.image_data(image))),
-          ])
-      },
-    ),
+    #("source", case files.source(files, types.image_data(image)) {
+      Ok(source) -> source
+      Error(Nil) ->
+        json.object([
+          #("type", json.string("base64")),
+          #("media_type", json.string(mime)),
+          #("data", types.base64_string(types.image_data(image))),
+        ])
+    }),
     ..cache_field(cache)
   ])
 }

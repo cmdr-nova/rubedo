@@ -2,12 +2,13 @@
 -export([
     reader_failure_keeps_success/0,
     caller_death_stops_readers/0,
-    concurrent_batches_merge/0,
-    rejection_orders_after_upload/0,
+    busy_upload_does_not_block_requests/0,
+    rejection_fences_late_upload/0,
     restart_expiry_and_quarantine/0,
     upload_limit_keeps_failures_inline/0,
     multipart_partial_success_and_restart_reuse/0,
     metadata_controls_inline_fallback/0,
+    projection_snapshot_is_request_scoped/0,
     failed_persistence_keeps_new_handle_inline/0
 ]).
 
@@ -40,8 +41,9 @@ reader_failure_keeps_success() ->
                     Endpoint,
                     request([Bad, Good])
                 ),
-                {ok, Body} = 'albedo@harness@extensions@claude@files':file_source(
-                    Home, <<"account">>, element(3, Good)
+                {ok, Body} = 'albedo@harness@extensions@claude@files':source(
+                    'albedo@harness@extensions@claude@files':snapshot(Home, <<"account">>),
+                    element(3, Good)
                 ),
                 #{<<"file_id">> := <<"file_good">>} = json:decode(iolist_to_binary(Body)),
                 nil
@@ -95,12 +97,20 @@ caller_death_stops_readers() ->
 
 %% These interleavings use controlled image readers. The provider transport
 %% cannot hold a session at exactly the cache-read/upload boundary.
-concurrent_batches_merge() ->
+busy_upload_does_not_block_requests() ->
     with_home(fun(Home) ->
         albedo_sdk_io_test_support:with_responses(
             <<"ALBEDO_CLAUDE_FILES_MERGE_FIXTURE">>,
             [{<<"/v1/files">>, 200, <<"{\"id\":\"file_shared\"}">>}],
             fun(Endpoint) ->
+                Entry = #{<<"id">> => <<"file_cached">>, <<"bytes">> => 1},
+                ok = file:write_file(
+                    filename:join(Home, <<"claude-files.json">>),
+                    json:encode(#{
+                        <<"account">> => #{<<"cached">> => Entry},
+                        <<"other">> => #{<<"cached">> => Entry}
+                    })
+                ),
                 Parent = self(),
                 First = spawn_monitor(fun() ->
                     Good = image(<<"first">>, fun() ->
@@ -117,15 +127,35 @@ concurrent_batches_merge() ->
                     after 2000 -> error(no_reader)
                     end,
                 Second = spawn_monitor(fun() ->
-                    ensure(Home, Endpoint, [image(<<"second">>, fun() -> {ok, <<"eA==">>} end)])
+                    ensure(Home, Endpoint, []),
+                    ensure(Home, Endpoint, [image(<<"cached">>, fun() -> error(cached_read) end)]),
+                    'albedo@harness@extensions@claude@files':ensure(
+                        Home,
+                        {<<"authorization">>, <<"test">>},
+                        <<"other">>,
+                        Endpoint,
+                        request([])
+                    ),
+                    %% Busy optional uploads return inline, without starting a reader.
+                    ensure(Home, Endpoint, [
+                        image(<<"second">>, fun() -> error(busy_reader_started) end)
+                    ]),
+                    %% A sibling purge must survive the earlier batch's merge.
+                    'albedo@harness@extensions@claude@files':reject(
+                        Home, <<"other">>, <<"file_id">>
+                    )
                 end),
                 try
-                    settled_or_waiting_for_cache_lock(element(1, Second)),
+                    joined(Second),
+                    true = is_process_alive(Worker),
                     Worker ! continue,
                     joined(First),
-                    joined(Second),
-                    #{<<"account">> := Entries} = cache(Home),
-                    [<<"first">>, <<"second">>] = lists:sort(maps:keys(Entries)),
+                    #{<<"account">> := Entries, <<"other">> := Other} = cache(Home),
+                    [<<"cached">>, <<"first">>] = lists:sort(maps:keys(Entries)),
+                    0 = map_size(Other),
+                    %% A later attempt can acquire the released upload slot.
+                    ensure(Home, Endpoint, [image(<<"second">>, fun() -> {ok, <<"eA==">>} end)]),
+                    {ok, _} = source(Home, <<"second">>),
                     nil
                 after
                     stop(First),
@@ -135,7 +165,11 @@ concurrent_batches_merge() ->
         )
     end).
 
-rejection_orders_after_upload() ->
+rejection_fences_late_upload() ->
+    lists:foreach(fun rejection_fences_late_upload/1, [purge, failed_purge, generation_loss]),
+    nil.
+
+rejection_fences_late_upload(Mode) ->
     with_home(fun(Home) ->
         albedo_sdk_io_test_support:with_responses(
             <<"ALBEDO_CLAUDE_FILES_REJECT_FIXTURE">>,
@@ -157,16 +191,32 @@ rejection_orders_after_upload() ->
                         {reading, Pid} -> Pid
                     after 2000 -> error(no_reader)
                     end,
+                Path = filename:join(Home, <<"claude-files.json">>),
                 Reject = spawn_monitor(fun() ->
-                    'albedo@harness@extensions@claude@files':reject(
-                        Home, <<"account">>, <<"invalid file_id">>
-                    )
+                    case Mode of
+                        generation_loss ->
+                            %% Loss of generation storage cannot recreate an old ticket.
+                            albedo_registry:forget(
+                                albedo_claude_file_generations, {Home, <<"account">>}
+                            );
+                        _ ->
+                            case Mode of
+                                failed_purge -> ok = file:write_file(Path, <<"unreadable JSON">>);
+                                purge -> ok
+                            end,
+                            'albedo@harness@extensions@claude@files':reject(
+                                Home, <<"account">>, <<"invalid file_id">>
+                            )
+                    end
                 end),
                 try
-                    settled_or_waiting_for_cache_lock(element(1, Reject)),
+                    joined(Reject),
+                    case Mode of
+                        purge -> ok;
+                        _ -> ok = file:write_file(Path, <<"{\"account\":{}}">>)
+                    end,
                     Worker ! continue,
                     joined(Upload),
-                    joined(Reject),
                     #{<<"account">> := Empty} = cache(Home),
                     0 = map_size(Empty),
                     {error, nil} = source(Home, <<"stale">>),
@@ -285,8 +335,9 @@ ensure(Home, Endpoint, Images) ->
         Home, {<<"authorization">>, <<"test">>}, <<"account">>, Endpoint, request(Images)
     ).
 source(Home, Key) ->
-    'albedo@harness@extensions@claude@files':file_source(
-        Home, <<"account">>, {stored_data, Key, 4, fun() -> error(unexpected_read) end}
+    'albedo@harness@extensions@claude@files':source(
+        'albedo@harness@extensions@claude@files':snapshot(Home, <<"account">>),
+        {stored_data, Key, 4, fun() -> error(unexpected_read) end}
     ).
 cache(Home) ->
     {ok, Bytes} = file:read_file(filename:join(Home, <<"claude-files.json">>)),
@@ -408,26 +459,6 @@ upload_headers(Socket, Acc) ->
 %% The competing operation either settles (the old unlocked implementation)
 %% or blocks on the cache mutex. Do not release the gated upload before that
 %% boundary, otherwise a scheduling coincidence can hide the lost-update bug.
-settled_or_waiting_for_cache_lock(Pid) ->
-    settled_or_waiting_for_cache_lock(Pid, erlang:monotonic_time(millisecond) + 2000).
-settled_or_waiting_for_cache_lock(Pid, Deadline) ->
-    case process_info(Pid, current_function) of
-        undefined ->
-            nil;
-        {current_function, {albedo_lock, trans, 3}} ->
-            nil;
-        _ ->
-            case erlang:monotonic_time(millisecond) < Deadline of
-                true ->
-                    receive
-                    after 1 -> ok
-                    end,
-                    settled_or_waiting_for_cache_lock(Pid, Deadline);
-                false ->
-                    error(competing_cache_operation_did_not_settle)
-            end
-    end.
-
 metadata_controls_inline_fallback() ->
     lists:foreach(
         fun({Response, Expected}) ->
@@ -475,4 +506,31 @@ failed_persistence_keeps_new_handle_inline() ->
                 nil
             end
         )
+    end).
+
+projection_snapshot_is_request_scoped() ->
+    with_home(fun(Home) ->
+        Path = filename:join(Home, <<"claude-files.json">>),
+        ok = file:write_file(
+            Path,
+            json:encode(#{
+                <<"account">> => #{
+                    <<"cached">> =>
+                        #{<<"id">> => <<"file_cached">>, <<"bytes">> => 1}
+                }
+            })
+        ),
+        Snapshot = 'albedo@harness@extensions@claude@files':snapshot(Home, <<"account">>),
+        ok = file:delete(Path),
+        Data = {stored_data, <<"cached">>, 4, fun() -> error(unexpected_read) end},
+        %% Projection uses its captured map even after the file disappears.
+        lists:foreach(
+            fun(_) ->
+                {ok, _} = 'albedo@harness@extensions@claude@files':source(Snapshot, Data)
+            end,
+            lists:seq(1, 100)
+        ),
+        %% The next request must reload, rather than retain a process-local map.
+        {error, nil} = source(Home, <<"cached">>),
+        nil
     end).
