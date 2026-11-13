@@ -649,7 +649,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["patchSideQuestion"];
         trace?: never;
     };
     "/sessions/{session_id}/side-questions/{question_id}/cancel": {
@@ -4967,6 +4967,9 @@ export interface components {
         SideQuestionRequest: {
             question: string;
         };
+        SideQuestionPatchRequest: {
+            dismissed: boolean;
+        };
         SideQuestion: {
             id: components["schemas"]["UUIDv7"];
             question: string;
@@ -4976,6 +4979,7 @@ export interface components {
             error: string | null;
             asked_at: number;
             continuation_session_id: string | null;
+            dismissed: boolean;
         };
         SideQuestionEnvelope: {
             side_question: components["schemas"]["SideQuestion"];
@@ -7700,6 +7704,41 @@ export interface operations {
             406: components["responses"]["Problem406"];
             409: components["responses"]["Problem409"];
             410: components["responses"]["Problem410"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    patchSideQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                question_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/merge-patch+json": components["schemas"]["SideQuestionPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Current side question. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideQuestionEnvelope"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
         };
     };

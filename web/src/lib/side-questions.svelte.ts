@@ -3,6 +3,7 @@ import {
   askSideQuestion,
   cancelSideQuestion,
   continueSideQuestion,
+  patchSideQuestion,
   uuidv7,
   type SideQuestion,
 } from './api';
@@ -27,6 +28,7 @@ function sideQuestionOf(value: unknown): SideQuestion | null {
     typeof exchange.asked_at !== 'number' ||
     !Number.isSafeInteger(exchange.asked_at) ||
     exchange.asked_at < 0 ||
+    typeof exchange.dismissed !== 'boolean' ||
     (exchange.continuation_session_id !== null &&
       (typeof exchange.continuation_session_id !== 'string' ||
         !exchange.continuation_session_id ||
@@ -75,6 +77,8 @@ export class SideQuestions {
   #continuationFor: string | null = null;
   #revision = 0;
   #pendingAsk: { id: string; dismissed: boolean } | null = null;
+  #pendingToggle: { id: string; dismissed: boolean } | null = null;
+  #toggleChain: Promise<void> | null = null;
 
   constructor(readonly sessionId: string) {}
 
@@ -94,20 +98,30 @@ export class SideQuestions {
   }
 
   private receive(exchange: SideQuestion | null) {
-    const changed = this.exchange?.id !== exchange?.id;
     this.exchange = exchange;
     if (!exchange) this.visible = false;
-    else if (changed)
-      this.visible = !(
-        this.#pendingAsk?.id === exchange.id && this.#pendingAsk.dismissed
-      );
+    else if (this.#pendingAsk?.id === exchange.id && this.#pendingAsk.dismissed)
+      this.visible = false;
+    else if (this.#pendingToggle?.id === exchange.id)
+      this.visible = !this.#pendingToggle.dismissed;
+    else this.visible = !exchange.dismissed;
   }
 
   /** Shows the latest exchange again; false when there is none. */
   reopen(): boolean {
-    if (!this.exchange) return false;
+    const exchange = this.exchange;
+    if (!exchange) return false;
+    const wasHidden = !this.visible;
     if (this.#pendingAsk) this.#pendingAsk.dismissed = false;
     this.visible = true;
+    if (
+      wasHidden ||
+      exchange.dismissed ||
+      this.#pendingToggle?.id === exchange.id
+    ) {
+      this.exchange = { ...exchange, dismissed: false };
+      void this.#syncDismissed(exchange.id, false);
+    }
     return true;
   }
 
@@ -122,8 +136,7 @@ export class SideQuestions {
       if (this.#pendingAsk !== pending) return;
       if (revision === this.#revision) this.receive(asked);
       if (this.exchange?.id !== id) return;
-      this.visible = !pending.dismissed;
-      if (pending.dismissed) await this.dismiss();
+      if (pending.dismissed && !this.exchange.dismissed) await this.dismiss();
     } finally {
       if (this.#pendingAsk === pending) this.#pendingAsk = null;
     }
@@ -134,15 +147,43 @@ export class SideQuestions {
     this.visible = false;
     if (this.#pendingAsk) this.#pendingAsk.dismissed = true;
     const exchange = this.exchange;
-    if (!exchange || exchange.status !== 'running') return;
-    const revision = this.#revision;
-    try {
-      const cancelled = await cancelSideQuestion(this.sessionId, exchange.id);
-      if (revision === this.#revision && this.exchange?.id === exchange.id)
-        this.exchange = cancelled;
-    } catch {
-      // The stream still carries the outcome; a failed cancel hides nothing else.
-    }
+    if (!exchange) return;
+    this.exchange = { ...exchange, dismissed: true };
+    await this.#syncDismissed(exchange.id, true, exchange.status === 'running');
+  }
+
+  async #syncDismissed(
+    id: string,
+    dismissed: boolean,
+    cancel = false,
+  ): Promise<void> {
+    const toggle = { id, dismissed };
+    this.#pendingToggle = toggle;
+    const run = async () => {
+      try {
+        const updated = cancel
+          ? (
+              await Promise.all([
+                cancelSideQuestion(this.sessionId, id),
+                patchSideQuestion(this.sessionId, id, dismissed),
+              ])
+            )[1]
+          : await patchSideQuestion(this.sessionId, id, dismissed);
+        if (this.#pendingToggle === toggle && this.exchange?.id === id)
+          this.exchange = updated;
+      } catch {
+        // The stream still carries the outcome; a failed update keeps the local visibility.
+      } finally {
+        if (this.#pendingToggle === toggle) this.#pendingToggle = null;
+      }
+    };
+    const next = (
+      this.#toggleChain ? this.#toggleChain.then(run, run) : run()
+    ).finally(() => {
+      if (this.#toggleChain === next) this.#toggleChain = null;
+    });
+    this.#toggleChain = next;
+    await next;
   }
 
   /**

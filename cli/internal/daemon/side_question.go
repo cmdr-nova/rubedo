@@ -97,7 +97,7 @@ func (c *ChatClient) CancelSideQuestion(ctx context.Context, id string) (SideQue
 // SideQuestionsSupported reports whether the attached daemon advertises the
 // side_questions capability. An unattached connection reports false.
 func (c *ChatClient) SideQuestionsSupported() bool {
-	return c.conn != nil && c.conn.capability("side_questions") >= 1
+	return c.conn != nil && c.conn.capability("side_questions") >= 2
 }
 
 // ContinueSideQuestion creates the continuation session frozen in handle.

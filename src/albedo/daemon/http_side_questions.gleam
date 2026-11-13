@@ -133,6 +133,34 @@ pub fn put(
   })
 }
 
+fn existing_worker(
+  registry: Subject(registry.Message),
+  id: String,
+) -> Result(session.Session, http_api.Failure) {
+  use current <- result.try(loaded_actor(registry, id))
+  option.to_result(current, failure(side_question.NotFound))
+}
+
+pub fn patch(
+  registry: Subject(registry.Message),
+  id: String,
+  question_id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use dismissed <- result.try(http_api.body(
+      req,
+      ["dismissed"],
+      decode.field("dismissed", decode.bool, decode.success),
+    ))
+    use worker <- result.try(existing_worker(registry, id))
+    session.dismiss_side_question(worker, question_id, dismissed)
+    |> result.map(envelope)
+    |> result.map_error(failure)
+  })
+}
+
 pub fn cancel(
   registry: Subject(registry.Message),
   id: String,
@@ -142,11 +170,7 @@ pub fn cancel(
   http_api.answer({
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_api.empty_body(req))
-    use current <- result.try(loaded_actor(registry, id))
-    use worker <- result.try(option.to_result(
-      current,
-      failure(side_question.NotFound),
-    ))
+    use worker <- result.try(existing_worker(registry, id))
     session.cancel_side_question(worker, question_id)
     |> result.map(envelope)
     |> result.map_error(failure)

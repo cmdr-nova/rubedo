@@ -42,7 +42,12 @@ async function request<T>(
       accept: 'application/json',
       ...(init.body === undefined
         ? {}
-        : { 'content-type': 'application/json' }),
+        : {
+            'content-type':
+              method === 'PATCH'
+                ? 'application/merge-patch+json'
+                : 'application/json',
+          }),
       ...init.headers,
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -345,10 +350,7 @@ export function selectExtensions(
         scope === 'global'
           ? { defaults: choices }
           : { selection: { extensions: choices } },
-      headers: {
-        'content-type': 'application/merge-patch+json',
-        'if-match': etag,
-      },
+      headers: { 'if-match': etag },
     },
   );
 }
@@ -533,28 +535,42 @@ export async function readShellOutput(
 /** One side question exchange: a question asked beside the session's turn, with its answer when it lands. */
 export type SideQuestion = components['schemas']['SideQuestion'];
 
+function sideQuestionCall(
+  method: string,
+  sessionId: string,
+  questionId: string,
+  body: unknown,
+  suffix = '',
+): Promise<SideQuestion> {
+  return request<{ side_question: SideQuestion }>(
+    method,
+    `/sessions/${sessionId}/side-questions/${questionId}${suffix}`,
+    { body },
+  ).then((value) => value.side_question);
+}
+
 /** Asks a side question with a retry-stable id; the same id and question answer the current exchange and start nothing. */
-export async function askSideQuestion(
+export function askSideQuestion(
   sessionId: string,
   questionId: string,
   question: string,
 ): Promise<SideQuestion> {
-  return request<{ side_question: SideQuestion }>(
-    'PUT',
-    `/sessions/${sessionId}/side-questions/${questionId}`,
-    { body: { question } },
-  ).then((value) => value.side_question);
+  return sideQuestionCall('PUT', sessionId, questionId, { question });
 }
 
-export async function cancelSideQuestion(
+export function patchSideQuestion(
+  sessionId: string,
+  questionId: string,
+  dismissed: boolean,
+): Promise<SideQuestion> {
+  return sideQuestionCall('PATCH', sessionId, questionId, { dismissed });
+}
+
+export function cancelSideQuestion(
   sessionId: string,
   questionId: string,
 ): Promise<SideQuestion> {
-  return request<{ side_question: SideQuestion }>(
-    'POST',
-    `/sessions/${sessionId}/side-questions/${questionId}/cancel`,
-    { body: {} },
-  ).then((value) => value.side_question);
+  return sideQuestionCall('POST', sessionId, questionId, {}, '/cancel');
 }
 
 /**
@@ -602,7 +618,7 @@ export function sideQuestionsSupported(): Promise<boolean> {
   return (sideQuestionsSupport ??= get<components['schemas']['Server']>(
     '/server',
   ).then(
-    (server) => (server.capabilities.side_questions ?? 0) >= 1,
+    (server) => (server.capabilities.side_questions ?? 0) >= 2,
     () => {
       sideQuestionsSupport = undefined;
       return false;
@@ -877,10 +893,7 @@ async function patchConfiguration(
     url,
     {
       body: change,
-      headers: {
-        'content-type': 'application/merge-patch+json',
-        'if-match': etag,
-      },
+      headers: { 'if-match': etag },
     },
   );
   return result.session.configuration_resource.value;
@@ -894,10 +907,7 @@ export async function moveWorkspace(
   const session = await getSession(sessionId);
   await request('PATCH', `/sessions/${sessionId}?view=configuration`, {
     body: { workspace, family_revision: session.family_revision },
-    headers: {
-      'content-type': 'application/merge-patch+json',
-      'if-match': session.configuration_resource.etag,
-    },
+    headers: { 'if-match': session.configuration_resource.etag },
   });
 }
 
@@ -999,10 +1009,7 @@ export async function answerLogin(
   if (!current.ok) throw await failure(current);
   return request('PATCH', `/auth/logins/${id}`, {
     body: { response },
-    headers: {
-      'content-type': 'application/merge-patch+json',
-      'if-match': current.headers.get('etag') ?? '*',
-    },
+    headers: { 'if-match': current.headers.get('etag') ?? '*' },
   });
 }
 
@@ -1018,10 +1025,8 @@ export function saveKeyAccount(
 }
 
 export function renameAccount(id: string, label: string): Promise<Account> {
-  // The daemon reads every PATCH as a merge patch (docs/openapi.yaml still says application/json here).
   return request('PATCH', `/auth/accounts/${encodeURIComponent(id)}`, {
     body: { label },
-    headers: { 'content-type': 'application/merge-patch+json' },
   });
 }
 
@@ -1066,10 +1071,7 @@ export function editHook(
     `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`,
     {
       body: patch,
-      headers: {
-        'content-type': 'application/merge-patch+json',
-        'if-match': etag,
-      },
+      headers: { 'if-match': etag },
     },
   );
 }
@@ -1132,10 +1134,7 @@ export async function setHookPermission(
     `/extensions/webhooks/permissions/${encodeURIComponent(session)}`,
     {
       body: { agent_manage: agentManage },
-      headers: {
-        'content-type': 'application/merge-patch+json',
-        'if-match': etag,
-      },
+      headers: { 'if-match': etag },
     },
   );
 }
@@ -1173,10 +1172,7 @@ export function editDiscordBot(
   return request(
     'PATCH',
     `/extensions/discord/bots/${encodeURIComponent(id)}`,
-    {
-      body: patch,
-      headers: { 'content-type': 'application/merge-patch+json' },
-    },
+    { body: patch },
   );
 }
 
@@ -1280,10 +1276,7 @@ export async function signOutOfMcp(server: string): Promise<void> {
       definitions: { [server]: { secrets: { oauth: null } } },
       validate_connection: false,
     },
-    headers: {
-      'content-type': 'application/merge-patch+json',
-      'if-match': response.headers.get('etag') ?? '',
-    },
+    headers: { 'if-match': response.headers.get('etag') ?? '' },
   });
 }
 
@@ -1431,10 +1424,7 @@ export async function patchSettingsGroup<T>(
     application?: { warnings?: { code: string; detail: string }[] };
   }>('PATCH', `/settings?group=${encodeURIComponent(group)}`, {
     body: patch,
-    headers: {
-      'content-type': 'application/merge-patch+json',
-      'if-match': etag,
-    },
+    headers: { 'if-match': etag },
   });
   const warnings = (change.application?.warnings ?? []).map(
     (warning) => warning.detail || warning.code,

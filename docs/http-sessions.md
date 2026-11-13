@@ -421,15 +421,17 @@ binding pages retained output for that session.
 [`http_side_questions.gleam`](../src/albedo/daemon/http_side_questions.gleam)
 adapts the [side-question owner](../src/albedo/daemon/side_question.gleam).
 
-Capability `side_questions: 1` provides
-`PUT /sessions/{session_id}/side-questions/{question_id}` with `{question}` and
-`POST /sessions/{session_id}/side-questions/{question_id}/cancel` with an empty
-body. Both return `{side_question}`. Identity is a client UUIDv7. Replay with
-the same question returns the current exchange. A changed question conflicts,
-and another running exchange is busy. An unprepared session refuses admission.
-No GET is needed: session resources, reset snapshots and `side_question` events
-carry the exchange, including nullable answer, error and continuation session
-id.
+Capability `side_questions: 2` provides
+`PUT /sessions/{session_id}/side-questions/{question_id}` with `{question}`,
+`PATCH /sessions/{session_id}/side-questions/{question_id}` with `{dismissed}`,
+and `POST /sessions/{session_id}/side-questions/{question_id}/cancel` with an
+empty body. All three return `{side_question}`. Identity is a client UUIDv7.
+Replay with the same question returns the current exchange. A changed question
+conflicts, and another running exchange is busy. An unprepared session refuses
+admission. `PATCH` records whether the exchange's card is dismissed across views
+and reloads. No GET is needed: session resources, reset snapshots and
+`side_question` events carry the exchange, including `dismissed` and nullable
+answer, error and continuation session id.
 
 Identified session creation accepts
 `{kind: "side_question", source_session_id, side_question_id, name: null}`.

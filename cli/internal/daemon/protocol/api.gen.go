@@ -3681,6 +3681,7 @@ type SideQuestion struct {
 	Answer                *string `json:"answer" nullable:"true"`
 	AskedAt               int64   `json:"asked_at"`
 	ContinuationSessionID *string `json:"continuation_session_id" nullable:"true"`
+	Dismissed             bool    `json:"dismissed"`
 	Error                 *string `json:"error" nullable:"true"`
 
 	// ID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
@@ -3692,6 +3693,11 @@ type SideQuestion struct {
 // SideQuestionEnvelope defines model for SideQuestionEnvelope.
 type SideQuestionEnvelope struct {
 	SideQuestion SideQuestion `json:"side_question"`
+}
+
+// SideQuestionPatchRequest defines model for SideQuestionPatchRequest.
+type SideQuestionPatchRequest struct {
+	Dismissed bool `json:"dismissed"`
 }
 
 // SideQuestionRequest defines model for SideQuestionRequest.
@@ -5163,6 +5169,9 @@ type RewindSessionJSONRequestBody = RewindRequest
 // PutShellCommandJSONRequestBody defines body for PutShellCommand for application/json ContentType.
 type PutShellCommandJSONRequestBody = ShellCommandRequest
 
+// PatchSideQuestionApplicationMergePatchPlusJSONRequestBody defines body for PatchSideQuestion for application/merge-patch+json ContentType.
+type PatchSideQuestionApplicationMergePatchPlusJSONRequestBody = SideQuestionPatchRequest
+
 // PutSideQuestionJSONRequestBody defines body for PutSideQuestion for application/json ContentType.
 type PutSideQuestionJSONRequestBody = SideQuestionRequest
 
@@ -6492,6 +6501,14 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/shell-commands/{command_id}/stop (the `StopShellCommand` operationId).
 	StopShellCommand(ctx context.Context, sessionID ID, commandID UUIDv7, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchSideQuestionWithBody performs a PATCH /sessions/{session_id}/side-questions/{question_id} (the `PatchSideQuestion` operationId) request,
+	// with any type of body and a specified content type.
+	PatchSideQuestionWithBody(ctx context.Context, sessionID ID, questionID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchSideQuestionWithApplicationMergePatchPlusJSONBody performs a PATCH /sessions/{session_id}/side-questions/{question_id} (the `PatchSideQuestion` operationId) request.
+	// Takes a body of the `application/merge-patch+json` content type.
+	PatchSideQuestionWithApplicationMergePatchPlusJSONBody(ctx context.Context, sessionID ID, questionID UUIDv7, body PatchSideQuestionApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutSideQuestionWithBody performs a PUT /sessions/{session_id}/side-questions/{question_id} (the `PutSideQuestion` operationId) request,
 	// with any type of body and a specified content type.
@@ -9503,6 +9520,34 @@ func (c *Client) GetShellCommandOutput(ctx context.Context, sessionID ID, comman
 // Corresponds with POST /sessions/{session_id}/shell-commands/{command_id}/stop (the `StopShellCommand` operationId).
 func (c *Client) StopShellCommand(ctx context.Context, sessionID ID, commandID UUIDv7, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStopShellCommandRequest(c.Server, sessionID, commandID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchSideQuestionWithBody performs a PATCH /sessions/{session_id}/side-questions/{question_id} (the `PatchSideQuestion` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PatchSideQuestionWithBody(ctx context.Context, sessionID ID, questionID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchSideQuestionRequestWithBody(c.Server, sessionID, questionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchSideQuestionWithApplicationMergePatchPlusJSONBody performs a PATCH /sessions/{session_id}/side-questions/{question_id} (the `PatchSideQuestion` operationId) request.
+// Takes a body of the `application/merge-patch+json` content type.
+func (c *Client) PatchSideQuestionWithApplicationMergePatchPlusJSONBody(ctx context.Context, sessionID ID, questionID UUIDv7, body PatchSideQuestionApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchSideQuestionRequestWithApplicationMergePatchPlusJSONBody(c.Server, sessionID, questionID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16405,6 +16450,60 @@ func NewStopShellCommandRequest(server string, sessionID ID, commandID UUIDv7) (
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewPatchSideQuestionRequestWithApplicationMergePatchPlusJSONBody calls the generic PatchSideQuestion builder with application/merge-patch+json body
+func NewPatchSideQuestionRequestWithApplicationMergePatchPlusJSONBody(server string, sessionID ID, questionID UUIDv7, body PatchSideQuestionApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchSideQuestionRequestWithBody(server, sessionID, questionID, "application/merge-patch+json", bodyReader)
+}
+
+// NewPatchSideQuestionRequestWithBody constructs an http.Request for the PatchSideQuestion method, with any body, and a specified content type
+func NewPatchSideQuestionRequestWithBody(server string, sessionID ID, questionID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "question_id", questionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/side-questions/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

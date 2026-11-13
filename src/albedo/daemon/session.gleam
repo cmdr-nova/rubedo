@@ -326,6 +326,11 @@ pub type Message {
     String,
     Subject(Result(side_question.Exchange, side_question.Refusal)),
   )
+  DismissSideQuestion(
+    String,
+    Bool,
+    Subject(Result(side_question.Exchange, side_question.Refusal)),
+  )
   ClaimSideContinuation(
     String,
     String,
@@ -2220,6 +2225,13 @@ fn handle(
           answer(publish_side(state, exchange), reply, Ok(exchange))
         }
         _ -> answer(state, reply, Error(side_question.NotFound))
+      }
+    }
+    DismissSideQuestion(id, dismissed, reply) -> {
+      case side_question.dismiss(state.side_question, id, dismissed) {
+        Error(reason) -> answer(state, reply, Error(reason))
+        Ok(exchange) ->
+          answer(publish_side(state, exchange), reply, Ok(exchange))
       }
     }
     ClaimSideContinuation(id, target, reply) -> {
@@ -5838,6 +5850,7 @@ fn read_only(message: Message) -> Bool {
     AskSideQuestion(..)
     | SideQuestionFinished(..)
     | CancelSideQuestion(..)
+    | DismissSideQuestion(..)
     | ClaimSideContinuation(..)
     | SettleSideContinuation(..)
     | CollectQuiet
@@ -6451,6 +6464,15 @@ pub fn cancel_side_question(
   |> result.unwrap(Error(side_question.Unavailable))
 }
 
+pub fn dismiss_side_question(
+  worker: Session,
+  id: String,
+  dismissed: Bool,
+) -> Result(side_question.Exchange, side_question.Refusal) {
+  actor_call.try_call(worker, 5000, DismissSideQuestion(id, dismissed, _))
+  |> result.unwrap(Error(side_question.Unavailable))
+}
+
 pub fn claim_side_continuation(
   worker: Session,
   id: String,
@@ -6569,6 +6591,7 @@ fn ask_side(
               id,
               question,
               usage.now(),
+              False,
               side_question.Running(worker, stop),
             )
           answer(publish_side(state, exchange), reply, Ok(exchange))

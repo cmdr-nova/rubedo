@@ -11,20 +11,29 @@ const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
   export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
-  export const calls = { ask: [], cancel: [], create: [] };
+  export const calls = { ask: [], cancel: [], patch: [], create: [] };
   let next = 0;
   const pending = new Map();
   export function uuidv7() { return 'id-' + (++next); }
-  export function resetIds() { next = 0; pending.clear(); calls.ask = []; calls.cancel = []; calls.create = []; }
+  export function resetIds() { next = 0; pending.clear(); calls.ask = []; calls.cancel = []; calls.patch = []; calls.create = []; }
   export function hold(id) { let release; pending.set(id, new Promise((resolve) => (release = resolve))); return release; }
   export async function askSideQuestion(session, id, question) {
     calls.ask.push({ session, id, question });
     if (pending.has(id)) return pending.get(id);
-    return { id, question, status: 'running', answer: null, error: null, asked_at: 1, continuation_session_id: null };
+    return { id, question, status: 'running', answer: null, error: null, asked_at: 1, continuation_session_id: null, dismissed: false };
   }
   export async function cancelSideQuestion(session, id) {
     calls.cancel.push({ session, id });
-    return { id, question: 'q', status: 'cancelled', answer: null, error: null, asked_at: 1, continuation_session_id: null };
+    return { id, question: 'q', status: 'cancelled', answer: null, error: null, asked_at: 1, continuation_session_id: null, dismissed: false };
+  }
+  const patchErrors = [];
+  export function failNextPatch(error) { patchErrors.push(error); }
+  export async function patchSideQuestion(session, id, dismissed) {
+    calls.patch.push({ session, id, dismissed });
+    if (patchErrors.length) throw patchErrors.shift();
+    if (pending.has('patch:' + id + ':' + dismissed)) return pending.get('patch:' + id + ':' + dismissed);
+    if (pending.has('patch:' + id)) return pending.get('patch:' + id);
+    return { id, question: 'q', status: 'answered', answer: 'a', error: null, asked_at: 1, continuation_session_id: null, dismissed };
   }
   export async function continueSideQuestion(source, question, created) {
     calls.create.push({ source, question, created });
@@ -56,6 +65,7 @@ const exchange = (id, status = 'answered', extra = {}) => ({
   error: null,
   asked_at: 1,
   continuation_session_id: null,
+  dismissed: false,
   ...extra,
 });
 
@@ -84,15 +94,24 @@ test('a late ask reply does not replace a newer exchange', async () => {
   assert.equal(store.exchange.id, 'other');
 });
 
-test('dismissing a running question cancels it and keeps the exchange', async () => {
+test('dismissing a running question cancels it, patches dismissed, and reopen clears it', async () => {
+  api.resetIds();
   const store = new SideQuestions('s1');
   store.applyReset(exchange('one', 'running'));
   await store.dismiss();
   assert.equal(store.visible, false);
-  assert.equal(store.exchange.status, 'cancelled');
+  assert.equal(store.exchange.dismissed, true);
   assert.deepEqual(api.calls.cancel, [{ session: 's1', id: 'one' }]);
+  assert.deepEqual(api.calls.patch, [
+    { session: 's1', id: 'one', dismissed: true },
+  ]);
   assert.equal(store.reopen(), true);
   assert.equal(store.visible, true);
+  await Promise.resolve();
+  assert.deepEqual(api.calls.patch, [
+    { session: 's1', id: 'one', dismissed: true },
+    { session: 's1', id: 'one', dismissed: false },
+  ]);
 });
 
 test('a repeated continue press retries the same created session id', async () => {
@@ -123,6 +142,7 @@ test('a terminal stream event wins over the HTTP admission response', async () =
   await asking;
   assert.equal(store.exchange.status, 'answered');
 });
+
 test('a reset to null invalidates a pending admission response', async () => {
   api.resetIds();
   const store = new SideQuestions('s1');
@@ -133,11 +153,104 @@ test('a reset to null invalidates a pending admission response', async () => {
   await asking;
   assert.equal(store.exchange, null);
 });
+
 test('a cancellation event keeps the dismissed card hidden', async () => {
   api.resetIds();
   const store = new SideQuestions('s1');
   store.applyEvent(exchange('one', 'running'));
-  await store.dismiss();
-  store.applyEvent(exchange('one', 'cancelled'));
+  const releasePatch = api.hold('patch:one');
+  const dismissing = store.dismiss();
+  store.applyEvent(exchange('one', 'cancelled', { dismissed: false }));
   assert.equal(store.visible, false);
+  releasePatch(exchange('one', 'cancelled', { dismissed: true }));
+  await dismissing;
+  assert.equal(store.visible, false);
+});
+
+test('reset with dismissed true stays hidden on a newly mounted store', () => {
+  const store = new SideQuestions('s1');
+  store.applyReset(exchange('one', 'answered', { dismissed: true }));
+  assert.equal(store.exchange.id, 'one');
+  assert.equal(store.visible, false);
+});
+
+test('dismissing an answered card patches without cancelling and syncs via stream events', async () => {
+  api.resetIds();
+  const store = new SideQuestions('s1');
+  store.applyReset(exchange('one', 'answered'));
+  await store.dismiss();
+  assert.deepEqual(api.calls.cancel, []);
+  assert.deepEqual(api.calls.patch, [
+    { session: 's1', id: 'one', dismissed: true },
+  ]);
+  const peer = new SideQuestions('s1');
+  peer.applyReset(exchange('one', 'answered'));
+  assert.equal(peer.visible, true);
+  peer.applyEvent(exchange('one', 'answered', { dismissed: true }));
+  assert.equal(peer.visible, false);
+  peer.applyEvent(exchange('one', 'answered', { dismissed: false }));
+  assert.equal(peer.visible, true);
+});
+
+test('dismissing before ask settles works both before and after SSE arrives without duplicate patches', async () => {
+  api.resetIds();
+  const store = new SideQuestions('s1');
+  const release = api.hold('id-1');
+  const asking = store.ask('q');
+  await store.dismiss();
+  release(exchange('id-1', 'running'));
+  await asking;
+  assert.equal(store.visible, false);
+  assert.equal(api.calls.cancel.length, 1);
+  assert.equal(api.calls.patch.length, 1);
+
+  api.resetIds();
+  const sseFirst = new SideQuestions('s1');
+  const releaseSecond = api.hold('id-1');
+  const askingSecond = sseFirst.ask('q');
+  sseFirst.applyEvent(exchange('id-1', 'running'));
+  await sseFirst.dismiss();
+  releaseSecond(exchange('id-1', 'running'));
+  await askingSecond;
+  assert.equal(sseFirst.visible, false);
+  assert.equal(api.calls.cancel.length, 1);
+  assert.equal(api.calls.patch.length, 1);
+});
+
+test('racing stream event and immediate reopen after dismiss preserve order and server state', async () => {
+  api.resetIds();
+  const store = new SideQuestions('s1');
+  store.applyReset(exchange('one', 'running'));
+  const releaseTrue = api.hold('patch:one:true');
+  const dismissing = store.dismiss();
+  store.applyEvent(exchange('one', 'answered', { dismissed: false }));
+  assert.equal(store.visible, false);
+  assert.equal(store.reopen(), true);
+  assert.equal(store.visible, true);
+  // Only the dismiss PATCH was dispatched so far; reopen queues behind it.
+  assert.deepEqual(api.calls.patch, [
+    { session: 's1', id: 'one', dismissed: true },
+  ]);
+  releaseTrue(exchange('one', 'answered', { dismissed: true }));
+  await dismissing;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(store.visible, true);
+  assert.equal(store.exchange.dismissed, false);
+  assert.deepEqual(api.calls.patch, [
+    { session: 's1', id: 'one', dismissed: true },
+    { session: 's1', id: 'one', dismissed: false },
+  ]);
+});
+
+test('a failed dismiss PATCH keeps the card hidden and lets reopen recover', async () => {
+  api.resetIds();
+  api.failNextPatch(new Error('offline'));
+  const store = new SideQuestions('s1');
+  store.applyReset(exchange('one', 'answered'));
+  await store.dismiss();
+  assert.equal(store.visible, false);
+  assert.equal(store.reopen(), true);
+  assert.equal(store.visible, true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(api.calls.patch.length, 2);
 });

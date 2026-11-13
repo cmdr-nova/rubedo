@@ -7,7 +7,13 @@ import gleam/option.{type Option, Some}
 import gleam/string
 
 pub type Exchange {
-  Exchange(id: String, question: String, asked_at: Int, progress: Progress)
+  Exchange(
+    id: String,
+    question: String,
+    asked_at: Int,
+    dismissed: Bool,
+    progress: Progress,
+  )
 }
 
 pub type Progress {
@@ -108,6 +114,17 @@ pub fn claim(
   }
 }
 
+pub fn dismiss(
+  current: Option(Exchange),
+  id: String,
+  dismissed: Bool,
+) -> Result(Exchange, Refusal) {
+  case current {
+    Some(exchange) if exchange.id == id -> Ok(Exchange(..exchange, dismissed:))
+    _ -> Error(NotFound)
+  }
+}
+
 pub fn settle(
   exchange: Exchange,
   session_id: String,
@@ -149,5 +166,6 @@ pub fn encode(exchange: Exchange) -> json.Json {
     #("answer", answer),
     #("error", error),
     #("continuation_session_id", continuation),
+    #("dismissed", json.bool(exchange.dismissed)),
   ])
 }

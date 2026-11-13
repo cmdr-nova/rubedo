@@ -140,7 +140,55 @@ class SideQuestionTests(unittest.TestCase):
         self.hold_side = False
         replacement = operation_id()
         self.put(replacement)
-        self.assertEqual(self.done(replacement)["status"], "answered")
+        done = self.done(replacement)
+        self.assertEqual(done["status"], "answered")
+        self.assertEqual(done["dismissed"], False)
+        cursor = self.app.stream_page(self.session)
+        with self.app.api(
+            f"/sessions/{self.session}/side-questions/{replacement}",
+            {"dismissed": True},
+            method="PATCH",
+        ) as response:
+            self.assertEqual(json.load(response)["side_question"]["dismissed"], True)
+        self.assertEqual(self.snapshot()["side_question"]["dismissed"], True)
+        self.assertEqual(self.put(replacement)["dismissed"], True)
+        # Idempotent repeat emits no extra event.
+        with self.app.api(
+            f"/sessions/{self.session}/side-questions/{replacement}",
+            {"dismissed": True},
+            method="PATCH",
+        ) as response:
+            self.assertEqual(json.load(response)["side_question"]["dismissed"], True)
+        events = [
+            e["data"]["side_question"]
+            for e in self.app.stream_page(self.session, cursor)["events"]
+            if e["type"] == "side_question"
+        ]
+        self.assertEqual(
+            [(e["id"], e["dismissed"]) for e in events], [(replacement, True)]
+        )
+        with self.app.api(
+            f"/sessions/{self.session}/side-questions/{replacement}",
+            {"dismissed": False},
+            method="PATCH",
+        ) as response:
+            self.assertEqual(json.load(response)["side_question"]["dismissed"], False)
+        self.assertEqual(self.snapshot()["side_question"]["dismissed"], False)
+        self.refusal(
+            "side_question_not_found",
+            lambda: self.app.api(
+                f"/sessions/{self.session}/side-questions/{operation_id()}",
+                {"dismissed": True},
+                method="PATCH",
+            ),
+        )
+        with self.assertRaises(urllib.error.HTTPError) as method_not_allowed:
+            self.app.api(f"/sessions/{self.session}/side-questions/{replacement}")
+        self.assertEqual(method_not_allowed.exception.code, 405)
+        self.assertEqual(method_not_allowed.exception.headers["Allow"], "PUT, PATCH")
+        next_question = operation_id()
+        self.put(next_question)
+        self.assertEqual(self.done(next_question)["dismissed"], False)
 
     def test_continue_copies_question_answer_once_without_provider_call(self):
         self.prepared()

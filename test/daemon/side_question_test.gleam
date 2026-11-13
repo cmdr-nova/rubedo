@@ -11,6 +11,7 @@ pub fn continuation_claim_serializes_targets_test() -> Nil {
       "question",
       "why?",
       1,
+      False,
       side.Answered("because", 10, side.NotContinued),
     )
   let assert Ok(#(claimed, _)) = side.claim(Some(exchange), "question", "first")
@@ -24,4 +25,27 @@ pub fn continuation_claim_serializes_targets_test() -> Nil {
   let released = side.settle(claimed, "first", False)
   let assert Ok(_) = side.claim(Some(released), "question", "second")
   side.settle(claimed, "second", True) |> should.equal(claimed)
+}
+
+pub fn dismiss_preserves_exchange_across_replay_claim_and_settle_test() -> Nil {
+  let exchange =
+    side.Exchange(
+      "question",
+      "why?",
+      1,
+      False,
+      side.Answered("because", 10, side.NotContinued),
+    )
+  let assert Ok(dismissed) = side.dismiss(Some(exchange), "question", True)
+  dismissed.dismissed |> should.be_true
+  side.admit(Some(dismissed), "question", "why?")
+  |> should.equal(Ok(side.Replayed(dismissed)))
+  let assert Ok(#(claimed, _)) =
+    side.claim(Some(dismissed), "question", "first")
+  claimed.dismissed |> should.be_true
+  side.settle(claimed, "first", True).dismissed |> should.be_true
+  let assert Ok(reopened) = side.dismiss(Some(dismissed), "question", False)
+  reopened.dismissed |> should.be_false
+  side.dismiss(Some(dismissed), "other", True)
+  |> should.equal(Error(side.NotFound))
 }

@@ -771,6 +771,8 @@ fn daemon_route(
     Delete, ["sessions", id] -> http_sessions.delete(config, registry, id, req)
     Put, ["sessions", id, "side-questions", question_id] ->
       http_side_questions.put(registry, id, question_id, req)
+    Patch, ["sessions", id, "side-questions", question_id] ->
+      http_side_questions.patch(registry, id, question_id, req)
     Post, ["sessions", id, "side-questions", question_id, "cancel"] ->
       http_side_questions.cancel(registry, id, question_id, req)
     Put, ["sessions", id, "shell-commands", command_id] ->
@@ -1037,7 +1039,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["terminals", _] -> Some("GET, DELETE")
     ["settings"] -> Some("GET, PATCH")
     ["sessions", _] -> Some("GET, PUT, PATCH, DELETE")
-    ["sessions", _, "side-questions", _] -> Some("PUT")
+    ["sessions", _, "side-questions", _] -> Some("PUT, PATCH")
     ["sessions", _, "side-questions", _, "cancel"] -> Some("POST")
     ["sessions", _, "shell-commands", _] -> Some("GET, PUT")
     ["sessions", _, "shell-commands", _, "output"] -> Some("GET")
@@ -1208,7 +1210,7 @@ fn protocol_server(
               #(
                 name,
                 json.int(case name {
-                  "session_replay" -> 2
+                  "side_questions" | "session_replay" -> 2
                   "acp_attachment" -> 3
                   _ -> 1
                 }),
