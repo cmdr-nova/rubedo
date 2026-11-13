@@ -363,12 +363,16 @@ valid_selected_skill(
                         ->
                             {error, <<"SKILL.md exceeds 1048576 bytes">>};
                         {ok, #file_info{type = regular}} ->
-                            case albedo_skills_frontmatter:read(Canonical, SelectedName) of
-                                {ok, SelectedName, SelectedDescription} ->
+                            case
+                                'albedo@harness@extensions@skills@frontmatter':read(
+                                    unicode:characters_to_binary(Canonical), SelectedName
+                                )
+                            of
+                                {ok, {SelectedName, SelectedDescription}} ->
                                     {ok,
                                         {SelectedName, SelectedDescription, Source, ActualDirectory,
                                             Canonical}};
-                                {ok, _Name, _Description} ->
+                                {ok, {_Name, _Description}} ->
                                     {error,
                                         <<"SKILL.md metadata changed since this session opened; reload the skills extension">>};
                                 {error, Message} ->
@@ -550,8 +554,13 @@ parse_skill(Skill0, Entry) ->
                 ->
                     {error, "SKILL.md exceeds 1048576 bytes"};
                 {ok, #file_info{type = regular}} ->
-                    case albedo_skills_frontmatter:read(SkillFile, Entry) of
-                        {ok, Name, Description} ->
+                    case
+                        'albedo@harness@extensions@skills@frontmatter':read(
+                            unicode:characters_to_binary(SkillFile),
+                            unicode:characters_to_binary(Entry)
+                        )
+                    of
+                        {ok, {Name, Description}} ->
                             case Name =:= unicode:characters_to_binary(Entry) of
                                 true ->
                                     {ok,

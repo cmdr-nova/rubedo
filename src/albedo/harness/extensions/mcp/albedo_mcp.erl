@@ -19,6 +19,9 @@
     validate_settings/3
 ]).
 
+-define(CATALOGUE, 'albedo@harness@extensions@mcp@catalogue').
+-define(PARAM_HEADERS, 'albedo@harness@extensions@mcp@param_headers').
+
 -define(CLIENT, 'albedo@harness@extensions@mcp@client').
 
 -define(DEFAULT_STARTUP_MS, 20000).
@@ -247,14 +250,13 @@ finish(Joined, Offline1, Retry, Label, Owners) ->
     Catalogues = [{Name, Ops, Summary} || {Name, _, _, {Ops, Summary}, _} <- Joined],
     Operations = lists:append([Ops || {_, Ops, _} <- Catalogues]),
     Context =
-        albedo_mcp_catalogue:catalogue_context(Label, Catalogues) ++
+        ?CATALOGUE:catalogue_context(Label, Catalogues) ++
             [
                 <<"MCP server '", Name/binary, "' needs the user to sign in (", Reason/binary,
                     "); its tools join once they sign in from the MCP settings.">>
              || {Name, Reason} <- SignIn
             ],
-    Names = [maps:get(advertised, O) || O <- Operations],
-    case length(Operations) =< 512 andalso length(Names) =:= length(lists:usort(Names)) of
+    case ?CATALOGUE:valid(Operations) of
         true ->
             Watcher = watch(Offline, Retry, Owners),
             Servers = finish_links(Joined, Watcher, Owners, []),
@@ -519,7 +521,7 @@ executable(Command) ->
     end.
 
 definitions(#{operations := Operations}) ->
-    albedo_mcp_catalogue:definitions(Operations).
+    ?CATALOGUE:definitions(Operations).
 
 context(#{context := Context}) -> Context.
 
@@ -534,8 +536,13 @@ closer(#{servers := Servers, watcher := Watcher}) -> #{servers => Servers, watch
 
 call(#{servers := Servers, operations := Operations}, Advertised, ArgumentsJson) ->
     try
-        Operation = find(advertised, Advertised, Operations),
-        Link = find(name, maps:get(server, Operation), Servers),
+        Operation =
+            case ?CATALOGUE:find(Operations, Advertised) of
+                {ok, Found} -> Found;
+                {error, nil} -> error(not_found)
+            end,
+        {operation, _, ServerName, _, _, _, _, _, _} = Operation,
+        Link = find(name, ServerName, Servers),
         Arguments = json:decode(ArgumentsJson),
         true = is_map(Arguments),
         case client(Link) of
@@ -569,7 +576,7 @@ encode_result(Value) ->
         false -> {error, <<"MCP result exceeded the safe output limit">>}
     end.
 
-timed_dispatch(#{timeout := Timeout} = Operation, Server, Arguments) ->
+timed_dispatch({operation, _, _, _, _, Timeout, _, _, _} = Operation, Server, Arguments) ->
     Parent = self(),
     {Worker, Monitor} = spawn_monitor(fun() ->
         Result =
@@ -597,16 +604,16 @@ timed_dispatch(#{timeout := Timeout} = Operation, Server, Arguments) ->
     end.
 
 dispatch(
-    #{kind := tool, raw := Raw, timeout := Timeout} = Operation, #{client := Client}, Arguments
+    {operation, _, _, tool, Raw, Timeout, _, _, ParamHeaders}, #{client := Client}, Arguments
 ) ->
     Params = iolist_to_binary(json:encode(#{<<"name">> => Raw, <<"arguments">> => Arguments})),
-    Headers = albedo_mcp_catalogue:param_values(maps:get(headers, Operation, []), Arguments),
+    Headers = ?PARAM_HEADERS:values(ParamHeaders, Arguments),
     ?CLIENT:request_with(Client, <<"tools/call">>, Params, Headers, Timeout);
-dispatch(#{kind := resource, timeout := Timeout}, Server, #{<<"uri">> := Uri}) when
+dispatch({operation, _, _, resource, _, Timeout, _, _, _}, Server, #{<<"uri">> := Uri}) when
     is_binary(Uri)
 ->
     request(Server, <<"resources/read">>, #{<<"uri">> => Uri}, Timeout);
-dispatch(#{kind := prompt, timeout := Timeout}, Server, #{<<"name">> := Name} = Args) when
+dispatch({operation, _, _, prompt, _, Timeout, _, _, _}, Server, #{<<"name">> := Name} = Args) when
     is_binary(Name)
 ->
     PromptArgs = maps:get(<<"arguments">>, Args, #{}),

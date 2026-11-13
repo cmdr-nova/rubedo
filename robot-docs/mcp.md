@@ -35,6 +35,33 @@ A server-reported error appears in `isError`. A host failure raises `McpError`.
 See [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam) and
 [mcp.py](../priv/python/albedo_plugins/mcp.py).
 
+## Catalogue policy and cache
+
+[`catalogue.gleam`](../src/albedo/harness/extensions/mcp/catalogue.gleam) owns
+filtering, advertised identifiers, operation schemas, summaries, and context and
+Python definition rendering. Operations and summaries stay typed inside the
+runtime. Schemas retain the server's native JSON-compatible values without a
+JSON text round trip. Keep feature policy here and follow the
+[shared contribution rules](contributing.md#keep-typed-and-native-responsibilities-separate).
+
+Tool and resource list failures fail discovery. Resource templates and prompt
+lists are optional and become empty on failure. Discovery preserves server order
+and permits at most 256 selected tools per server. The joined catalogue permits
+at most 512 operations and rejects duplicate advertised identifiers.
+Descriptions and resource identifiers are bounded untrusted text.
+
+[`param_headers.gleam`](../src/albedo/harness/extensions/mcp/param_headers.gleam)
+validates `x-mcp-header` annotations and converts call arguments to header
+values. HTTP discovery warns and excludes a tool with invalid annotations. Stdio
+discovery retains that tool without mirrored headers.
+
+[`albedo_mcp_catalogue.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_catalogue.erl)
+reads and writes the existing version 2 external-term cache, converting its
+native maps at that boundary. Keep that saved shape compatible with existing
+catalogues. Connection, monitor, and ownership protocols remain in
+[`albedo_mcp.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp.erl) and
+[`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam).
+
 ## Editor servers over ACP
 
 `editor-mcp` obtains the editor's session overlay and uses `editor_mcp` routes.

@@ -143,6 +143,28 @@ class SkillSymlinkTests(unittest.TestCase):
             details,
         )
 
+    def test_metadata_edits_require_reload_without_replacing_the_file(self):
+        source = self.skill(self.installed / "metadata", "metadata")
+        self.reload()
+        original_inode = source.stat().st_ino
+        source.write_text(
+            source.read_text().replace("description: metadata", "description: updated")
+        )
+        self.assertEqual(source.stat().st_ino, original_inode)
+        self.probe(
+            "for operation in [lambda: commands.invoke('/metadata'), lambda: skills.resources('metadata'), lambda: skills.read('metadata')]:\n"
+            "    try:\n"
+            "        await operation()\n"
+            "        assert False, 'changed metadata must require reload'\n"
+            "    except (CommandsError, SkillsError) as error:\n"
+            "        assert 'metadata changed' in str(error), error"
+        )
+        self.reload()
+        self.probe(
+            "activation = await commands.invoke('/metadata')\n"
+            "assert activation['description'] == 'updated', activation"
+        )
+
     def test_linked_instructions_keep_installed_siblings_and_follow_resource_links(
         self,
     ):

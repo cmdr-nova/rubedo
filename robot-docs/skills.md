@@ -26,9 +26,25 @@ order:
 
 Each candidate needs a regular `SKILL.md`. Its declared name must match the
 installed directory name. Earlier valid candidates take precedence over later
-duplicates. Symlinks resolve before the file is read. The root order,
-validation, and diagnostics belong to
+duplicates. Symlinks resolve before the file is read. Root order, filesystem
+discovery, and selection identity belong to
 [`albedo_skills`](../src/albedo/harness/extensions/skills/albedo_skills.erl).
+
+[`frontmatter`](../src/albedo/harness/extensions/skills/frontmatter.gleam) owns
+frontmatter extraction and metadata validation for both discovery and
+selected-skill revalidation. The closing delimiter must fit within 65,536 bytes,
+including the delimiter lines and their counted newlines. CRLF delimiters are
+accepted. The native
+[adapter](../src/albedo/harness/extensions/skills/albedo_skills_frontmatter.erl)
+reads at most 65,537 bytes and decodes YAML with yamerl's failsafe schema while
+retaining duplicate keys. Do not move metadata policy into this adapter.
+
+A name uses 1 to 64 lowercase ASCII letters, digits, and single separating
+hyphens. For compatibility, a single trailing LF is also accepted in a name. An
+omitted name falls back to the installed directory name, which must pass the
+same validation. A description is trimmed and must contain 1 to 1,024 Unicode
+scalars. Duplicate `name` or `description` fields are rejected. Other
+well-formed metadata fields are ignored.
 
 ## Activation and Python API
 
