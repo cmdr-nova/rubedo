@@ -349,22 +349,31 @@
 <style>
   .pictures {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: 8px;
     margin-top: 8px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    padding-bottom: 2px;
   }
   .pictures a {
+    flex: none;
     display: block;
-    max-width: 100%;
+    height: 112px;
     line-height: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--muted) 18%, transparent);
+    background: var(--well);
   }
   .pictures img {
+    display: block;
     width: auto;
-    height: auto;
-    max-width: 100%;
-    max-height: 360px;
+    height: 100%;
+    max-width: 260px;
     object-fit: contain;
-    border-radius: 10px;
   }
   .summary {
     display: flex;
