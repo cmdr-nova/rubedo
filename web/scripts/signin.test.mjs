@@ -11,8 +11,8 @@ import { compileModule } from 'svelte/compiler';
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
-  export const calls = { starts: [], reads: [], cancels: [] };
-  export function reset() { calls.starts = []; calls.reads = []; calls.cancels = []; }
+  export const calls = { starts: [], reads: [], cancels: [], answers: [] };
+  export function reset() { calls.starts = []; calls.reads = []; calls.cancels = []; calls.answers = []; }
   function held(list, args) {
     let resolve, reject;
     const reply = new Promise((ok, fail) => { resolve = ok; reject = fail; });
@@ -22,7 +22,7 @@ const apiURL = moduleURL(`
   export function startLogin(provider, flow) { return held(calls.starts, { provider, flow }); }
   export function readLogin(id) { return held(calls.reads, { id }); }
   export async function cancelLogin(id) { calls.cancels.push(id); }
-  export async function answerLogin() {}
+  export async function answerLogin(id, response) { calls.answers.push({ id, response }); }
 `);
 const api = await import(apiURL);
 const markdownURL = moduleURL('export const safeHref = (href) => href;');
@@ -140,4 +140,61 @@ test('Try again after a lost poll cancels the earlier login before starting the 
     ['first'],
     'a completed login is not cancelled on teardown',
   );
+});
+
+// resume(): a page reload mid-sign-in picks the login back up without
+// starting a new one, and a login that has since ended becomes a problem.
+test('resume follows an existing login to completion without starting one', async () => {
+  const { signIn, done } = flow();
+  const running = signIn.resume('mid', 'https://sign.in/mid');
+  assert.deepEqual(api.calls.starts, [], 'resume must not start a login');
+  await settle();
+  assert.deepEqual(api.calls.reads.map((r) => r.args), [{ id: 'mid' }]);
+  api.calls.reads[0].resolve({
+    ...login('mid'),
+    state: 'complete',
+    accounts: [{ id: 'account' }],
+  });
+  await settle();
+  assert.deepEqual(done, [[{ id: 'account' }]]);
+  assert.equal(signIn.url, 'https://sign.in/mid');
+  await running;
+});
+
+test('a resumed login takes a pasted address and is cancelled on Cancel', async () => {
+  const { signIn } = flow();
+  void signIn.resume('mid', 'https://sign.in/mid');
+  await settle();
+  await signIn.answer('http://127.0.0.1:33418/callback?code=abc');
+  assert.deepEqual(api.calls.answers, [
+    { id: 'mid', response: 'http://127.0.0.1:33418/callback?code=abc' },
+  ]);
+  signIn.stop();
+  assert.deepEqual(api.calls.cancels, ['mid'], 'the daemon listener is closed');
+});
+
+test('resume surfaces a login that already ended', async () => {
+  const { signIn, done } = flow();
+  const running = signIn.resume('gone', null);
+  await settle();
+  api.calls.reads[0].resolve({
+    ...login('gone'),
+    state: 'expired',
+    failure: { code: 'expired', detail: 'the sign-in expired' },
+  });
+  await settle();
+  assert.match(signIn.problem, /expired/);
+  assert.deepEqual(done, []);
+  await running;
+});
+
+test('resume survives a lost login (404) as a problem, not a crash', async () => {
+  const { signIn, done } = flow();
+  const running = signIn.resume('missing', null);
+  await settle();
+  api.calls.reads[0].reject(new Error('404 not_found'));
+  await settle();
+  assert.match(signIn.problem, /404/);
+  assert.deepEqual(done, []);
+  await running;
 });

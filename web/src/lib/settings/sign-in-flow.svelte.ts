@@ -69,6 +69,28 @@ export class SignInFlow {
     }
   }
 
+  /**
+   * Picks a login back up after a page reload, without starting a new one:
+   * the daemon is already waiting on its loopback listener. A login that has
+   * since ended (finished, failed, the daemon restarted) surfaces as a
+   * problem, and Try again starts a fresh one.
+   */
+  async resume(id: string, url: string | null) {
+    this.stop();
+    const mine = ++this.#attempt;
+    // The daemon still runs this login: answer() pastes into it and stop()
+    // cancels it, exactly as for one this page started.
+    this.#live = id;
+    this.id = id;
+    this.url = url ? safeHref(url) : null;
+    this.progress = 'waiting for the browser';
+    try {
+      await this.#follow(mine, id);
+    } catch (error) {
+      if (mine === this.#attempt) this.problem = describe(error);
+    }
+  }
+
   /** Ends the current attempt: Cancel, or the component leaving the page. */
   stop() {
     this.#attempt++;
