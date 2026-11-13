@@ -25,6 +25,7 @@
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
   import { sessions } from './lib/sessions.svelte';
+  import { mcp } from './lib/settings/mcp.svelte';
   import { slotOf, type Board } from './lib/board.svelte';
   import Tabs from './lib/Tabs.svelte';
   import { lazy } from './lib/lazy';
@@ -93,6 +94,14 @@
   });
 
   $effect(() => localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed'));
+
+  // The MCP store owns sign-ins beyond Settings' lifetime; a reload
+  // mid-sign-in resumes.
+  $effect(() => {
+    const stop = mcp.watch();
+    mcp.resume();
+    return stop;
+  });
 
   // With the sessions hidden, the pointer at the canvas's edge on their side
   // brings them out floating over it, at once. How near counts as the edge

@@ -2,7 +2,8 @@
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import ProvidersSettings from './settings/ProvidersSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
-  import McpServers from './McpServers.svelte';
+  import McpSettings from './settings/McpSettings.svelte';
+  import { mcp } from './settings/mcp.svelte';
   import ExtensionsView from './views/ExtensionsView.svelte';
   import { sessions } from './sessions.svelte';
   import WebSearchSettings from './settings/WebSearchSettings.svelte';
@@ -58,8 +59,8 @@
     },
     {
       id: 'mcp',
-      label: 'MCP sign-ins',
-      detail: 'Connect your tools and services',
+      label: 'MCP servers',
+      detail: 'Tools and services your sessions reach',
       scope: 'shared daemon',
     },
     {
@@ -104,7 +105,7 @@
 
   export function canClose(): boolean {
     if (saving) return false;
-    if (dirty) {
+    if (dirty || mcp.formDirty) {
       confirming = true;
       content?.scrollTo({ top: 0 });
       return false;
@@ -188,8 +189,8 @@
         <div class="confirmation" role="alert" bind:this={confirmation}>
           <strong>leave unsaved changes behind?</strong>
           <p>
-            Your extension config edits have not been saved. Browser preferences
-            are already kept.
+            Your unsaved edits will be lost. Browser preferences are already
+            kept.
           </p>
           <div class="confirmation-actions">
             <button onclick={() => (confirming = false)}>keep editing</button>
@@ -254,8 +255,8 @@
         </section>
       {/if}
       {#if visited.includes('mcp')}
-        <section hidden={selected !== 'mcp'} aria-label="MCP sign-ins">
-          <McpServers />
+        <section hidden={selected !== 'mcp'} aria-label="MCP servers">
+          <McpSettings active={selected === 'mcp'} onopen={choose} />
         </section>
       {/if}
     </div>
