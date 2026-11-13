@@ -1,7 +1,106 @@
 -module(albedo_mcp_ownership_test_support).
--export([cold_ownership/0, connector_attempts/0, gate_link/7, gate_discover/1]).
+-export([
+    cached_preparation/0,
+    cache_save_failure/0,
+    cold_ownership/0,
+    connector_attempts/0,
+    gate_link/7,
+    gate_discover/1,
+    gate_transfer/2
+]).
 -define(CLIENT, 'albedo@harness@extensions@mcp@client').
+-define(CONNECTOR, 'albedo@harness@extensions@mcp@connector').
 -define(NATIVE, albedo_mcp_ownership_copy).
+
+%% Cached preparation must return without opening a transport. Connector
+%% business remains gated until composition adopts the returned bundle.
+cached_preparation() ->
+    Runtime = spawn(fun runtime/0),
+    {ok, Catalogues} = albedo_mcp:probe_overlay(overlay(), <<>>),
+    Lookup = fun(Name, Fingerprint) ->
+        {Name, Fingerprint, Bytes} = lists:keyfind(Name, 1, Catalogues),
+        {some, Bytes}
+    end,
+    try
+        {ok, Handle} = albedo_mcp:prepare_overlay(
+            overlay(),
+            <<>>,
+            Lookup,
+            fun(_, _, _) -> error(unexpected_cold_save) end,
+            self(),
+            Runtime
+        ),
+        try
+            #{servers := Servers, watcher := Watcher} = Handle,
+            2 = length(Servers),
+            Workers = [Watcher | [maps:get(connector, Server) || Server <- Servers]],
+            true = lists:all(fun(Pid) -> not has_port(Pid) end, Workers),
+            Resources = resources(Workers),
+            nil = albedo_mcp:close(Handle),
+            assert_down(Resources),
+            true
+        after
+            albedo_mcp:close(Handle)
+        end
+    after
+        kill_wait(Runtime)
+    end.
+
+%% A thrown save after the second cold allocation must retire both clients,
+%% including the earlier member that has not reached a connector yet.
+cache_save_failure() ->
+    Controller = self(),
+    Runtime = spawn(fun runtime/0),
+    {Preparer, PM} = spawn_monitor(fun() ->
+        Save = fun(Name, _, _) ->
+            case Name of
+                <<"a">> ->
+                    nil;
+                <<"b">> ->
+                    {monitored_by, Monitoring} = process_info(self(), monitored_by),
+                    Controller ! {allocated, self(), [Pid || Pid <- Monitoring, has_port(Pid)]},
+                    receive
+                        fail_save -> error(cache_save_failed)
+                    end
+            end
+        end,
+        Result = albedo_mcp:prepare_overlay(
+            overlay(),
+            <<>>,
+            fun(_, _) -> none end,
+            Save,
+            self(),
+            Runtime
+        ),
+        Controller ! {save_result, self(), Result},
+        receive
+            finish -> ok
+        end
+    end),
+    try
+        Clients =
+            receive
+                {allocated, Preparer, Allocated} -> Allocated
+            after 10000 -> error(no_cold_clients)
+            end,
+        2 = length(Clients),
+        Resources = resources(Clients),
+        Preparer ! fail_save,
+        receive
+            {save_result, Preparer, {error, _}} -> ok
+        after 10000 -> error(save_failure_hung)
+        end,
+        %% The preparer and runtime still live, so monitor death cannot hide
+        %% missing explicit cleanup at either allocation boundary.
+        true = is_process_alive(Preparer),
+        true = is_process_alive(Runtime),
+        assert_down(Resources),
+        true
+    after
+        kill_wait(Preparer),
+        kill_wait(Runtime),
+        demonitor(PM, [flush])
+    end.
 
 cold_ownership() ->
     lists:foreach(fun cold/1, [
@@ -153,7 +252,8 @@ connector_attempts() ->
         lists:foreach(fun attempt/1, [
             dial_crash, close_dial, close_refresh, stale_result, late_result, owner_close
         ]),
-        lists:foreach(fun interrupted_links/1, [first, second]),
+        lists:foreach(fun transfer_attempt/1, [accepted, rejected, exception, uncertain]),
+        lists:foreach(fun interrupted_links/1, [first, second, transfer_failure]),
         lists:foreach(fun interrupted_discovery/1, [preparer, runtime]),
         true
     after
@@ -165,6 +265,8 @@ patch({attribute, L, module, _}) ->
     {attribute, L, module, ?NATIVE};
 patch({call, L, {remote, R, {atom, A, albedo_mcp_catalogue}, {atom, B, discover}}, Args}) ->
     {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gate_discover}}, patch(Args)};
+patch({call, L, {remote, R, {atom, A, ?CLIENT}, {atom, B, transfer}}, Args}) ->
+    {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gate_transfer}}, patch(Args)};
 patch({call, L, {atom, A, link}, Args}) when length(Args) =:= 7 ->
     {call, L, {remote, L, {atom, L, ?MODULE}, {atom, A, gate_link}}, patch(Args)};
 patch(Tuple) when is_tuple(Tuple) -> list_to_tuple([patch(Item) || Item <- tuple_to_list(Tuple)]);
@@ -236,7 +338,10 @@ gate_link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners) ->
                 continue -> ok
             end
     end,
-    ?NATIVE:link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners).
+    case {get(mcp_fail_link), Name} of
+        {true, <<"b">>} -> error(connector_transfer_failed);
+        _ -> ?NATIVE:link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners)
+    end.
 
 interrupted_links(Stage) ->
     Controller = self(),
@@ -248,7 +353,19 @@ interrupted_links(Stage) ->
     end,
     {Preparer, PM} = spawn_monitor(fun() ->
         put(mcp_ownership_controller, Controller),
-        ?NATIVE:prepare_overlay(overlay(), <<>>, fun(_, _) -> none end, Save, self(), Runtime)
+        put(mcp_fail_link, Stage =:= transfer_failure),
+        Result = ?NATIVE:prepare_overlay(
+            overlay(), <<>>, fun(_, _) -> none end, Save, self(), Runtime
+        ),
+        case Stage of
+            transfer_failure ->
+                Controller ! {link_failure_result, self(), Result},
+                receive
+                    finish -> ok
+                end;
+            _ ->
+                ok
+        end
     end),
     try
         receive
@@ -269,7 +386,7 @@ interrupted_links(Stage) ->
         case Stage of
             first ->
                 ok;
-            second ->
+            _ ->
                 Preparer ! continue,
                 receive
                     {link_gate, Preparer, <<"b">>, _} -> ok
@@ -281,11 +398,22 @@ interrupted_links(Stage) ->
         Expected =
             case Stage of
                 first -> 1;
-                second -> 2
+                _ -> 2
             end,
         Expected = length(Workers),
         WorkerResources = resources(Workers),
-        kill_wait(Preparer),
+        case Stage of
+            transfer_failure ->
+                Preparer ! continue,
+                receive
+                    {link_failure_result, Preparer, {error, _}} -> ok
+                after 10000 -> error(no_link_failure)
+                end,
+                true = is_process_alive(Preparer),
+                true = is_process_alive(Runtime);
+            _ ->
+                kill_wait(Preparer)
+        end,
         assert_down(WorkerResources),
         assert_down(ClientResources)
     after
@@ -316,17 +444,16 @@ attempt(Mode) ->
             secrets => #{},
             watcher => Controller,
             known => {{[], #{}}, <<>>, Save},
-            client => none,
-            waiters => [],
-            dialler => none,
-            refresh => idle,
+            policy => ?CONNECTOR:adopt(?CONNECTOR:new()),
             lifetime => Lifetime
         },
         case Mode of
             RefreshMode when RefreshMode =:= close_refresh; RefreshMode =:= owner_close ->
                 {ok, Server} = ?NATIVE:open_server_with_secrets(<<"a">>, server_config(), #{}),
                 State = ?NATIVE:refresh(?NATIVE:held(Base, Server)),
-                {_, Worker, _, _} = maps:get(refresh, State),
+                {refreshing, _, {Worker, _}, _} = ?CONNECTOR:refresh_attempt(
+                    maps:get(policy, State)
+                ),
                 Controller ! {connector, self(), Worker},
                 ?NATIVE:connector(State);
             LateMode when LateMode =:= stale_result; LateMode =:= late_result ->
@@ -343,10 +470,14 @@ attempt(Mode) ->
                     [link, monitor]
                 ),
                 Controller ! {connector, self(), Worker},
-                ?NATIVE:connector(Base#{dialler := {make_ref(), Worker, Monitor}});
+                ?NATIVE:connector(Base#{
+                    policy := ?CONNECTOR:dial_started(
+                        maps:get(policy, Base), make_ref(), {Worker, Monitor}
+                    )
+                });
             _ ->
                 State = ?NATIVE:dial(Base, {check, {[], #{}}, <<>>, Save}),
-                {_, Worker, _} = maps:get(dialler, State),
+                {some, {_, {Worker, _}}} = ?CONNECTOR:dial_attempt(maps:get(policy, State)),
                 Controller ! {connector, self(), Worker},
                 ?NATIVE:connector(State)
         end
@@ -449,6 +580,133 @@ attempt(Mode) ->
         kill_wait(Connector),
         kill_wait(Runtime),
         error(no_connector)
+    end.
+
+%% Hold the native transfer boundary while the attempt still owns a real
+%% client. Refusal and exceptions must both close it and settle queued calls.
+gate_transfer(Client, Owner) ->
+    case get(mcp_transfer_gate) of
+        undefined ->
+            ?CLIENT:transfer(Client, Owner);
+        {Controller, Mode} ->
+            Controller ! {transfer_gate, self()},
+            receive
+                continue -> ok
+            end,
+            case Mode of
+                accepted ->
+                    ?CLIENT:transfer(Client, Owner);
+                rejected ->
+                    {error, nil};
+                exception ->
+                    {ok, nil} = ?CLIENT:transfer(Client, Owner),
+                    error(transfer_reply_failed);
+                uncertain ->
+                    {ok, nil} = ?CLIENT:transfer(Client, Owner),
+                    {error, nil}
+            end
+    end.
+
+transfer_attempt(Mode) ->
+    Controller = self(),
+    Runtime = spawn(fun runtime/0),
+    {Connector, CM} = spawn_monitor(fun() ->
+        process_flag(trap_exit, true),
+        put(mcp_transfer_gate, {Controller, Mode}),
+        Self = self(),
+        Attempt = make_ref(),
+        {Worker, Monitor} = spawn_opt(
+            fun() ->
+                {ok, Server} = real_server(self()),
+                Controller ! {transfer_server, Self, self(), Server},
+                receive
+                    continue -> ok
+                end,
+                Self ! {dialled, Attempt, {ok, Server}},
+                receive
+                    {dial_accepted, Attempt} -> ok
+                end
+            end,
+            [link, monitor]
+        ),
+        Policy = ?CONNECTOR:dial_started(
+            ?CONNECTOR:adopt(?CONNECTOR:new()),
+            Attempt,
+            {Worker, Monitor}
+        ),
+        ?NATIVE:connector(#{
+            policy => Policy,
+            lifetime => #{
+                preparer => none,
+                runtime => Runtime,
+                runtime_monitor => monitor(process, Runtime)
+            }
+        })
+    end),
+    try
+        {Worker, Server} =
+            receive
+                {transfer_server, Connector, W, S} -> {W, S}
+            after 10000 -> error(no_transfer_server)
+            end,
+        WorkerResources = resources([Worker]),
+        ClientResources = resources([maps:get(pid, Server)]),
+        Alias = monitor(process, Connector, [{alias, reply_demonitor}]),
+        try
+            Connector ! {client, Alias},
+            Connector ! {adopt, Runtime, self()},
+            receive
+                {_, {ok, nil}} -> ok
+            after 5000 -> error(no_waiter_barrier)
+            end,
+            Worker ! continue,
+            receive
+                {transfer_gate, Connector} -> ok
+            after 5000 -> error(no_transfer_gate)
+            end,
+            true = is_process_alive(Worker),
+            true = is_process_alive(maps:get(pid, Server)),
+            receive
+                {Alias, _} -> error(published_before_transfer)
+            after 0 -> ok
+            end,
+            Connector ! continue,
+            Answer =
+                receive
+                    {Alias, Value} -> Value
+                after 5000 -> error(no_transfer_answer)
+                end,
+            case Mode of
+                accepted ->
+                    {ok, Server} = Answer,
+                    assert_down(WorkerResources),
+                    true = is_process_alive(maps:get(pid, Server)),
+                    {ok, _} = ?CLIENT:request(
+                        maps:get(client, Server),
+                        <<"tools/list">>,
+                        <<"{}">>,
+                        5000
+                    );
+                _ ->
+                    unavailable = Answer,
+                    assert_down(WorkerResources),
+                    assert_down(ClientResources)
+            end,
+            Connector ! stop,
+            down(CM, Connector),
+            case Mode of
+                accepted -> assert_down(ClientResources);
+                _ -> ok
+            end
+        after
+            demonitor(Alias, [flush]),
+            kill_wait(Worker),
+            ?NATIVE:close_client(Server)
+        end
+    after
+        kill_wait(Connector),
+        kill_wait(Runtime),
+        demonitor(CM, [flush])
     end.
 
 server_config() ->

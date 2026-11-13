@@ -58,9 +58,36 @@ discovery retains that tool without mirrored headers.
 [`albedo_mcp_catalogue.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_catalogue.erl)
 reads and writes the existing version 2 external-term cache, converting its
 native maps at that boundary. Keep that saved shape compatible with existing
-catalogues. Connection, monitor, and ownership protocols remain in
+catalogues. Native monitor, adoption, and cleanup mechanisms remain in
 [`albedo_mcp.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp.erl) and
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam).
+
+## Preparation and connection ownership
+
+[`preparation.gleam`](../src/albedo/harness/extensions/mcp/preparation.gleam)
+owns cached versus cold discovery and bundle sequencing. A thrown cache save
+closes the newly discovered client and earlier cold clients. Catalogue
+validation precedes watcher and connector allocation. A failed connector handoff
+closes completed connectors and clients still awaiting transfer.
+
+[`connector.gleam`](../src/albedo/harness/extensions/mcp/connector.gleam) owns
+connection, dial, refresh, waiter, and lifetime decisions. The native connector
+owns monitors and attempts. Each dial attempt retains its client until client
+ownership transfer is acknowledged. The connector then acknowledges the attempt
+before answering waiters. Obsolete dial results close their own clients. A live
+connection remains usable during catalogue refresh.
+
+[`watcher.gleam`](../src/albedo/harness/extensions/mcp/watcher.gleam) owns
+reason accumulation, activity coalescing, and completion-relative probe backoff.
+The native watcher probes offline servers only on session activity, without an
+idle polling timer. Coalesced events retain the first callback, and refresh runs
+only when a turn has ended. Reasons remain pending until replacement.
+
+Readiness, adoption, and runtime publication are separate acknowledgments.
+Native close uses bounded waits and can leave transport cleanup to owner-death
+handling after forced connector termination. Do not interpret connector death
+alone as confirmation that an external process has been reaped. Follow the
+[shared lifecycle rules](contributing.md#preserve-extension-lifecycle-boundaries).
 
 ## Editor servers over ACP
 
