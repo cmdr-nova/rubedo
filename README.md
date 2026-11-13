@@ -72,12 +72,8 @@ ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 
 Without nix, you need Gleam v1.19.0
 
-```
+```sh
 gleam compile
-```
-
-```
-
 ```
 
 To install the client and declare a login user service with home-manager, import
