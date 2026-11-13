@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import type { Session } from '../api';
   import { summarize, type Step } from '../burst';
   import {
@@ -46,6 +47,10 @@
 
   let chosen = $state<boolean | null>(null);
   let element = $state<HTMLElement>();
+  let strip = $state<HTMLElement>();
+  let seenPictures = 0;
+  let followPictures = true;
+  let scrollPictures = false;
   // Thoughts show their first lines; a click shows the rest, and keeps this
   // stretch open when a tool call or prose follows.
   let whole = $state(new Set<number>());
@@ -169,6 +174,36 @@
         scrollToShow(scroller, step.getBoundingClientRect());
     });
   });
+
+  $effect(() => {
+    const count = pictures.length;
+    const isLive = untrack(() => live);
+    if (!strip || !count) {
+      seenPictures = count;
+      scrollPictures = false;
+      return;
+    }
+    const grew = count > seenPictures;
+    const initial = seenPictures === 0;
+    seenPictures = count;
+    if (!grew || (initial && !isLive) || !followPictures) return;
+    scrollPictures = true;
+    const box = strip;
+    tick().then(() => {
+      if (box.isConnected && followPictures) box.scrollLeft = box.scrollWidth;
+    });
+  });
+
+  function onStripScroll() {
+    if (!strip) return;
+    followPictures =
+      strip.scrollWidth - strip.scrollLeft - strip.clientWidth < 24;
+  }
+
+  function onImageLoad() {
+    if (strip && scrollPictures && followPictures)
+      strip.scrollLeft = strip.scrollWidth;
+  }
 
   function toggle(thought: number) {
     const next = new Set(whole);
@@ -325,7 +360,7 @@
     </div>
   {/if}
   {#if pictures.length}
-    <div class="pictures">
+    <div class="pictures" bind:this={strip} onscroll={onStripScroll}>
       {#each pictures as picture, index (index)}
         <a
           href={picture.src}
@@ -339,6 +374,7 @@
             width={picture.width}
             height={picture.height}
             loading="lazy"
+            onload={onImageLoad}
           />
         </a>
       {/each}
