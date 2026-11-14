@@ -4,6 +4,13 @@
 //// declarations are cached in sealed builds, so a value read there would be
 //// frozen into the build.
 
+import gleam/erlang/charlist.{type Charlist}
+
 /// The value of environment variable `name`, or `""` when it is unset.
-@external(erlang, "albedo_sdk_env", "get")
-pub fn get(name: String) -> String
+pub fn get(name: String) -> String {
+  getenv(charlist.from_string(name), charlist.from_string(""))
+  |> charlist.to_string
+}
+
+@external(erlang, "os", "getenv")
+fn getenv(name: Charlist, default: Charlist) -> Charlist
