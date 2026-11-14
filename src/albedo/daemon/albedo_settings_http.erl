@@ -728,7 +728,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts, Lookups) ->
         <<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()
     ),
     case
-        {lists:member(Extension, albedo_key_accounts:providers()), maps:find(<<"api_key">>, Change)}
+        {lists:member(Extension, 'albedo@harness@sdk@key_accounts':providers()), maps:find(<<"api_key">>, Change)}
     of
         {_, error} ->
             {Profile, Keys, Accounts};
@@ -736,7 +736,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts, Lookups) ->
             Id = maps:get(<<"accountId">>, Profile, null),
             Values =
                 albedo_credentials:values(Accounts, Extension) ++
-                    albedo_key_accounts:env(
+                    'albedo@harness@sdk@key_accounts':environment_values(
                         Home, Extension, maps:get(<<"baseUrl">>, Profile, <<>>), Lookups
                     ),
             IsKey = lists:any(
@@ -776,7 +776,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts, Lookups) ->
                             <<"type">> => <<"key">>,
                             <<"apiKey">> => Key,
                             <<"endpoint">> => Endpoint,
-                            <<"label">> => albedo_key_accounts:label(Key),
+                            <<"label">> => 'albedo@harness@sdk@rotation':key_label(Key),
                             <<"_albedo_account_id">> => NewId
                         },
                         {NewId,
@@ -814,7 +814,7 @@ validate_provider_accounts(Home, Docs, Providers, Logins, Lookups) ->
                 <<"provider_unknown">>,
                 <<"Provider extension is not installed">>
             ),
-            KeyProvider = lists:member(Extension, albedo_key_accounts:providers()),
+            KeyProvider = lists:member(Extension, 'albedo@harness@sdk@key_accounts':providers()),
             Stores = lists:usort(
                 [element(6, Login) || Login <- Logins, element(2, Login) =:= Extension] ++
                     case KeyProvider of
@@ -825,7 +825,7 @@ validate_provider_accounts(Home, Docs, Providers, Logins, Lookups) ->
             Env =
                 case KeyProvider of
                     true ->
-                        albedo_key_accounts:env(
+                        'albedo@harness@sdk@key_accounts':environment_values(
                             Home, Extension, maps:get(<<"baseUrl">>, Normalized), Lookups
                         );
                     false ->

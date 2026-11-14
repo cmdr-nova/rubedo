@@ -176,8 +176,16 @@ fn cleanup(root: String) -> Nil
 @external(erlang, "albedo_key_accounts_test_support", "read")
 fn read(base: String, path: String) -> String
 
-@external(erlang, "albedo_key_accounts_test_support", "inline_is_limited")
-fn inline_is_limited(home: String, store: String, profile: String) -> Bool
+fn inline_is_limited(home: String, store: String, profile: String) -> Bool {
+  let assert Ok([account]) =
+    key_accounts.resolve(key_accounts.Profile(
+      home,
+      store,
+      profile,
+      key_environment.empty(),
+    ))
+  key_accounts.limited(account)
+}
 
 fn saved_row() -> decode.Decoder(#(String, String, String, String, String, Int)) {
   use id <- decode.field("_albedo_account_id", decode.string)

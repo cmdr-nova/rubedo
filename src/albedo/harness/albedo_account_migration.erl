@@ -228,7 +228,7 @@ bind_legacy(Name, Profile, OriginalProfiles, Accounts, Secrets, AlibabaIds) when
                     <<"alibaba">> ->
                         Here = [
                             account_id(V)
-                         || V <- albedo_key_accounts:at(
+                         || V <- 'albedo@harness@sdk@key_accounts':at(
                                 endpoint(Original, Extension),
                                 albedo_credentials:values(Accounts, <<"openai">>)
                             )
@@ -244,7 +244,7 @@ bind_legacy(Name, Profile, OriginalProfiles, Accounts, Secrets, AlibabaIds) when
                                 <<>> -> [];
                                 _ -> [maps:get(<<"accountId">>, Profile)]
                             end,
-                        Here = albedo_key_accounts:at(
+                        Here = 'albedo@harness@sdk@key_accounts':at(
                             endpoint(Original, Extension),
                             albedo_credentials:values(Accounts, <<"opencode-go">>)
                         ),

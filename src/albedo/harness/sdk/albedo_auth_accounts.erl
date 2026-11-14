@@ -110,7 +110,7 @@ put_key(Home, Provider, Id, Endpoint, Key, Label0) ->
     try
         locked(Home, fun() ->
             ensure(
-                lists:member(Provider, albedo_key_accounts:providers()),
+                lists:member(Provider, 'albedo@harness@sdk@key_accounts':providers()),
                 400,
                 <<"provider_unknown">>,
                 <<"Key accounts require a key provider.">>
@@ -147,7 +147,7 @@ put_key(Home, Provider, Id, Endpoint, Key, Label0) ->
             ),
             Label =
                 case Label0 of
-                    <<>> -> albedo_key_accounts:label(Key);
+                    <<>> -> 'albedo@harness@sdk@rotation':key_label(Key);
                     _ -> Label0
                 end,
             ensure(
@@ -408,7 +408,7 @@ saved_projection(Home, Logins) ->
     ),
     Keys = lists:flatmap(
         fun(Store) -> key_projection(Store, Updated, Profiles) end,
-        albedo_key_accounts:providers()
+        'albedo@harness@sdk@key_accounts':providers()
     ),
     {OAuth ++ Keys, Profiles}.
 
@@ -421,7 +421,7 @@ env_key_projection(Home, Profiles, Lookups) ->
      || {_Name, Profile} <- maps:to_list(Profiles),
         lists:member(
             maps:get(<<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()),
-            albedo_key_accounts:providers()
+            'albedo@harness@sdk@key_accounts':providers()
         )
     ]),
     lists:usort(
@@ -429,7 +429,7 @@ env_key_projection(Home, Profiles, Lookups) ->
             fun({Provider, Endpoint}) ->
                 [
                     key_descriptor(Provider, Credential, Profiles)
-                 || Credential <- albedo_key_accounts:env(Home, Provider, Endpoint, Lookups)
+                 || Credential <- 'albedo@harness@sdk@key_accounts':environment_values(Home, Provider, Endpoint, Lookups)
                 ]
             end,
             Endpoints
@@ -476,7 +476,7 @@ key_descriptor(Store, Credential, Profiles) ->
     #{
         <<"id">> => Id,
         <<"provider">> => Store,
-        <<"label">> => maps:get(<<"label">>, Credential, albedo_key_accounts:label(Key)),
+        <<"label">> => maps:get(<<"label">>, Credential, 'albedo@harness@sdk@rotation':key_label(Key)),
         <<"detail">> =>
             case Endpoint of
                 null -> <<>>;

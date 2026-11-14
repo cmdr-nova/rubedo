@@ -520,7 +520,7 @@ class GithubCopilotTests(unittest.TestCase):
     def test_a_pasted_github_token_is_saved_as_a_key_account_and_serves(self):
         """The other half of the sign-in: a pasted token enters as a key account.
 
-        `/auth/keys` stores a key only for providers `albedo_key_accounts`
+        `/auth/keys` stores a key only for providers `key_accounts.providers`
         lists, so a Copilot profile with no saved account and no GITHUB_TOKEN
         depends on that entry to be usable at all.
         """

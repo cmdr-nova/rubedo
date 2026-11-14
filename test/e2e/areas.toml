@@ -301,7 +301,7 @@
   "fast_mode_test.py",
   "perplexity_test.py",
 ]
-"src/albedo/harness/sdk/albedo_key_accounts.erl" = [
+"src/albedo/harness/sdk/credential_store.gleam" = [
   "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_rotation_test.py",

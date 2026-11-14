@@ -65,7 +65,7 @@ stored_candidates(Home, Store, Profile, Endpoint, Lookups) ->
             fun() ->
                 case profile(Home, Profile) of
                     {ok, #{<<"apiKey">> := <<_, _/binary>> = Key}} ->
-                        Id = albedo_key_accounts:label(Key),
+                        Id = 'albedo@harness@sdk@rotation':key_label(Key),
                         {ok, [
                             {inline, Home, Store, Profile, #{
                                 <<"type">> => <<"key">>,
@@ -81,7 +81,7 @@ stored_candidates(Home, Store, Profile, Endpoint, Lookups) ->
                             {ok, Saved} ->
                                 Env = [
                                     {environment, Home, Store, V}
-                                 || V <- albedo_key_accounts:env(Home, Store, Endpoint, Lookups)
+                                 || V <- 'albedo@harness@sdk@key_accounts':environment_values(Home, Store, Endpoint, Lookups)
                                 ],
                                 {ok, Saved ++ Env};
                             Error ->
