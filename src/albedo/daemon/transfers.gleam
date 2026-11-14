@@ -11,6 +11,7 @@ import albedo/harness/sdk/session_info
 import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/migrations/pending_inputs_inbox
+import albedo/daemon/transfer_files
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
@@ -100,7 +101,7 @@ pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
 
 /// This home's identity, which a manifest names as its origin.
 pub fn identity(home: String) -> Result(String, String) {
-  daemon_identity(home)
+  transfer_files.identity(home)
 }
 
 fn directory(home: String, id: String, role: String) -> String {
@@ -129,10 +130,10 @@ pub fn export(
         "this transfer id already exported another session",
       ))
     None -> {
-      use origin <- result.try(native(daemon_identity(home)))
+      use origin <- result.try(native(transfer_files.identity(home)))
       let dir = directory(home, id, "export")
-      use _ <- result.try(native(remove_tree(dir)))
-      use _ <- result.try(native(ensure_dir(dir)))
+      use _ <- result.try(native(transfer_files.remove_tree(dir)))
+      use _ <- result.try(native(transfer_files.ensure_dir(dir)))
       let exported =
         store.snapshot(ledger, fn(db) {
           use #(root, workspace, sessions) <- result.try(scope(db, session))
@@ -158,7 +159,7 @@ pub fn export(
         })
       case exported {
         Error(refusal) -> {
-          let _ = remove_tree(dir)
+          let _ = transfer_files.remove_tree(dir)
           Error(refusal)
         }
         Ok(manifest) -> {
@@ -302,7 +303,7 @@ fn export_rows(
         path,
         unbounded,
       ))
-      private(path) |> result.replace(segment)
+      transfer_files.private(path) |> result.replace(segment)
     })
     |> result.map(Entry(Rows, _))
     |> result.map_error(fn(reason) {
@@ -335,8 +336,14 @@ fn export_files(
     let #(index, #(owner, file)) = indexed
     let target = dir <> "/" <> int.to_string(index) <> ".seg"
     let #(name, written) = case file {
-      transfer.OnDisk(name, path) -> #(name, copy_file(path, target, unbounded))
-      transfer.Contents(name, bytes) -> #(name, write_file(target, bytes))
+      transfer.OnDisk(name, path) -> #(
+        name,
+        transfer_files.copy_file(path, target, unbounded),
+      )
+      transfer.Contents(name, bytes) -> #(
+        name,
+        transfer_files.write_file(target, bytes),
+      )
     }
     case written {
       Ok(#(bytes, digest)) ->
@@ -389,8 +396,8 @@ pub fn stage(
       let bytes = total_bytes(manifest)
       use _ <- result.try(room(ledger, home, bytes))
       let dir = directory(home, id, "import")
-      use _ <- result.try(native(remove_tree(dir)))
-      use _ <- result.try(native(ensure_dir(dir)))
+      use _ <- result.try(native(transfer_files.remove_tree(dir)))
+      use _ <- result.try(native(transfer_files.ensure_dir(dir)))
       let now = clock.system_ms()
       use _ <- result.try(
         store.write(
@@ -529,7 +536,7 @@ fn room(ledger: store.Store, home: String, bytes: Int) -> Result(Nil, Refusal) {
         <> " byte limit for moves waiting together",
     )),
   )
-  use free <- result.try(native(free_bytes(home)))
+  use free <- result.try(native(transfer_files.free_bytes(home)))
   let needed = bytes * 12 / 10 + free_margin
   case free >= needed {
     True -> Ok(Nil)
@@ -561,7 +568,7 @@ pub fn receive(
   )
   use entry <- result.try(entry_at(manifest, index))
   use _ <- result.try(
-    append_at(
+    transfer_files.append_at(
       segment_path(home, id, "import", index, ".part"),
       offset,
       bytes,
@@ -613,13 +620,16 @@ fn settle(
   let segment = entry.segment
   let named =
     int.to_string(index) <> " (" <> segment.owner <> "/" <> segment.name <> ")"
-  use <- bool.guard(is_regular(final), Ok(Nil))
+  use <- bool.guard(transfer_files.is_regular(final), Ok(Nil))
   // An empty segment has no chunk to send, so nothing created its file.
-  use _ <- result.try(case segment.bytes == 0 && !is_regular(part) {
-    True -> write_file(part, <<>>) |> result.replace(Nil) |> native
-    False -> Ok(Nil)
-  })
-  let have = file_size(part)
+  use _ <- result.try(
+    case segment.bytes == 0 && !transfer_files.is_regular(part) {
+      True ->
+        transfer_files.write_file(part, <<>>) |> result.replace(Nil) |> native
+      False -> Ok(Nil)
+    },
+  )
+  let have = transfer_files.file_size(part)
   use <- bool.guard(
     have != segment.bytes,
     Error(Refusal(
@@ -636,16 +646,16 @@ fn settle(
   let checked = case entry.kind {
     Rows -> codec.verify(part, segment)
     File ->
-      case digest(part) {
+      case transfer_files.digest(part) {
         Ok(found) if found == segment.digest -> Ok(Nil)
         Ok(_) -> Error("digest mismatch")
         Error(reason) -> Error(reason)
       }
   }
   case checked {
-    Ok(_) -> rename(part, final) |> native
+    Ok(_) -> transfer_files.rename(part, final) |> native
     Error(reason) -> {
-      let _ = remove_tree(part)
+      let _ = transfer_files.remove_tree(part)
       Error(Refusal(
         "segment_invalid",
         "segment " <> named <> ": " <> reason <> "; send it again",
@@ -666,10 +676,22 @@ pub fn status(
     list.index_map(entries, fn(entry, index) {
       case
         found.state,
-        is_regular(segment_path(home, id, "import", index, ".seg"))
+        transfer_files.is_regular(segment_path(
+          home,
+          id,
+          "import",
+          index,
+          ".seg",
+        ))
       {
         "staging", False ->
-          file_size(segment_path(home, id, "import", index, ".part"))
+          transfer_files.file_size(segment_path(
+            home,
+            id,
+            "import",
+            index,
+            ".part",
+          ))
         _, _ -> entry.segment.bytes
       }
     })
@@ -920,7 +942,8 @@ pub fn resume(
   )
   list.try_each(rows, fn(row) {
     case row.1 {
-      "active" | "cancelled" -> remove_tree(directory(home, row.0, "import"))
+      "active" | "cancelled" ->
+        transfer_files.remove_tree(directory(home, row.0, "import"))
       _ -> Ok(start(ledger, home, adapters, row.0, adopt))
     }
   })
@@ -933,7 +956,8 @@ fn start(
   id: String,
   adopt: fn(String) -> Nil,
 ) -> Nil {
-  let _ = run_once(id, fn() { work(ledger, home, adapters, id, adopt) })
+  let _ =
+    transfer_files.run_once(id, fn() { work(ledger, home, adapters, id, adopt) })
   Nil
 }
 
@@ -989,7 +1013,7 @@ fn advance(
         discard_step(db, home, adapters, id, found)
       })
     "active", _ | "cancelled", _ ->
-      native(remove_tree(directory(home, id, "import")))
+      native(transfer_files.remove_tree(directory(home, id, "import")))
       |> result.replace(False)
     _, _ -> Ok(False)
   }
@@ -1707,7 +1731,9 @@ pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
     ),
   )
   list.try_each(stale, fn(row) {
-    use _ <- result.try(remove_tree(directory(home, row.0, row.1)))
+    use _ <- result.try(
+      transfer_files.remove_tree(directory(home, row.0, row.1)),
+    )
     store.write(
       ledger,
       "DELETE FROM transfers WHERE id=? AND role=? AND updated_at<?",
@@ -1872,52 +1898,3 @@ pub fn decode_manifest(text: String) -> Result(Manifest, Refusal) {
       Error(Refusal("invalid_manifest", "the manifest does not parse"))
   }
 }
-
-@external(erlang, "albedo_transfers", "identity")
-fn daemon_identity(home: String) -> Result(String, String)
-
-@external(erlang, "albedo_transfers", "copy_file")
-fn copy_file(
-  source: String,
-  target: String,
-  max_bytes: Int,
-) -> Result(#(Int, String), String)
-
-@external(erlang, "albedo_transfers", "write_file")
-fn write_file(target: String, bytes: BitArray) -> Result(#(Int, String), String)
-
-@external(erlang, "albedo_transfers", "digest")
-fn digest(path: String) -> Result(String, String)
-
-@external(erlang, "albedo_transfers", "append_at")
-fn append_at(
-  path: String,
-  offset: Int,
-  bytes: BitArray,
-  limit: Int,
-) -> Result(Int, String)
-
-@external(erlang, "albedo_transfers", "file_size")
-fn file_size(path: String) -> Int
-
-@external(erlang, "albedo_transfers", "free_bytes")
-fn free_bytes(path: String) -> Result(Int, String)
-
-@external(erlang, "albedo_transfers", "remove_tree")
-fn remove_tree(path: String) -> Result(Nil, String)
-
-@external(erlang, "albedo_transfers", "ensure_dir")
-fn ensure_dir(path: String) -> Result(Nil, String)
-
-@external(erlang, "albedo_transfers", "rename")
-fn rename(from: String, to: String) -> Result(Nil, String)
-
-@external(erlang, "albedo_transfers", "private")
-fn private(path: String) -> Result(Nil, String)
-
-@external(erlang, "albedo_transfers", "is_regular")
-fn is_regular(path: String) -> Bool
-
-/// Runs `work` in a new process unless one already runs for `key`.
-@external(erlang, "albedo_transfers", "run_once")
-fn run_once(key: String, work: fn() -> Nil) -> Bool

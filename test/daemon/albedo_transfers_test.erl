@@ -12,14 +12,14 @@ a_wake_during_the_last_step_runs_the_work_again_test() ->
             release -> ok
         end
     end,
-    ?assert(albedo_transfers:run_once(Key, Work)),
+    ?assert('albedo@daemon@transfer_files':run_once(Key, Work)),
     First =
         receive
             {step, Pid} -> Pid
         after 5000 -> error(no_first_step)
         end,
     %% The state a wake wrote is not read by a step already past its read.
-    ?assertNot(albedo_transfers:run_once(Key, Work)),
+    ?assertNot('albedo@daemon@transfer_files':run_once(Key, Work)),
     Monitor = erlang:monitor(process, First),
     First ! release,
     Second =

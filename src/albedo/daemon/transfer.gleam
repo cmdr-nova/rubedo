@@ -4,6 +4,7 @@
 //// transfer carries or as an exclusion with its reason. Extensions declare
 //// their own tables through `extension.TransferPlugin`.
 
+import albedo/daemon/transfer_files
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/transfer.{RowId, Shift, Transcript}
@@ -249,9 +250,9 @@ fn shifts() -> List(transfer.Shift) {
 fn files(scope: transfer.Scope) -> Result(List(transfer.File), String) {
   list.try_map(scope.sessions, fn(session) {
     let captures = scope.home <> "/shell-output/" <> session
-    use names <- result.try(regular_files(captures))
+    use names <- result.try(transfer_files.regular_files(captures))
     let state = scope.home <> "/kernels/" <> session <> ".state"
-    let kernel = case is_regular(state) {
+    let kernel = case transfer_files.is_regular(state) {
       True -> [transfer.OnDisk("kernels/" <> session <> ".state", state)]
       False -> []
     }
@@ -267,13 +268,6 @@ fn files(scope: transfer.Scope) -> Result(List(transfer.File), String) {
   })
   |> result.map(list.flatten)
 }
-
-/// The names of the regular files directly in `directory`; none when it is missing.
-@external(erlang, "albedo_transfers", "regular_files")
-fn regular_files(directory: String) -> Result(List(String), String)
-
-@external(erlang, "albedo_transfers", "is_regular")
-fn is_regular(path: String) -> Bool
 
 /// Places shell captures and saved kernel state where the target's daemon
 /// keeps them; a file already there is kept, so a resumed install repeats
@@ -291,17 +285,13 @@ fn install(
     let target = scope.home <> "/" <> file.name
     case string.starts_with(file.name, "kernels/") {
       True ->
-        case install_file(file.path, target) {
+        case transfer_files.install_file(file.path, target) {
           Ok(_) -> Ok(lost)
           Error(_) -> Ok(list.append(lost, ["python namespace"]))
         }
       False ->
-        install_file(file.path, target)
+        transfer_files.install_file(file.path, target)
         |> result.replace(lost)
     }
   })
 }
-
-/// Copies `from` to `to` through a temporary name, unless `to` exists.
-@external(erlang, "albedo_transfers", "install_file")
-fn install_file(from: String, to: String) -> Result(Nil, String)
