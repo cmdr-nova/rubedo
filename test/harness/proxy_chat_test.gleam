@@ -157,3 +157,20 @@ fn echoed(turn: types.Turn) -> String {
   <> results
   <> "]}"
 }
+
+/// Cache writes are not reasoning: a turn that wrote the cache and names no
+/// reasoning reports none.
+pub fn usage_reports_reasoning_only_when_the_provider_names_it_test() -> Nil {
+  let reply = chat.Reply("chatcmpl-1", 0, "p/m")
+  let reported = fn(usage) {
+    let turn = types.Turn(..responses_turn(), usage: Some(usage))
+    chat.completion(reply, turn) |> json.to_string
+  }
+  let wrote =
+    reported(types.Usage(709, 20, Some(0), Some(705), None, None, None))
+  assert string.contains(wrote, "\"cached_tokens\":0")
+  assert !string.contains(wrote, "reasoning_tokens")
+  let thought =
+    reported(types.Usage(709, 20, None, Some(705), None, None, Some(12)))
+  assert string.contains(thought, "\"reasoning_tokens\":12")
+}

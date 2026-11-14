@@ -830,7 +830,13 @@ fn finish(finish: types.Finish) -> String {
 }
 
 fn usage(usage: types.Usage) -> Json {
-  let types.Usage(input, output, cached, reasoning, ..) = usage
+  let types.Usage(
+    input_tokens: input,
+    output_tokens: output,
+    cached_input_tokens: cached,
+    reasoning_tokens: reasoning,
+    ..,
+  ) = usage
   let fields = [
     #("prompt_tokens", json.int(input)),
     #("completion_tokens", json.int(output)),
