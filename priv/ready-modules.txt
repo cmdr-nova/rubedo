@@ -84,6 +84,7 @@ albedo@harness@runtime@boot
 albedo@harness@runtime@state
 albedo@harness@sdk@settings
 albedo@harness@settings@projection
+albedo@harness@sdk@settings_store
 albedo@harness@sdk@web_search
 albedo@shared
 albedo@startup

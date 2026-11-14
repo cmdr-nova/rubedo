@@ -123,7 +123,7 @@ albedo_openai_transport
 albedo_pastes
 albedo_runtime_catalog
 albedo_sessions
-albedo_settings_read
+albedo@harness@settings@composition
 albedo_skills
 albedo_skills_frontmatter
 albedo_sse_bytes

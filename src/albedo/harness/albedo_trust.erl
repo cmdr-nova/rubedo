@@ -125,7 +125,7 @@ bundle() ->
         Digest = binary:encode_hex(binary:part(crypto:hash(sha256, Pem), 0, 8), lowercase),
         {
             filename:join([
-                albedo_extension_settings:home(), <<"cache">>, <<"ca-", Digest/binary, ".pem">>
+                'albedo@harness@sdk@settings':home(), <<"cache">>, <<"ca-", Digest/binary, ".pem">>
             ]),
             Pem
         }

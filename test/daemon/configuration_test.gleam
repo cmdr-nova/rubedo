@@ -2,6 +2,7 @@
 //// saved profiles preserve omitted Messages mode and explicit API selection.
 
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings_store
 import albedo/harness/settings/projection
 import albedo/openai_api/types
 import gleam/dict
@@ -12,8 +13,9 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleeunit/should
 
-@external(erlang, "albedo_settings_read", "json_null")
-fn null() -> Dynamic
+fn null() -> Dynamic {
+  settings_store.null()
+}
 
 fn profile(api: List(#(String, Dynamic))) -> Dynamic {
   dynamic.properties([

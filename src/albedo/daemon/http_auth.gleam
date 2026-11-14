@@ -13,7 +13,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/oauth_flows
-import albedo/harness/sdk/settings as extension_settings
+import albedo/harness/settings/composition
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bytes_tree
@@ -106,7 +106,7 @@ pub fn settings(
           |> result.unwrap(False)
         use before <- result.try(case composes {
           True ->
-            extension_settings.composition_revision(config.home)
+            composition.composition_revision(config.home)
             |> result.map(Some)
             |> result.map_error(http_api.failure)
           False -> Ok(None)
@@ -154,7 +154,7 @@ pub fn settings(
           _ -> []
         }
         use revision <- result.try(
-          extension_settings.composition_revision(config.home)
+          composition.composition_revision(config.home)
           |> result.map_error(http_api.failure),
         )
         use enabled <- result.try(

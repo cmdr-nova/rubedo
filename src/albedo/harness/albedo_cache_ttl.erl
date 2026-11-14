@@ -44,7 +44,7 @@ rebuild(Resolved, Key) ->
 %% override can shadow a general default while specific defaults keep their
 %% place ahead of general ones.
 specs() ->
-    Home = albedo_extension_settings:home(),
+    Home = 'albedo@harness@sdk@settings':home(),
     Default =
         case albedo_priv:dir() of
             {error, _} -> undefined;

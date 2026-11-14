@@ -7,7 +7,7 @@
 %% Returns a named executable, or the original path when naming is unavailable.
 python(Python0, Role) ->
     Python = unicode:characters_to_binary(interpreter(Python0)),
-    Home = albedo_extension_settings:home(),
+    Home = 'albedo@harness@sdk@settings':home(),
     Name =
         case {Role, os:type()} of
             {"spare", {unix, darwin}} -> "albedo-kernel";

@@ -478,7 +478,7 @@ fn write_file(path: String, bytes: BitArray) -> Dynamic
 @external(erlang, "file", "del_dir_r")
 fn delete_tree(path: String) -> Dynamic
 
-@external(erlang, "albedo_extension_settings", "home")
+@external(erlang, "albedo@harness@sdk@settings", "home")
 fn home() -> String
 
 @external(erlang, "albedo_memory", "save")

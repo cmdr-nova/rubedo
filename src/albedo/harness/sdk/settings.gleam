@@ -4,9 +4,14 @@
 //// them; `load` reads a section nothing declares. Credentials never appear
 //// in decoder diagnostics.
 
+import albedo/harness/sdk/getenv
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/settings_store
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/int
 import gleam/json
 import gleam/list
@@ -309,13 +314,62 @@ pub fn update(
   )
 }
 
-@external(erlang, "albedo_extension_settings", "update_section")
+/// The largest extensions.json, in bytes.
+const max_bytes = 1_048_576
+
+/// Typed callbacks stay with the section. Only the encoded owned fields cross
+/// back into the document, so keys unknown to the section's decoder survive.
 fn update_section(
   home: String,
   name: String,
   prepare: fn(Dynamic) -> Result(#(String, List(String)), String),
   validate: fn(Dynamic) -> Result(a, String),
-) -> Result(a, String)
+) -> Result(a, String) {
+  use <- settings_store.with_lock(home)
+  use <- settings_store.guarded
+  let read = read_locked(home)
+  settings_store.check(read)
+  let assert Ok(bytes) = read
+  let sections = json_object(decode_json(bytes))
+  let saved = settings_store.object(name, sections)
+  use #(encoded, removed) <- result.try(
+    prepare(settings_store.to_dynamic(saved)),
+  )
+  let fields = json_object(decode_json(<<encoded:utf8>>))
+  let assert True = list.all(removed, fn(key) { !dict.has_key(fields, key) })
+  let candidate = dict.merge(dict.drop(saved, removed), fields)
+  use value <- result.try(validate(settings_store.to_dynamic(candidate)))
+  let updated =
+    dict.insert(sections, name, settings_store.to_dynamic(candidate))
+  case iolist_size(encode_json(updated)) <= max_bytes {
+    False -> Error("extensions.json exceeds 1 MiB")
+    True -> {
+      settings_store.commit_group(
+        home,
+        dict.from_list([
+          #("extensions.json", settings_store.to_dynamic(updated)),
+        ]),
+      )
+      Ok(value)
+    }
+  }
+}
+
+/// A decoded JSON object. Crashes on any other JSON value.
+fn json_object(value: Dynamic) -> Dict(String, Dynamic) {
+  let assert Ok(object) =
+    decode.run(value, decode.dict(decode.string, decode.dynamic))
+  object
+}
+
+@external(erlang, "json", "decode")
+fn decode_json(bytes: BitArray) -> Dynamic
+
+@external(erlang, "json", "encode")
+fn encode_json(value: Dict(String, Dynamic)) -> Dynamic
+
+@external(erlang, "erlang", "iolist_size")
+fn iolist_size(iodata: Dynamic) -> Int
 
 fn parse(section: Section(a), value: Dynamic) -> Result(a, String) {
   use values <- result.try(
@@ -433,20 +487,55 @@ fn sections(home: String) -> Result(Dict(String, Dynamic), String) {
 }
 
 /// `$ALBEDO_HOME`, else `~/.albedo`: where extension-owned state belongs.
-@external(erlang, "albedo_extension_settings", "home")
-pub fn home() -> String
+/// Without `HOME` either, the relative `.albedo`.
+pub fn home() -> String {
+  case getenv.lookup("ALBEDO_HOME") {
+    Some(home) -> home
+    None ->
+      case getenv.lookup("HOME") {
+        Some(home) -> join(home, ".albedo")
+        None -> ".albedo"
+      }
+  }
+}
 
-@external(erlang, "albedo_extension_settings", "read")
-fn read(home: String) -> Result(BitArray, String)
+fn read(home: String) -> Result(BitArray, String) {
+  settings_store.lock(home, fn() { read_locked(home) }, fn() {
+    Error("settings store is busy")
+  })
+}
 
-/// Read-only inputs used by composition discovery and admission checks.
-@external(erlang, "albedo_settings_read", "composition_revision")
-pub fn composition_revision(home: String) -> Result(String, String)
-
-/// Read configured MCP server names and their enabled flags for composition
-/// discovery. Storage and object-decoding failures return an error.
-@external(erlang, "albedo_settings_read", "mcp_definitions")
-pub fn mcp_definitions(home: String) -> Result(List(#(String, Bool)), String)
+fn read_locked(home: String) -> Result(BitArray, String) {
+  let path = join(home, "extensions.json")
+  case read_file_info(path) {
+    Error(reason) ->
+      case decode.run(reason, atom.decoder()) == Ok(atom.create("enoent")) {
+        True -> Ok(<<"{}">>)
+        False -> Error("extensions.json is not a readable regular file")
+      }
+    Ok(info) -> {
+      // The size and type fields of OTP's `#file_info{}` record.
+      let fields = {
+        use size <- decode.subfield([1], decode.int)
+        use kind <- decode.subfield([2], atom.decoder())
+        decode.success(#(size, kind == atom.create("regular")))
+      }
+      case decode.run(info, fields) {
+        Ok(#(size, True)) if size <= max_bytes ->
+          case read_file(path) {
+            Ok(bytes) ->
+              case bit_array.byte_size(bytes) <= max_bytes {
+                True -> Ok(bytes)
+                False -> Error("extensions.json exceeds 1 MiB")
+              }
+            Error(_) -> Error("could not read extensions.json")
+          }
+        Ok(#(_, True)) -> Error("extensions.json exceeds 1 MiB")
+        _ -> Error("extensions.json is not a readable regular file")
+      }
+    }
+  }
+}
 
 /// Where a settings migration renames a key in extensions.json.
 pub type Scope {
@@ -455,11 +544,74 @@ pub type Scope {
 }
 
 /// Rename an existing key under the settings lock. Existing destination values
-/// win; unrelated fields survive. Returns whether the key was moved.
-@external(erlang, "albedo_extension_settings", "rename_key")
+/// win; unrelated fields survive. Returns whether the key was moved, so a
+/// renamed extension keeps its settings and its global default.
 pub fn rename_key(
   home: String,
   scope: Scope,
   old: String,
   new: String,
-) -> Result(Bool, String)
+) -> Result(Bool, String) {
+  settings_store.lock(
+    home,
+    fn() {
+      protect.attempt(fn() { rename_locked(home, scope, old, new) })
+      |> result.replace_error("extensions.json is not a valid settings object")
+      |> result.flatten
+    },
+    fn() { Error("settings store is busy") },
+  )
+}
+
+fn rename_locked(
+  home: String,
+  scope: Scope,
+  old: String,
+  new: String,
+) -> Result(Bool, String) {
+  let assert Ok(bytes) = read_locked(home)
+  let sections = case bytes {
+    <<>> -> dict.new()
+    _ -> json_object(decode_json(bytes))
+  }
+  let entries = case scope {
+    Root -> sections
+    NamedSection(name) ->
+      case dict.get(sections, name) {
+        Ok(section) ->
+          decode.run(section, decode.dict(decode.string, decode.dynamic))
+          |> result.unwrap(dict.new())
+        Error(_) -> dict.new()
+      }
+  }
+  case dict.get(entries, old), dict.has_key(entries, new) {
+    Ok(value), False -> {
+      let moved = entries |> dict.delete(old) |> dict.insert(new, value)
+      let updated = case scope {
+        Root -> moved
+        NamedSection(name) ->
+          dict.insert(sections, name, settings_store.to_dynamic(moved))
+      }
+      case
+        write_private(join(home, "extensions.json"), updated)
+        == atom.to_dynamic(atom.create("ok"))
+      {
+        True -> Ok(True)
+        False -> Error("could not save extensions.json")
+      }
+    }
+    _, _ -> Ok(False)
+  }
+}
+
+@external(erlang, "filename", "join")
+fn join(directory: String, name: String) -> String
+
+@external(erlang, "file", "read_file_info")
+fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Dynamic)
+
+@external(erlang, "albedo_credentials", "write")
+fn write_private(path: String, document: Dict(String, Dynamic)) -> Dynamic

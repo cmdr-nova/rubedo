@@ -1,10 +1,12 @@
 //// Provider profile decoding, validation, and named reads shared by the daemon
-//// and provider extensions. Persistence and locking remain in albedo_settings.
+//// and provider extensions. The settings store owns persistence and locking.
 
+import albedo/harness/sdk/settings_store
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -244,20 +246,60 @@ fn raw_providers(home: String) -> Result(Dict(String, Dynamic), String) {
 /// Validate saved configuration, select an existing profile, and update its
 /// default model under the settings lock. Unrelated fields survive.
 /// The caller is responsible for choosing a model supported by that profile.
-@external(erlang, "albedo_settings", "write_default")
 pub fn select_default(
   home: String,
   provider: String,
   model: String,
-) -> Result(Nil, String)
+) -> Result(Nil, String) {
+  use <- settings_store.with_lock(home)
+  use <- settings_store.guarded
+  use config <- result.try(
+    validate_saved_config(settings_store.read_dynamic(home, "config.json")),
+  )
+  let profiles = settings_store.object("providers", config)
+  let assert Ok(selected) = dict.get(profiles, provider)
+  let assert Ok(selected) =
+    decode.run(selected, decode.dict(decode.string, decode.dynamic))
+  let selected =
+    dict.insert(selected, "model", settings_store.to_dynamic(model))
+  let config =
+    config
+    |> dict.insert("active", settings_store.to_dynamic(provider))
+    |> dict.insert(
+      "providers",
+      settings_store.to_dynamic(dict.insert(
+        profiles,
+        provider,
+        settings_store.to_dynamic(selected),
+      )),
+    )
+  settings_store.commit_group(
+    home,
+    dict.from_list([#("config.json", settings_store.to_dynamic(config))]),
+  )
+  Ok(Nil)
+}
 
 type ConfigFile {
   Missing
   Invalid
 }
 
-@external(erlang, "albedo_settings", "read_config")
-fn read_config(home: String) -> Result(Dynamic, ConfigFile)
+/// Saved config.json for profile reads: invalid when it does not parse,
+/// missing otherwise.
+fn read_config(home: String) -> Result(Dynamic, ConfigFile) {
+  case credentials_config(home) {
+    Ok(config) -> Ok(config)
+    Error(reason) ->
+      case reason == atom.to_dynamic(atom.create("invalid")) {
+        True -> Error(Invalid)
+        False -> Error(Missing)
+      }
+  }
+}
+
+@external(erlang, "albedo_credentials", "config")
+fn credentials_config(home: String) -> Result(Dynamic, Dynamic)
 
 /// Validate profiles at the daemon boundary without reporting secret values.
 pub fn validate_profile(

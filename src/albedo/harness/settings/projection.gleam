@@ -4,6 +4,7 @@
 import albedo/harness/cache_ttl
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings_store
 import albedo/harness/settings/declared
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
@@ -48,8 +49,9 @@ type Source {
   Environment(Dynamic)
 }
 
-@external(erlang, "albedo_settings_read", "json_null")
-fn null() -> Dynamic
+fn null() -> Dynamic {
+  settings_store.null()
+}
 
 fn object(fields: List(#(String, Dynamic))) -> Dynamic {
   dynamic.properties(

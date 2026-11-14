@@ -8,8 +8,8 @@ import albedo/harness/instruction_files
 import albedo/harness/project_files
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
-import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
+import albedo/harness/settings/composition
 import albedo/harness/skills/catalog as skills
 import gleam/dynamic/decode
 import gleam/list
@@ -179,7 +179,7 @@ pub fn inspect_with(
     capability_catalog.extension_state(summaries),
     inventory.ledger,
   ))
-  use definitions <- result.try(settings.mcp_definitions(home))
+  use definitions <- result.try(composition.mcp_definitions(home))
   use preferences <- result.try(capabilities.load(
     home,
     Some(#(inventory.ledger, id)),
@@ -264,7 +264,7 @@ pub fn inspect_with(
     }),
   )
   let candidates = list.append(extensions, files) |> list.append(servers)
-  use settings_revision <- result.try(settings.composition_revision(home))
+  use settings_revision <- result.try(composition.composition_revision(home))
   let revision =
     fingerprint(
       string.inspect(#(

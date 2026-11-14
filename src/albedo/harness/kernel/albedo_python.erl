@@ -2991,7 +2991,7 @@ fallback_paths() ->
     end.
 
 good_root() ->
-    filename:absname(filename:join(albedo_extension_settings:home(), <<"kernel-bundles">>)).
+    filename:absname(filename:join('albedo@harness@sdk@settings':home(), <<"kernel-bundles">>)).
 
 %% Whether a bridge path is in the daemon's own tree, not a saved copy.
 primary(Bridge) ->

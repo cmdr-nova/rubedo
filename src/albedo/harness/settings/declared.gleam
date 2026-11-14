@@ -7,6 +7,7 @@
 import albedo/harness/sdk/settings.{
   type Declaration, type Field, Capped, Text, Whole,
 }
+import albedo/harness/sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -24,8 +25,9 @@ pub type Declared {
 pub type Refusal =
   #(Int, String, String)
 
-@external(erlang, "albedo_settings_read", "json_null")
-fn null() -> Dynamic
+fn null() -> Dynamic {
+  settings_store.null()
+}
 
 fn object(fields: List(#(String, Dynamic))) -> Dynamic {
   dynamic.properties(
