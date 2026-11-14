@@ -53,6 +53,16 @@ pub fn zstd(body: StringTree) -> StringTree
 @external(erlang, "albedo_openai_transport", "gzip")
 pub fn gzip(body: StringTree) -> StringTree
 
+/// `open` on a fresh connection that is never pooled or replayed, for a
+/// side-effecting request. The socket still belongs to the caller.
+@external(erlang, "albedo_openai_transport", "open_once")
+pub fn open_once(
+  url: String,
+  headers: List(#(String, String)),
+  body: StringTree,
+  timeout_ms: Int,
+) -> Result(Connection, Error)
+
 /// `open` with another HTTP method; a GET sends no body.
 @external(erlang, "albedo_openai_transport", "open")
 pub fn open_method(

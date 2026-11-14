@@ -1,6 +1,7 @@
 //// Subscription-backed image driver. No retry or paid API fallback.
 
 import albedo/harness/extensions/codex/imagegen_config
+import albedo/harness/extensions/codex/images
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
@@ -67,7 +68,7 @@ fn generate(
     ])
   }
   let body = json.to_string(json.object(fields))
-  use #(status, request_id, reply) <- result.try(post(
+  use #(status, request_id, reply) <- result.try(images.post(
     string.remove_suffix(config.endpoint, "/") <> path,
     token,
     account,
@@ -149,13 +150,3 @@ fn error_message(reply: String) -> String {
     Error(_) -> ""
   }
 }
-
-@external(erlang, "albedo_codex_images", "post")
-fn post(
-  url: String,
-  token: String,
-  account: String,
-  session: String,
-  call_id: String,
-  body: String,
-) -> Result(#(Int, String, String), String)

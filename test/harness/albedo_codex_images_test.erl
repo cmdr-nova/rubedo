@@ -45,5 +45,8 @@ credential_destination_test() ->
 
 rejected(Url, Token, Account) ->
     ?assertMatch(
-        {error, _}, albedo_codex_images:post(Url, Token, Account, <<"s">>, <<"c">>, <<"{}">>)
+        {error, _},
+        'albedo@harness@extensions@codex@images':post(
+            Url, Token, Account, <<"s">>, <<"c">>, <<"{}">>
+        )
     ).

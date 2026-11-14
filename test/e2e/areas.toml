@@ -394,9 +394,7 @@
 ]
 "src/albedo/harness/extensions/imagegen/**" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/imagegen*.gleam" = ["imagegen_test.py"]
-"src/albedo/harness/extensions/codex/albedo_codex_images.erl" = [
-  "imagegen_test.py",
-]
+"src/albedo/harness/extensions/codex/images.gleam" = ["imagegen_test.py"]
 "src/albedo/harness/sdk/imagegen.gleam" = ["imagegen_test.py"]
 "priv/python/albedo_plugins/imagegen.py" = ["imagegen_test.py"]
 "test/e2e/_imagegen_support.py" = ["imagegen_test.py"]
