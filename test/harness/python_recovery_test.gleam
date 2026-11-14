@@ -2,7 +2,7 @@
 //// These boundaries must preserve an unreachable kernel until evidence permits
 //// retirement, without letting an earlier timer consume a later attempt.
 
-import albedo/harness/extensions/python/recovery
+import albedo/harness/kernel/recovery
 import gleam/option.{None, Some}
 import gleeunit/should
 

@@ -1,13 +1,10 @@
 //// The single model-facing tool. Host capabilities are ordinary Python functions.
 
-import albedo/harness/extensions/python/cells as journal
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/link
-import albedo/harness/extensions/python/migrations/cell_images
-import albedo/harness/extensions/python/migrations/kernel_links
 import albedo/harness/extensions/python/place
 import albedo/harness/extensions/python/rpc as cells
 import albedo/harness/extensions/python/transfer
+import albedo/harness/kernel as python
+import albedo/harness/kernel/journal
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -182,13 +179,6 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.TransferPlugin(transfer.adapter()),
-      extension.MigrationPlugin(extension.DataMigration(
-        "cell_images",
-        cell_images.run,
-      )),
-      extension.MigrationPlugin(extension.SchemaMigration(kernel_links.apply)),
-      extension.CleanPlugin(link.forget_session),
-      extension.StartupPlugin(link.reconcile),
       extension.CommandPlugin([kernel_command()]),
       extension.ClientPlugin([
         client_api.Command(
@@ -260,7 +250,9 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    journal.initialise,
+    // The kernel's tables, cleanup and startup reconciliation are the
+    // runtime's: a session without this tool still runs a kernel.
+    extension.no_initialise,
   )
 }
 

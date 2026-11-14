@@ -5,8 +5,8 @@ import albedo/daemon/bus
 import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/harness/extension/composition
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel as python
+import albedo/harness/kernel/link
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension

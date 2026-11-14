@@ -5,7 +5,7 @@
 import albedo/clock
 import albedo/daemon/store
 import albedo/harness/extension/composition
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/measurement

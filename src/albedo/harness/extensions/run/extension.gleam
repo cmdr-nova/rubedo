@@ -1,8 +1,8 @@
 //// Start supervised programs from Python, without a shell.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/jobs as kernel
 import albedo/harness/extensions/run/service
+import albedo/harness/kernel/jobs as kernel
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Data}
 import albedo/harness/sdk/extension as harness_extension

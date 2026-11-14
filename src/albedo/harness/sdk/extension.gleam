@@ -6,7 +6,7 @@ import albedo/daemon/requests
 import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/context_limits
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/hook

@@ -15,6 +15,14 @@ waiting-input upgrades in that order. Each result is checked, so an error stops
 the sequence. The last moves inputs from the retired `pending_inputs` table into
 the [inbox](inbox.md).
 
+After the core upgrades, `prepare_storage` runs the kernel's
+[`cell_images`](../src/albedo/harness/kernel/migrations/cell_images.gleam)
+upgrade and then the installed extensions' data migrations. `cell_images` moves
+inline cell screenshots into the shared image store. It records its completion
+as the `cell_images` row of the `migrations` table, so a home that already ran
+it skips it. Keep that name if the migration moves again. The kernel's schema is
+created by the [runtime](kernel.md#ownership), not by an extension.
+
 [Paperclips extension](../src/albedo/harness/extensions/paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned
 schema changes belong with their owner. See [extensions](extensions.md) and
@@ -54,3 +62,4 @@ described in [test execution](testing.md).
 - [Change guidance](contributing.md)
 - [Durable operation admission](operations.md)
 - [Test execution](testing.md)
+- [The detached kernel](kernel.md)

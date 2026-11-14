@@ -2,7 +2,7 @@
 //// Live records override staged records; a failed stage read contributes none.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel/link
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json

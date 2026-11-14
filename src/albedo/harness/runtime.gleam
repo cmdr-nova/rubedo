@@ -8,9 +8,9 @@ import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
 import albedo/harness/extensions/bedrock/reasoning
-import albedo/harness/extensions/python/cells as journal
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel as python
+import albedo/harness/kernel/journal
+import albedo/harness/kernel/link
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot
 import albedo/harness/runtime/catalog as session_catalog
@@ -240,7 +240,14 @@ pub fn start_with_config(
         "could not open storage: " <> string.inspect(error)
       }),
     )
-    // A failed install still owns the ledger: close it before the error escapes.
+    // A failed setup still owns the ledger: close it before the error escapes.
+    use _ <- result.try(
+      startup.measure("kernel storage", fn() { prepare_kernel_storage(ledger) })
+      |> result.map_error(fn(error) {
+        store.close(ledger)
+        error
+      }),
+    )
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(installed, default_enabled, ledger)
@@ -333,6 +340,26 @@ pub fn ledger(runtime: Runtime) -> store.Store {
   runtime.ledger
 }
 
+/// The kernel's tables, whichever extensions are installed or enabled: every
+/// session runs a kernel. The cell journal comes first, then the links that
+/// reach detached kernels; then kernels a previous daemon left in this home's
+/// run directories are recorded again. A failed reconciliation is reported
+/// and leaves those kernels unrecorded; it does not stop the daemon.
+fn prepare_kernel_storage(ledger: store.Store) -> Result(Nil, String) {
+  use _ <- result.try(
+    store.initialise(ledger, fn() {
+      use _ <- result.try(journal.initialise(ledger))
+      store.query(ledger, link.apply)
+    }),
+  )
+  case protect.guarded(fn() { link.reconcile(ledger) }) {
+    Ok(Nil) -> Nil
+    Error(reason) ->
+      io.println_error("kernel identity reconciliation: " <> reason)
+  }
+  Ok(Nil)
+}
+
 /// Apply installed extensions' data upgrades after core storage is ready, before
 /// opening sessions. Embedding hosts supply their own pre-upgrade backup path.
 pub fn migrate(
@@ -342,9 +369,10 @@ pub fn migrate(
   extension.migrate(installed(runtime), runtime.ledger, backup)
 }
 
-/// Every installed extension's cleanup for a deleted session.
+/// The kernel's cleanup for a deleted session, then every installed
+/// extension's.
 pub fn cleaners(runtime: Runtime) -> List(extension.Cleaner) {
-  extension.cleaners(installed(runtime))
+  [link.forget_session, ..extension.cleaners(installed(runtime))]
 }
 
 pub fn open_session(

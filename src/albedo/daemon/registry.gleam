@@ -34,9 +34,10 @@ import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
 import albedo/daemon/usage
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/link
 import albedo/harness/extensions/schedule/ledger as schedule
+import albedo/harness/kernel as python
+import albedo/harness/kernel/link
+import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
@@ -543,11 +544,18 @@ pub fn prepare_storage(
       store.transaction(db, fn() { operations.cancel_acp_pending_in(db) })
     }),
   )
+  // The kernel's own data upgrade keeps the name the migrations table records.
+  use cells <- result.try(
+    startup.measure("kernel data migrations", fn() {
+      cell_images.run(runtime.ledger(host), backup)
+    }),
+  )
   use upgraded <- result.try(
     startup.measure("extension data migrations", fn() {
       runtime.migrate(host, backup)
     }),
   )
+  let upgraded = [#("cell_images", cells), ..upgraded]
   // Before anything reattaches: kernels another daemon booted stay its own.
   use disowned <- result.try(link.disown(runtime.ledger(host)))
   use _ <- result.try(

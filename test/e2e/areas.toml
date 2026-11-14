@@ -96,11 +96,42 @@
   "warm_test.py",
   "anthropic_api_test.py",
 ]
-"src/albedo/harness/extensions/python/albedo_python.erl" = [
+"src/albedo/harness/kernel/albedo_python.erl" = [
   "python_test.py",
   "kernel_wedge_test.py",
   "kernel_detach_test.py",
   "cell_background_test.py",
+]
+"src/albedo/harness/kernel.gleam" = [
+  "kernel_spare_test.py",
+  "kernel_pool_test.py",
+  "kernel_fallback_test.py",
+  "kernel_lazy_test.py",
+  "kernel_admission_test.py",
+  "kernel_stop_test.py",
+  "kernel_restart_test.py",
+  "kernel_reset_test.py",
+  "kernel_detach_test.py",
+  "execution_recovery_test.py",
+  "python_test.py",
+  "cell_limits_test.py",
+  "prompt_test.py",
+]
+"src/albedo/harness/kernel/migrations/**" = ["migrations_test.py"]
+"src/albedo/harness/kernel/**" = [
+  "kernel_spare_test.py",
+  "kernel_pool_test.py",
+  "kernel_fallback_test.py",
+  "kernel_lazy_test.py",
+  "kernel_admission_test.py",
+  "kernel_stop_test.py",
+  "kernel_restart_test.py",
+  "kernel_reset_test.py",
+  "kernel_detach_test.py",
+  "execution_recovery_test.py",
+  "python_test.py",
+  "cell_limits_test.py",
+  "prompt_test.py",
 ]
 "src/albedo/harness/extensions/python/**" = [
   "kernel_spare_test.py",

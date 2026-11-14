@@ -2,7 +2,7 @@
 
 import albedo/daemon/server
 import albedo/daemon/store
-import albedo/harness/extensions/python/cell_storage
+import albedo/harness/kernel/cell_storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/io

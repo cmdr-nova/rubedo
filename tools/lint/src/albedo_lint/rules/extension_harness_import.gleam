@@ -17,6 +17,16 @@ const allowed = [
   "albedo/harness/project_files",
   "albedo/harness/instruction_files",
   "albedo/harness/extension/selection",
+  "albedo/harness/kernel/jobs",
+  "albedo/harness/kernel/resources",
+]
+
+// Kernel modules only the named extension may import. The python extension
+// drives cells through them. Link, launch, recovery, termination, and storage
+// modules stay private to core.
+const owned = [
+  #("python", "albedo/harness/kernel"),
+  #("python", "albedo/harness/kernel/journal"),
 ]
 
 pub fn rule(index: Index) -> rule.Rule {
@@ -25,7 +35,7 @@ pub fn rule(index: Index) -> rule.Rule {
     default_severity: rule.Warning,
     run: fn(module, source) {
       index.extensions_of(index, source)
-      |> list.flat_map(fn(_) {
+      |> list.flat_map(fn(extension) {
         let checked =
           rule.new(name: "albedo_extension_harness_import")
           |> rule.with_simple_import_visitor(visitor: fn(definition) {
@@ -35,6 +45,7 @@ pub fn rule(index: Index) -> rule.Rule {
               && !string.starts_with(imported, "albedo/harness/sdk/")
               && !string.starts_with(imported, "albedo/harness/extensions/")
               && !list.contains(allowed, imported)
+              && !list.contains(owned, #(extension, imported))
             {
               False -> []
               True -> [

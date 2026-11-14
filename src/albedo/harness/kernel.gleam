@@ -2,7 +2,7 @@
 
 import albedo/clock
 import albedo/daemon/store
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel/link
 import albedo/harness/location
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/image

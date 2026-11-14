@@ -4,7 +4,7 @@
 //// its acknowledgement, which E2E cannot place; the ledger is driven here.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel/link
 import gleam/option
 import gleeunit/should
 

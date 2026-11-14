@@ -4,7 +4,7 @@
 //// kernel's retained output; a released kernel's book is read from the file
 //// it saved beside its state.
 
-import albedo/harness/extensions/python/kernel.{type Kernel}
+import albedo/harness/kernel.{type Kernel}
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode

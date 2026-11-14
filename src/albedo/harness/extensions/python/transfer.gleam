@@ -1,6 +1,6 @@
 //// Saved cells and durable kernel outcomes; live kernel transport stays here.
 
-import albedo/harness/extensions/python/cells
+import albedo/harness/kernel/journal
 import albedo/transfer.{Excluded, Table}
 import gleam/list
 import gleam/result
@@ -46,6 +46,6 @@ fn images(
   db: sqlight.Connection,
   scope: transfer.Scope,
 ) -> Result(List(String), String) {
-  list.try_map(scope.sessions, cells.session_hashes(db, _))
+  list.try_map(scope.sessions, journal.session_hashes(db, _))
   |> result.map(fn(hashes) { list.flatten(hashes) |> list.unique })
 }

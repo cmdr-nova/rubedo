@@ -54,11 +54,10 @@ albedo@harness@extensions@paperclips@migrations@revision
 albedo@harness@extensions@paperclips@migrations@scope
 albedo@harness@extensions@paperclips@migrations@title
 albedo@harness@extensions@perplexity@search
-albedo@harness@extensions@python@cells
-albedo@harness@extensions@python@kernel
-albedo@harness@extensions@python@link
-albedo@harness@extensions@python@migrations@cell_images
-albedo@harness@extensions@python@migrations@kernel_links
+albedo@harness@kernel@journal
+albedo@harness@kernel
+albedo@harness@kernel@link
+albedo@harness@kernel@migrations@cell_images
 albedo@harness@extensions@remote@extension
 albedo@harness@extensions@rolling@extension
 albedo@harness@extensions@rolling@migrations@observation

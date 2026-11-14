@@ -2,7 +2,7 @@
 //// inspection runs in the HTTP request process after the projection returns.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/cell_storage
+import albedo/harness/kernel/cell_storage
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option}

@@ -3,9 +3,9 @@
 
 import albedo/daemon/images
 import albedo/daemon/store
-import albedo/harness/extensions/python/cells
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/migrations/cell_images
+import albedo/harness/kernel as python
+import albedo/harness/kernel/journal as cells
+import albedo/harness/kernel/migrations/cell_images
 import albedo/openai_api/types
 import gleam/dynamic
 import gleam/dynamic/decode

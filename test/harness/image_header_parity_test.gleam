@@ -8,7 +8,7 @@ import albedo/harness/sdk/image
 import albedo/openai_api/types
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import gleam/bit_array
 import gleam/int
 import gleam/json

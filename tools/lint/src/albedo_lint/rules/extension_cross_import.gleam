@@ -12,8 +12,6 @@ const public_modules = [
   "albedo/harness/extensions/lcm/core",
   "albedo/harness/extensions/lcm/graph",
   "albedo/harness/extensions/rolling/strategy",
-  "albedo/harness/extensions/python/jobs",
-  "albedo/harness/extensions/python/resources",
   "albedo/harness/extensions/memory/linked",
 ]
 

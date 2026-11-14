@@ -60,7 +60,15 @@ The allowed direct daemon imports are `albedo/daemon/store` and
 `albedo/daemon/http_api`. The allowed harness domain imports are `location`,
 `ssh`, `worktree`, `compaction`, `cache_ttl`, `capabilities`, `project_files`,
 `instruction_files`, `context_limits`, `links`, and `extension/selection`, each
-under `albedo/harness/`. Shared helpers outside the SDK are
+under `albedo/harness/`. Any extension may also import the core kernel modules
+[`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam), which owns live and
+saved job reads and fallback rules, and
+[`kernel/resources`](../src/albedo/harness/kernel/resources.gleam), which
+exposes the supported kernel resource types. Only the python extension may
+import [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam) and
+[`kernel/journal`](../src/albedo/harness/kernel/journal.gleam). The other kernel
+modules, such as link, launch, recovery, termination, and cell storage, stay
+private to core. Shared helpers outside the SDK are
 [`albedo/clock`](../src/albedo/clock.gleam),
 [`albedo/text_scalars`](../src/albedo/text_scalars.gleam), and
 [`albedo/actor_call`](../src/albedo/actor_call.gleam). Use supplied host or
@@ -261,10 +269,6 @@ not enable that extension or substitute for selection of a provider:
   compaction graph shared with persistent-agent. LCM remains its table owner.
 - [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
   owns the rolling strategy used by snapcompact's fallback.
-- [`python/jobs`](../src/albedo/harness/extensions/python/jobs.gleam) owns live
-  and saved job reads and fallback rules;
-  [`python/resources`](../src/albedo/harness/extensions/python/resources.gleam)
-  exposes the supported kernel resource types.
 - [`memory/linked`](../src/albedo/harness/extensions/memory/linked.gleam)
   exposes the memory operation used when linking workspaces.
 

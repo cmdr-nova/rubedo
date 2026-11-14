@@ -9,8 +9,8 @@
 import albedo/daemon/store
 import albedo/harness/extension/selection
 import albedo/harness/extensions
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel as python
+import albedo/harness/kernel/link
 import albedo/harness/runtime
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot

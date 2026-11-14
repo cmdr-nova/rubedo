@@ -4,7 +4,7 @@
 //// (`albedo_resources.py`); the daemon only knows who owns what.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/resources.{type Kernel}
+import albedo/harness/kernel/resources.{type Kernel}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json

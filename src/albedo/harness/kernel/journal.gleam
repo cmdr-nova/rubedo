@@ -2,7 +2,7 @@
 
 import albedo/cell_title
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/images
 import albedo/openai_api/types
@@ -453,7 +453,7 @@ pub fn saved_trace(storage: store.Store, id: String) -> Option(Dynamic) {
 }
 
 /// History captures retrieve the selected cells on their existing connection.
-/// A missing extension table is absence; a failed read or corrupt trace is an
+/// A missing journal table is absence; a failed read or corrupt trace is an
 /// error, so the caller cannot install an incomplete successful snapshot.
 pub fn traces_in(
   db: sqlight.Connection,

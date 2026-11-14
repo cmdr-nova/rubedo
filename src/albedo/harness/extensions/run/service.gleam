@@ -3,7 +3,7 @@
 //// job's output.
 
 import albedo/daemon/http_api as api
-import albedo/harness/extensions/python/jobs as job_book
+import albedo/harness/kernel/jobs as job_book
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension

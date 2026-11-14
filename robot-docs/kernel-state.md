@@ -3,7 +3,7 @@
 A kernel snapshot carries serializable namespace values and selected kernel
 state into a replacement. It is separate from the conversation projection
 described in [compaction](compaction.md).
-[`kernel.snapshot` and `kernel.restore`](../src/albedo/harness/extensions/python/kernel.gleam)
+[`kernel.snapshot` and `kernel.restore`](../src/albedo/harness/kernel.gleam)
 take a path and timeout and return a `Saved` report. A busy kernel answers
 `Busy`. A missing state file returns an `Invalid` error.
 

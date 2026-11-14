@@ -164,8 +164,7 @@ fn ensure(db: sqlight.Connection) -> Result(Nil, String) {
 pub fn create(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
-      // Embedded runtimes may boot kernels without installing the python
-      // extension that owns these tables.
+      // A store the runtime did not prepare may not have these tables yet.
       use _ <- result.try(ensure(db))
       use _ <- result.try(orphan_replaced(db, record.session))
       use _ <- result.try(forget_session(db, record.session))

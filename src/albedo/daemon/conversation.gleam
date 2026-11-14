@@ -14,9 +14,9 @@ import albedo/daemon/tool_results
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/cache_fade
-import albedo/harness/extensions/python/cell_storage
-import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/skills/catalog as skills
+import albedo/harness/kernel/cell_storage
+import albedo/harness/kernel/journal
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note

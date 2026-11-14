@@ -15,8 +15,8 @@ import albedo/daemon/usage
 import albedo/harness/cache_fade
 import albedo/harness/cache_ttl
 import albedo/harness/compaction
-import albedo/harness/extensions/python/cells as journal
-import albedo/harness/extensions/python/view as python_view
+import albedo/harness/kernel/journal
+import albedo/harness/kernel/result_view as python_view
 import albedo/harness/repetition
 import albedo/harness/runtime
 import albedo/harness/sdk/extension

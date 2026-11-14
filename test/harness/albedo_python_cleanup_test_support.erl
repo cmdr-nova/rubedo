@@ -10,7 +10,7 @@ cleanup_failures() ->
     ],
     lists:foreach(
         fun({Source, Copy}) ->
-            File = "src/albedo/harness/extensions/python/" ++ atom_to_list(Source) ++ ".erl",
+            File = "src/albedo/harness/kernel/" ++ atom_to_list(Source) ++ ".erl",
             {ok, Forms} = epp:parse_file(File, [], []),
             Renamed = [
                 case Form of
@@ -160,7 +160,7 @@ failed_fork() ->
             end
         ),
         recorded = erase(fork_identity),
-        3 = 'albedo@harness@extensions@python@launch':start(
+        3 = 'albedo@harness@kernel@launch':start(
             false,
             none,
             fun() -> unconfirmed end,

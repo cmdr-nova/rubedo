@@ -7,9 +7,10 @@ compositions, and Python kernels used by the daemon. The daemon's
 ## Startup and ownership
 
 [`runtime.start_with_config`](../src/albedo/harness/runtime.gleam) opens the
-store, installs extensions, and starts the runtime actor. The initializer has a
-60-second deadline. If installation fails, it closes the store. Extensions that
-fail installation can be quarantined. The runtime records and reports them.
+store, creates the [kernel's tables](kernel.md#ownership), installs extensions,
+and starts the runtime actor. The initializer has a 60-second deadline. If
+installation fails, it closes the store. Extensions that fail installation can
+be quarantined. The runtime records and reports them.
 
 A runtime session belongs to the store that created it. `execute` and `invoke`
 reject a session owned by another runtime. The runtime exposes installed and
@@ -208,3 +209,4 @@ native service ownership.
 - [Change guidance](contributing.md)
 - [Session attachment](sessions.md)
 - [Extensions](extensions.md)
+- [The detached kernel](kernel.md)

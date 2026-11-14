@@ -17,12 +17,12 @@ import albedo/harness/extensions/lcm/transfer as lcm_transfer
 import albedo/harness/extensions/memory/extension as memory
 import albedo/harness/extensions/paperclips/ledger as paperclips
 import albedo/harness/extensions/paperclips/transfer as paperclips_transfer
-import albedo/harness/extensions/python/cells
 import albedo/harness/extensions/python/transfer as python_transfer
 import albedo/harness/extensions/schedule/ledger as schedules
 import albedo/harness/extensions/schedule/transfer as schedule_transfer
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/transfer as work_transfer
+import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/tool

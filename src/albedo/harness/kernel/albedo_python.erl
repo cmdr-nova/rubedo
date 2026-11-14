@@ -137,7 +137,7 @@ cleanup_spare(Fields) ->
 
 warm_launch(S, Launch, Owner) ->
     Spec = maps:with([cwd, run_dir, modules, token], S),
-    'albedo@harness@extensions@python@launch':start(
+    'albedo@harness@kernel@launch':start(
         maps:get(fallback, S, false),
         maps:get(spare, S, none),
         fun() ->
@@ -580,7 +580,7 @@ unreachable(S = #{port := Port}, Parent, Ref, Reason) ->
 %% is gone is gone, a stopped one is unreachable, and a busy one is handed to
 %% the session as is, its hello still awaited on this connection.
 no_hello_at_attach(S, Parent, Ref) ->
-    case 'albedo@harness@extensions@python@recovery':no_hello(held_up(S)) of
+    case 'albedo@harness@kernel@recovery':no_hello(held_up(S)) of
         confirm_loss ->
             startup_fail(S, Parent, Ref, lost);
         retry_connection ->
@@ -1081,7 +1081,7 @@ loop(S0) ->
                     Identity -> {some, Identity}
                 end,
             case
-                'albedo@harness@extensions@python@recovery':accepts_timer(
+                'albedo@harness@kernel@recovery':accepts_timer(
                     {reattach_timer, Armed, Port =/= none}, Token
                 )
             of
@@ -1167,7 +1167,7 @@ recovery_place(_) -> remote.
 
 %% Start remote grace only once; subsequent bridge failures cannot extend it.
 lost_at(S) ->
-    GiveUp = 'albedo@harness@extensions@python@recovery':lost_at(
+    GiveUp = 'albedo@harness@kernel@recovery':lost_at(
         recovery_place(S),
         recovery_give_up(S),
         maps:get(grace, S, 0),
@@ -1183,7 +1183,7 @@ lost_at(S) ->
     }.
 
 backoff(S) ->
-    'albedo@harness@extensions@python@recovery':backoff(recovery_place(S), maps:get(retries, S)).
+    'albedo@harness@kernel@recovery':backoff(recovery_place(S), maps:get(retries, S)).
 
 recovery_give_up(S) ->
     case maps:get(give_up, S, none) of
@@ -1193,7 +1193,7 @@ recovery_give_up(S) ->
 
 reattach(S) ->
     case
-        'albedo@harness@extensions@python@recovery':reattach(
+        'albedo@harness@kernel@recovery':reattach(
             recovery_place(S),
             maps:get(retries, S),
             recovery_give_up(S),
@@ -1243,7 +1243,7 @@ attach_again(S = #{retries := Tries}) ->
 %% for on this connection without spending tries, since ending it would lose
 %% its computation. Reset is what replaces a kernel that never comes back.
 no_hello(S = #{port := Port}) ->
-    case 'albedo@harness@extensions@python@recovery':no_hello(held_up(S)) of
+    case 'albedo@harness@kernel@recovery':no_hello(held_up(S)) of
         confirm_loss ->
             close_port(Port),
             bridge_lost(S, ?GONE);
@@ -1258,7 +1258,7 @@ no_hello(S = #{port := Port}) ->
 %% there is not gone: macOS refuses a connect once a kernel that stopped
 %% accepting has a full backlog, which Linux does not refuse.
 gone(#{remote := none, target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
-    'albedo@harness@extensions@python@recovery':confirmed_gone(local, process_state(Pid) =/= gone);
+    'albedo@harness@kernel@recovery':confirmed_gone(local, process_state(Pid) =/= gone);
 gone(_) ->
     true.
 
@@ -1335,7 +1335,7 @@ await_hello(S) ->
     S.
 
 hello_deadline(S, Mode, Deadline) ->
-    'albedo@harness@extensions@python@recovery':hello_deadline(
+    'albedo@harness@kernel@recovery':hello_deadline(
         recovery_place(S),
         Mode =:= attach andalso not maps:get(greeted, S),
         maps:get(hello_by, S, Deadline),
@@ -2774,7 +2774,7 @@ termination_outcome(Expected, Verdicts) ->
         end,
         Verdicts
     ),
-    'albedo@harness@extensions@python@termination':assess(Expected, Observed).
+    'albedo@harness@kernel@termination':assess(Expected, Observed).
 
 %% Diagnostics are untrusted helper output too. A malformed explanation cannot
 %% turn a failed confirmation into a crashing cleanup owner.

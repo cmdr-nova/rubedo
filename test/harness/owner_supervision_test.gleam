@@ -3,7 +3,7 @@
 //// the two run side by side.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import gleam/erlang/process
 import gleam/int
 import gleeunit/should

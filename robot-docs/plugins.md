@@ -79,7 +79,9 @@ startup, migrations, settings, cleanup, and state transfer. `ServicePlugin`
 defines an admission policy and a body limit for its routes. `MigrationPlugin`
 distinguishes schema migrations from data migrations. `CleanPlugin` runs for
 installed extensions when a session is deleted, including extensions that are
-disabled. See [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
+disabled. See [extension.gleam](../src/albedo/harness/sdk/extension.gleam). The
+kernel's own tables, startup reconciliation, and session cleanup are not
+plugins. The [runtime owns them](kernel.md#ownership).
 
 Startup callbacks run after the schema transaction commits. The host does not
 roll back an earlier successful startup if a later startup or dependency check
@@ -159,3 +161,4 @@ not authorize requests or validate submitted domain values.
 - [Extensions](extensions.md)
 - [Commands](commands.md)
 - [Settings](settings.md)
+- [The detached kernel](kernel.md)

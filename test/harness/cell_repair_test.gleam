@@ -1,8 +1,8 @@
 //// Partial repairs require permission, and reused call IDs need distinct rows.
 //// Direct calls pin compile state and stored call identities independently of turns.
 
-import albedo/harness/extensions/python/cells
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
+import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import gleam/option.{Some}
 import gleam/string

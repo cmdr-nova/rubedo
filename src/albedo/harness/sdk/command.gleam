@@ -7,8 +7,8 @@
 //// inside that actor must never run a command: its state calls would deadlock
 //// against the actor it is running in.
 
-import albedo/harness/extensions/python/kernel
 import albedo/harness/extensions/skills/catalog as skills_catalog
+import albedo/harness/kernel
 import albedo/harness/sdk/host
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/queue

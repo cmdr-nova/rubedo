@@ -13,7 +13,7 @@ import albedo/daemon/session_deletion
 import albedo/daemon/session_namespace
 import albedo/daemon/state_expiry
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/runtime
 import gleam/int
 import gleam/io

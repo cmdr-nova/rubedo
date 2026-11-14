@@ -7,7 +7,7 @@
 
 import albedo/daemon/image_payloads
 import albedo/daemon/store
-import albedo/harness/extensions/python/cell_storage
+import albedo/harness/kernel/cell_storage
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode

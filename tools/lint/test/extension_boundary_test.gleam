@@ -62,6 +62,31 @@ pub fn main() {
   )
   check(
     root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/kernel/jobs\nimport albedo/harness/kernel/resources",
+    0,
+  )
+  check(
+    root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/link\nimport albedo/harness/kernel/jobs/private",
+    4,
+  )
+  let assert Ok(_) =
+    simplifile.create_directory_all(
+      root <> "/src/albedo/harness/extensions/python",
+    )
+  check(
+    root,
+    extension_harness_import.rule,
+    "python/imports.gleam",
+    "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/link",
+    1,
+  )
+  check(
+    root,
     extension_cross_import.rule,
     "alpha/imports.gleam",
     "import albedo/harness/extensions/beta/helper",
@@ -78,7 +103,7 @@ pub fn main() {
     root,
     extension_cross_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/extensions/models/catalogue\nimport albedo/harness/extensions/lcm/core\nimport albedo/harness/extensions/lcm/graph\nimport albedo/harness/extensions/rolling/strategy\nimport albedo/harness/extensions/python/jobs\nimport albedo/harness/extensions/python/resources\nimport albedo/harness/extensions/memory/linked",
+    "import albedo/harness/extensions/models/catalogue\nimport albedo/harness/extensions/lcm/core\nimport albedo/harness/extensions/lcm/graph\nimport albedo/harness/extensions/rolling/strategy\nimport albedo/harness/extensions/memory/linked",
     0,
   )
   check(

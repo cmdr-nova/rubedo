@@ -2,7 +2,7 @@
 //// Kernel-level supervision: owned process groups, quota accounting, verified stops.
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import gleam/int
 import gleeunit/should
 import harness/kernel_fixture

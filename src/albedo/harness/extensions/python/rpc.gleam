@@ -1,6 +1,6 @@
 import albedo/daemon/store
-import albedo/harness/extensions/python/cells as journal
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
+import albedo/harness/kernel/journal
 import albedo/harness/sdk/command
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc

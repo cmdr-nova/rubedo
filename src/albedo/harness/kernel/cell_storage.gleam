@@ -1,6 +1,6 @@
-//// The SQL the rest of the daemon runs on the python extension's `cells` and
+//// The SQL the rest of the daemon runs on the cell journal's `cells` and
 //// `cell_traces` tables: storage accounting, session deletion and image
-//// release. Nothing outside this extension names those tables.
+//// release. Nothing outside the kernel names those tables.
 
 import albedo/daemon/store
 import gleam/dynamic/decode

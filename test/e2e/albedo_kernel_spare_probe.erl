@@ -17,7 +17,7 @@ run_json(Id, Cwd, ChangedBundle) ->
             ok = file:write_file(PathToChange, <<"\n# changed after spare import\n">>, [append])
     end,
     Start = erlang:monotonic_time(microsecond),
-    {ok, {Kernel, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
+    {ok, {Kernel, _}} = 'albedo@harness@kernel':open_with_spare(
         Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}
     ),
     AdoptUs = erlang:monotonic_time(microsecond) - Start,
@@ -30,14 +30,14 @@ run_json(Id, Cwd, ChangedBundle) ->
             <<"import fractions\nanswer=7\nrows=[1,2,3]\ndef helper(x):\n    return fractions.Fraction(x,answer)\nprint('defined')">>
         ),
         Path = <<Cwd/binary, "/namespace.state">>,
-        {ok, _} = 'albedo@harness@extensions@python@kernel':snapshot(Kernel, Path, 5000),
+        {ok, _} = 'albedo@harness@kernel':snapshot(Kernel, Path, 5000),
         {ok, nil} = albedo_python:stop(Kernel),
         {ok, Spare2} = albedo_python:start_spare(Owner),
-        {ok, {Restored, _}} = 'albedo@harness@extensions@python@kernel':open_with_spare(
+        {ok, {Restored, _}} = 'albedo@harness@kernel':open_with_spare(
             Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}
         ),
         try
-            {ok, _} = 'albedo@harness@extensions@python@kernel':restore(Restored, Path, 5000),
+            {ok, _} = 'albedo@harness@kernel':restore(Restored, Path, 5000),
             Recalled = execute(
                 Restored,
                 <<"recall">>,
@@ -69,9 +69,9 @@ replace_json(Id) ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
     {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
-    {some, Record} = 'albedo@harness@extensions@python@link':find(Ledger, Id),
+    {some, Record} = 'albedo@harness@kernel@link':find(Ledger, Id),
     Replacement = setelement(3, Record, <<"replacement">>),
-    {ok, nil} = 'albedo@harness@extensions@python@link':create(Ledger, Replacement),
+    {ok, nil} = 'albedo@harness@kernel@link':create(Ledger, Replacement),
     json:encode(#{replaced => true}).
 
 %% A spare that cannot be stopped fails the open, and the kernel the open
@@ -84,7 +84,7 @@ stop_failure_json(Id, Cwd) ->
     Before = kernel_owners(),
     Watcher = spawn_link(fun() -> watch_owners(Before, []) end),
     Stuck = spawn(fun() -> stuck_spare() end),
-    Opened = 'albedo@harness@extensions@python@kernel':open_with_spare(
+    Opened = 'albedo@harness@kernel':open_with_spare(
         Ledger, Id, Cwd, Host, [<<"run">>], {some, {spare, Stuck}}
     ),
     Watcher ! {done, self()},

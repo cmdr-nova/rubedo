@@ -3,7 +3,7 @@
 
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels

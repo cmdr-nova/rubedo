@@ -53,8 +53,8 @@ import albedo/daemon/usage
 import albedo/harness/cache_fade
 import albedo/harness/compaction
 import albedo/harness/extension/selection
-import albedo/harness/extensions/python/kernel as python
-import albedo/harness/extensions/python/link
+import albedo/harness/kernel as python
+import albedo/harness/kernel/link
 import albedo/harness/location
 import albedo/harness/loop
 import albedo/harness/runtime

@@ -4,7 +4,7 @@
 
 import albedo/harness/extensions/imagegen/extension as imagegen_extension
 import albedo/harness/extensions/python/extension as python_extension
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/imagegen

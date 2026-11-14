@@ -5,8 +5,8 @@ import albedo/daemon/events as view
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/turn
-import albedo/harness/extensions/python/cells as journal
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
+import albedo/harness/kernel/journal
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state

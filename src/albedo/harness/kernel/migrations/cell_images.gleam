@@ -3,7 +3,7 @@
 import albedo/harness/sdk/file
 
 import albedo/daemon/store
-import albedo/harness/extensions/python/kernel as python
+import albedo/harness/kernel as python
 import albedo/harness/sdk/images
 import gleam/dynamic/decode
 import gleam/list

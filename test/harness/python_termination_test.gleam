@@ -1,7 +1,7 @@
 //// Incomplete native verdicts must retain cleanup ownership. E2E cannot make
 //// the signal helper return a partial response or duplicate a target identity.
 
-import albedo/harness/extensions/python/termination
+import albedo/harness/kernel/termination
 
 pub fn missing_group_confirmation_retains_cleanup_test() -> Nil {
   let assert termination.UnconfirmedCleanup(_) =
