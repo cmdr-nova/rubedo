@@ -1,23 +1,33 @@
 //// A finished job or cell's notice as the kernel posts it: under a key the
 //// kernel chose, so it can withdraw the notice by that key once the result is
 //// read. Both the `jobs` and the `cells` routes take this shape.
+////
+//// A kernel started before notice keys existed outlives a daemon upgrade and
+//// still speaks the older protocol: it sends no key, keeps the key the daemon
+//// answers, withdraws by `ids`, and asks which of those still wait.
 
+import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/result
 
 /// `{key, display, text}` as an input from `origin` to `session`, read once
-/// the running turn ends.
+/// the running turn ends. A notice without a key gets a fresh one.
 pub fn posted_decoder(
   session: String,
   origin: String,
 ) -> decode.Decoder(input.Input) {
-  use key <- decode.field("key", decode.string)
+  use key <- decode.optional_field("key", "", decode.string)
   use display <- decode.field("display", decode.string)
   use text <- decode.field("text", decode.string)
+  let key = case key {
+    "" -> mail.new_id()
+    _ -> key
+  }
   decode.success(input.Input(
     session,
     input.Daemon(origin),
@@ -29,8 +39,23 @@ pub fn posted_decoder(
   ))
 }
 
+/// Posts a decoded notice and answers its key.
+pub fn post(db: store.Store, notice: input.Input) -> Result(json.Json, String) {
+  use _ <- result.map(
+    input.post(db, notice) |> result.map_error(input.refused_text),
+  )
+  case notice.key {
+    input.Once(key) | input.Latest(key) -> json.string(key)
+    input.Unkeyed -> json.null()
+  }
+}
+
+/// `{keys}`, or `{ids}` from a kernel that predates keys.
 pub fn keys_decoder() -> decode.Decoder(List(String)) {
-  decode.field("keys", decode.list(decode.string), decode.success)
+  let keys = decode.list(decode.string)
+  decode.one_of(decode.field("keys", keys, decode.success), [
+    decode.field("ids", keys, decode.success),
+  ])
 }
 
 /// Withdraws the notices posted under `keys` that still wait.
@@ -42,4 +67,14 @@ pub fn withdraw(
   list.try_each(keys, fn(key) {
     input.withdraw(db, session, key) |> result.replace(Nil)
   })
+}
+
+/// Which of `keys` still wait, for a kernel that predates keys and asks.
+pub fn waiting(
+  db: store.Store,
+  session: String,
+  keys: List(String),
+) -> Result(json.Json, String) {
+  mail.still_waiting(db, session, keys)
+  |> result.map(json.array(_, json.string))
 }

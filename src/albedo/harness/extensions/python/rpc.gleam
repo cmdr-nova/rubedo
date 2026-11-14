@@ -1,7 +1,6 @@
 import albedo/daemon/store
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
-import albedo/harness/sdk/input
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import gleam/dynamic
@@ -38,13 +37,15 @@ pub fn handle(
             args,
             notice.posted_decoder(session, "cell"),
           ))
-          input.post(store, posted)
-          |> result.replace(json.null())
-          |> result.map_error(input.refused_text)
+          notice.post(store, posted)
         }
         "cells.withdraw" -> {
           use keys <- result.try(parse(args, notice.keys_decoder()))
           notice.withdraw(store, session, keys) |> result.replace(json.null())
+        }
+        "cells.waiting" -> {
+          use keys <- result.try(parse(args, notice.keys_decoder()))
+          notice.waiting(store, session, keys)
         }
         "cells.list" -> {
           let limit =

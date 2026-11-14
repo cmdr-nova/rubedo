@@ -7,7 +7,6 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Data}
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
-import albedo/harness/sdk/input
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
@@ -61,10 +60,10 @@ fn command() -> command.Command {
   )
 }
 
-/// The kernel's notice route: a finished background job whose result nobody
-/// read posts a notice under the kernel's own key; the notice waits for a
-/// running turn to end, so the model never polls for completion. The kernel
-/// withdraws it by that key once the result is read.
+/// The kernel's notice route (`sdk/notice`): a finished background job whose
+/// result nobody read posts a notice under the kernel's own key; the notice
+/// waits for a running turn to end, so the model never polls for completion.
+/// The kernel withdraws it by that key once the result is read.
 fn route(
   store: store.Store,
   session: String,
@@ -75,11 +74,8 @@ fn route(
     "jobs.completed" ->
       case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {
         Ok(posted) ->
-          input.post(store, posted)
-          |> result.replace(json.null())
-          |> result.map_error(fn(refused) {
-            #("unavailable", input.refused_text(refused))
-          })
+          notice.post(store, posted)
+          |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
     "jobs.withdraw" ->
@@ -87,6 +83,13 @@ fn route(
         Ok(keys) ->
           notice.withdraw(store, session, keys)
           |> result.replace(json.null())
+          |> result.map_error(fn(reason) { #("unavailable", reason) })
+        Error(_) -> Error(#("invalid", "invalid notice keys"))
+      }
+    "jobs.waiting" ->
+      case rpc.args(args, notice.keys_decoder(), Nil) {
+        Ok(keys) ->
+          notice.waiting(store, session, keys)
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid notice keys"))
       }

@@ -154,6 +154,14 @@ cell awaits `albedo_notices.settle` before it reports its result, so a notice
 the cell made old news is withdrawn before the turn can end. The kernel never
 learns row ids and never polls.
 
+A kernel started before notice keys outlives a daemon upgrade and keeps the
+older protocol until it is replaced: it sends no key, keeps the key the route
+answers, withdraws by `ids`, and asks `jobs.waiting` or `cells.waiting` which
+still wait. The routes accept all of it, so a job or cell that finishes across
+an upgrade still reports. A kernel that is upgraded to the new bundle loses the
+old one's watchers, so a notice it posted may still start a turn after its
+result was read.
+
 The kernel's own notice (variables restored or lost, a restart) is a note from
 `kernel` posted under `Latest("kernel-notice")`
 (`session_namespace.set_notice`), so a newer notice replaces one no turn has
