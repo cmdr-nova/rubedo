@@ -6989,6 +6989,74 @@ paths:
       description:
         External OpenAI envelope. Bearer required unless operator explicitly
         configured anonymous loopback access.
+  /extensions/proxy/v1/models/{id}:
+    get:
+      operationId: getProxyModel
+      summary: Read one saved-profile OpenAI model and its efforts
+      tags:
+        - proxy
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyModel'
+        '400':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+        '401':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+        '403':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+        '404':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+        '405':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+        '406':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+        '503':
+          description: OpenAI proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyError'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description:
+            A `<profile>/<model>` id; its slash may be sent unescaped.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 577
+      description:
+        External OpenAI envelope. Bearer required unless operator explicitly
+        configured anonymous loopback access.
   /extensions/proxy/v1/chat/completions:
     post:
       operationId: createProxyCompletion
@@ -18113,21 +18181,7 @@ components:
         data:
           type: array
           items:
-            type: object
-            properties:
-              id:
-                type: string
-                minLength: 1
-                maxLength: 577
-              object:
-                const: model
-              created:
-                $ref: '#/components/schemas/Counter'
-              owned_by:
-                type: string
-                maxLength: 256
-            required: [id, object, created, owned_by]
-            additionalProperties: false
+            $ref: '#/components/schemas/ProxyModel'
         errors:
           type: array
           items:
@@ -18142,6 +18196,29 @@ components:
             additionalProperties: false
           maxItems: 200
       required: [object, data]
+      additionalProperties: false
+    ProxyModel:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 577
+        object:
+          const: model
+        created:
+          $ref: '#/components/schemas/Counter'
+        owned_by:
+          type: string
+          maxLength: 256
+        efforts:
+          description:
+            Nonstandard. Reasoning efforts the model takes; empty when it takes
+            none.
+          type: array
+          items:
+            type: string
+      required: [id, object, created, owned_by, efforts]
       additionalProperties: false
     AdmissionProblem:
       type: object

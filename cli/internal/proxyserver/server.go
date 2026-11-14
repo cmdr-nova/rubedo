@@ -1,4 +1,4 @@
-// Package proxyserver forwards only the proxy extension's two public routes.
+// Package proxyserver forwards only the proxy extension's public routes.
 package proxyserver
 
 import (
@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"albedo/cli/internal/config"
@@ -144,7 +146,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(response, "host, origin or network is not allowed", http.StatusForbidden)
 		return
 	}
-	if r.URL.EscapedPath() != r.URL.Path || (r.URL.Path != "/v1/models" && r.URL.Path != "/v1/chat/completions") {
+	if r.URL.EscapedPath() != r.URL.Path || !public(r.URL.Path) {
 		http.NotFound(response, r)
 		return
 	}
@@ -182,6 +184,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	s.proxy.ServeHTTP(response, r)
+}
+
+// public reports whether a path is the model list, one model's entry, or chat
+// completions; a model id may contain slashes but no dot segments.
+func public(route string) bool {
+	switch {
+	case route == "/v1/models", route == "/v1/chat/completions":
+		return true
+	case strings.HasPrefix(route, "/v1/models/"):
+		return path.Clean(route) == route
+	}
+	return false
 }
 
 type statusWriter struct {

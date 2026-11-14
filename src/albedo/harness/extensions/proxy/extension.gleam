@@ -26,6 +26,7 @@ import gleam/otp/actor
 import gleam/result
 import gleam/string
 import gleam/string_tree
+import gleam/uri
 import mist
 
 pub fn extension() -> extension.Extension {
@@ -46,7 +47,7 @@ fn admission(path: List(String), method: Method) -> extension.Admission {
     False -> extension.DaemonToken
   }
   case method, path {
-    Get, ["v1", "models"] -> extension.RelayAdmission(authorization, 65_536)
+    Get, ["v1", "models", ..] -> extension.RelayAdmission(authorization, 65_536)
     Post, ["v1", "chat", "completions"] ->
       extension.RelayAdmission(authorization, 32_000_000)
     _, _ -> extension.Admission(extension.DaemonToken, 65_536)
@@ -81,6 +82,11 @@ fn dispatch(
         Ok(value) -> respond(200, value)
         Error(message) -> respond(503, chat.error(message))
       }
+    Get, ["v1", "models", first, ..rest] ->
+      case lookup(daemon, string.join([first, ..rest], "/")) {
+        Ok(value) -> respond(200, value)
+        Error(message) -> respond(404, chat.error(message))
+      }
     Post, ["v1", "chat", "completions"] ->
       case
         http_api.json_body(req)
@@ -102,7 +108,7 @@ fn dispatch(
             Ok(completion) -> complete(daemon, live, completion)
           }
       }
-    _, ["v1", "models"] | _, ["v1", "chat", "completions"] ->
+    _, ["v1", "models", ..] | _, ["v1", "chat", "completions"] ->
       respond(405, chat.error("method not allowed"))
     _, _ -> respond(404, chat.error("no such proxy route"))
   }
@@ -113,7 +119,8 @@ fn dispatch(
 /// lists its provider's catalog, or its saved model until one is cached.
 ///
 /// Listing only helps clients choose: any `<profile>/<model>` is requested
-/// as given. Profiles that cannot be used are named under a nonstandard
+/// as given. Each entry names the efforts its model takes under a
+/// nonstandard `efforts` field. Profiles that cannot be used are named under a nonstandard
 /// `errors` field, which clients ignore, instead of failing the list.
 fn models(daemon: extension.Daemon) -> Result(Json, String) {
   use available <- result.try(configuration.profiles(daemon.home))
@@ -132,23 +139,11 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
         [] -> [profile.model]
         models -> models
       }
-      |> list.map(fn(model) {
-        #(profile.name <> "/" <> model, profile.extension)
-      })
+      |> list.map(entry(daemon, profile, _))
     })
   let fields = [
     #("object", json.string("list")),
-    #(
-      "data",
-      json.array(ids, fn(pair) {
-        json.object([
-          #("id", json.string(pair.0)),
-          #("object", json.string("model")),
-          #("created", json.int(0)),
-          #("owned_by", json.string(pair.1)),
-        ])
-      }),
-    ),
+    #("data", json.preprocessed_array(ids)),
   ]
   Ok(
     json.object(case errors {
@@ -167,6 +162,35 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
         ])
     }),
   )
+}
+
+/// The listing's entry for one `<profile>/<model>` id, or for a bare profile
+/// name its saved model, whether or not the catalog lists the model.
+fn lookup(daemon: extension.Daemon, id: String) -> Result(Json, String) {
+  let id = uri.percent_decode(id) |> result.unwrap(id)
+  let #(name, model) = string.split_once(id, "/") |> result.unwrap(#(id, ""))
+  use profile <- result.map(
+    configuration.named(daemon.home, name)
+    |> result.replace_error("unknown model " <> id),
+  )
+  entry(daemon, profile, case model {
+    "" -> profile.model
+    model -> model
+  })
+}
+
+fn entry(
+  daemon: extension.Daemon,
+  profile: configuration.Provider,
+  model: String,
+) -> Json {
+  json.object([
+    #("id", json.string(profile.name <> "/" <> model)),
+    #("object", json.string("model")),
+    #("created", json.int(0)),
+    #("owned_by", json.string(profile.extension)),
+    #("efforts", json.array(daemon.efforts(profile.name, model), json.string)),
+  ])
 }
 
 fn endpoint(

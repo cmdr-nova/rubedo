@@ -1996,6 +1996,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/proxy/v1/models/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one saved-profile OpenAI model and its efforts
+         * @description External OpenAI envelope. Bearer required unless operator explicitly configured anonymous loopback access.
+         */
+        get: operations["getProxyModel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/proxy/v1/chat/completions": {
         parameters: {
             query?: never;
@@ -6397,17 +6417,20 @@ export interface components {
         ProxyModels: {
             /** @constant */
             object: "list";
-            data: {
-                id: string;
-                /** @constant */
-                object: "model";
-                created: components["schemas"]["Counter"];
-                owned_by: string;
-            }[];
+            data: components["schemas"]["ProxyModel"][];
             errors?: {
                 profile: components["schemas"]["ID"];
                 message: string;
             }[];
+        };
+        ProxyModel: {
+            id: string;
+            /** @constant */
+            object: "model";
+            created: components["schemas"]["Counter"];
+            owned_by: string;
+            /** @description Nonstandard. Reasoning efforts the model takes; empty when it takes none. */
+            efforts: string[];
         };
         AdmissionProblem: {
             /** @constant */
@@ -11265,6 +11288,92 @@ export interface operations {
             };
             /** @description OpenAI proxy error. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            406: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+        };
+    };
+    getProxyModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A `<profile>/<model>` id; its slash may be sent unescaped. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyModel"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+            /** @description OpenAI proxy error. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -2698,14 +2698,20 @@ type ProxyMessage struct {
 	ToolCalls        []ProxyToolCall `json:"tool_calls,omitempty"`
 }
 
+// ProxyModel defines model for ProxyModel.
+type ProxyModel struct {
+	Created Counter `json:"created"`
+
+	// Efforts Nonstandard. Reasoning efforts the model takes; empty when it takes none.
+	Efforts []string `json:"efforts"`
+	ID      string   `json:"id"`
+	Object  string   `json:"object"`
+	OwnedBy string   `json:"owned_by"`
+}
+
 // ProxyModels defines model for ProxyModels.
 type ProxyModels struct {
-	Data []struct {
-		Created Counter `json:"created"`
-		ID      string  `json:"id"`
-		Object  string  `json:"object"`
-		OwnedBy string  `json:"owned_by"`
-	} `json:"data"`
+	Data   []ProxyModel `json:"data"`
 	Errors []struct {
 		Message string `json:"message"`
 
@@ -5888,6 +5894,13 @@ type ClientInterface interface {
 	// Corresponds with GET /extensions/proxy/v1/models (the `ListProxyModels` operationId).
 	ListProxyModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetProxyModel Read one saved-profile OpenAI model and its efforts
+	//
+	// External OpenAI envelope. Bearer required unless operator explicitly configured anonymous loopback access.
+	//
+	// Corresponds with GET /extensions/proxy/v1/models/{id} (the `GetProxyModel` operationId).
+	GetProxyModel(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListJobs Read bounded live job observations and the jobs page
 	//
 	// Corresponds with GET /extensions/run/sessions/{session_id}/jobs (the `ListJobs` operationId).
@@ -8134,6 +8147,23 @@ func (c *Client) CreateProxyCompletion(ctx context.Context, body CreateProxyComp
 // Corresponds with GET /extensions/proxy/v1/models (the `ListProxyModels` operationId).
 func (c *Client) ListProxyModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListProxyModelsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetProxyModel Read one saved-profile OpenAI model and its efforts
+//
+// External OpenAI envelope. Bearer required unless operator explicitly configured anonymous loopback access.
+//
+// Corresponds with GET /extensions/proxy/v1/models/{id} (the `GetProxyModel` operationId).
+func (c *Client) GetProxyModel(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProxyModelRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -12735,6 +12765,40 @@ func NewListProxyModelsRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := fmt.Sprintf("/extensions/proxy/v1/models")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetProxyModelRequest constructs an http.Request for the GetProxyModel method
+func NewGetProxyModelRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/proxy/v1/models/%s", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}

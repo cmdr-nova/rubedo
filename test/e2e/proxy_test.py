@@ -357,6 +357,31 @@ class ProxyTests(unittest.TestCase):
             self.app.restart()
             self.base = self.app.base + "/extensions/proxy/v1"
 
+    def get_model(self, id):
+        return urllib.request.urlopen(
+            urllib.request.Request(
+                self.base + "/models/" + id,
+                headers={"Authorization": "Bearer " + self.app.connection["token"]},
+            ),
+            timeout=10,
+        )
+
+    def test_listing_and_lookup_name_each_models_efforts(self):
+        with self.get_models() as response:
+            listed = {model["id"]: model for model in json.load(response)["data"]}
+        think = listed[f"{self.think}/m-think"]
+        self.assertEqual(think["efforts"], ["none", "low", "high"])
+        self.assertEqual(listed[f"{self.chat}/m-chat"]["efforts"], [])
+        for id in (f"{self.think}/m-think", f"{self.think}%2Fm-think", self.think):
+            with self.subTest(id=id), self.get_model(id) as response:
+                self.assertEqual(json.load(response), think)
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.get_model("missing/m-think")
+        self.assertEqual(rejected.exception.code, 404)
+        self.assertIn(
+            "unknown model", json.load(rejected.exception)["error"]["message"]
+        )
+
     def test_an_effort_the_model_does_not_take_is_refused_before_the_provider(self):
         for model, effort, accepted in (
             (self.think, "medium", "available: none, low, high"),

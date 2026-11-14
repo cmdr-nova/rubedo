@@ -122,7 +122,10 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	if code, body := proxyCall(t, record.URL, "GET", "/v1/models", key, ""); code != 200 || !strings.Contains(body, profile+"/fixture-model") {
 		t.Fatalf("models: %d %s", code, body)
 	}
-	for _, path := range []string{"/server", "/api/settings", "/extensions/proxy/v1/models", "/v1/models/../settings", "/v1/%6dodels"} {
+	if code, body := proxyCall(t, record.URL, "GET", "/v1/models/"+profile+"/fixture-model", key, ""); code != 200 || !strings.Contains(body, `"efforts":`) {
+		t.Fatalf("model: %d %s", code, body)
+	}
+	for _, path := range []string{"/server", "/api/settings", "/extensions/proxy/v1/models", "/v1/models/../settings", "/v1/models/a/./b", "/v1/%6dodels"} {
 		if code, _ := proxyCall(t, record.URL, "GET", path, key, ""); code != 404 {
 			t.Errorf("non-proxy route %s: %d", path, code)
 		}

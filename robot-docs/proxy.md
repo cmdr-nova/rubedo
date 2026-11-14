@@ -8,7 +8,8 @@ lookup.
 ## Endpoint
 
 The [proxy extension](../src/albedo/harness/extensions/proxy/extension.gleam)
-admits `GET /extensions/proxy/v1/models` and
+admits `GET /extensions/proxy/v1/models`,
+`GET /extensions/proxy/v1/models/{id}`, and
 `POST /extensions/proxy/v1/chat/completions`. The default admission requires the
 daemon token. If `ALBEDO_PROXY_ALLOW_ANONYMOUS` is exactly `1`, these routes use
 local access instead, as defined by
@@ -17,7 +18,14 @@ local access instead, as defined by
 The models response names entries as `<profile>/<model>`. A profile with a
 custom endpoint lists its saved model. Other profiles use the provider catalog
 when available and otherwise list the saved model. The response can include a
-nonstandard `errors` field for unusable profiles.
+nonstandard `errors` field for unusable profiles. Each entry carries a
+nonstandard `efforts` field: the reasoning efforts its model takes, the list a
+chat request's effort is checked against, empty for a model that takes none.
+
+`GET /extensions/proxy/v1/models/{id}` returns the same entry for one
+`<profile>/<model>` id, such as `claude/claude-haiku-5-5`; the slash may be sent
+as is or as `%2F`. A bare profile name stands for its saved model. The model
+need not be listed, as for chat requests; an unknown profile returns 404.
 
 ## Translation
 
