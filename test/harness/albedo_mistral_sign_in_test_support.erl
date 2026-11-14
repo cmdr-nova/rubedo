@@ -156,7 +156,7 @@ cancellation() ->
         Id = albedo_oauth_test_support:identity(),
         try
             {ok, _} = albedo_oauth:start_identified(
-                Home, Id, <<"mistral">>, {some, Login}, <<"{}">>
+                Home, Id, <<"mistral">>, {some, Login}, none, <<"{}">>
             ),
             Worker =
                 receive

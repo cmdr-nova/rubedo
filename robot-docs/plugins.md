@@ -123,7 +123,9 @@ fails. Extensions own the lifetime of long-lived startup resources.
 ## Provider account and profile contributions
 
 Core reaches these provider contracts through the installed extensions, enabled
-or not. Do not import a provider extension from core to reach the same behavior.
+or not. A quarantined extension contributes nothing, so its accounts are not
+polled for quota. Do not import a provider extension from core to reach the same
+behavior.
 
 - `QuotaPlugin` contributes a
   [`usage_feed.Source`](../src/albedo/harness/sdk/usage_feed.gleam). `accounts`
@@ -157,6 +159,23 @@ native code. Follow the
 [typed update contract](settings.md#typed-extension-updates) for encoder
 overlays, pure callbacks, defaults, and failure behavior. Credentials and
 multi-document mutations retain specialized owners.
+
+## MCP settings and editor probes
+
+`McpServersPlugin` supplies an
+[`McpServers`](../src/albedo/harness/sdk/extension.gleam) record for the
+daemon's `mcp` settings group and for ACP overlays. `names` lists configured
+server names. `validate` checks one server's saved definition and secrets
+without resolving environment references or starting anything. `check` starts an
+enabled server once and closes it. `signed_out` drops the tokens from a saved
+OAuth record. `EditorMcpPlugin` contributes `probe`, which starts an editor's
+candidate servers once and returns their catalogues without publishing them.
+
+The daemon looks these up with `extension.mcp_servers` and
+`extension.editor_mcp_probe` over the installed extensions, so a disabled MCP
+extension still answers. A quarantined one does not. The first contribution in
+registry order wins. See [MCP](mcp.md#configure-servers) and
+[ACP](acp.md#mcp-overlays) for what happens when none is installed.
 
 ## HTTP services
 

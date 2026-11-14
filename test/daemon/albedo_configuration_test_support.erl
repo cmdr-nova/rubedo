@@ -171,7 +171,8 @@ patch(Home, Tag, Change) ->
         [],
         fun(_) -> error(unused_resolver) end,
         fun(_, _) -> error(unused_defaults) end,
-        []
+        [],
+        none
     ).
 
 document_bytes(Home) ->

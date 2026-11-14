@@ -579,7 +579,7 @@ pub fn summaries(
             extension.CyberAccessPlugin(_) -> "cyber_access"
             extension.CyberCatalogPlugin(_) -> "cyber_access"
             extension.LoginPlugin(_) -> "login"
-            extension.LoginResolverPlugin(_) -> "login"
+            extension.LoginResolverPlugin(..) -> "login"
             extension.ServicePlugin(_) -> "service"
             extension.StartupPlugin(_) -> "startup"
             extension.GlancePlugin(..) -> "glance"
@@ -596,6 +596,8 @@ pub fn summaries(
             extension.KeyEnvironmentPlugin(_) -> "key_environment"
             extension.FollowPlugin(_) -> "follow"
             extension.SchedulePlugin(_) -> "schedule"
+            extension.McpServersPlugin(_) -> "mcp_servers"
+            extension.EditorMcpPlugin(_) -> "editor_mcp"
           }
         }),
         None,

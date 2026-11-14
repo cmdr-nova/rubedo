@@ -7,7 +7,7 @@
 -export([
     callback_issuer/0,
     wait_for_input/1,
-    start_identified/5,
+    start_identified/6,
     get_identified/3,
     input_identified/5,
     cancel_identified/3
@@ -20,8 +20,9 @@
 
 %% Login is the Gleam oauth.Login record:
 %% {login, Provider, Label, Detail, Kind, Store, {callback, Host, Port, Path, Fixed}, Authorize, Exchange, Account, Terms}
-start_identified(Home, Id, Provider, Login, Intent) ->
-    http_call({create_identified, Home, Id, Provider, Login, Intent}).
+%% Keep is the Gleam Option(oauth.Keep): none stores a provider account.
+start_identified(Home, Id, Provider, Login, Keep, Intent) ->
+    http_call({create_identified, Home, Id, Provider, Login, Keep, Intent}).
 get_identified(Home, Id, Logins) -> http_call({get_identified, Home, Id, Logins}).
 input_identified(Home, Id, Match, Text, Logins) ->
     http_call({input_identified, Home, Id, Match, Text, Logins}).
@@ -73,9 +74,10 @@ owner() ->
 
 owner_loop(Flows) ->
     receive
-        {From, Ref, {create_identified, Home, Id, Provider, Login, Intent}} ->
+        {From, Ref, {create_identified, Home, Id, Provider, Login, Keep, Intent}} ->
             {Reply, Next} = http_guard(
-                fun() -> create_identified(Home, Id, Provider, Login, Intent, Flows) end, Flows
+                fun() -> create_identified(Home, Id, Provider, Login, Keep, Intent, Flows) end,
+                Flows
             ),
             From ! {Ref, Reply},
             owner_loop(Next);
@@ -142,9 +144,10 @@ owner_loop(Flows) ->
             ),
             From ! {Ref, Reply},
             owner_loop(Next);
-        {From, Ref, {identified_store, Id, Home, Store, Credential, Account}} ->
+        {From, Ref, {identified_store, Id, Home, Store, Credential, Account, Keep}} ->
             {Reply, Next} = http_guard(
-                fun() -> store_identified(Id, Home, Store, Credential, Account, Flows) end, Flows
+                fun() -> store_identified(Id, Home, Store, Credential, Account, Keep, Flows) end,
+                Flows
             ),
             From ! {Ref, Reply},
             owner_loop(Next);
@@ -671,7 +674,7 @@ prune_records(Records) ->
         Records
     ).
 
-create_identified(Home, Id, Provider, Login0, Intent, Flows) ->
+create_identified(Home, Id, Provider, Login0, Keep, Intent, Flows) ->
     Decision = locked(Home, fun() ->
         All = records(Home),
         Current = prune_records(All),
@@ -743,7 +746,7 @@ create_identified(Home, Id, Provider, Login0, Intent, Flows) ->
         {new, Flow, Login} ->
             Owner = self(),
             Save = fun(Store, Credential, Account) ->
-                owner_store(Owner, Id, Home, Store, Credential, Account)
+                owner_store(Owner, Id, Home, Store, Credential, Account, Keep)
             end,
             Pid = spawn(fun() -> run_flow(Owner, Id, Login, Save) end),
             erlang:monitor(process, Pid),
@@ -866,9 +869,9 @@ identified_flow(Home, Id, _Logins, Flows) ->
             false -> Flows
         end}.
 
-owner_store(Owner, Id, Home, Store, Credential, Account) ->
+owner_store(Owner, Id, Home, Store, Credential, Account, Keep) ->
     Ref = erlang:monitor(process, Owner),
-    Owner ! {self(), Ref, {identified_store, Id, Home, Store, Credential, Account}},
+    Owner ! {self(), Ref, {identified_store, Id, Home, Store, Credential, Account, Keep}},
     receive
         {Ref, {ok, Value}} ->
             erlang:demonitor(Ref, [flush]),
@@ -883,7 +886,7 @@ owner_store(Owner, Id, Home, Store, Credential, Account) ->
         {error, <<"Provider account storage timed out.">>}
     end.
 
-store_identified(Id, Home, Store, Credential0, Account, Flows) ->
+store_identified(Id, Home, Store, Credential0, Account, Keep, Flows) ->
     #{Id := #{home := Home} = Active} = Flows,
     Completed = locked(Home, fun() ->
         Records = records(Home),
@@ -900,7 +903,7 @@ store_identified(Id, Home, Store, Credential0, Account, Flows) ->
         true = is_binary(RawId) andalso byte_size(RawId) > 0,
         Creds = albedo_settings_store:read(Home, <<"creds.json">>),
         {PublicId, NextCreds} = stored_credential(
-            Creds, Store, Credential0, Account, RawId, maps:get(<<"provider">>, Flow)
+            Creds, Store, Credential0, Account, RawId, maps:get(<<"provider">>, Flow), Keep
         ),
         Next = finish(Flow#{
             <<"state">> => <<"complete">>,
@@ -915,10 +918,11 @@ store_identified(Id, Home, Store, Credential0, Account, Flows) ->
     end),
     {{ok, hd(maps:get(<<"account_ids">>, Completed))}, Flows#{Id := Active#{record => Completed}}}.
 
-%% Creds with a signed-in credential in place, and the id it is known by.
-stored_credential(Creds, <<"mcp:", Server/binary>> = Store, Credential, _, _, _) ->
-    {Store, albedo_mcp_oauth:signed_in(Creds, Server, Credential)};
-stored_credential(Creds, Store, Credential, Account, RawId, Provider) ->
+%% Creds with a signed-in credential in place, and the id it is known by. A
+%% resolver's Keep stores its own credential, which is known by the store key.
+stored_credential(Creds, Store, Credential, _, _, _, {some, Keep}) ->
+    {Store, Keep(Creds, Credential)};
+stored_credential(Creds, Store, Credential, Account, RawId, Provider, none) ->
     albedo_auth_accounts:signed_in(Creds, Store, Credential, Account, RawId, Provider).
 
 stopped(Flows, Pid) ->

@@ -12,7 +12,8 @@ groups `providers`, `mcp`, `extensions`, `extension_settings`, `capabilities`,
 `models`, and `ui`. Its `observe_group` and `patch_group` delegate to
 [`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl).
 Conditional patches require `If-Match`. A missing precondition returns
-`428 precondition_required`.
+`428 precondition_required`. The `mcp` group checks servers through the
+installed `McpServersPlugin`. See [MCP](mcp.md#configure-servers).
 
 ## Provider and extension settings
 

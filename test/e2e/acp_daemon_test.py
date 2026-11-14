@@ -544,6 +544,71 @@ class AcpOverlayValidationTest(unittest.TestCase):
             "mcp_overlay_conflict",
         )
 
+    def patch_settings(self, group, fields):
+        route = "/settings?group=" + group
+        with self.app.api(route) as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        with self.app.api(
+            route, fields, method="PATCH", headers={"If-Match": etag}
+        ) as response:
+            return json.load(response)
+
+    @exclusive
+    def test_disabled_mcp_extensions_still_check_servers_and_overlays(self):
+        self.patch_settings(
+            "extensions", {"defaults": {"mcp": False, "editor-mcp": False}}
+        )
+        refused(
+            self,
+            lambda: self.patch_settings(
+                "mcp",
+                {
+                    "definitions": {
+                        "bad": {"transport": "http", "url": "file:///tmp/server"}
+                    },
+                    "validate_connection": False,
+                },
+            ),
+            400,
+            "invalid_request",
+        )
+        configured = {
+            "transport": "stdio",
+            "command": sys.executable,
+            "arguments": [str(SERVER)],
+        }
+        refused(
+            self,
+            lambda: self.patch_settings(
+                "mcp",
+                {
+                    "definitions": {
+                        "shared": {**configured, "command": "/nonexistent/mcp"}
+                    }
+                },
+            ),
+            503,
+            "settings_unavailable",
+        )
+        self.patch_settings("mcp", {"definitions": {"shared": configured}})
+        editor = AcpClient(self.app)
+        refused(
+            self,
+            lambda: editor.create(servers=[fake_server("shared")]),
+            409,
+            "mcp_overlay_conflict",
+        )
+        refused(
+            self,
+            lambda: editor.create(
+                servers=[{**fake_server(), "command": "/nonexistent/editor-mcp"}]
+            ),
+            409,
+            "mcp_overlay_failed",
+        )
+        editor.create(servers=[fake_server()])
+
     def test_a_server_that_cannot_start_rejects_the_creation(self):
         editor = AcpClient(self.app)
         session_id = operation_id()

@@ -1,5 +1,6 @@
 //// Daemon-owned persisted settings. Wire values are decoded before mutation.
 
+import albedo/harness/sdk/extension
 import albedo/harness/sdk/oauth
 import albedo/harness/settings/declared
 import gleam/dict.{type Dict}
@@ -64,4 +65,5 @@ pub fn patch_group(
   defaults: fn(List(#(String, Bool)), List(#(String, Option(Bool)))) ->
     Result(List(#(String, Bool)), #(Int, String, String)),
   declarations: List(declared.Declared),
+  mcp: Option(extension.McpServers),
 ) -> Result(String, #(Int, String, String))

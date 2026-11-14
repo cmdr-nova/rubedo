@@ -13,10 +13,10 @@ import albedo/daemon/operations
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/daemon/store
-import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/editor_mcp
+import albedo/harness/sdk/extension
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -193,13 +193,19 @@ fn overlay_failed(detail: String) -> http_api.Failure {
 }
 
 /// Validate a candidate overlay and start every server once. Nothing is
-/// published; a failure leaves the session as it was.
+/// published; a failure leaves the session as it was. The installed MCP
+/// extensions name the configured servers and start the candidates, whether
+/// or not they are enabled.
 pub fn validate_and_probe_overlay(
+  installed: List(extension.Extension),
   servers: List(editor_mcp.McpServer),
   workspace: String,
 ) -> Result(acp_attachments.Catalogues, http_api.Failure) {
   use configured <- result.try(
-    mcp.configured_names()
+    case extension.mcp_servers(installed) {
+      Some(configured) -> configured.names()
+      None -> Ok([])
+    }
     |> result.map_error(http_api.Failure(503, "daemon_unavailable", _)),
   )
   use _ <- result.try(
@@ -215,7 +221,10 @@ pub fn validate_and_probe_overlay(
   case servers {
     [] -> Ok([])
     _ ->
-      mcp.probe_editor(servers, workspace)
+      case extension.editor_mcp_probe(installed) {
+        Some(probe) -> probe(servers, workspace)
+        None -> Error("no installed extension starts editor MCP servers")
+      }
       |> result.map_error(overlay_failed)
   }
 }
@@ -237,7 +246,10 @@ pub fn attach(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use digest <- result.try(http_api.require_attachment_token(req))
-    use ledger <- result.try(ledger(registry))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(http_api.failure),
+    )
+    let ledger = runtime.ledger(host)
     use identities <- result.try(marked(ledger, id))
     use attach <- result.try(http_api.acp_attach(req))
     use info <- result.try(
@@ -280,7 +292,12 @@ pub fn attach(
       False -> Ok([])
       True ->
         case capture.status.run_id, capture.status.phase {
-          None, "idle" -> validate_and_probe_overlay(attach.servers, info.cwd)
+          None, "idle" ->
+            validate_and_probe_overlay(
+              runtime.installed(host),
+              attach.servers,
+              info.cwd,
+            )
           _, _ ->
             Error(http_api.Failure(
               409,

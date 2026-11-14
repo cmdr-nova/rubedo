@@ -1,5 +1,5 @@
 -module(albedo_settings_http).
--export([observe/3, patch/9]).
+-export([observe/3, patch/10]).
 -import(albedo_settings_store, [object/2, check/1, commit_group/2]).
 
 %% These are HTTP boundary projections. Persisted names remain owned by the
@@ -43,7 +43,8 @@ observe(Home, Group, Declared) ->
         end)
     end).
 
-patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Declared) ->
+%% Mcp is the Gleam Option(extension.McpServers) of the installed extensions.
+patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Declared, Mcp) ->
     Captured = locked(Home, fun() ->
         guarded(fun() ->
             Docs = documents(Home),
@@ -52,7 +53,9 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
             Revisions = albedo_settings_store:read(Home, <<"settings-revisions.json">>),
             match_group(Group, Match, Prior, Revisions),
             {ok, Patch} = albedo_http_api:parse(PatchJSON),
-            {Next, Validation} = candidate(Home, Group, Patch, Docs, Resolve, Defaults, Declared),
+            {Next, Validation} = candidate(
+                Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp
+            ),
             case Group of
                 <<"providers">> -> validate_provider_accounts(Home, Next, Providers, Logins);
                 _ -> ok
@@ -78,7 +81,8 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
                 %% Initialization must not hold the mutex used by unrelated readers.
                 lists:foreach(
                     fun({Name, Definition, Secret}) ->
-                        check(albedo_mcp:check_candidate(Name, Definition, Secret))
+                        {mcp_servers, _, _, Check, _} = mcp_servers(Mcp),
+                        check(Check(Name, Definition, Secret))
                     end,
                     Checked
                 ),
@@ -92,7 +96,7 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
                         Revisions = albedo_settings_store:read(Home, <<"settings-revisions.json">>),
                         match_group(Group, Match, Prior, Revisions),
                         {Next, Validation} = candidate(
-                            Home, Group, Patch, Docs, Resolve, Defaults, Declared
+                            Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp
                         ),
                         %% Redacted validators alone cannot detect direct secret changes.
                         ensure(
@@ -183,7 +187,7 @@ encode(Value) -> iolist_to_binary(json:encode(Value)).
 nonempty(<<>>) -> null;
 nonempty(Value) -> Value.
 
-candidate(Home, <<"providers">>, Patch, Docs, _, _, _) ->
+candidate(Home, <<"providers">>, Patch, Docs, _, _, _, _) ->
     fields(Patch, [<<"profiles">>, <<"default_profile">>, <<"renames">>]),
     Config = saved_config(maps:get(<<"config.json">>, Docs)),
     Creds = maps:get(<<"creds.json">>, Docs),
@@ -303,7 +307,7 @@ candidate(Home, <<"providers">>, Patch, Docs, _, _, _) ->
         },
         <<"not_applicable">>
     };
-candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _) ->
+candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _, _) ->
     fields(Patch, [<<"defaults">>]),
     Ext = maps:get(<<"extensions.json">>, Docs),
     Current = object(<<"enabled">>, Ext),
@@ -323,7 +327,7 @@ candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _) ->
             {error, {Status, Code, Detail}} -> refusal(Status, Code, Detail)
         end,
     {Docs#{<<"extensions.json">> => Ext#{<<"enabled">> => Next}}, <<"not_applicable">>};
-candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared) ->
+candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared, _) ->
     fields(Patch, [<<"values">>]),
     ensure(maps:is_key(<<"values">>, Patch), 400, <<"invalid_request">>, <<"values is required">>),
     Ext = maps:get(<<"extensions.json">>, Docs),
@@ -335,7 +339,7 @@ candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared) ->
             {error, {Status, Code, Detail}} -> refusal(Status, Code, Detail)
         end,
     {Docs#{<<"extensions.json">> => Next}, <<"not_applicable">>};
-candidate(_, <<"models">>, Patch, Docs, _, _, _) ->
+candidate(_, <<"models">>, Patch, Docs, _, _, _, _) ->
     fields(Patch, [<<"raised_caps">>, <<"compact_at">>]),
     Ext = maps:get(<<"extensions.json">>, Docs),
     Raised = boolean_choices(object(<<"raisedCaps">>, Ext), object(<<"raised_caps">>, Patch)),
@@ -351,7 +355,7 @@ candidate(_, <<"models">>, Patch, Docs, _, _, _) ->
                 Ext
         end,
     {Docs#{<<"extensions.json">> => Next#{<<"raisedCaps">> => Raised}}, <<"not_applicable">>};
-candidate(_, <<"ui">>, Patch, Docs, _, _, _) ->
+candidate(_, <<"ui">>, Patch, Docs, _, _, _, _) ->
     fields(Patch, [
         <<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>, <<"proxy_allow">>
     ]),
@@ -366,7 +370,7 @@ candidate(_, <<"ui">>, Patch, Docs, _, _, _) ->
     ),
     Picker = maps:get(<<"picker.json">>, Docs),
     {Docs#{<<"picker.json">> => maps:merge(Picker, Patch)}, <<"not_applicable">>};
-candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _) ->
+candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _, _) ->
     fields(Patch, [<<"catalog_session_id">>, <<"catalog_revision">>, <<"choices">>]),
     Resolved =
         case Resolve(Patch) of
@@ -401,7 +405,7 @@ candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _) ->
         <<"capability preferences exceed their saved byte limit">>
     ),
     {Docs#{<<"capabilities.json">> => Updated}, <<"not_applicable">>};
-candidate(_, <<"mcp">>, Patch, Docs, _, _, _) ->
+candidate(_, <<"mcp">>, Patch, Docs, _, _, _, Mcp) ->
     fields(Patch, [<<"definitions">>, <<"validate_connection">>]),
     Probe = maps:get(<<"validate_connection">>, Patch, true),
     true = is_boolean(Probe),
@@ -414,10 +418,14 @@ candidate(_, <<"mcp">>, Patch, Docs, _, _, _) ->
                 null ->
                     {maps:remove(Name, Definitions0), maps:remove(Name, Secrets0)};
                 _ ->
+                    {mcp_servers, _, Validate, _, SignedOut} = mcp_servers(Mcp),
                     {Definition, Secret} = mcp_candidate(
-                        Change, maps:get(Name, Definitions0, #{}), maps:get(Name, Secrets0, #{})
+                        Change,
+                        maps:get(Name, Definitions0, #{}),
+                        maps:get(Name, Secrets0, #{}),
+                        SignedOut
                     ),
-                    {ok, nil} = albedo_mcp:validate_settings(Name, {some, Definition}, Secret),
+                    {ok, nil} = Validate(Name, Definition, Secret),
                     {Definitions0#{Name => Definition}, Secrets0#{Name => Secret}}
             end
         end,
@@ -498,7 +506,14 @@ translate(Map, Names) ->
      || {Wire, Stored} <- Names, maps:is_key(Wire, Map)
     ]).
 
-mcp_candidate(Patch, Prior, Secrets0) ->
+%% The MCP extension checks server definitions; without it no server can be
+%% saved, while removing one still works.
+mcp_servers({some, Servers}) ->
+    Servers;
+mcp_servers(none) ->
+    refusal(503, <<"mcp_unavailable">>, <<"no installed extension checks MCP servers">>).
+
+mcp_candidate(Patch, Prior, Secrets0, SignedOut) ->
     fields(
         Patch,
         [Wire || {Wire, _} <- 'albedo@harness@settings@projection':mcp_fields()] ++
@@ -557,7 +572,7 @@ mcp_candidate(Patch, Prior, Secrets0) ->
             _ ->
                 Secrets
         end,
-    Secrets2 = oauth_choices(Secrets3, SecretPatch),
+    Secrets2 = oauth_choices(Secrets3, SecretPatch, SignedOut),
     Type = maps:get(<<"type">>, Public),
     case Type of
         <<"http">> ->
@@ -582,14 +597,14 @@ mcp_candidate(Patch, Prior, Secrets0) ->
 %% itself only ever comes from the daemon's sign-in flow. `oauth_client` is a
 %% client id (and secret) the user registered with the server's
 %% authorization server, or null to forget it.
-oauth_choices(Secrets, SecretPatch) ->
+oauth_choices(Secrets, SecretPatch, SignedOut) ->
     Signed =
         case maps:find(<<"oauth">>, SecretPatch) of
             error ->
                 Secrets;
             {ok, null} ->
                 case maps:find(<<"oauth">>, Secrets) of
-                    {ok, Record} -> Secrets#{<<"oauth">> => albedo_mcp_oauth:signed_out(Record)};
+                    {ok, Record} -> Secrets#{<<"oauth">> => SignedOut(Record)};
                     error -> Secrets
                 end
         end,

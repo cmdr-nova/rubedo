@@ -74,6 +74,7 @@ fn start(home: String, login: oauth.Login) -> #(String, String) {
       id,
       "fake",
       Some(login),
+      None,
       "{\"provider\":\"fake\"}",
     )
   #(id, flow)
@@ -214,6 +215,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
       id,
       "fake-device",
       Some(login),
+      None,
       "{\"provider\":\"fake-device\"}",
     )
   assert field(flow, "url") == "https://auth.example/device?user_code=ABCD-1234"

@@ -43,12 +43,9 @@ allow-lists and replacement guidance. All five are errors in the default and
 review profiles. Cross-extension imports are permitted only through the explicit
 public feature modules listed in that contract.
 
-`albedo_core_extension_import` exempts the extension registry and a baseline of
-existing core imports. Each baseline entry pairs an importing file with one
-imported module or bound native, so a new pair fails even when the file or
-module already appears in the list. The baseline only shrinks. When a change
-removes one of those imports, delete its entry in the same change. Do not add an
-entry to silence the rule.
+`albedo_core_extension_import` exempts only the extension registry. It has no
+baseline. Fix a new finding with a plugin contract or a core module instead of
+an exemption.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
 ownership of Erlang modules alongside Gleam source paths and table ownership.

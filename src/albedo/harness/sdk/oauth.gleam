@@ -44,6 +44,13 @@ pub type Login {
   )
 }
 
+/// Puts a completed sign-in's credential into creds.json: given the current
+/// document and the credential, the next document. It runs under the
+/// settings lock, so it must be pure. A sign-in without one is stored as a
+/// provider account under its login's `store` key.
+pub type Keep =
+  fn(Dynamic, Dynamic) -> Dynamic
+
 /// A provider's terms warning. `about` names the account it concerns, and
 /// clients record its dismissal under the notice id `terms:<provider>`.
 pub type Terms {
@@ -264,12 +271,14 @@ pub fn local_time(ms: Int) -> String
 
 /// Durable identified login operations. The owner stores only a keyed digest
 /// of the submitted intent and safe flow metadata, never submitted values.
+/// `keep` stores the credential when the login's resolver supplies one.
 @external(erlang, "albedo_oauth", "start_identified")
 pub fn start_identified(
   home: String,
   id: String,
   provider: String,
   login: Option(Login),
+  keep: Option(Keep),
   intent: String,
 ) -> Result(#(Bool, String), #(Int, String, String))
 

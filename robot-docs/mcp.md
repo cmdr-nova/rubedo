@@ -18,6 +18,21 @@ milliseconds. `retryMs` defaults to 30,000. See `server_decoder` and
 `config_section` in
 [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam).
 
+The daemon's `mcp` settings group saves definitions in `extensions.json` and
+secrets in `creds.json`. It reaches the configured extension's checks through
+its `McpServersPlugin`, described in
+[plugins](plugins.md#mcp-settings-and-editor-probes).
+[`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl) calls
+`validate` for each changed server and `check` when `validate_connection` is
+true. It calls `signed_out` when a patch sets `oauth` to null. These checks run
+while `mcp` is disabled. If no installed extension contributes the plugin, a
+patch that saves a server fails with `503 mcp_unavailable`. Removing a server
+still works.
+
+An HTTP server's OAuth sign-in comes from `sign_in.resolve`. Its `keep` callback
+writes the credential into the server's `creds.json` entry and keeps the
+registration of an earlier sign-in. See [sign-in](auth.md#sign-in).
+
 ## Tools and lifecycle
 
 The configured extension requires `python` and prepares an owned managed

@@ -37,6 +37,7 @@ import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
 import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/skills/catalog as skills
@@ -188,6 +189,7 @@ pub fn create(
     let ledger = runtime.ledger(host)
     use #(submitted, attachment) <- result.try(acp_creation(
       config,
+      runtime.installed(host),
       ledger,
       id,
       submitted,
@@ -298,6 +300,7 @@ fn read_side_creation_outcome(
 /// decision and installs nothing.
 fn acp_creation(
   config: Config,
+  installed: List(extension.Extension),
   ledger: store.Store,
   id: String,
   submitted: session_creation.Intent,
@@ -325,6 +328,7 @@ fn acp_creation(
           case location.workspace(workspace) {
             Ok(at) ->
               http_acp.validate_and_probe_overlay(
+                installed,
                 servers,
                 location.to_string(at),
               )

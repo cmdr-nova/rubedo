@@ -140,6 +140,7 @@ pub fn settings(
               })
             },
             extension.declared_settings(runtime.installed(host)),
+            extension.mcp_servers(runtime.installed(host)),
           )
           |> result.map_error(http_api.native_failure),
         )
@@ -334,14 +335,14 @@ pub fn login(
             #("values", json.object([])),
           ])
           |> json.to_string
-        use login <- result.try(
+        use #(login, keep) <- result.try(
           case list.find(logins, fn(login) { login.provider == provider }) {
-            Ok(login) -> Ok(Some(login))
+            Ok(login) -> Ok(#(Some(login), None))
             Error(Nil) -> resolved_login(config, registry, provider)
           },
         )
         use created <- result.try(
-          oauth.start_identified(config.home, id, provider, login, intent)
+          oauth.start_identified(config.home, id, provider, login, keep, intent)
           |> result.map_error(http_api.native_failure),
         )
         let response =
@@ -419,19 +420,20 @@ pub fn login(
   http_api.answer(outcome)
 }
 
-/// A sign-in an extension names at request time, such as an MCP server's.
-/// One it names but cannot start yet is refused with its reason.
+/// A sign-in an extension names at request time, such as an MCP server's,
+/// and how it keeps the credential. One it names but cannot start yet is
+/// refused with its reason.
 fn resolved_login(
   config: Config,
   registry: Subject(Message),
   provider: String,
-) -> Result(Option(oauth.Login), http_api.Failure) {
+) -> Result(#(Option(oauth.Login), Option(oauth.Keep)), http_api.Failure) {
   use host <- result.try(
     registry.host(registry) |> result.map_error(http_api.failure),
   )
   case extension.resolve_login(runtime.installed(host), config.home, provider) {
-    None -> Ok(None)
-    Some(Ok(login)) -> Ok(Some(login))
+    None -> Ok(#(None, None))
+    Some(Ok(#(login, keep))) -> Ok(#(Some(login), Some(keep)))
     Some(Error(reason)) ->
       Error(http_api.Failure(409, "sign_in_unavailable", reason))
   }

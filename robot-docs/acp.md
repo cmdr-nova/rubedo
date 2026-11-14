@@ -47,9 +47,15 @@ observation uncertain.
 The editor can supply MCP servers as a session overlay.
 [`acp.validate`](../src/albedo/daemon/acp.gleam) requires absolute command
 paths, unique server names, and unique environment variable names per server.
-Overlay names cannot shadow globally configured server names. The daemon stores
-keyed fingerprints of server configuration, while the live overlay is held by
-the attachment actor.
+Overlay names cannot shadow globally configured server names.
+[`http_acp.validate_and_probe_overlay`](../src/albedo/daemon/http_acp.gleam)
+reads those names from the installed `McpServersPlugin` and starts candidates
+with the installed `EditorMcpPlugin`. Both answer while their extensions are
+disabled. Without an `McpServersPlugin`, no names are reserved. Without an
+`EditorMcpPlugin`, a non-empty overlay fails with `409 mcp_overlay_failed`. See
+[plugins](plugins.md#mcp-settings-and-editor-probes). The daemon stores keyed
+fingerprints of server configuration, while the live overlay is held by the
+attachment actor.
 
 [`acp_session.publish`](../src/albedo/daemon/acp_session.gleam) publishes at an
 idle session boundary and restores the previous durable requirement if

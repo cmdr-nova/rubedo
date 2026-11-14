@@ -9,6 +9,7 @@ import albedo/harness/context_limits
 import albedo/harness/kernel as python
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
+import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
@@ -29,6 +30,7 @@ import albedo/startup
 import albedo/transfer
 import gleam/bool
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request
@@ -506,9 +508,13 @@ pub type Plugin {
   LoginPlugin(login: oauth.Login)
   /// Sign-ins named at request time, such as one per configured MCP server.
   /// `resolve(home, provider)` is None for a provider it does not serve, and
-  /// may reach the network to describe one it does.
+  /// may reach the network to describe one it does. `keep(creds, provider,
+  /// credential)` returns creds.json with a completed sign-in's credential
+  /// in place, instead of storing it as a provider account. It runs under
+  /// the settings lock, so it must be pure.
   LoginResolverPlugin(
     resolve: fn(String, String) -> Option(Result(oauth.Login, String)),
+    keep: fn(Dynamic, String, Dynamic) -> Dynamic,
   )
   /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
   /// is enabled globally.
@@ -561,6 +567,15 @@ pub type Plugin {
   /// every declared extension's `due`, quarantined ones included, on each
   /// tick and delivers what it returns. The extension owns its rows, timing, and repetition.
   SchedulePlugin(due: fn(store.Store, Int) -> Result(List(Due), String))
+  /// Checks for the daemon's `mcp` settings group, which saves configured
+  /// MCP servers across extensions.json and creds.json.
+  McpServersPlugin(servers: McpServers)
+  /// Starts an ACP editor's candidate MCP servers once, given the session
+  /// workspace, and returns their catalogues without publishing them.
+  EditorMcpPlugin(
+    probe: fn(List(editor_mcp.McpServer), String) ->
+      Result(editor_mcp.Catalogues, String),
+  )
 }
 
 /// What a provider extension decides about a model on one of its saved
@@ -592,6 +607,24 @@ pub type Due {
     prompt: String,
     next_at: Int,
     advance: fn(sqlight.Connection, Int) -> Result(Bool, String),
+  )
+}
+
+/// What the daemon asks of the extension that runs configured MCP servers.
+/// Definitions and secrets are the saved JSON objects for one server.
+pub type McpServers {
+  McpServers(
+    /// The configured server names, which an editor overlay may not reuse.
+    names: fn() -> Result(List(String), String),
+    /// Whether a server's definition and secrets are well formed. It
+    /// resolves no environment references and starts nothing.
+    validate: fn(String, Dynamic, Dynamic) -> Result(Nil, String),
+    /// Starts an enabled server once and closes it. A disabled server, or
+    /// one that asks for a sign-in, passes.
+    check: fn(String, Dynamic, Dynamic) -> Result(Nil, String),
+    /// A saved OAuth record with its tokens dropped. What the server asked
+    /// for and the client it registered stay for the next sign-in.
+    signed_out: fn(Dynamic) -> Dynamic,
   )
 }
 
@@ -1515,21 +1548,60 @@ pub fn logins(installed: List(Extension)) -> List(oauth.Login) {
   })
 }
 
-/// The sign-in a resolver names for `provider`, when no static one does.
+/// The sign-in a resolver names for `provider`, when no static one does,
+/// with how that resolver keeps its credential.
 pub fn resolve_login(
   installed: List(Extension),
   home: String,
   provider: String,
-) -> Option(Result(oauth.Login, String)) {
+) -> Option(Result(#(oauth.Login, oauth.Keep), String)) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
-      LoginResolverPlugin(resolve) -> Ok(resolve)
+      LoginResolverPlugin(resolve, keep) -> Ok(#(resolve, keep))
       _ -> Error(Nil)
     }
   })
-  |> list.find_map(fn(resolve) {
-    resolve(home, provider) |> option.to_result(Nil)
+  |> list.find_map(fn(resolver) {
+    let #(resolve, keep) = resolver
+    resolve(home, provider)
+    |> option.map(
+      result.map(_, fn(login) {
+        #(login, fn(creds, credential) { keep(creds, provider, credential) })
+      }),
+    )
+    |> option.to_result(Nil)
   })
+  |> option.from_result
+}
+
+/// The first installed `McpServersPlugin`, in registry order. Disabled
+/// extensions still answer, because the settings they check are global.
+pub fn mcp_servers(installed: List(Extension)) -> Option(McpServers) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      McpServersPlugin(servers) -> Ok(servers)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.first
+  |> option.from_result
+}
+
+/// The first installed editor MCP probe, in registry order, whether or not
+/// its extension is enabled.
+pub fn editor_mcp_probe(
+  installed: List(Extension),
+) -> Option(
+  fn(List(editor_mcp.McpServer), String) ->
+    Result(editor_mcp.Catalogues, String),
+) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      EditorMcpPlugin(probe) -> Ok(probe)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.first
   |> option.from_result
 }
 

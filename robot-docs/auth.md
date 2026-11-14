@@ -230,8 +230,14 @@ that worker on cancellation, including during waits and HTTP calls. Keep
 provider polling policy in the extension rather than adding another lifecycle
 owner.
 
-MCP resource-bound OAuth and cloud signing/process authentication retain their
-separate owners. Ordinary credential snapshots do not replace their contracts.
+A `LoginResolverPlugin` names sign-ins at request time and supplies `keep`.
+[`http_auth`](../src/albedo/daemon/http_auth.gleam) resolves these through the
+installed extensions, enabled or not, and passes `keep` to
+`oauth.start_identified`. The OAuth owner then calls `keep` under the settings
+lock instead of storing a provider account. The sign-in's public id is its
+login's `store` key. Keep `keep` pure. MCP resource-bound OAuth and cloud
+signing/process authentication retain their separate owners. Ordinary credential
+snapshots do not replace their contracts.
 
 ### Terms warnings
 

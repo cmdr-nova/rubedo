@@ -29,6 +29,21 @@ pub fn resolve(
   }
 }
 
+/// creds.json with a completed sign-in's credential for `provider`'s server
+/// in place, keeping the registration an earlier sign-in made.
+pub fn keep(creds: Dynamic, provider: String, credential: Dynamic) -> Dynamic {
+  case provider {
+    "mcp:" <> name -> native_signed_in(creds, name, credential)
+    _ -> creds
+  }
+}
+
+/// A saved sign-in record with its tokens dropped. What the server asked for
+/// and the client it registered stay for the next sign-in.
+pub fn signed_out(record: Dynamic) -> Dynamic {
+  native_signed_out(record)
+}
+
 fn login(home: String, name: String) -> Result(oauth.Login, String) {
   use plan <- result.map(native_discover(home, name))
   oauth.Login(
@@ -63,3 +78,13 @@ fn native_exchange(
 
 @external(erlang, "albedo_mcp_oauth", "account")
 fn native_account(name: String, credential: Dynamic) -> oauth.Account
+
+@external(erlang, "albedo_mcp_oauth", "signed_in")
+fn native_signed_in(
+  creds: Dynamic,
+  name: String,
+  credential: Dynamic,
+) -> Dynamic
+
+@external(erlang, "albedo_mcp_oauth", "signed_out")
+fn native_signed_out(record: Dynamic) -> Dynamic
