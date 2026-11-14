@@ -1,10 +1,12 @@
 //// ChatGPT subscription policy. The shared credential SDK owns guarded storage.
 
 import albedo/clock
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
 import albedo/text_scalars
 import gleam/bit_array
@@ -12,6 +14,7 @@ import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/float
 import gleam/int
 import gleam/json
@@ -693,30 +696,49 @@ fn to_dynamic(object: dict.Dict(String, Dynamic)) -> Dynamic {
 }
 
 /// Runs `run` under the settings lock of the credential store's directory.
-/// A busy lock, or a result that is not a text, answers an error.
-@external(erlang, "albedo_openai_auth", "with_credentials_lock")
+/// A busy lock answers an error.
 fn with_credentials_lock(
   home: String,
   run: fn() -> Result(String, String),
-) -> Result(String, String)
+) -> Result(String, String) {
+  settings_store.lock(credential_store.directory(home), run, fn() {
+    Error("credential store is busy")
+  })
+}
 
 /// The accounts section of creds.json, or whether it is missing.
-@external(erlang, "albedo_openai_auth", "stored_accounts")
-fn stored_accounts(home: String) -> Result(dict.Dict(String, Dynamic), Bool)
+fn stored_accounts(home: String) -> Result(dict.Dict(String, Dynamic), Bool) {
+  credential_store.accounts(credential_store.path(home))
+  |> result.map_error(fn(reason) { reason == atom.create("enoent") })
+}
 
 /// The OAuth credentials stored under `key`.
-@external(erlang, "albedo_openai_auth", "oauth_values")
-fn oauth_values(data: dict.Dict(String, Dynamic), key: String) -> List(Dynamic)
+fn oauth_values(
+  data: dict.Dict(String, Dynamic),
+  key: String,
+) -> List(Dynamic) {
+  credential_store.oauth(data, key) |> list.map(credential_store.to_dynamic)
+}
 
-@external(erlang, "albedo_openai_auth", "read_settings")
-fn read_settings(home: String, name: String) -> Result(Dynamic, Nil)
+fn read_settings(home: String, name: String) -> Result(Dynamic, Nil) {
+  settings_store.guarded(fn() {
+    Ok(settings_store.read_dynamic(credential_store.directory(home), name))
+  })
+  |> result.replace_error(Nil)
+}
 
 /// Commits the documents together through the settings recovery journal.
-@external(erlang, "albedo_openai_auth", "commit_settings")
 fn commit_settings(
   home: String,
   documents: dict.Dict(String, Dynamic),
-) -> Result(Nil, Nil)
+) -> Result(Nil, Nil) {
+  settings_store.guarded(fn() {
+    let _ =
+      settings_store.commit_group(credential_store.directory(home), documents)
+    Ok(Nil)
+  })
+  |> result.replace_error(Nil)
+}
 
 pub fn explicit(home: String, profile: String) -> Bool {
   case profile {

@@ -103,7 +103,6 @@ albedo_http_api
 albedo_inspect
 albedo_lock
 albedo_mailbox
-albedo_openai_auth
 albedo_operations
 albedo_priv
 albedo_process
