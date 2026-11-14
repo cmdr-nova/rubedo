@@ -121,8 +121,50 @@ const effort_suffixes = [
   #("-extra-low", "extra-low"),
   #("-low", "low"),
   #("-medium", "medium"),
+  #("-xhigh", "xhigh"),
   #("-high", "high"),
 ]
+
+const display_effort_suffixes = [
+  " (extra low)",
+  " (extra-low)",
+  " (minimal)",
+  " (low)",
+  " (medium)",
+  " (high)",
+  " (xhigh)",
+  " (extra high)",
+  " (extra-high)",
+  " (max)",
+]
+
+fn base_display_name(name: String) -> Option(String) {
+  let trimmed = string.trim(name)
+  let lower = string.lowercase(trimmed)
+  let cleaned =
+    list.find_map(display_effort_suffixes, fn(suffix) {
+      case string.ends_with(lower, suffix) {
+        True -> {
+          let stripped =
+            text_scalars.take(
+              trimmed,
+              text_scalars.length(trimmed) - text_scalars.length(suffix),
+            )
+            |> string.trim
+          case stripped {
+            "" -> Error(Nil)
+            _ -> Ok(stripped)
+          }
+        }
+        False -> Error(Nil)
+      }
+    })
+    |> result.unwrap(trimmed)
+  case cleaned {
+    "" -> None
+    _ -> Some(cleaned)
+  }
+}
 
 /// Splits a model id into its base model id and effort tier.
 /// Maps "gemini-pro-agent" to base "gemini-3.1-pro" and effort "high".
@@ -311,7 +353,11 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
     },
     None,
   )
-  let home = settings.home()
+  lookup_in(settings.home(), id)
+  |> option.map(models.complete_model(_, at))
+}
+
+pub fn lookup_in(home: String, id: String) -> Option(extension.ModelInfo) {
   let ren = renamed(home, id)
   let #(base_id, _) = split_id(ren)
   let all = models(home)
@@ -320,12 +366,12 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use <- bool.guard(!matches_base && !matches_raw, None)
   let efforts = available_efforts(home, base_id)
   let variant = resolve_variant(home, id, None)
-  let info =
+  Some(
     extension.ModelInfo(
       ..extension.blank_model(base_id, "antigravity"),
       display_name: list.find(all, fn(model) { split_id(model.id).0 == base_id })
-        |> result.map(fn(model) { model.name })
-        |> option.from_result,
+        |> option.from_result
+        |> option.then(fn(model) { base_display_name(model.name) }),
       context_tokens: Some(variant.context_tokens),
       max_output_tokens: Some(variant.max_output_tokens),
       input_modalities: case variant.images {
@@ -337,8 +383,8 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
       efforts: efforts,
       default_effort: Some(option.unwrap(variant_effort(variant), "high")),
       default_effort_source: "albedo",
-    )
-  Some(models.complete_model(info, at))
+    ),
+  )
 }
 
 /// Deduplicated base model ids from discovery, which also rewrites the facts

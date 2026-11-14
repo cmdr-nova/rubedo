@@ -870,3 +870,76 @@ pub fn normalized_absolute_reset_precedes_relative_delay_test() -> Nil {
   let assert Ok(limit) = accounts.parse_limit(body, None, 1_767_225_600_000)
   assert limit.until == 1_772_409_600_000
 }
+
+pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
+  let entry = fn(id, name) {
+    "{\"id\":\""
+    <> id
+    <> "\",\"name\":\""
+    <> name
+    <> "\",\"context\":1048576,\"output\":65536,\"images\":true}"
+  }
+  let home =
+    home_with_catalog(
+      "{\"models\":["
+      <> string.join(
+        [
+          entry("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+          entry("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
+          entry("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+          entry("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+          entry("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+          entry("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+          entry("claude-opus-5-5-xhigh", "Claude Opus 5.5 (XHigh)"),
+        ],
+        ",",
+      )
+      <> "]}",
+    )
+  let assert Some(hydrogen) = catalog.lookup_in(home, "gemini-4-hydrogen")
+  assert hydrogen.model == "gemini-4-hydrogen"
+  assert hydrogen.display_name == Some("Gemini 4 Hydrogen")
+  assert hydrogen.efforts == ["low", "medium", "high", "xhigh"]
+  assert hydrogen.default_effort == Some("medium")
+
+  let assert Some(hydrogen_xhigh) =
+    catalog.lookup_in(home, "gemini-4-hydrogen-xhigh")
+  assert hydrogen_xhigh.model == "gemini-4-hydrogen"
+  assert hydrogen_xhigh.display_name == Some("Gemini 4 Hydrogen")
+  assert hydrogen_xhigh.default_effort == Some("xhigh")
+
+  let assert Some(orchestrator) =
+    catalog.lookup_in(home, "gemini-pro-orchestrator")
+  assert orchestrator.display_name == Some("Orchestrator (Carbon)")
+
+  assert catalog.model(home, "claude-opus-5-5", Some("xhigh")).id
+    == "claude-opus-5-5-xhigh"
+  let xhigh_model = catalog.model(home, "gemini-4-hydrogen-xhigh", None)
+  assert xhigh_model.id == "gemini-4-hydrogen-xhigh"
+  cleanup(home)
+
+  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+    wire.encode(
+      wire.Context(
+        "token-1",
+        "project-1",
+        "session-1",
+        xhigh_model,
+        "antigravity/hub/test",
+        1_700_000_000_000,
+        0,
+        "00000000-0000-4000-8000-000000000001",
+      ),
+      types.Request(
+        ..openai_api.request(xhigh_model.id, [types.User("hi")]),
+        options: types.Options(..types.defaults, effort: Some("xhigh")),
+      ),
+    )
+  let assert Ok(sent) = json.parse(string_tree.to_string(raw), decode.dynamic)
+  assert at(
+      sent,
+      ["request", "generationConfig", "thinkingConfig", "thinkingLevel"],
+      decode.string,
+    )
+    == "XHIGH"
+}

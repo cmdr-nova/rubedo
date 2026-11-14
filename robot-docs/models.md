@@ -52,9 +52,10 @@ presentation only; clients send the original ID when selecting or invoking a
 model.
 
 The Codex and Claude catalogs retain upstream `display_name`, and Antigravity
-retains its discovered name. The models.dev projection keeps each model's `name`
-through trimming and index reloads. Unattributed lookup uses a name only when
-the reported nonempty names agree. Older caches without names still work.
+retains its discovered name after stripping trailing variant effort suffixes
+such as `(High)` or `(XHigh)`. The models.dev projection keeps each model's
+`name` through trimming and index reloads. Unattributed lookup uses a name only
+when the reported nonempty names agree. Older caches without names still work.
 
 ## Reasoning defaults
 

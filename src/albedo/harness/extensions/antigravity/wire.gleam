@@ -453,6 +453,7 @@ fn generation(
         json.string(case effort {
           "minimal" | "extra-low" | "low" -> "LOW"
           "medium" -> "MEDIUM"
+          "xhigh" -> "XHIGH"
           _ -> "HIGH"
         }),
       ),
