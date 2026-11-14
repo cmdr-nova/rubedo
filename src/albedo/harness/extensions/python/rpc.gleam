@@ -27,6 +27,7 @@ pub fn handle(
   store: store.Store,
   inbox: input.Inbox,
   session: String,
+  session_state: command.Context,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -66,7 +67,7 @@ pub fn handle(
           }
         }
         // A turn that needs no answer may end without one.
-        "cells.no_reply" -> command.context(session).state(command.QuietTurn)
+        "cells.no_reply" -> session_state.state(command.QuietTurn)
         "cells.read"
         | "cells.trace"
         | "cells.draft"

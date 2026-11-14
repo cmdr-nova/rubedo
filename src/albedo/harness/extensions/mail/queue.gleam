@@ -41,32 +41,32 @@ pub fn operation() -> client_api.Operation {
 }
 
 pub fn dispatch(
-  _daemon: extension.Daemon,
+  daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   use _ <- result.try(api.parameters(req, []))
   case req.method, path {
-    Get, ["sessions", id, "queue"] -> page(id)
+    Get, ["sessions", id, "queue"] -> page(daemon, id)
     Delete, ["sessions", id, "queue"] -> {
       use _ <- result.try(api.empty_body(req))
-      use ids <- result.try(ids(id))
-      use _ <- result.try(drop(id, ids))
-      page(id)
+      use ids <- result.try(ids(daemon, id))
+      use _ <- result.try(drop(daemon, id, ids))
+      page(daemon, id)
     }
     Delete, ["sessions", id, "queue", item] -> {
       use _ <- result.try(api.empty_body(req))
       use item <- result.try(segment(item))
-      use dropped <- result.try(drop(id, [item]))
+      use dropped <- result.try(drop(daemon, id, [item]))
       case dropped {
         [] -> Error(not_queued())
-        _ -> page(id)
+        _ -> page(daemon, id)
       }
     }
     Post, ["sessions", id, "queue", item, "first"] -> {
       use item <- result.try(segment(item))
-      use _ <- result.try(arrange(id, [item]))
-      page(id)
+      use _ <- result.try(arrange(daemon, id, [item]))
+      page(daemon, id)
     }
     Put, ["sessions", id, "queue", "order"] -> {
       use ids <- result.try(
@@ -82,8 +82,8 @@ pub fn dispatch(
         list.length(ids) > mail.pending_limit,
         Error(api.invalid("too many ids")),
       )
-      use _ <- result.try(arrange(id, ids))
-      page(id)
+      use _ <- result.try(arrange(daemon, id, ids))
+      page(daemon, id)
     }
     _, ["sessions", _, "queue", ..] ->
       Error(api.Failure(405, "method_not_allowed", "unsupported queue method"))
@@ -125,8 +125,11 @@ fn strings(
   ))
 }
 
-fn ids(session: String) -> Result(List(String), api.Failure) {
-  command.context(session).state(
+fn ids(
+  daemon: extension.Daemon,
+  session: String,
+) -> Result(List(String), api.Failure) {
+  daemon.session_state(session).state(
     command.QueueRead(mail.pending_limit, fn(items, _) {
       json.array(items, fn(item: queue.Item) { json.string(item.id) })
     }),
@@ -136,10 +139,11 @@ fn ids(session: String) -> Result(List(String), api.Failure) {
 }
 
 fn drop(
+  daemon: extension.Daemon,
   session: String,
   ids: List(String),
 ) -> Result(List(String), api.Failure) {
-  command.context(session).state(command.QueueDrop(ids))
+  daemon.session_state(session).state(command.QueueDrop(ids))
   |> result.map_error(failure)
   |> result.try(strings(
     _,
@@ -147,20 +151,25 @@ fn drop(
   ))
 }
 
-fn arrange(session: String, ids: List(String)) -> Result(Nil, api.Failure) {
-  command.context(session).state(command.QueueArrange(ids))
+fn arrange(
+  daemon: extension.Daemon,
+  session: String,
+  ids: List(String),
+) -> Result(Nil, api.Failure) {
+  daemon.session_state(session).state(command.QueueArrange(ids))
   |> result.replace(Nil)
   |> result.map_error(failure)
 }
 
 fn page(
+  daemon: extension.Daemon,
   session: String,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   use actions <- result.try(
     actions(session)
     |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
   )
-  command.context(session).state(
+  daemon.session_state(session).state(
     command.QueueRead(shown, fn(items, total) {
       json.object([
         #("items", json.array(items, queue.item_json)),

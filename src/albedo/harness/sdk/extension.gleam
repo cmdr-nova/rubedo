@@ -725,6 +725,11 @@ pub type Daemon {
     /// Includes the url when known; otherwise tells the sender to obtain a new
     /// address on the daemon the session moved to.
     hook_gone: fn(String, Option(String)) -> String,
+    /// The command context of the session the argument names, for services
+    /// that act on a session their request names. Its state calls serialize
+    /// through that session's actor and answer "session unavailable" when the
+    /// session has no actor here.
+    session_state: fn(String) -> command.Context,
   )
 }
 
@@ -1159,8 +1164,18 @@ pub fn declared(extension: Extension) -> List(Managed) {
 pub fn contribution_routes(values: List(Managed)) -> List(Route) {
   list.append(
     list.flat_map(values, fn(value) { value.routes }),
-    command.routes(list.flat_map(values, fn(value) { value.commands })),
+    command_routes(list.flat_map(values, fn(value) { value.commands })),
   )
+}
+
+/// Aggregate `commands.*` kernel routes over one materialized command list.
+/// Commands reach state through the calling session's own context.
+fn command_routes(commands: List(command.Command)) -> List(Route) {
+  [
+    #("commands", fn(context: host.Context, method, args) {
+      command.respond(commands, context.session_state, method, args)
+    }),
+  ]
 }
 
 /// Python modules are compared by `module_clash`, which names the extensions.

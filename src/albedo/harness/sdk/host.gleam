@@ -1,5 +1,6 @@
 //// Dependencies captured from the active composition for one kernel's RPC routes.
 
+import albedo/harness/sdk/command
 import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
@@ -47,6 +48,9 @@ pub type Context {
     /// Find a session on another daemon, by its ID, that wrote to a caller.
     /// Pass it to `family.locate` and `family.remote`.
     correspondents: family.Correspondents,
+    /// This session's command context. Its state calls serialize through the
+    /// session's actor, so a route must not wait on it from inside that actor.
+    session_state: command.Context,
   )
 }
 

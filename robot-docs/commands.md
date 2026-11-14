@@ -21,6 +21,16 @@ and uses its typed `StateOp` interface to reach session state. See
 [`Command`, `Context`, and `StateOp`](../src/albedo/harness/sdk/command.gleam)
 and the [extension types](../src/albedo/harness/sdk/extension.gleam).
 
+The daemon builds every `Context`.
+[`command_state`](../src/albedo/daemon/command_state.gleam) keeps each session
+actor's state closure by session ID. `command_state.context` serializes a state
+call through that actor. It answers `session unavailable` when the session has
+no actor here, and `session state call failed; outcome unknown` when the call
+fails or times out. Core dispatch calls it directly. Extensions receive a
+context from the host instead: `host.Context.session_state` for the calling
+session, and `extension.Daemon.session_state` for a session a service request
+names.
+
 Command handlers run outside the session actor. A handler already running inside
 that actor must not call a command whose state operation waits on the actor,
 because that would deadlock. Model calls cannot invoke a command declared

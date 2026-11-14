@@ -2,6 +2,7 @@
 //// its instructions and context, admitting the preparation, and settling it
 //// when the worker reports back or gives up.
 
+import albedo/daemon/command_state
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/instruction_files
@@ -200,7 +201,8 @@ fn command_value(
   cached: runtime_state.Cached,
 ) -> Result(#(List(command.Command), command.Context), String) {
   case cached.cwd == cwd {
-    True -> Ok(#(composition.commands(cached.composition), command.context(id)))
+    True ->
+      Ok(#(composition.commands(cached.composition), command_state.context(id)))
     False -> Error("prepared composition belongs to another workspace")
   }
 }

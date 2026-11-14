@@ -15,6 +15,7 @@ import albedo/daemon/acp_session
 import albedo/daemon/active_output
 import albedo/daemon/bus
 import albedo/daemon/child_failure
+import albedo/daemon/command_state
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/event_buffer
@@ -702,7 +703,7 @@ pub fn start(
         captures: [],
         moved: moved,
       )
-    commands_register(info.id, fn(op) {
+    command_state.register(info.id, fn(op) {
       command_op(self, host, home, info.id, op)
     })
     bus.register_progress(info.id, process.self(), fn(text) {
@@ -1741,7 +1742,7 @@ fn publish_active(state: State, event: view.Event) -> State {
 }
 
 fn cleanup_registrations(id: String) -> Nil {
-  commands_forget(id)
+  command_state.forget(id)
   mail.forget(id)
   moves.unwatch(id)
   live_forget(id)
@@ -3840,15 +3841,6 @@ fn activity(subject: Subject(Message), message: Message) -> Nil
 
 @external(erlang, "albedo_session", "quiet")
 fn quiet(subject: Subject(Message), message: Message) -> Nil
-
-@external(erlang, "albedo_commands", "register")
-fn commands_register(
-  session: String,
-  state_op: fn(command.StateOp) -> Result(json.Json, String),
-) -> Nil
-
-@external(erlang, "albedo_commands", "forget")
-fn commands_forget(session: String) -> Nil
 
 @external(erlang, "albedo_sessions", "register")
 fn live_register(session: String, subject: Session) -> Nil

@@ -78,7 +78,7 @@ pub fn dispatch(
         |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
       )
       use observed <- result.try(
-        command.context(id).state(
+        daemon.session_state(id).state(
           command.KernelJobs(fn(jobs, live_job_count) {
             json.object([
               #("page", descriptor(declared_actions, jobs, live_job_count)),
@@ -93,7 +93,7 @@ pub fn dispatch(
     Post, _, Ok(#(id, job, "stop")) -> {
       use _ <- result.try(api.empty_body(req))
       use _ <- result.try(
-        command.context(id).state(command.KernelStopJob(job))
+        daemon.session_state(id).state(command.KernelStopJob(job))
         |> result.map_error(failure),
       )
       let _ =
@@ -112,7 +112,7 @@ pub fn dispatch(
     }
     Get, ["sessions", id, "jobs", "recent"], _ -> {
       use jobs <- result.try(
-        command.context(id).state(
+        daemon.session_state(id).state(
           command.KernelRead(fn(attached) {
             case attached {
               Some(kernel) ->
@@ -148,7 +148,7 @@ pub fn dispatch(
         False -> Error(api.invalid("a page holds at least four bytes"))
       })
       use page <- result.try(
-        command.context(id).state(
+        daemon.session_state(id).state(
           command.KernelRead(fn(attached) {
             case attached {
               Some(kernel) ->

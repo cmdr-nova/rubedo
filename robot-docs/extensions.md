@@ -223,9 +223,7 @@ registries whose tables outlive their callers.
 [`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv
 directory, with the link the daemon resolved at boot. The seams the daemon
 registers handlers into, such as
-[`albedo_agents`](../src/albedo/harness/sdk/albedo_agents.erl) and
-[`albedo_commands`](../src/albedo/harness/sdk/albedo_commands.erl), live in the
-SDK.
+[`albedo_agents`](../src/albedo/harness/sdk/albedo_agents.erl), live in the SDK.
 
 The first four rules do not restrict SDK implementation imports or JavaScript
 external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)
@@ -284,7 +282,15 @@ The daemon keeps the `images` schema, release, and elision.
 image row packing, validated loading with lazy readers, and legacy compaction
 fingerprints. The daemon retains migration transactions. Publish notifications
 after commit. `extension.Daemon.invalidate` announces service changes.
-`host.Context.progress` is bound to its session.
+`host.Context.progress` is bound to its session. `host.Context.session_state` is
+the calling session's
+[`command.Context`](../src/albedo/harness/sdk/command.gleam).
+`extension.Daemon.session_state` returns the context of the session a service
+request names. Both reach session state through `command.StateOp` values, which
+the session's actor answers. The daemon owns the lookup from session ID to actor
+in [`command_state`](../src/albedo/daemon/command_state.gleam). The SDK cannot
+build a `command.Context`, so take the one the host supplies. Do not call
+`state` from inside the session's actor, because the call waits on that actor.
 `host.Context.read_shell_output` reads only that session's captured user-command
 output. A background service without a request context keeps the
 `extension.Startup.invalidate` callback its `StartupPlugin` received and calls

@@ -8,7 +8,6 @@
 //// against the actor it is running in.
 
 import albedo/harness/kernel
-import albedo/harness/sdk/host
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/queue
 import albedo/harness/skills/catalog as skills_catalog
@@ -110,7 +109,10 @@ pub type StateOp {
   KernelRead(read: fn(Option(kernel.Kernel)) -> Result(json.Json, String))
 }
 
-/// The dispatch context: `state` is the session's registered command bridge.
+/// The dispatch context, bound to one session: `state` serializes through
+/// that session's actor. The host supplies it (`host.Context.session_state`,
+/// `extension.Daemon.session_state`). The SDK cannot discover a session's
+/// state callback, so use the context the host supplies.
 pub type Context {
   Context(state: fn(StateOp) -> Result(json.Json, String))
 }
@@ -149,15 +151,6 @@ pub fn resource(
     Error("command is an HTTP resource operation")
   })
 }
-
-/// The context every dispatch path builds: state serializes through the
-/// session's registered command bridge.
-pub fn context(session: String) -> Context {
-  Context(fn(op) { state_call(session, op) })
-}
-
-@external(erlang, "albedo_commands", "call")
-fn state_call(session: String, op: StateOp) -> Result(json.Json, String)
 
 const identifier_characters =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -513,49 +506,32 @@ pub fn context_block(commands: List(Command)) -> String {
   }
 }
 
-/// Aggregate `commands.*` kernel routes over one materialized command list.
-/// `commands.list` answers from the captured list alone, so it can serve kernel
-/// boot; `commands.run` executes outside any session actor.
-pub fn routes(commands: List(Command)) -> List(host.Route) {
-  [
-    #("commands", fn(context: host.Context, method, args) {
-      respond(commands, context.session, method, args)
-    }),
-  ]
-}
-
-fn respond(
+/// Answer one `commands.*` kernel route call over one materialized command
+/// list, with `context` bound to the calling session. `commands.list` answers
+/// from the captured list alone, so it can serve kernel boot. `commands.run`
+/// executes outside any session actor.
+pub fn respond(
   commands: List(Command),
-  session: String,
+  context: Context,
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   case method {
     "commands.list" -> Ok(catalog_json(commands))
-    "commands.run" -> run_request(commands, session, args)
+    "commands.run" -> run_request(commands, context, args)
     _ -> Error(#("commands", "unknown commands operation"))
   }
 }
 
 fn run_request(
   commands: List(Command),
-  session: String,
+  context: Context,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   case decode_run(["name", "args", "arguments"], args) {
     Error(message) -> Error(#("commands", message))
     Ok(#(name, supplied, raw)) ->
-      case
-        call(
-          commands,
-          context(session),
-          ModelCall,
-          "kernel",
-          name,
-          supplied,
-          raw,
-        )
-      {
+      case call(commands, context, ModelCall, "kernel", name, supplied, raw) {
         Ok(Data(value)) -> Ok(value)
         Ok(Turn(_, _)) ->
           Error(#("commands", "command submitted a turn from the model"))

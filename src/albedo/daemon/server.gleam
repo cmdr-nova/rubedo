@@ -3,6 +3,7 @@ import albedo/daemon/acp_attachments
 import albedo/daemon/active_output
 import albedo/daemon/api_digest
 import albedo/daemon/bus
+import albedo/daemon/command_state
 import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
 import albedo/daemon/http_api
@@ -716,6 +717,7 @@ fn daemon(
       moves.tell_refused(runtime.ledger(host), session, what)
     },
     fn(session, url) { moves.hook_gone(runtime.ledger(host), session, url) },
+    command_state.context,
   )
 }
 

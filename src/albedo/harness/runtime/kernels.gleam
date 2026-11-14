@@ -2,6 +2,7 @@
 //// session's Python kernel, and the routes a kernel's host calls come in on.
 
 import albedo/daemon/bus
+import albedo/daemon/command_state
 import albedo/daemon/family as daemon_family
 import albedo/daemon/forwarding
 import albedo/daemon/mail
@@ -85,6 +86,7 @@ pub fn kernel_routes(
       fn(to, body, kind) { forwarding.send(owner, id, to, body, kind) },
       fn(session, path, body) { moves.ask_moved(owner, session, path, body) },
       daemon_family.correspondents(owner),
+      command_state.context(id),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

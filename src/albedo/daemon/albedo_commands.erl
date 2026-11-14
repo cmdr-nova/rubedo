@@ -3,11 +3,12 @@
 %%
 %% A command run executes outside the session actor (the kernel's host-call
 %% process or an HTTP request process), so its state access needs a lookup from
-%% session id to the actor that owns the state. The closure returns a Gleam
-%% Result ({ok, Json} | {error, Message}); exceptions answer an error rather
-%% than propagating into the caller. A caught failure may follow a timeout
-%% whose message still runs later, so it names the outcome as unknown rather
-%% than failed.
+%% session id to the actor that owns the state. The daemon owns this lookup
+%% (daemon/command_state) and hands extensions access through their contexts.
+%% The closure returns a Gleam Result ({ok, Json} | {error, Message});
+%% exceptions answer an error rather than propagating into the caller. A
+%% caught failure may follow a timeout whose message still runs later, so it
+%% names the outcome as unknown rather than failed.
 -module(albedo_commands).
 -export([register/2, forget/1, call/2]).
 

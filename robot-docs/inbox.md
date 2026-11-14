@@ -245,8 +245,9 @@ move to the front (`ctrl+t`), and clear actions. The web client's queue panel
 uses the same routes. [The OpenAPI document](../docs/openapi.yaml) has them
 under `/extensions/mail/sessions/{session_id}/queue`.
 
-- The session owns its queue. The routes read and edit it through the command
-  bridge (`command.QueueRead`, `QueueDrop`, `QueueArrange`), and the edits are
+- The session owns its queue. The routes read and edit it through the
+  `command.Context` that `extension.Daemon.session_state` returns for the
+  session (`command.QueueRead`, `QueueDrop`, `QueueArrange`), and the edits are
   made in the inbox itself.
 - Dropping a person's input cancels its receipt, as cancelling the input does.
 - A dropped row stays as a record, so a `Once` key dropped from the queue, such

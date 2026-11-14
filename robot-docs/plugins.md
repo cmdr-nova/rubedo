@@ -43,8 +43,10 @@ worktree, and image generation providers to kernel host routes. See
 [inbox](inbox.md#posting-an-input). Its `followers` are every declared
 extension's `FollowPlugin` callbacks, enabled or quarantined or not. Pass them
 to core changes that take them, such as `worktree.remove`. Its `progress`,
-`read_shell_output`, and `send_mail` callbacks are bound to that session.
-`send_mail` sends an agent letter from the session through
+`read_shell_output`, and `send_mail` callbacks are bound to that session, as is
+its `session_state` command context. The `commands` route runs commands with
+that context, and the Python extension's `cells.no_reply` ends the turn quietly
+through it. `send_mail` sends an agent letter from the session through
 [`forwarding.send`](../src/albedo/daemon/forwarding.gleam). `ask_moved` relays a
 call to the daemon a session moved to through
 [`moves.ask_moved`](../src/albedo/daemon/moves.gleam). `correspondents` finds a
@@ -201,7 +203,12 @@ registry order wins. See [MCP](mcp.md#configure-servers) and
 enabled globally. Session selection does not control these routes. The
 [daemon ingress](../src/albedo/daemon/server.gleam) applies the service's
 admission policy before calling its handler. After a successful feature write,
-use the supplied `Daemon.invalidate` callback to notify clients. See the
+use the supplied `Daemon.invalidate` callback to notify clients. A route that
+acts on a session its path names, such as the
+[run jobs](../src/albedo/harness/extensions/run/service.gleam) and
+[mail queue](../src/albedo/harness/extensions/mail/queue.gleam) routes, reaches
+that session's state through `Daemon.session_state(id)`. A missing session
+answers `session unavailable`. See the
 [session data and effects contract](extensions.md#session-data-and-effects).
 
 [`service.json(body_limit, handle)`](../src/albedo/harness/sdk/service.gleam)

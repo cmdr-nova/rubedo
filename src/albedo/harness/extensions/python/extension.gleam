@@ -240,6 +240,7 @@ pub fn extension() -> extension.Extension {
               context.store,
               context.inbox,
               context.session,
+              context.session_state,
               method,
               args,
             )
