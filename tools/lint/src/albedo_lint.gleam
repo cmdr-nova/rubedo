@@ -4,6 +4,7 @@
 
 import albedo_lint/index
 import albedo_lint/rules/clock
+import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
@@ -22,6 +23,7 @@ pub fn main() -> Nil {
     extension_harness_import.rule(index),
     extension_external.rule(index),
     extension_cross_import.rule(index),
+    core_extension_import.rule(index),
 
     table_ownership.rule(index),
   ])

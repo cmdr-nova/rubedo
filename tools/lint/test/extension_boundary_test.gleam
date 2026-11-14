@@ -2,6 +2,7 @@
 //// Daemon scenarios cannot exercise lint policy or native-file indexing.
 
 import albedo_lint/index
+import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
@@ -10,6 +11,7 @@ import argv
 import glance
 import gleam/dict
 import gleam/list
+import gleam/string
 import glinter/rule
 import simplifile
 
@@ -71,26 +73,116 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/kernels\nimport albedo/harness/skills\nimport albedo/harness/skillset/catalog",
-    3,
-  )
-  check(
-    root,
-    extension_harness_import.rule,
-    "alpha/imports.gleam",
     "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/link\nimport albedo/harness/kernel/jobs/private",
     4,
   )
-  let assert Ok(_) =
-    simplifile.create_directory_all(
-      root <> "/src/albedo/harness/extensions/python",
-    )
   check(
     root,
     extension_harness_import.rule,
     "python/imports.gleam",
     "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/link",
     1,
+  )
+  check(
+    root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/kernels\nimport albedo/harness/skills\nimport albedo/harness/skillset/catalog",
+    3,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/quota.gleam",
+    "import albedo/harness/extensions/codex/accounts\nimport albedo/harness/extensions/openai/extension",
+    0,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/quota.gleam",
+    "import albedo/harness/extensions/codex/accounts\nimport albedo/harness/extensions/codex/extension",
+    1,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/mail.gleam",
+    "import albedo/harness/extensions/mcp/extension\nimport albedo/harness/sdk/http",
+    1,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/harness/sdk/command.gleam",
+    "import albedo/harness/extensions/skills/catalog",
+    1,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/harness/extensions.gleam",
+    "import albedo/harness/extensions/python/extension",
+    0,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "test/core_copy.gleam",
+    "import albedo/harness/extensions/python/kernel as copied",
+    0,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/forms.gleam",
+    "import albedo/harness/extensions/beta/helper as aliased\nimport albedo/harness/extensions/beta/types.{type Thing, make}\nimport albedo/harness/extensions/beta/multi.{\n  type Other,\n  build,\n}",
+    3,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/harness/extensions_index.gleam",
+    "import albedo/harness/extensions/beta/helper",
+    1,
+  )
+  let assert Ok(_) =
+    simplifile.create_directory_all(
+      root <> "/src/albedo/harness/extensions/antigravity",
+    )
+  let assert Ok(_) =
+    simplifile.write(
+      root
+        <> "/src/albedo/harness/extensions/antigravity/albedo_antigravity.erl",
+      "-module(albedo_antigravity).",
+    )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/quota.gleam",
+    "@external(erlang, \"albedo_antigravity\", \"heal\")\nfn heal() -> Nil\n@external(erlang, \"sdk_native\", \"run\")\nfn run() -> Nil",
+    0,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/quota.gleam",
+    "@external(erlang, \"alpha_native\", \"run\")\nfn run() -> Nil",
+    1,
+  )
+  check_at(
+    root,
+    core_extension_import.rule,
+    "src/albedo/harness/sdk/oauth.gleam",
+    "@external(erlang, \"albedo_antigravity\", \"heal\")\nfn heal() -> Nil",
+    1,
+  )
+  check(
+    root,
+    core_extension_import.rule,
+    "alpha/core.gleam",
+    "import albedo/harness/extensions/beta/extension",
+    0,
   )
   check(
     root,
@@ -195,7 +287,27 @@ fn check(
   source: String,
   count: Int,
 ) {
-  let file = root <> "/src/albedo/harness/extensions/" <> relative
+  check_at(
+    root,
+    make_rule,
+    "src/albedo/harness/extensions/" <> relative,
+    source,
+    count,
+  )
+}
+
+/// Check a source written at a path relative to the fixture root.
+fn check_at(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  path: String,
+  source: String,
+  count: Int,
+) {
+  let file = root <> "/" <> path
+  let assert [_, ..parents] = list.reverse(string.split(file, "/"))
+  let assert Ok(_) =
+    simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
   let assert Ok(_) = simplifile.write(file, source)
   let indexed = index.build(root)
   let assert Ok(module) = glance.module(source)

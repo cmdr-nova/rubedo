@@ -68,6 +68,14 @@ when the caller must wait for a definite outcome or owner death.
 
 ## Preserve extension lifecycle boundaries
 
+Do not make core depend on extension internals. Daemon, harness, and SDK modules
+reach extension behavior through plugin contracts in the active composition. The
+kernel runtime under [`albedo/harness/kernel`](../src/albedo/harness/kernel) and
+the skills catalog under
+[`albedo/harness/skills/`](../src/albedo/harness/skills) are core-owned.
+Extensions import only the parts the
+[SDK import contract](extensions.md#sdk-imports-and-native-bindings) allows.
+
 Keep discovery read-only. A catalog read must not boot Python, allocate managed
 resources, execute commands, or contact providers.
 [`runtime/catalog.gleam`](../src/albedo/harness/runtime/catalog.gleam) owns

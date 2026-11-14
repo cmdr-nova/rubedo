@@ -55,6 +55,11 @@ pub fn path_of(index: Index, source: String) -> String {
   }
 }
 
+/// Every path whose file has this source text.
+pub fn paths_of(index: Index, source: String) -> List(String) {
+  dict.get(index.paths, source) |> result.unwrap([])
+}
+
 /// The extension a path belongs to, when it is inside one.
 pub fn extension_of(path: String) -> Result(String, Nil) {
   case string.split(path, "src/albedo/harness/extensions/") {
@@ -132,8 +137,7 @@ fn owned_natives(prefix: String) -> Dict(String, String) {
 
 /// Every extension owner of this source, including identical files.
 pub fn extensions_of(index: Index, source: String) -> List(String) {
-  dict.get(index.paths, source)
-  |> result.unwrap([])
+  paths_of(index, source)
   |> list.filter_map(extension_of)
   |> list.unique
 }

@@ -171,7 +171,7 @@ The SDK also provides these helpers.
   reading state and publish after commit. Handles belong to their creating
   process; callers must bound concurrent subscriptions.
 
-Four lint rules enforce extension boundaries in the commit and review profiles:
+Five lint rules enforce extension boundaries in the commit and review profiles:
 
 - `albedo_extension_daemon_import` flags daemon imports outside `store` and
   `http_api`. Use SDK helpers or supplied callbacks instead.
@@ -184,10 +184,37 @@ Four lint rules enforce extension boundaries in the commit and review profiles:
 - `albedo_extension_cross_import` rejects another extension's private modules.
   Deliberate feature dependencies use the public entrypoints below. Provider
   contributions still resolve from the active composition.
+- `albedo_core_extension_import` flags an `albedo/harness/extensions/*` import
+  from any Gleam module under `src/albedo/` outside the extension directories,
+  including the SDK. It also flags an `@external(erlang, M, _)` binding in those
+  modules when `M` is an Erlang module owned by an extension. The registry
+  [`extensions.gleam`](../src/albedo/harness/extensions.gleam) is exempt.
 
-The rules do not restrict SDK implementation imports or JavaScript external
-bindings. The [lint profiles](gleam-lint.md#extension-boundary-review) run the
-same boundary checks.
+The first four rules check imports from extensions. The fifth checks the other
+direction. Core and SDK modules must not import extension modules. Reach a new
+core need through a plugin contract in the active composition, or move the
+shared code into a core module. A fixed baseline of existing core imports lives
+in
+[`core_extension_import`](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam).
+Each entry names the importing file and the imported module or native. Remove
+entries as those dependencies move. Do not add entries.
+
+The rule reads Gleam source only. These core Erlang modules call extension
+natives directly, and no lint rule checks them:
+
+- [`albedo_settings_http.erl`](../src/albedo/daemon/albedo_settings_http.erl)
+  calls `albedo_mcp` and `albedo_mcp_oauth`.
+- [`albedo_oauth.erl`](../src/albedo/harness/sdk/albedo_oauth.erl) calls
+  `albedo_mcp_oauth`.
+- [`albedo_key_accounts.erl`](../src/albedo/harness/sdk/albedo_key_accounts.erl)
+  calls `albedo_models`.
+
+Do not add calls of this kind. Move them behind a plugin contract when changing
+those modules.
+
+The first four rules do not restrict SDK implementation imports or JavaScript
+external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)
+run the same boundary checks.
 
 ## Session data and effects
 

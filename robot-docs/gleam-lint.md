@@ -18,6 +18,7 @@ the default gate.
 addition to glinter's rules. The rule implementations cover
 [clock access](../tools/lint/src/albedo_lint/rules/clock.gleam),
 [text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam),
+[core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
 and
 [extension table ownership](../tools/lint/src/albedo_lint/rules/table_ownership.gleam).
 Their configured severities and built-in rules are in `gleam.toml`. See
@@ -30,14 +31,24 @@ diagnostics. The review profile is a standalone TOML file copied into a scratch
 project, with `src` and `test` linked to the checkout. It does not inherit root
 profile settings.
 
-The four rules are `albedo_extension_daemon_import`,
-`albedo_extension_harness_import`, `albedo_extension_external`, and
-`albedo_extension_cross_import`. They check direct daemon imports, host harness
-imports, non-owned Erlang bindings, and imports across extensions respectively.
-The [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns
-the allow-lists and replacement guidance. All four are errors in the default and
+The five rules are `albedo_extension_daemon_import`,
+`albedo_extension_harness_import`, `albedo_extension_external`,
+`albedo_extension_cross_import`, and `albedo_core_extension_import`. The first
+four check direct daemon imports, host harness imports, non-owned Erlang
+bindings, and imports across extensions respectively. The fifth checks imports
+of extension modules, and bindings to extension-owned Erlang modules, from core
+and SDK modules. The
+[SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns the
+allow-lists and replacement guidance. All five are errors in the default and
 review profiles. Cross-extension imports are permitted only through the explicit
 public feature modules listed in that contract.
+
+`albedo_core_extension_import` exempts the extension registry and a baseline of
+existing core imports. Each baseline entry pairs an importing file with one
+imported module or bound native, so a new pair fails even when the file or
+module already appears in the list. The baseline only shrinks. When a change
+removes one of those imports, delete its entry in the same change. Do not add an
+entry to silence the rule.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
 ownership of Erlang modules alongside Gleam source paths and table ownership.
