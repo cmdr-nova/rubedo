@@ -31,8 +31,8 @@ type SessionPreview struct {
 	Session *Session
 }
 type CreateSessionRequest struct {
-	Kind, Workspace, Provider, Model, Effort, Name, SourceSessionID, CheckpointID, ParentID, Address, Task, CyberAccess string
-	SideQuestionID                                                                                                      string
+	Kind, Workspace, Provider, Model, Effort, Name, SourceSessionID, CheckpointID, ParentID, Address, Task, CyberAccess, Persona string
+	SideQuestionID                                                                                                               string
 
 	// ContextWindow is the tokens a new session compacts against; zero keeps the model's window.
 	ContextWindow int64
@@ -80,6 +80,13 @@ type Location struct {
 	User  *string `json:"user"`
 	Path  string  `json:"path"`
 	Label *string `json:"label"`
+}
+
+func (session Session) PersonaName() string {
+	if session.wire.Persona == nil {
+		return ""
+	}
+	return session.wire.Persona.Name
 }
 
 func SplitLocation(workspace string) (host, path string) {

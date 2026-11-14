@@ -155,7 +155,7 @@ func TUIRoot(deps Dependencies) *cobra.Command {
 	return cmd
 }
 func NewRoot(deps Dependencies) *cobra.Command {
-	var prompt, session, model, rawWindow, cyberAccess string
+	var prompt, session, model, rawWindow, cyberAccess, persona string
 	var timeout time.Duration
 	root := &cobra.Command{Use: "albedo", Short: "open the terminal client or run a prompt from the command line", Args: cobra.NoArgs, SilenceErrors: true, SilenceUsage: true}
 	root.CompletionOptions.DisableDefaultCmd = true
@@ -164,12 +164,13 @@ func NewRoot(deps Dependencies) *cobra.Command {
 	root.Flags().StringVarP(&prompt, "prompt", "p", "", "send a prompt and print the reply. Starts a session in the current folder unless you pass --session.")
 	root.Flags().StringVarP(&session, "session", "s", "", "send the prompt to an existing session")
 	root.Flags().StringVarP(&model, "model", "m", "", "model id or provider/model; requires --prompt")
+	root.Flags().StringVar(&persona, "persona", "", "persona id for a new session; requires --prompt")
 	root.Flags().StringVar(&cyberAccess, "cyber-access", "", "standard uses the normal session access mode. daybreak_blue requires an eligible account and model. Requires --prompt.")
 	root.Flags().DurationVar(&timeout, "timeout", 0, "stop the turn after this long (90s, 10m); unlimited when omitted")
 	root.Flags().StringVarP(&rawWindow, "context-window", "c", "", "context size used to decide when to compact, such as 100k or 150000. Requires --prompt.")
 	root.RunE = func(cmd *cobra.Command, _ []string) error {
 		if !cmd.Flags().Changed("prompt") {
-			for _, name := range []string{"session", "model", "timeout", "context-window", "cyber-access"} {
+			for _, name := range []string{"session", "model", "persona", "timeout", "context-window", "cyber-access"} {
 				if cmd.Flags().Changed(name) {
 					return fmt.Errorf("--%s requires --prompt", name)
 				}
@@ -193,14 +194,14 @@ func NewRoot(deps Dependencies) *cobra.Command {
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		result, err := deps.Application.RunPrompt(ctx, app.PromptOptions{Prompt: prompt, SessionID: session, Workspace: deps.Workspace, Model: model, CyberAccess: access, Timeout: timeout, ContextWindow: window})
+		result, err := deps.Application.RunPrompt(ctx, app.PromptOptions{Prompt: prompt, SessionID: session, Workspace: deps.Workspace, Model: model, Persona: persona, CyberAccess: access, Timeout: timeout, ContextWindow: window})
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), result.Answer)
 		return err
 	}
-	root.AddCommand(newPhoton(deps), dispatch("new", "start a fresh session"), dispatch("resume", "reopen a session"), newSessions(deps), newModels(deps), newSend(deps), newStop(deps), newDaemon(deps), newStorage(deps), dispatch("login", "sign in or add an API key"), newProxy(deps))
+	root.AddCommand(newPhoton(deps), newSessionCommand(deps), dispatch("resume", "reopen a session"), newSessions(deps), newModels(deps), newSend(deps), newStop(deps), newDaemon(deps), newStorage(deps), dispatch("login", "sign in or add an API key"), newPersonas(deps), newProxy(deps))
 	return root
 }
 func dispatch(name, description string) *cobra.Command {

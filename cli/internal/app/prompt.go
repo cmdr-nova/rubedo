@@ -11,16 +11,19 @@ import (
 )
 
 type PromptOptions struct {
-	CyberAccess                         *string
-	Prompt, SessionID, Workspace, Model string
-	Timeout                             time.Duration
-	ContextWindow                       int64 // tokens the session compacts against; zero keeps its window
+	CyberAccess                                  *string
+	Prompt, SessionID, Workspace, Model, Persona string
+	Timeout                                      time.Duration
+	ContextWindow                                int64 // tokens the session compacts against; zero keeps its window
 }
 type PromptResult struct{ SessionID, Answer string }
 
 // RunPrompt waits for the reply to this invocation's turn. Zero timeout is unlimited.
 func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptResult, error) {
 	prompt, sessionID, cwd, model, timeout := options.Prompt, options.SessionID, options.Workspace, options.Model, options.Timeout
+	if sessionID != "" && options.Persona != "" {
+		return PromptResult{}, errors.New("--persona applies only when creating a new session")
+	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -46,7 +49,7 @@ func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptR
 		}
 	}
 	if sessionID == "" {
-		create := daemon.CreateSessionRequest{Workspace: cwd, ContextWindow: options.ContextWindow, CyberAccess: accessValue(options.CyberAccess)}
+		create := daemon.CreateSessionRequest{Workspace: cwd, ContextWindow: options.ContextWindow, Persona: options.Persona, CyberAccess: accessValue(options.CyberAccess)}
 		if model != "" {
 			create.Provider, create.Model = choice.provider, choice.model
 		}

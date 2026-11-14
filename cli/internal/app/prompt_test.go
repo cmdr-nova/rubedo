@@ -18,6 +18,13 @@ import (
 func promptTestConnection(server *httptest.Server) *daemon.Connection {
 	return daemon.NewConnection(daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
 }
+func TestPromptPersonaCannotSwitchAnExistingSession(t *testing.T) {
+	_, err := (&Service{}).RunPrompt(t.Context(), PromptOptions{SessionID: "existing", Persona: "reviewer"})
+	if err == nil || !strings.Contains(err.Error(), "only when creating a new session") {
+		t.Fatalf("persona switching was not rejected: %v", err)
+	}
+}
+
 func TestPromptRequiresDurableInputCapabilityBeforeCreatingASession(t *testing.T) {
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/server" {
