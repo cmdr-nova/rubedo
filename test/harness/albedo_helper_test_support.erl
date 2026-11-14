@@ -31,7 +31,7 @@ gone(OsPid, Wait) ->
 
 cancel_when_ready(Request, Ready) ->
     {Caller, Monitor} = spawn_monitor(fun() ->
-        albedo_sdk_helper:run(<<"albedo_verifier.py">>, <<"verifier">>, Request, 300000)
+        'albedo@harness@sdk@helper':run(<<"albedo_verifier.py">>, <<"verifier">>, Request, 300000)
     end),
     try
         await_ready(Ready, erlang:monotonic_time(millisecond) + 10000)

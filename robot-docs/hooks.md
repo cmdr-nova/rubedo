@@ -55,7 +55,7 @@ Commands use the session workspace when it exists as a directory, otherwise the
 helper's inherited working directory. The
 [hooks extension](../src/albedo/harness/extensions/hooks/extension.gleam) stops
 waiting for the entire helper after 660 seconds. The
-[SDK helper owner](../src/albedo/harness/sdk/albedo_sdk_helper.erl) sends
+[SDK helper owner](../src/albedo/harness/sdk/helper.gleam) sends
 cancellation when that wait expires or the calling turn dies, then waits up to
 five seconds for cleanup acknowledgment. The Python helper serializes command
 creation with cancellation, kills registered groups, and reaps their leaders.
