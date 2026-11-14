@@ -160,8 +160,8 @@ fn insert_at(
 }
 
 /// `session`'s waiting rows as the queue's rules see them, leaving out
-/// `taken`, the rows its running turn holds. A closed session's letters from
-/// agents and from outside are left out: it reads none.
+/// `taken`, the rows its running turn holds. A closed session's letters and
+/// job notices are left out: it reads none of them.
 pub fn waiting(
   db: store.Store,
   session: String,

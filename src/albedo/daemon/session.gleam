@@ -6216,8 +6216,8 @@ fn forget_recomputed_context(state: State) -> State {
 }
 
 /// The rows waiting in this session's inbox that its running turn has not
-/// taken, as the queue's rules see them. A closed agent's letters are left
-/// out: it reads none.
+/// taken, as the queue's rules see them. A closed agent's letters and job
+/// notices are left out: it reads none of them.
 fn queued(state: State) -> Result(List(turn.Queued), String) {
   inbox.waiting(
     runtime.ledger(state.host),

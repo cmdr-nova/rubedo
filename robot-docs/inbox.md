@@ -110,9 +110,10 @@ always taken. A new turn whose bounds stop short of any row that starts a turn
 takes the first such row too. The rest wait in the inbox for the next step or
 turn, so a session's memory does not grow with its queue.
 
-A closed agent leaves the letters it was sent, from agents and from outside, in
-its inbox and reads none of them. It still reads a person's input and its own
-notices.
+A closed agent leaves the letters it was sent, from agents and from outside, and
+the notices of its finished jobs and cells in its inbox, and reads none of them:
+a job that finishes after the close does not wake it to keep working. It still
+reads a person's input and the daemon's notes.
 
 ## Telling the session
 

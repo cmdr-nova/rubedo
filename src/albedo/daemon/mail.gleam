@@ -467,10 +467,11 @@ pub type Waiting {
 
 const waiting_columns = ",display,payload,deliver,position,attempts,last_error"
 
-/// Letters from agents and from outside the daemon, as opposed to a person's
-/// input and the daemon's own notes: what a closed agent leaves unread.
-const letter_kinds =
-  "('task','request','message','result','unreviewed','webhook','event')"
+/// What a closed agent leaves unread: letters from agents and from outside the
+/// daemon, and background jobs' and cells' notices, which would otherwise wake
+/// it to keep working. It still reads a person's input and the daemon's notes.
+const closed_unread =
+  "('task','request','message','result','unreviewed','webhook','event','job')"
 
 /// Whether a row of this kind is a letter from an agent or from outside.
 pub fn is_letter(kind: Kind) -> Bool {
@@ -520,8 +521,8 @@ pub fn queued_rows(
 
 /// `recipient`'s waiting rows in queue order, but for those in `except`, as
 /// id, kind, delivery and the bytes each stores, without reading what they
-/// carry. With `letters` False, letters from agents and from outside are left
-/// out too.
+/// carry. With `letters` False, what a closed agent leaves unread is left out
+/// too.
 pub fn index(
   db: store.Store,
   recipient: String,
@@ -537,7 +538,7 @@ pub fn index(
       <> ")"
       <> case letters {
       True -> ""
-      False -> " AND kind NOT IN " <> letter_kinds
+      False -> " AND kind NOT IN " <> closed_unread
     }
       <> " ORDER BY position,created_at,id",
     [sqlight.text(recipient), ..list.map(except, sqlight.text)],
@@ -611,7 +612,7 @@ fn waiting_decoder() -> decode.Decoder(Waiting) {
 }
 
 /// Sessions holding a waiting row that starts a turn, longest waiting first.
-/// Importing recipients are left alone, and so are the letters a closed agent
+/// Importing recipients are left alone, and so are the rows a closed agent
 /// leaves unread; a row that does not start a turn waits for its session to
 /// load for another reason.
 pub fn recipients(db: store.Store) -> Result(List(String), String) {
@@ -620,7 +621,7 @@ pub fn recipients(db: store.Store) -> Result(List(String), String) {
     "SELECT recipient FROM mail WHERE "
       <> waits
       <> " AND deliver IN ('steer','wait','alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage='importing') AND NOT (kind IN "
-      <> letter_kinds
+      <> closed_unread
       <> " AND EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL)) GROUP BY recipient ORDER BY MIN(created_at)",
     [],
     decode.field(0, decode.string, decode.success),
