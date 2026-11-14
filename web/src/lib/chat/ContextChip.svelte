@@ -915,11 +915,13 @@
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
-    background: none;
+    background: var(--well);
     border: 0;
-    border-radius: 4px;
+    border-radius: 8px;
     cursor: pointer;
-    transition: color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
   .context-chip.cold {
     color: var(--faint);
@@ -933,6 +935,7 @@
   .context-chip:hover,
   .context-chip[aria-expanded='true'] {
     color: var(--text);
+    background: var(--field);
   }
   .context-chip.near:hover,
   .context-chip.near[aria-expanded='true'] {

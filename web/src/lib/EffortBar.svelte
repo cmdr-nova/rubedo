@@ -198,12 +198,13 @@
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 4px;
+    border-radius: 6px;
     cursor: pointer;
   }
   .word:hover,
   .word[aria-expanded='true'] {
     color: var(--accent);
+    background: var(--hover);
   }
   .word.override {
     color: var(--accent);
