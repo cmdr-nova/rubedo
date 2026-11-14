@@ -5,14 +5,19 @@
 //// (priv/python/albedo_gather.py) and read by the same code, through a
 //// `Machine` that answers from the snapshot.
 
+import albedo/daemon/disk
 import albedo/harness/languages.{type Language}
 import albedo/harness/location
+import albedo/harness/sdk/file
+import albedo/harness/sdk/file_status
+import albedo/harness/sdk/getenv
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
@@ -804,17 +809,81 @@ fn child(dir: String, name: String) -> String {
   }
 }
 
-@external(erlang, "albedo_folders", "home")
-fn home() -> String
+fn home() -> String {
+  getenv.lookup("HOME") |> option.unwrap("/")
+}
 
 @external(erlang, "filelib", "is_dir")
 fn is_directory(path: String) -> Bool
 
-@external(erlang, "albedo_folders", "entries")
-fn entries(dir: String) -> List(Entry)
+/// Every entry of `dir`, none when it cannot be read. A name that is not
+/// valid UTF-8 cannot be shown or passed back, so it is left out. A symbolic
+/// link keeps its identity while its directory target still opens for `cd`.
+fn entries(dir: String) -> List(Entry) {
+  case list_dir(dir) {
+    Error(_) -> []
+    Ok(names) ->
+      list.filter_map(names, fn(name) {
+        case is_list(name) {
+          True -> Ok(entry(dir, characters_to_binary(name)))
+          False -> Error(Nil)
+        }
+      })
+  }
+}
 
-@external(erlang, "albedo_folders", "file_size")
-fn file_size(path: String) -> Result(Int, Nil)
+fn entry(dir: String, name: String) -> Entry {
+  let path = disk.join(dir, name)
+  let symlink = case file_status.link_status(path) {
+    Ok(status) -> status.kind == file_status.Symlink
+    Error(_) -> False
+  }
+  case disk.info(path) {
+    Ok(info) ->
+      Entry(
+        name,
+        info.kind == disk.Directory,
+        info.modified_seconds,
+        symlink,
+        info.size,
+      )
+    Error(_) -> Entry(name, False, 0, symlink, 0)
+  }
+}
 
-@external(erlang, "albedo_folders", "read_file")
-fn read_local(path: String, limit: Int) -> Read
+fn file_size(path: String) -> Result(Int, Nil) {
+  case disk.info(path) {
+    Ok(disk.Info(disk.Regular, size, _)) -> Ok(size)
+    _ -> Error(Nil)
+  }
+}
+
+/// A regular file's size, modification time, and bytes. The bytes are read
+/// only when the size is within `limit`, and then at most one byte past it, so
+/// a file that grew since the stat still reads as too large.
+fn read_local(path: String, limit: Int) -> Read {
+  case disk.info(path) {
+    Ok(disk.Info(disk.Regular, size, modified)) if size > limit ->
+      Ok(#(size, modified, <<>>))
+    Ok(disk.Info(disk.Regular, size, modified)) ->
+      case file.read_prefix(path, limit + 1) {
+        Ok(bytes) -> Ok(#(size, modified, bytes))
+        Error(_) -> Error("cannot be read")
+      }
+    Ok(disk.Info(disk.Directory, ..)) -> Error("is a directory")
+    Ok(_) -> Error("is not a regular file")
+    Error("enoent") | Error("enotdir") -> Error("does not exist")
+    Error(_) -> Error("cannot be read")
+  }
+}
+
+/// `file:list_dir` answers each name as a character list, or as a binary
+/// when it is not valid in the file name encoding.
+@external(erlang, "file", "list_dir")
+fn list_dir(dir: String) -> Result(List(Dynamic), Dynamic)
+
+@external(erlang, "erlang", "is_list")
+fn is_list(name: Dynamic) -> Bool
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(name: Dynamic) -> String

@@ -90,7 +90,6 @@ albedo@harness@sdk@web_search
 albedo@shared
 albedo@startup
 albedo_account_migration
-albedo_acp
 albedo@daemon@active_output_store
 albedo_capabilities
 albedo_clock
@@ -120,7 +119,6 @@ albedo_settings_store
 albedo_stalls
 albedo_standby
 albedo@daemon@standby
-albedo_storage_cli
 application
 application_controller
 application_master

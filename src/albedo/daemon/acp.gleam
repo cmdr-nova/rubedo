@@ -5,8 +5,10 @@
 
 import albedo/harness/sdk/editor_mcp
 import gleam/bit_array
+import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/int
 import gleam/json
 import gleam/list
@@ -61,17 +63,126 @@ pub fn same(left: Digest, right: Digest) -> Bool {
   secure_compare(left, right)
 }
 
-@external(erlang, "albedo_acp", "sha256")
-fn sha256(data: BitArray) -> BitArray
+fn sha256(data: BitArray) -> BitArray {
+  crypto.hash(crypto.Sha256, data)
+}
 
-@external(erlang, "albedo_acp", "secure_compare")
-fn secure_compare(left: BitArray, right: BitArray) -> Bool
+fn secure_compare(left: BitArray, right: BitArray) -> Bool {
+  crypto.secure_compare(left, right)
+}
 
-@external(erlang, "albedo_acp", "hmac")
-fn hmac(key: BitArray, data: BitArray) -> BitArray
+fn hmac(key: BitArray, data: BitArray) -> BitArray {
+  crypto.hmac(data, crypto.Sha256, key)
+}
 
-@external(erlang, "albedo_acp", "fingerprint_key")
-fn fingerprint_key(home: String) -> Result(BitArray, String)
+/// 32 random bytes, created once with mode 0600 and never rotated: creation
+/// receipts outlive daemon restarts, and their fingerprints must still match.
+fn fingerprint_key(home: String) -> Result(BitArray, String) {
+  let path = join_path(home, "acp-fingerprint.key")
+  case read_file(path) {
+    Ok(key) ->
+      case bit_array.byte_size(key) == 32 {
+        True -> Ok(key)
+        False -> Error("ACP fingerprint key is malformed")
+      }
+    Error(reason) ->
+      case reason == atom.to_dynamic(atom.create("enoent")) {
+        True -> create_key(path)
+        False -> Error("ACP fingerprint key is unreadable")
+      }
+  }
+}
+
+/// Write a fresh key beside `path`, then hard-link it into place. The link
+/// fails when another process created the key first. The first key then wins
+/// and this one is discarded.
+fn create_key(path: String) -> Result(BitArray, String) {
+  let key = crypto.strong_random_bytes(32)
+  let temporary = path <> ".tmp." <> int.to_string(unique_integer([Positive]))
+  let written = case open_file(temporary, [Write, Raw, Binary, Exclusive]) {
+    Ok(device) -> {
+      let assert True = change_mode(temporary, 0o600) == file_ok()
+      let written = write_file(device, key)
+      let _ = sync_file(device)
+      let assert True = close_file(device) == file_ok()
+      written == file_ok()
+    }
+    Error(_) -> False
+  }
+  let outcome = case written {
+    False -> Error("ACP fingerprint key cannot be created")
+    True -> {
+      let linked = make_link(temporary, path)
+      let exists = #(atom.create("error"), atom.create("eexist"))
+      case linked == file_ok(), linked == to_dynamic(exists) {
+        True, _ -> Ok(key)
+        False, True -> existing_key(path)
+        False, False -> Error("ACP fingerprint key cannot be created")
+      }
+    }
+  }
+  let _ = delete_file(temporary)
+  outcome
+}
+
+fn existing_key(path: String) -> Result(BitArray, String) {
+  case read_file(path) {
+    Ok(key) ->
+      case bit_array.byte_size(key) == 32 {
+        True -> Ok(key)
+        False -> Error("ACP fingerprint key is unreadable")
+      }
+    Error(_) -> Error("ACP fingerprint key is unreadable")
+  }
+}
+
+fn file_ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
+
+type Device
+
+/// `file:open` modes and the `unique_integer` option, as Erlang atoms.
+type FileOption {
+  Write
+  Raw
+  Binary
+  Exclusive
+  Positive
+}
+
+@external(erlang, "filename", "join")
+fn join_path(directory: String, name: String) -> String
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Dynamic)
+
+@external(erlang, "file", "open")
+fn open_file(path: String, modes: List(FileOption)) -> Result(Device, Dynamic)
+
+@external(erlang, "file", "change_mode")
+fn change_mode(path: String, mode: Int) -> Dynamic
+
+@external(erlang, "file", "write")
+fn write_file(device: Device, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "sync")
+fn sync_file(device: Device) -> Dynamic
+
+@external(erlang, "file", "close")
+fn close_file(device: Device) -> Dynamic
+
+@external(erlang, "file", "make_link")
+fn make_link(existing: String, new: String) -> Dynamic
+
+@external(erlang, "file", "delete")
+fn delete_file(path: String) -> Dynamic
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer(options: List(FileOption)) -> Int
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic
 
 /// Why a server list cannot be an overlay; `Conflict` is a 409.
 pub type Rejection {
@@ -238,8 +349,25 @@ fn local_path(rest: String) -> Result(String, String) {
   }
 }
 
-@external(erlang, "albedo_acp", "percent_decode")
-fn percent_decode(path: String) -> Result(String, Nil)
+/// RFC 3986 path decoding, once: `+` is literal and a malformed escape fails,
+/// as does a result that is not UTF-8.
+fn percent_decode(path: String) -> Result(String, Nil) {
+  use bytes <- result.try(unescape(<<path:utf8>>, <<>>))
+  bit_array.to_string(bytes)
+}
+
+fn unescape(rest: BitArray, decoded: BitArray) -> Result(BitArray, Nil) {
+  case rest {
+    <<"%":utf8, high, low, rest:bytes>> -> {
+      use digits <- result.try(bit_array.to_string(<<high, low>>))
+      use byte <- result.try(int.base_parse(digits, 16))
+      unescape(rest, <<decoded:bits, byte:8>>)
+    }
+    <<"%":utf8, _:bytes>> -> Error(Nil)
+    <<byte, rest:bytes>> -> unescape(rest, <<decoded:bits, byte>>)
+    _ -> Ok(decoded)
+  }
+}
 
 /// What the model reads: text verbatim, each resource link as a reference.
 /// Nothing is fetched; tools read files from disk when the model wants them.

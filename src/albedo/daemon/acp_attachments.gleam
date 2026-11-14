@@ -118,8 +118,14 @@ pub opaque type Message {
 @external(erlang, "erlang", "unique_integer")
 fn unique_generation() -> Int
 
-@external(erlang, "albedo_acp", "attachments_name")
-fn name() -> process.Name(Message)
+/// The attachment actor's registered name. A fixed atom, not a fresh name,
+/// so a restarted actor keeps the address its callers use.
+fn name() -> process.Name(Message) {
+  atom_name(atom.create("albedo_acp_attachments"))
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn atom_name(name: Atom) -> process.Name(Message)
 
 fn subject() -> Subject(Message) {
   process.named_subject(name())

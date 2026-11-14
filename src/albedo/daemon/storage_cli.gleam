@@ -1,10 +1,15 @@
 //// Standalone storage helpers. Never initialize or migrate application storage.
 
+import albedo/daemon/disk
 import albedo/daemon/server
 import albedo/harness/kernel/cell_storage
 import albedo/harness/sdk/store
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/charlist
+import gleam/erlang/process
 import gleam/io
 import gleam/json
 import gleam/list
@@ -13,37 +18,148 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub type FileIdentity
+/// What identifies a file's contents between two reads: its device, inode,
+/// size, and POSIX modification time.
+pub opaque type FileIdentity {
+  FileIdentity(device: Int, inode: Int, size: Int, modified: Int)
+}
 
-@external(erlang, "albedo_storage_cli", "arguments")
-pub fn arguments() -> List(String)
+/// The command line's plain arguments.
+pub fn arguments() -> List(String) {
+  list.map(get_plain_arguments(), characters_to_binary)
+}
 
-@external(erlang, "albedo_storage_cli", "identity")
-fn identity(path: String) -> Result(Option(FileIdentity), String)
+/// The identity of the regular file at `path`, without following a final
+/// symbolic link, or `None` when nothing is there.
+fn identity(path: String) -> Result(Option(FileIdentity), String) {
+  case disk.link_info(path) {
+    Ok(disk.LinkInfo(disk.Regular, size, modified, device, inode)) ->
+      Ok(Some(FileIdentity(device, inode, size, modified)))
+    Ok(_) -> Error("expected a regular file: " <> path)
+    Error("enoent") -> Ok(None)
+    Error(reason) -> Error(reason <> ": " <> path)
+  }
+}
 
-@external(erlang, "albedo_storage_cli", "bytes")
-fn bytes(identity: FileIdentity) -> Int
+fn bytes(identity: FileIdentity) -> Int {
+  identity.size
+}
 
-@external(erlang, "albedo_storage_cli", "copy")
-fn copy(source: String, destination: String) -> Result(Nil, String)
+fn copy(source: String, destination: String) -> Result(Nil, String) {
+  case copy_file(source, destination) {
+    Ok(_) -> Ok(Nil)
+    Error(reason) -> failure(source, reason)
+  }
+}
 
-@external(erlang, "albedo_storage_cli", "remove")
-pub fn remove(path: String) -> Result(Nil, String)
+pub fn remove(path: String) -> Result(Nil, String) {
+  case error_reason(delete_file(path)) {
+    Ok(reason) -> failure(path, reason)
+    Error(Nil) -> Ok(Nil)
+  }
+}
 
-@external(erlang, "albedo_storage_cli", "lock_path")
-fn lock_path(database: String) -> String
+/// The reason of an `{error, Reason}` answer.
+fn error_reason(answer: Dynamic) -> Result(Dynamic, Nil) {
+  let decoder = {
+    use tag <- decode.field(0, atom.decoder())
+    use reason <- decode.field(1, decode.dynamic)
+    case tag == atom.create("error") {
+      True -> decode.success(reason)
+      False -> decode.failure(reason, "error")
+    }
+  }
+  case is_tuple(answer) {
+    True -> decode.run(answer, decoder) |> result.replace_error(Nil)
+    False -> Error(Nil)
+  }
+}
 
-@external(erlang, "albedo_storage_cli", "database_uri")
-fn database_uri(path: String, mode: String) -> String
+/// `"<reason>: <path>"`, such as `"eacces: /home/me/.albedo/albedo.db"`.
+fn failure(path: String, reason: Dynamic) -> Result(a, String) {
+  Error(reason_name(reason) <> ": " <> path)
+}
 
-@external(erlang, "albedo_storage_cli", "read_line")
-fn read_line() -> Result(Option(String), String)
+fn reason_name(reason: Dynamic) -> String {
+  case decode.run(reason, atom.decoder()) {
+    Ok(name) -> atom.to_string(name)
+    Error(_) -> string.inspect(reason)
+  }
+}
 
-@external(erlang, "albedo_storage_cli", "watch_owner")
-fn watch_owner() -> Nil
+fn lock_path(database: String) -> String {
+  join_path(dirname(database), "daemon.lock")
+}
 
-@external(erlang, "albedo_storage_cli", "halt")
+fn database_uri(path: String, mode: String) -> String {
+  let encoded = quote(absname(path), charlist.from_string("/"))
+  "file:" <> encoded <> "?mode=" <> mode
+}
+
+/// One line from standard input, `None` at its end.
+fn read_line() -> Result(Option(String), String) {
+  let line = get_line("")
+  case line == atom.to_dynamic(atom.create("eof")), error_reason(line) {
+    True, _ -> Ok(None)
+    False, Ok(reason) -> Error(reason_name(reason))
+    False, Error(Nil) -> Ok(Some(characters_to_binary(line)))
+  }
+}
+
+/// Halt when the owner closes standard input. Start this only after both
+/// protocol lines have been consumed. Halting the VM stops SQLite work as well
+/// as BEAM processes and releases the home lock.
+fn watch_owner() -> Nil {
+  let _ = process.spawn_unlinked(drain_owner)
+  Nil
+}
+
+fn drain_owner() -> Nil {
+  let chars = get_chars("", 4096)
+  case
+    chars == atom.to_dynamic(atom.create("eof"))
+    || result.is_ok(error_reason(chars))
+  {
+    True -> halt(1)
+    False -> drain_owner()
+  }
+}
+
+@external(erlang, "erlang", "halt")
 fn halt(code: Int) -> Nil
+
+@external(erlang, "init", "get_plain_arguments")
+fn get_plain_arguments() -> List(Dynamic)
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(characters: Dynamic) -> String
+
+@external(erlang, "file", "copy")
+fn copy_file(source: String, destination: String) -> Result(Int, Dynamic)
+
+@external(erlang, "file", "delete")
+fn delete_file(path: String) -> Dynamic
+
+@external(erlang, "filename", "join")
+fn join_path(directory: String, name: String) -> String
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
+
+@external(erlang, "filename", "absname")
+fn absname(path: String) -> String
+
+@external(erlang, "uri_string", "quote")
+fn quote(text: String, safe: charlist.Charlist) -> String
+
+@external(erlang, "io", "get_line")
+fn get_line(prompt: String) -> Dynamic
+
+@external(erlang, "io", "get_chars")
+fn get_chars(prompt: String, count: Int) -> Dynamic
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(term: Dynamic) -> Bool
 
 type SessionBytes {
   SessionBytes(id: String, bytes: Int)
