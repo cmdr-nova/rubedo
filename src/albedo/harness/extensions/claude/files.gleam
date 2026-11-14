@@ -9,6 +9,7 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/memo
+import albedo/harness/sdk/process_flag
 import albedo/harness/sdk/protect
 import albedo/openai_api/types
 import gleam/bit_array
@@ -383,8 +384,15 @@ fn save_account(
   |> file.home_write(home, cache_name, _)
 }
 
-@external(erlang, "albedo_claude_files", "quarantined")
-fn quarantined(home: String, account: String) -> Bool
+/// The caller-local quarantine flag for one account's cache.
+type Quarantine {
+  ClaudeFilesQuarantine(home: String, account: String)
+}
 
-@external(erlang, "albedo_claude_files", "quarantine")
-fn quarantine(home: String, account: String) -> Nil
+fn quarantined(home: String, account: String) -> Bool {
+  process_flag.is_set(ClaudeFilesQuarantine(home:, account:))
+}
+
+fn quarantine(home: String, account: String) -> Nil {
+  process_flag.set(ClaudeFilesQuarantine(home:, account:))
+}
