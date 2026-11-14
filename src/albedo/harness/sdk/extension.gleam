@@ -227,6 +227,27 @@ pub type Startup {
   )
 }
 
+/// A plugin a `StartupPlugin` returns, built after startup so its closures
+/// capture what startup created. Each variant becomes the `Plugin` of the
+/// same name and payload. Only these kinds are read after startup runs. The
+/// host reads every other kind before startup or from the declarations, so
+/// declare those statically.
+pub type Started {
+  StartedTool(
+    instructions: String,
+    tools: List(Tool),
+    python_modules: List(String),
+    routes: List(Route),
+  )
+  StartedCommand(commands: List(command.Command))
+  StartedManaged(
+    prepare: fn(store.Store, String, String) -> Result(Managed, String),
+  )
+  StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
+  StartedService(service: Service)
+  StartedTransfer(adapter: transfer.Adapter)
+}
+
 /// What a session reports to its managed extensions as it works, in order.
 /// `observe` runs inside the session actor, so it must only send and return.
 pub type SessionEvent {
@@ -565,7 +586,14 @@ pub type Plugin {
   /// An extension ties its long-lived resources to the store lifetime itself,
   /// for example with `store.stop_before_close`. The host does not roll back an
   /// earlier successful startup if a later startup or dependency check fails.
-  StartupPlugin(start: fn(Startup) -> Result(Nil, String))
+  ///
+  /// `start` returns the plugins that need what it started, such as routes,
+  /// a service, or commands that capture a process handle. They join the
+  /// extension right after this plugin, so its other contributions reach
+  /// the started resource through the closures they carry, without a
+  /// process-wide lookup. `Started` lists the kinds it may return. The
+  /// default selection is checked again with the returned plugins in place.
+  StartupPlugin(start: fn(Startup) -> Result(List(Started), String))
   /// A bounded read-only sidebar, independent of command invocation.
   GlancePlugin(
     read: fn(store.Store, String, String) -> Result(page.Glance, String),
@@ -867,19 +895,53 @@ pub fn install(
     }),
   )
   let #(installed, failed) =
-    sift(installed, fn(_, extension) {
-      protect.guarded(fn() {
-        list.try_each(extension.plugins, fn(plugin) {
-          case plugin {
-            StartupPlugin(start) ->
-              startup.measure("startup " <> extension.name, fn() { start(host) })
-            _ -> Ok(Nil)
-          }
-        })
-      })
+    list.fold(installed, #([], []), fn(state, extension) {
+      let #(kept, rejected) = state
+      case protect.guarded(fn() { run_startups(extension, host) }) {
+        Ok(plugins) -> #([Extension(..extension, plugins:), ..kept], rejected)
+        Error(reason) -> #(kept, [quarantined(extension, reason), ..rejected])
+      }
     })
+  let #(installed, failed) = #(list.reverse(installed), list.reverse(failed))
   let #(installed, dependents) = satisfied(installed)
-  #(installed, list.flatten([rejected, failed, dependents]))
+  let #(installed, conflicting) = agreeable(installed, default_enabled)
+  let #(installed, cascaded) = satisfied(installed)
+  #(
+    installed,
+    list.flatten([rejected, failed, dependents, conflicting, cascaded]),
+  )
+}
+
+/// The extension's plugins with each startup's returned plugins after it.
+fn run_startups(
+  extension: Extension,
+  host: Startup,
+) -> Result(List(Plugin), String) {
+  list.try_map(extension.plugins, fn(plugin) {
+    case plugin {
+      StartupPlugin(start) -> {
+        use started <- result.map(
+          startup.measure("startup " <> extension.name, fn() { start(host) }),
+        )
+        [plugin, ..list.map(started, started_plugin)]
+      }
+      _ -> Ok([plugin])
+    }
+  })
+  |> result.map(list.flatten)
+}
+
+/// The plugin a startup's returned contribution joins its extension as.
+fn started_plugin(started: Started) -> Plugin {
+  case started {
+    StartedTool(instructions:, tools:, python_modules:, routes:) ->
+      ToolPlugin(instructions:, tools:, python_modules:, routes:)
+    StartedCommand(commands) -> CommandPlugin(commands)
+    StartedManaged(prepare) -> ManagedPlugin(prepare)
+    StartedOwnedManaged(prepare) -> OwnedManagedPlugin(prepare)
+    StartedService(service) -> ServicePlugin(service)
+    StartedTransfer(adapter) -> TransferPlugin(adapter)
+  }
 }
 
 fn quarantined(extension: Extension, reason: String) -> Quarantined {

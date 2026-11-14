@@ -3,13 +3,20 @@
 -export([hold/1, release/0]).
 
 hold(Bot) ->
-    Manager = whereis(albedo_discord_manager),
+    %% The manager's name is made fresh at startup, so the daemon finds it only
+    %% through its handle. A probe finds it by the name's prefix instead.
+    [Manager] = [
+        whereis(Name)
+     || Name <- registered(),
+        lists:prefix("albedo_discord_manager$", atom_to_list(Name))
+    ],
     %% Select this bot's reader from its owner, independently of transient
     %% monitors the manager holds during store and actor calls.
     {state, _Store, _Inbox, _Invalidate, _Subject, Bots, _ManagerGeneration} = sys:get_state(
         Manager
     ),
-    {live, _Token, {some, Reader}, _Generation, _Status, _Failures, _RetryAt, _Fatal} = maps:get(
+    {live, _Token, {some, {bot, Reader, _Commands}}, _Generation, _Status, _Failures, _RetryAt,
+        _Fatal} = maps:get(
         Bot, Bots
     ),
     Parent = self(),

@@ -103,7 +103,8 @@ migrations from data migrations. `CleanPlugin` runs for installed extensions
 when a session is deleted, including extensions that are disabled.
 `StartupPlugin` receives an `extension.Startup` with the store and an
 `invalidate` callback. A background service that starts there keeps that
-callback to notify clients after it commits a change. `extension.install`
+callback to notify clients after it commits a change. The callback returns the
+plugins that reach what it started, described below. `extension.install`
 quarantines an extension named after a settings section that the daemon passes
 as reserved, which
 [`core_settings.names`](../src/albedo/daemon/core_settings.gleam) lists. See
@@ -144,6 +145,28 @@ occurrence. See [inbox rows](inbox.md#rows).
 Startup callbacks run after the schema transaction commits. The host does not
 roll back an earlier successful startup if a later startup or dependency check
 fails. Extensions own the lifetime of long-lived startup resources.
+
+A startup callback returns the plugins that need what it started. Use this to
+hand a process handle to the extension's routes, service, commands, prepared
+contributions, or transfer adapter. Build those plugins inside the callback so
+their closures capture the handle. Install places them in the extension right
+after the `StartupPlugin`, and the host reads them from the installed list as it
+reads declared ones. Do not find a started process through a registered name or
+another process-wide lookup.
+
+The callback returns
+[`extension.Started`](../src/albedo/harness/sdk/extension.gleam) values.
+`StartedTool`, `StartedCommand`, `StartedManaged`, `StartedOwnedManaged`,
+`StartedService`, and `StartedTransfer` carry the payloads of `ToolPlugin`,
+`CommandPlugin`, `ManagedPlugin`, `OwnedManagedPlugin`, `ServicePlugin`, and
+`TransferPlugin`, and install converts each to that plugin. The host reads every
+other kind before startup or from the declarations, so the type has no variant
+for them and the compiler rejects returning one. Install checks the default
+selection again after startup, so a returned tool, command, route, or Python
+module that clashes quarantines its extension. Declarations that need no started
+resource stay in the static plugin list. The
+[Discord extension](discord.md#bot-process) returns its routes, service, and
+transfer adapter this way.
 
 ## Provider account and profile contributions
 

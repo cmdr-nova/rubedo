@@ -26,6 +26,7 @@ type Error {
 }
 
 pub fn handle(
+  gateway: manager.Manager,
   db: store.Store,
   session: String,
   method: String,
@@ -34,7 +35,7 @@ pub fn handle(
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(db, session, method, args) },
+    fn(method, args) { dispatch(gateway, db, session, method, args) },
     describe,
   )
 }
@@ -78,6 +79,7 @@ fn optional_text(
 }
 
 fn dispatch(
+  gateway: manager.Manager,
   db: store.Store,
   session: String,
   method: String,
@@ -102,15 +104,16 @@ fn dispatch(
       use channel <- result.try(visible_channel(db, bot, channel))
       use reply_to <- result.try(optional_message(db, bot, channel, reply_to))
       sent(
+        gateway,
         db,
         bot,
-        json.object([
+        [
           #("op", json.string("send")),
           #("channel_id", json.string(channel)),
           #("content", json.string(content)),
           #("reply_to", json.nullable(reply_to, json.string)),
           #("files", json.array(files, json.string)),
-        ]),
+        ],
         content,
       )
     }
@@ -137,14 +140,15 @@ fn dispatch(
           ))
       })
       sent(
+        gateway,
         db,
         bot,
-        json.object([
+        [
           #("op", json.string("dm")),
           #("user_id", json.string(user)),
           #("content", json.string(content)),
           #("files", json.array(files, json.string)),
-        ]),
+        ],
         content,
       )
     }
@@ -163,16 +167,12 @@ fn dispatch(
       })
       use channel <- result.try(visible_channel(db, bot, channel))
       use before <- result.try(optional_message(db, bot, channel, before))
-      history(
-        db,
-        bot,
-        json.object([
-          #("op", json.string("history")),
-          #("channel_id", json.string(channel)),
-          #("limit", json.int(limit)),
-          #("before", json.nullable(before, json.string)),
-        ]),
-      )
+      history(gateway, db, bot, [
+        #("op", json.string("history")),
+        #("channel_id", json.string(channel)),
+        #("limit", json.int(limit)),
+        #("before", json.nullable(before, json.string)),
+      ])
     }
     "discord.react" -> {
       use #(channel, message, emoji) <- result.try(
@@ -185,15 +185,12 @@ fn dispatch(
       )
       use channel <- result.try(visible_channel(db, bot, channel))
       use message <- result.try(message_id(db, bot, channel, message))
-      relay(
-        bot,
-        json.object([
-          #("op", json.string("react")),
-          #("channel_id", json.string(channel)),
-          #("message_id", json.string(message)),
-          #("emoji", json.string(emoji)),
-        ]),
-      )
+      relay(gateway, bot, [
+        #("op", json.string("react")),
+        #("channel_id", json.string(channel)),
+        #("message_id", json.string(message)),
+        #("emoji", json.string(emoji)),
+      ])
       |> result.replace(json.null())
     }
     "discord.channels" -> {
@@ -212,7 +209,7 @@ fn dispatch(
       )
     }
     "discord.status" -> {
-      let status = manager.status(bot.id)
+      let status = manager.status(gateway, bot.id)
       let application = service.application(bot, status)
       Ok(
         json.object([
@@ -340,15 +337,22 @@ fn stored_text(outcome: Result(a, String)) -> Result(a, Error) {
 }
 
 /// The process's reply, passed through as the binding's value.
-fn relay(bot: ledger.Bot, request: json.Json) -> Result(json.Json, Error) {
-  use answer <- result.try(
-    manager.request(bot.id, request) |> result.map_error(Refused("discord", _)),
-  )
-  api.json_value(answer)
-  |> result.replace_error(Refused(
-    "discord",
-    "the bot process answered unexpectedly",
-  ))
+fn relay(
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+  request: List(#(String, json.Json)),
+) -> Result(json.Json, Error) {
+  use answer <- result.try(ask(gateway, bot, request))
+  Ok(api.dynamic_json(answer))
+}
+
+fn ask(
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+  request: List(#(String, json.Json)),
+) -> Result(dynamic.Dynamic, Error) {
+  manager.request(gateway, bot.id, request)
+  |> result.map_error(Refused("discord", _))
 }
 
 /// What a process reply is when it is not what the daemon asked for.
@@ -356,15 +360,14 @@ const unexpected = "the bot process answered unexpectedly"
 
 /// Recent messages, oldest first, each with its number in the channel.
 fn history(
+  gateway: manager.Manager,
   db: store.Store,
   bot: ledger.Bot,
-  request: json.Json,
+  request: List(#(String, json.Json)),
 ) -> Result(json.Json, Error) {
-  use answer <- result.try(
-    manager.request(bot.id, request) |> result.map_error(Refused("discord", _)),
-  )
+  use answer <- result.try(ask(gateway, bot, request))
   use messages <- result.try(
-    json.parse(answer, decode.list(ingest.decoder()))
+    decode.run(answer, decode.list(ingest.decoder()))
     |> result.replace_error(Refused("discord", unexpected)),
   )
   store.query(db, fn(connection) {
@@ -433,16 +436,15 @@ fn history_row(
 /// joins the ones the session may act in. The first part of the text is what
 /// a later reaction to the message quotes.
 fn sent(
+  gateway: manager.Manager,
   db: store.Store,
   bot: ledger.Bot,
-  request: json.Json,
+  request: List(#(String, json.Json)),
   content: String,
 ) -> Result(json.Json, Error) {
-  use answer <- result.try(
-    manager.request(bot.id, request) |> result.map_error(Refused("discord", _)),
-  )
+  use answer <- result.try(ask(gateway, bot, request))
   use #(ids, channel) <- result.try(
-    json.parse(answer, {
+    decode.run(answer, {
       use ids <- decode.field("ids", decode.list(decode.string))
       use channel <- decode.field("channel_id", decode.string)
       decode.success(#(ids, channel))

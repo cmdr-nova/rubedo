@@ -47,6 +47,7 @@ albedo@harness@extensions@cua@extension
 albedo@harness@extensions@discord@extension
 albedo@harness@extensions@discord@ledger
 albedo@harness@extensions@discord@manager
+albedo@harness@extensions@discord@owner
 albedo@harness@extensions@exa@extension
 albedo@harness@extensions@lcm@extension
 albedo@harness@extensions@lcm@graph
@@ -96,7 +97,6 @@ albedo_clock
 albedo_code
 albedo_credentials
 albedo_daemon
-albedo_discord
 albedo_extension_cache
 albedo_extension_settings
 albedo_http_api

@@ -1,0 +1,131 @@
+//// The process that owns the Discord manager's supervisor for one store. It
+//// traps the supervisor's exit, so a supervisor that gives up cannot take the
+//// runtime down with it, and it stops the supervisor when the store closes.
+
+import albedo/harness/sdk/protect
+import gleam/erlang/atom
+import gleam/erlang/process.{type Pid, type Subject}
+import gleam/string
+
+type Answer {
+  Answered(Result(Nil, String))
+  OwnerDown(process.Down)
+}
+
+type Ending {
+  Ended
+  OtherExit
+}
+
+/// Starts the supervisor `start` returns in an owner process and hands
+/// `register` the owner's stop. It answers `Ok` only after `start` and
+/// `register` both succeed while the supervisor and the store still run. On
+/// any failure it answers only after the owner has stopped the supervisor
+/// and exited, so nothing it started is left running.
+pub fn start(
+  store_owner: Pid,
+  start: fn() -> Result(Pid, String),
+  register: fn(fn() -> Nil) -> Result(Nil, String),
+) -> Result(Nil, String) {
+  case store_owner == process.self() {
+    True -> Error("discord startup cannot run on the store writer")
+    False -> {
+      let reply = process.new_subject()
+      let owner =
+        process.spawn_unlinked(fn() { own(store_owner, reply, start, register) })
+      let monitor = process.monitor(owner)
+      let answer =
+        process.new_selector()
+        |> process.select_map(reply, Answered)
+        |> process.select_specific_monitor(monitor, OwnerDown)
+        |> process.selector_receive_forever
+      case answer {
+        Answered(Ok(Nil)) -> {
+          process.demonitor_process(monitor)
+          Ok(Nil)
+        }
+        Answered(Error(reason)) -> {
+          await_down(monitor)
+          Error(reason)
+        }
+        OwnerDown(down) ->
+          Error("discord startup owner stopped: " <> string.inspect(down))
+      }
+    }
+  }
+}
+
+fn own(
+  store_owner: Pid,
+  reply: Subject(Result(Nil, String)),
+  start: fn() -> Result(Pid, String),
+  register: fn(fn() -> Nil) -> Result(Nil, String),
+) -> Nil {
+  process.trap_exits(True)
+  let closed = process.monitor(store_owner)
+  case start() {
+    Error(reason) -> process.send(reply, Error(reason))
+    Ok(supervisor) -> {
+      let owner = process.self()
+      let stop = process.new_subject()
+      case
+        protect.guarded(fn() { register(fn() { stop_owner(owner, stop) }) })
+      {
+        Error(reason) ->
+          process.send(
+            reply,
+            Error("discord shutdown registration failed: " <> reason),
+          )
+        Ok(Nil) ->
+          case process.is_alive(supervisor) && process.is_alive(store_owner) {
+            False ->
+              process.send(reply, Error("discord stopped during startup"))
+            True -> {
+              process.send(reply, Ok(Nil))
+              process.new_selector()
+              |> process.select_map(stop, fn(_) { Ended })
+              |> process.select_specific_monitor(closed, fn(_) { Ended })
+              |> process.select_trapped_exits(fn(exit) {
+                case exit.pid == supervisor {
+                  True -> Ended
+                  False -> OtherExit
+                }
+              })
+              |> await_end
+            }
+          }
+      }
+      stop_supervisor(supervisor)
+    }
+  }
+}
+
+fn await_end(selector: process.Selector(Ending)) -> Nil {
+  case process.selector_receive_forever(selector) {
+    Ended -> Nil
+    OtherExit -> await_end(selector)
+  }
+}
+
+/// Runs in the store's writer at close: the owner stops the supervisor, and
+/// this returns once the owner has exited.
+fn stop_owner(owner: Pid, stop: Subject(Nil)) -> Nil {
+  let monitor = process.monitor(owner)
+  process.send(stop, Nil)
+  await_down(monitor)
+}
+
+/// A shutdown signal lets OTP terminate the children before the supervisor's
+/// DOWN. The manager's child specification allows no shutdown time, so a
+/// blocked store read cannot keep the writer from running its close.
+fn stop_supervisor(supervisor: Pid) -> Nil {
+  let monitor = process.monitor(supervisor)
+  process.send_abnormal_exit(supervisor, atom.create("shutdown"))
+  await_down(monitor)
+}
+
+fn await_down(monitor: process.Monitor) -> Nil {
+  process.new_selector()
+  |> process.select_specific_monitor(monitor, fn(_) { Nil })
+  |> process.selector_receive_forever
+}

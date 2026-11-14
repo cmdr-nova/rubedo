@@ -3,6 +3,11 @@
 //// restarts a crashed process with backoff, never restarts one that reported
 //// a fatal failure until its token or enabled flag changes, and turns the
 //// messages a process reports into letters.
+////
+//// Startup creates the `Manager` handle and passes it to the routes, service,
+//// and transfer adapter it returns. The handle names the actor with a name made
+//// fresh at startup, so a restarted manager answers the same handle and no
+//// other code can find it.
 
 import albedo/actor_call
 import albedo/clock
@@ -13,6 +18,7 @@ import albedo/harness/extensions/discord/port
 import albedo/harness/sdk/input
 import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
@@ -42,19 +48,25 @@ pub type Status {
   )
 }
 
+/// The running manager, for the extension's routes, service, and transfer
+/// adapter. Startup creates it, so it belongs to one store.
+pub opaque type Manager {
+  Manager(name: process.Name(Message))
+}
+
 pub opaque type Message {
   Tick
   Reconcile(reply: Subject(Nil))
   Line(bot: String, generation: Int, line: String)
   Down(process.Down)
-  Lookup(bot: String, reply: Subject(#(Option(Pid), Status)))
+  Lookup(bot: String, reply: Subject(#(Option(port.Bot), Status)))
   Snapshot(reply: Subject(Dict(String, Status)))
 }
 
 type Live {
   Live(
     token: String,
-    pid: Option(Pid),
+    bot: Option(port.Bot),
     generation: Int,
     status: Status,
     failures: Int,
@@ -87,12 +99,20 @@ pub const request_timeout = 15_000
 
 const catch_up_timeout = 60_000
 
-/// Whether the manager runs in this VM.
-pub fn running() -> Bool {
-  process.named(name()) |> result.is_ok
+/// A handle for a manager that `start` has yet to run.
+pub fn new() -> Manager {
+  Manager(process.new_name("albedo_discord_manager"))
 }
 
+/// The manager's current process, while one runs.
+pub fn pid(manager: Manager) -> Result(Pid, Nil) {
+  process.named(manager.name)
+}
+
+/// Starts the manager under `manager`'s name, as its supervisor does again
+/// after a crash.
 pub fn start(
+  manager: Manager,
   db: store.Store,
   inbox: input.Inbox,
   invalidate: Invalidate,
@@ -110,26 +130,26 @@ pub fn start(
     )
   })
   |> actor.on_message(handle)
-  |> actor.named(name())
+  |> actor.named(manager.name)
   |> actor.start
 }
 
-fn subject() -> Subject(Message) {
-  process.named_subject(name())
+fn subject(manager: Manager) -> Subject(Message) {
+  process.named_subject(manager.name)
 }
 
 /// Rereads the bots now, after a change the caller made.
-pub fn reconcile() -> Nil {
-  let _ = actor_call.try_call(subject(), request_timeout, Reconcile)
+pub fn reconcile(manager: Manager) -> Nil {
+  let _ = actor_call.try_call(subject(manager), request_timeout, Reconcile)
   Nil
 }
 
-pub fn status(bot: String) -> Status {
-  lookup(bot).1
+pub fn status(manager: Manager, bot: String) -> Status {
+  lookup(manager, bot).1
 }
 
-pub fn statuses() -> Dict(String, Status) {
-  actor_call.try_call(subject(), request_timeout, Snapshot)
+pub fn statuses(manager: Manager) -> Dict(String, Status) {
+  actor_call.try_call(subject(manager), request_timeout, Snapshot)
   |> result.unwrap(dict.new())
 }
 
@@ -138,16 +158,20 @@ pub fn unknown() -> Status {
   Status("disabled", Some("the discord manager is not running"), None, None)
 }
 
-fn lookup(bot: String) -> #(Option(Pid), Status) {
-  actor_call.try_call(subject(), request_timeout, Lookup(bot, _))
+fn lookup(manager: Manager, bot: String) -> #(Option(port.Bot), Status) {
+  actor_call.try_call(subject(manager), request_timeout, Lookup(bot, _))
   |> result.unwrap(#(None, unknown()))
 }
 
-/// One request to the bot's process; the reply's `result` as JSON text.
-pub fn request(bot: String, body: json.Json) -> Result(String, String) {
-  case lookup(bot) {
-    #(Some(pid), Status(state: "online", ..)) ->
-      port.call(pid, json.to_string(body), request_timeout)
+/// One request of `fields` to the bot's process; the reply's `result`.
+pub fn request(
+  manager: Manager,
+  bot: String,
+  fields: List(#(String, json.Json)),
+) -> Result(Dynamic, String) {
+  case lookup(manager, bot) {
+    #(Some(helper), Status(state: "online", ..)) ->
+      port.call(helper, fields, request_timeout)
     #(_, status) ->
       Error(
         "the bot is not online ("
@@ -172,7 +196,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     }
     Lookup(bot, reply) -> {
       process.send(reply, case dict.get(state.bots, bot) {
-        Ok(live) -> #(live.pid, live.status)
+        Ok(live) -> #(live.bot, live.status)
         Error(_) -> #(None, unknown())
       })
       actor.continue(state)
@@ -193,7 +217,9 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Down(process.ProcessDown(pid: pid, ..)) -> {
       let crashed =
         dict.to_list(state.bots)
-        |> list.find(fn(entry) { { entry.1 }.pid == Some(pid) })
+        |> list.find(fn(entry) {
+          option.map({ entry.1 }.bot, port.pid) == Some(pid)
+        })
       case crashed {
         Ok(#(bot, live)) ->
           actor.continue(put(
@@ -294,7 +320,7 @@ fn reconcile_bot(state: State, global: Bool, row: ledger.Runnable) -> State {
         ),
       )
     True, True ->
-      case live.pid, live.fatal, clock.monotonic_ms() >= live.retry_at {
+      case live.bot, live.fatal, clock.monotonic_ms() >= live.retry_at {
         Some(_), _, _ | None, True, _ | None, False, False ->
           put(state, row.id, live)
         None, False, True -> launch(state, row.id, live)
@@ -317,11 +343,11 @@ fn disabled(live: Live, detail: String) -> Live {
 /// Closes the process and drops its lines still in flight: launched
 /// generations start at 1, so none matches 0.
 fn stop(live: Live) -> Live {
-  case live.pid {
-    Some(pid) -> port.close(pid)
+  case live.bot {
+    Some(helper) -> port.close(helper)
     None -> Nil
   }
-  Live(..live, pid: None, generation: 0)
+  Live(..live, bot: None, generation: 0)
 }
 
 fn launch(state: State, bot: String, live: Live) -> State {
@@ -333,14 +359,14 @@ fn launch(state: State, bot: String, live: Live) -> State {
       process.send(self, Line(bot, generation, line))
     })
   {
-    Ok(pid) -> {
-      let _ = process.monitor(pid)
+    Ok(helper) -> {
+      let _ = process.monitor(port.pid(helper))
       put(
         state,
         bot,
         Live(
           ..live,
-          pid: Some(pid),
+          bot: Some(helper),
           generation: generation,
           status: Status(..live.status, state: "connecting", detail: None),
         ),
@@ -361,7 +387,7 @@ fn failed(live: Live, reason: String) -> Live {
     )
   Live(
     ..live,
-    pid: None,
+    bot: None,
     failures: failures,
     retry_at: clock.monotonic_ms() + pause,
     status: Status(
@@ -462,7 +488,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       )
     Ok(Exited(code)) ->
       case live.fatal {
-        True -> put(state, bot, Live(..live, pid: None))
+        True -> put(state, bot, Live(..live, bot: None))
         False ->
           put(
             state,
@@ -519,37 +545,33 @@ fn online(db: store.Store, bot: String, live: Live, status: Status) -> Nil {
     }
     None -> Nil
   }
-  case live.pid {
-    Some(pid) -> {
-      process.spawn_unlinked(fn() { catch_up(db, bot, pid) })
+  case live.bot {
+    Some(helper) -> {
+      process.spawn_unlinked(fn() { catch_up(db, bot, helper) })
       Nil
     }
     None -> Nil
   }
 }
 
-fn catch_up(db: store.Store, bot: String, pid: Pid) -> Nil {
+fn catch_up(db: store.Store, bot: String, helper: port.Bot) -> Nil {
   case ledger.cursors(db, bot) {
     Ok([_, ..] as cursors) -> {
-      let request =
-        json.object([
-          #("op", json.string("catch_up")),
-          #(
-            "channels",
-            json.array(cursors, fn(cursor) {
-              json.object([
-                #("channel_id", json.string(cursor.0)),
-                #("after", json.string(cursor.1)),
-              ])
-            }),
-          ),
-        ])
-      let _ = port.call(pid, json.to_string(request), catch_up_timeout)
+      let request = [
+        #("op", json.string("catch_up")),
+        #(
+          "channels",
+          json.array(cursors, fn(cursor) {
+            json.object([
+              #("channel_id", json.string(cursor.0)),
+              #("after", json.string(cursor.1)),
+            ])
+          }),
+        ),
+      ]
+      let _ = port.call(helper, request, catch_up_timeout)
       Nil
     }
     _ -> Nil
   }
 }
-
-@external(erlang, "albedo_discord", "manager_name")
-fn name() -> process.Name(Message)

@@ -11,6 +11,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/store
 import albedo/text_scalars
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -872,5 +873,21 @@ fn ascii(text: String, allowed: String) -> Bool {
   text |> string.to_graphemes |> list.all(string.contains(allowed, _))
 }
 
-@external(erlang, "albedo_discord", "token_user")
-fn token_user(token: String) -> Result(String, Nil)
+/// The bot user id a token carries in its first segment, as unpadded
+/// base64url digits.
+fn token_user(token: String) -> Result(String, Nil) {
+  let first = case string.split_once(token, ".") {
+    Ok(#(first, _)) -> first
+    Error(Nil) -> token
+  }
+  use bytes <- result.try(bit_array.base64_url_decode(first))
+  use id <- result.try(bit_array.to_string(bytes))
+  case id != "" && list.all(string.to_graphemes(id), is_digit) {
+    True -> Ok(id)
+    False -> Error(Nil)
+  }
+}
+
+fn is_digit(grapheme: String) -> Bool {
+  string.contains("0123456789", grapheme)
+}

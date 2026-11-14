@@ -16,7 +16,7 @@ const scope = "session IN (SELECT id FROM transfer_scope)"
 const bots =
   "bot IN (SELECT id FROM discord_bots WHERE session IN (SELECT id FROM transfer_scope))"
 
-pub fn adapter() -> transfer.Adapter {
+pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
   transfer.Adapter(
     ..transfer.declare(
       "discord",
@@ -32,8 +32,8 @@ pub fn adapter() -> transfer.Adapter {
       [],
     ),
     bindings:,
-    disarm:,
-    refuse:,
+    disarm: fn(db, binding) { disarm(gateway, db, binding) },
+    refuse: fn(db, arrival) { refuse(gateway, db, arrival) },
   )
 }
 
@@ -64,30 +64,39 @@ fn bindings(
 }
 
 /// Turns the session's bot off here and stops it.
-fn disarm(db: store.Store, binding: transfer.Binding) -> Result(Nil, String) {
-  retire(db, binding.session) |> result.replace(Nil)
+fn disarm(
+  gateway: manager.Manager,
+  db: store.Store,
+  binding: transfer.Binding,
+) -> Result(Nil, String) {
+  retire(gateway, db, binding.session) |> result.replace(Nil)
 }
 
 /// A discord message a moved session refused turns its bot off here; named
 /// the first time.
 fn refuse(
+  gateway: manager.Manager,
   db: store.Store,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
   case arrival.kind == mail_value.kind_name(mail_value.Event) {
     False -> Ok(None)
     True ->
-      retire(db, arrival.session)
+      retire(gateway, db, arrival.session)
       |> result.map(
         option.map(_, fn(bot) { "A message to discord bot " <> bot }),
       )
   }
 }
 
-fn retire(db: store.Store, session: String) -> Result(Option(String), String) {
+fn retire(
+  gateway: manager.Manager,
+  db: store.Store,
+  session: String,
+) -> Result(Option(String), String) {
   use retired <- result.try(discord.retire(db, session))
   case retired {
-    Some(_) -> manager.reconcile()
+    Some(_) -> manager.reconcile(gateway)
     None -> Nil
   }
   Ok(retired)

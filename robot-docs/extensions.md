@@ -234,7 +234,11 @@ them only through capabilities in their context, such as `control` and
 callback that carries daemon behavior through a process-wide registration, such
 as a registered name, a registry key, or a persistent term. Pass a capability in
 a context instead. Caches, single-flight claims, subscriptions, and locks may
-stay process-wide, because they hand out no daemon behavior.
+stay process-wide, because they hand out no daemon behavior. The same rule
+covers a process an extension starts itself. Create its handle in the
+`StartupPlugin` callback and return the `extension.Started` contributions that
+use it, as described in
+[startup plugins](plugins.md#daemon-contributions).
 
 The first four rules do not restrict SDK implementation imports or JavaScript
 external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)

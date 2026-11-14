@@ -586,7 +586,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
             )
           })
           |> should.equal(Ok(2))
-          Ok(Nil)
+          Ok([])
         }),
       ],
       extension.ledger_initialise(fn(ledger) {
@@ -652,7 +652,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       [
         extension.StartupPlugin(fn(_) {
           process.send(started, "early")
-          Ok(Nil)
+          Ok([])
         }),
       ],
       extension.ledger_initialise(fn(ledger) {
@@ -680,7 +680,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
         extension.ToolPlugin("", [answering("dependent")], [], []),
         extension.StartupPlugin(fn(_) {
           process.send(started, "dependent")
-          Ok(Nil)
+          Ok([])
         }),
       ],
       extension.no_initialise,
@@ -1080,6 +1080,48 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
   |> should.equal([#("dynamic", "/prepared")])
   process.receive(closed, 1000) |> should.equal(Ok(Nil))
   runtime.stop(host)
+}
+
+/// Plugins a startup returns carry what it started to the rest of the
+/// extension, so install must splice them in and check them as declared
+/// ones. The registry's own startups never return a clashing tool, so E2E
+/// cannot reach that refusal.
+pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let started = fn(name, plugins) {
+    extension.Extension(
+      name,
+      "returns plugins",
+      [],
+      [extension.StartupPlugin(fn(_) { Ok(plugins) })],
+      extension.no_initialise,
+    )
+  }
+  let assert Ok(#(installed, quarantined)) =
+    extension.install(
+      [
+        started("joined", [
+          extension.StartedTool("", [answering("from_startup")], [], []),
+        ]),
+        healthy("taken"),
+        started("clashing", [
+          extension.StartedTool("", [answering("taken")], [], []),
+        ]),
+      ],
+      ["taken", "clashing"],
+      [],
+      startup(ledger),
+    )
+  list.map(installed, fn(extension) { extension.name })
+  |> should.equal(["joined", "taken"])
+  let assert Ok(joined) = extension.named(installed, "joined")
+  extension.declared(joined)
+  |> list.flat_map(fn(value) { value.tools })
+  |> list.map(fn(tool) { tool.definition.name })
+  |> should.equal(["from_startup"])
+  list.map(quarantined, fn(item) { item.name })
+  |> should.equal(["clashing"])
+  store.close(ledger)
 }
 
 /// A startup context whose notifications go nowhere.

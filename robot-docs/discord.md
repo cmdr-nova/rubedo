@@ -3,7 +3,8 @@
 The `discord` extension connects a session to a bot and delivers permitted
 messages and reactions as session events.
 [`extension.gleam`](../src/albedo/harness/extensions/discord/extension.gleam)
-registers its storage, manager, service, and Python binding. See
+declares its storage and starts its manager. The startup callback returns the
+service, the Python binding's routes, and the transfer adapter. See
 [webhooks](webhooks.md) for signed HTTP event delivery.
 
 ## Setup
@@ -44,10 +45,27 @@ A message that needs no answer ends the turn with the core `no_reply()`; see
 [`manager.gleam`](../src/albedo/harness/extensions/discord/manager.gleam) owns
 bot processes and reconciles their state.
 [`albedo_discord.py`](../priv/python/albedo_discord.py) implements the helper
-process. Ordinary requests have a 15-second timeout. Catch-up uses 60 seconds.
+process. [`port.gleam`](../src/albedo/harness/extensions/discord/port.gleam)
+runs one reader process per bot that owns the helper's port, its line framing,
+and its request IDs.
+[`albedo_discord.erl`](../src/albedo/harness/extensions/discord/albedo_discord.erl)
+keeps only the port open, write, and close calls, which Gleam has no binding
+for. Ordinary requests have a 15-second timeout. Catch-up uses 60 seconds.
+
 The [startup callback](../src/albedo/harness/extensions/discord/extension.gleam)
-registers manager shutdown with the store. A startup failure is distinct from a
-bot's connection state.
+creates a `manager.Manager` handle and returns the plugins that use it. The
+service, the kernel routes, and the transfer adapter each capture that handle.
+Nothing else can find the manager. The handle names the actor with a name made
+fresh at startup, so the supervisor's restart of a crashed manager answers the
+same handle. Each store's startup starts its own manager.
+
+[`owner.gleam`](../src/albedo/harness/extensions/discord/owner.gleam) runs the
+manager's supervisor in an owner process and registers the owner's stop with
+`store.stop_before_close`. Startup succeeds only after the manager has
+initialized and the store has accepted that registration. A failed startup
+returns only after the owner has stopped the supervisor. At store close the stop
+returns once the supervisor and the manager have terminated. A startup failure
+is distinct from a bot's connection state.
 
 ## Related pages
 

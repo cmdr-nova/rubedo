@@ -1,12 +1,12 @@
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
+import albedo/harness/extensions/discord/owner
 import albedo/harness/extensions/discord/rpc
 import albedo/harness/extensions/discord/service
 import albedo/harness/extensions/discord/transfer
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/store
-import gleam/erlang/process
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
@@ -18,26 +18,33 @@ pub fn extension() -> extension.Extension {
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
     [],
     [
-      extension.TransferPlugin(transfer.adapter()),
       extension.StartupPlugin(start_manager),
-      extension.ServicePlugin(extension.Service(
-        service.admission,
-        service.handle,
-      )),
       extension.CleanPlugin(ledger.forget),
-      extension.ToolPlugin(
-        instructions: instructions,
-        tools: [],
-        python_modules: ["discord"],
-        routes: [
-          #("discord", fn(context: host.Context, method, args) {
-            rpc.handle(context.store, context.session, method, args)
-          }),
-        ],
-      ),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.ledger, setup.inbox) },
   )
+}
+
+/// What reaches the manager: each captures the handle startup created.
+fn plugins(gateway: manager.Manager) -> List(extension.Started) {
+  [
+    extension.StartedTransfer(transfer.adapter(gateway)),
+    extension.StartedService(
+      extension.Service(service.admission, fn(daemon, path, req, live) {
+        service.handle(gateway, daemon, path, req, live)
+      }),
+    ),
+    extension.StartedTool(
+      instructions: instructions,
+      tools: [],
+      python_modules: ["discord"],
+      routes: [
+        #("discord", fn(context: host.Context, method, args) {
+          rpc.handle(gateway, context.store, context.session, method, args)
+        }),
+      ],
+    ),
+  ]
 }
 
 const instructions =
@@ -45,32 +52,31 @@ const instructions =
 
 /// Startup completes after initialization and accepted store shutdown ownership.
 /// Gateway login and the first reconciliation are independent of readiness.
-fn start_manager(host: extension.Startup) -> Result(Nil, String) {
+fn start_manager(
+  host: extension.Startup,
+) -> Result(List(extension.Started), String) {
   let db = host.ledger
-  start_owned(
-    store.owner(db),
-    fn() {
-      supervisor.new(supervisor.OneForOne)
-      |> supervisor.restart_tolerance(intensity: 10, period: 60)
-      |> supervisor.add(
-        supervision.worker(fn() {
-          manager.start(db, host.inbox, host.invalidate)
+  let gateway = manager.new()
+  use _ <- result.map(
+    owner.start(
+      store.owner(db),
+      fn() {
+        supervisor.new(supervisor.OneForOne)
+        |> supervisor.restart_tolerance(intensity: 10, period: 60)
+        |> supervisor.add(
+          supervision.worker(fn() {
+            manager.start(gateway, db, host.inbox, host.invalidate)
+          })
+          |> supervision.timeout(0),
+        )
+        |> supervisor.start
+        |> result.map(fn(started) { started.pid })
+        |> result.map_error(fn(reason) {
+          "discord supervisor failed: " <> string.inspect(reason)
         })
-        |> supervision.timeout(0),
-      )
-      |> supervisor.start
-      |> result.map(fn(started) { started.pid })
-      |> result.map_error(fn(reason) {
-        "discord supervisor failed: " <> string.inspect(reason)
-      })
-    },
-    fn(stop) { store.stop_before_close(db, stop) },
+      },
+      fn(stop) { store.stop_before_close(db, stop) },
+    ),
   )
+  plugins(gateway)
 }
-
-@external(erlang, "albedo_discord", "start_owned")
-fn start_owned(
-  store_owner: process.Pid,
-  start: fn() -> Result(process.Pid, String),
-  register: fn(fn() -> Nil) -> Result(Nil, String),
-) -> Result(Nil, String)

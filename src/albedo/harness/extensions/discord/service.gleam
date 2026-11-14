@@ -23,12 +23,13 @@ pub fn admission(_path: List(String), _method: Method) -> extension.Admission {
 }
 
 pub fn handle(
+  gateway: manager.Manager,
   daemon: extension.Daemon,
   path: List(String),
   req: request.Request(BitArray),
   _live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon.ledger, daemon.invalidate, path, req) {
+  case dispatch(gateway, daemon.ledger, daemon.invalidate, path, req) {
     Ok(reply) -> reply
     Error(error) -> api.fail(error)
   }
@@ -56,6 +57,7 @@ fn stored(outcome: Result(a, ledger.Error)) -> Result(a, api.Failure) {
 }
 
 fn dispatch(
+  gateway: manager.Manager,
   db: store.Store,
   invalidate: manager.Invalidate,
   path: List(String),
@@ -71,7 +73,7 @@ fn dispatch(
   case req.method, path {
     Get, ["bots"] -> {
       use found <- result.try(stored(ledger.list_all(db)))
-      let statuses = manager.statuses()
+      let statuses = manager.statuses(gateway)
       Ok(api.reply(
         200,
         json.object([
@@ -104,16 +106,16 @@ fn dispatch(
       use bot <- result.try(
         stored(ledger.create(db, session, name, token, owner)),
       )
-      manager.reconcile()
+      manager.reconcile(gateway)
       manager.changed(invalidate, bot.id)
-      use reply <- result.try(bot_reply(db, bot.id, 201))
+      use reply <- result.try(bot_reply(gateway, db, bot.id, 201))
       Ok(response.set_header(
         reply,
         "location",
         "/extensions/discord/bots/" <> bot.id,
       ))
     }
-    Get, ["bots", id] -> bot_reply(db, id, 200)
+    Get, ["bots", id] -> bot_reply(gateway, db, id, 200)
     Patch, ["bots", id] -> {
       use #(revision, patch) <- result.try(
         api.body(req, ["revision", "name", "token", "owner_id", "enabled"], {
@@ -126,9 +128,9 @@ fn dispatch(
         }),
       )
       use bot <- result.try(stored(ledger.patch(db, id, revision, patch)))
-      manager.reconcile()
+      manager.reconcile(gateway)
       manager.changed(invalidate, bot.id)
-      bot_reply(db, id, 200)
+      bot_reply(gateway, db, id, 200)
     }
     Delete, ["bots", id] -> {
       use _ <- result.try(api.empty_body(req))
@@ -140,7 +142,7 @@ fn dispatch(
         )),
       )
       use _ <- result.try(stored(ledger.delete(db, id, revision)))
-      manager.reconcile()
+      manager.reconcile(gateway)
       manager.changed(invalidate, id)
       Ok(api.reply(200, json.object([#("deleted", json.string(id))])))
     }
@@ -148,11 +150,11 @@ fn dispatch(
       use _ <- result.try(stored(ledger.find(db, id)))
       use channels <- result.try(stored(ledger.channels(db, id)))
       use answer <- result.try(
-        manager.request(id, json.object([#("op", json.string("guilds"))]))
+        manager.request(gateway, id, [#("op", json.string("guilds"))])
         |> result.map_error(offline),
       )
       use guilds <- result.try(
-        json.parse(answer, decode.list(guild_decoder()))
+        decode.run(answer, decode.list(guild_decoder()))
         |> result.replace_error(offline("the bot process answered unexpectedly")),
       )
       Ok(api.reply(
@@ -247,7 +249,7 @@ fn dispatch(
       use _ <- result.try(stored(ledger.find(db, id)))
       let name = case name {
         Some(_) -> name
-        None -> resolve_name(id, user)
+        None -> resolve_name(gateway, id, user)
       }
       use allowed <- result.try(stored(ledger.allow(db, id, user, name)))
       manager.changed(invalidate, id)
@@ -303,13 +305,17 @@ fn nullable(
 }
 
 /// The person's Discord display name, when the bot can ask for it.
-fn resolve_name(bot: String, user: String) -> Option(String) {
-  manager.request(
-    bot,
-    json.object([#("op", json.string("user")), #("user_id", json.string(user))]),
-  )
+fn resolve_name(
+  gateway: manager.Manager,
+  bot: String,
+  user: String,
+) -> Option(String) {
+  manager.request(gateway, bot, [
+    #("op", json.string("user")),
+    #("user_id", json.string(user)),
+  ])
   |> result.try(fn(answer) {
-    json.parse(answer, {
+    decode.run(answer, {
       use username <- decode.optional_field(
         "username",
         None,
@@ -328,12 +334,13 @@ fn resolve_name(bot: String, user: String) -> Option(String) {
 }
 
 fn bot_reply(
+  gateway: manager.Manager,
   db: store.Store,
   id: String,
   status: Int,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   use item <- result.try(stored(ledger.overview(db, id)))
-  Ok(api.reply(status, bot_json(item, manager.status(id))))
+  Ok(api.reply(status, bot_json(item, manager.status(gateway, id))))
 }
 
 pub fn invite_url(application: String) -> String {
