@@ -56,8 +56,8 @@ as a terminal emulator. Frames count scalars, including combining marks and
 joiners, independently. Nonpositive advance, width, or row count, or a frame
 with no cells, returns no pages. `render_frames` writes every missing chunk to
 one scratch directory and renders them in one
-[`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam) run. Input names
-sort in chunk order. The renderer subprocess and its 30-second timeout belong to
+[`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam) run. Input names sort
+in chunk order. The renderer subprocess and its 30-second timeout belong to
 [`albedo_render`](../src/albedo/harness/albedo_render.erl).
 
 The other strategies have their own state and configuration in

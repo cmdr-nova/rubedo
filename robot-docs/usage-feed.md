@@ -2,11 +2,12 @@
 
 The usage feed drives the `usage-core` executable to obtain provider account and
 limit reports. [`usage_feed.gleam`](../src/albedo/harness/sdk/usage_feed.gleam)
-owns the round loop, report types, executable resolution, and request
-answers. [`subprocess.gleam`](../src/albedo/harness/sdk/subprocess.gleam) owns
-the command policy. The port binding
+owns the round loop, report types, executable resolution, and request answers.
+[`subprocess.gleam`](../src/albedo/harness/sdk/subprocess.gleam) owns the
+command policy. The port binding
 [`albedo_usage_core.erl`](../src/albedo/harness/sdk/albedo_usage_core.erl) owns
-the port I/O, the timeout kill, and the stdout cap it is given. The daemon quota component consumes the report in
+the port I/O, the timeout kill, and the stdout cap it is given. The daemon quota
+component consumes the report in
 [`quota.gleam`](../src/albedo/daemon/quota.gleam).
 
 ## Rounds and errors
