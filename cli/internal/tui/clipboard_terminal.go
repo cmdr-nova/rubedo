@@ -17,6 +17,13 @@ import (
 // implements the kitty clipboard protocol and its paste events.
 const kittyClipboardMode ansi.DECMode = 5522
 
+// The protocol chunks a read at 4096 bytes before base64. foot's patch
+// overshoots that by a few bytes, so the limits leave room.
+const (
+	maxClipboardChunk  = 16 << 10
+	maxClipboardPacket = 1024 + (maxClipboardChunk+2)/3*4
+)
+
 // A local terminal answers the probe within milliseconds. Terminals that never
 // answer fall back to the environment, so waiting longer buys nothing.
 const clipboardProbeTimeout = 500 * time.Millisecond
@@ -135,11 +142,13 @@ func (m *ChatModel) handleTerminalClipboard(msg tea.Msg) (tea.Cmd, bool) {
 				fields[key] = value
 			}
 		}
+		// foot's replies leave the id out; only one read is ever pending, so
+		// a reply without one is its answer
 		r := &m.terminalClipboard
-		if r.id == "" || fields["id"] != r.id || fields["type"] != "read" {
+		if r.id == "" || r.probing || fields["type"] != "read" || (fields["id"] != "" && fields["id"] != r.id) {
 			return nil, true
 		}
-		if len(packet) > 8192 {
+		if len(packet) > maxClipboardPacket {
 			return m.finishTerminalClipboard(errors.New("oversized terminal clipboard response")), true
 		}
 		done, err := r.accept(fields, payload)
@@ -154,9 +163,7 @@ func (m *ChatModel) handleTerminalClipboard(msg tea.Msg) (tea.Cmd, bool) {
 func (r *terminalClipboardRead) accept(fields map[string]string, payload string) (bool, error) {
 	switch fields["status"] {
 	case "OK":
-		if r.started {
-			return true, errors.New("duplicate clipboard response")
-		}
+		// foot answers each requested mime type with an OK of its own
 		r.started = true
 	case "DATA":
 		if !r.started {
@@ -166,7 +173,7 @@ func (r *terminalClipboardRead) accept(fields map[string]string, payload string)
 		if err != nil || (string(mime) != "image/png" && string(mime) != "image/jpeg") {
 			return true, errors.New("unexpected clipboard image type")
 		}
-		data, err := decodeClipboardChunk(payload, 4096)
+		data, err := decodeClipboardChunk(payload, maxClipboardChunk)
 		if err != nil {
 			return true, err
 		}
