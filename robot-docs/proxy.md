@@ -27,11 +27,35 @@ profile's saved model. The parser accepts the fields listed by `request_fields`,
 logs unknown fields at debug level, and validates options, tool count, and token
 limit. It rejects invalid input with a 400 response.
 
+A request that names `reasoning_effort` or `reasoning.effort` is checked against
+the efforts the profile accepts for its model, the list sessions use: the
+model's catalogue entry, or the Bedrock Converse table for such profiles.
+[`chat.check_effort`](../src/albedo/harness/extensions/proxy/chat.gleam) refuses
+an effort that list leaves out, and any effort for a model that takes none, with
+a 400 naming the accepted efforts, before the upstream is called. The proxy does
+not translate efforts: `none` works only for a model whose catalogue lists it.
+
 The extension resolves the profile and upstream, projects the supplied history,
 and calls the upstream stream interface. Non-streaming upstream errors
 return 502. Streaming replies use server-sent events and finish with `[DONE]`.
 An upstream error is emitted as an error event. The client supplies the
 conversation on each request.
+
+## Thinking
+
+For a model that thinks, its thinking tokens count against `max_tokens` or
+`max_completion_tokens` and are included in `completion_tokens`. A reply that
+runs out of room while thinking ends with `finish_reason: "length"` and can have
+little or no text. `completion_tokens_details.reasoning_tokens` appears only
+when the provider reports a thinking count; Claude does not, so it is absent for
+Claude models.
+
+Claude models think by default when the request names no effort. Measured
+through the proxy, trivial prompts added no thinking tokens and hard ones added
+3,000 to 10,000, and the thinking text was not returned. Name a lower effort
+from the model's list, such as `low`, to think less, and leave enough
+`max_tokens` for the thinking. Claude's catalogue lists no `none`, so the proxy
+has no way to turn its thinking off.
 
 ## State
 

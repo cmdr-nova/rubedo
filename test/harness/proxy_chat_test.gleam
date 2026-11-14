@@ -174,3 +174,15 @@ pub fn usage_reports_reasoning_only_when_the_provider_names_it_test() -> Nil {
     reported(types.Usage(709, 20, None, Some(705), None, None, Some(12)))
   assert string.contains(thought, "\"reasoning_tokens\":12")
 }
+
+pub fn an_effort_the_model_does_not_take_names_the_ones_it_does_test() -> Nil {
+  let efforts = ["low", "medium", "high"]
+  assert chat.check_effort("m", None, []) == Ok(Nil)
+  assert chat.check_effort("m", Some("low"), efforts) == Ok(Nil)
+  assert chat.check_effort("m", Some("none"), efforts)
+    == Error(
+      "model m does not take reasoning effort none (available: low, medium, high)",
+    )
+  assert chat.check_effort("m", Some("low"), [])
+    == Error("model m takes no reasoning effort")
+}

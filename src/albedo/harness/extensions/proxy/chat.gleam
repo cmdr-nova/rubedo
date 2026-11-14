@@ -765,6 +765,33 @@ pub fn closing(
   list.flatten([calls, [chunk(reply, [], Some(finish(turn.finish)))], usage])
 }
 
+/// Ok when the model takes the requested effort or none was named; otherwise
+/// the message names the efforts it does take.
+pub fn check_effort(
+  model: String,
+  effort: Option(String),
+  efforts: List(String),
+) -> Result(Nil, String) {
+  case effort {
+    None -> Ok(Nil)
+    Some(effort) ->
+      case list.contains(efforts, effort), efforts {
+        True, _ -> Ok(Nil)
+        False, [] -> Error("model " <> model <> " takes no reasoning effort")
+        False, _ ->
+          Error(
+            "model "
+            <> model
+            <> " does not take reasoning effort "
+            <> effort
+            <> " (available: "
+            <> string.join(efforts, ", ")
+            <> ")",
+          )
+      }
+  }
+}
+
 pub fn error(message: String) -> Json {
   json.object([
     #(

@@ -25,6 +25,7 @@ import albedo/daemon/listener
 import albedo/daemon/moves
 import albedo/daemon/quota
 import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
+import albedo/daemon/session_provider
 import albedo/daemon/settings
 import albedo/daemon/transfers
 import albedo/daemon/webhook_intake
@@ -697,6 +698,9 @@ fn daemon(
       )
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
+    fn(profile, model) {
+      session_provider.model_efforts(host, config.home, profile, model)
+    },
     fn() { registry.list(registry) |> result.unwrap([]) },
     fn() { runtime.global(host) |> result.map(extension.searches) },
     bus.invalidate,

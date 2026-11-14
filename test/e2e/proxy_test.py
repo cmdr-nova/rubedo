@@ -120,6 +120,7 @@ class ProxyTests(unittest.TestCase):
         self.resp = f"resp-{self.provider.route}"
         self.cx = f"cx-{self.provider.route}"
         self.broken = f"broken-{self.provider.route}"
+        self.think = f"think-{self.provider.route}"
         profiles = {
             self.chat: {
                 "baseUrl": endpoint,
@@ -138,10 +139,32 @@ class ProxyTests(unittest.TestCase):
                 "model": "gpt-saved",
                 "protocol": "responses",
             },
+            self.think: {
+                "baseUrl": endpoint,
+                "apiKey": "k",
+                "model": "m-think",
+                "protocol": "chat_completions",
+            },
             self.broken: {"model": 3},
         }
+        catalog = {
+            "fixture-cloud": {
+                "api": endpoint,
+                "models": {
+                    "m-think": {
+                        "id": "m-think",
+                        "reasoning_options": [
+                            {"type": "effort", "values": ["none", "low", "high"]}
+                        ],
+                    }
+                },
+            }
+        }
 
-        self.app = Albedo(self.provider, providers=profiles)
+        def offline(app):
+            (app.home / "models.json").write_text(json.dumps(catalog))
+
+        self.app = Albedo(self.provider, providers=profiles, prepare=offline)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.base = self.app.base + "/extensions/proxy/v1"
@@ -333,6 +356,27 @@ class ProxyTests(unittest.TestCase):
                 self.app.env["ALBEDO_PROXY_ALLOW_ANONYMOUS"] = previous
             self.app.restart()
             self.base = self.app.base + "/extensions/proxy/v1"
+
+    def test_an_effort_the_model_does_not_take_is_refused_before_the_provider(self):
+        for model, effort, accepted in (
+            (self.think, "medium", "available: none, low, high"),
+            (self.chat, "low", "takes no reasoning effort"),
+        ):
+            with (
+                self.subTest(model=model),
+                self.assertRaises(urllib.error.HTTPError) as rejected,
+            ):
+                self.post(
+                    {"model": model, "messages": OPENING, "reasoning_effort": effort}
+                )
+            self.assertEqual(rejected.exception.code, 400)
+            self.assertIn(accepted, json.load(rejected.exception)["error"]["message"])
+        self.assertFalse(self.provider.requests)
+        with self.post(
+            {"model": self.think, "messages": OPENING, "reasoning_effort": "none"}
+        ):
+            pass
+        self.assertEqual(self.sent()[1]["reasoning_effort"], "none")
 
     def test_streamed_chat_deltas_usage_and_provider_routing(self):
         with self.post(

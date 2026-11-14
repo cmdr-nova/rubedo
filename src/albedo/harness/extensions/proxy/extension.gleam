@@ -205,6 +205,11 @@ fn complete(
       "" -> profile.model
       model -> model
     }
+    use _ <- result.try(chat.check_effort(
+      model,
+      completion.request.options.effort,
+      daemon.efforts(profile.name, model),
+    ))
     use upstream <- result.try(daemon.upstream(
       profile.name,
       model,

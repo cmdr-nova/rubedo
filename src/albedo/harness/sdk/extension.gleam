@@ -567,6 +567,9 @@ pub type Daemon {
     upstream: fn(String, String, String) -> Result(Upstream, String),
     /// Catalog model ids for a provider extension and endpoint.
     models: fn(String, Option(String)) -> List(String),
+    /// The reasoning efforts a saved profile accepts for a model, the list
+    /// sessions check theirs against.
+    efforts: fn(String, String) -> List(String),
     sessions: fn() -> List(session_info.Info),
     searches: fn() -> Result(List(web_search.Provider), String),
     /// Announce committed changes to clients. This does not write feature state.
