@@ -399,10 +399,14 @@ account_projection(Home, Logins) ->
 
 env_key_projection(Home, Profiles) ->
     Endpoints = lists:usort([
-        {maps:get(<<"extension">>, Profile, <<"openai">>), maps:get(<<"baseUrl">>, Profile, <<>>)}
+        {
+            maps:get(<<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()),
+            maps:get(<<"baseUrl">>, Profile, <<>>)
+        }
      || {_Name, Profile} <- maps:to_list(Profiles),
         lists:member(
-            maps:get(<<"extension">>, Profile, <<"openai">>), albedo_key_accounts:providers()
+            maps:get(<<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()),
+            albedo_key_accounts:providers()
         )
     ]),
     lists:usort(

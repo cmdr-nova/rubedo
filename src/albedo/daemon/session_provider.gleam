@@ -103,14 +103,20 @@ pub fn model_efforts(
   )
 }
 
-/// The extension a saved profile uses; profiles predating the field are openai.
+/// The extension a saved profile uses, with `configuration.default_extension` for
+/// profiles saved before the field existed.
 fn profile_extension(home: String, provider: String) -> String {
   configuration.settings(
     home,
     provider,
-    decode.optional_field("extension", "openai", decode.string, decode.success),
+    decode.optional_field(
+      "extension",
+      configuration.default_extension(),
+      decode.string,
+      decode.success,
+    ),
   )
-  |> result.unwrap("openai")
+  |> result.unwrap(configuration.default_extension())
 }
 
 /// Read only provider/account/model capability; this never prepares a kernel or sends inference.

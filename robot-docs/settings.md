@@ -21,9 +21,12 @@ installed `McpServersPlugin`. See [MCP](mcp.md#configure-servers).
 read projections, including secret-presence information.
 [`settings.declared`](../src/albedo/harness/settings/declared.gleam) handles
 declared extension settings. Provider validation belongs to
-[SDK profile decoding](../src/albedo/harness/sdk/profiles.gleam). Do not assume
-every provider setting is a secret or that a presence indicator returns the
-credential value.
+[SDK profile decoding](../src/albedo/harness/sdk/profiles.gleam). A saved
+profile without an `extension` field belongs to `profiles.default_extension()`,
+because profiles saved before the field existed were OpenAI-compatible. Read a
+profile's extension with that default instead of naming the extension again. Do
+not assume every provider setting is a secret or that a presence indicator
+returns the credential value.
 
 ## Typed extension updates
 

@@ -136,7 +136,9 @@ identify(Value) ->
     }.
 
 migrate_key({Name, Profile}, {Profiles, Accounts, Secrets}) when is_map(Profile) ->
-    Extension = maps:get(<<"extension">>, Profile, <<"openai">>),
+    Extension = maps:get(
+        <<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()
+    ),
     Key = profile_key(Name, Profile, Secrets),
     Supported = lists:member(Extension, [<<"openai">>, <<"opencode-go">>, <<"anthropic-api">>]),
     EndpointPresent =
@@ -212,7 +214,9 @@ explicit(Profile) ->
 
 bind_legacy(Name, Profile, OriginalProfiles, Accounts, Secrets, AlibabaIds) when is_map(Profile) ->
     Original = maps:get(Name, OriginalProfiles),
-    Extension = maps:get(<<"extension">>, Original, <<"openai">>),
+    Extension = maps:get(
+        <<"extension">>, Original, 'albedo@harness@sdk@profiles':default_extension()
+    ),
     case explicit(Original) of
         true ->
             Profile;

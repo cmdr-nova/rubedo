@@ -2254,9 +2254,14 @@ fn profile_extension(home: String, profile: String) -> String {
   configuration.settings(
     home,
     profile,
-    decode.optional_field("extension", "openai", decode.string, decode.success),
+    decode.optional_field(
+      "extension",
+      configuration.default_extension(),
+      decode.string,
+      decode.success,
+    ),
   )
-  |> result.unwrap("openai")
+  |> result.unwrap(configuration.default_extension())
 }
 
 /// The efforts the installed extension a saved profile names allows for

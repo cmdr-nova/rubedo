@@ -111,7 +111,9 @@ referenced_env(Home, Store, Endpoint) ->
                 Var
              || Profile <- Profiles,
                 is_map(Profile),
-                maps:get(<<"extension">>, Profile, <<"openai">>) =:= Store,
+                maps:get(
+                    <<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()
+                ) =:= Store,
                 maps:get(<<"baseUrl">>, Profile, <<>>) =:= Endpoint,
                 <<"env:", Var/binary>> <- profile_ids(Profile),
                 Var =/= <<>>

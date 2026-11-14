@@ -403,8 +403,19 @@ pub fn validate_saved_config(
   Ok(named)
 }
 
+/// The extension of a saved profile with no `extension` field. Profiles saved
+/// before the field existed were OpenAI-compatible profiles. Read a profile's
+/// extension with this default rather than naming the extension again.
+pub fn default_extension() -> String {
+  "openai"
+}
+
 fn saved_profile_decoder() -> decode.Decoder(SavedProfile) {
-  use extension <- decode.optional_field("extension", "openai", decode.string)
+  use extension <- decode.optional_field(
+    "extension",
+    default_extension(),
+    decode.string,
+  )
   use endpoint <- decode.optional_field("baseUrl", "", decode.string)
   use model <- decode.field("model", decode.string)
   use protocol <- decode.field("protocol", types.protocol_decoder())

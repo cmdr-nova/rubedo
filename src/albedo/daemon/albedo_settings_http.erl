@@ -721,7 +721,9 @@ guarded(Run) ->
     end.
 
 profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
-    Extension = maps:get(<<"extension">>, Profile, <<"openai">>),
+    Extension = maps:get(
+        <<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()
+    ),
     case
         {lists:member(Extension, albedo_key_accounts:providers()), maps:find(<<"api_key">>, Change)}
     of
