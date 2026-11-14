@@ -172,10 +172,10 @@
   "lifecycle_test.py",
 ]
 "src/albedo/daemon/mail.gleam" = ["agents_test.py"]
-"src/albedo/daemon/albedo_agents.erl" = [
+"src/albedo/daemon/keyed.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
-  "agents_swarm_test.py",
+  "session_configure_test.py",
   "kernel_restart_test.py",
 ]
 "src/albedo/daemon/session_control.gleam" = [

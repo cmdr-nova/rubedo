@@ -5,6 +5,7 @@
 //// the rules are testable without a kernel, a provider, or an actor.
 
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
@@ -62,8 +63,80 @@ pub type Submission {
 @external(erlang, "erlang", "term_to_binary")
 pub fn encode(submission: Submission) -> BitArray
 
-@external(erlang, "albedo_session", "decode_submission")
-pub fn decode(payload: BitArray) -> Submission
+/// Decode a saved submission. Submissions saved before title text or attached
+/// files lack those fields, which read as absent.
+pub fn decode(payload: BitArray) -> Submission {
+  let saved = safe_term(payload)
+  let current = case saved_fields(saved) {
+    8 ->
+      saved
+      |> append_element(atom.to_dynamic(atom.create("none")))
+      |> append_element(dynamic.list([]))
+    9 -> append_element(saved, dynamic.list([]))
+    _ -> saved
+  }
+  unsafe_coerce(current)
+}
+
+/// The size of a saved `submission` record, or 0 for any other term.
+fn saved_fields(term: Dynamic) -> Int {
+  case is_tuple(term) {
+    False -> 0
+    True -> {
+      let size = tuple_size(term)
+      let tag = atom.to_dynamic(atom.create("submission"))
+      case size > 0 && element(1, term) == tag {
+        True -> size
+        False -> 0
+      }
+    }
+  }
+}
+
+/// A safe decode refuses an atom nobody created yet, and a submission's
+/// constructors exist only once the modules defining them are loaded: early
+/// in startup (a storage migration) they may not be.
+fn safe_term(payload: BitArray) -> Dynamic {
+  case protect.attempt(fn() { binary_to_term(payload, [Safe]) }) {
+    Ok(term) -> term
+    Error(_) -> {
+      list.each(
+        [
+          "albedo@openai_api@types", "albedo@harness@sdk@letter",
+          "albedo@daemon@operations",
+        ],
+        fn(module) { ensure_loaded(atom.create(module)) },
+      )
+      binary_to_term(payload, [Safe])
+    }
+  }
+}
+
+/// The `safe` option of `binary_to_term`.
+type DecodeOption {
+  Safe
+}
+
+@external(erlang, "erlang", "binary_to_term")
+fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
+
+@external(erlang, "code", "ensure_loaded")
+fn ensure_loaded(module: atom.Atom) -> Dynamic
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(term: Dynamic) -> Bool
+
+@external(erlang, "erlang", "tuple_size")
+fn tuple_size(term: Dynamic) -> Int
+
+@external(erlang, "erlang", "element")
+fn element(index: Int, tuple: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "append_element")
+fn append_element(tuple: Dynamic, value: Dynamic) -> Dynamic
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_coerce(value: Dynamic) -> a
 
 pub type CompactionObservation {
   CompactionObservation(
@@ -184,8 +257,11 @@ pub fn quieted(latch: Latch) -> Bool {
   get(latch, 2) == 1
 }
 
-@external(erlang, "albedo_session", "wake_run")
-fn wake(worker: process.Pid) -> Nil
+/// Tell a run's worker its cancel latch went up, so a worker waiting on its
+/// provider wakes for it instead of polling the latch.
+fn wake(worker: process.Pid) -> Nil {
+  send(worker, #(atom.create("albedo_run_stop")))
+}
 
 /// `selector`, also answering `stopped` once the session raised this
 /// worker's latch: the cancel that raises it also wakes the worker.
@@ -209,8 +285,18 @@ pub fn open(run: Run, upper: Int) -> Run {
   Run(..run, opened: True)
 }
 
-@external(erlang, "albedo_session", "open_run")
-fn open_run(worker: process.Pid, upper: Int) -> Nil
+fn open_run(worker: process.Pid, upper: Int) -> Nil {
+  send(worker, #(atom.create("albedo_run_open"), upper))
+}
+
+/// Send a bare record the worker selects by its tag.
+fn send(worker: process.Pid, message: message) -> Nil {
+  let _ = erlang_send(worker, message)
+  Nil
+}
+
+@external(erlang, "erlang", "send")
+fn erlang_send(worker: process.Pid, message: message) -> message
 
 /// The boundary the session opened this worker's turn at; None once its latch
 /// went up first.

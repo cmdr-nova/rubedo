@@ -2,6 +2,7 @@
 //// same retention policy, and add their paths to the model's message only.
 
 import albedo/daemon/operations
+import albedo/daemon/pastes
 import albedo/harness/location
 import albedo/harness/sdk/note
 import gleam/bit_array
@@ -130,5 +131,6 @@ fn valid_name(name: String) -> Bool {
   && !list.any(["/", "\\", "\u{0}", "\n", "\r"], string.contains(name, _))
 }
 
-@external(erlang, "albedo_pastes", "write")
-fn write(path: String, bytes: BitArray) -> Result(Nil, String)
+fn write(path: String, bytes: BitArray) -> Result(Nil, String) {
+  pastes.save(path, bytes)
+}

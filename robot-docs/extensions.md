@@ -268,9 +268,11 @@ and `albedo_process`, lives in `src/albedo/` so every layer can use it.
 registries whose tables outlive their callers.
 [`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv
 directory, with the link the daemon resolved at boot. The daemon keeps its own
-handler registries, such as
-[`albedo_agents`](../src/albedo/daemon/albedo_agents.erl) and
-[`albedo_commands`](../src/albedo/daemon/albedo_commands.erl). Extensions reach
+handler registries in `albedo_registry` tables through
+[`keyed`](../src/albedo/daemon/keyed.gleam), such as the coordinator in
+[`session_control`](../src/albedo/daemon/session_control.gleam) and the state
+closures in [`command_state`](../src/albedo/daemon/command_state.gleam).
+Extensions reach
 them only through capabilities in their context, such as `control` and
 `session_state`. Do not let the SDK or an extension find a process, handler, or
 callback that carries daemon or extension behavior through a process-wide

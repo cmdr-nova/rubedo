@@ -59,7 +59,7 @@ inside the session actor, where kernel boots start. The actor rechecks for a
 kernel or work that uses one because the sweep's earlier report can become
 stale.
 
-The [native reclaimer](../src/albedo/daemon/albedo_state_expiry.erl) handles
+The [state file reclaimer](../src/albedo/daemon/maintenance.gleam) handles
 expired unloaded sessions and a separate orphan policy. Orphans are state files
 for IDs absent from the known-session list, with a file modification time at
 least one day old. This policy is distinct from session activity retention.
@@ -70,7 +70,7 @@ Successful state-file deletion also removes its jobs sidecar.
 Long pastes and uploaded chat files live under `$ALBEDO_HOME/pastes/<session>/`.
 [`maintenance.prune_pastes`](../src/albedo/daemon/maintenance.gleam) runs during
 the same expiry sweep and uses the same `ALBEDO_STATE_EXPIRY_SECONDS` retention.
-[`albedo_pastes.prune`](../src/albedo/daemon/albedo_pastes.erl) deletes each
+[`pastes.prune`](../src/albedo/daemon/pastes.gleam) deletes each
 regular file whose modification time is older than the retention, then removes
 empty session folders.
 

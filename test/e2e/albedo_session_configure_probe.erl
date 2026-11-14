@@ -3,9 +3,13 @@
 -export([model/4, effort/2]).
 
 model(Id, Model, Provider, Effort) ->
-    answer(albedo_commands:call(Id, {model_select, Model, optional(Provider), optional(Effort)})).
+    answer(call(Id, {model_select, Model, optional(Provider), optional(Effort)})).
 
-effort(Id, Level) -> answer(albedo_commands:call(Id, {effort_select, Level})).
+effort(Id, Level) -> answer(call(Id, {effort_select, Level})).
+
+call(Id, Op) ->
+    {context, State} = 'albedo@daemon@command_state':context(Id),
+    State(Op).
 
 optional(null) -> none;
 optional(Value) -> {some, Value}.

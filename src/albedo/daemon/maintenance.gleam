@@ -4,8 +4,10 @@ import albedo/daemon/host_memory
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
+import albedo/clock
 import albedo/daemon/active_output_store
 import albedo/daemon/conversation
+import albedo/daemon/disk
 import albedo/daemon/images
 import albedo/daemon/pastes
 import albedo/daemon/reaper
@@ -406,7 +408,7 @@ pub fn reclaim(
   protected: List(String),
   known: List(String),
 ) -> Nil {
-  let #(count, bytes) = reclaim_native(home, expired, protected, known)
+  let #(count, bytes) = reclaim_files(home, expired, protected, known)
   case count > 0 {
     True ->
       io.println(
@@ -420,10 +422,50 @@ pub fn reclaim(
   }
 }
 
-@external(erlang, "albedo_state_expiry", "reclaim")
-fn reclaim_native(
+/// Delete kernel state files under `home/kernels`: those of expired sessions
+/// that are not protected, and orphans that belong to no known session and
+/// were last written a day ago or earlier. Each state file's saved job book
+/// goes with it. Answers how many state files went and their bytes.
+fn reclaim_files(
   home: String,
   expired: List(String),
   protected: List(String),
   known: List(String),
-) -> #(Int, Int)
+) -> #(Int, Int) {
+  let folder = disk.join(home, "kernels")
+  let now = clock.system_seconds()
+  list.fold(disk.list(folder), #(0, 0), fn(total, name) {
+    case filename_extension(name) == ".state" {
+      False -> total
+      True -> {
+        let id = filename_rootname(name, ".state")
+        let path = disk.join(folder, name)
+        case disk.regular_file(path) {
+          Error(Nil) -> total
+          Ok(file) -> {
+            let old_orphan =
+              !list.contains(expired, id)
+              && !list.contains(known, id)
+              && now - file.modified_seconds >= 86_400
+            let target =
+              { list.contains(expired, id) && !list.contains(protected, id) }
+              || old_orphan
+            case target && disk.delete(path) {
+              True -> {
+                let _ = disk.delete(path <> ".jobs.json")
+                #(total.0 + 1, total.1 + file.size)
+              }
+              False -> total
+            }
+          }
+        }
+      }
+    }
+  })
+}
+
+@external(erlang, "filename", "extension")
+fn filename_extension(name: String) -> String
+
+@external(erlang, "filename", "rootname")
+fn filename_rootname(name: String, extension: String) -> String

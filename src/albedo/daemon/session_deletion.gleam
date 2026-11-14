@@ -1,6 +1,7 @@
 //// Delete an observed family with bounded results and actual stop outcomes.
 
 import albedo/clock
+import albedo/text_scalars
 
 import albedo/daemon/acp_attachments
 import albedo/daemon/bus
@@ -41,9 +42,6 @@ type Deletion {
 type Progress {
   Progress(deleted_ids: List(String), failures: Dict(String, String))
 }
-
-@external(erlang, "albedo_context_snapshot", "page")
-fn reason_prefix(text: String, index: Int, scalars: Int) -> String
 
 pub fn execute(
   host: runtime.Runtime,
@@ -155,7 +153,7 @@ fn walk(
                     dict.insert(
                       progress.failures,
                       member.id,
-                      reason_prefix(error, 0, 256),
+                      text_scalars.take(error, 256),
                     )
                   False -> progress.failures
                 },

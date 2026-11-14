@@ -11,10 +11,10 @@ replacement_keeps_open_readers_on_complete_snapshot_test() ->
             integer_to_list(erlang:unique_integer([positive]))
     ),
     Path = unicode:characters_to_binary(filename:join(Dir, "attachment.txt")),
-    {ok, nil} = albedo_pastes:write(Path, <<"original bytes">>),
+    {ok, nil} = 'albedo@daemon@pastes':save(Path, <<"original bytes">>),
     {ok, Reader} = file:open(Path, [read, binary, raw]),
     try
-        ?assertEqual({ok, nil}, albedo_pastes:write(Path, <<"replacement bytes">>)),
+        ?assertEqual({ok, nil}, 'albedo@daemon@pastes':save(Path, <<"replacement bytes">>)),
         ?assertEqual({ok, <<"replacement bytes">>}, file:read_file(Path)),
         ?assertEqual({ok, <<"original bytes">>}, file:read(Reader, 64))
     after

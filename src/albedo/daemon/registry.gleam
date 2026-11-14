@@ -21,6 +21,7 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/history
+import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/maintenance
 import albedo/daemon/migrations
@@ -1981,14 +1982,25 @@ fn published_host(registry: Subject(Message)) -> Result(runtime.Runtime, Nil) {
   }
 }
 
-@external(erlang, "albedo_registry_host", "publish")
-fn publish_host(registry: process.Pid, host: runtime.Runtime) -> Nil
+/// The runtime host the registry serves, readable without a call to the
+/// registry actor. It is published while the registry is open and withdrawn
+/// when it begins to close, so a reader that finds nothing asks the actor,
+/// which refuses.
+type HostTable {
+  AlbedoRegistryHost
+}
 
-@external(erlang, "albedo_registry_host", "withdraw")
-fn withdraw_host(registry: process.Pid) -> Nil
+fn publish_host(registry: process.Pid, host: runtime.Runtime) -> Nil {
+  keyed.register(AlbedoRegistryHost, registry, host)
+}
 
-@external(erlang, "albedo_registry_host", "find")
-fn find_host(registry: process.Pid) -> Result(runtime.Runtime, Nil)
+fn withdraw_host(registry: process.Pid) -> Nil {
+  keyed.forget(AlbedoRegistryHost, registry)
+}
+
+fn find_host(registry: process.Pid) -> Result(runtime.Runtime, Nil) {
+  keyed.lookup(AlbedoRegistryHost, registry)
+}
 
 pub fn existing(
   registry: Subject(Message),

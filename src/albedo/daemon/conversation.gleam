@@ -558,9 +558,6 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
   index_saved_entries(store)
 }
 
-@external(erlang, "albedo_context_snapshot", "page")
-fn preview_prefix(text: String, index: Int, scalars: Int) -> String
-
 /// Maintain bounded preview and call metadata in the source commit.
 pub fn index_entry_in(
   db: sqlight.Connection,
@@ -601,7 +598,7 @@ fn index_preview_in(
   use _ <- result.try(case latest_user([input]) {
     None -> Ok(Nil)
     Some(text) -> {
-      let prefix = preview_prefix(text, 0, 256)
+      let prefix = text_scalars.take(text, 256)
       store.run(
         db,
         "UPDATE sessions SET preview_text=?,preview_truncated=?,preview_position=? WHERE id=? AND preview_position<?",
@@ -635,7 +632,7 @@ pub fn reset_preview_in(
   position: Int,
 ) -> Result(Nil, String) {
   let text = option.unwrap(latest, "")
-  let prefix = preview_prefix(text, 0, 256)
+  let prefix = text_scalars.take(text, 256)
   store.run(
     db,
     "UPDATE sessions SET preview_text=?,preview_truncated=?,preview_position=? WHERE id=?",

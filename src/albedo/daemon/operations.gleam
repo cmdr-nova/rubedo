@@ -6,7 +6,9 @@ import albedo/daemon/usage
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/store
 import albedo/text_scalars
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -266,8 +268,94 @@ pub type Commit {
 @external(erlang, "erlang", "term_to_binary")
 fn encode_display(display: Display) -> BitArray
 
-@external(erlang, "albedo_operations", "decode_display")
-pub fn decode_display(payload: BitArray) -> Display
+/// Decode a stored display, crashing on one that is not a display. Displays
+/// saved before messages held several images carry an option. Those saved
+/// before title text or attached files lack the field.
+///
+/// A safe decode refuses an atom nobody created yet. This module constructs
+/// every record tag a display holds, so the tags exist once it is loaded.
+pub fn decode_display(payload: BitArray) -> Display {
+  let assert Ok(display) =
+    decode.run(binary_to_term(payload, [Safe]), saved_display())
+  display
+}
+
+fn saved_display() -> decode.Decoder(Display) {
+  use tag <- decode.field(0, atom.decoder())
+  use text <- decode.field(1, decode.string)
+  use source <- decode.field(2, decode.string)
+  use client_id <- decode.field(3, decode.string)
+  use operation_id <- decode.field(4, saved_option(decode.string))
+  use images <- decode.field(5, saved_images())
+  use title_text <- decode.optional_field(6, None, saved_option(decode.string))
+  use files <- decode.optional_field(7, [], decode.list(saved_file()))
+  let display =
+    Display(text, source, client_id, operation_id, images, title_text, files)
+  case tag == atom.create("display") {
+    True -> decode.success(display)
+    False -> decode.failure(display, "Display")
+  }
+}
+
+/// One image as a list, from before messages held several, or the list.
+fn saved_images() -> decode.Decoder(List(ImageMetadata)) {
+  decode.one_of(decode.list(saved_image()), [
+    saved_option(saved_image())
+    |> decode.map(fn(image) { option.values([image]) }),
+  ])
+}
+
+fn saved_image() -> decode.Decoder(ImageMetadata) {
+  use tag <- decode.field(0, atom.decoder())
+  use mime_type <- decode.field(1, decode.string)
+  use width <- decode.field(2, decode.int)
+  use height <- decode.field(3, decode.int)
+  use bytes <- decode.field(4, decode.int)
+  let image = ImageMetadata(mime_type, width, height, bytes)
+  case tag == atom.create("image_metadata") {
+    True -> decode.success(image)
+    False -> decode.failure(image, "ImageMetadata")
+  }
+}
+
+fn saved_file() -> decode.Decoder(FileMetadata) {
+  use tag <- decode.field(0, atom.decoder())
+  use name <- decode.field(1, decode.string)
+  use bytes <- decode.field(2, decode.int)
+  let file = FileMetadata(name, bytes)
+  case tag == atom.create("file_metadata") {
+    True -> decode.success(file)
+    False -> decode.failure(file, "FileMetadata")
+  }
+}
+
+/// An `Option` as Erlang stores it: `none` or `{some, Value}`.
+fn saved_option(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
+  let none = {
+    use value <- decode.then(atom.decoder())
+    case value == atom.create("none") {
+      True -> decode.success(None)
+      False -> decode.failure(None, "None")
+    }
+  }
+  let some = {
+    use tag <- decode.field(0, atom.decoder())
+    use value <- decode.field(1, inner)
+    case tag == atom.create("some") {
+      True -> decode.success(Some(value))
+      False -> decode.failure(Some(value), "Some")
+    }
+  }
+  decode.one_of(none, [some])
+}
+
+/// The `safe` option of `binary_to_term`.
+type DecodeOption {
+  Safe
+}
+
+@external(erlang, "erlang", "binary_to_term")
+fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
 
 fn receipt_decoder() -> decode.Decoder(Receipt) {
   use id <- decode.field(0, decode.string)

@@ -3,6 +3,8 @@
 //// had its letter there, so that row gains the submission instead. Waiting
 //// rows from before the queue had an order are numbered by arrival.
 
+import albedo/daemon/turn
+import albedo/harness/sdk/letter
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
@@ -70,5 +72,13 @@ pub fn move_in(db: sqlight.Connection) -> Result(Nil, String) {
 }
 
 /// The saved submission's display text and the inbox kind it is stored as.
-@external(erlang, "albedo_session", "submission_row")
-fn submission_row(payload: BitArray) -> #(String, String)
+fn submission_row(payload: BitArray) -> #(String, String) {
+  let submission = turn.decode(payload)
+  let kind = case submission.source {
+    turn.Acp -> "acp"
+    turn.Continue -> "continue"
+    turn.Mail(kind: letter.Task, ..) -> "task"
+    _ -> "chat"
+  }
+  #(submission.display, kind)
+}

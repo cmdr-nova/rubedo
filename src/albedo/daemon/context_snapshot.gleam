@@ -6,6 +6,9 @@ import albedo/harness/compaction as context_size
 import albedo/harness/sdk/message_content as events
 import albedo/openai_api/request as provider_request
 import albedo/openai_api/types
+import albedo/text_scalars
+import gleam/bit_array
+import gleam/crypto
 import gleam/int
 import gleam/json
 import gleam/list
@@ -241,8 +244,9 @@ pub fn identity(snapshot: Snapshot) -> Option(String) {
   }
 }
 
-@external(erlang, "albedo_session", "new_generation")
-fn new_identity() -> String
+fn new_identity() -> String {
+  crypto.strong_random_bytes(16) |> bit_array.base64_url_encode(False)
+}
 
 pub fn from_request(
   captured_at: Option(Int),
@@ -694,14 +698,19 @@ pub fn page_count(content: String) -> Int {
   scalar_page_count(content, page_characters)
 }
 
-@external(erlang, "albedo_context_snapshot", "scalar_count")
-fn scalar_count(content: String) -> Int
+fn scalar_count(content: String) -> Int {
+  text_scalars.length(content)
+}
 
-@external(erlang, "albedo_context_snapshot", "page_count")
-fn scalar_page_count(content: String, scalars_per_page: Int) -> Int
+fn scalar_page_count(content: String, scalars_per_page: Int) -> Int {
+  { scalar_count(content) + scalars_per_page - 1 } / scalars_per_page
+}
 
-@external(erlang, "albedo_context_snapshot", "page")
-fn scalar_page(content: String, index: Int, scalars_per_page: Int) -> String
+/// Page `index` of `content`, copied so a small page does not keep the whole
+/// rendered history alive.
+fn scalar_page(content: String, index: Int, scalars_per_page: Int) -> String {
+  text_scalars.slice(content, index * scalars_per_page, scalars_per_page)
+}
 
 fn kind_name(kind: SectionKind) -> String {
   case kind {

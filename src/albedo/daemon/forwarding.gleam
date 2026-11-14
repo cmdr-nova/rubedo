@@ -27,8 +27,10 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/ssh
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/charlist
 import gleam/erlang/process
 import gleam/int
 import gleam/io
@@ -782,19 +784,109 @@ fn listeners() -> atom.Atom {
   atom.create("albedo_forward_listeners")
 }
 
-@external(erlang, "albedo_forwarding", "hostname")
-pub fn hostname() -> String
+/// This machine's name, without its domain.
+pub fn hostname() -> String {
+  let assert Ok(name) = gethostname()
+  let name = charlist.to_string(name)
+  case string.split_once(name, ".") {
+    Ok(#(short, _)) -> short
+    Error(Nil) -> name
+  }
+}
 
-@external(erlang, "albedo_forwarding", "start")
-fn start(name: String, work: fn() -> Nil) -> Nil
+/// The global name of one worker (a daemon's pusher or collector),
+/// `{albedo_forwarding, Name}`.
+type WorkerName {
+  AlbedoForwarding(name: String)
+}
 
-@external(erlang, "albedo_forwarding", "poke")
-fn poke(name: String) -> Bool
+/// Runs `work` in a process registered as `name` unless one already runs.
+fn start(name: String, work: fn() -> Nil) -> Nil {
+  case global_whereis(AlbedoForwarding(name)) == undefined() {
+    False -> Nil
+    True -> {
+      let _ =
+        process.spawn_unlinked(fn() {
+          case global_register(AlbedoForwarding(name), process.self()) {
+            True -> work()
+            False -> Nil
+          }
+        })
+      Nil
+    }
+  }
+}
 
-/// Waits `ms`, cut short by a poke. A retry's wait is the peer's network
-/// time, so it is never scaled.
-@external(erlang, "albedo_forwarding", "wait")
-fn pause(ms: Int) -> Bool
+/// Wakes the worker registered as `name`. False when none runs.
+fn poke(name: String) -> Bool {
+  let worker = global_whereis(AlbedoForwarding(name))
+  case worker == undefined() {
+    True -> False
+    False -> {
+      let _ = send_raw(unsafe_coerce(worker), poke_message())
+      True
+    }
+  }
+}
+
+/// Waits `ms`, cut short by a poke, taking every poke already queued. True
+/// when one came. A retry's wait is the peer's network time, so it is never
+/// scaled.
+fn pause(ms: Int) -> Bool {
+  case process.selector_receive(pokes(), int.max(0, ms)) {
+    Ok(Nil) -> {
+      drain_pokes()
+      True
+    }
+    Error(Nil) -> False
+  }
+}
+
+fn drain_pokes() -> Nil {
+  case process.selector_receive(pokes(), 0) {
+    Ok(Nil) -> drain_pokes()
+    Error(Nil) -> Nil
+  }
+}
+
+/// `{albedo_forwarding, poke}`, the only message sent under that tag.
+fn pokes() -> process.Selector(Nil) {
+  process.new_selector()
+  |> process.select_record(
+    tag: atom.create("albedo_forwarding"),
+    fields: 1,
+    mapping: fn(_) { Nil },
+  )
+}
+
+fn poke_message() -> #(atom.Atom, atom.Atom) {
+  #(atom.create("albedo_forwarding"), atom.create("poke"))
+}
+
+fn undefined() -> Dynamic {
+  atom.to_dynamic(atom.create("undefined"))
+}
+
+/// `global` has no Gleam library. `whereis_name` answers a pid or `undefined`.
+@external(erlang, "global", "whereis_name")
+fn global_whereis(name: WorkerName) -> Dynamic
+
+/// `register_name` answers `yes` or `no`, which this reads as a Bool.
+fn global_register(name: WorkerName, pid: process.Pid) -> Bool {
+  register_name(name, pid) == atom.to_dynamic(atom.create("yes"))
+}
+
+@external(erlang, "global", "register_name")
+fn register_name(name: WorkerName, pid: process.Pid) -> Dynamic
+
+@external(erlang, "erlang", "send")
+fn send_raw(pid: process.Pid, message: message) -> message
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_coerce(value: Dynamic) -> a
+
+@external(erlang, "inet", "gethostname")
+fn gethostname() -> Result(charlist.Charlist, Dynamic)
 
 @external(erlang, "albedo_registry", "register")
 fn registry_register(table: atom.Atom, key: String, tell: fn() -> Nil) -> Nil

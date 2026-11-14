@@ -3,6 +3,7 @@
 
 import albedo/daemon/session_configuration
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -256,11 +257,50 @@ pub fn migrate(
   })
 }
 
-@external(erlang, "albedo_session_preferences", "migrate")
+/// Read the preferences saved in `picker.json` and `capabilities.json` under
+/// the settings lock, hand them to `apply`, and then drop the imported keys
+/// from those files when `apply` succeeds. A settings failure or a crash
+/// answers its settings error.
 fn migrate_files(
   home: String,
   apply: fn(PreferencesImport) -> Result(Nil, String),
-) -> Result(Nil, String)
+) -> Result(Nil, String) {
+  use <- settings_store.with_lock(home)
+  use <- settings_store.guarded
+  let picker = settings_store.read(home, "picker.json")
+  let caps = settings_store.read(home, "capabilities.json")
+  let assert Ok(saved) =
+    decode_import(
+      settings_store.to_dynamic(picker),
+      settings_store.to_dynamic(caps),
+    )
+  use Nil <- result.try(apply(saved))
+  let picker_keys = ["pinned", "archived", "opens"]
+  let changed =
+    list.any(picker_keys, dict.has_key(picker, _))
+    || dict.has_key(caps, "sessions")
+  case changed {
+    True -> {
+      let _ =
+        settings_store.commit_group(
+          home,
+          dict.from_list([
+            #(
+              "picker.json",
+              settings_store.to_dynamic(dict.drop(picker, picker_keys)),
+            ),
+            #(
+              "capabilities.json",
+              settings_store.to_dynamic(dict.delete(caps, "sessions")),
+            ),
+          ]),
+        )
+      Nil
+    }
+    False -> Nil
+  }
+  Ok(Nil)
+}
 
 @external(erlang, "albedo_runtime_catalog", "fingerprint")
 fn fingerprint(value: String) -> String

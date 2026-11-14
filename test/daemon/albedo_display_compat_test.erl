@@ -11,11 +11,11 @@ displays_saved_before_file_metadata_read_without_files_test() ->
     WithoutFiles = {display, <<"hi">>, <<"chat">>, <<"c">>, none, [image()], {some, <<"hi">>}},
     ?assertEqual(
         {display, <<"hi">>, <<"chat">>, <<"c">>, none, [image()], none, []},
-        albedo_operations:decode_display(term_to_binary(WithoutTitle))
+        'albedo@daemon@operations':decode_display(term_to_binary(WithoutTitle))
     ),
     ?assertEqual(
         {display, <<"hi">>, <<"chat">>, <<"c">>, none, [image()], {some, <<"hi">>}, []},
-        albedo_operations:decode_display(term_to_binary(WithoutFiles))
+        'albedo@daemon@operations':decode_display(term_to_binary(WithoutFiles))
     ).
 
 submissions_saved_before_file_metadata_read_without_files_test() ->
@@ -24,9 +24,9 @@ submissions_saved_before_file_metadata_read_without_files_test() ->
     WithoutFiles = list_to_tuple([submission | Fields ++ [{some, <<"shown">>}]]),
     ?assertEqual(
         list_to_tuple([submission | Fields ++ [none, []]]),
-        albedo_session:decode_submission(term_to_binary(WithoutTitle))
+        'albedo@daemon@turn':decode(term_to_binary(WithoutTitle))
     ),
     ?assertEqual(
         list_to_tuple([submission | Fields ++ [{some, <<"shown">>}, []]]),
-        albedo_session:decode_submission(term_to_binary(WithoutFiles))
+        'albedo@daemon@turn':decode(term_to_binary(WithoutFiles))
     ).

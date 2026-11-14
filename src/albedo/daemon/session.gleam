@@ -27,6 +27,7 @@ import albedo/daemon/history
 import albedo/daemon/http_history
 import albedo/daemon/images
 import albedo/daemon/inbox
+import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/operations
@@ -71,8 +72,11 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/ssh
 import albedo/openai_api/types
+import gleam/bit_array
 import gleam/bool
+import gleam/crypto
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -3840,29 +3844,89 @@ fn check_workspace_ready_values(
   }
 }
 
-@external(erlang, "albedo_session", "kill")
-fn kill(pid: process.Pid) -> Nil
+fn kill(pid: process.Pid) -> Nil {
+  process.kill(pid)
+}
 
 @external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil
 
-@external(erlang, "albedo_session", "collect")
-fn collect() -> Nil
+fn collect() -> Nil {
+  let _ = garbage_collect()
+  Nil
+}
 
-@external(erlang, "albedo_session", "activity")
-fn activity(subject: Subject(Message), message: Message) -> Nil
+/// Marks the actor active. One timer follows a burst: messages only mark it
+/// dirty and never add timers. The flags live in the process dictionary, so
+/// marking costs no state update on every message.
+fn activity(subject: Subject(Message), message: Message) -> Nil {
+  let _ = put_flag(AlbedoSessionDirty, True)
+  case get_flag(AlbedoSessionCollecting) == dynamic.bool(True) {
+    True -> Nil
+    False -> {
+      let _ = put_flag(AlbedoSessionCollecting, True)
+      later(subject, message)
+    }
+  }
+}
 
-@external(erlang, "albedo_session", "quiet")
-fn quiet(subject: Subject(Message), message: Message) -> Nil
+/// The burst timer fired. Wait for another quiet period when messages arrived
+/// since. Otherwise hibernate, which collects the heap.
+fn quiet(subject: Subject(Message), message: Message) -> Nil {
+  case erase_flag(AlbedoSessionDirty) == dynamic.bool(True) {
+    True -> later(subject, message)
+    False -> {
+      let _ = erase_flag(AlbedoSessionCollecting)
+      let _ = hibernate()
+      Nil
+    }
+  }
+}
 
-@external(erlang, "albedo_sessions", "register")
-fn live_register(session: String, subject: Session) -> Nil
+fn later(subject: Subject(Message), message: Message) -> Nil {
+  let _ = clock.send_after(subject, 100, message)
+  Nil
+}
 
-@external(erlang, "albedo_sessions", "forget")
-fn live_forget(session: String) -> Nil
+/// The session actor's process dictionary keys.
+type Flag {
+  AlbedoSessionDirty
+  AlbedoSessionCollecting
+}
 
-@external(erlang, "albedo_sessions", "find")
-fn live_find(session: String) -> Result(Session, Nil)
+@external(erlang, "erlang", "put")
+fn put_flag(key: Flag, value: Bool) -> Dynamic
+
+@external(erlang, "erlang", "get")
+fn get_flag(key: Flag) -> Dynamic
+
+@external(erlang, "erlang", "erase")
+fn erase_flag(key: Flag) -> Dynamic
+
+@external(erlang, "erlang", "hibernate")
+fn hibernate() -> Dynamic
+
+@external(erlang, "erlang", "garbage_collect")
+fn garbage_collect() -> Bool
+
+/// Live session actors by id. A session registers itself when it starts and is
+/// forgotten when it closes, so a registry that restarts after a crash adopts
+/// the sessions still running instead of starting a second actor for one.
+type LiveTable {
+  AlbedoSessions
+}
+
+fn live_register(session: String, subject: Session) -> Nil {
+  keyed.register(AlbedoSessions, session, subject)
+}
+
+fn live_forget(session: String) -> Nil {
+  keyed.forget(AlbedoSessions, session)
+}
+
+fn live_find(session: String) -> Result(Session, Nil) {
+  keyed.lookup(AlbedoSessions, session)
+}
 
 fn owner_alive(session: Session) -> Bool {
   case process.subject_owner(session) {
@@ -3883,8 +3947,16 @@ pub fn live(id: String) -> Option(Session) {
   }
 }
 
-@external(erlang, "albedo_session", "discard")
-fn discard(path: String) -> Nil
+/// Delete a kernel state file and the saved job book (`.jobs.json`,
+/// robot-docs/kernel.md) that goes with it.
+fn discard(path: String) -> Nil {
+  let _ = delete_file(path)
+  let _ = delete_file(path <> ".jobs.json")
+  Nil
+}
+
+@external(erlang, "file", "delete")
+fn delete_file(path: String) -> Dynamic
 
 fn prepare_submission(
   state: State,
@@ -6200,8 +6272,9 @@ fn clear_tool_progress(state: State) -> State {
   }
 }
 
-@external(erlang, "albedo_session", "new_generation")
-fn new_generation() -> String
+fn new_generation() -> String {
+  crypto.strong_random_bytes(16) |> bit_array.base64_url_encode(False)
+}
 
 fn release_answer(
   state: State,

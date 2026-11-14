@@ -23,6 +23,16 @@ pub fn take(text: String, count: Int) -> String {
   copied_text(prefix)
 }
 
+/// `count` scalars starting `from` scalars in, copied so the slice does not
+/// keep `text` alive.
+pub fn slice(text: String, from: Int, count: Int) -> String {
+  let start = skip(<<text:utf8>>, int.max(0, from))
+  let rest = skip(start, int.max(0, count))
+  let size = bit_array.byte_size(start) - bit_array.byte_size(rest)
+  let assert <<part:bytes-size(size), _:bytes>> = start
+  copied_text(part)
+}
+
 pub fn drop(text: String, count: Int) -> String {
   copied_text(skip(<<text:utf8>>, int.max(0, count)))
 }

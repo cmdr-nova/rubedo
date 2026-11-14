@@ -16,6 +16,7 @@
 
 import albedo/daemon/bus
 import albedo/daemon/child_failure
+import albedo/daemon/keyed
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
 import albedo/harness/sdk/family
@@ -30,6 +31,7 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -1268,23 +1270,74 @@ pub fn on_waiting(wake: fn() -> Nil) -> Nil {
   mailbox_on_waiting(wake)
 }
 
-@external(erlang, "albedo_mailbox", "register")
-fn mailbox_register(session: String, told: fn() -> Bool) -> Nil
+/// Session inbox registry: session id -> the closure its actor registered to
+/// hear that its inbox changed. Rows are stored from outside any session actor
+/// (a kernel host route, an HTTP request, an extension's service), so the inbox
+/// needs a lookup from session id to the actor that reads it. A missing or
+/// crashed session is not an error: the row is durable, and the dispatcher
+/// loads the session.
+type MailboxTable {
+  AlbedoMailbox
+}
 
-@external(erlang, "albedo_mailbox", "forget")
-fn mailbox_forget(session: String) -> Nil
+/// The persistent term key for the daemon's dispatcher.
+type DispatcherKey {
+  AlbedoMailboxDispatcher
+}
 
-@external(erlang, "albedo_mailbox", "tell")
-fn mailbox_tell(session: String) -> Nil
+fn mailbox_register(session: String, told: fn() -> Bool) -> Nil {
+  keyed.register(AlbedoMailbox, session, told)
+}
 
-@external(erlang, "albedo_mailbox", "waiting")
-fn mailbox_waiting() -> Nil
+fn mailbox_forget(session: String) -> Nil {
+  keyed.forget(AlbedoMailbox, session)
+}
 
-@external(erlang, "albedo_mailbox", "registered")
-fn mailbox_registered(session: String) -> Bool
+/// The closure only sends, so this runs on the store's writer after a commit.
+/// It answers whether its actor is alive. A dead one's rows go to the
+/// dispatcher.
+fn mailbox_tell(session: String) -> Nil {
+  let told =
+    keyed.call(
+      AlbedoMailbox,
+      session,
+      fn(told: fn() -> Bool) { told() },
+      missing: False,
+      crashed: False,
+    )
+  case told {
+    True -> Nil
+    False -> mailbox_waiting()
+  }
+}
 
-@external(erlang, "albedo_mailbox", "on_waiting")
-fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil
+/// Wake the daemon's dispatcher, when one is installed, instead of waiting for
+/// its next tick.
+fn mailbox_waiting() -> Nil {
+  case get_dispatcher(AlbedoMailboxDispatcher, Error(Nil)) {
+    Ok(wake) -> wake()
+    Error(Nil) -> Nil
+  }
+}
+
+fn mailbox_registered(session: String) -> Bool {
+  let found: Result(fn() -> Bool, Nil) = keyed.lookup(AlbedoMailbox, session)
+  result.is_ok(found)
+}
+
+fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil {
+  let _ = put_dispatcher(AlbedoMailboxDispatcher, Ok(wake))
+  Nil
+}
+
+@external(erlang, "persistent_term", "put")
+fn put_dispatcher(key: DispatcherKey, wake: Result(fn() -> Nil, Nil)) -> Dynamic
+
+@external(erlang, "persistent_term", "get")
+fn get_dispatcher(
+  key: DispatcherKey,
+  default: Result(fn() -> Nil, Nil),
+) -> Result(fn() -> Nil, Nil)
 
 pub fn new_id() -> String {
   sdk_mail.new_id()

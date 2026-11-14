@@ -3,6 +3,8 @@
 import albedo/daemon/migrations/backup as snapshot
 import albedo/harness/sdk/images
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transcript_codec
+import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
@@ -169,11 +171,29 @@ type Migration {
   Rewrite(payload: BitArray, blobs: List(#(String, String)))
 }
 
-@external(erlang, "albedo_images", "migrate")
+/// One legacy row, rewritten when it held inline images that move to the image
+/// table. A row that does not decode is kept for the loader to report.
 fn migrate_row(
   payload: BitArray,
   read: fn(String) -> Result(String, Nil),
-) -> Migration
+) -> Migration {
+  case transcript_codec.unpack(payload, read) {
+    Error(Nil) -> Keep
+    Ok(input) ->
+      case externalize(input, read) {
+        #(_, []) -> Keep
+        #(stored, blobs) -> Rewrite(transcript_codec.pack(stored), blobs)
+      }
+  }
+}
+
+/// The input with its inline images replaced by stored references, and the
+/// `#(hash, base64)` payloads that moved.
+@external(erlang, "albedo_image_codec", "externalize")
+fn externalize(
+  input: types.Input,
+  read: fn(String) -> Result(String, Nil),
+) -> #(types.Input, List(#(String, String)))
 
 @external(erlang, "albedo_image_codec", "decode_legacy_base64")
 fn decode_legacy_base64(data: String) -> Result(BitArray, Nil)

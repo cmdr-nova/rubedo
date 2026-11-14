@@ -3,8 +3,16 @@
 //// place of its marker; a long one is saved under the daemon home and its
 //// marker names the file, so the model reads it when it needs to.
 
+import albedo/clock
+import albedo/daemon/disk
+import albedo/harness/sdk/credential_store
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/int
 import gleam/list
+import gleam/option.{Some}
 import gleam/result
 import gleam/string
 
@@ -89,9 +97,55 @@ fn marker(rest: String) -> Result(#(Int, String), Nil) {
   }
 }
 
-@external(erlang, "albedo_pastes", "write")
-fn write(path: String, text: String) -> Result(Nil, String)
+fn write(path: String, text: String) -> Result(Nil, String) {
+  save(path, bit_array.from_string(text))
+}
+
+/// Save an attachment with mode 0600. Publish complete bytes in one rename:
+/// an independently running kernel must never see a concurrent duplicate
+/// admission truncate an accepted file.
+pub fn save(path: String, bytes: BitArray) -> Result(Nil, String) {
+  case
+    credential_store.write_with(
+      path,
+      dynamic.bit_array(bytes),
+      False,
+      Some(0o600),
+    )
+  {
+    Ok(Nil) -> Ok(Nil)
+    Error(reason) ->
+      Error("could not save an attachment: " <> reason_text(reason))
+  }
+}
+
+/// A POSIX error's name, such as `enospc`.
+fn reason_text(reason: Dynamic) -> String {
+  case decode.run(reason, atom.decoder()) {
+    Ok(name) -> atom.to_string(name)
+    Error(_) -> string.inspect(reason)
+  }
+}
 
 /// Deletes saved pastes older than `retention` seconds; returns how many.
-@external(erlang, "albedo_pastes", "prune")
-pub fn prune(home: String, retention: Int) -> Int
+/// Every file under `home/pastes/<session>/` last written `retention` seconds
+/// ago or earlier goes, then each session folder left empty.
+pub fn prune(home: String, retention: Int) -> Int {
+  let root = disk.join(home, "pastes")
+  let cutoff = clock.system_seconds() - retention
+  list.fold(disk.list(root), 0, fn(count, session) {
+    let folder = disk.join(root, session)
+    let deleted =
+      disk.list(folder)
+      |> list.count(fn(name) { expired(disk.join(folder, name), cutoff) })
+    disk.remove_empty_directory(folder)
+    count + deleted
+  })
+}
+
+fn expired(path: String, cutoff: Int) -> Bool {
+  case disk.regular_file(path) {
+    Ok(file) if file.modified_seconds <= cutoff -> disk.delete(path)
+    _ -> False
+  }
+}
