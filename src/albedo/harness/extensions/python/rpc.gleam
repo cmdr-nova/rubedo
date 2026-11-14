@@ -1,6 +1,7 @@
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/command
+import albedo/harness/sdk/input
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/store
@@ -24,6 +25,7 @@ pub fn session(
 
 pub fn handle(
   store: store.Store,
+  inbox: input.Inbox,
   session: String,
   method: String,
   args: dynamic.Dynamic,
@@ -38,15 +40,16 @@ pub fn handle(
             args,
             notice.posted_decoder(session, "cell"),
           ))
-          notice.post(store, posted)
+          notice.post(inbox, store, posted)
         }
         "cells.withdraw" -> {
           use keys <- result.try(parse(args, notice.keys_decoder()))
-          notice.withdraw(store, session, keys) |> result.replace(json.null())
+          notice.withdraw(inbox, store, session, keys)
+          |> result.replace(json.null())
         }
         "cells.waiting" -> {
           use keys <- result.try(parse(args, notice.keys_decoder()))
-          notice.waiting(store, session, keys)
+          notice.waiting(inbox, store, session, keys)
         }
         "cells.list" -> {
           let limit =

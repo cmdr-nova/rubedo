@@ -266,28 +266,32 @@ whole row and its pings.
 Give a session something to read through
 [`sdk/input`](../src/albedo/harness/sdk/input.gleam) with the shared
 [`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) kinds and deliveries:
-describe the input and post it. `input.post_in` takes the caller's connection,
-so feature changes and their input commit together, and the session hears of it
-after the commit. Do not reach into the inbox's storage or the session's actor.
-The daemon serves its inbox to `sdk/input` as an `input.Inbox` before extensions
-are installed, and each post runs the daemon's code on the caller's connection.
-See [inbox](inbox.md). Agents' letters to each other go through
-`host.Context.send_mail`, which is bound to the calling session.
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) reads the requests a session
-owes and has open. [`sdk/images`](../src/albedo/harness/sdk/images.gleam) owns
-image payload reads and inserts. `images.store_images` likewise retains the
-caller's transaction. The daemon keeps the `images` schema, release, and
-elision. [`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns
-historical image row packing, validated loading with lazy readers, and legacy
-compaction fingerprints. The daemon retains migration transactions. Publish
-notifications after commit. `extension.Daemon.invalidate` announces service
-changes. `host.Context.progress` is bound to its session.
+describe the input and post it through the `input.Inbox` the context carries.
+`extension.Setup`, `extension.Startup`, `extension.Daemon`, and `host.Context`
+each have an `inbox` field. Pass it on to the code that posts, as the Discord
+manager keeps it in its state. Do not store it in process-wide state. The
+record's `post_in` takes the caller's connection, so feature changes and their
+input commit together, and the session hears of it after the commit. Do not
+reach into the inbox's storage or the session's actor. See [inbox](inbox.md).
+Agents' letters to each other go through `host.Context.send_mail`, which is
+bound to the calling session. The
+[`mail.Letters`](../src/albedo/harness/sdk/mail.gleam) on `host.Context` and
+`extension.Preparation` reads the requests a session owes and has open.
+[`sdk/images`](../src/albedo/harness/sdk/images.gleam) owns image payload reads
+and inserts. `images.store_images` likewise retains the caller's transaction.
+The daemon keeps the `images` schema, release, and elision.
+[`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
+image row packing, validated loading with lazy readers, and legacy compaction
+fingerprints. The daemon retains migration transactions. Publish notifications
+after commit. `extension.Daemon.invalidate` announces service changes.
+`host.Context.progress` is bound to its session.
 `host.Context.read_shell_output` reads only that session's captured user-command
 output. A background service without a request context keeps the
 `extension.Startup.invalidate` callback its `StartupPlugin` received and calls
 it after commit. [`sdk/notice`](../src/albedo/harness/sdk/notice.gleam) decodes
 the completion notices a kernel posts under its own keys and withdraws them by
-key once their result was read.
+key once their result was read. Its `post`, `withdraw`, and `waiting` take the
+route's `host.Context.inbox`.
 [`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
 supplies the daemon intake listener's port and delivery addresses. The daemon
 publishes the port there once the listener binds.

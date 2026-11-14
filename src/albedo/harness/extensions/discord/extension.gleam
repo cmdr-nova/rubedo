@@ -36,7 +36,7 @@ pub fn extension() -> extension.Extension {
         ],
       ),
     ],
-    ledger.initialise,
+    fn(setup: extension.Setup) { ledger.initialise(setup.ledger, setup.inbox) },
   )
 }
 
@@ -53,7 +53,9 @@ fn start_manager(host: extension.Startup) -> Result(Nil, String) {
       supervisor.new(supervisor.OneForOne)
       |> supervisor.restart_tolerance(intensity: 10, period: 60)
       |> supervisor.add(
-        supervision.worker(fn() { manager.start(db, host.invalidate) })
+        supervision.worker(fn() {
+          manager.start(db, host.inbox, host.invalidate)
+        })
         |> supervision.timeout(0),
       )
       |> supervisor.start

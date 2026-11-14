@@ -5,7 +5,6 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
-import albedo/harness/sdk/mail
 import albedo/harness/sdk/store
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/text_scalars
@@ -128,8 +127,9 @@ CREATE INDEX IF NOT EXISTS webhook_pending ON webhook_deliveries(received_at) WH
 CREATE INDEX IF NOT EXISTS webhook_deliveries_session ON webhook_deliveries(session);
 "
 
-pub fn initialise(db: store.Store) -> Result(Nil, String) {
-  use _ <- result.try(mail.initialise(db))
+/// Creates or upgrades the webhook tables, after the inbox they refer to.
+pub fn initialise(db: store.Store, inbox: input.Inbox) -> Result(Nil, String) {
+  use _ <- result.try(inbox.initialise(db))
   store.query(db, fn(connection) {
     use _ <- result.try(store.exec(connection, schema))
     use _ <- result.try(
@@ -146,14 +146,17 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
         #("moved_noted", "INTEGER NOT NULL DEFAULT 0"),
       ]),
     )
-    move_inbox(connection)
+    move_inbox(connection, inbox)
   })
 }
 
 /// Deliveries accepted before the daemon's mail inbox existed waited in this
 /// table; each becomes the letter it would have been. Later deliveries write
 /// their letter in `accept`, so they are never missing one.
-fn move_inbox(connection: sqlight.Connection) -> Result(Nil, String) {
+fn move_inbox(
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+) -> Result(Nil, String) {
   use waiting <- result.try(store.rows(
     connection,
     "SELECT id,hook,name,session,body FROM webhook_deliveries d WHERE delivered_at IS NULL AND NOT EXISTS(SELECT 1 FROM mail m WHERE m.id=d.id)",
@@ -161,7 +164,7 @@ fn move_inbox(connection: sqlight.Connection) -> Result(Nil, String) {
     delivery_decoder(),
   ))
   list.try_each(waiting, fn(delivery) {
-    input.post_in(connection, posted(delivery))
+    inbox.post_in(connection, posted(delivery))
     |> result.map_error(input.refused_text)
     |> result.replace(Nil)
   })
@@ -926,6 +929,7 @@ pub fn events_since(
 /// key to the HTTP handler, and never acknowledge a delivery before its insert.
 pub fn accept(
   db: store.Store,
+  inbox: input.Inbox,
   id: String,
   headers: List(#(String, String)),
   body: BitArray,
@@ -990,11 +994,20 @@ pub fn accept(
             case earlier {
               // The daemon this session moved from took it after its export.
               [delivery_id, ..] -> Ok(delivery_id)
-              [] -> enqueue_new(connection, id, name, session, body, event_key)
+              [] ->
+                enqueue_new(
+                  connection,
+                  inbox,
+                  id,
+                  name,
+                  session,
+                  body,
+                  event_key,
+                )
             }
           }
           True, None, None ->
-            enqueue_new(connection, id, name, session, body, event_key)
+            enqueue_new(connection, inbox, id, name, session, body, event_key)
         }
       })
   }
@@ -1010,6 +1023,7 @@ fn store_run(
 
 fn enqueue_new(
   connection: sqlight.Connection,
+  inbox: input.Inbox,
   id: String,
   name: String,
   session: String,
@@ -1020,6 +1034,7 @@ fn enqueue_new(
   let digest = fingerprint(body)
   use inserted <- result.try(enqueue(
     connection,
+    inbox,
     Delivery(delivery_id, id, name, session, body),
     digest,
     event_key,
@@ -1052,6 +1067,7 @@ fn enqueue_new(
 /// id writes nothing and answers no rows.
 fn enqueue(
   connection: sqlight.Connection,
+  inbox: input.Inbox,
   delivery: Delivery,
   digest: String,
   event_key: Option(String),
@@ -1075,7 +1091,7 @@ fn enqueue(
     case inserted {
       [] -> Ok([])
       _ ->
-        case input.post_in(connection, posted(delivery)) {
+        case inbox.post_in(connection, posted(delivery)) {
           Ok(_) -> Ok(inserted)
           Error(input.Full) -> Error(Overloaded)
           Error(input.Failed(message)) -> Error(Storage(message))

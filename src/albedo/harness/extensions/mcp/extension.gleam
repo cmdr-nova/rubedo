@@ -191,7 +191,7 @@ pub fn configured_extension() -> extension.Extension {
         )
       }),
     ],
-    initialise_catalogues,
+    extension.ledger_initialise(initialise_catalogues),
   )
 }
 

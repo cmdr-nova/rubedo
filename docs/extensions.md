@@ -199,6 +199,14 @@ initializer with
 [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Keep
 declarations free of I/O and environment capture. A sealed build caches them.
 
+The initializer is a `fn(extension.Setup) -> Result(Nil, String)`. It runs
+inside the installation transaction and creates or upgrades the extension's
+tables. `Setup` carries the `ledger` and the daemon's `inbox`. Use
+`extension.no_initialise` when there are no tables, and
+`extension.ledger_initialise(initialise)` for an initializer that needs only the
+ledger. An extension whose tables refer to the inbox calls
+`setup.inbox.initialise(setup.ledger)` first.
+
 Choose plugin types from the current `Plugin` definition instead of copying an
 old inventory. Use `ToolPlugin` for static instructions, tools, Python modules,
 and host routes. Use `ManagedPlugin` when a contribution must be prepared before

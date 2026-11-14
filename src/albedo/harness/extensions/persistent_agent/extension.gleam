@@ -91,7 +91,7 @@ pub fn extension() -> extension.Extension {
       extension.OwnedManagedPlugin(prepare_former),
       extension.CleanPlugin(graph.forget_session),
     ],
-    graph.initialise,
+    extension.ledger_initialise(graph.initialise),
   )
 }
 

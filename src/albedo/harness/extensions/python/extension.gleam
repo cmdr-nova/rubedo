@@ -236,7 +236,13 @@ pub fn extension() -> extension.Extension {
         [],
         [
           #("cells", fn(context: host.Context, method, args) {
-            cells.handle(context.store, context.session, method, args)
+            cells.handle(
+              context.store,
+              context.inbox,
+              context.session,
+              method,
+              args,
+            )
           }),
           #("user_shell_output", read_shell_output),
         ],

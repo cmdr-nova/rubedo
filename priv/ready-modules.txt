@@ -111,7 +111,6 @@ albedo_python
 albedo_registry
 albedo_registry_host
 albedo_sdk_http_api
-albedo_sdk_ports
 albedo_session
 albedo_session_preferences
 albedo_settings_http

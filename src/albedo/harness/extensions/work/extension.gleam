@@ -85,6 +85,6 @@ pub fn extension() -> harness_extension.Extension {
         ],
       ),
     ],
-    work.initialise,
+    harness_extension.ledger_initialise(work.initialise),
   )
 }

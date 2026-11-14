@@ -181,7 +181,7 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
           hold_preparation(parent, workspace)
         }),
       ],
-      initialise: fn(ledger) { store.query(ledger, link.apply) },
+      initialise: extension.ledger_initialise(store.query(_, link.apply)),
     )
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [held])
   session_fixture.initialise(host)

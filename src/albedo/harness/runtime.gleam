@@ -257,16 +257,13 @@ pub fn start_with_config(
     // extensions' key environment lookups before any initialiser or startup
     // callback can read a credential.
     key_accounts.publish_environment(extension.key_environments(installed))
-    // Extension initialisers create tables that refer to the inbox and post
-    // to it, so the SDK reaches the daemon's inbox before any of them runs.
-    mail.serve()
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(
           installed,
           default_enabled,
           core_settings.names(),
-          extension.Startup(ledger, bus.invalidate),
+          extension.Startup(ledger, mail.inbox(), bus.invalidate),
         )
       })
       |> result.map_error(fn(error) {

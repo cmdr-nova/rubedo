@@ -3,6 +3,7 @@
 //// tools, context, instructions, commands, routes, observers, and hooks.
 
 import albedo/daemon/acp_overlay
+import albedo/daemon/mail
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -426,9 +427,14 @@ pub fn prepare(
           #(name, fn() {
             use owned <- result.map(
               run(
-                extension.Preparation(owner, ledger, session, workspace, fn() {
-                  acp_overlay.resolve(ledger, session)
-                }),
+                extension.Preparation(
+                  owner,
+                  ledger,
+                  mail.letters(),
+                  session,
+                  workspace,
+                  fn() { acp_overlay.resolve(ledger, session) },
+                ),
               ),
             )
             option.map(owned, extension.owned_value)

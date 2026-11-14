@@ -1,5 +1,6 @@
 //// A full inbox must reject new webhook deliveries rather than silently lose mail.
 
+import albedo/daemon/mail
 import albedo/harness/extensions/webhooks/ledger as webhooks
 import albedo/harness/sdk/store
 import gleam/bit_array
@@ -21,7 +22,7 @@ fn database() -> store.Store {
       ":memory:",
       "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('infra'),('other');",
     )
-  let assert Ok(Nil) = webhooks.initialise(db)
+  let assert Ok(Nil) = webhooks.initialise(db, mail.inbox())
   db
 }
 
@@ -39,7 +40,14 @@ pub fn full_inbox_refuses_new_delivery_test() -> Nil {
   })
   |> should.be_ok
   let body = bit_array.from_string("outage")
-  webhooks.accept(db, hook.id, headers(sign(body, key)), body, None)
+  webhooks.accept(
+    db,
+    mail.inbox(),
+    hook.id,
+    headers(sign(body, key)),
+    body,
+    None,
+  )
   |> should.equal(Error(webhooks.Overloaded))
   // The refused delivery left no half behind.
   store.query(db, fn(connection) {

@@ -53,7 +53,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
         prepare(home, ledger, session, workspace)
       }),
     ],
-    loads.initialise,
+    harness_extension.ledger_initialise(loads.initialise),
   )
 }
 

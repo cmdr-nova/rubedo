@@ -7,6 +7,7 @@ while the shared daemon is stopped, then exercised through its normal readers.
 import base64
 import hashlib
 import json
+import secrets
 import sqlite3
 import time
 import unittest
@@ -114,6 +115,61 @@ class MigrationsTest(unittest.TestCase):
             said = json.dumps(provider.requests[-1]["request"]["input"])
             self.assertIn("waited in the old table", said)
             self.assertIn("input_image", said)
+
+    def test_webhook_deliveries_waiting_before_the_inbox_are_delivered_once(self):
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+        with Albedo(
+            provider,
+            protocol="responses",
+            prepare=lambda app: app.write_extensions({"enabled": {"webhooks": True}}),
+        ) as app:
+            database = app.home / "albedo.sqlite"
+            session = app.session()
+            with app.api(
+                "/extensions/webhooks/hooks",
+                {"name": "legacy-alerts", "session_id": session},
+            ) as response:
+                hook = json.load(response)["resource"]["value"]["id"]
+            delivery = secrets.token_hex(16)
+            body = b'{"status":"legacy delivery waited"}'
+
+            def legacy_delivery(_app):
+                # An older daemon kept an undelivered webhook only in its own
+                # table, with no inbox row.
+                with sqlite3.connect(database) as db:
+                    db.execute(
+                        "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256)"
+                        " VALUES(?,?,?,?,?,?)",
+                        (
+                            delivery,
+                            hook,
+                            "legacy-alerts",
+                            session,
+                            body,
+                            hashlib.sha256(body).hexdigest(),
+                        ),
+                    )
+
+            app.restart(prepare=legacy_delivery)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not provider.requests:
+                time.sleep(0.05)
+            app.idle(session)
+            self.assertEqual(len(provider.requests), 1)
+            self.assertIn("legacy delivery waited", json.dumps(provider.requests[0]))
+
+            app.restart()
+            app.idle(session)
+            with sqlite3.connect(database) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT count(*),max(delivered_at IS NOT NULL) FROM mail WHERE id=?",
+                        (delivery,),
+                    ).fetchone(),
+                    (1, 1),
+                )
+            self.assertEqual(len(provider.requests), 1)
 
     def test_session_prompts_leave_the_session_row_and_survive_restarts(self):
         provider = Provider(lambda _request: text("done"))

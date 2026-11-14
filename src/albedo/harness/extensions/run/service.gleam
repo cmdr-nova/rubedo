@@ -97,7 +97,7 @@ pub fn dispatch(
         |> result.map_error(failure),
       )
       let _ =
-        input.post(
+        daemon.inbox.post(
           daemon.ledger,
           input.note(
             id,

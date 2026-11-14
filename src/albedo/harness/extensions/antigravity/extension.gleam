@@ -65,7 +65,7 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(settings.declaration(search_settings())),
       extension.QuotaPlugin(accounts.quota_source()),
     ],
-    counter.initialise,
+    extension.ledger_initialise(counter.initialise),
   )
 }
 

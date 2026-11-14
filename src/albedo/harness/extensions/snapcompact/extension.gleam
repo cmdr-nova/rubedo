@@ -278,7 +278,7 @@ pub fn extension() -> extension.Extension {
       clean_plugin(),
       ..compaction_plugins()
     ],
-    initialise,
+    extension.ledger_initialise(initialise),
   )
 }
 
@@ -315,7 +315,7 @@ pub fn memory() -> extension.Extension {
         },
       )),
     ],
-    initialise,
+    extension.ledger_initialise(initialise),
   )
 }
 

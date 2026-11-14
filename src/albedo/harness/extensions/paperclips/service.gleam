@@ -211,7 +211,9 @@ pub fn dispatch(
       let notification = case fields.1, current.session {
         None, _ -> api.NotRequested
         Some(reply), Some(_) ->
-          case notifications.reply(daemon.ledger, current, reply) {
+          case
+            notifications.reply(daemon.ledger, daemon.inbox, current, reply)
+          {
             Ok(_) -> api.Queued
             Error(_) -> api.Failed("the session could not accept the reply")
           }

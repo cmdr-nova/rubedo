@@ -27,10 +27,12 @@ summary, image fitting, and the salvage of a cut-off reply.
 [`sdk/input`](../src/albedo/harness/sdk/input.gleam) is the one way an extension
 or a daemon module gives a session something to read. An `Input` says who it is
 for and from, what it is, its text and the line people see for it, when it is
-read, and an optional key. `input.post` stores it. `input.post_in` stores it in
-the caller's transaction, so it commits with the producer's own records or not
-at all: a webhook delivery, a Discord message's channel cursor, a schedule's
-advance. `input.note` builds a note.
+read, and an optional key. An extension posts it through the `input.Inbox` its
+context carries, as in `daemon.inbox.post(daemon.ledger, input)`. The record's
+`post` stores it. Its `post_in` stores it in the caller's transaction, so it
+commits with the producer's own records or not at all: a webhook delivery, a
+Discord message's channel cursor, a schedule's advance. `input.note` builds a
+note.
 
 | From                   | Who                                                            |
 | ---------------------- | -------------------------------------------------------------- |
@@ -45,31 +47,43 @@ advance. `input.note` builds a note.
 | `Once(k)`   | the row's id is `k`; posting `k` again stores nothing, even after it was read |
 | `Latest(k)` | a newer post under `k` replaces the row still waiting under it                |
 
-`input.withdraw` takes the row posted under a key out of the queue while it
-still waits; withdrawing one already read changes nothing. `input.waiting` says
+The record's `withdraw` takes the row posted under a key out of the queue while
+it still waits. Withdrawing one already read changes nothing. Its `waiting` says
 which keys still wait. A post refused for a full inbox answers `Full`, which a
 producer reports in its own terms. Producers never name rows, positions, or
 sessions' actors.
 
-The SDK does not import the inbox's daemon module.
-[`mail.serve`](../src/albedo/daemon/mail.gleam) hands `sdk/input` an
-`input.Inbox` and `sdk/mail` a `mail.Letters`, records of the daemon's own
-functions. [`runtime.start`](../src/albedo/harness/runtime.gleam) calls it
-before it installs extensions, because extension initialisers create tables that
-refer to the inbox and post to it. Each `_in` operation runs the daemon's code
-on the caller's connection, so commit and after-commit order are the same as a
-direct call. Without a served inbox, posts fail with "the inbox is unavailable".
-Do not serve another inbox.
+The SDK does not import the inbox's daemon module. An `input.Inbox` and a
+`mail.Letters` are records of the daemon's own functions, which
+[`mail.inbox`](../src/albedo/daemon/mail.gleam) and `mail.letters` build. The
+host passes them to extensions as a capability in each context that may post or
+read letters:
+
+- `extension.Setup.inbox` reaches initialisers. The webhooks, Discord, and mail
+  extensions create the inbox tables first because their own tables refer to
+  them. Webhooks also moves deliveries stored before the inbox into it.
+- `extension.Startup.inbox` reaches startup callbacks, such as the Discord
+  manager that posts gateway messages.
+- `extension.Daemon.inbox` reaches services.
+- `extension.Preparation` carries `letters`, not an inbox, for owned managed
+  contributions.
+- `host.Context` carries `inbox` and `letters` for kernel host routes.
+
+Each operation runs the daemon's code on the caller's connection, so commit and
+after-commit order are the same as a direct call. Daemon modules call
+`mail.post_input`, `mail.post_input_in`, and `mail.withdraw` directly. Do not
+keep an inbox in process-wide state, and do not build another one in an
+extension.
 
 Letters between agents go through `host.Context.send_mail`, which
 [`kernels.gleam`](../src/albedo/harness/runtime/kernels.gleam) binds to the
 calling session and [`forwarding.send`](../src/albedo/daemon/forwarding.gleam).
 It resolves the address, forwards to another daemon when needed, and posts the
-letter. [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) reads which requests
-a session owes and has open. The session itself stores two inputs: a person's
-input, in the transaction that records its operation receipt (`inbox.insert`,
-see [operations](operations.md)), and the restart notice, at the front of the
-queue (`inbox.post_first`).
+letter. The [`mail.Letters`](../src/albedo/harness/sdk/mail.gleam) in a context
+reads which requests a session owes and has open. The session itself stores two
+inputs: a person's input, in the transaction that records its operation receipt
+(`inbox.insert`, see [operations](operations.md)), and the restart notice, at
+the front of the queue (`inbox.post_first`).
 
 ## Rows
 

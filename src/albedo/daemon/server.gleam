@@ -22,6 +22,7 @@ import albedo/daemon/http_transcript
 import albedo/daemon/http_transfers
 import albedo/daemon/http_wire
 import albedo/daemon/listener
+import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/quota
 import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
@@ -688,6 +689,7 @@ fn daemon(
   extension.Daemon(
     config.home,
     runtime.ledger(host),
+    mail.inbox(),
     fn(profile, model, session) {
       use provider <- result.try(configuration.named(config.home, profile))
       runtime.upstream(

@@ -382,7 +382,9 @@ fn notify(
   case target {
     None -> api.NotRequested
     Some(session) ->
-      case notifications.queue(daemon.ledger, session, item, verb) {
+      case
+        notifications.queue(daemon.ledger, daemon.inbox, session, item, verb)
+      {
         Ok(_) -> api.Queued
         Error(_) -> api.Failed("the session could not accept the work note")
       }

@@ -2,6 +2,7 @@
 //// cross-extension contract here: schema-before-use, deferred data, order,
 //// backup propagation, disabled-but-installed owners, and failure short-circuit.
 
+import albedo/daemon/mail
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
@@ -39,12 +40,12 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           }),
         ),
       ],
-      fn(ledger) {
+      extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(
           _,
           "CREATE TABLE owner(id INTEGER); CREATE TABLE applied(name TEXT,backup TEXT)",
         ))
-      },
+      }),
     ),
     extension.Extension(
       "sibling",
@@ -62,10 +63,10 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           }),
         ),
       ],
-      fn(ledger) {
+      extension.ledger_initialise(fn(ledger) {
         // This initialiser depends on the previous owner's schema upgrade.
         store.write(ledger, "INSERT INTO owner(revision) VALUES(2)", [])
-      },
+      }),
     ),
   ]
   // Neither extension is enabled for sessions, but both own durable tables.
@@ -74,7 +75,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       installed,
       [],
       [],
-      extension.Startup(ledger, fn(_, _, _) { Nil }),
+      extension.Startup(ledger, mail.inbox(), fn(_, _, _) { Nil }),
     )
   let assert Ok([2]) =
     store.read(

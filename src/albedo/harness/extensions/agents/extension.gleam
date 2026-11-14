@@ -48,6 +48,8 @@ pub fn extension() -> extension.Extension {
         #("agents", fn(context: host.Context, method, args) {
           handle(
             context.store,
+            context.inbox,
+            context.letters,
             context.worktrees,
             context.followers,
             context.session,
@@ -60,10 +62,10 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       // The hook is cheap for roots with no requests and keeps prompt context stable.
-      extension.ManagedPlugin(prepare),
+      extension.OwnedManagedPlugin(prepare),
     ],
     // Its tables, whether or not the daemon made them first.
-    family.initialise,
+    extension.ledger_initialise(family.initialise),
   )
 }
 
@@ -72,10 +74,10 @@ type AskMoved =
   fn(String, String, String) -> Result(Option(dynamic.Dynamic), String)
 
 fn prepare(
-  db: store.Store,
-  session: String,
-  workspace: String,
-) -> Result(extension.Managed, String) {
+  preparation: extension.Preparation,
+) -> Result(Option(extension.Owned), String) {
+  let extension.Preparation(ledger: db, letters:, session:, workspace:, ..) =
+    preparation
   let context = case family.get(db, session) {
     Ok(Some(member)) -> doctrine(db, member, workspace)
     _ ->
@@ -84,13 +86,14 @@ fn prepare(
         _ -> ""
       }
   }
-  Ok(
+  // It holds no resources, so its lifecycle is the empty contribution's.
+  let managed =
     extension.Managed(
       ..extension.empty(),
       context: context,
-      hook: Some(answered(db, session, _)),
-    ),
-  )
+      hook: Some(answered(db, letters, session, _)),
+    )
+  Ok(Some(extension.owned(managed, managed.adopt, managed.close)))
 }
 
 fn worktree_note(
@@ -174,6 +177,7 @@ fn peer_doctrine(
 /// gate fails, and refuses `mail.submit` to the parent until the gate passes.
 fn answered(
   db: store.Store,
+  letters: mail.Letters,
   session: String,
   event: hook.Event,
 ) -> hook.Verdict {
@@ -211,7 +215,7 @@ fn answered(
       }
     }
     hook.Stopping(held:, ..) ->
-      case mail.owed_requesters(db, session) {
+      case letters.owed_requesters(db, session) {
         Ok([first, ..rest] as requesters) ->
           case requesters, family.get(db, session) {
             [parent], Ok(Some(member)) if member.parent == parent ->
@@ -275,6 +279,8 @@ fn run_verifier(cwd: String, command: String) -> Result(Nil, String) {
 
 fn handle(
   db: store.Store,
+  inbox: input.Inbox,
+  letters: mail.Letters,
   worktrees: List(worktree.Provider),
   followers: List(follow.Follower),
   session: String,
@@ -290,6 +296,8 @@ fn handle(
     fn(method, args) {
       dispatch(
         db,
+        inbox,
+        letters,
         worktrees,
         followers,
         session,
@@ -450,6 +458,8 @@ fn requested_effort(args: dynamic.Dynamic) -> Result(Option(String), String) {
 
 fn dispatch(
   db: store.Store,
+  inbox: input.Inbox,
+  letters: mail.Letters,
   worktrees: List(worktree.Provider),
   followers: List(follow.Follower),
   session: String,
@@ -644,7 +654,7 @@ fn dispatch(
       found
       |> list.drop(int.max(offset, 0))
       |> list.take(int.clamp(limit, 1, 100))
-      |> json.array(found_json(db, _))
+      |> json.array(found_json(db, letters, _))
       |> Ok
     }
     "agents.resources" -> {
@@ -735,7 +745,7 @@ fn dispatch(
       })
       use _ <- result.try(family.set_verifier(db, child, change.0))
       use _ <- result.try(
-        input.post(db, input.note(child, "agents", change.1, change.1))
+        inbox.post(db, input.note(child, "agents", change.1, change.1))
         |> result.map_error(input.refused_text),
       )
       Ok(json.bool(True))
@@ -894,7 +904,11 @@ fn status_fields(
 
 /// A snapshot as `agents.sessions()` lists it: also where it works, on which
 /// model, when it last answered (unix seconds), and why a query matched it.
-fn found_json(db: store.Store, found: sessions.Found) -> json.Json {
+fn found_json(
+  db: store.Store,
+  letters: mail.Letters,
+  found: sessions.Found,
+) -> json.Json {
   let info = found.info
   let member = family.get(db, info.id) |> result.unwrap(None)
   json.object(list.append(
@@ -921,16 +935,17 @@ fn found_json(db: store.Store, found: sessions.Found) -> json.Json {
           }),
         ),
       ],
-      snapshot_fields(db, info.id),
+      snapshot_fields(db, letters, info.id),
     ),
   ))
 }
 
 fn snapshot_fields(
   db: store.Store,
+  letters: mail.Letters,
   session: String,
 ) -> List(#(String, json.Json)) {
-  let owed = mail.owed_requesters(db, session) |> result.unwrap([])
+  let owed = letters.owed_requesters(db, session) |> result.unwrap([])
   let awaiting =
     store.read(
       db,
@@ -940,7 +955,7 @@ fn snapshot_fields(
     )
     |> result.unwrap([])
     |> list.filter(fn(target) {
-      mail.owes_reply(db, target, session) == Ok(True)
+      letters.owes_reply(db, target, session) == Ok(True)
     })
   let context_tokens =
     store.read(

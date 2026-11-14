@@ -90,7 +90,7 @@ pub fn extension() -> extension.Extension {
         store.forget_session(db, ["compaction_notes"], session)
       }),
     ],
-    initialise,
+    extension.ledger_initialise(initialise),
   )
 }
 

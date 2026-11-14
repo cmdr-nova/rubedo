@@ -23,7 +23,7 @@ pub fn extension() -> extension.Extension {
       )),
       extension.KeyEnvironmentPlugin(catalogue.env_names),
     ],
-    initialise,
+    extension.ledger_initialise(initialise),
   )
 }
 

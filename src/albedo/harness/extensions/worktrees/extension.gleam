@@ -43,7 +43,7 @@ pub fn extension() -> extension.Extension {
       }),
       extension.CleanPlugin(worktree.forget_session),
     ],
-    worktree.initialise,
+    extension.ledger_initialise(worktree.initialise),
   )
 }
 

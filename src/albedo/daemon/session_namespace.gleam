@@ -2,6 +2,7 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/events as view
+import albedo/daemon/mail
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/turn
@@ -574,7 +575,7 @@ pub fn set_notice(
   let db = runtime.ledger(state.host)
   let _ = case notice {
     Some(text) ->
-      input.post(
+      mail.post_input(
         db,
         input.Input(
           state.info.id,
@@ -589,7 +590,7 @@ pub fn set_notice(
       |> result.replace(Nil)
       |> result.map_error(input.refused_text)
     None ->
-      input.withdraw(db, state.info.id, notice_key)
+      mail.withdraw(db, state.info.id, notice_key)
       |> result.replace(Nil)
   }
   session_state.State(..state, notice: notice)

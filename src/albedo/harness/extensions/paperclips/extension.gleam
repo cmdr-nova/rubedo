@@ -85,7 +85,7 @@ pub fn extension() -> harness_extension.Extension {
         }),
       ]),
     ],
-    paperclips.initialise,
+    harness_extension.ledger_initialise(paperclips.initialise),
   )
 }
 

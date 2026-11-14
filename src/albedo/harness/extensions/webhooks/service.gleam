@@ -327,7 +327,14 @@ fn dispatch(
       let event_key =
         request.get_header(req, "x-albedo-event-id") |> option.from_result
       use delivery <- result.try(
-        hooks.accept(daemon.ledger, id, req.headers, req.body, event_key)
+        hooks.accept(
+          daemon.ledger,
+          daemon.inbox,
+          id,
+          req.headers,
+          req.body,
+          event_key,
+        )
         |> result.map_error(fn(error) {
           case error {
             hooks.Conflict ->

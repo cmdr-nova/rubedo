@@ -10,6 +10,7 @@ import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
+import albedo/harness/sdk/input
 import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -65,6 +66,8 @@ type Live {
 type State {
   State(
     db: store.Store,
+    /// Where ingested messages and reactions are posted.
+    inbox: input.Inbox,
     /// Announces committed bot changes to clients.
     invalidate: Invalidate,
     self: Subject(Message),
@@ -91,12 +94,13 @@ pub fn running() -> Bool {
 
 pub fn start(
   db: store.Store,
+  inbox: input.Inbox,
   invalidate: Invalidate,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
     Ok(
-      actor.initialised(State(db, invalidate, self, dict.new(), 0))
+      actor.initialised(State(db, inbox, invalidate, self, dict.new(), 0))
       |> actor.returning(self)
       |> actor.selecting(
         process.new_selector()
@@ -471,7 +475,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       }
     Ok(Seen(message)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
-      case ingest.ingest(state.db, bot, self_id, message) {
+      case ingest.ingest(state.db, state.inbox, bot, self_id, message) {
         Ok(True) -> Nil
         Ok(False) ->
           case message.is_dm {
@@ -485,7 +489,9 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
     }
     Ok(Reacted(reaction)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
-      case ingest.ingest_reaction(state.db, bot, self_id, reaction) {
+      case
+        ingest.ingest_reaction(state.db, state.inbox, bot, self_id, reaction)
+      {
         Ok(_) -> Nil
         Error(reason) ->
           io.println_error(

@@ -156,6 +156,7 @@ pub fn reaction_letter_id(bot: String, event: String) -> String {
 /// Applies the reaction ingest rules without advancing a message cursor.
 pub fn ingest_reaction(
   db: store.Store,
+  inbox: input.Inbox,
   bot: String,
   self_id: Option(String),
   reaction: Reaction,
@@ -196,6 +197,7 @@ pub fn ingest_reaction(
               ))
               store_event_letter(
                 connection,
+                inbox,
                 reaction_letter_id(bot, reaction.id),
                 session,
                 delivery,
@@ -296,6 +298,7 @@ fn reaction_allowed(
 /// `self_id` is the bot user from READY when the live process knows it.
 pub fn ingest(
   db: store.Store,
+  inbox: input.Inbox,
   bot: String,
   self_id: Option(String),
   message: Message,
@@ -309,8 +312,8 @@ pub fn ingest(
           let self_id = option.or(self_id, stored_self)
           let own = Some(message.author.id) == self_id
           case message.is_dm {
-            True -> direct(connection, bot, session, owner, own, message)
-            False -> guild(connection, bot, session, own, message)
+            True -> direct(connection, inbox, bot, session, owner, own, message)
+            False -> guild(connection, inbox, bot, session, own, message)
           }
         }
       }
@@ -343,6 +346,7 @@ fn recipient(
 
 fn direct(
   connection: sqlight.Connection,
+  inbox: input.Inbox,
   bot: String,
   session: String,
   owner: String,
@@ -372,7 +376,7 @@ fn direct(
         message.channel_id,
         message.id,
       ))
-      store_letter(connection, bot, session, mail_value.Steer, message)
+      store_letter(connection, inbox, bot, session, mail_value.Steer, message)
     }
     False, False ->
       ledger.refuse(
@@ -402,6 +406,7 @@ fn known_channel(
 
 fn guild(
   connection: sqlight.Connection,
+  inbox: input.Inbox,
   bot: String,
   session: String,
   own: Bool,
@@ -429,7 +434,7 @@ fn guild(
             "tool" -> mail_value.Steer
             _ -> mail_value.AfterTurn
           }
-          store_letter(connection, bot, session, delivery, message)
+          store_letter(connection, inbox, bot, session, delivery, message)
         }
       }
     }
@@ -440,6 +445,7 @@ fn guild(
 /// does one past the session's full inbox.
 fn store_letter(
   connection: sqlight.Connection,
+  inbox: input.Inbox,
   bot: String,
   session: String,
   delivery: mail_value.Delivery,
@@ -480,6 +486,7 @@ fn store_letter(
   })
   store_event_letter(
     connection,
+    inbox,
     letter_id(bot, message.id),
     session,
     delivery,
@@ -489,6 +496,7 @@ fn store_letter(
 
 fn store_event_letter(
   connection: sqlight.Connection,
+  inbox: input.Inbox,
   id: String,
   session: String,
   delivery: mail_value.Delivery,
@@ -506,7 +514,7 @@ fn store_event_letter(
     [_, ..] -> Ok(False)
     [] ->
       case
-        input.post_in(
+        inbox.post_in(
           connection,
           input.Input(
             session,

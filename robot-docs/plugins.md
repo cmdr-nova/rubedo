@@ -16,10 +16,13 @@ command and settings example.
 tools, Python modules, and routes without allocating resources or doing I/O in
 the declaration. `ManagedPlugin` prepares a session contribution.
 `OwnedManagedPlugin` receives an `extension.Preparation` for resources that must
-survive handoff safely. It holds the preparation owner, store, session ID, and
-workspace, plus an `editor_overlay` callback that resolves the session's ACP
-editor overlay without allocating a client. `CommandPlugin` contributes session
-commands. See [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
+survive handoff safely. It holds the preparation owner, store, the daemon's
+`letters`, session ID, and workspace, plus an `editor_overlay` callback that
+resolves the session's ACP editor overlay without allocating a client. The
+agents extension uses it for a hook that reads `letters`, with the empty
+contribution's callbacks, because a `ManagedPlugin` receives only the store,
+session ID, and workspace. `CommandPlugin` contributes session commands. See
+[extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)
 collects these contributions in registry order. Managed contributions can
@@ -34,11 +37,12 @@ responsibility.
 
 ## Host route context
 
-[`host.Context`](../src/albedo/harness/sdk/host.gleam) supplies the store,
-session ID, workspace, and the loaded search, worktree, and image generation
-providers to kernel host routes. Its `followers` are every declared extension's
-`FollowPlugin` callbacks, enabled or quarantined or not. Pass them to core
-changes that take them, such as `worktree.remove`. Its `progress`,
+[`host.Context`](../src/albedo/harness/sdk/host.gleam) supplies the store, the
+daemon's `inbox` and `letters`, session ID, workspace, and the loaded search,
+worktree, and image generation providers to kernel host routes. See
+[inbox](inbox.md#posting-an-input). Its `followers` are every declared
+extension's `FollowPlugin` callbacks, enabled or quarantined or not. Pass them
+to core changes that take them, such as `worktree.remove`. Its `progress`,
 `read_shell_output`, and `send_mail` callbacks are bound to that session.
 `send_mail` sends an agent letter from the session through
 [`forwarding.send`](../src/albedo/daemon/forwarding.gleam). `ask_moved` relays a

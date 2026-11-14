@@ -8,13 +8,14 @@ import gleam/result
 /// Persistence precedes this best-effort notification in both adapters.
 pub fn reply(
   db: store.Store,
+  inbox: input.Inbox,
   vent: ledger.Vent,
   answer: String,
 ) -> Result(Bool, String) {
   case vent.session {
     None -> Error("the vent records no session to answer")
     Some(session) ->
-      input.post(
+      inbox.post(
         db,
         input.note(
           session,

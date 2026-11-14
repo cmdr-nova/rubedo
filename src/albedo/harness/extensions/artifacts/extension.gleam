@@ -35,7 +35,7 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    ledger.initialise,
+    extension.ledger_initialise(ledger.initialise),
   )
 }
 

@@ -1001,7 +1001,7 @@ fn store_occurrence(
     store.transaction(connection, fn() {
       use advanced <- result.try(job.advance(connection, clock.system_seconds()))
       use <- bool.guard(!advanced, Ok(False))
-      input.post_in(
+      mail.post_input_in(
         connection,
         input.Input(
           job.session,

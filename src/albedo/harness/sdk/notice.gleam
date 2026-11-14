@@ -40,9 +40,13 @@ pub fn posted_decoder(
 }
 
 /// Posts a decoded notice and answers its key.
-pub fn post(db: store.Store, notice: input.Input) -> Result(json.Json, String) {
+pub fn post(
+  inbox: input.Inbox,
+  db: store.Store,
+  notice: input.Input,
+) -> Result(json.Json, String) {
   use _ <- result.map(
-    input.post(db, notice) |> result.map_error(input.refused_text),
+    inbox.post(db, notice) |> result.map_error(input.refused_text),
   )
   case notice.key {
     input.Once(key) | input.Latest(key) -> json.string(key)
@@ -60,21 +64,23 @@ pub fn keys_decoder() -> decode.Decoder(List(String)) {
 
 /// Withdraws the notices posted under `keys` that still wait.
 pub fn withdraw(
+  inbox: input.Inbox,
   db: store.Store,
   session: String,
   keys: List(String),
 ) -> Result(Nil, String) {
   list.try_each(keys, fn(key) {
-    input.withdraw(db, session, key) |> result.replace(Nil)
+    inbox.withdraw(db, session, key) |> result.replace(Nil)
   })
 }
 
 /// Which of `keys` still wait, for a kernel that predates keys and asks.
 pub fn waiting(
+  inbox: input.Inbox,
   db: store.Store,
   session: String,
   keys: List(String),
 ) -> Result(json.Json, String) {
-  input.waiting(db, session, keys)
+  inbox.waiting(db, session, keys)
   |> result.map(json.array(_, json.string))
 }

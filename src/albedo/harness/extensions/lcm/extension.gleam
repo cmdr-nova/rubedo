@@ -53,7 +53,7 @@ fn bundle(
         rename_former,
       )),
     ],
-    graph.initialise,
+    harness_extension.ledger_initialise(graph.initialise),
   )
 }
 

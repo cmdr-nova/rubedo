@@ -35,6 +35,7 @@ pub fn extension() -> extension.Extension {
           #("mail", fn(context: host.Context, method, args) {
             handle(
               context.store,
+              context.letters,
               context.session,
               context.send_mail,
               method,
@@ -44,7 +45,7 @@ pub fn extension() -> extension.Extension {
         ],
       ),
     ],
-    mail.initialise,
+    fn(setup: extension.Setup) { setup.inbox.initialise(setup.ledger) },
   )
 }
 
@@ -71,6 +72,7 @@ fn queue_command() -> command.Command {
 
 fn handle(
   db: store.Store,
+  letters: mail.Letters,
   session: String,
   send: fn(String, String, mail_value.Kind) ->
     Result(mail_value.Receipt, String),
@@ -94,7 +96,8 @@ fn handle(
       }
     }
     "mail.open" ->
-      mail.open_json(db, session) |> result.map_error(fn(m) { #("invalid", m) })
+      letters.open_json(db, session)
+      |> result.map_error(fn(m) { #("invalid", m) })
     "mail.submit" -> {
       let decoder = {
         use to <- decode.field("to", decode.string)

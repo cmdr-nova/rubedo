@@ -7,9 +7,10 @@
 //// (`register`); the daemon's dispatcher loads a recipient that is not
 //// running when a waiting row starts a turn.
 ////
-//// Producers post through `sdk/input`, which reaches this module through the
-//// `Inbox` that `serve` installs; agents write to each other through `post`
-//// and `send_to`. A person's input carries its whole submission in
+//// Extensions receive the daemon's `Inbox` (`inbox`) and `Letters` (`letters`)
+//// through their contexts and post through `sdk/input`; daemon modules call
+//// the mail operations here directly. Agents write to each other through
+//// `post` and `send_to`. A person's input carries its whole submission in
 //// `payload`. Producers own their own records (a webhook keeps its raw body);
 //// this table owns only delivery.
 
@@ -272,25 +273,57 @@ fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
   }
 }
 
-/// The inbox and letter reads `sdk/input` and `sdk/mail` call. The runtime
-/// serves them before it installs extensions, whose initialisers already post.
-pub fn serve() -> Nil {
-  input.serve(input.Inbox(
+/// The inbox the host hands extensions in their contexts (`sdk/input`).
+pub fn inbox() -> input.Inbox {
+  input.Inbox(
     initialise: initialise,
+    post: post_input,
     post_in: post_input_in,
-    withdraw_in: withdraw_in,
+    withdraw: withdraw,
     waiting: still_waiting,
-  ))
-  sdk_mail.serve(sdk_mail.Letters(
+  )
+}
+
+/// The letter reads the host hands extensions in their contexts (`sdk/mail`).
+pub fn letters() -> sdk_mail.Letters {
+  sdk_mail.Letters(
     owed_requesters: owed_requesters,
     owes_reply: owes_reply,
     open_json: open_json,
-  ))
+  )
+}
+
+/// Store `posted` in a transaction of its own. Ok(False) when a `Once` key
+/// was posted already.
+pub fn post_input(
+  db: store.Store,
+  posted: input.Input,
+) -> Result(Bool, input.Refused) {
+  store.query(db, fn(connection) {
+    store.transaction(connection, fn() {
+      case post_input_in(connection, posted) {
+        Error(input.Failed(reason)) -> Error(reason)
+        stored -> Ok(stored)
+      }
+    })
+    |> result.map_error(input.Failed)
+    |> result.flatten
+  })
+}
+
+/// Take the input posted under `key` out of `recipient`'s queue in a
+/// transaction of its own (`withdraw_in`).
+pub fn withdraw(
+  db: store.Store,
+  recipient: String,
+  key: String,
+) -> Result(Bool, String) {
+  store.query(db, withdraw_in(_, recipient, key))
 }
 
 /// Store `posted` inside the caller's transaction as the row its `Input`
 /// describes. Ok(False) when a `Once` key was posted already.
-fn post_input_in(
+pub fn post_input_in(
   connection: sqlight.Connection,
   posted: input.Input,
 ) -> Result(Bool, input.Refused) {

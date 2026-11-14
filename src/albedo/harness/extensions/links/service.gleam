@@ -291,7 +291,7 @@ fn change(
   let #(outcomes, _) =
     list.fold(targets, #([], 0), fn(state, target) {
       let outcome =
-        input.post(
+        daemon.inbox.post(
           daemon.ledger,
           input.note(
             target.0,

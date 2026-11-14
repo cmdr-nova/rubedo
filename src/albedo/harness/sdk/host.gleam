@@ -3,7 +3,9 @@
 import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/mail
 import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
@@ -14,6 +16,10 @@ import gleam/option.{type Option}
 pub type Context {
   Context(
     store: store.Store,
+    /// The daemon's inbox, for posting to sessions (`sdk/input`).
+    inbox: input.Inbox,
+    /// The daemon's reads over agents' letters (`sdk/mail`).
+    letters: mail.Letters,
     session: String,
     workspace: String,
     searches: List(web_search.Provider),

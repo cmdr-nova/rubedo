@@ -6,11 +6,12 @@ import gleam/int
 /// Tells `session` the user changed one of its work items.
 pub fn queue(
   db: store.Store,
+  inbox: input.Inbox,
   session: String,
   item: ledger.Item,
   verb: String,
 ) -> Result(Bool, input.Refused) {
-  input.post(
+  inbox.post(
     db,
     input.note(
       session,

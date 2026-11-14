@@ -1892,7 +1892,7 @@ pub fn tell_refused(ledger: store.Store, session: String, what: String) -> Nil {
       // The session runs nothing here any more: the note is attached to its
       // transcript at once, for whoever reads it.
       case
-        input.post(
+        mail.post_input(
           ledger,
           input.Input(
             ..input.note(session, "moved", text, text),

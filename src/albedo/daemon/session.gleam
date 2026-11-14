@@ -610,7 +610,7 @@ pub fn start(
       case command.status {
         "running" -> Ok(False)
         _ ->
-          input.post(
+          mail.post_input(
             runtime.ledger(host),
             shell_commands.receipt(info.id, command),
           )
@@ -3324,7 +3324,7 @@ fn queue_shell(state: State, command: shell_commands.Command) -> State {
     "running" -> state
     _ ->
       case
-        input.post(
+        mail.post_input(
           runtime.ledger(state.host),
           shell_commands.receipt(state.info.id, command),
         )

@@ -31,6 +31,6 @@ pub fn extension() -> extension.Extension {
       // history here, once, whichever strategy is installed.
       extension.FollowPlugin(graph.follow),
     ],
-    graph.initialise,
+    extension.ledger_initialise(graph.initialise),
   )
 }

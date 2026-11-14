@@ -21,7 +21,7 @@ fn bundle(strategy: compaction.Strategy) -> extension.Extension {
         store.forget_session(db, ["rolling_compaction_state"], session)
       }),
     ],
-    rolling.initialise,
+    extension.ledger_initialise(rolling.initialise),
   )
 }
 

@@ -9,6 +9,7 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
+import albedo/daemon/mail
 import albedo/harness/extension/composition
 import albedo/harness/extensions
 import albedo/harness/runtime
@@ -588,20 +589,35 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
           Ok(Nil)
         }),
       ],
-      fn(ledger) {
+      extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE worker_schema(value)"))
-      },
+      }),
     )
   let failed =
-    extension.Extension("failed", "partial DDL", [], [], fn(ledger) {
-      let assert Ok(_) =
-        store.query(ledger, store.exec(_, "CREATE TABLE partial_schema(value)"))
-      Error("schema failed")
-    })
+    extension.Extension(
+      "failed",
+      "partial DDL",
+      [],
+      [],
+      extension.ledger_initialise(fn(ledger) {
+        let assert Ok(_) =
+          store.query(ledger, store.exec(
+            _,
+            "CREATE TABLE partial_schema(value)",
+          ))
+        Error("schema failed")
+      }),
+    )
   let later =
-    extension.Extension("later", "later schema", [], [], fn(ledger) {
-      store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
-    })
+    extension.Extension(
+      "later",
+      "later schema",
+      [],
+      [],
+      extension.ledger_initialise(fn(ledger) {
+        store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
+      }),
+    )
   let assert Ok(#(installed, quarantined)) =
     extension.install([worker, failed, later], [], [], startup(ledger))
   list.map(installed, fn(extension) { extension.name })
@@ -639,9 +655,9 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
           Ok(Nil)
         }),
       ],
-      fn(ledger) {
+      extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE early_schema(value)"))
-      },
+      }),
     )
   let broken =
     extension.Extension(
@@ -651,9 +667,9 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       [
         extension.StartupPlugin(fn(_) { Error("manager refused to start") }),
       ],
-      fn(ledger) {
+      extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE broken_schema(value)"))
-      },
+      }),
     )
   let dependent =
     extension.Extension(
@@ -751,9 +767,12 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
       }),
     )
   let with_schema =
-    extension.Extension(..flaky, initialise: fn(ledger) {
-      store.query(ledger, store.exec(_, "CREATE TABLE reload_flag(value)"))
-    })
+    extension.Extension(
+      ..flaky,
+      initialise: extension.ledger_initialise(fn(ledger) {
+        store.query(ledger, store.exec(_, "CREATE TABLE reload_flag(value)"))
+      }),
+    )
   let #(host, session) = host([with_schema, partner, healthy("working")])
   tool_names(session) |> should.equal(["working", "flaky", "partner"])
   let ledger = runtime.ledger(host)
@@ -1065,5 +1084,5 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
 
 /// A startup context whose notifications go nowhere.
 fn startup(ledger: store.Store) -> extension.Startup {
-  extension.Startup(ledger, fn(_, _, _) { Nil })
+  extension.Startup(ledger, mail.inbox(), fn(_, _, _) { Nil })
 }

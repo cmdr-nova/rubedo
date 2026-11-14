@@ -11,6 +11,8 @@ import albedo/harness/sdk/follow
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/input
+import albedo/harness/sdk/mail
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/page
@@ -193,6 +195,8 @@ pub type Preparation {
   Preparation(
     owner: PreparationOwner,
     ledger: store.Store,
+    /// The daemon's reads over agents' letters (`sdk/mail`).
+    letters: mail.Letters,
     session: String,
     workspace: String,
     /// Resolve this session's authorized editor MCP overlay, or `None` when
@@ -208,6 +212,8 @@ pub type Preparation {
 pub type Startup {
   Startup(
     ledger: store.Store,
+    /// The daemon's inbox, for posting to sessions (`sdk/input`).
+    inbox: input.Inbox,
     /// Announce committed changes to clients, as `Daemon.invalidate` does.
     /// Call it after the state change commits, never from a storage
     /// transaction. It does not write feature state.
@@ -697,6 +703,8 @@ pub type Daemon {
     home: String,
     /// The daemon's serialized durable store, also used by session ledgers.
     ledger: store.Store,
+    /// The daemon's inbox, for posting to sessions (`sdk/input`).
+    inbox: input.Inbox,
     /// The upstream a saved profile resolves to for `model`, with `session`
     /// naming the conversation for providers that keep per-session identity.
     upstream: fn(String, String, String) -> Result(Upstream, String),
@@ -726,7 +734,20 @@ pub type Extension {
     description: String,
     requires: List(String),
     plugins: List(Plugin),
-    initialise: fn(store.Store) -> Result(Nil, String),
+    /// Creates or upgrades the extension's tables when it is installed. It
+    /// runs inside the installation transaction, before any startup callback.
+    initialise: fn(Setup) -> Result(Nil, String),
+  )
+}
+
+/// What an extension's initialiser receives when it is installed.
+pub type Setup {
+  Setup(
+    ledger: store.Store,
+    /// The daemon's inbox. An extension whose tables refer to the inbox's
+    /// calls `inbox.initialise(ledger)` first, and one that moves old rows
+    /// into the inbox posts them with `inbox.post_in`.
+    inbox: input.Inbox,
   )
 }
 
@@ -757,8 +778,15 @@ pub type Quarantined {
 }
 
 /// The initialiser of an extension that keeps no tables.
-pub fn no_initialise(_ledger: store.Store) -> Result(Nil, String) {
+pub fn no_initialise(_setup: Setup) -> Result(Nil, String) {
   Ok(Nil)
+}
+
+/// The initialiser of an extension whose tables need only the ledger.
+pub fn ledger_initialise(
+  initialise: fn(store.Store) -> Result(Nil, String),
+) -> fn(Setup) -> Result(Nil, String) {
+  fn(setup: Setup) { initialise(setup.ledger) }
 }
 
 /// Declare an extension that loads one shipped Python module and instructions.
@@ -804,7 +832,8 @@ pub fn install(
         }),
       )
       let #(installed, unnamed) = distinctly_named(installed, reserved)
-      let #(installed, unstarted) = started(installed, ledger)
+      let #(installed, unstarted) =
+        started(installed, Setup(ledger, host.inbox))
       let #(installed, unmet) = satisfied(installed)
       let #(installed, conflicting) = agreeable(installed, default_enabled)
       let #(installed, dependents) = satisfied(installed)
@@ -879,8 +908,9 @@ fn distinctly_named(
 /// whose initialiser failed or raised.
 fn started(
   installed: List(Extension),
-  ledger: store.Store,
+  setup: Setup,
 ) -> #(List(Extension), List(Quarantined)) {
+  let ledger = setup.ledger
   sift(installed, fn(_, extension) {
     store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
@@ -892,7 +922,7 @@ fn started(
           }
         }),
       )
-      use _ <- result.try(extension.initialise(ledger))
+      use _ <- result.try(extension.initialise(setup))
       list.try_each(extension.plugins, fn(plugin) {
         case plugin {
           MigrationPlugin(SchemaMigration(apply)) -> store.query(ledger, apply)

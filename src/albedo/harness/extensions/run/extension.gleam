@@ -6,6 +6,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Data}
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
+import albedo/harness/sdk/input
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
@@ -30,7 +31,7 @@ pub fn extension() -> harness_extension.Extension {
       harness_extension.ServicePlugin(http_service.json(1024, service.dispatch)),
       harness_extension.ToolPlugin(instructions, [], ["run"], [
         #("jobs", fn(context: host.Context, method, args) {
-          route(context.store, context.session, method, args)
+          route(context.store, context.inbox, context.session, method, args)
         }),
       ]),
       harness_extension.CommandPlugin([command()]),
@@ -66,6 +67,7 @@ fn command() -> command.Command {
 /// The kernel withdraws it by that key once the result is read.
 fn route(
   store: store.Store,
+  inbox: input.Inbox,
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -74,14 +76,14 @@ fn route(
     "jobs.completed" ->
       case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {
         Ok(posted) ->
-          notice.post(store, posted)
+          notice.post(inbox, store, posted)
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
     "jobs.withdraw" ->
       case rpc.args(args, notice.keys_decoder(), Nil) {
         Ok(keys) ->
-          notice.withdraw(store, session, keys)
+          notice.withdraw(inbox, store, session, keys)
           |> result.replace(json.null())
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid notice keys"))
@@ -89,7 +91,7 @@ fn route(
     "jobs.waiting" ->
       case rpc.args(args, notice.keys_decoder(), Nil) {
         Ok(keys) ->
-          notice.waiting(store, session, keys)
+          notice.waiting(inbox, store, session, keys)
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid notice keys"))
       }

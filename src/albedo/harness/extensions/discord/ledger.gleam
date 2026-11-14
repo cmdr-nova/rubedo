@@ -7,6 +7,7 @@
 import albedo/clock
 
 import albedo/harness/extensions/discord/refs
+import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/store
 import albedo/text_scalars
@@ -139,8 +140,9 @@ CREATE TABLE IF NOT EXISTS discord_cursors (
 /// Refused DMs kept per bot; the oldest go first.
 const request_limit = 50
 
-pub fn initialise(db: store.Store) -> Result(Nil, String) {
-  use _ <- result.try(mail.initialise(db))
+/// Creates the Discord tables, after the inbox they refer to.
+pub fn initialise(db: store.Store, inbox: input.Inbox) -> Result(Nil, String) {
+  use _ <- result.try(inbox.initialise(db))
   store.query(db, store.exec(_, schema <> refs.schema))
 }
 

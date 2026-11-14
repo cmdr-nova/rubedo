@@ -33,6 +33,6 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    ledger.initialise,
+    fn(setup: extension.Setup) { ledger.initialise(setup.ledger, setup.inbox) },
   )
 }

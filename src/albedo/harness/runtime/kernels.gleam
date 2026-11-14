@@ -4,6 +4,7 @@
 import albedo/daemon/bus
 import albedo/daemon/family as daemon_family
 import albedo/daemon/forwarding
+import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/shell_commands
 import albedo/harness/extension/composition
@@ -69,6 +70,8 @@ pub fn kernel_routes(
   let context =
     host.Context(
       owner,
+      mail.inbox(),
+      mail.letters(),
       id,
       workspace,
       extension.searches(composition.extensions(composed)),

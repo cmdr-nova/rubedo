@@ -175,4 +175,4 @@ patch(Value, _) ->
 
 %% The extension.Startup record a StartupPlugin receives, with notifications
 %% going nowhere.
-startup(Db) -> {startup, Db, fun(_, _, _) -> nil end}.
+startup(Db) -> {startup, Db, 'albedo@daemon@mail':inbox(), fun(_, _, _) -> nil end}.
