@@ -197,6 +197,41 @@ under `/extensions/mail/sessions/{session_id}/queue`.
 A stop cancels a person's waiting inputs. Every other row stays in the inbox and
 can start the next turn. Clear the queue to drop them all.
 
+## Editing a waiting message
+
+A person fixes a message they sent while the agent works by editing it where it
+waits. The input resource has the routes (`…/inputs/{input_id}/hold` and
+`…/edit`, in [`http_sessions.gleam`](../src/albedo/daemon/http_sessions.gleam)):
+
+- A hold (`session.hold_input`) keeps a person's typed message from being read
+  while they edit it. The session's queue stops at the first held row
+  (`queued`), so neither it nor anything behind it joins the running turn or
+  starts the next one, and the order the person sent things in holds.
+- A hold lasts `session.hold_ms` and is renewed by asking again. One nobody
+  renews lapses and the message is read as it was, so a client that went away
+  cannot keep the queue stopped. Holds live in the session actor and do not
+  survive a restart.
+- An edit (`session.edit_input`) puts a new message body in place of the waiting
+  one: same id, same receipt, same position. It releases the hold. Pasted text
+  and files of the edit are saved under a key of their own, so an edit that
+  loses the race never rewrites a file the version already read points to.
+- A message the running turn took, or one already delivered or cancelled,
+  answers `409 input_not_waiting` to both. Only typed messages are held or
+  edited.
+
+Cancelling one waiting message without touching the turn is the queue's drop,
+not `inputs/{input_id}/cancel`, which interrupts a turn that input started.
+
+Both clients edit a person's own queued message the same way. Up in an empty
+composer holds the latest one and loads it, with its attachments, into the
+composer; the draft that was there waits until the edit ends. Enter saves the
+edit, Escape lets the message go as it was, and sending the composer empty drops
+it. The terminal client keeps this in
+[`chat_queue_edit.go`](../cli/internal/tui/chat_queue_edit.go). The web client
+keeps it in [`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts), and
+its queue panel adds edit to your own rows, whose × takes the message back into
+the composer instead of dropping its text.
+
 ## Limits
 
 The inbox holds at most 1000 waiting rows per session (`mail.pending_limit`),

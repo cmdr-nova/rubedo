@@ -368,6 +368,15 @@ Every input kind uses the same identity for admission, membership, and cancel.
 This operation never interrupts a later unrelated turn. Repeating it reports the
 current outcome of the same input, without resubmitting that input.
 
+A person's typed message that still waits can be edited in place.
+`POST /sessions/{session_id}/inputs/{input_id}/hold` with an empty object holds
+it and returns `lease_ms`: until the hold is released, lapses, or the edit is
+saved, neither it nor any input queued after it is read. Hold again before the
+lease runs out to keep editing. `POST …/edit` takes a message body like the
+`PUT`, replaces the waiting message under the same id and position, and releases
+the hold. `DELETE …/hold` lets the message be read as it was. Both answer
+`409 input_not_waiting` once the session read the message or it was cancelled.
+
 `POST /sessions/{session_id}/interrupt` requires `run_id`, nullable, and
 `through_input_order`, taken from the session snapshot. It cancels still-waiting
 inputs at or below that order and requests interruption of exactly that run.

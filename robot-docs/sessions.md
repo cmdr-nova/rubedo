@@ -14,9 +14,11 @@ admitted through the actor (`session.admit_durable`). The actor checks workspace
 readiness and coordinates turn preparation and kernel acquisition. Its queue is
 the inbox itself: it reads the waiting rows when a row arrives, when a turn
 ends, at each step, and when it loads, and holds only the rows its running turn
-took. `session.cancel_input` and `session.interrupt` are separate operations.
-The actor also handles shell commands and side questions through separate
-messages. See [`session.gleam`](../src/albedo/daemon/session.gleam),
+took. `session.cancel_input` and `session.interrupt` are separate operations,
+and so are `session.hold_input` and `session.edit_input`, which let a person fix
+a message that still waits ([inbox](inbox.md#editing-a-waiting-message)). The
+actor also handles shell commands and side questions through separate messages.
+See [`session.gleam`](../src/albedo/daemon/session.gleam),
 [`session_submission.gleam`](../src/albedo/daemon/session_submission.gleam), and
 [`session_run.gleam`](../src/albedo/daemon/session_run.gleam).
 
