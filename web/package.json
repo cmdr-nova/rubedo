@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "svelte-check --tsgo --tsconfig ./tsconfig.json && node scripts/lint.mjs",
+    "check": "node -e \"require('fs').rmSync('.svelte-check', {recursive: true, force: true})\" && svelte-check --tsgo --tsconfig ./tsconfig.json && node scripts/lint.mjs",
     "lint": "node scripts/lint.mjs",
     "preview": "vite preview",
     "generate": "node scripts/apigen.mjs",
