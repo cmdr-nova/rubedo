@@ -105,6 +105,12 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		case "esc":
+			if m.editing != nil {
+				if m.editing.saving {
+					return nil, true
+				}
+				return m.cancelEdit(), true
+			}
 			if m.isSending {
 				m.interruptDeferred = true
 				m.Stopping = true
@@ -139,6 +145,14 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			m.scrollBy(delta)
 			return nil, true
 		case "up":
+			if m.editing != nil && m.TextArea.Value() == m.editing.loaded {
+				return m.startQueueEdit(m.editing.id), true
+			}
+			if m.editing == nil && m.TextArea.Value() == "" {
+				if cmd := m.startQueueEdit(""); cmd != nil {
+					return cmd, true
+				}
+			}
 			if m.TextArea.Line() == 0 && m.TextArea.LineInfo().RowOffset == 0 {
 				m.scrollBy(-1)
 				return nil, true
@@ -179,6 +193,9 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				return cmd, true
 			}
 		case "enter":
+			if m.editing != nil {
+				return m.submitQueueEdit(), true
+			}
 			trimmed := strings.TrimSpace(m.TextArea.Value())
 			// a draft typed while connecting waits in the composer
 			if m.connecting() && (!strings.HasPrefix(trimmed, "/") || !m.isRecognizedCommand(trimmed)) {

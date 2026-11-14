@@ -663,6 +663,10 @@ func (m ChatModel) pendingRows() []string {
 			state = queued
 		}
 		text := p.Text
+		if m.editing != nil && m.editing.id == p.OperationID {
+			state = editing
+			text += "\nediting in the composer"
+		}
 		if p.Expired {
 			state = unresolved
 			text += "\nOperation " + p.OperationID + " expired; its outcome is unknown."

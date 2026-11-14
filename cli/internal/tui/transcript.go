@@ -124,6 +124,9 @@ func (r TranscriptRenderer) nameplate(entry HistoryEntry, flags DisplayFlags, be
 	if entry.Pending == unresolved {
 		meta = append(meta, "unresolved")
 	}
+	if entry.Pending == editing {
+		meta = append(meta, "editing")
+	}
 	plate := markChrome + style.Render(strings.ToLower(who))
 	if len(meta) > 0 {
 		plate += DefaultStyles.Faint.Render(" · " + strings.Join(meta, " · "))

@@ -208,6 +208,14 @@ func (m ChatModel) renderFooter() string {
 			{left: []hint{commands, {"ctrl+shift+o", "output"}}, right: compact},
 		}, candidates...)
 	}
+	if m.editing != nil {
+		candidates = append([]struct {
+			right string
+			left  []hint
+		}{
+			{left: []hint{{"enter", "save edit"}, {"esc", "cancel edit"}}, right: compact},
+		}, candidates...)
+	}
 	for _, c := range candidates {
 		left := keyHints(c.left...)
 		if gap := width - lipgloss.Width(left) - lipgloss.Width(c.right); gap > 0 {

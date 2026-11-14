@@ -179,7 +179,12 @@ type ChatModel struct {
 	settledLines []string
 	settledSpans []settledSpan
 
-	pendingUsers         []PendingUserTurn
+	pendingUsers []PendingUserTurn
+	// editing is the queued message the composer is editing, held meanwhile.
+	editing *queuedEdit
+	// queueHold is set while a hold on a queued message is in flight, so a
+	// second Up does not hold the same message twice.
+	queueHold            bool
 	pendingContinuations map[string]pendingOperation
 	Glances              []PageGlance
 	// layoutSidebar is the sidebar width the last layout reserved.
@@ -364,6 +369,9 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 		return m, cmd
 	}
 	if cmd, handled := m.handleOperationResults(msg); handled {
+		return m, cmd
+	}
+	if cmd, handled := m.handleQueueEdit(msg); handled {
 		return m, cmd
 	}
 	if cmd, handled := m.handleInput(msg); handled {

@@ -80,6 +80,8 @@ const (
 	sending
 	queued
 	unresolved
+	// editing is a queued message of yours that the composer is changing.
+	editing
 )
 
 func (e *HistoryEntry) ComputeSize() int64 {
