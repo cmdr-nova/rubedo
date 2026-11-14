@@ -1031,23 +1031,30 @@ async def _announce() -> None:
     while True:
         for job in [job for job in owed.values() if not job._unreported]:
             del owed[job.id]
-        notify = host
-        if not owed or notify is None:
+        if not owed or host is None:
             return
         batch = list(owed.values())
         posted: str | None = albedo_notices.key()
-        try:
-            await notify(
-                "jobs.completed",
-                {"key": posted, **notice([job._facts() for job in batch])},
-            )
-        except Exception as error:
-            if getattr(error, "code", "") == "unknown":
-                await asyncio.sleep(NOTICE_RETRY)
-                continue
-            for job in batch:
-                job.capture.write(f"\n[completion notice not delivered: {error}]\n")
-            posted = None
+        while True:
+            notify = host
+            if notify is None:
+                return
+            try:
+                await notify(
+                    "jobs.completed",
+                    {"key": posted, **notice([job._facts() for job in batch])},
+                )
+                break
+            except Exception as error:
+                # The daemon may have stored it before the call broke off; the
+                # same key stores it once.
+                if getattr(error, "code", "") == "unknown":
+                    await asyncio.sleep(NOTICE_RETRY)
+                    continue
+                for job in batch:
+                    job.capture.write(f"\n[completion notice not delivered: {error}]\n")
+                posted = None
+                break
         for job in batch:
             owed.pop(job.id, None)
         notices.watch(

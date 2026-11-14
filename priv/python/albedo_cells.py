@@ -2203,19 +2203,25 @@ async def announce_cells() -> None:
             "the status; if nothing else is needed, reply briefly and stay idle.</system-note>"
         )
         posted: str | None = albedo_notices.key()
-        try:
-            await host(
-                "cells.completed", {"key": posted, "display": display, "text": text}
-            )
-        except Exception as error:
-            if getattr(error, "code", "") == "unknown":
-                await asyncio.sleep(2)
-                continue
-            for id in batch:
-                capture = ARCHIVES.get(id)
-                if capture is not None:
-                    capture.write(f"\n[completion notice not delivered: {error}]\n")
-            posted = None
+        while True:
+            try:
+                await host(
+                    "cells.completed",
+                    {"key": posted, "display": display, "text": text},
+                )
+                break
+            except Exception as error:
+                # The daemon may have stored it before the call broke off; the
+                # same key stores it once.
+                if getattr(error, "code", "") == "unknown":
+                    await asyncio.sleep(2)
+                    continue
+                for id in batch:
+                    capture = ARCHIVES.get(id)
+                    if capture is not None:
+                        capture.write(f"\n[completion notice not delivered: {error}]\n")
+                posted = None
+                break
         # A cell read while the notice was being stored left these already.
         unread = [id for id in batch if id in BACKGROUND_RESULTS]
         for id in batch:

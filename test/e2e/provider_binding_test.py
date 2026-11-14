@@ -214,16 +214,21 @@ class ProviderBindingTests(IntegrationScenario):
                 inputs = resumed[0]["request"][
                     "messages" if protocol == "chat_completions" else "input"
                 ]
-                note = [contents(i) for i in inputs if i.get("role") == "user"][-1]
+                # The restart note and the kernel's notice wait in the inbox as
+                # inputs of their own, read together when the turn resumes.
+                users = [contents(i) for i in inputs if i.get("role") == "user"]
+                restart, kernel = users[-2:]
                 self.assertTrue(
-                    note.startswith(
+                    restart.startswith(
                         '<system-note origin="daemon restart">albedo restarted'
                     )
                 )
                 # The detached kernel outlives the crash: it reattached with
                 # its namespace, so the notice says that, not a reset.
-                self.assertIn("<system-note>The python kernel reattached", note)
-                self.assertNotIn("<system-note>The python kernel got reset", note)
+                self.assertIn("<system-note>The python kernel reattached", kernel)
+                self.assertFalse(
+                    any("The python kernel got reset" in text for text in users)
+                )
                 markers = [
                     e
                     for e in restored

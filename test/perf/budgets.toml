@@ -152,10 +152,12 @@ floor = 1_000_000
 # (abf1651e, MAD 0). Mail forwarding's ledgers (mail_remote, mail_outbox and
 # two indexes, mail_peers, family_remote), created in the core schema commit:
 # six root pages and two sqlite_schema pages from a leaf split, each a WAL
-# frame and backfilled: 1,839,104 B on valefar (+57 KB).
+# frame and backfilled: 1,839,104 B on valefar (+57 KB). The unified inbox's
+# mail_key index (mail.gleam), one root page, a WAL frame and its backfill:
+# +8 KB, 1,892,352 B in CI (3692dc90, MAD 0).
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 1_890_000
+ceiling = 1_945_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.

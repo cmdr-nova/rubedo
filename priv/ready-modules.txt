@@ -112,7 +112,6 @@ albedo_stalls
 albedo_standby
 albedo_state_expiry
 albedo_storage_cli
-albedo_wakes
 application
 application_controller
 application_master

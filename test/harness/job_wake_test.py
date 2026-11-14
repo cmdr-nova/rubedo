@@ -1,4 +1,5 @@
-"""Busy-host replies and reading an in-flight job notice are races the daemon E2E wake test cannot reliably force."""
+"""A post the daemon broke off, a job finishing while a notice posts, and reading a
+posted notice's result are races the daemon E2E wake test cannot reliably force."""
 
 import json
 import os
@@ -149,87 +150,60 @@ class WakeProtocolTest(unittest.TestCase):
         )
         return done
 
-    def test_a_busy_session_is_retried_and_a_refusal_gives_up(self):
+    def reply(self, frame, value):
+        self.owner.send({"type": "reply", "id": frame["id"], "value": value})
+
+    def posted(self, timeout=10.0):
+        return self.owner.wait_for(
+            lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
+            timeout=timeout,
+        )
+
+    def test_a_post_cut_off_is_retried_under_its_key_and_a_refusal_gives_up(self):
         self.start_job("echo", "retry-echo")
         self.wait_job_done()
-        # Busy is retried, not dropped; a permanent refusal ends the attempts.
-        frame = self.owner.wait_for(lambda f: f.get("type") == "call")
-        self.owner.send(
+        first = self.posted()
+        self.reply(
+            first,
             {
-                "type": "reply",
-                "id": frame["id"],
-                "value": {"ok": False, "code": "busy", "message": "session is busy"},
-            }
+                "ok": False,
+                "code": "unknown",
+                "message": "albedo restarted while this call ran",
+            },
         )
-        retry = self.owner.wait_for(
-            lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
-            timeout=RETRY_WINDOW,
-        )
-        self.owner.send(
-            {
-                "type": "reply",
-                "id": retry["id"],
-                "value": {
-                    "ok": False,
-                    "code": "unknown",
-                    "message": "albedo restarted while this call ran",
-                },
-            }
-        )
-        after_restart = self.owner.wait_for(
-            lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
-            timeout=RETRY_WINDOW,
-        )
-        self.owner.send(
-            {
-                "type": "reply",
-                "id": after_restart["id"],
-                "value": {"ok": False, "code": "unavailable", "message": "no session"},
-            }
-        )
+        # It may have been stored already: the retry posts under the same key.
+        retry = self.posted(timeout=RETRY_WINDOW)
+        self.assertEqual(retry["args"]["key"], first["args"]["key"])
+        self.reply(retry, {"ok": False, "code": "unavailable", "message": "no session"})
         self.owner.expect_no_call("jobs.completed")
 
-    def test_jobs_owed_when_a_busy_session_frees_share_one_notice(self):
+    def test_a_job_finishing_while_a_notice_posts_gets_the_next_one(self):
         self.start_job("echo", "first-echo")
         self.wait_job_done()
-        frame = self.owner.wait_for(lambda f: f.get("type") == "call")
-        self.assertEqual(len(frame["args"]["jobs"]), 1)
+        first = self.posted()
+        self.assertEqual(len(first["args"]["jobs"]), 1)
         self.start_job("echo", "second-echo")
         self.wait_job_done()
-        self.owner.send(
-            {
-                "type": "reply",
-                "id": frame["id"],
-                "value": {"ok": False, "code": "busy", "message": "session is busy"},
-            }
-        )
-        retry = self.owner.wait_for(
-            lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
-            timeout=RETRY_WINDOW,
-        )
-        self.assertEqual(len(retry["args"]["jobs"]), 2)
-        self.assertIn("2 background jobs finished", retry["args"]["text"])
-        self.assertIn("second-echo", retry["args"]["display"])
-        self.owner.send(
-            {"type": "reply", "id": retry["id"], "value": {"ok": True, "value": None}}
-        )
+        self.reply(first, {"ok": True, "value": None})
+        second = self.posted()
+        self.assertEqual(len(second["args"]["jobs"]), 1)
+        self.assertIn("second-echo", second["args"]["display"])
+        self.assertNotEqual(second["args"]["key"], first["args"]["key"])
+        self.reply(second, {"ok": True, "value": None})
         self.owner.expect_no_call("jobs.completed")
 
-    def test_a_read_result_retires_a_pending_notice(self):
+    def test_reading_the_result_withdraws_its_notice(self):
         handle = self.start_job("echo", "read-echo")
         self.wait_job_done()
-        # The notice is in flight (busy) when the result is read; the retry must stop.
-        frame = self.owner.wait_for(lambda f: f.get("type") == "call")
-        self.owner.send(
-            {
-                "type": "reply",
-                "id": frame["id"],
-                "value": {"ok": False, "code": "busy", "message": "session is busy"},
-            }
-        )
+        posted = self.posted()
+        self.reply(posted, {"ok": True, "value": None})
         tail = self.owner.invoke("t1", target={"handle": handle}, name="tail")
         self.assertIn("read-echo", tail["value"])
-        self.owner.expect_no_call("jobs.completed")
+        withdrawn = self.owner.wait_for(
+            lambda f: f.get("type") == "call" and f.get("method") == "jobs.withdraw"
+        )
+        self.assertEqual(withdrawn["args"]["keys"], [posted["args"]["key"]])
+        self.reply(withdrawn, {"ok": True, "value": None})
 
 
 if __name__ == "__main__":

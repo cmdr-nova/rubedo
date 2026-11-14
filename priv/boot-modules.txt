@@ -26,7 +26,6 @@ albedo@daemon@session@creation
 albedo@daemon@session_activity
 albedo@daemon@session_history
 albedo@daemon@session_namespace
-albedo@daemon@session_notes
 albedo@daemon@session_prompt
 albedo@daemon@session_provider
 albedo@daemon@session_run
