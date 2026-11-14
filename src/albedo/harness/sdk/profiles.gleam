@@ -1,6 +1,7 @@
 //// Provider profile decoding, validation, and named reads shared by the daemon
 //// and provider extensions. The settings store owns persistence and locking.
 
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
@@ -288,18 +289,15 @@ type ConfigFile {
 /// Saved config.json for profile reads: invalid when it does not parse,
 /// missing otherwise.
 fn read_config(home: String) -> Result(Dynamic, ConfigFile) {
-  case credentials_config(home) {
-    Ok(config) -> Ok(config)
+  case credential_store.config(home) {
+    Ok(config) -> Ok(credential_store.to_dynamic(config))
     Error(reason) ->
-      case reason == atom.to_dynamic(atom.create("invalid")) {
+      case reason == atom.create("invalid") {
         True -> Error(Invalid)
         False -> Error(Missing)
       }
   }
 }
-
-@external(erlang, "albedo_credentials", "config")
-fn credentials_config(home: String) -> Result(Dynamic, Dynamic)
 
 /// Validate profiles at the daemon boundary without reporting secret values.
 pub fn validate_profile(

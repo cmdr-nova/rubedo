@@ -11,6 +11,7 @@
 
 import albedo/clock
 import albedo/harness/sdk/auth_accounts
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
@@ -1357,9 +1358,7 @@ fn intent_digest(home: String, intent: String) -> Result(String, Failure) {
   use key <- result.map(case private_file(path) {
     Ok(None) -> {
       let key = crypto.strong_random_bytes(32)
-      case
-        write_private(path, key) == atom.create("ok") && sync_directory(home)
-      {
+      case write_private(path, key) == Ok(Nil) && sync_directory(home) {
         True -> Ok(key)
         False -> Error(storage_unavailable)
       }
@@ -1450,8 +1449,9 @@ fn account_projection(home: String, logins: List(Login)) -> List(Dynamic) {
 @external(erlang, "albedo_sdk_http_api", "parse")
 fn strict_json(bytes: BitArray) -> Result(Dynamic, Dynamic)
 
-@external(erlang, "albedo_credentials", "write")
-fn write_private(path: String, bytes: BitArray) -> Atom
+fn write_private(path: String, bytes: BitArray) -> Result(Nil, Dynamic) {
+  credential_store.write(path, credential_store.to_dynamic(bytes))
+}
 
 @external(erlang, "file", "read_link_info")
 fn read_link_info(path: String) -> Result(Dynamic, Dynamic)

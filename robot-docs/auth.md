@@ -7,7 +7,7 @@ and [quota](quota.md) for consumers of those choices.
 
 ## Credentials
 
-[`albedo_credentials`](../src/albedo/harness/sdk/albedo_credentials.erl) owns
+[`credential_store`](../src/albedo/harness/sdk/credential_store.gleam) owns
 `creds.json` under the Albedo home. Its `accounts` section holds provider
 accounts, `providers` holds profile API keys, and `mcp` holds MCP credentials.
 The file can contain secrets, but account records also contain metadata. Its
@@ -19,6 +19,11 @@ before retiring the old files to backups. An unreadable credential store causes
 migration to fail rather than overwrite it. The module merges saved profile keys
 into configuration on read. A nonempty key still in `config.json` takes
 precedence.
+
+Erlang natives outside the SDK still reach these helpers through the
+[`albedo_credentials`](../src/albedo/harness/sdk/albedo_credentials.erl)
+forwarder, which restores their native return shapes. Call `credential_store`
+from Gleam. Do not add behavior to the forwarder.
 
 ## Custom Anthropic gateways
 
@@ -63,9 +68,9 @@ behavior. See [cache warming](cache-warming.md) for background eligibility,
 
 ## Accounts
 
-[`albedo_auth_accounts`](../src/albedo/harness/sdk/albedo_auth_accounts.erl)
-builds the account projection used by the auth API. It includes saved OAuth and
-key accounts and environment key accounts, together with profiles that select or
+[`auth_accounts`](../src/albedo/harness/sdk/auth_accounts.gleam) builds the
+account projection used by the auth API. It includes saved OAuth and key
+accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
 value. Environment accounts cannot be renamed through `rename_account`.
 
@@ -111,21 +116,22 @@ The value reaches each reader explicitly:
   `key_accounts.environment_keys`, and `credentials.candidates`.
 - Catalogs receive it as the third argument of `ModelCatalog.list`.
 - Quota sources receive it in `usage_feed.Source.accounts` and `profile`.
-- The daemon passes it to `oauth.auth_snapshot`, `account_overview`,
+- The daemon passes it to `auth_accounts.auth_snapshot`, `account_overview`,
   `rename_account`, `remove_account`, and the settings patch.
 
 Do not keep lookups in process-wide state. A reader without a runtime takes the
 value as an argument from its caller. `key_environment.empty()` is only for a
 caller that reads no store relying on catalog lookups, such as Claude search.
 
-The [native adapter](../src/albedo/harness/sdk/albedo_key_accounts.erl)
-validates saved identity, key, and original endpoint under the settings lock
-before recording a limit. Deleted or replaced credentials are refused without
-marking the replacement. Renaming is allowed, and an in-flight request retains
-its captured label. A snapshot is not a revocation lease: it cannot prevent an
-already selected request from using a subsequently deleted key.
+The same module validates saved identity, key, and original endpoint under the
+settings lock before recording a limit. Deleted or replaced credentials are
+refused without marking the replacement. Renaming is allowed, and an in-flight
+request retains its captured label. A snapshot is not a revocation lease: it
+cannot prevent an already selected request from using a subsequently deleted
+key.
 
-Environment and inline limits use the existing process registry rather than
+Environment and inline limits use the process registry in
+[`accounts.gleam`](../src/albedo/harness/sdk/accounts.gleam) rather than
 credential persistence. Environment marking rechecks the captured variable, and
 inline marking rechecks the profile credential. Inline resolution reloads its
 noted cooldown. Registry limits remain scoped by store and account identity, and

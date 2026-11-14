@@ -2,6 +2,7 @@
 //// `order` is pure. `arrange` captures time and session affinity around it.
 
 import albedo/clock
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -189,7 +190,7 @@ pub fn mark_exact(
   settings_store.lock(
     dirname(path),
     fn() {
-      case credentials_accounts(path) {
+      case credential_store.accounts(path) {
         Error(_) -> Error("stored credentials are unreadable")
         Ok(data) -> {
           let stored = dict.get(data, key)
@@ -219,8 +220,11 @@ pub fn mark_exact(
               }
               case
                 updated == values
-                || put_accounts(path, dict.insert(data, key, kept))
-                == atom.to_dynamic(atom.create("ok"))
+                || credential_store.put_accounts(
+                  path,
+                  dict.insert(data, key, kept),
+                )
+                == Ok(Nil)
               {
                 True -> Ok(list.filter(updated, is_object))
                 False -> Error("could not record the account limit")
@@ -363,9 +367,3 @@ fn select_delete(
 
 @external(erlang, "filename", "dirname")
 fn dirname(path: String) -> String
-
-@external(erlang, "albedo_credentials", "accounts")
-fn credentials_accounts(path: String) -> Result(Dict(String, Dynamic), Dynamic)
-
-@external(erlang, "albedo_credentials", "put_accounts")
-fn put_accounts(path: String, accounts: Dict(String, Dynamic)) -> Dynamic

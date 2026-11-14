@@ -47,7 +47,7 @@ const sign_in_unavailable = #(
 /// An unreadable or missing store returns an empty list. The callback must
 /// return public metadata and must not expose secrets.
 pub fn accounts(home: String, login: Login) -> List(Account) {
-  case credential_store.accounts(home) {
+  case credential_store.accounts(credential_store.path(home)) {
     Ok(data) ->
       credential_store.values(data, login.store)
       |> list.map(fn(value) { login.account(dyn(value)) })

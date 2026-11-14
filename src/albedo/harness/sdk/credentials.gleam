@@ -1,15 +1,21 @@
 //// Credential data recovery and its startup notification.
 
 import albedo/harness/sdk/accounts
+import albedo/harness/sdk/credential_store.{type Object}
 import albedo/harness/sdk/digest
+import albedo/harness/sdk/getenv
+import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings_store
 import albedo/text_scalars
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -34,18 +40,21 @@ pub fn profile(
   |> result.replace_error("Provider profile is invalid")
 }
 
-@external(erlang, "albedo_credentials", "profile")
-fn read_profile(home: String, name: String) -> Result(Dynamic, String)
+fn read_profile(home: String, name: String) -> Result(Dynamic, String) {
+  credential_store.profile(home, name)
+}
 
 /// Moves secrets still kept in auth.json, mcp-credentials.json or config.json
 /// into creds.json, the old files into backups/ with `stamp` in their names.
 /// Returns the files it moved secrets from.
-@external(erlang, "albedo_credentials", "migrate")
-pub fn migrate(home: String, stamp: String) -> Result(List(String), String)
+pub fn migrate(home: String, stamp: String) -> Result(List(String), String) {
+  credential_store.migrate(home, stamp)
+}
 
 /// Every client can observe the filenames moved during this daemon's start.
-@external(erlang, "albedo_credentials", "migrated")
-pub fn migrated() -> List(String)
+pub fn migrated() -> List(String) {
+  credential_store.migrated()
+}
 
 /// The string field `field` of a stored credential, or `""` when the field
 /// is absent or holds something other than a string.
@@ -142,16 +151,28 @@ pub fn service(
   |> result.replace_error("Service credential is invalid")
 }
 
-@external(erlang, "albedo_credentials", "config")
-fn read_config(home: String) -> Result(Dynamic, Dynamic)
+fn read_config(home: String) -> Result(Dynamic, Nil) {
+  credential_store.config(home)
+  |> result.map(credential_store.to_dynamic)
+  |> result.replace_error(Nil)
+}
 
 @external(erlang, "albedo_provider", "saved_values")
 fn saved_values(home: String, store: String) -> List(Dynamic)
 
-@external(erlang, "albedo_credentials", "read")
-fn read_store(path: String) -> Result(Dynamic, Dynamic)
+fn read_store(path: String) -> Result(Dynamic, Nil) {
+  credential_store.read(path)
+  |> result.map(credential_store.to_dynamic)
+  |> result.replace_error(Nil)
+}
 
-type NativeStored
+/// Where a snapshot came from: a saved account, a profile's inline key, or
+/// an environment key. Each carries its account object as captured.
+type NativeStored {
+  SavedAccount(home: String, store: String, value: Object)
+  InlineKey(home: String, store: String, profile: String, value: Object)
+  EnvironmentKey(home: String, store: String, value: Object)
+}
 
 /// An immutable credential snapshot, not a revocation lease. Keep it only for
 /// the operation consuming the credential; native storage remains authoritative.
@@ -217,14 +238,58 @@ pub fn candidates_at(
   list.filter_map(values, fn(native) { snapshot(native, decoder) })
 }
 
-@external(erlang, "albedo_credentials", "stored_candidates")
+/// An inline profile key wins. Otherwise the saved accounts, then the
+/// environment keys.
 fn stored_candidates(
   home: String,
   store: String,
   profile: String,
   endpoint: String,
   keys: KeyEnvironment,
-) -> Result(List(NativeStored), String)
+) -> Result(List(NativeStored), String) {
+  settings_store.lock(
+    home,
+    fn() {
+      use saved <- result.try(credential_store.profile(home, profile))
+      let inline =
+        credential_store.object(saved)
+        |> result.try(credential_store.text(_, "apiKey"))
+      case inline {
+        Ok(key) if key != "" -> {
+          let id = rotation.key_label(key)
+          Ok([
+            InlineKey(
+              home,
+              store,
+              profile,
+              dict.from_list([
+                #("type", dyn("key")),
+                #("apiKey", dyn(key)),
+                #("endpoint", dyn(endpoint)),
+                #("label", dyn(profile)),
+                #("_albedo_account_id", dyn(id)),
+                #("limitedUntil", dyn(accounts.noted(store, id))),
+              ]),
+            ),
+          ])
+        }
+        _ -> {
+          use saved <- result.map(stored_accounts(home, store))
+          key_accounts.environment_values(home, store, endpoint, keys)
+          |> list.map(EnvironmentKey(home, store, _))
+          |> list.append(saved, _)
+        }
+      }
+    },
+    fn() { Error(credential_busy) },
+  )
+}
+
+const credential_busy = "credential store is busy"
+
+const unavailable = "Account is unavailable or changed"
+
+const unreadable = "Stored credentials are unreadable"
 
 fn snapshot(
   native: NativeStored,
@@ -242,13 +307,13 @@ pub fn bound(
   profile: String,
   values: List(Stored(a)),
 ) -> Result(List(Stored(a)), String) {
-  use bound <- result.map(stored_bound(
+  use bound <- result.map(credential_store.bound_values(
     home,
     profile,
-    list.map(values, fn(v) { v.native }),
+    list.map(values, fn(v) { native_value(v.native) }),
   ))
-  list.filter_map(bound, fn(native) {
-    list.find(values, fn(v) { v.native == native })
+  list.filter_map(bound, fn(value) {
+    list.find(values, fn(v) { native_value(v.native) == value })
   })
 }
 
@@ -262,14 +327,14 @@ pub fn order(
   identity: fn(a) -> String,
   meter: Option(String),
 ) -> List(Stored(a)) {
-  stored_order(
+  accounts.arrange(
     scope,
-    list.map(values, fn(v) { #(v.native, v.value) }),
+    values,
     session,
-    identity,
+    fn(v) { identity(v.value) },
+    fn(v) { stored_value(v.native) },
     meter,
   )
-  |> list.map(fn(pair) { Stored(pair.0, pair.1) })
 }
 
 /// Remember an identity for subsequent ordering in this calling process,
@@ -365,59 +430,283 @@ pub fn expire(account: Stored(a)) -> Result(Nil, String) {
   stored_expire(account.native)
 }
 
-@external(erlang, "albedo_credentials", "stored_accounts")
+// ---- snapshots --------------------------------------------------------------
+
 fn stored_accounts(
   home: String,
   store: String,
-) -> Result(List(NativeStored), String)
+) -> Result(List(NativeStored), String) {
+  settings_store.lock(
+    home,
+    fn() {
+      case credential_store.accounts(credential_store.path(home)) {
+        Ok(data) ->
+          credential_store.values(data, store)
+          |> list.map(SavedAccount(home, store, _))
+          |> Ok
+        Error(reason) ->
+          case reason == atom.create("enoent") {
+            True -> Ok([])
+            False -> Error(unreadable)
+          }
+      }
+    },
+    fn() { Error(credential_busy) },
+  )
+}
 
-@external(erlang, "albedo_credentials", "stored_value")
-fn stored_value(account: NativeStored) -> Dynamic
+fn native_value(account: NativeStored) -> Object {
+  case account {
+    SavedAccount(value:, ..) -> value
+    InlineKey(value:, ..) -> value
+    EnvironmentKey(value:, ..) -> value
+  }
+}
 
-@external(erlang, "albedo_credentials", "stored_bound")
-fn stored_bound(
-  home: String,
-  profile: String,
-  values: List(NativeStored),
-) -> Result(List(NativeStored), String)
+fn stored_value(account: NativeStored) -> Dynamic {
+  dyn(native_value(account))
+}
 
-@external(erlang, "albedo_credentials", "stored_order")
-fn stored_order(
-  scope: String,
-  values: List(#(NativeStored, a)),
-  session: String,
-  identity: fn(a) -> String,
-  meter: Option(String),
-) -> List(#(NativeStored, a))
+fn stored_selected(account: NativeStored) -> Bool {
+  credential_store.flag(native_value(account), "selected")
+}
 
-@external(erlang, "albedo_credentials", "stored_selected")
-fn stored_selected(account: NativeStored) -> Bool
+fn stored_until(account: NativeStored, meter: Option(String)) -> Int {
+  accounts.until_of(stored_value(account), meter)
+}
 
-@external(erlang, "albedo_credentials", "stored_until")
-fn stored_until(account: NativeStored, meter: Option(String)) -> Int
+fn stored_public_id(account: NativeStored) -> String {
+  credential_store.text(native_value(account), "_albedo_account_id")
+  |> result.unwrap("")
+}
 
-@external(erlang, "albedo_credentials", "stored_public_id")
-fn stored_public_id(account: NativeStored) -> String
+/// Read-only busy fallback. This does not acquire the lock again.
+fn stored_reread(
+  account: NativeStored,
+  identity: fn(Dynamic) -> Result(String, String),
+) -> Result(NativeStored, String) {
+  let assert SavedAccount(home, store, _) = account
+  case credential_store.accounts(credential_store.path(home)) {
+    Ok(data) ->
+      locate(account, credential_store.values(data, store), identity)
+      |> result.map(SavedAccount(home, store, _))
+    Error(_) -> Error(unreadable)
+  }
+}
 
-@external(erlang, "albedo_credentials", "stored_renew")
+/// The saved value with the snapshot's public ID, when it has one, and its
+/// provider identity.
+fn locate(
+  snapshot: NativeStored,
+  values: List(Object),
+  identity: fn(Dynamic) -> Result(String, String),
+) -> Result(Object, String) {
+  let expected = identity(stored_value(snapshot))
+  let id = stored_public_id(snapshot)
+  let matches =
+    list.filter(values, fn(value) {
+      {
+        id == ""
+        || { dict.get(value, "_albedo_account_id") |> result.unwrap(dyn("")) }
+        == dyn(id)
+      }
+      && identity(dyn(value)) == expected
+    })
+  case expected, matches {
+    Ok(_), [current, ..] -> Ok(current)
+    _, _ -> Error("credential changed during refresh")
+  }
+}
+
 fn stored_renew(
   account: NativeStored,
   identity: fn(Dynamic) -> Result(String, String),
   update: fn(Dynamic) -> Result(String, String),
-) -> Result(NativeStored, String)
+) -> Result(NativeStored, String) {
+  let assert SavedAccount(home, store, _) = account
+  settings_store.lock(
+    home,
+    fn() {
+      use reread <- result.try(stored_reread(account, identity))
+      let current = native_value(reread)
+      use encoded <- result.try(update(dyn(current)))
+      use patch <- result.try(
+        json.parse(encoded, decode.dict(decode.string, decode.dynamic))
+        |> result.replace_error("Credential patch is invalid"),
+      )
+      let updated = dict.merge(current, patch)
+      let same_id =
+        dict.get(current, "_albedo_account_id")
+        == dict.get(updated, "_albedo_account_id")
+      case same_id, identity(dyn(updated)) {
+        True, Ok(_) -> {
+          use _ <- result.map(replace_current(home, store, current, updated))
+          SavedAccount(home, store, updated)
+        }
+        _, _ -> Error("Credential patch is invalid")
+      }
+    },
+    fn() { Error(credential_busy) },
+  )
+}
 
-@external(erlang, "albedo_credentials", "stored_reread")
-fn stored_reread(
-  account: NativeStored,
-  identity: fn(Dynamic) -> Result(String, String),
-) -> Result(NativeStored, String)
+/// Reread after the callback as it may call another operation reentrantly.
+/// Never recreate a row removed or replaced during that operation.
+fn replace_current(
+  home: String,
+  store: String,
+  current: Object,
+  updated: Object,
+) -> Result(Nil, String) {
+  let path = credential_store.path(home)
+  case credential_store.accounts(path) {
+    Error(_) -> Error(unreadable)
+    Ok(data) -> {
+      let #(all, single) = case dict.get(data, store) {
+        Error(_) -> #([], False)
+        Ok(original) ->
+          case decode.run(original, decode.list(decode.dynamic)) {
+            Ok(all) -> #(all, False)
+            Error(_) -> #([original], True)
+          }
+      }
+      case list.contains(all, dyn(current)), current == updated {
+        False, _ -> Error("Account is unavailable or changed")
+        True, True -> Ok(Nil)
+        True, False -> {
+          let replaced =
+            list.map(all, fn(value) {
+              case value == dyn(current) {
+                True -> dyn(updated)
+                False -> value
+              }
+            })
+          let kept = case single, replaced {
+            True, [one, ..] -> one
+            _, _ -> dyn(replaced)
+          }
+          credential_store.put_accounts(path, dict.insert(data, store, kept))
+          |> result.replace_error("could not persist refreshed credential")
+        }
+      }
+    }
+  }
+}
 
-@external(erlang, "albedo_credentials", "stored_mark")
+/// Metadata may change after selection, but identity and consumed material
+/// may not. This guard does not accept a newly refreshed token for an old
+/// attempt.
+fn same_material(original: Object, current: Object) -> Bool {
+  let fields = [
+    "_albedo_account_id",
+    "type",
+    "accountId",
+    "accountUserId",
+    "email",
+    "access",
+    "refresh",
+    "apiKey",
+    "token",
+    "endpoint",
+    "projectId",
+    "orgId",
+    "server",
+    "endpointsApi",
+  ]
+  dict.take(original, fields) == dict.take(current, fields)
+}
+
 fn stored_mark(
   account: NativeStored,
   until: Int,
   meter: Option(String),
-) -> Result(Nil, String)
+) -> Result(Nil, String) {
+  case account {
+    EnvironmentKey(_, store, original) ->
+      case credential_store.text(original, "_albedo_account_id") {
+        Ok("env:" <> variable) ->
+          case getenv.lookup(variable) {
+            Some(value) -> note_exact(store, original, dyn(value), until)
+            None -> Error(unavailable)
+          }
+        _ -> Error(unavailable)
+      }
+    InlineKey(home, store, profile, original) ->
+      settings_store.lock(
+        home,
+        fn() {
+          use current <- result.try(credential_store.profile(home, profile))
+          let assert Ok(current) = credential_store.object(current)
+          note_exact(
+            store,
+            original,
+            dict.get(current, "apiKey") |> result.unwrap(dyn("")),
+            until,
+          )
+        },
+        fn() { Error(credential_busy) },
+      )
+    SavedAccount(home, store, original) ->
+      accounts.mark_exact(
+        credential_store.path(home),
+        store,
+        fn(current) {
+          let assert Ok(current) = credential_store.object(current)
+          same_material(original, current)
+        },
+        until,
+        meter,
+      )
+      |> result.replace(Nil)
+  }
+}
 
-@external(erlang, "albedo_credentials", "stored_expire")
-fn stored_expire(account: NativeStored) -> Result(Nil, String)
+fn note_exact(
+  store: String,
+  original: Object,
+  current: Dynamic,
+  until: Int,
+) -> Result(Nil, String) {
+  case Ok(current) == dict.get(original, "apiKey") {
+    True -> {
+      let assert Ok(id) = credential_store.text(original, "_albedo_account_id")
+      accounts.note(store, id, until)
+      Ok(Nil)
+    }
+    False -> Error(unavailable)
+  }
+}
+
+fn stored_expire(account: NativeStored) -> Result(Nil, String) {
+  case account {
+    SavedAccount(home, store, original) ->
+      settings_store.lock(
+        home,
+        fn() {
+          case credential_store.accounts(credential_store.path(home)) {
+            Error(_) -> Error(unreadable)
+            Ok(data) ->
+              case
+                credential_store.values(data, store)
+                |> list.filter(same_material(original, _))
+              {
+                [current, ..] ->
+                  replace_current(
+                    home,
+                    store,
+                    current,
+                    dict.insert(current, "expires", dyn(0)),
+                  )
+                [] -> Error(unavailable)
+              }
+          }
+        },
+        fn() { Error(credential_busy) },
+      )
+    _ -> Ok(Nil)
+  }
+}
+
+fn dyn(value: a) -> Dynamic {
+  credential_store.to_dynamic(value)
+}

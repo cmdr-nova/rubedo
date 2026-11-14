@@ -728,7 +728,10 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts, Lookups) ->
         <<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()
     ),
     case
-        {lists:member(Extension, 'albedo@harness@sdk@key_accounts':providers()), maps:find(<<"api_key">>, Change)}
+        {
+            lists:member(Extension, 'albedo@harness@sdk@key_accounts':providers()),
+            maps:find(<<"api_key">>, Change)
+        }
     of
         {_, error} ->
             {Profile, Keys, Accounts};

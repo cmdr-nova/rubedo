@@ -61,14 +61,14 @@ pub const reviewed = [
   ),
   Allowed(
     sdk
-    <> "albedo_credentials.erl",
+    <> "credential_store.gleam",
     "persistent_term:put",
     Cache,
     "names of the files startup migrated, read back by clients",
   ),
   Allowed(
     sdk
-    <> "albedo_credentials.erl",
+    <> "credential_store.gleam",
     "persistent_term:get",
     Cache,
     "names of the files startup migrated, read back by clients",

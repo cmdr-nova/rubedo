@@ -432,7 +432,9 @@ fn resolve_values(
             Error(_) -> dict.new()
           }
           let endpoint = text_or(saved, "baseUrl", "") |> result.unwrap("")
-          let stored = case credential_store.accounts(home) {
+          let stored = case
+            credential_store.accounts(credential_store.path(home))
+          {
             Ok(accounts) -> credential_store.values(accounts, store)
             Error(_) -> []
           }
@@ -715,7 +717,7 @@ fn stored_native(
   store: String,
 ) -> Result(List(NativeAccount), String) {
   use <- settings_store.with_lock(home)
-  let values = case credential_store.accounts(home) {
+  let values = case credential_store.accounts(credential_store.path(home)) {
     Ok(data) ->
       credential_store.values(data, store)
       |> list.filter(fn(value) {

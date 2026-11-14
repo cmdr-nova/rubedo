@@ -4,6 +4,7 @@
 //// them; `load` reads a section nothing declares. Credentials never appear
 //// in decoder diagnostics.
 
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
@@ -593,8 +594,11 @@ fn rename_locked(
           dict.insert(sections, name, settings_store.to_dynamic(moved))
       }
       case
-        write_private(join(home, "extensions.json"), updated)
-        == atom.to_dynamic(atom.create("ok"))
+        credential_store.write(
+          join(home, "extensions.json"),
+          settings_store.to_dynamic(updated),
+        )
+        == Ok(Nil)
       {
         True -> Ok(True)
         False -> Error("could not save extensions.json")
@@ -612,6 +616,3 @@ fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "albedo_credentials", "write")
-fn write_private(path: String, document: Dict(String, Dynamic)) -> Dynamic
