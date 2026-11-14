@@ -43,13 +43,12 @@ fn lookup(
   use <- bool.guard(!accounts.owns_endpoint(settings.home(), url), None)
   let raw = models.lookup_provider("anthropic", model)
   case raw {
-    Some(info) if info.efforts != [] -> Some(info)
     Some(info) -> {
-      let efforts = thinking.supported_efforts(model)
+      let efforts = thinking.supported_efforts(model, info.efforts)
       Some(extension.ModelInfo(..info, efforts: efforts))
     }
     None -> {
-      let efforts = thinking.supported_efforts(model)
+      let efforts = thinking.supported_efforts(model, [])
       case efforts {
         [] -> None
         _ ->

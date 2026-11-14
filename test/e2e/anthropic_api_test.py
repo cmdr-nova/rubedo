@@ -53,6 +53,21 @@ MODELS_DEV = {
                 "limit": {"context": 200000, "output": 6500},
                 "reasoning_options": [],
             },
+            **{
+                model: {
+                    "id": model,
+                    "limit": {"context": 200000, "output": CEILING},
+                    "reasoning_options": [
+                        {"type": "effort", "values": ["low", "high"]}
+                    ],
+                }
+                for model in (
+                    "claude-mythos-preview",
+                    "claude-mythos-5-2",
+                    "claude-fable-5-2",
+                    "claude-unknown-fixture",
+                )
+            },
         },
     }
 }
@@ -454,6 +469,35 @@ class AnthropicApiTests(unittest.TestCase):
             {"type": "tool", "name": "demo"},
         )
 
+    def test_catalogued_adaptive_models_accept_the_efforts_they_advertise(self):
+        models = [
+            "claude-mythos-preview",
+            "claude-mythos-5-2",
+            "claude-fable-5-2",
+        ]
+        provider = self.gateway()
+        provider.catalog = {"data": [{"id": model} for model in models]}
+        app = self.start(
+            provider,
+            profiles={
+                model: self.profile(provider, model=model, effort="high")
+                for model in models
+            },
+        )
+        listed = {item["id"]: item for item in self.listed(app, provider.url + "/v1")}
+        for model in models:
+            with self.subTest(model=model):
+                self.assertIn(
+                    "high", [effort["id"] for effort in listed[model]["efforts"]]
+                )
+                app.profile = model
+                self.turn(app)
+                body = provider.requests[-1]["request"]
+                self.assertEqual(body["model"], model)
+                self.assertEqual(body["thinking"]["type"], "adaptive")
+                self.assertNotIn("budget_tokens", body["thinking"])
+                self.assertEqual(body["output_config"]["effort"], "high")
+
     def test_opus_effort_metadata_does_not_select_adaptive_thinking(self):
         provider = self.gateway()
         app = self.start(
@@ -474,6 +518,7 @@ class AnthropicApiTests(unittest.TestCase):
 
     def test_unknown_alias_explicit_effort_fails_before_inference(self):
         provider = self.gateway()
+        provider.catalog = {"data": [{"id": "claude-unknown-fixture"}]}
         app = self.start(
             provider,
             profiles={
@@ -482,6 +527,8 @@ class AnthropicApiTests(unittest.TestCase):
                 )
             },
         )
+        [listed] = self.listed(app, provider.url + "/v1")
+        self.assertEqual(listed["efforts"], [])
         with self.assertRaises(urllib.error.HTTPError) as caught:
             app.session(name="unsupported effort")
         with caught.exception as response:

@@ -39,13 +39,20 @@ Discovery resolves credentials against the configured endpoint and does not
 follow HTTP redirects. The catalog keeps Claude aliases and sends the selected
 alias unchanged. It never sends the gateway token as `x-api-key`.
 
-The provider reuses the Anthropic Messages codecs and shared request transport.
-Its replay preserves signed thinking only for its own matching model details.
-Other provider or model details use portable replay instead. Budgeted thinking
-rejects forced tool choices (`any` or a named tool) before transport; use
-automatic selection or no tools. Adaptive thinking retains its own tool-choice
-behavior. See [cache warming](cache-warming.md) for background eligibility,
-[model lists](models.md#model-lists), and
+The
+[gateway thinking policy](../src/albedo/harness/extensions/anthropic_api/thinking.gleam)
+owns mode selection and the efforts advertised by discovery. A catalog effort
+alone does not establish a supported thinking mode.
+
+The primary Claude and gateway adapters share Messages streaming and
+[adaptive-thinking encoding](../src/albedo/anthropic_api/request.gleam).
+Claude-specific identity, tool aliases, uploads, hosted tools, and cache policy
+stay in the Claude adapter. Gateway replay preserves signed thinking only for
+its own matching model details. Other provider or model details use portable
+replay instead. Budgeted thinking rejects forced tool choices (`any` or a named
+tool) before transport; use automatic selection or no tools. Adaptive thinking
+retains its own tool-choice behavior. See [cache warming](cache-warming.md) for
+background eligibility, [model lists](models.md#model-lists), and
 [provider requests](provider-requests.md).
 
 ## Accounts

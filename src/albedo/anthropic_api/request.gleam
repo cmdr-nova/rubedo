@@ -40,23 +40,27 @@ pub fn encode_body_cached(
   encode_with_marks(request, Some(ttl_seconds))
 }
 
+/// Shared adaptive-thinking fields for Messages providers.
+pub fn adaptive_thinking_fields(effort: String) -> List(#(String, Json)) {
+  [
+    #(
+      "thinking",
+      json.object([
+        #("type", json.string("adaptive")),
+        #("display", json.string("summarized")),
+      ]),
+    ),
+    #("output_config", json.object([#("effort", json.string(effort))])),
+  ]
+}
+
 fn encode_with_marks(
   request: Request,
   ttl: Option(Int),
 ) -> Result(StringTree, Error) {
   use fields <- result.map(fields(request, ttl, None))
   let fields = case request.options.effort {
-    Some(effort) -> [
-      #(
-        "thinking",
-        json.object([
-          #("type", json.string("adaptive")),
-          #("display", json.string("summarized")),
-        ]),
-      ),
-      #("output_config", json.object([#("effort", json.string(effort))])),
-      ..fields
-    ]
+    Some(effort) -> list.append(adaptive_thinking_fields(effort), fields)
     None -> fields
   }
   json.to_string_tree(json.object(fields))

@@ -249,19 +249,9 @@ pub fn encode_for_mode(
     False -> request.options.effort
   }
   let fields = case effort {
-    Some(effort) -> [
-      // Newer models omit thinking text unless asked for a summary.
-      #(
-        "thinking",
-        json.object([
-          #("type", json.string("adaptive")),
-          #("display", json.string("summarized")),
-        ]),
-      ),
-      #("output_config", json.object([#("effort", json.string(effort))])),
-      ..fields
-    ]
-    _ -> fields
+    Some(effort) ->
+      list.append(messages_request.adaptive_thinking_fields(effort), fields)
+    None -> fields
   }
   let #(identity_betas, identity_headers) = case auth {
     Subscription(session:, ..) -> #(

@@ -1,5 +1,6 @@
 //// Model-specific thinking policy for custom Anthropic gateways.
 
+import albedo/anthropic_api/request as messages
 import albedo/harness/extensions/models/catalogue as models
 import albedo/openai_api/types
 import gleam/bool
@@ -22,54 +23,45 @@ pub fn fields(
   case request.options.effort {
     None -> Ok([])
     Some(effort) -> {
-      let model = string.lowercase(request.model)
-      case models.lookup_provider("anthropic", request.model) {
-        Some(info) if info.efforts != [] -> {
-          use <- bool.guard(
-            !list.contains(info.efforts, effort),
-            Error(types.InvalidRequest(
-              "Unsupported catalogued Anthropic thinking effort",
-            )),
-          )
-          case budget(model), adaptive(model) {
-            True, _ -> budget_fields(request, effort, output_effort(model))
-            False, True -> adaptive_fields(effort)
-            _, _ -> unsupported_alias()
-          }
-        }
-        Some(_) | None -> {
-          case adaptive(model) {
-            True -> adaptive_fields(effort)
-            False -> known_budget(request, model, effort)
-          }
-        }
+      let catalogued = case models.lookup_provider("anthropic", request.model) {
+        Some(info) -> info.efforts
+        None -> []
+      }
+      use <- bool.guard(
+        !list.contains(supported_efforts(request.model, catalogued), effort),
+        Error(types.InvalidRequest("Unsupported Anthropic thinking effort")),
+      )
+      case mode(request.model) {
+        Some(Adaptive) -> Ok(messages.adaptive_thinking_fields(effort))
+        Some(Budget(output_effort)) ->
+          budget_fields(request, effort, output_effort)
+        None -> unsupported_alias()
       }
     }
   }
 }
 
-/// Supported effort levels for model admission. Wire policy reads raw metadata
-/// separately, so budget levels never become an adaptive capability.
-pub fn supported_efforts(model: String) -> List(String) {
-  let model = string.lowercase(model)
-  case budget(model), adaptive(model) {
-    True, _ -> budget_efforts(model)
-    False, True -> ["low", "medium", "high"]
-    _, _ -> []
-  }
-}
-
-// Effort metadata does not identify the thinking mode. Sonnet and Opus use
-// adaptive thinking from 4.6. Haiku uses adaptive thinking from 5.5.
-fn adaptive(model: String) -> Bool {
-  mode(model) == Some(Adaptive)
-}
-
-pub fn budget_efforts(model: String) -> List(String) {
-  case mode(string.lowercase(model)) {
-    Some(Budget(True)) -> ["low", "medium", "high"]
-    Some(Budget(False)) -> ["minimal", "low", "medium", "high", "xhigh", "max"]
-    _ -> []
+/// Catalog efforts are admitted only when the wire can encode them. Missing
+/// metadata uses conservative adaptive defaults or the model's budget levels.
+pub fn supported_efforts(
+  model: String,
+  catalogued: List(String),
+) -> List(String) {
+  case mode(model) {
+    None -> []
+    Some(Adaptive) if catalogued == [] -> ["low", "medium", "high"]
+    Some(mode) -> {
+      let allowed = case mode {
+        Budget(True) -> ["low", "medium", "high"]
+        Adaptive | Budget(False) -> [
+          "minimal", "low", "medium", "high", "xhigh", "max",
+        ]
+      }
+      case catalogued {
+        [] -> allowed
+        _ -> list.filter(catalogued, list.contains(allowed, _))
+      }
+    }
   }
 }
 
@@ -79,36 +71,15 @@ fn unsupported_alias() -> Result(List(#(String, json.Json)), types.Error) {
   ))
 }
 
-fn known_budget(
-  request: types.Request,
-  model: String,
-  effort: String,
-) -> Result(List(#(String, json.Json)), types.Error) {
-  case budget(model) {
-    True -> budget_fields(request, effort, output_effort(model))
-    False -> unsupported_alias()
-  }
-}
-
-fn budget(model: String) -> Bool {
-  case mode(model) {
-    Some(Budget(_)) -> True
-    _ -> False
-  }
-}
-
-fn output_effort(model: String) -> Bool {
-  mode(model) == Some(Budget(True))
-}
-
 fn mode(model: String) -> Option(Mode) {
   case
     model |> string.lowercase |> string.replace(".", "-") |> string.split("-")
   {
     ["claude", "3", "7", "sonnet", ..] -> Some(Budget(False))
+    ["claude", "mythos", "preview", ..] -> Some(Adaptive)
     ["claude", family, major, ..rest] -> {
       use <- bool.guard(
-        !list.contains(["sonnet", "opus", "haiku"], family),
+        !list.contains(["sonnet", "opus", "haiku", "mythos", "fable"], family),
         None,
       )
       use major <- option.then(int.parse(major) |> option.from_result)
@@ -138,25 +109,6 @@ fn minor(parts: List(String)) -> Option(Int) {
         _ -> Some(0)
       }
   }
-}
-
-fn adaptive_fields(
-  effort: String,
-) -> Result(List(#(String, json.Json)), types.Error) {
-  use <- bool.guard(
-    !list.contains(["minimal", "low", "medium", "high", "xhigh", "max"], effort),
-    Error(types.InvalidRequest("Unsupported adaptive Anthropic thinking effort")),
-  )
-  Ok([
-    #(
-      "thinking",
-      json.object([
-        #("type", json.string("adaptive")),
-        #("display", json.string("summarized")),
-      ]),
-    ),
-    #("output_config", json.object([#("effort", json.string(effort))])),
-  ])
 }
 
 fn budget_fields(
