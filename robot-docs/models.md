@@ -129,10 +129,11 @@ their origin model can replay. See the
 `refetch`, `saved`, and `ready` for provider-specific lists. `ModelCatalog.list`
 receives the runtime's key environment as its third argument. A remote listing
 that discovers an environment key passes it on, and other catalogs ignore it.
-The [native cache](../src/albedo/harness/sdk/albedo_model_lists.erl) stores
-lists separately from the general catalog and applies success and failure expiry
-periods. Consumers must handle a missing or unavailable list. The
-[proxy](proxy.md) uses profile and catalog information when it lists models.
+Its cache stores lists separately from the general catalog, in the
+`albedo_model_lists` registry table and `$ALBEDO_HOME/model-lists`, and applies
+success and failure expiry periods. Consumers must handle a missing or
+unavailable list. The [proxy](proxy.md) uses profile and catalog information
+when it lists models.
 
 The custom `anthropic-api` provider keeps its own model-list namespace, separate
 from Claude's catalog and credentials. Model metadata still comes from the
