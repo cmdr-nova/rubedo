@@ -5,11 +5,12 @@
 //// snapshots the working copy or writes an operation, so its answers are as
 //// fresh as the last jj command.
 ////
-//// Every question goes through a `Shell`: `local` stats and runs here (in
-//// `albedo_vcs.erl`); a remote host's shell answers from what one gather
+//// Every question goes through a `Shell`: `local` stats and runs here (through
+//// `local_command`); a remote host's shell answers from what one gather
 //// over ssh collected, running the commands `plan` names. Either way the
 //// answers are read by the same code below.
 
+import albedo/harness/local_command
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -419,10 +420,29 @@ fn parent(dir: String) -> Option(String) {
 @external(erlang, "filelib", "is_file")
 fn exists(path: String) -> Bool
 
-@external(erlang, "albedo_vcs", "run")
+/// Large enough for the file list of a big checkout, small enough that a
+/// runaway listing cannot fill memory. Output past it is discarded.
+const stdout_cap = 8_388_608
+
+/// Stdout of a command that exited 0 before the deadline. A missing program,
+/// a failure, and a timeout are all `Error(Nil)`.
 fn run(
   program: String,
   args: List(String),
   cwd: String,
   timeout_ms: Int,
-) -> Result(String, Nil)
+) -> Result(String, Nil) {
+  case
+    local_command.run(
+      program,
+      args,
+      cwd,
+      timeout_ms,
+      merge_stderr: False,
+      cap: stdout_cap,
+    )
+  {
+    Ok(local_command.Exited(0, output)) -> Ok(output)
+    _ -> Error(Nil)
+  }
+}

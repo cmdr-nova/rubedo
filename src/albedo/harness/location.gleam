@@ -5,8 +5,10 @@
 //// were. A remote one is `[user@]host:/abs/path`; its path must be absolute,
 //// so one remote directory never gets two keys.
 
+import albedo/harness/local_command
 import albedo/harness/ssh
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -225,11 +227,68 @@ pub fn to_json(location: Location) -> Json {
   ])
 }
 
-@external(erlang, "albedo_location", "is_directory")
-fn is_directory(path: String) -> Bool
+fn is_directory(path: String) -> Bool {
+  pathtype(path) == atom.create("absolute") && is_dir(path)
+}
 
-@external(erlang, "albedo_location", "ssh_user")
-fn ssh_user(host: String) -> Result(String, Nil)
+/// The user `ssh -G` resolves for `host`, for host labels. It is kept in a
+/// persistent term for the daemon's life, a miss included: there are a
+/// handful of hosts, ssh config rarely changes, and a label is cosmetic, so
+/// it never pays to ask again.
+fn ssh_user(host: String) -> Result(String, Nil) {
+  let key = LocationSshUser(host)
+  case cached_user(key, None) {
+    Some(user) -> user
+    None -> {
+      let user = configured_user(host)
+      let _ = cache_user(key, Some(user))
+      user
+    }
+  }
+}
+
+fn configured_user(host: String) -> Result(String, Nil) {
+  case
+    local_command.run(
+      "ssh",
+      ["-G", host],
+      "/",
+      2000,
+      merge_stderr: False,
+      cap: 8_388_608,
+    )
+  {
+    Ok(local_command.Exited(0, output)) ->
+      output
+      |> string.split("\n")
+      |> list.find_map(fn(line) {
+        case line {
+          "user " <> user -> Ok(string.trim(user))
+          _ -> Error(Nil)
+        }
+      })
+    _ -> Error(Nil)
+  }
+}
+
+type CachedUser {
+  LocationSshUser(host: String)
+}
+
+@external(erlang, "persistent_term", "get")
+fn cached_user(
+  key: CachedUser,
+  default: Option(Result(String, Nil)),
+) -> Option(Result(String, Nil))
+
+@external(erlang, "persistent_term", "put")
+fn cache_user(key: CachedUser, value: Option(Result(String, Nil))) -> atom.Atom
+
+@external(erlang, "filename", "pathtype")
+fn pathtype(path: String) -> atom.Atom
+
+@external(erlang, "filelib", "is_dir")
+fn is_dir(path: String) -> Bool
 
 /// Whether a workspace's folder exists. A remote one is asked on its host
 /// over the shared ControlMaster; a host not ready within `wait_ms` answers

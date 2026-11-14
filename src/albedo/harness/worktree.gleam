@@ -1,12 +1,19 @@
 import albedo/clock
 import albedo/daemon/bus
+import albedo/harness/local_command
 import albedo/harness/location
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/file
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/text_scalars
+import gleam/bit_array
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
@@ -781,28 +788,105 @@ pub fn strip_suffix(text: String, suffix: String) -> Option(String) {
   }
 }
 
-@external(erlang, "albedo_worktree", "exec")
+/// Commands run here may print a lot. Output past this many bytes is dropped.
+const output_cap = 1_048_576
+
+/// Stdout and stderr of `program` once it exits 0 within `timeout_ms`, else
+/// why not: its trimmed output, or its exit status when it printed nothing.
 pub fn exec(
   program: String,
   args: List(String),
   cwd: String,
   timeout_ms: Int,
-) -> Result(String, String)
+) -> Result(String, String) {
+  case
+    local_command.run(
+      program,
+      args,
+      cwd,
+      timeout_ms,
+      merge_stderr: True,
+      cap: output_cap,
+    )
+  {
+    Error(Nil) -> Error(program <> " is not installed or not on PATH")
+    Ok(local_command.Exited(0, output)) -> Ok(output)
+    Ok(local_command.Exited(status, output)) ->
+      case string.trim(output) {
+        "" -> Error("exited with status " <> int.to_string(status))
+        trimmed -> Error(trimmed)
+      }
+    Ok(local_command.TimedOut) -> Error("command timed out")
+    Ok(local_command.Failed(reason)) -> Error(reason)
+  }
+}
 
-@external(erlang, "albedo_worktree", "is_dir")
+@external(erlang, "filelib", "is_dir")
 pub fn is_dir(path: String) -> Bool
 
-@external(erlang, "albedo_worktree", "is_file")
+@external(erlang, "filelib", "is_regular")
 pub fn is_file(path: String) -> Bool
 
-@external(erlang, "albedo_worktree", "read_file")
-pub fn read_file(path: String) -> Result(String, Nil)
+/// A file's contents when it reads and is UTF-8 text.
+pub fn read_file(path: String) -> Result(String, Nil) {
+  use bytes <- result.try(file.read(path))
+  bit_array.to_string(bytes)
+}
 
-@external(erlang, "albedo_worktree", "ensure_dir")
-pub fn ensure_dir(dir: String) -> Result(Nil, String)
+/// Create `dir` and every missing parent.
+pub fn ensure_dir(dir: String) -> Result(Nil, String) {
+  file_result(ensure_parent(filename_join(dir, "x")))
+  |> result.map_error(format_error)
+}
 
-@external(erlang, "albedo_worktree", "delete_tree")
-pub fn delete_tree(dir: String) -> Result(Nil, String)
+/// Delete `dir` and everything under it. Nothing there already is success.
+pub fn delete_tree(dir: String) -> Result(Nil, String) {
+  case exists(dir) {
+    False -> Ok(Nil)
+    True ->
+      case file_result(del_dir_r(dir)) {
+        Ok(Nil) -> Ok(Nil)
+        Error(reason) ->
+          case reason == atom.to_dynamic(atom.create("enoent")) {
+            True -> Ok(Nil)
+            False -> Error(format_error(reason))
+          }
+      }
+  }
+}
 
-@external(erlang, "albedo_worktree", "sha256_hex")
-pub fn sha256_hex(text: String) -> String
+/// Lowercase hex SHA-256 of `text`.
+pub fn sha256_hex(text: String) -> String {
+  digest.hex(digest.sha256(bit_array.from_string(text)))
+}
+
+/// OTP's `ok`, or the reason of its `{error, Reason}`.
+fn file_result(answer: Dynamic) -> Result(Nil, Dynamic) {
+  case answer == atom.to_dynamic(atom.create("ok")) {
+    True -> Ok(Nil)
+    False -> Error(element(2, answer))
+  }
+}
+
+fn format_error(reason: Dynamic) -> String {
+  charlist.to_string(file_format_error(reason))
+}
+
+@external(erlang, "erlang", "element")
+fn element(index: Int, tuple: Dynamic) -> Dynamic
+
+@external(erlang, "filename", "join")
+fn filename_join(directory: String, name: String) -> String
+
+@external(erlang, "filelib", "ensure_dir")
+fn ensure_parent(path: String) -> Dynamic
+
+/// A file or directory.
+@external(erlang, "filelib", "is_file")
+fn exists(path: String) -> Bool
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
+
+@external(erlang, "file", "format_error")
+fn file_format_error(reason: Dynamic) -> Charlist

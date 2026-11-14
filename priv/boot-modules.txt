@@ -103,13 +103,11 @@ albedo@text_scalars
 albedo_actor_call
 albedo@daemon@bus_queues
 albedo_cache_ttl
-albedo_capability_catalog
 albedo_connect
 albedo_transcript_codec
 albedo_file_fingerprint
 albedo_image_codec
 albedo_instruction_files
-albedo_location
 albedo_memory
 albedo_models
 albedo_native
