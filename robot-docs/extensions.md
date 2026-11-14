@@ -226,9 +226,9 @@ is the only exception.
 
 These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
-modules. No lint rule checks Erlang calls, so check them in review. Process-wide
-native infrastructure, such as `albedo_registry`, `albedo_priv`, and
-`albedo_process`, lives in `src/albedo/` so every layer can use it.
+modules. No lint rule checks those Erlang calls, so check them in review.
+Process-wide native infrastructure, such as `albedo_registry`, `albedo_priv`,
+and `albedo_process`, lives in `src/albedo/` so every layer can use it.
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
 [`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv
@@ -238,18 +238,34 @@ handler registries, such as
 [`albedo_commands`](../src/albedo/daemon/albedo_commands.erl). Extensions reach
 them only through capabilities in their context, such as `control` and
 `session_state`. Do not let the SDK or an extension find a process, handler, or
-callback that carries daemon behavior through a process-wide registration, such
-as a registered name, a registry key, or a persistent term. Pass a capability in
-a context instead. Caches, single-flight claims, subscriptions, and locks may
-stay process-wide, because they hand out no daemon behavior. The same rule
-covers a process an extension starts itself. Create its handle in the
-`StartupPlugin` callback and return the `extension.Started` contributions that
-use it, as described in
+callback that carries daemon or extension behavior through a process-wide
+registration, such as a registered name, a registry key, a persistent term, or a
+named table. Pass a capability or opaque handle in a context instead. Caches,
+single-flight claims, subscriptions, and locks may stay process-wide, because
+they hand out no behavior. The same rule covers a process an extension starts
+itself. Create its handle in the `StartupPlugin` callback and return the
+`extension.Started` contributions that use it, as described in
 [startup plugins](plugins.md#daemon-contributions).
 
 The first four rules do not restrict SDK implementation imports or JavaScript
 external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)
 run the same boundary checks.
+
+Two checks enforce the process-wide registration rule above in SDK and extension
+code. The `albedo_process_registration` lint rule reads Gleam bindings and the
+gleam_erlang and gleam_otp naming APIs. The Erlang registration check scans
+`.erl` and `.hrl` files. Both fail on a use that is not in the
+[reviewed allow-list](../tools/lint/src/albedo_lint/registrations.gleam). Add an
+entry only for a cache, single-flight claim, subscription, lock, or handle name,
+with its reason. A handle name is a fresh name from `process.new_name` that an
+opaque handle holds so its supervised process keeps one address across restarts.
+The handle is the interface callers use, not enforced isolation: the name is
+registered, and any Erlang code could find it among the registered names. Do not
+find a process by enumerating registered names, even by a known prefix. Test
+probes under `test/` may do so to inspect a running daemon. Fix any other
+finding by passing a capability or handle in a context.
+[Gleam lint](gleam-lint.md#process-wide-registration-checks) describes what each
+check matches.
 
 ## Session data and effects
 

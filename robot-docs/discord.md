@@ -54,10 +54,13 @@ for. Ordinary requests have a 15-second timeout. Catch-up uses 60 seconds.
 
 The [startup callback](../src/albedo/harness/extensions/discord/extension.gleam)
 creates a `manager.Manager` handle and returns the plugins that use it. The
-service, the kernel routes, and the transfer adapter each capture that handle.
-Nothing else can find the manager. The handle names the actor with a name made
-fresh at startup, so the supervisor's restart of a crashed manager answers the
-same handle. Each store's startup starts its own manager.
+service, the kernel routes, and the transfer adapter each capture that handle,
+and application code reaches the manager only through it. The handle names the
+actor with a name made fresh at startup, so the supervisor's restart of a
+crashed manager answers the same handle. The name is registered, so this is an
+interface boundary rather than isolation: Erlang code that enumerates registered
+names can still find the manager. Do not do that outside test probes. Each
+store's startup starts its own manager.
 
 [`owner.gleam`](../src/albedo/harness/extensions/discord/owner.gleam) runs the
 manager's supervisor in an owner process and registers the owner's stop with

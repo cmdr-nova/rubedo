@@ -4,4 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-gleam run -m extension_boundary_test -- "$fixture"
+mkdir "$fixture/boundary" "$fixture/registration"
+gleam run -m extension_boundary_test -- "$fixture/boundary"
+gleam run -m process_registration_test -- "$fixture/registration"

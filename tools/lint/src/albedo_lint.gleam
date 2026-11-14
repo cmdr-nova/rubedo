@@ -1,35 +1,64 @@
-//// glinter with albedo's own rules. `test/gleam-lint.sh --albedo` runs it
-//// against the checkout; the rules are configured in the root gleam.toml
-//// next to the built-in ones.
+//// glinter with albedo's own rules. `test/gleam-lint.sh` runs it against the
+//// checkout; the rules are configured in the root gleam.toml next to the
+//// built-in ones. `--erlang-registrations` runs the Erlang source check from
+//// `albedo_lint/erlang_registrations` instead of glinter.
 
+import albedo_lint/erlang_registrations
 import albedo_lint/index
+import albedo_lint/registrations
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_harness_import
+import albedo_lint/rules/process_registration
 import albedo_lint/rules/sdk_daemon_import
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/text_scalars
 import argv
+import gleam/io
+import gleam/list
 import glinter
 
 pub fn main() -> Nil {
-  let index = index.build(project_root(argv.load().arguments))
-  glinter.run(extra_rules: [
-    text_scalars.rule(index),
-    clock.rule(index),
-    extension_daemon_import.rule(index),
-    extension_harness_import.rule(index),
-    extension_external.rule(index),
-    extension_cross_import.rule(index),
-    core_extension_import.rule(index),
-    sdk_daemon_import.rule(index),
+  let arguments = argv.load().arguments
+  let root = project_root(arguments)
+  case list.contains(arguments, "--erlang-registrations") {
+    True -> erlang_registrations_main(root)
+    False -> {
+      let index = index.build(root)
+      glinter.run(extra_rules: [
+        text_scalars.rule(index),
+        clock.rule(index),
+        extension_daemon_import.rule(index),
+        extension_harness_import.rule(index),
+        extension_external.rule(index),
+        extension_cross_import.rule(index),
+        core_extension_import.rule(index),
+        sdk_daemon_import.rule(index),
+        process_registration.rule(index),
 
-    table_ownership.rule(index),
-  ])
+        table_ownership.rule(index),
+      ])
+    }
+  }
 }
+
+fn erlang_registrations_main(root: String) -> Nil {
+  case erlang_registrations.check(root, registrations.entries()) {
+    [] -> Nil
+    findings -> {
+      list.each(findings, fn(finding) {
+        io.println_error(erlang_registrations.describe(finding))
+      })
+      halt(1)
+    }
+  }
+}
+
+@external(erlang, "erlang", "halt")
+fn halt(status: Int) -> Nil
 
 fn project_root(arguments: List(String)) -> String {
   case arguments {

@@ -24,4 +24,7 @@ if [[ -n $profile ]]; then
   ln -s "$root/src" "$project/src"
   ln -s "$root/test" "$project/test"
 fi
+# glinter reads only Gleam. This checks SDK and extension Erlang sources for
+# process-wide registrations outside the reviewed allow-list.
+albedo-lint --erlang-registrations --project "$root"
 albedo-lint --project "$project" "$@"

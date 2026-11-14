@@ -19,7 +19,7 @@ addition to glinter's rules. The rule implementations cover
 [clock access](../tools/lint/src/albedo_lint/rules/clock.gleam),
 [text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
-and
+[process-wide registrations](#process-wide-registration-checks), and
 [extension table ownership](../tools/lint/src/albedo_lint/rules/table_ownership.gleam).
 Their configured severities and built-in rules are in `gleam.toml`. See
 [test execution](testing.md) for the full gate.
@@ -57,6 +57,64 @@ real visitors without a daemon. Run them with
 The boundary index retains every path with identical source text. A copied test
 file cannot hide an extension violation. When multiple extensions share the same
 source, the rules check each owner and deduplicate equivalent diagnostics.
+
+## Process-wide registration checks
+
+Two checks enforce the
+[process-wide registration rule](extensions.md#sdk-imports-and-native-bindings)
+for files under `src/albedo/harness/sdk` and `src/albedo/harness/extensions`.
+Both read one [allow-list](../tools/lint/src/albedo_lint/registrations.gleam),
+which also defines the facilities they match.
+
+The
+[`albedo_process_registration`](../tools/lint/src/albedo_lint/rules/process_registration.gleam)
+rule reads Gleam modules. It flags `@external(erlang, M, F)` bindings to
+`erlang` `register`, `unregister`, `whereis`, and `registered`, any `global`,
+`persistent_term`, or `albedo_registry` function, `ets:new`, and `application`
+`get_env`, `set_env`, and `unset_env`. It also flags bindings to the OTP starts
+that accept a name: `start`, `start_link`, and `start_monitor` in `gen_server`,
+`gen_statem`, and `gen_event`, and `start_link` in `supervisor` and
+`supervisor_bridge`. A binding cannot show its arguments, so every `ets:new` and
+OTP start binding counts. The rule also flags `register`, `unregister`, `named`,
+and `named_subject` from `gleam/erlang/process`, `named` from `gleam/otp/actor`,
+and `named` and `get_by_name` from `gleam/otp/factory_supervisor`. It resolves
+import aliases and unqualified imports. It is an error in the default and review
+profiles.
+
+The
+[Erlang registration check](../tools/lint/src/albedo_lint/erlang_registrations.gleam)
+reads `.erl` and `.hrl` files.
+`albedo-lint --erlang-registrations --project DIR` runs it, and
+[test/gleam-lint.sh](../test/gleam-lint.sh) runs it against the checkout before
+glinter in every profile. It is a text scan. It blanks comments, strings, and
+character literals, and reads a quoted atom such as `'global'` as its name. It
+then matches the same `M:F` calls, bare `register(`, `unregister(`, and
+`whereis(` calls, and bare `registered()`. `ets:new` counts only when
+`named_table` appears in its argument list. An OTP start counts only when its
+first argument is a `{local, _}`, `{global, _}`, or `{via, _, _}` name, so a
+supervisor child-spec id is not a registration. A process started through
+`proc_lib` registers itself with `register`, which the check matches.
+`apply(M, F, Args)`, `erlang:apply(M, F, Args)`, and an `{M, F, [Args]}` tuple
+such as a child spec's start count as the call they name when `M` and `F` are
+literal atoms. A macro or variable that hides the module, the function, the
+name, or the option is not matched. The check also fails on an `.erl` or `.hrl`
+allow-list entry that matches no call, so delete an entry with the use it
+covered.
+
+Each allow-list entry names a file, a target, a reason, and a short note. A
+target is `module:function` for Erlang and `gleam/module.function` for Gleam
+APIs. Use the reasons `Cache`, `SingleFlight`, `Subscriptions`, `Lock`, or
+`HandleName`. `HandleName` covers a fresh name from `process.new_name` that an
+opaque handle holds, so a supervised process keeps the same address across
+restarts. The handle is the application interface, not enforced isolation. The
+actor still registers the name, so any Erlang code can find the process in
+`registered()`. Do not allow a registered name, registry key, or persistent term
+that finds a process, handler, or callback carrying behavior. Do not find a
+process by enumerating registered names. Pass a capability or opaque handle in a
+context instead. Test probes under `test/` are outside these checks and may
+enumerate names to inspect a running daemon. The rule tests in
+[process_registration_test.gleam](../tools/lint/test/process_registration_test.gleam)
+run both checks on fixtures.
 
 ## Related pages
 
