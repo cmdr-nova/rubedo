@@ -291,12 +291,16 @@ func (m ChatModel) header(width int) string {
 		lead = "● " + host + ":"
 		workspace = scpRelative(underHome(workspace, m.hostHome))
 	}
-	model := m.Model
+	model := m.displayModelName()
 	if m.CyberAccess == "daybreak_blue" {
 		model += " · Daybreak Blue"
 	}
 	if m.Effort != "" {
-		model += ":" + m.Effort
+		modelDefault, profile := "", ""
+		if m.modelNameID == m.Model && m.modelNameProfile == m.Provider {
+			modelDefault, profile = m.effortDefault, m.effortProfile
+		}
+		model += ":" + reasoningValue(m.Effort, modelDefault, profile)
 	}
 	if m.Fast {
 		model += "  ϟ"
@@ -415,7 +419,7 @@ func (m *ChatModel) View() string {
 	}
 	rows = append(rows, DefaultStyles.Decor.Render(strings.Repeat("─", width)))
 	if len(m.effortOptions) > 0 {
-		rows = append(rows, "", DefaultStyles.Bold.Render(ansi.Truncate("Reasoning effort", width, "")), m.effortSelectorView(), DefaultStyles.Faint.Render(ansi.Truncate("← → choose  ·  enter apply  ·  esc cancel", width, "")))
+		rows = append(rows, "", DefaultStyles.Bold.Render(ansi.Truncate("Reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")), DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")), m.effortSelectorView(), DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, "")))
 	} else {
 		rows = append(rows, m.editRows(width)...)
 		rows = append(rows, m.composer()...)

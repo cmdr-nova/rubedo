@@ -30,6 +30,36 @@ subscription code. Chat transcript state and rendering live in
 commands through the daemon client, and updates their output in chat. Shell
 output is external content, not an instruction to the model.
 
+## Reasoning controls
+
+Chat headers and the model picker prefer the catalog's display name. The
+session's API ID remains unchanged. The chat loads names through the
+[session-bound model catalog](../cli/internal/daemon/models.go) when it opens or
+its model or provider changes. Late replies must match the chat generation,
+session, provider, and model before changing the displayed name. Missing names
+or failed reads fall back to the ID. The same read retains model and profile
+reasoning defaults so inherited chat headers show the effective level. Unknown
+levels display Provider default. Unsupported profile levels remain visible in
+the selectors with an unsupported warning and a model-default bypass.
+
+The [model picker](../cli/internal/tui/model_picker.go) separates the effective
+reasoning level from its source in the details pane. Left and Right choose a
+level, with the actual default annotated. Ctrl+X resets the staged choice to the
+profile/model default. When the profile has an override, Ctrl+T switches the
+staged choice between the profile and model default. Enter applies the choice
+only to this session. Escape cancels it. Ctrl+S separately asks to apply and
+save the selected model and reasoning for the named profile. Confirming changes
+that profile without changing the starting profile.
+
+The [chat selector](../cli/internal/tui/effort_selector.go), opened with
+`/effort`, uses a vertical list. The actual default level is annotated instead
+of appearing as a separate row. Up and Down preview levels, Ctrl+X resets to
+default, and Ctrl+T switches the default source when a profile override exists.
+Previewing does not save the choice. Enter applies it and Escape restores the
+composer. The list keeps the highlight visible in short terminals.
+[Models](models.md#reasoning-defaults) owns the saved choice and provider
+resolution contract.
+
 ## Screens and tests
 
 Screen-specific models and rendering live beside the application model. For

@@ -33,6 +33,37 @@ func init() {
 	tab := key(tea.KeyTab, 0)
 	registerShots("model",
 		shotState{"list", pickerShot()},
+		shotState{"save-default-confirm", pickerShot(key('s', tea.ModCtrl))},
+		shotState{"effort-profile-unsupported", pickerShot(pickerSet(func(m *ModelPickerModel) {
+			m.Effort = "inherit"
+			m.catalogs[0].settings.Effort = new("max")
+		}))},
+		shotState{"effort-legacy", pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "" }))},
+		shotState{"effort-no-control", pickerShot(down, pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
+		shotState{"effort-default-known", pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "inherit" }))},
+		shotState{"effort-fallback", pickerShot(pickerSet(func(m *ModelPickerModel) {
+			m.Effort = "default"
+			m.catalogs[0].models[0].DefaultEffortSource = "albedo"
+			m.rows[0].model.DefaultEffortSource = "albedo"
+		}))},
+		shotState{"effort-model-default", pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
+		shotState{"effort-profile-override", pickerShot(pickerSet(func(m *ModelPickerModel) {
+			m.Effort = "inherit"
+			m.catalogs[0].settings.Effort = new("high")
+		}))},
+		shotState{"effort-profile-bypass", pickerShot(pickerSet(func(m *ModelPickerModel) {
+			m.Effort = "inherit"
+			m.catalogs[0].settings.Effort = new("high")
+		}), key('t', tea.ModCtrl))},
+		shotState{"effort-unsupported", pickerShot(down, down)},
+		shotState{"effort-default-unknown", pickerShot(down, down, pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
+
+		shotState{"effort-selector-default", effortSelectorShot("inherit", "medium", "")},
+		shotState{"effort-selector-profile", effortSelectorShot("inherit", "medium", "high")},
+		shotState{"effort-selector-model", effortSelectorShot("default", "", "high")},
+		shotState{"effort-selector-bypass", effortSelectorShot("default", "medium", "high")},
+		shotState{"effort-selector-override", effortSelectorShot("high", "medium", "")},
+
 		shotState{"blue-chat-saved", blueChatShot("daybreak_blue")},
 		shotState{"blue-chat-standard", blueChatShot("")},
 		shotState{"blue-supported", bluePickerShot("supported", "", "", false, "")},
@@ -105,12 +136,12 @@ func pickerShot(keys ...tea.Msg) func(int, int) string {
 		m.SetSize(width, height)
 		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "work", Models: []daemon.Model{
 			{ID: "gpt-4.1", CapKey: "work/gpt-4.1", Context: 1_047_576, Output: 32_768, Input: []string{"text", "image"}},
-			{ID: "gpt-5", CapKey: "work/gpt-5", Efforts: reasoning, Context: 400_000, Output: 128_000, Input: []string{"text", "image"}},
+			{ID: "gpt-5", Label: "GPT-5", DefaultEffort: "medium", CapKey: "work/gpt-5", Efforts: reasoning, Context: 400_000, Output: 128_000, Input: []string{"text", "image"}},
 			{ID: "o4-mini", CapKey: "work/o4-mini", Efforts: []string{"low", "medium"}, Context: 200_000, CompactAt: 150_000, Output: 100_000, Input: []string{"text"}},
 			{ID: "mystery-1", CapKey: "work/mystery-1"},
 		}})
 		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "codex", Models: []daemon.Model{
-			{ID: "gpt-5-codex", CapKey: "codex/gpt-5-codex", Efforts: []string{"minimal", "low", "medium", "high"}, Context: 272_000, MaxContext: 872_000},
+			{ID: "gpt-5-codex", Label: "GPT-5 Codex", CapKey: "codex/gpt-5-codex", Efforts: []string{"minimal", "low", "medium", "high"}, Context: 272_000, MaxContext: 872_000},
 		}})
 		for _, k := range keys {
 			if set, ok := k.(pickerSet); ok {
@@ -123,6 +154,19 @@ func pickerShot(keys ...tea.Msg) func(int, int) string {
 			}
 			m, _ = m.Update(k)
 		}
+		return m.View()
+	}
+}
+
+func effortSelectorShot(choice, modelDefault, profile string) func(int, int) string {
+	return func(width, height int) string {
+		conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+		session := &daemon.Session{ID: "shot-session", Workspace: "/work/albedo", Provider: "codex", Model: "gpt-5-codex", Effort: choice}
+		m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+		defer m.Close()
+		m.SetSize(width, height)
+		m.effortDefault, m.effortProfile = modelDefault, profile
+		m.openEffortSelector([]string{"low", "medium", "high", "xhigh"})
 		return m.View()
 	}
 }

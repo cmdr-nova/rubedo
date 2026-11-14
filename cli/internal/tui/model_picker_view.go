@@ -25,11 +25,11 @@ func (c modelColumns) cluster() int {
 	return c.slots + 5 + c.label
 }
 
-func (r modelRow) displayID() string {
+func (r modelRow) displayName() string {
 	if r.cyberAccess == "daybreak_blue" {
-		return r.model.ID + " · Daybreak Blue"
+		return modelLabel(r.model) + " · Daybreak Blue"
 	}
-	return r.model.ID
+	return modelLabel(r.model)
 }
 
 func (m ModelPickerModel) layout(width int) modelColumns {
@@ -38,10 +38,10 @@ func (m ModelPickerModel) layout(width int) modelColumns {
 		if r.typed {
 			continue
 		}
-		c.name = max(c.name, ansi.StringWidth(r.displayID()))
+		c.name = max(c.name, ansi.StringWidth(r.displayName()))
 		c.slots = max(c.slots, len(effortSteps(r.model.Efforts)))
-		for _, level := range r.model.Efforts {
-			c.label = max(c.label, ansi.StringWidth(level))
+		for _, level := range m.effortLevelsFor(r) {
+			c.label = max(c.label, ansi.StringWidth(effortChoiceLabel(level)))
 		}
 		c.tag = max(c.tag, ansi.StringWidth(m.tag(r)))
 	}
@@ -100,14 +100,33 @@ func (m ModelPickerModel) View() string {
 // selection is the session's profile, model and effort for the title.
 func (m ModelPickerModel) selection() string {
 	label := m.Model
+	modelDefault := ""
+	for _, model := range m.catalog(m.Profile).models {
+		if model.ID == m.Model {
+			label = modelLabel(model)
+			modelDefault = model.DefaultEffort
+			break
+		}
+	}
 	if m.CyberAccess == "daybreak_blue" {
 		label += " · Daybreak Blue (current)"
 	}
 	model := DefaultStyles.Muted.Render(label)
 	if m.Effort != "" {
-		model += DefaultStyles.Faint.Render(":" + m.Effort)
+		profile := ""
+		if effort := m.catalog(m.Profile).settings.Effort; effort != nil {
+			profile = *effort
+		}
+		model += DefaultStyles.Faint.Render(":" + reasoningValue(m.Effort, modelDefault, profile))
 	}
-	return DefaultStyles.Faint.Render(m.Profile) + DefaultStyles.Decor.Render(" · ") + model
+	selection := DefaultStyles.Faint.Render(m.Profile) + DefaultStyles.Decor.Render(" · ") + model
+	// Keep the current model visible when its display name and effective level
+	// leave no room for the profile beside the screen title.
+	available := max(0, cmp.Or(m.Width, 80)-ansi.StringWidth(brand("albedo")+" /model")-4)
+	if ansi.StringWidth(selection) > available {
+		return ansi.Truncate(model, available, "…")
+	}
+	return selection
 }
 
 // list renders the rows grouped by profile at exactly width × height.
@@ -178,7 +197,7 @@ func (m ModelPickerModel) row(r modelRow, selected bool, width int, cols modelCo
 	if r.typed {
 		line += nameStyle.Render(ansi.Truncate(r.model.ID, max(1, width/2), "…")) + DefaultStyles.Faint.Render("  on "+r.profile)
 	} else {
-		line += markedCell(r.displayID(), r.hits, cols.name, nameStyle)
+		line += markedCell(r.displayName(), r.hits, cols.name, nameStyle)
 		if cols.cluster() > 0 {
 			line += "  " + m.ladder(r, selected, cols)
 		}
@@ -238,7 +257,7 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 	}
 	effort := m.effort(r)
 	steps := effortSteps(levels)
-	filled := slices.Index(steps, effort) + 1
+	filled := slices.Index(steps, reasoningEffort(effort, r.model.DefaultEffort, m.rowProfileEffort(r))) + 1
 	var squares strings.Builder
 	for i := range cols.slots {
 		switch {
@@ -261,14 +280,19 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 		}
 		return DefaultStyles.Decor.Render(glyph)
 	}
-	at := slices.Index(levels, effort)
-	out := arrow("‹", at > 0) + " " + squares.String() + " " + arrow("›", at < len(levels)-1)
+	choices := m.effortLevelsFor(r)
+	primary := reasoningEffort(effort, r.model.DefaultEffort, m.rowProfileEffort(r))
+	if primary == "" {
+		primary = "inherit"
+	}
+	at := slices.Index(choices, primary)
+	out := arrow("‹", at > 0) + " " + squares.String() + " " + arrow("›", at < len(choices)-1)
 	if cols.label > 0 {
 		label := DefaultStyles.Faint
 		if selected {
 			label = lipgloss.NewStyle()
 		}
-		out += " " + label.Render(svCell(effort, cols.label, false))
+		out += " " + label.Render(svCell(m.effortDescription(r), cols.label, false))
 	}
 	return out
 }
@@ -276,6 +300,9 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 // facts are what the catalog knows about a row's model, as label and value.
 func (m ModelPickerModel) facts(r modelRow) [][2]string {
 	var facts [][2]string
+	if modelLabel(r.model) != r.model.ID {
+		facts = append(facts, [2]string{"model id", r.model.ID})
+	}
 	if r.model.Context > 0 {
 		facts = append(facts, [2]string{"context", compactTokens(m.window(r)) + " tokens"})
 	}
@@ -367,7 +394,7 @@ func (m ModelPickerModel) summary(r modelRow) string {
 		parts = append(parts, strings.Join(r.model.Input, ", "))
 	}
 	if effort := m.effort(r); effort != "" {
-		parts = append(parts, effort+" effort")
+		parts = append(parts, m.effortDescription(r))
 	}
 	return DefaultStyles.Faint.Render(strings.Join(parts, " · "))
 }
@@ -380,7 +407,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 		return paneBox([]string{"", DefaultStyles.Muted.Render("nothing matches"), DefaultStyles.Faint.Render("Type a model ID to use it as entered")}, inner, width, height)
 	}
 	var lines []string
-	for _, l := range svWrap(r.displayID(), inner, 2) {
+	for _, l := range svWrap(r.displayName(), inner, 2) {
 		lines = append(lines, DefaultStyles.Bold.Render(l))
 	}
 	meta := []string{DefaultStyles.Muted.Render(r.profile)}
@@ -402,22 +429,40 @@ func (m ModelPickerModel) details(width, height int) []string {
 		}
 	}
 	if r.typed {
-		note(r.profile + " does not list this id, so it is sent as typed and the daemon picks the effort.")
+		note(r.profile + " does not list this id. Your reasoning choice is preserved; the daemon validates it before switching.")
 	} else {
 		if r.model.CyberStatus == "unknown" {
 			note("Daybreak Blue could not be verified. " + r.model.CyberDetail)
 		}
 		facts := m.facts(r)
-		if levels := r.model.Efforts; len(levels) > 0 {
+		{
+			levels := m.effortLevelsFor(r)
 			chosen := m.effort(r)
 			marks := make([]string, len(levels))
 			for i, level := range levels {
-				marks[i] = DefaultStyles.Faint.Render(level)
-				if level == chosen {
-					marks[i] = brandInk(1).Bold(true).Render(level)
+				label := reasoningName(level)
+				if level == "inherit" {
+					label = "Provider default"
+				} else if !slices.Contains(r.model.Efforts, level) && !(level == m.defaultLevel(r) && r.model.DefaultEffortSource == "albedo" && (chosen == "default" || !profileEffort(m.rowProfileEffort(r)))) {
+					label += " (unsupported)"
+				} else if level == m.defaultLevel(r) {
+					label += " (default)"
+				}
+				marks[i] = DefaultStyles.Faint.Render(label)
+				selected := reasoningEffort(chosen, r.model.DefaultEffort, m.rowProfileEffort(r))
+				if level == selected || level == "inherit" && selected == "" {
+					marks[i] = brandInk(1).Bold(true).Render(label)
 				}
 			}
-			facts = append(facts, [2]string{"effort", strings.Join(marks, DefaultStyles.Decor.Render(" · "))})
+			reasoning := [][2]string{{"reasoning", m.effortDescription(r)}, {"source", m.effortSource(r)}, {"levels", strings.Join(marks, DefaultStyles.Decor.Render(" · "))}}
+			if profileEffort(m.rowProfileEffort(r)) {
+				action := "ctrl+t use model default"
+				if chosen == "default" {
+					action = "ctrl+t use profile (" + reasoningName(m.rowProfileEffort(r)) + ")"
+				}
+				reasoning = append(reasoning, [2]string{"defaults", action})
+			}
+			facts = append(reasoning, facts...)
 		}
 		for _, f := range facts {
 			lines = append(lines, factRows(f[0], f[1], inner)...)
@@ -427,16 +472,25 @@ func (m ModelPickerModel) details(width, height int) []string {
 		}
 	}
 	lines = append(lines, "")
-	note("enter switches this session and saves its model/effort as the default. New sessions start Standard.")
+	note("Enter changes only this session. Ctrl+S applies and saves defaults for this profile.")
 	return paneBox(lines, inner, width, height)
 }
 
 func (m ModelPickerModel) footer(width int) string {
+	if m.confirm.asking() {
+		return m.confirm.footer(width, m.Error)
+	}
 	hints := []hint{{"↑↓", "move"}}
 	if !m.Saving {
 		hints = append(hints, hint{"enter", "switch"})
 	}
-	hints = append(hints, hint{"←→", "effort"})
+	hints = append(hints, hint{"←→", "reasoning"}, hint{"ctrl+s", "save default"})
+	if r, ok := m.highlighted(); ok && m.effort(r) != "inherit" {
+		hints = append(hints, hint{"ctrl+x", "reset"})
+	}
+	if r, ok := m.highlighted(); ok && profileEffort(m.rowProfileEffort(r)) {
+		hints = append(hints, hint{"ctrl+t", "source"})
+	}
 	if r, ok := m.highlighted(); ok && raisable(r.model) {
 		hints = append(hints, hint{"tab", "cap"})
 	}

@@ -4,85 +4,108 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // Effort choices come from the active model, not the command catalog's examples.
 func (m *ChatModel) openEffortSelector(levels []string) {
-	m.effortOptions = slices.Clone(levels)
-	m.effortSelected = max(0, slices.Index(levels, m.Effort))
+	m.effortLevels = slices.Clone(levels)
+	m.effortDefaultChoice = "inherit"
+	if m.Effort == "default" {
+		m.effortDefaultChoice = "default"
+	}
+	m.rebuildEffortOptions(reasoningEffort(m.Effort, m.effortDefault, m.effortProfile))
 	m.TextArea.Reset()
 	m.syncLayout()
 }
 
-func (m ChatModel) effortSelectorView() string {
-	if len(m.effortOptions) == 0 {
-		return ""
+func levelChoices(levels []string, defaultLevel string) []string {
+	choices := slices.Clone(levels)
+	if defaultLevel == "" {
+		return append([]string{"inherit"}, choices...)
 	}
-	width := m.chatWidth()
-	selected := m.effortSelected
-	// Keep the selected tier visible when the terminal cannot fit every tier.
-	left, right := 0, len(m.effortOptions)
-	label := func(i int) string {
-		if i == selected {
-			return " [" + m.effortOptions[i] + "] "
-		}
-		return m.effortOptions[i]
+	if !slices.Contains(choices, defaultLevel) {
+		choices = append(choices, defaultLevel)
 	}
-	plain := func() string {
-		parts := make([]string, 0, right-left)
-		for i := left; i < right; i++ {
-			parts = append(parts, label(i))
-		}
-		line := strings.Join(parts, " ─ ")
-		if left > 0 {
-			line = "‹ " + line
-		}
-		if right < len(m.effortOptions) {
-			line += " ›"
-		}
-		return line
-	}
-	for ansi.StringWidth(plain()) > width && right-left > 1 {
-		if selected-left > right-1-selected {
-			left++
-		} else {
-			right--
-		}
-	}
-	parts := make([]string, 0, right-left)
-	for i := left; i < right; i++ {
-		style := m.effortTierStyle(m.effortOptions[i])
-		if i == selected {
-			style = style.Inherit(DefaultStyles.Selected).Bold(true)
-		}
-		parts = append(parts, style.Render(label(i)))
-	}
-	decor := DefaultStyles.Decor.Render
-	prefix, suffix := "", ""
-	if left > 0 {
-		prefix = decor("‹ ")
-	}
-	if right < len(m.effortOptions) {
-		suffix = decor(" ›")
-	}
-	return ansi.Truncate(prefix+strings.Join(parts, decor(" ─ "))+suffix, width, "")
+	return choices
 }
 
-func (m ChatModel) effortTierStyle(level string) lipgloss.Style {
-	switch level {
-	case "low":
-		return DefaultStyles.EffortLow
-	case "medium":
-		return DefaultStyles.EffortMedium
-	case "high":
-		return DefaultStyles.EffortHigh
-	case "xhigh":
-		return DefaultStyles.EffortXHigh
-	case "max":
-		return DefaultStyles.EffortMax
-	default:
-		return DefaultStyles.Muted
+func (m *ChatModel) rebuildEffortOptions(selected string) {
+	preferred := reasoningEffort(m.effortDefaultChoice, m.effortDefault, m.effortProfile)
+	m.effortOptions = levelChoices(m.effortLevels, preferred)
+	if selected == "" {
+		selected = preferred
 	}
+	if selected == "" {
+		selected = "inherit"
+	}
+	m.effortSelected = max(0, slices.Index(m.effortOptions, selected))
+}
+
+func (m ChatModel) effortVisibleRows() int {
+	return min(len(m.effortOptions), max(1, m.Height-10))
+}
+
+func (m ChatModel) effortSelectorView() string {
+	width := m.chatWidth()
+	visible := m.effortVisibleRows()
+	start := max(0, min(m.effortSelected-visible/2, len(m.effortOptions)-visible))
+	rows := make([]string, 0, visible)
+	for i := start; i < start+visible; i++ {
+		choice := m.effortOptions[i]
+		label := reasoningName(choice)
+		preferred := reasoningEffort(m.effortDefaultChoice, m.effortDefault, m.effortProfile)
+		if choice == "inherit" {
+			label = "Provider default · level not reported"
+		} else if !slices.Contains(m.effortLevels, choice) && !(choice == preferred && m.usesAdapterEffortDefault()) {
+			label += " · Unsupported"
+		} else if choice == preferred {
+			label += " · Default"
+		}
+		marker, style := "  ", DefaultStyles.Muted
+		if i == m.effortSelected {
+			marker, style = "● ", DefaultStyles.Selected.Bold(true)
+		}
+		rows = append(rows, style.Render(ansi.Truncate(marker+label, width, "…")))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m ChatModel) selectedEffort() string {
+	if len(m.effortOptions) == 0 {
+		return m.Effort
+	}
+	choice := m.effortOptions[m.effortSelected]
+	if choice == "inherit" || choice == reasoningEffort(m.effortDefaultChoice, m.effortDefault, m.effortProfile) {
+		return m.effortDefaultChoice
+	}
+	return choice
+}
+
+func (m ChatModel) effortSelectorDescription() string {
+	effective := reasoningEffort(m.selectedEffort(), m.effortDefault, m.effortProfile)
+	if effective != "" && !slices.Contains(m.effortLevels, effective) && !m.usesAdapterEffortDefault() {
+		return "Unsupported by this model; choose another level or use ctrl+t for the model default"
+	}
+	return reasoningSource(m.selectedEffort(), m.effortDefault, m.effortProfile, m.Provider, m.effortDefaultSource)
+}
+
+func (m ChatModel) effortSelectorHint() string {
+	hint := "↑↓ choose · enter · esc"
+	if m.selectedEffort() != "inherit" {
+		hint += " · ctrl+x reset"
+	}
+	if profileEffort(m.effortProfile) {
+		action := "model default"
+		if m.effortDefaultChoice == "default" {
+			action = "profile default"
+		}
+		hint += " · ctrl+t " + action
+	}
+	return hint
+}
+
+func (m ChatModel) usesAdapterEffortDefault() bool {
+	choice := m.selectedEffort()
+	return m.effortDefaultSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.effortProfile))
 }

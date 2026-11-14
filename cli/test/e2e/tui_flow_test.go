@@ -145,6 +145,12 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	session = daemonSession(t, session.ID)
+	unchanged, err := daemon.ProviderProfiles(t.Context(), conn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := unchanged.Providers[session.Provider]
+
 	d := driveTUI(t, &session)
 
 	// Selecting a model goes through the real composer: enter dispatches the
@@ -164,12 +170,12 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	// is current.
 	d.Dispatch(tui.ChatExecuteCommandMsg{Name: "/effort"})
 	opened := d.View()
-	for _, tier := range []string{"low", "medium", "high"} {
+	for _, tier := range []string{"Low", "Medium", "High"} {
 		if !strings.Contains(opened, tier) {
 			t.Fatalf("the selector is missing tier %q:\n%s", tier, opened)
 		}
 	}
-	if !strings.Contains(opened, "Reasoning effort") || !strings.Contains(opened, "[high]") {
+	if !strings.Contains(opened, "Reasoning ·") || !strings.Contains(opened, "● High") {
 		t.Fatalf("the daemon's current tier is not selected:\n%s", opened)
 	}
 	if strings.Contains(opened, "› ") {
@@ -185,7 +191,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 		}
 	}
 	d.Key(tea.KeyEscape)
-	if view := d.View(); strings.Contains(view, "Reasoning effort") || !strings.Contains(view, "› ") {
+	if view := d.View(); strings.Contains(view, "Reasoning ·") || !strings.Contains(view, "› ") {
 		t.Fatalf("Escape did not restore the composer:\n%s", view)
 	}
 	d.Update(tea.WindowSizeMsg{Width: 80, Height: 22})
@@ -193,7 +199,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 
 	// The keyboard alone moves the selection and commits it.
 	d.Key(tea.KeyLeft)
-	if !strings.Contains(d.View(), "[medium]") {
+	if !strings.Contains(d.View(), "● Medium") {
 		t.Fatalf("left did not select medium:\n%s", d.View())
 	}
 	committed, ok := d.Key(tea.KeyEnter).(tui.ChatExecuteCommandMsg)
@@ -202,7 +208,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	}
 	d.Dispatch(committed)
 	settled := d.View()
-	if strings.Contains(settled, "Reasoning effort") {
+	if strings.Contains(settled, "Reasoning ·") {
 		t.Fatalf("the selector stayed open after committing:\n%s", settled)
 	}
 	if !strings.Contains(settled, "Effort saved.") || !strings.Contains(settled, "› ") {
@@ -217,6 +223,33 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	if session.Model != "o3-mini" || session.Effort != "medium" {
 		t.Fatalf("session %s kept model %q effort %q, want o3-mini at medium", session.ID, session.Model, session.Effort)
 	}
+	after, err := daemon.ProviderProfiles(t.Context(), conn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := after.Providers[session.Provider]
+	if saved.Model != original.Model || (saved.Effort == nil) != (original.Effort == nil) || saved.Effort != nil && *saved.Effort != *original.Effort {
+		t.Fatal("changing session model/reasoning also changed the profile default")
+	}
+	// Saving the profile is a separate action. It must not select a different
+	// starting profile for all future sessions.
+	sharedSettingsMu.Lock()
+	defer sharedSettingsMu.Unlock()
+	current, err := daemon.ProviderProfiles(t.Context(), conn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.App.Profiles = current
+	d.Dispatch(tui.ModelPickerSelectMsg{Model: "o3-mini", Provider: session.Provider, Effort: "low", MakeDefault: true})
+	currentAfter, err := daemon.ProviderProfiles(t.Context(), conn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := currentAfter.Providers[session.Provider]
+	if target.Model != "o3-mini" || target.Effort == nil || *target.Effort != "low" || currentAfter.Active != current.Active {
+		t.Fatalf("explicit profile save had wrong scope: %#v", currentAfter)
+	}
+
 }
 
 // A model-chosen title must not invalidate the configuration held by the chat.

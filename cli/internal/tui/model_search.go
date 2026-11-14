@@ -199,8 +199,8 @@ func matchWord(qw, rawField string) (rank matchRank, hits []int, ok bool) {
 // matchModel ranks a model against the search words. Each word must fuzzy
 // match the model id or the profile name; typing profile and id together
 // is an exact match too.
-func matchModel(words []string, profile, id string) (rank matchRank, hits []int, ok bool) {
-	rank, hits, ok = matchFields(words, id, profile)
+func matchModel(words []string, profile, id, label string) (rank matchRank, hits []int, ok bool) {
+	rank, hits, ok = matchFields(words, label, id, profile)
 	if whole := strings.Join(words, ""); ok && whole != "" && whole == searchKey(profile+id) {
 		rank[0] = 1
 	}
@@ -281,11 +281,11 @@ func (m *ModelPickerModel) refilter(reset bool) {
 	for _, c := range m.catalogs {
 		var group []scored
 		for _, model := range c.models {
-			if rank, hits, ok := matchModel(words, c.name, model.ID); ok {
+			if rank, hits, ok := matchModel(words, c.name, model.ID, modelLabel(model)); ok {
 				group = append(group, scored{modelRow{profile: c.name, model: model, hits: hits}, rank})
 			}
 			if !c.loading && !c.failed && model.CyberStatus == "supported" {
-				if rank, hits, ok := matchFields(words, model.ID, c.name, "Daybreak Blue"); ok {
+				if rank, hits, ok := matchFields(words, modelLabel(model), model.ID, c.name, "Daybreak Blue"); ok {
 					group = append(group, scored{modelRow{profile: c.name, model: model, hits: hits, cyberAccess: "daybreak_blue"}, rank})
 				}
 			}

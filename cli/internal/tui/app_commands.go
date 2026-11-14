@@ -30,12 +30,13 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.updateSession(*m.ActiveSession)
 			if selected.DefaultETag != "" {
 				m.Profiles.ETag = selected.DefaultETag
-				m.Profiles.Active = selected.Provider
 				profile := m.Profiles.Providers[selected.Provider]
 				profile.Model = selected.Model
-				profile.Effort = nil
-				if selected.Effort != "" {
-					profile.Effort = new(selected.Effort)
+				if selected.Effort != "inherit" {
+					profile.Effort = nil
+					if selected.Effort != "" {
+						profile.Effort = new(selected.Effort)
+					}
 				}
 				if m.Profiles.Providers != nil {
 					m.Profiles.Providers[selected.Provider] = profile
@@ -60,6 +61,9 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return m.refusedConfigurationCmd(msg.Err), true
 		}
+		if msg.Selection != nil {
+			return m.Chat.modelNameCmd(), true
+		}
 		return nil, true
 	case commandExecutedMsg:
 		if msg.Gen != m.CommandGen || (msg.SessionID != "" && (m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID)) {
@@ -72,7 +76,13 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.SettingsETags["models"] = msg.ModelsETag
 		}
 		m.ClearNotices()
-		if len(msg.Available) > 0 && m.State == AppStateChat {
+		if msg.Err == nil && msg.Name == "/effort" && !msg.EffortChanged && m.State == AppStateChat {
+			m.Chat.effortDefault = msg.DefaultEffort
+			m.Chat.effortDefaultSource = msg.DefaultEffortSource
+			m.Chat.effortProfile = ""
+			if profile := m.Profiles.Providers[m.Chat.Provider].Effort; profile != nil {
+				m.Chat.effortProfile = *profile
+			}
 			m.Chat.openEffortSelector(msg.Available)
 			return nil, true
 		}
@@ -180,10 +190,10 @@ func (m *AppModel) saveCapsCmd(msg ModelPickerCapsMsg) tea.Cmd {
 }
 
 func (m *AppModel) changeModelCmd(model, provider, effort string, gen int) tea.Cmd {
-	return m.changeModelAccessCmd(model, provider, effort, nil, gen)
+	return m.changeModelAccessCmd(model, provider, effort, nil, false, gen)
 }
 
-func (m *AppModel) changeModelAccessCmd(model, provider, effort string, access *string, gen int) tea.Cmd {
+func (m *AppModel) changeModelAccessCmd(model, provider, effort string, access *string, makeDefault bool, gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
 	var sessionID, currentProvider, etag string
 	if hasSession {
@@ -203,7 +213,7 @@ func (m *AppModel) changeModelAccessCmd(model, provider, effort string, access *
 			}
 			provider, model = resolved, selected
 		}
-		selection, err := daemon.ChangeModel(context.Background(), conn, sessionID, daemon.ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: etag, DefaultETag: providersETag, MakeDefault: true, CyberAccess: access})
+		selection, err := daemon.ChangeModel(context.Background(), conn, sessionID, daemon.ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: etag, DefaultETag: providersETag, MakeDefault: makeDefault, CyberAccess: access})
 		if selection.Model == "" {
 			return modelChangedMsg{Err: err, SessionID: sessionID, Gen: gen}
 		}
@@ -335,7 +345,7 @@ func (m *AppModel) executeCommandCmd(name, args string, gen int) tea.Cmd {
 		var newEffort string
 		if res.Effort != nil {
 			if args == "" {
-				return commandExecutedMsg{Name: name, Available: res.Effort.Available, SessionID: sessionID, Gen: gen}
+				return commandExecutedMsg{Name: name, Available: res.Effort.Available, DefaultEffort: res.Effort.DefaultEffort, DefaultEffortSource: res.Effort.DefaultEffortSource, SessionID: sessionID, Gen: gen}
 			}
 			newEffort = res.Effort.Effort
 			if res.Effort.Message != "" {

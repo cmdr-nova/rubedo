@@ -195,7 +195,7 @@ func (m *ChatModel) hostHomeCmd() tea.Cmd {
 }
 
 func (m ChatModel) Init() tea.Cmd {
-	commands := []tea.Cmd{m.startStreamSubscription(), m.statusCmd(), m.direnvCmd()}
+	commands := []tea.Cmd{m.startStreamSubscription(), m.statusCmd(), m.direnvCmd(), m.modelNameCmd()}
 	for _, pending := range m.pendingUsers {
 		if pending.Handle != nil && !pending.Expired {
 			commands = append(commands, m.queryOperationCmd(pending.Handle))
@@ -207,4 +207,22 @@ func (m ChatModel) Init() tea.Cmd {
 		}
 	}
 	return tea.Batch(commands...)
+}
+
+func (m ChatModel) modelNameCmd() tea.Cmd {
+	client, ctx, id, generation, profile, model := m.client, m.streamCtx, m.SessionID, m.Generation, m.Provider, m.Model
+	if model == "" || profile == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		metadata, err := client.ModelMetadata(ctx, profile, model)
+		return chatModelNameMsg{SessionID: id, Generation: generation, Profile: profile, Model: model, Label: modelLabel(metadata.Model), DefaultEffort: metadata.Model.DefaultEffort, DefaultEffortSource: metadata.Model.DefaultEffortSource, ProfileEffort: metadata.ProfileEffort, Err: err}
+	}
+}
+
+func (m ChatModel) displayModelName() string {
+	if m.modelNameID == m.Model && m.modelNameProfile == m.Provider && m.modelName != "" {
+		return m.modelName
+	}
+	return m.Model
 }

@@ -133,6 +133,9 @@ type ChatModel struct {
 	Workspace           string
 	Host                string // the label of a remote workspace's host; "" when local
 	Model               string
+	modelName           string
+	modelNameID         string
+	modelNameProfile    string
 	CyberAccess         string
 	Effort              string
 	Fast                bool
@@ -147,8 +150,13 @@ type ChatModel struct {
 	hostHome, hostAsked string
 
 	// userRows are the settled rows where user messages start.
-	userRows      []int
-	effortOptions []string
+	userRows            []int
+	effortOptions       []string
+	effortLevels        []string
+	effortDefault       string
+	effortDefaultSource string
+	effortDefaultChoice string
+	effortProfile       string
 	// direnvAsk is the blocked .envrc the question above the composer offers
 	// to allow; empty when nothing asks.
 	direnvAsk string
@@ -506,6 +514,13 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 	case ChatWindowMsg:
 		if msg.SessionID == m.SessionID && msg.Generation == m.Generation && msg.Err == nil {
 			m.window, m.windowModel = msg.Tokens, &msg.Model
+		}
+		return m, nil
+
+	case chatModelNameMsg:
+		if msg.SessionID == m.SessionID && msg.Generation == m.Generation && msg.Model == m.Model && msg.Profile == m.Provider && msg.Err == nil {
+			m.modelName, m.modelNameID, m.modelNameProfile = msg.Label, msg.Model, msg.Profile
+			m.effortDefault, m.effortDefaultSource, m.effortProfile = msg.DefaultEffort, msg.DefaultEffortSource, msg.ProfileEffort
 		}
 		return m, nil
 

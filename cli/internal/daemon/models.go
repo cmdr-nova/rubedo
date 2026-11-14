@@ -13,17 +13,17 @@ import (
 )
 
 type Model struct {
-	ID, Label, CapKey, CyberStatus, CyberDetail string
-	Efforts, Input                              []string
-	Context, MaxContext, Output                 int
-	Raised                                      bool
+	ID, Label, CapKey, CyberStatus, CyberDetail, DefaultEffort, DefaultEffortSource string
+	Efforts, Input                                                                  []string
+	Context, MaxContext, Output                                                     int
+	Raised                                                                          bool
 	// CompactAt is the tokens every session compacts this model at; zero
 	// follows the model's window.
 	CompactAt int
 }
 type EffortResult struct {
-	Effort, Message, ETag string
-	Available             []string
+	Effort, Message, ETag, DefaultEffort, DefaultEffortSource string
+	Available                                                 []string
 }
 type CompactAtResult struct {
 	ContextWindow *int64
@@ -68,6 +68,33 @@ func ListSessionProfileModels(ctx context.Context, conn *Connection, session, pr
 	}
 	return listModels(ctx, conn, protocol.ListModelsParams{Session: &session, ProviderProfile: &profile})
 }
+
+type SessionModelMetadata struct {
+	ProfileEffort string
+	Model         Model
+}
+
+// ModelMetadata reads presentation and capability facts for this session's account.
+func (c *ChatClient) ModelMetadata(ctx context.Context, profile, id string) (SessionModelMetadata, error) {
+	rows, err := listModels(ctx, c.conn, protocol.ListModelsParams{Session: &c.agentID, ProviderProfile: &profile, Model: &id})
+	if err != nil {
+		return SessionModelMetadata{}, err
+	}
+	profiles, err := ProviderProfiles(ctx, c.conn)
+	if err != nil {
+		return SessionModelMetadata{}, err
+	}
+	profileEffort := ""
+	if effort := profiles.Providers[profile].Effort; effort != nil {
+		profileEffort = *effort
+	}
+	for _, model := range rows {
+		if model.ID == id {
+			return SessionModelMetadata{Model: model, ProfileEffort: profileEffort}, nil
+		}
+	}
+	return SessionModelMetadata{}, fmt.Errorf("model %q has no metadata", id)
+}
 func ListModels(ctx context.Context, conn *Connection, provider, endpoint string) ([]Model, error) {
 	params := protocol.ListModelsParams{Provider: &provider}
 	if endpoint != "" {
@@ -93,7 +120,7 @@ func listModels(ctx context.Context, conn *Connection, params protocol.ListModel
 			if row.ID == "" || row.CapKey == "" || row.Efforts == nil {
 				return fieldError("model")
 			}
-			model := Model{ID: row.ID, Label: row.Label, CapKey: row.CapKey, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised, CompactAt: int(value(row.CompactAt))}
+			model := Model{DefaultEffortSource: value(row.DefaultEffortSource), DefaultEffort: value(row.DefaultEffort), ID: row.ID, Label: row.Label, CapKey: row.CapKey, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised, CompactAt: int(value(row.CompactAt))}
 			if row.CyberAccess != nil {
 				model.CyberStatus, model.CyberDetail = row.CyberAccess.Status, value(row.CyberAccess.Detail)
 			}
@@ -143,8 +170,14 @@ func ChangeModel(ctx context.Context, conn *Connection, id string, request Model
 		return selection, err
 	}
 	if request.MakeDefault {
+		profileChange := map[string]any{"model": selection.Model}
+		// Inherit follows the existing profile choice. Saving the model must
+		// not turn that choice into a new reasoning override.
+		if selection.Effort != "inherit" {
+			profileChange["effort"] = optionalText(selection.Effort)
+		}
 		var change protocol.ProviderSettingsChange
-		saveErr := patchSettingsGroup(ctx, conn, "providers", request.DefaultETag, map[string]any{"default_profile": selection.Provider, "profiles": map[string]any{selection.Provider: map[string]any{"model": selection.Model, "effort": optionalText(selection.Effort)}}}, &change)
+		saveErr := patchSettingsGroup(ctx, conn, "providers", request.DefaultETag, map[string]any{"profiles": map[string]any{selection.Provider: profileChange}}, &change)
 		selection.DefaultETag = change.Resource.ETag
 		if saveErr != nil {
 			return selection, fmt.Errorf("switched session; saving the default model: %w", saveErr)
@@ -191,7 +224,7 @@ func ReadEffort(ctx context.Context, conn *Connection, session Session) (EffortR
 	}
 	for _, model := range models {
 		if model.ID == session.Model {
-			return EffortResult{Effort: session.Effort, Available: model.Efforts}, nil
+			return EffortResult{Effort: session.Effort, DefaultEffort: model.DefaultEffort, DefaultEffortSource: model.DefaultEffortSource, Available: model.Efforts}, nil
 		}
 	}
 	return EffortResult{}, fmt.Errorf("model %q has no metadata", session.Model)

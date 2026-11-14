@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -19,9 +21,10 @@ import (
 type ModelPickerSelectMsg struct {
 	Model    string
 	Provider string
-	// Effort is the chosen reasoning level. Empty lets the daemon choose.
+	// Effort is inherit, default, or an explicit supported reasoning level.
 	Effort      string
 	CyberAccess string
+	MakeDefault bool
 }
 
 // ModelPickerCapsMsg asks the app to save a change to a model's context. The
@@ -64,7 +67,7 @@ type profileCatalog struct {
 // to a profile as a model id.
 type modelRow struct {
 	profile, cyberAccess string
-	// hits are the byte offsets of the id's characters the search matched.
+	// hits are the byte offsets of the display name's matched characters.
 	hits  []int
 	model daemon.Model
 	typed bool
@@ -78,11 +81,13 @@ func (r modelRow) key() string {
 }
 
 type ModelPickerModel struct {
-	Generation  int
-	readCtx     context.Context
-	cancelReads context.CancelFunc
-	Conn        *daemon.Connection
-	efforts     map[string]string
+	confirm          confirm
+	defaultSelection *ModelPickerSelectMsg
+	Generation       int
+	readCtx          context.Context
+	cancelReads      context.CancelFunc
+	Conn             *daemon.Connection
+	efforts          map[string]string
 	// saving is the cap change waiting on the daemon; keys wait with it.
 	saving *daemon.ModelCapsRequest
 	// edit is the window field in the details pane, live while editing.
@@ -224,31 +229,125 @@ func (m ModelPickerModel) catalog(profile string) profileCatalog {
 	return profileCatalog{}
 }
 
-// effort is the level a row would switch with: your pick, else the session's
-// level when the model has it, else the daemon's default.
+// effort preserves the saved choice, including an override unsupported by the
+// highlighted model. The daemon validates it before changing the session.
 func (m ModelPickerModel) effort(r modelRow) string {
-	levels := r.model.Efforts
-	switch {
-	case len(levels) == 0:
-		return ""
-	case slices.Contains(levels, m.efforts[r.key()]):
-		return m.efforts[r.key()]
-	case slices.Contains(levels, m.Effort):
-		return m.Effort
+	if choice, ok := m.efforts[r.key()]; ok {
+		return choice
 	}
-	return defaultEffort(levels)
+	return m.Effort
 }
 
-// defaultEffort mirrors the daemon: medium, else the first of high, xhigh or
-// max, else the highest level.
-func defaultEffort(levels []string) string {
-	if slices.Contains(levels, "medium") {
-		return "medium"
+func (m ModelPickerModel) defaultLevel(r modelRow) string {
+	mode := "inherit"
+	if m.effort(r) == "default" {
+		mode = "default"
 	}
-	if i := slices.IndexFunc(levels, func(l string) bool { return l == "high" || l == "xhigh" || l == "max" }); i >= 0 {
-		return levels[i]
+	return reasoningEffort(mode, r.model.DefaultEffort, m.rowProfileEffort(r))
+}
+
+func (m ModelPickerModel) effortLevelsFor(r modelRow) []string {
+	return levelChoices(r.model.Efforts, m.defaultLevel(r))
+}
+
+func effortChoiceLabel(choice string) string {
+	switch choice {
+	case "inherit", "default":
+		return "Default"
+	case "":
+		return "Previous setting"
+	default:
+		return reasoningName(choice)
 	}
-	return levels[len(levels)-1]
+}
+
+func reasoningName(level string) string {
+	if level == "xhigh" {
+		return "Extra high"
+	}
+	if level == "" {
+		return "Provider default"
+	}
+	first, size := utf8.DecodeRuneInString(level)
+	return string(unicode.ToUpper(first)) + level[size:]
+}
+
+func profileEffort(level string) bool { return level != "" && level != "inherit" && level != "default" }
+
+func reasoningEffort(choice, modelDefault, profile string) string {
+	switch choice {
+	case "inherit":
+		if profileEffort(profile) {
+			return profile
+		}
+		return modelDefault
+	case "default":
+		return modelDefault
+	default:
+		return choice
+	}
+}
+
+func reasoningValue(choice, modelDefault, profile string) string {
+	if choice == "" {
+		return "Previous setting"
+	}
+	return reasoningName(reasoningEffort(choice, modelDefault, profile))
+}
+
+func reasoningSource(choice, modelDefault, profile, name, source string) string {
+	switch choice {
+	case "":
+		return "Previous setting; choose Default to follow current defaults"
+	case "inherit":
+		if profileEffort(profile) {
+			return "From " + name + " profile"
+		}
+	case "default":
+	default:
+		return "Override for this session"
+	}
+	if source == "albedo" {
+		return "Albedo fallback"
+	}
+	if modelDefault == "" {
+		return "Chosen by the provider"
+	}
+	return "Model default"
+}
+
+func (m ModelPickerModel) rowProfileEffort(r modelRow) string {
+	if effort := m.catalog(r.profile).settings.Effort; effort != nil {
+		return *effort
+	}
+	return ""
+}
+
+func (m ModelPickerModel) effortDescription(r modelRow) string {
+	return reasoningValue(m.effort(r), r.model.DefaultEffort, m.rowProfileEffort(r))
+}
+
+func (m ModelPickerModel) effortSource(r modelRow) string {
+	choice := m.effort(r)
+	effective := reasoningEffort(choice, r.model.DefaultEffort, m.rowProfileEffort(r))
+	usesAdapterDefault := r.model.DefaultEffortSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.rowProfileEffort(r)))
+	if effective != "" && r.model.CapKey != "" && !slices.Contains(r.model.Efforts, effective) && !usesAdapterDefault {
+		return "Unsupported by this model; choose Default or another level"
+	}
+	return strings.TrimPrefix(reasoningSource(choice, r.model.DefaultEffort, m.rowProfileEffort(r), r.profile, r.model.DefaultEffortSource), "From ")
+}
+
+func (m *ModelPickerModel) toggleEffortSource() bool {
+	r, ok := m.highlighted()
+	if !ok || !profileEffort(m.rowProfileEffort(r)) {
+		return false
+	}
+	choice := "default"
+	if m.effort(r) == "default" {
+		choice = "inherit"
+	}
+	m.efforts[r.key()] = choice
+	return true
 }
 
 // effortSteps are the levels that fill a square. None and off fill nothing.
@@ -260,12 +359,24 @@ func effortSteps(levels []string) []string {
 // ends. It reports whether the row has levels to step through.
 func (m *ModelPickerModel) stepEffort(by int) bool {
 	r, ok := m.highlighted()
-	if !ok || len(r.model.Efforts) == 0 {
+	if !ok {
 		return false
 	}
-	levels := r.model.Efforts
-	i := slices.Index(levels, m.effort(r)) + by
-	m.efforts[r.key()] = levels[min(max(i, 0), len(levels)-1)]
+	levels := m.effortLevelsFor(r)
+	chosen := reasoningEffort(m.effort(r), r.model.DefaultEffort, m.rowProfileEffort(r))
+	if chosen == "" {
+		chosen = "inherit"
+	}
+	at := slices.Index(levels, chosen)
+	next := levels[min(max(at+by, 0), len(levels)-1)]
+	mode := "inherit"
+	if m.effort(r) == "default" {
+		mode = "default"
+	}
+	if next == "inherit" || next == m.defaultLevel(r) {
+		next = mode
+	}
+	m.efforts[r.key()] = next
 	return true
 }
 
@@ -339,6 +450,18 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		if m.editing {
 			return m.updateEdit(msg)
 		}
+		if m.confirm.asking() {
+			if m.confirm.key(msg) {
+				choice := *m.defaultSelection
+				m.confirm.dismiss()
+				m.defaultSelection = nil
+				return m, func() tea.Msg { return choice }
+			}
+			if !m.confirm.asking() {
+				m.defaultSelection = nil
+			}
+			return m, nil
+		}
 		switch msg.String() {
 		case "esc", "ctrl+c", "ctrl+d":
 			return m, func() tea.Msg { return ModelPickerCancelMsg{} }
@@ -354,12 +477,34 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 			m.Error = ""
 			choice := ModelPickerSelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.effort(r), CyberAccess: r.cyberAccess}
 			return m, func() tea.Msg { return choice }
+		case "ctrl+s":
+			r, ok := m.highlighted()
+			if !ok {
+				return m, nil
+			}
+			if err := validateModelID(r.model.ID); err != nil {
+				m.Error = err.Error()
+				return m, nil
+			}
+			choice := ModelPickerSelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.effort(r), CyberAccess: r.cyberAccess, MakeDefault: true}
+			m.defaultSelection = &choice
+			m.confirm.ask("profile-default", r.profile, "save", "Apply here and save "+r.model.ID+" / "+effortChoiceLabel(choice.Effort)+" as defaults for profile "+r.profile+"? Reasoning changes also affect sessions following this profile.")
+			return m, nil
 		case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
 			m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[msg.String()])
 			return m, nil
 		case "tab":
 			if r, ok := m.highlighted(); ok && raisable(r.model) {
 				return m.saveCaps(daemon.ModelCapsRequest{CapKey: r.model.CapKey, Raise: new(!r.model.Raised)})
+			}
+		case "ctrl+x":
+			if r, ok := m.highlighted(); ok {
+				m.efforts[r.key()] = "inherit"
+				return m, nil
+			}
+		case "ctrl+t":
+			if m.toggleEffortSource() {
+				return m, nil
 			}
 		case "ctrl+e":
 			if r, ok := m.highlighted(); ok && compactable(r) {
@@ -467,3 +612,10 @@ func (m *ModelPickerModel) applyCaps(caps daemon.ModelCapsRequest) {
 
 // The row prefix is the selection bar and a space.
 const modelRowPrefix = 2
+
+func modelLabel(model daemon.Model) string {
+	if label := strings.TrimSpace(model.Label); label != "" {
+		return label
+	}
+	return model.ID
+}

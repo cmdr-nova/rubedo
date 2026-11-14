@@ -33,8 +33,22 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				m.effortSelected = max(0, m.effortSelected-1)
 			case "right", "down":
 				m.effortSelected = min(len(m.effortOptions)-1, m.effortSelected+1)
+			case "ctrl+t":
+				if profileEffort(m.effortProfile) {
+					if m.effortDefaultChoice == "default" {
+						m.effortDefaultChoice = "inherit"
+					} else {
+						m.effortDefaultChoice = "default"
+					}
+					m.rebuildEffortOptions("")
+					m.syncLayout()
+				}
+			case "ctrl+x":
+				m.effortDefaultChoice = "inherit"
+				m.rebuildEffortOptions("")
+				m.syncLayout()
 			case "enter", "esc":
-				level := m.effortOptions[m.effortSelected]
+				level := m.selectedEffort()
 				m.effortOptions = nil
 				m.syncLayout()
 				if msg.String() == "enter" {
