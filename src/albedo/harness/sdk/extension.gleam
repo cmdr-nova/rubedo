@@ -1,8 +1,6 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
 import albedo/clock
-import albedo/daemon/core_settings
-import albedo/daemon/requests
 import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/context_limits
@@ -19,6 +17,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/page
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/request_history
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/usage_feed
@@ -188,6 +187,34 @@ pub fn runtime_owner(owner: PreparationOwner) -> process.Pid {
   owner.runtime
 }
 
+/// What an `OwnedManagedPlugin` prepares for: one session snapshot in its
+/// workspace, with the owner its resources belong to.
+pub type Preparation {
+  Preparation(
+    owner: PreparationOwner,
+    ledger: store.Store,
+    session: String,
+    workspace: String,
+    /// Resolve this session's authorized editor MCP overlay, or `None` when
+    /// it has none. Catalogue lookup and save callbacks retain the captured
+    /// revision, so an old preparation cannot publish into a newer catalogue.
+    /// Resolution allocates no MCP client. Marker and authorization failures
+    /// return errors. The daemon owns the overlay state.
+    editor_overlay: fn() -> Result(Option(editor_mcp.Overlay), String),
+  )
+}
+
+/// What a `StartupPlugin` receives once per install.
+pub type Startup {
+  Startup(
+    ledger: store.Store,
+    /// Announce committed changes to clients, as `Daemon.invalidate` does.
+    /// Call it after the state change commits, never from a storage
+    /// transaction. It does not write feature state.
+    invalidate: fn(List(String), List(String), Bool) -> Nil,
+  )
+}
+
 /// What a session reports to its managed extensions as it works, in order.
 /// `observe` runs inside the session actor, so it must only send and return.
 pub type SessionEvent {
@@ -213,7 +240,7 @@ pub type SentCall {
   SentCall(
     request: types.Request,
     /// The prefix identity its request row carries.
-    prefix: requests.Prefix,
+    prefix: request_history.Prefix,
     usage: Option(types.Usage),
     /// Where the request asked the provider to cache.
     marks: List(types.CacheMark),
@@ -235,7 +262,7 @@ pub type Session {
     /// carries `prefix` and the kind `background`. Blocks until the call
     /// ends and answers its usage and reply text; fails at once while
     /// another run holds the session or its kernel is released.
-    call: fn(types.Request, requests.Prefix) ->
+    call: fn(types.Request, request_history.Prefix) ->
       Result(compaction.Answer, String),
     /// Asks the session to prepare its extensions again, noting `reason` in
     /// the transcript. Answers at once; the session declines while a turn is
@@ -481,10 +508,7 @@ pub type Plugin {
   /// the preparer monitor and keeps the runtime monitor. Business work waits
   /// for adoption; repeated adoption by that runtime succeeds. Some attaches
   /// the lifecycle explicitly; None retains no resource or contribution.
-  OwnedManagedPlugin(
-    prepare: fn(PreparationOwner, store.Store, String, String) ->
-      Result(Option(Owned), String),
-  )
+  OwnedManagedPlugin(prepare: fn(Preparation) -> Result(Option(Owned), String))
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
   CommandPlugin(commands: List(command.Command))
   CompactionPlugin(strategy: compaction.Strategy)
@@ -524,7 +548,7 @@ pub type Plugin {
   /// An extension ties its long-lived resources to the store lifetime itself,
   /// for example with `store.stop_before_close`. The host does not roll back an
   /// earlier successful startup if a later startup or dependency check fails.
-  StartupPlugin(start: fn(store.Store) -> Result(Nil, String))
+  StartupPlugin(start: fn(Startup) -> Result(Nil, String))
   /// A bounded read-only sidebar, independent of command invocation.
   GlancePlugin(
     read: fn(store.Store, String, String) -> Result(page.Glance, String),
@@ -751,12 +775,16 @@ pub fn python_module(
 /// Install every extension, quarantining each one the daemon cannot run:
 /// a blank or repeated name, a missing requirement, an initialiser that
 /// fails or raises, or a default selection it makes invalid. The daemon
-/// starts on the rest; only storage the host owns stops it.
+/// starts on the rest; only storage the host owns stops it. `reserved` names
+/// the settings sections the daemon declares itself, which no extension may
+/// take. Each `StartupPlugin` receives `host`.
 pub fn install(
   installed: List(Extension),
   default_enabled: List(String),
-  ledger: store.Store,
+  reserved: List(String),
+  host: Startup,
 ) -> Result(#(List(Extension), List(Quarantined)), String) {
+  let ledger = host.ledger
   use #(installed, rejected) <- result.map(
     store.initialise(ledger, fn() {
       use _ <- result.try(
@@ -767,7 +795,7 @@ pub fn install(
           )
         }),
       )
-      let #(installed, unnamed) = distinctly_named(installed)
+      let #(installed, unnamed) = distinctly_named(installed, reserved)
       let #(installed, unstarted) = started(installed, ledger)
       let #(installed, unmet) = satisfied(installed)
       let #(installed, conflicting) = agreeable(installed, default_enabled)
@@ -784,9 +812,7 @@ pub fn install(
         list.try_each(extension.plugins, fn(plugin) {
           case plugin {
             StartupPlugin(start) ->
-              startup.measure("startup " <> extension.name, fn() {
-                start(ledger)
-              })
+              startup.measure("startup " <> extension.name, fn() { start(host) })
             _ -> Ok(Nil)
           }
         })
@@ -819,11 +845,12 @@ fn sift(
 }
 
 /// Extensions with a name of their own, and the ones whose name is blank,
-/// already taken by an earlier one, or a settings section the daemon owns.
+/// already taken by an earlier one, or a `reserved` settings section the
+/// daemon owns.
 fn distinctly_named(
   installed: List(Extension),
+  reserved: List(String),
 ) -> #(List(Extension), List(Quarantined)) {
-  let reserved = core_settings.names()
   sift(installed, fn(kept, extension) {
     let taken =
       list.any(kept, fn(other: Extension) { other.name == extension.name })
@@ -901,23 +928,20 @@ fn settings_declared(extension: Extension) -> Result(Nil, String) {
   }
 }
 
-/// The declared settings sections: the daemon's own, then each installed
-/// extension's in registry order.
-pub fn declared_settings(
+/// Each installed extension's declared settings section, in registry order.
+/// The daemon lists its own sections before these.
+pub fn settings_sections(
   installed: List(Extension),
 ) -> List(declared_settings.Declared) {
-  list.append(
-    core_settings.declared(),
-    list.filter_map(installed, fn(extension) {
-      list.find_map(extension.plugins, fn(plugin) {
-        case plugin {
-          SettingsPlugin(declaration) ->
-            Ok(declared_settings.Declared(extension.description, declaration))
-          _ -> Error(Nil)
-        }
-      })
-    }),
-  )
+  list.filter_map(installed, fn(extension) {
+    list.find_map(extension.plugins, fn(plugin) {
+      case plugin {
+        SettingsPlugin(declaration) ->
+          Ok(declared_settings.Declared(extension.description, declaration))
+        _ -> Error(Nil)
+      }
+    })
+  })
 }
 
 /// Extensions whose requirements are all installed, and the ones missing

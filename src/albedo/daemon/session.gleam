@@ -60,6 +60,7 @@ import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/transcript
@@ -577,7 +578,7 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
-    use marker <- result.try(conversation.acp_marker(
+    use marker <- result.try(stored_history.acp_marker(
       runtime.ledger(host),
       info.id,
     ))
@@ -4820,7 +4821,7 @@ fn editor_ready(state: State) -> Result(Nil, String) {
   let enabled = list.any(selected, fn(item) { item.name == "editor-mcp" })
   use <- bool.guard(!enabled, Ok(Nil))
   use _ <- result.try(acp_session.ready(ledger, state.info.id, enabled))
-  use marker <- result.try(conversation.acp_marker(ledger, state.info.id))
+  use marker <- result.try(stored_history.acp_marker(ledger, state.info.id))
   acp_session.resolve_overlay(marker, state.info.id, enabled)
   |> result.replace(Nil)
 }

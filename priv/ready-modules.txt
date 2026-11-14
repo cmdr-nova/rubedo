@@ -4,12 +4,14 @@ albedo@clock
 albedo@daemon@acp_attachments
 albedo@harness@sdk@profiles
 albedo@daemon@conversation
+albedo@harness@sdk@history
 albedo@daemon@core_settings
 albedo@daemon@family
 albedo@daemon@http_api
 albedo@harness@sdk@http_api
 albedo@daemon@http_coding
 albedo@daemon@images
+albedo@harness@sdk@images
 albedo@daemon@listener
 albedo@daemon@mail
 albedo@daemon@maintenance

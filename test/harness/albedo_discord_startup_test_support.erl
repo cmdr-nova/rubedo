@@ -35,14 +35,16 @@ exercise() ->
     persistent_term:put({?MODULE, controller}, self()),
     try
         persistent_term:put({?MODULE, mode}, fail),
-        {error, _} = Copy:start_manager(Db),
+        {error, _} = Copy:start_manager(startup(Db)),
         undefined = whereis(albedo_discord_owner),
         undefined = whereis(albedo_discord_manager),
         failed_attempt(Copy, Db, registration_error),
         failed_attempt(Copy, Db, registration_crash),
         persistent_term:put({?MODULE, mode}, gate),
         Parent = self(),
-        {Caller, CallerDown} = spawn_monitor(fun() -> Parent ! {startup, Copy:start_manager(Db)} end),
+        {Caller, CallerDown} = spawn_monitor(fun() ->
+            Parent ! {startup, Copy:start_manager(startup(Db))}
+        end),
         Owner =
             receive
                 {initializing, Pid} -> Pid
@@ -62,9 +64,9 @@ exercise() ->
         end,
         Manager = whereis(albedo_discord_manager),
         true = is_pid(Manager),
-        {ok, nil} = Copy:start_manager(Db),
+        {ok, nil} = Copy:start_manager(startup(Db)),
         Manager = whereis(albedo_discord_manager),
-        {error, _} = Copy:start_manager(Other),
+        {error, _} = Copy:start_manager(startup(Other)),
         Manager = whereis(albedo_discord_manager),
         %% A suspended manager cannot finish any store work. Closing must
         %% still confirm its termination before returning.
@@ -86,7 +88,7 @@ exercise() ->
         undefined = whereis(albedo_discord_owner),
         undefined = whereis(albedo_discord_manager),
         persistent_term:put({?MODULE, mode}, pass),
-        {ok, nil} = Copy:start_manager(Other),
+        {ok, nil} = Copy:start_manager(startup(Other)),
         Store:close(Other),
         nil
     after
@@ -142,7 +144,7 @@ gated_registration(Db, Stop) ->
 
 failed_attempt(Copy, Db, Mode) ->
     persistent_term:put({?MODULE, mode}, Mode),
-    {error, _} = Copy:start_manager(Db),
+    {error, _} = Copy:start_manager(startup(Db)),
     receive
         {failed_tree, Owner, Supervisor, Manager} ->
             lists:foreach(
@@ -170,3 +172,7 @@ patch(Tuple, Copy) when is_tuple(Tuple) ->
 patch(List, Copy) when is_list(List) -> [patch(Value, Copy) || Value <- List];
 patch(Value, _) ->
     Value.
+
+%% The extension.Startup record a StartupPlugin receives, with notifications
+%% going nowhere.
+startup(Db) -> {startup, Db, fun(_, _, _) -> nil end}.

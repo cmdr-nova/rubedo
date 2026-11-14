@@ -61,5 +61,5 @@ fn pages(ledger: store.Store) -> Result(Nil, String) {
   }
 }
 
-@external(erlang, "albedo_conversation", "classify")
+@external(erlang, "albedo_transcript_codec", "classify")
 fn classify(bytes: BitArray) -> Result(String, Nil)

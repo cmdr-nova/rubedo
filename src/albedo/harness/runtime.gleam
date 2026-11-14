@@ -1,6 +1,8 @@
 //// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
 
 import albedo/clock
+import albedo/daemon/bus
+import albedo/daemon/core_settings
 import albedo/daemon/session_configuration
 import albedo/daemon/store
 import albedo/harness/compaction
@@ -256,7 +258,12 @@ pub fn start_with_config(
     key_accounts.publish_environment(extension.key_environments(installed))
     use installation <- result.try(
       startup.measure("extensions", fn() {
-        extension.install(installed, default_enabled, ledger)
+        extension.install(
+          installed,
+          default_enabled,
+          core_settings.names(),
+          extension.Startup(ledger, bus.invalidate),
+        )
       })
       |> result.map_error(fn(error) {
         store.close(ledger)

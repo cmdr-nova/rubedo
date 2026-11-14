@@ -12,8 +12,8 @@ measure_locked(Owner, Run) ->
     Processes = lists:usort([self(), Owner]),
     Patterns = [
         {'albedo@harness@sdk@search', pages, 3},
-        {'albedo@daemon@conversation', read_input, 2},
-        {'albedo@daemon@conversation', sourced_entry, 3}
+        {'albedo@harness@sdk@history', read_input, 2},
+        {'albedo@harness@sdk@transcript_codec', sourced_entry, 3}
     ],
     Rows = {'albedo@daemon@store', rows, 4},
     lists:foreach(fun({Module, _, _}) -> {module, Module} = code:ensure_loaded(Module) end, [
@@ -69,12 +69,12 @@ event(
         end,
     {counts, Pages + 1, Decoded, Sources, Nodes, max(Kept, Size), Queries};
 event(
-    {trace, _, call, {'albedo@daemon@conversation', read_input, _}},
+    {trace, _, call, {'albedo@harness@sdk@history', read_input, _}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     {counts, Pages, Decoded + 1, Sources, Nodes, Kept, Queries};
 event(
-    {trace, _, call, {'albedo@daemon@conversation', sourced_entry, _}},
+    {trace, _, call, {'albedo@harness@sdk@transcript_codec', sourced_entry, _}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     {counts, Pages, Decoded, Sources + 1, Nodes, Kept, Queries};

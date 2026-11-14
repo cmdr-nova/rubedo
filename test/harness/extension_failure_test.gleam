@@ -574,8 +574,8 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       "reads committed schemas",
       [],
       [
-        extension.StartupPlugin(fn(ledger) {
-          store.snapshot(ledger, fn(db) {
+        extension.StartupPlugin(fn(host) {
+          store.snapshot(host.ledger, fn(db) {
             store.one(
               db,
               "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('worker_schema','later_schema')",
@@ -603,7 +603,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
     })
   let assert Ok(#(installed, quarantined)) =
-    extension.install([worker, failed, later], [], ledger)
+    extension.install([worker, failed, later], [], [], startup(ledger))
   list.map(installed, fn(extension) { extension.name })
   |> should.equal(["worker", "later"])
   list.length(quarantined) |> should.equal(1)
@@ -673,7 +673,8 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
     extension.install(
       [early, broken, dependent, healthy("working")],
       [],
-      ledger,
+      [],
+      startup(ledger),
     )
   list.map(installed, fn(extension) { extension.name })
   |> should.equal(["early", "working"])
@@ -804,7 +805,8 @@ fn owned_plugin(
   adopted: process.Subject(String),
   name: String,
 ) -> extension.Plugin {
-  extension.OwnedManagedPlugin(fn(owner, _, _, _) {
+  extension.OwnedManagedPlugin(fn(preparation) {
+    let owner = preparation.owner
     let resource =
       start_owned(extension.preparer(owner), extension.runtime_owner(owner))
     process.send(allocated, resource)
@@ -836,7 +838,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
           [],
           [
             owned_plugin(allocated, adopted, "first"),
-            extension.OwnedManagedPlugin(fn(_, _, _, _) { Error("refused") }),
+            extension.OwnedManagedPlugin(fn(_) { Error("refused") }),
           ],
           extension.no_initialise,
         ),
@@ -938,7 +940,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
               [],
               [
                 owned_plugin(allocated, adopted, "first"),
-                extension.OwnedManagedPlugin(fn(_, _, _, _) {
+                extension.OwnedManagedPlugin(fn(_) {
                   process.send(gated, Nil)
                   process.receive_forever(gate)
                   Ok(None)
@@ -1059,4 +1061,9 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
   |> should.equal([#("dynamic", "/prepared")])
   process.receive(closed, 1000) |> should.equal(Ok(Nil))
   runtime.stop(host)
+}
+
+/// A startup context whose notifications go nowhere.
+fn startup(ledger: store.Store) -> extension.Startup {
+  extension.Startup(ledger, fn(_, _, _) { Nil })
 }

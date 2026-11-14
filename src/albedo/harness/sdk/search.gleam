@@ -6,9 +6,9 @@
 //// decoded. A candidate's text, as retrieval tools show it, then decides,
 //// case-insensitively.
 
-import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/compaction
+import albedo/harness/sdk/history
 import albedo/harness/sdk/tool
 import albedo/text_scalars
 import gleam/bool
@@ -208,7 +208,7 @@ pub fn page_without(
   limit: Int,
   skip: Option(Int),
 ) -> Result(Page, String) {
-  use snapshot <- result.try(conversation.snapshot(ledger, session))
+  use snapshot <- result.try(history.snapshot(ledger, session))
   let scan =
     Scan(
       ledger,
@@ -255,7 +255,7 @@ pub fn running_call(
   let assistant =
     list.find_map(rows, fn(row) {
       let text =
-        conversation.read_input(ledger, row.1)
+        history.read_input(ledger, row.1)
         |> result.map(tool.row_text)
         |> result.unwrap("")
       case string.starts_with(text, "[assistant]\n") {
@@ -276,7 +276,7 @@ fn visit(scan: Scan(a), acc: a, row: #(String, Int, BitArray)) -> a {
   let #(session, seq, payload) = row
   use <- bool.guard(!scan.wants(acc, session), acc)
   let text =
-    conversation.read_input(scan.ledger, payload)
+    history.read_input(scan.ledger, payload)
     |> result.map(tool.row_text)
     |> result.unwrap("")
   case string.contains(string.lowercase(text), scan.needle) {

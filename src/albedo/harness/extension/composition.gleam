@@ -2,6 +2,7 @@
 //// contributions and prepared managed plugins, composed once and read as
 //// tools, context, instructions, commands, routes, observers, and hooks.
 
+import albedo/daemon/acp_overlay
 import albedo/daemon/store
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
@@ -423,7 +424,13 @@ pub fn prepare(
       extension.OwnedManagedPlugin(run) ->
         Ok(
           #(name, fn() {
-            use owned <- result.map(run(owner, ledger, session, workspace))
+            use owned <- result.map(
+              run(
+                extension.Preparation(owner, ledger, session, workspace, fn() {
+                  acp_overlay.resolve(ledger, session)
+                }),
+              ),
+            )
             option.map(owned, extension.owned_value)
           }),
         )

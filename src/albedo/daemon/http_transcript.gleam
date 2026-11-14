@@ -5,9 +5,10 @@ import albedo/harness/sdk/transcript
 import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/http_history
-import albedo/daemon/images
 import albedo/daemon/store
+import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/images
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bytes_tree
@@ -293,7 +294,7 @@ pub fn history(
     )
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use _ <- result.try(
-      conversation.get(ledger, id) |> result.map_error(http_api.failure),
+      history.get(ledger, id) |> result.map_error(http_api.failure),
     )
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Ok(token) -> {
@@ -321,7 +322,7 @@ pub fn history(
       }
       Error(_) -> {
         use snapshot <- result.try(
-          conversation.snapshot(ledger, id)
+          history.snapshot(ledger, id)
           |> result.map_error(http_api.failure),
         )
         use position <- result.try(sdk_http_api.integer_parameter(
@@ -493,7 +494,7 @@ pub fn contents(
     )
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use _ <- result.try(
-      conversation.get(ledger, id) |> result.map_error(http_api.failure),
+      history.get(ledger, id) |> result.map_error(http_api.failure),
     )
     use ids <- result.try(content_entry_ids(parameters))
     // One continuation belongs to one set of entries.
@@ -739,10 +740,10 @@ fn history_entry(
   entry_id: String,
 ) -> Result(http_history.Entry, sdk_http_api.Failure) {
   use snapshot <- result.try(
-    conversation.snapshot(ledger, id) |> result.map_error(http_api.failure),
+    history.snapshot(ledger, id) |> result.map_error(http_api.failure),
   )
   use _ <- result.try(
-    conversation.get(ledger, id) |> result.map_error(http_api.failure),
+    history.get(ledger, id) |> result.map_error(http_api.failure),
   )
   case entry_id {
     "continue-" <> input_id -> {

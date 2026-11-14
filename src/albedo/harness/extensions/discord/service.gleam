@@ -28,7 +28,7 @@ pub fn handle(
   req: request.Request(BitArray),
   _live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case dispatch(daemon.ledger, path, req) {
+  case dispatch(daemon.ledger, daemon.invalidate, path, req) {
     Ok(reply) -> reply
     Error(error) -> api.fail(error)
   }
@@ -57,6 +57,7 @@ fn stored(outcome: Result(a, ledger.Error)) -> Result(a, api.Failure) {
 
 fn dispatch(
   db: store.Store,
+  invalidate: manager.Invalidate,
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
@@ -104,7 +105,7 @@ fn dispatch(
         stored(ledger.create(db, session, name, token, owner)),
       )
       manager.reconcile()
-      manager.changed(bot.id)
+      manager.changed(invalidate, bot.id)
       use reply <- result.try(bot_reply(db, bot.id, 201))
       Ok(response.set_header(
         reply,
@@ -126,7 +127,7 @@ fn dispatch(
       )
       use bot <- result.try(stored(ledger.patch(db, id, revision, patch)))
       manager.reconcile()
-      manager.changed(bot.id)
+      manager.changed(invalidate, bot.id)
       bot_reply(db, id, 200)
     }
     Delete, ["bots", id] -> {
@@ -140,7 +141,7 @@ fn dispatch(
       )
       use _ <- result.try(stored(ledger.delete(db, id, revision)))
       manager.reconcile()
-      manager.changed(id)
+      manager.changed(invalidate, id)
       Ok(api.reply(200, json.object([#("deleted", json.string(id))])))
     }
     Get, ["bots", id, "guilds"] -> {
@@ -194,7 +195,7 @@ fn dispatch(
         ),
       )
       use _ <- result.try(stored(ledger.set_channel(db, id, row)))
-      manager.changed(id)
+      manager.changed(invalidate, id)
       Ok(api.reply(
         200,
         json.object([
@@ -249,7 +250,7 @@ fn dispatch(
         None -> resolve_name(id, user)
       }
       use allowed <- result.try(stored(ledger.allow(db, id, user, name)))
-      manager.changed(id)
+      manager.changed(invalidate, id)
       Ok(api.reply(200, allowed_json(allowed)))
     }
     Delete, ["bots", id, "dms", user] -> {
@@ -260,13 +261,13 @@ fn dispatch(
         False -> Ok(Nil)
       })
       use _ <- result.try(stored(ledger.disallow(db, id, user)))
-      manager.changed(id)
+      manager.changed(invalidate, id)
       Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
     }
     Delete, ["bots", id, "requests", user] -> {
       use _ <- result.try(api.empty_body(req))
       use _ <- result.try(stored(ledger.dismiss(db, id, user)))
-      manager.changed(id)
+      manager.changed(invalidate, id)
       Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
     }
     _, ["bots"]

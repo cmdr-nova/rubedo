@@ -9,6 +9,7 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/history
 import albedo/harness/sdk/note
 import albedo/openai_api/types
 import gleam/list
@@ -262,7 +263,7 @@ pub fn pin_changed_prompt(
     Some(#(old_instructions, old_context)), Some(#(instructions, context))
       if old_instructions != instructions || old_context != context
     -> {
-      use boundary <- result.try(conversation.snapshot(
+      use boundary <- result.try(history.snapshot(
         runtime.ledger(state.host),
         state.info.id,
       ))

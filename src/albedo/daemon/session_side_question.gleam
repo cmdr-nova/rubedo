@@ -8,6 +8,7 @@ import albedo/daemon/shell_commands
 import albedo/daemon/turn
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/history
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/note
 import albedo/harness/sdk/profiles as configuration
@@ -54,7 +55,7 @@ fn generate(
 ) -> Result(Answer, String) {
   let Capture(host, home, info, prepared, pin) = capture
   let ledger = runtime.ledger(host)
-  use boundary <- result.try(conversation.snapshot(ledger, info.id))
+  use boundary <- result.try(history.snapshot(ledger, info.id))
   use _ <- result.try(case boundary.upper {
     0 -> Error("there is no conversation to ask about yet")
     _ -> Ok(Nil)

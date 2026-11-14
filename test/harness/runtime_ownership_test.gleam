@@ -106,7 +106,8 @@ fn owned(
     "owned resource under test",
     [],
     [
-      extension.OwnedManagedPlugin(fn(owner, _ledger, _session, _workspace) {
+      extension.OwnedManagedPlugin(fn(preparation) {
+        let owner = preparation.owner
         use started <- result.map(
           worker.start(owner, serve, 5000)
           |> result.replace_error("the owned worker did not start"),
@@ -165,7 +166,7 @@ fn broken(label: String) -> extension.Extension {
     "refuses to prepare",
     [],
     [
-      extension.OwnedManagedPlugin(fn(_, _, _, _) { Error("prepare refused") }),
+      extension.OwnedManagedPlugin(fn(_) { Error("prepare refused") }),
     ],
     extension.no_initialise,
   )
@@ -431,7 +432,8 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
       "refuses runtime adoption",
       [],
       [
-        extension.OwnedManagedPlugin(fn(owner, _, _, _) {
+        extension.OwnedManagedPlugin(fn(preparation) {
+          let owner = preparation.owner
           use started <- result.map(
             worker.start(owner, serve, 5000)
             |> result.replace_error("the owned worker did not start"),

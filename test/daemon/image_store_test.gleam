@@ -2,11 +2,11 @@ import albedo/clock
 /// Image deduplication and legacy migration need database fixtures absent from E2E.
 import albedo/daemon/conversation
 import albedo/daemon/family
-import albedo/daemon/images
 import albedo/daemon/migrations/image_store
 import albedo/daemon/store
 import albedo/harness/runtime
 import albedo/harness/sdk/image
+import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
 import albedo/openai_api/types
 import gleam/dynamic/decode

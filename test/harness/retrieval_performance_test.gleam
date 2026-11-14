@@ -7,6 +7,7 @@ import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
+import albedo/harness/sdk/history
 import albedo/harness/sdk/search
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
@@ -24,7 +25,7 @@ pub type Counts {
 @external(erlang, "albedo_retrieval_test_support", "measure")
 fn measure(owner: process.Pid, run: fn() -> a) -> #(a, Counts)
 
-@external(erlang, "albedo_conversation", "pack")
+@external(erlang, "albedo_transcript_codec", "pack")
 fn pack(input: types.Input) -> BitArray
 
 fn fixture() -> #(runtime.Runtime, store.Store) {
@@ -165,7 +166,7 @@ pub fn node_listing_decodes_only_page_and_source_read_stops_after_page_test() ->
   let assert Ok(page) = page
   page.total |> should.equal(45)
   counts.nodes |> should.equal(7)
-  let assert Ok(snapshot) = conversation.snapshot(ledger, "wanted")
+  let assert Ok(snapshot) = history.snapshot(ledger, "wanted")
   let #(page, counts) =
     measure(store.owner(ledger), fn() {
       tool.source_page(ledger, snapshot, 200, 300, "row", 0, 1)

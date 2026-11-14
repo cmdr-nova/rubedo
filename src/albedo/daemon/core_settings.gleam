@@ -4,6 +4,7 @@
 
 import albedo/daemon/family
 import albedo/harness/repetition
+import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
 import albedo/harness/settings/declared
 import gleam/list
@@ -21,7 +22,14 @@ pub fn declared() -> List(declared.Declared) {
   ]
 }
 
-/// The section names the daemon owns.
+/// The section names the daemon owns. Extension install refuses an extension
+/// with one of these names.
 pub fn names() -> List(String) {
   list.map(declared(), fn(entry) { entry.declaration.section })
+}
+
+/// Every declared settings section: the daemon's own, then each installed
+/// extension's in registry order.
+pub fn all(installed: List(extension.Extension)) -> List(declared.Declared) {
+  list.append(declared(), extension.settings_sections(installed))
 }

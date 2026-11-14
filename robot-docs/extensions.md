@@ -32,7 +32,7 @@ closes the composition that loses. Managed resources close in reverse
 preparation order. Adoption failure closes the candidate. Owned callbacks return
 an optional opaque `Owned` value with explicitly attached adoption and close
 callbacks. `None` contributes nothing. The ownership contract is defined by
-`PreparationOwner` and `OwnedManagedPlugin` in
+`PreparationOwner`, `Preparation`, and `OwnedManagedPlugin` in
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 During reload, application workers borrow the adopted candidate and previous
@@ -44,10 +44,12 @@ death, and late-result cleanup.
 
 `SettingsPlugin` registers an extension's settings declaration.
 [`settings/declared.gleam`](../src/albedo/harness/settings/declared.gleam)
-collects declarations and validates declared values. The daemon exposes them
-through its settings resources. See [persisted settings](settings.md) for
-conditional updates and recovery, and [plugins](plugins.md) for contribution
-types.
+collects declarations and validates declared values.
+[`core_settings.all`](../src/albedo/daemon/core_settings.gleam) lists the
+daemon's own sections before each extension's `extension.settings_sections`. The
+daemon exposes them through its settings resources. See
+[persisted settings](settings.md) for conditional updates and recovery, and
+[plugins](plugins.md) for contribution types.
 
 ## SDK imports and native bindings
 
@@ -81,7 +83,8 @@ session callbacks for daemon effects that the SDK does not expose. Follow the
 The existing SDK modules are:
 
 - [`sdk/extension`](../src/albedo/harness/sdk/extension.gleam): Extension
-  declarations, contributions, and preparation ownership.
+  declarations, contributions, preparation and startup contexts, and preparation
+  ownership.
 - [`sdk/service`](../src/albedo/harness/sdk/service.gleam): Buffered JSON
   extension HTTP services.
 - [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam): HTTP failures,
@@ -210,19 +213,35 @@ run the same boundary checks.
 
 ## Session data and effects
 
-[`sdk/history`](../src/albedo/harness/sdk/history.gleam) exposes durable history
-observations, including generic folds and session metadata lists. Keep the
-captured snapshot through related reads. The daemon retains storage authority;
-[`sdk/transcript`](../src/albedo/harness/sdk/transcript.gleam) and
+[`sdk/history`](../src/albedo/harness/sdk/history.gleam) owns read-only history
+observations, including generic folds, boundary snapshots, uploaded image pages,
+and session metadata lists. The daemon reads history through the same functions
+and keeps every transcript write. Keep the captured snapshot through related
+reads. [`sdk/transcript`](../src/albedo/harness/sdk/transcript.gleam) and
 [`sdk/session_info`](../src/albedo/harness/sdk/session_info.gleam) own the
-shared value types. Replay projection, note encoding, and image validation use
+shared value types.
+[`sdk/transcript_codec`](../src/albedo/harness/sdk/transcript_codec.gleam) owns
+the stored row format, and
+[`sdk/image_fit`](../src/albedo/harness/sdk/image_fit.gleam) applies image fit
+rows to earlier images. Producing a fit stays with the daemon's turn loop.
+
+Some of these functions are public only because the daemon calls them across
+modules: `history.info_columns`, `history.info_decoder`, and the
+`transcript_codec` packing functions. Treat them as internal storage helpers.
+Read history through the typed `sdk/history` functions. Do not write the core
+transcript, session, or image tables from an extension. Replay projection, note
+encoding, and image validation use
 [`sdk/projection`](../src/albedo/harness/sdk/projection.gleam),
 [`sdk/message_content`](../src/albedo/harness/sdk/message_content.gleam),
 [`sdk/note`](../src/albedo/harness/sdk/note.gleam), and
 [`sdk/image`](../src/albedo/harness/sdk/image.gleam).
-[`sdk/request_history.last_turn`](../src/albedo/harness/sdk/request_history.gleam)
-returns the latest successful transcript turn's input identity. Background pings
-do not replace that observation.
+[`sdk/request_history`](../src/albedo/harness/sdk/request_history.gleam) owns
+the request `Prefix` type. Its `last_turn` returns the latest successful
+transcript turn's input identity. Background pings do not replace that
+observation. It reads only the turn's sequence, head hash, and inputs, so a
+malformed cost or cache-mark column on that row, or any malformed ping row, does
+not fail it. `requests.last_turn` in the daemon still reads and validates the
+whole row and its pings.
 
 Give a session something to read through
 [`sdk/input`](../src/albedo/harness/sdk/input.gleam) with the shared
@@ -232,19 +251,20 @@ so feature changes and their input commit together, and the session hears of it
 after the commit. Do not reach into the inbox's storage or the session's actor.
 See [inbox](inbox.md). Agents' letters to each other go through
 [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam).
-[`sdk/images.store_images`](../src/albedo/harness/sdk/images.gleam) likewise
-retains the caller's transaction.
+[`sdk/images`](../src/albedo/harness/sdk/images.gleam) owns image payload reads
+and inserts. `images.store_images` likewise retains the caller's transaction.
+The daemon keeps the `images` schema, release, and elision.
 [`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
 image row packing, validated loading with lazy readers, and legacy compaction
-fingerprints. The daemon retains blob storage and migration transactions.
-Publish notifications after commit. `extension.Daemon.invalidate` announces
-service changes; `host.Context.progress` is bound to its session.
+fingerprints. The daemon retains migration transactions. Publish notifications
+after commit. `extension.Daemon.invalidate` announces service changes.
+`host.Context.progress` is bound to its session.
 `host.Context.read_shell_output` reads only that session's captured user-command
-output. Background services without a request context use
-[`sdk/notifications.invalidate`](../src/albedo/harness/sdk/notifications.gleam)
-after commit. [`sdk/notice`](../src/albedo/harness/sdk/notice.gleam) decodes the
-completion notices a kernel posts under its own keys and withdraws them by key
-once their result was read.
+output. A background service without a request context keeps the
+`extension.Startup.invalidate` callback its `StartupPlugin` received and calls
+it after commit. [`sdk/notice`](../src/albedo/harness/sdk/notice.gleam) decodes
+the completion notices a kernel posts under its own keys and withdraws them by
+key once their result was read.
 [`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
 supplies the daemon intake listener's port and delivery addresses.
 
@@ -257,12 +277,13 @@ the shared family member, address, stub, and local or remote destination values.
 [`sdk/session_transfer`](../src/albedo/harness/sdk/session_transfer.gleam) keeps
 forwarding and refusal behavior with the daemon's transfer owner.
 
-[`sdk/editor_overlay`](../src/albedo/harness/sdk/editor_overlay.gleam) resolves
-an authorized editor overlay for MCP preparation. The returned
+`extension.Preparation.editor_overlay` resolves an authorized editor overlay for
+MCP preparation. The daemon binds it to
+[`acp_overlay.resolve`](../src/albedo/daemon/acp_overlay.gleam). The returned
 [`sdk/editor_mcp.Overlay`](../src/albedo/harness/sdk/editor_mcp.gleam) captures
-its catalogue revision in lookup/save callbacks. A stale preparation cannot
+its catalogue revision in lookup and save callbacks. A stale preparation cannot
 publish into a newer revision. Keep resource adoption with the MCP preparation
-owner; obtaining this value does not allocate a client.
+owner. Obtaining this value does not allocate a client.
 
 [`sdk/profiles`](../src/albedo/harness/sdk/profiles.gleam) owns provider-profile
 validation and decoding, including generic settings reads. It does not require a

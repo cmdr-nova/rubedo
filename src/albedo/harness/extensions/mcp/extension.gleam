@@ -4,7 +4,6 @@ import albedo/daemon/store
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
 import albedo/harness/sdk/editor_mcp
-import albedo/harness/sdk/editor_overlay
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/settings
@@ -181,9 +180,15 @@ pub fn configured_extension() -> extension.Extension {
         native_check_candidate,
         sign_in.signed_out,
       )),
-      extension.OwnedManagedPlugin(fn(owner, ledger, session, workspace) {
+      extension.OwnedManagedPlugin(fn(preparation) {
         use config <- result.try(settings.load_section(config_section()))
-        prepare(owner, config, ledger, session, workspace)
+        prepare(
+          preparation.owner,
+          config,
+          preparation.ledger,
+          preparation.session,
+          preparation.workspace,
+        )
       }),
     ],
     initialise_catalogues,
@@ -234,15 +239,14 @@ fn native_check_candidate(
 ) -> Result(Nil, String)
 
 fn prepare_editor(
-  owner: extension.PreparationOwner,
-  ledger: store.Store,
-  session: String,
-  workspace: String,
+  preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
-  use overlay <- result.try(editor_overlay.resolve(ledger, session))
+  use overlay <- result.try(preparation.editor_overlay())
   case overlay {
     None -> Ok(None)
-    Some(overlay) -> open_editor(owner, overlay, workspace) |> result.map(Some)
+    Some(overlay) ->
+      open_editor(preparation.owner, overlay, preparation.workspace)
+      |> result.map(Some)
   }
 }
 

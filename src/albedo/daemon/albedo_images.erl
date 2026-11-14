@@ -6,9 +6,9 @@
 %% decode, which are left for the loader to report).
 migrate(Payload, Read) ->
     maybe
-        {ok, Input} ?= albedo_conversation:unpack(Payload, Read),
+        {ok, Input} ?= albedo_transcript_codec:unpack(Payload, Read),
         {Stored, [_ | _] = Blobs} ?= albedo_image_codec:externalize(Input, Read),
-        {rewrite, albedo_conversation:pack(Stored), Blobs}
+        {rewrite, albedo_transcript_codec:pack(Stored), Blobs}
     else
         _ -> keep
     end.

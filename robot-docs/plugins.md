@@ -15,9 +15,11 @@ command and settings example.
 `ContextPlugin` loads workspace context. `ToolPlugin` declares instructions,
 tools, Python modules, and routes without allocating resources or doing I/O in
 the declaration. `ManagedPlugin` prepares a session contribution.
-`OwnedManagedPlugin` adds a preparation owner for resources that must survive
-handoff safely. `CommandPlugin` contributes session commands. See
-[extension.gleam](../src/albedo/harness/sdk/extension.gleam).
+`OwnedManagedPlugin` receives an `extension.Preparation` for resources that must
+survive handoff safely. It holds the preparation owner, store, session ID, and
+workspace, plus an `editor_overlay` callback that resolves the session's ACP
+editor overlay without allocating a client. `CommandPlugin` contributes session
+commands. See [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)
 collects these contributions in registry order. Managed contributions can
@@ -81,7 +83,13 @@ startup, migrations, settings, cleanup, state transfer, history and worktree
 following, and scheduled prompts. `ServicePlugin` defines an admission policy
 and a body limit for its routes. `MigrationPlugin` distinguishes schema
 migrations from data migrations. `CleanPlugin` runs for installed extensions
-when a session is deleted, including extensions that are disabled. See
+when a session is deleted, including extensions that are disabled.
+`StartupPlugin` receives an `extension.Startup` with the store and an
+`invalidate` callback. A background service that starts there keeps that
+callback to notify clients after it commits a change. `extension.install`
+quarantines an extension named after a settings section that the daemon passes
+as reserved, which
+[`core_settings.names`](../src/albedo/daemon/core_settings.gleam) lists. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam). The kernel's own
 tables, startup reconciliation, and session cleanup are not plugins. The
 [runtime owns them](kernel.md#ownership).

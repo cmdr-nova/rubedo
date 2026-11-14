@@ -6,10 +6,11 @@ import albedo/harness/sdk/session_info
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/history
-import albedo/daemon/image_fit
 import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/history as stored_history
+import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bit_array
@@ -103,16 +104,16 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
       decode.success(#(seq, payload))
     })
   quarantined |> should.equal([#(260, <<0>>)])
-  let assert Ok(snapshot) = conversation.snapshot(ledger, "session")
-  let assert Ok(stats) = conversation.source_stats(ledger, snapshot, 128)
+  let assert Ok(snapshot) = stored_history.snapshot(ledger, "session")
+  let assert Ok(stats) = stored_history.source_stats(ledger, snapshot, 128)
   stats |> should.equal(transcript.SourceStats(Some(260), True, 132))
   let assert Ok(selected) =
-    conversation.fold_sources(ledger, snapshot, 128, 132, [], fn(acc, row) {
+    stored_history.fold_sources(ledger, snapshot, 128, 132, [], fn(acc, row) {
       transcript.Continue([row.source.seq, ..acc])
     })
   selected |> should.equal([132, 131, 130, 129, 128])
   let assert Ok(first) =
-    conversation.fold_sources(ledger, snapshot, 1, 260, 0, fn(_, row) {
+    stored_history.fold_sources(ledger, snapshot, 1, 260, 0, fn(_, row) {
       transcript.Stop(row.source.seq)
     })
   first |> should.equal(1)
@@ -156,7 +157,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       [types.UserImage("reuse", [original])],
       session_info.Idle,
     )
-  let assert Ok(before_last_fit) = conversation.snapshot(ledger, "session")
+  let assert Ok(before_last_fit) = stored_history.snapshot(ledger, "session")
   let assert Ok(_) =
     conversation.commit_fits(
       ledger,
@@ -164,12 +165,12 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       [fit(source, third)],
       "provider",
     )
-  let assert Ok(snapshot) = conversation.snapshot(ledger, "session")
-  let assert Ok(stats) = conversation.source_stats(ledger, snapshot, 0)
+  let assert Ok(snapshot) = stored_history.snapshot(ledger, "session")
+  let assert Ok(stats) = stored_history.source_stats(ledger, snapshot, 0)
   stats.uncovered_users |> should.equal(4)
   let assert Ok(full) = conversation.load_sources(ledger, "session")
   let assert Ok(range) =
-    conversation.fold_sources(ledger, snapshot, 1, 3, [], fn(acc, row) {
+    stored_history.fold_sources(ledger, snapshot, 1, 3, [], fn(acc, row) {
       transcript.Continue([row, ..acc])
     })
   // Image reader functions are fresh closures, so compare content fingerprints.
@@ -179,18 +180,18 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
     list.take(full, 3) |> list.map(fn(row) { fingerprint(row.entry.input) }),
   )
   let assert Ok(reused) =
-    conversation.fold_sources(ledger, snapshot, 3, 3, [], fn(acc, row) {
+    stored_history.fold_sources(ledger, snapshot, 3, 3, [], fn(acc, row) {
       transcript.Continue([fingerprint(row.entry.input), ..acc])
     })
   reused |> should.equal([fingerprint(types.UserImage("reuse", [third]))])
   let assert Ok(before) =
-    conversation.fold_sources(ledger, before_last_fit, 3, 3, [], fn(acc, row) {
+    stored_history.fold_sources(ledger, before_last_fit, 3, 3, [], fn(acc, row) {
       transcript.Continue([fingerprint(row.entry.input), ..acc])
     })
   before |> should.equal([fingerprint(types.UserImage("reuse", [original]))])
   let assert Ok(_) = history.fork(ledger, [], "session", "branch", 2)
-  let assert Ok(branch) = conversation.snapshot(ledger, "branch")
-  let assert Ok(branch_stats) = conversation.source_stats(ledger, branch, 0)
+  let assert Ok(branch) = stored_history.snapshot(ledger, "branch")
+  let assert Ok(branch_stats) = stored_history.source_stats(ledger, branch, 0)
   branch_stats.uncovered_users |> should.equal(2)
   let assert Ok(branch_rows) = conversation.load_sources(ledger, "branch")
   let assert [first, ..] = branch_rows

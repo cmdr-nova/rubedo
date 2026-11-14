@@ -2,6 +2,7 @@
 
 import albedo/daemon/bus
 import albedo/daemon/conversation
+import albedo/daemon/core_settings
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/settings
@@ -52,7 +53,7 @@ pub fn settings(
           settings.observe_group(
             config.home,
             group,
-            extension.declared_settings(runtime.installed(host)),
+            core_settings.all(runtime.installed(host)),
           )
           |> result.map_error(http_api.native_failure),
         )
@@ -140,7 +141,7 @@ pub fn settings(
                 }
               })
             },
-            extension.declared_settings(runtime.installed(host)),
+            core_settings.all(runtime.installed(host)),
             extension.mcp_servers(runtime.installed(host)),
           )
           |> result.map_error(http_api.native_failure),

@@ -69,7 +69,13 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
     ),
   ]
   // Neither extension is enabled for sessions, but both own durable tables.
-  let assert Ok(#(_, [])) = extension.install(installed, [], ledger)
+  let assert Ok(#(_, [])) =
+    extension.install(
+      installed,
+      [],
+      [],
+      extension.Startup(ledger, fn(_, _, _) { Nil }),
+    )
   let assert Ok([2]) =
     store.read(
       ledger,

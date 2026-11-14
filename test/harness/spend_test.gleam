@@ -10,6 +10,7 @@ import albedo/daemon/requests
 import albedo/daemon/stream_trace
 import albedo/daemon/usage
 import albedo/harness/runtime
+import albedo/harness/sdk/request_history
 import albedo/openai_api/types
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
@@ -53,7 +54,7 @@ fn call(
     1,
     requests.Completed,
     None,
-    requests.Prefix("head", 1, Some(0), None, None),
+    request_history.Prefix("head", 1, Some(0), None, None),
     [],
     "run",
     "",

@@ -6,7 +6,7 @@ hold(Bot) ->
     Manager = whereis(albedo_discord_manager),
     %% Select this bot's reader from its owner, independently of transient
     %% monitors the manager holds during store and actor calls.
-    {state, _Store, _Subject, Bots, _ManagerGeneration} = sys:get_state(Manager),
+    {state, _Store, _Invalidate, _Subject, Bots, _ManagerGeneration} = sys:get_state(Manager),
     {live, _Token, {some, Reader}, _Generation, _Status, _Failures, _RetryAt, _Fatal} = maps:get(
         Bot, Bots
     ),

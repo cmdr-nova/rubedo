@@ -173,7 +173,7 @@ fn unpack_input(bytes: BitArray) -> Result(types.Input, Nil) {
   unpack_with(bytes, fn(_) { Error(Nil) })
 }
 
-@external(erlang, "albedo_conversation", "unpack")
+@external(erlang, "albedo_transcript_codec", "unpack")
 fn unpack_with(
   bytes: BitArray,
   read: fn(String) -> Result(String, Nil),

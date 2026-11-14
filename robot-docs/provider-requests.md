@@ -2,8 +2,11 @@
 
 The daemon records provider attempts separately from the conversation
 transcript. [`requests.gleam`](../src/albedo/daemon/requests.gleam) owns the row
-schema, prefix identity, recording, and queries. These records support usage and
-cache analysis. They do not store request bodies.
+schema, prefix hashing, recording, and queries.
+[`sdk/request_history`](../src/albedo/harness/sdk/request_history.gleam) owns
+the `Prefix` value type and the selection of a session's latest completed turn.
+These records support usage and cache analysis. They do not store request
+bodies.
 
 ## What a row holds
 
@@ -32,7 +35,10 @@ do not prove a provider cache hit.
 ## Reading requests and usage
 
 [`page`](../src/albedo/daemon/requests.gleam) reads session rows with an ID
-cursor and time filter. The
+cursor and time filter. `requests.last_turn` reads the latest completed turn row
+whose transcript sequence is attached, with the background calls that repeated
+its prefix. It selects that turn through `request_history.last_turn_in`, which
+also serves the narrower `request_history.last_turn` that extensions use. The
 [session HTTP handler](../src/albedo/daemon/http_sessions.gleam) exposes the
 request listing. The
 [usage-hours migration](../src/albedo/daemon/migrations/usage_hours.gleam)

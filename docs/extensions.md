@@ -265,12 +265,13 @@ need.
 
 For an `OwnedManagedPlugin` whose worker only observes session events, use
 [`worker.observer`](../src/albedo/harness/sdk/worker.gleam). Pass the
-preparation owner, the worker loop, the message constructor that wraps a session
-handle and event, and the startup wait in milliseconds. Wrap its owned result in
-`Some` and map its `Error(Nil)` to the extension startup message:
+preparation owner from the `extension.Preparation` it receives, the worker loop,
+the message constructor that wraps a session handle and event, and the startup
+wait in milliseconds. Wrap its owned result in `Some` and map its `Error(Nil)`
+to the extension startup message:
 
 ```gleam
-worker.observer(owner, run, Observed, 5000)
+worker.observer(preparation.owner, run, Observed, 5000)
 |> result.map(Some)
 |> result.replace_error("the worker did not start")
 ```

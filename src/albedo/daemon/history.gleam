@@ -11,6 +11,7 @@ import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
@@ -133,7 +134,7 @@ fn fork_in(
       False -> Error("invalid branch checkpoint or session id")
     },
   )
-  use source <- result.try(conversation.read_info(db, source_id))
+  use source <- result.try(stored_history.read_info(db, source_id))
   use desired <- result.try(session_configuration.read_in(db, source_id))
   let source = session_info.Info(..source, cwd: desired.workspace)
   use rows <- result.try(read_prefix(db, source_id, checkpoint))
@@ -235,7 +236,7 @@ fn rewind_in(
       Error("history changed while the summary was written")
     _ -> Ok(Nil)
   })
-  use source <- result.try(conversation.read_info(db, id))
+  use source <- result.try(stored_history.read_info(db, id))
   use _ <- result.try(fork_in(db, followers, id, archive_id, last))
   use _ <- result.try(
     store.run(db, "UPDATE sessions SET archived=1,title=? WHERE id=?", [
@@ -633,10 +634,10 @@ fn append_input(
   conversation.index_entry_in(db, id, position, input)
 }
 
-@external(erlang, "albedo_conversation", "pack")
+@external(erlang, "albedo_transcript_codec", "pack")
 fn pack(input: types.Input) -> BitArray
 
-@external(erlang, "albedo_conversation", "unpack")
+@external(erlang, "albedo_transcript_codec", "unpack")
 fn unpack(
   bytes: BitArray,
   read: fn(String) -> Result(String, Nil),

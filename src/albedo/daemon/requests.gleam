@@ -15,6 +15,7 @@ import albedo/clock
 import albedo/daemon/store
 import albedo/daemon/stream_trace
 import albedo/harness/compaction
+import albedo/harness/sdk/request_history.{Prefix}
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -88,22 +89,9 @@ fn bounded(text: String) -> String {
   }
 }
 
-/// What makes cache analysis possible without storing requests: the request
-/// head (instructions and tools) as a hash, how many projected inputs the
-/// request carries, and a projection identity that changes exactly when
-/// compaction changes what precedes the verbatim tail — the count of original
-/// inputs the projection replaced and a hash of the replacement part. Within
-/// one projection the request is append-only, so these tell a warm prefix
-/// from a rewrite.
-pub type Prefix {
-  Prefix(
-    head_hash: String,
-    inputs: Int,
-    replaced: Option(Int),
-    projection_hash: Option(String),
-    strategy: Option(String),
-  )
-}
+/// A request's prefix identity. `sdk/request_history` owns the value type.
+pub type Prefix =
+  request_history.Prefix
 
 /// The prefix identity of a projected request: `projected` is the history the
 /// request carries, `original` the durable history it stands in for, and
@@ -540,17 +528,15 @@ pub fn last_turn(
   session: String,
 ) -> Result(Option(#(Row, List(Row))), String) {
   store.snapshot(database, fn(db) {
-    use turns <- result.try(store.rows(
+    use turn <- result.try(request_history.last_turn_in(
       db,
-      "SELECT "
-        <> columns
-        <> " FROM provider_requests WHERE session=? AND kind='turn' AND outcome='ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
-      [sqlight.text(session)],
+      session,
+      columns,
       row_decoder(),
     ))
-    case turns {
-      [] -> Ok(None)
-      [turn, ..] -> {
+    case turn {
+      None -> Ok(None)
+      Some(turn) -> {
         use pings <- result.map(store.rows(
           db,
           "SELECT "

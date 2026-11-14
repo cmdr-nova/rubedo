@@ -1,6 +1,5 @@
 //// Human-only side inference resources; these routes never submit a turn.
 
-import albedo/daemon/conversation
 import albedo/daemon/http_acp
 import albedo/daemon/http_api
 import albedo/daemon/operations
@@ -9,6 +8,7 @@ import albedo/daemon/session
 import albedo/daemon/side_question
 import albedo/daemon/usage
 import albedo/harness/runtime
+import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -87,7 +87,7 @@ fn loaded(
     registry.host(registry) |> result.map_error(http_api.failure),
   )
   use _ <- result.try(
-    conversation.get(runtime.ledger(host), id)
+    history.get(runtime.ledger(host), id)
     |> result.map_error(http_api.failure),
   )
   use worker <- result.try(loaded_actor(registry, id))

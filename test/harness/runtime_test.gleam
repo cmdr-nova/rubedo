@@ -1,6 +1,5 @@
 //// Kernel ownership and timed-out execution state need nonflaky runtime-level probes.
 
-import albedo/daemon/conversation
 import albedo/daemon/session
 import albedo/daemon/store
 import albedo/harness/extension/selection
@@ -9,6 +8,7 @@ import albedo/harness/kernel/link
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/history
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -206,7 +206,7 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
       #(id, workspace)
     })
   session_fixture.create(host, "reader", home)
-  let assert Ok(info) = conversation.get(runtime.ledger(host), "reader")
+  let assert Ok(info) = history.get(runtime.ledger(host), "reader")
   let assert Ok(reader) = session.start(host, info, home)
   let #(outcome, completed) = capture_during_preparation(host, reader, requests)
   session.close(reader)

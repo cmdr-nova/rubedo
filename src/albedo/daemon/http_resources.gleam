@@ -3,7 +3,6 @@
 
 import albedo/clock
 import albedo/daemon/changes
-import albedo/daemon/conversation
 import albedo/daemon/folders
 import albedo/daemon/hosts
 import albedo/daemon/http_api
@@ -18,6 +17,7 @@ import albedo/harness/extension/selection
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/ssh
@@ -448,7 +448,7 @@ pub fn changes(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use info <- result.try(
-      conversation.get(runtime.ledger(host), id)
+      history.get(runtime.ledger(host), id)
       |> result.map_error(http_api.failure),
     )
     use workspace <- result.try(
@@ -582,7 +582,7 @@ pub fn file(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use info <- result.try(
-      conversation.get(runtime.ledger(host), id)
+      history.get(runtime.ledger(host), id)
       |> result.map_error(http_api.failure),
     )
     use workspace <- result.try(
@@ -819,11 +819,11 @@ pub fn models(
         use _ <- result.try(case initial, session {
           "", "" -> Ok(Nil)
           "", id ->
-            conversation.get(runtime.ledger(host), id)
+            history.get(runtime.ledger(host), id)
             |> result.map(fn(_) { Nil })
             |> result.map_error(http_api.failure)
           "true", id if id != "" && profile != None ->
-            case conversation.get(runtime.ledger(host), id) {
+            case history.get(runtime.ledger(host), id) {
               Ok(_) ->
                 Error(sdk_http_api.invalid(
                   "initial preview requires a new session ID",

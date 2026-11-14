@@ -819,11 +819,9 @@ type Heard {
 /// the session's background call. It runs unlinked: a failure only costs a
 /// memory the fold writes later from the rows.
 fn prepare_former(
-  owner: extension.PreparationOwner,
-  ledger: store.Store,
-  session: String,
-  _workspace: String,
+  preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
+  let extension.Preparation(owner:, ledger:, session:, ..) = preparation
   worker.observer(
     owner,
     fn(running) { listen(running, Former(ledger, session, None)) },

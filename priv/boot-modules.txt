@@ -13,7 +13,7 @@ albedo@daemon@http_sessions
 albedo@daemon@http_transcript
 albedo@daemon@http_wire
 albedo@daemon@image_fit
-albedo@daemon@image_payloads
+albedo@harness@sdk@image_fit
 albedo@harness@sdk@message_content
 albedo@harness@sdk@note
 albedo@daemon@notice
@@ -107,7 +107,7 @@ albedo_capability_catalog
 albedo_commands
 albedo_connect
 albedo_context_snapshot
-albedo_conversation
+albedo_transcript_codec
 albedo_file_fingerprint
 albedo_images
 albedo_image_codec

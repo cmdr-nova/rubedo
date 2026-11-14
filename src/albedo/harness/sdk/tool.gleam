@@ -3,13 +3,12 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo/harness/sdk/search`.
 
-import albedo/harness/sdk/transcript
-
-import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dict
@@ -193,7 +192,7 @@ pub fn transcript_read(
     option.unwrap(through, seq) >= seq,
     "transcript read through must not be before seq",
   ))
-  use snapshot <- result.try(conversation.snapshot(ledger, session))
+  use snapshot <- result.try(history.snapshot(ledger, session))
   use #(page, next, more) <- result.try(source_page(
     ledger,
     snapshot,
@@ -230,7 +229,7 @@ type TextPage {
 /// with the next row's newline separator.
 pub fn source_page(
   ledger: store.Store,
-  snapshot: conversation.Snapshot,
+  snapshot: transcript.Snapshot,
   first: Int,
   last: Int,
   label: String,
@@ -240,32 +239,25 @@ pub fn source_page(
   let initial =
     TextPage(offset, int.clamp(limit, 1, 8000), 0, "", [], False, True)
   use page <- result.try(
-    conversation.fold_sources(
-      ledger,
-      snapshot,
-      first,
-      last,
-      initial,
-      fn(page, item) {
-        let separator = case page.first {
-          True -> ""
-          False -> "\n\n"
-        }
-        let text =
-          separator
-          <> "["
-          <> label
-          <> " #"
-          <> int.to_string(item.source.seq)
-          <> "]\n"
-          <> row_text(item.entry.input)
-        let page = consume(TextPage(..page, first: False), page.pending <> text)
-        case page.more {
-          True -> transcript.Stop(page)
-          False -> transcript.Continue(page)
-        }
-      },
-    ),
+    history.fold_sources(ledger, snapshot, first, last, initial, fn(page, item) {
+      let separator = case page.first {
+        True -> ""
+        False -> "\n\n"
+      }
+      let text =
+        separator
+        <> "["
+        <> label
+        <> " #"
+        <> int.to_string(item.source.seq)
+        <> "]\n"
+        <> row_text(item.entry.input)
+      let page = consume(TextPage(..page, first: False), page.pending <> text)
+      case page.more {
+        True -> transcript.Stop(page)
+        False -> transcript.Continue(page)
+      }
+    }),
   )
   let page = case page.pending {
     "" -> page

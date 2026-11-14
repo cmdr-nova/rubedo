@@ -5,6 +5,7 @@ import albedo/daemon/acp_attachments
 import albedo/daemon/conversation
 import albedo/daemon/store
 import albedo/harness/sdk/editor_mcp
+import albedo/harness/sdk/history
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -52,7 +53,7 @@ pub fn publish(
   candidate: Candidate,
 ) -> Result(Nil, Failure) {
   use previous <- result.try(
-    conversation.acp_marker(ledger, id) |> result.map_error(Storage),
+    history.acp_marker(ledger, id) |> result.map_error(Storage),
   )
   use previous <- result.try(case previous {
     Some(value) -> Ok(value)
@@ -88,7 +89,7 @@ pub fn ready(
   id: String,
   enabled: Bool,
 ) -> Result(Nil, String) {
-  use marker <- result.try(conversation.acp_marker(ledger, id))
+  use marker <- result.try(history.acp_marker(ledger, id))
   case marker, enabled {
     None, _ | _, False -> Ok(Nil)
     Some(identities), True -> {
@@ -133,7 +134,7 @@ pub fn authorize_cancellation(
   id: String,
   token: Option(acp.Digest),
 ) -> Result(Nil, String) {
-  use marker <- result.try(conversation.acp_marker(ledger, id))
+  use marker <- result.try(history.acp_marker(ledger, id))
   case marker, token {
     None, _ -> Ok(Nil)
     Some(_), Some(digest) ->

@@ -5,6 +5,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/store
+import albedo/harness/sdk/history
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -103,13 +104,13 @@ fn filter_in(
   use group <- result.try(case filter.family {
     None -> Ok(None)
     Some(id) -> {
-      use _ <- result.try(conversation.read_info(db, id))
+      use _ <- result.try(history.read_info(db, id))
       family.capture_in(db, id) |> result.map(Some)
     }
   })
   use _ <- result.try(case filter.parent {
     None -> Ok(Nil)
-    Some(id) -> conversation.read_info(db, id) |> result.replace(Nil)
+    Some(id) -> history.read_info(db, id) |> result.replace(Nil)
   })
   let group_clause = case group {
     None -> #("", [])

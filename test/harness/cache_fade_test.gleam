@@ -10,6 +10,7 @@ import albedo/daemon/stream_trace
 import albedo/harness/cache_fade.{Fade, Step}
 import albedo/harness/cache_ttl
 import albedo/harness/runtime
+import albedo/harness/sdk/request_history
 import albedo/openai_api/types
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
@@ -106,7 +107,7 @@ pub fn the_ledger_measures_a_head_across_sessions_test() -> Nil {
           1,
           requests.Completed,
           Some(usage),
-          requests.Prefix(head, 1, Some(0), None, None),
+          request_history.Prefix(head, 1, Some(0), None, None),
           marks,
           session <> "-run",
           "",

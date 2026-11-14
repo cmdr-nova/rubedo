@@ -45,14 +45,15 @@ const instructions =
 
 /// Startup completes after initialization and accepted store shutdown ownership.
 /// Gateway login and the first reconciliation are independent of readiness.
-fn start_manager(db: store.Store) -> Result(Nil, String) {
+fn start_manager(host: extension.Startup) -> Result(Nil, String) {
+  let db = host.ledger
   start_owned(
     store.owner(db),
     fn() {
       supervisor.new(supervisor.OneForOne)
       |> supervisor.restart_tolerance(intensity: 10, period: 60)
       |> supervisor.add(
-        supervision.worker(fn() { manager.start(db) })
+        supervision.worker(fn() { manager.start(db, host.invalidate) })
         |> supervision.timeout(0),
       )
       |> supervisor.start

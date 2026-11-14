@@ -13,7 +13,6 @@
 //// says whether the cache was still there.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/cache_ttl
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
@@ -68,13 +67,10 @@ type Plan {
 /// The warmer runs unlinked: closing it must not take the runtime down, and
 /// a crash in it must not either.
 fn prepare(
-  owner: extension.PreparationOwner,
-  _db: store.Store,
-  _session: String,
-  _workspace: String,
+  preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
   worker.observer(
-    owner,
+    preparation.owner,
     fn(running) { serve(running, Warmer(None, 0, 0)) },
     Observed,
     5000,

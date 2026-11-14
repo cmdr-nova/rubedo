@@ -1,9 +1,28 @@
-//// Request observations needed to bound a memory to the completed model call.
+//// Request identities and the observation needed to bound a memory to the
+//// completed model call. The daemon records provider request rows.
 
-import albedo/daemon/requests
 import albedo/daemon/store
-import gleam/option.{type Option}
+import gleam/dynamic/decode
+import gleam/option.{type Option, None, Some}
 import gleam/result
+import sqlight
+
+/// What makes cache analysis possible without storing requests: the request
+/// head (instructions and tools) as a hash, how many projected inputs the
+/// request carries, and a projection identity that changes exactly when
+/// compaction changes what precedes the verbatim tail: the count of original
+/// inputs the projection replaced and a hash of the replacement part. Within
+/// one projection the request is append-only, so these tell a warm prefix
+/// from a rewrite.
+pub type Prefix {
+  Prefix(
+    head_hash: String,
+    inputs: Int,
+    replaced: Option(Int),
+    projection_hash: Option(String),
+    strategy: Option(String),
+  )
+}
 
 pub type LastTurn {
   LastTurn(seq: Option(Int), head_hash: String, inputs: Int)
@@ -15,11 +34,38 @@ pub fn last_turn(
   ledger: store.Store,
   session: String,
 ) -> Result(Option(LastTurn), String) {
-  requests.last_turn(ledger, session)
-  |> result.map(fn(found) {
-    option.map(found, fn(pair) {
-      let row = pair.0
-      LastTurn(row.seq, row.head_hash, row.inputs)
-    })
+  store.snapshot(
+    ledger,
+    last_turn_in(_, session, "seq,head_hash,inputs", {
+      use seq <- decode.field(0, decode.optional(decode.int))
+      use head_hash <- decode.field(1, decode.string)
+      use inputs <- decode.field(2, decode.int)
+      decode.success(LastTurn(seq, head_hash, inputs))
+    }),
+  )
+}
+
+/// The session's latest completed turn call whose response the transcript
+/// holds, read on the caller's connection as `columns` decoded by `row`.
+/// The daemon reads its full request row through this same selection.
+pub fn last_turn_in(
+  db: sqlight.Connection,
+  session: String,
+  columns: String,
+  row: decode.Decoder(a),
+) -> Result(Option(a), String) {
+  store.rows(
+    db,
+    "SELECT "
+      <> columns
+      <> " FROM provider_requests WHERE session=? AND kind='turn' AND outcome='ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
+    [sqlight.text(session)],
+    row,
+  )
+  |> result.map(fn(rows) {
+    case rows {
+      [] -> None
+      [turn, ..] -> Some(turn)
+    }
   })
 }

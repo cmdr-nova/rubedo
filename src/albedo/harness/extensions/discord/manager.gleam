@@ -11,7 +11,6 @@ import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
-import albedo/harness/sdk/notifications as bus
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -22,6 +21,12 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
+
+/// Announces committed bot changes to clients. The manager holds
+/// `extension.Startup.invalidate`, and the service uses
+/// `extension.Daemon.invalidate`.
+pub type Invalidate =
+  fn(List(String), List(String), Bool) -> Nil
 
 pub type User {
   User(id: String, username: String)
@@ -60,6 +65,8 @@ type Live {
 type State {
   State(
     db: store.Store,
+    /// Announces committed bot changes to clients.
+    invalidate: Invalidate,
     self: Subject(Message),
     bots: Dict(String, Live),
     generation: Int,
@@ -84,11 +91,12 @@ pub fn running() -> Bool {
 
 pub fn start(
   db: store.Store,
+  invalidate: Invalidate,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
     Ok(
-      actor.initialised(State(db, self, dict.new(), 0))
+      actor.initialised(State(db, invalidate, self, dict.new(), 0))
       |> actor.returning(self)
       |> actor.selecting(
         process.new_selector()
@@ -199,14 +207,15 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 fn put(state: State, bot: String, live: Live) -> State {
   case dict.get(state.bots, bot) {
     Ok(old) if old.status == live.status -> Nil
-    _ -> changed(bot)
+    _ -> changed(state.invalidate, bot)
   }
   State(..state, bots: dict.insert(state.bots, bot, live))
 }
 
-/// Tells clients the bot list and this bot changed.
-pub fn changed(bot: String) -> Nil {
-  bus.invalidate(
+/// Tells clients the bot list and this bot changed. Call it after the change
+/// commits.
+pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
+  invalidate(
     ["/extensions/discord/bots", "/extensions/discord/bots/" <> bot],
     [],
     False,
@@ -235,7 +244,7 @@ fn reconciled(state: State) -> State {
             True -> state
             False -> {
               let _ = stop(live)
-              changed(bot)
+              changed(state.invalidate, bot)
               State(..state, bots: dict.delete(state.bots, bot))
             }
           }
@@ -466,7 +475,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
         Ok(True) -> Nil
         Ok(False) ->
           case message.is_dm {
-            True -> changed(bot)
+            True -> changed(state.invalidate, bot)
             False -> Nil
           }
         Error(reason) ->

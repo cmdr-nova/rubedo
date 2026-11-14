@@ -42,6 +42,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
@@ -273,7 +274,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       actor.continue(state)
     }
     Adopt(id) ->
-      case conversation.get(runtime.ledger(state.host), id) {
+      case stored_history.get(runtime.ledger(state.host), id) {
         Ok(info) -> actor.continue(holding(state, id, #(info, None)))
         Error(_) -> actor.continue(state)
       }
@@ -335,7 +336,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
         Ok(#(previous, _)) -> {
           // It cannot announce that it stopped; remove its own mark.
           bus.forget_running(previous.id, pid)
-          case conversation.get(runtime.ledger(state.host), previous.id) {
+          case stored_history.get(runtime.ledger(state.host), previous.id) {
             Ok(info) -> actor.continue(holding(state, info.id, #(info, None)))
             Error("session not found") ->
               actor.continue(
@@ -695,13 +696,13 @@ pub fn start(
         // provider's models can wait on its endpoint.
         agents.register(fn(op) {
           let resolve = fn(id, model) {
-            conversation.get(ledger, id)
+            stored_history.get(ledger, id)
             |> result.replace_error("session not found")
             |> result.try(child_models.resolve(host, config.home, _, model))
           }
           case op {
             agents.Models(id, intent) -> {
-              use info <- result.try(conversation.get(ledger, id))
+              use info <- result.try(stored_history.get(ledger, id))
               let choices = child_models.available(host, config.home, info)
               case intent {
                 None -> Ok(agents.AvailableModels(choices))
@@ -746,7 +747,7 @@ pub fn start(
               }
             }
             agents.Switch(caller, id, model) -> {
-              use info <- result.try(conversation.get(ledger, id))
+              use info <- result.try(stored_history.get(ledger, id))
               use #(provider, model) <- result.try(child_models.resolve_switch(
                 host,
                 config.home,
@@ -1567,7 +1568,7 @@ fn create_checked(
       use _ <- result.try(case prior {
         Some(record) if record.deleted_at != None -> Error("session_deleted")
         _ ->
-          case conversation.read_info(snapshot, id) {
+          case stored_history.read_info(snapshot, id) {
             Ok(_) -> Error("session_exists")
             Error("session not found") -> Ok(Nil)
             Error(reason) -> Error(reason)
@@ -1665,7 +1666,7 @@ fn create_checked(
         session_creation.ForkSession(source, _, _name)
         | session_creation.SideQuestionSession(source, _, _name, _) -> {
           use above <- result.try(
-            conversation.get(db, source)
+            stored_history.get(db, source)
             |> result.map_error(session_creation.failure),
           )
           Ok(
@@ -1679,7 +1680,7 @@ fn create_checked(
         }
         session_creation.ChildSession(parent, address, _name, _, _, _, effort) -> {
           use above <- result.try(
-            conversation.get(db, parent)
+            stored_history.get(db, parent)
             |> result.map_error(session_creation.failure),
           )
           use _ <- result.try(
@@ -1844,7 +1845,7 @@ fn commit_creation(
 /// retried creation of one already held keeps the session as it is.
 fn created(state: State, id: String, intent: session_creation.Intent) -> State {
   let db = runtime.ledger(state.host)
-  case dict.has_key(state.sessions, id), conversation.get(db, id) {
+  case dict.has_key(state.sessions, id), stored_history.get(db, id) {
     False, Ok(info) -> {
       let state = holding(state, id, #(info, None))
       case intent {

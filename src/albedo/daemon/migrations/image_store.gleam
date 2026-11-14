@@ -1,9 +1,8 @@
 //// Existing transcript reference and image BLOB migrations, in that order.
 
-import albedo/daemon/image_payloads
-import albedo/daemon/images
 import albedo/daemon/migrations/backup as snapshot
 import albedo/daemon/store
+import albedo/harness/sdk/images
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
@@ -145,7 +144,7 @@ fn migrate_pages(
             case migrate_row(row.1, read) {
               Keep -> Ok(count)
               Rewrite(payload, blobs) -> {
-                use _ <- result.try(image_payloads.insert(db, blobs))
+                use _ <- result.try(images.insert(db, blobs))
                 store.run(db, "UPDATE transcript SET payload=? WHERE seq=?", [
                   sqlight.blob(payload),
                   sqlight.int(row.0),

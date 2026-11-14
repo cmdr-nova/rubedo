@@ -63,7 +63,7 @@ entry on owner death. `wait` explicitly closes on wake or timeout. `close` waits
 for notifier exit and drains its wake before returning, including when a publish
 races the timeout. Close immediately when the version read settles the request.
 Handles belong to their creating process and must not be transferred. The daemon
-observation bus and `notifications.invalidate` do not implement this keyed wait
+observation bus and the `invalidate` callbacks do not implement this keyed wait
 contract. Follow the shared [commit and lifetime rules](contributing.md) when
 adding callers.
 

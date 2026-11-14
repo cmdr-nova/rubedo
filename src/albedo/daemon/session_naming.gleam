@@ -19,6 +19,7 @@ import albedo/daemon/turn
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/command
+import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
@@ -448,7 +449,7 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
   )
   let replies =
     rows
-    |> list.filter_map(conversation.read_input(ledger, _))
+    |> list.filter_map(history.read_input(ledger, _))
     |> list.filter_map(fn(in) {
       option.to_result(message_content.visible_assistant_text(in), Nil)
     })

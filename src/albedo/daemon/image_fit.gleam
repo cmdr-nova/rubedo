@@ -5,6 +5,7 @@
 //// once, in albedo-render, and the copy is appended as an image fit row (see
 //// transcript.ImageFit): loading the history swaps it in for every earlier
 //// occurrence, so the transcript alone says what each request carried.
+//// `albedo/harness/sdk/image_fit` applies fit rows when history is read.
 ////
 //// TODO: a fit is permanent, so a switch back to a looser provider keeps the
 //// copy. Fitting per edge would record the edge on the row and apply a fit
@@ -12,17 +13,14 @@
 //// ran under in the transcript.
 
 import albedo/harness/sdk/image
+import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
-import gleam/bit_array
-import gleam/crypto
-import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option
 import gleam/result
-import gleam/string
 
 @external(erlang, "albedo_render", "fit")
 fn render_fit(
@@ -41,7 +39,7 @@ pub fn needed(
     option.is_some(types.image_refusal(limits, image))
   })
   |> list.try_fold([], fn(fits, original) {
-    let source = source(original)
+    let source = image_fit.source(original)
     case list.any(fits, fn(fit: transcript.ImageFit) { fit.source == source }) {
       True -> Ok(fits)
       False -> {
@@ -77,7 +75,7 @@ pub fn needed(
 /// `input` with every image `fit` stands in for swapped for its copy.
 pub fn apply(input: types.Input, fit: transcript.ImageFit) -> types.Input {
   let swap = fn(image) {
-    case source(image) == fit.source {
+    case image_fit.source(image) == fit.source {
       True -> fit.image
       False -> image
     }
@@ -98,25 +96,11 @@ fn images(input: types.Input) -> List(types.Image) {
   }
 }
 
-/// The hash albedo_images.erl stores `image`'s payload under.
-fn source(image: types.Image) -> String {
-  case types.image_data(image) {
-    types.StoredData(hash, _, _) -> hash
-    types.InlineData(data) -> hash(data)
-  }
-}
-
 fn payload(image: types.Image) -> Result(String, Nil) {
   case types.image_data(image) {
     types.InlineData(data) -> Ok(data)
     types.StoredData(_, _, read) -> read()
   }
-}
-
-fn hash(data: String) -> String {
-  crypto.hash(crypto.Sha256, bit_array.from_string(data))
-  |> bit_array.base16_encode
-  |> string.lowercase
 }
 
 fn failed(edge: Int, reason: String) -> String {
@@ -141,40 +125,4 @@ fn note(original: types.Image, fitted: types.Image, edge: Int) -> String {
       <> int.to_string(edge)
       <> "px edge limit; the transcript keeps the original.",
   )
-}
-
-/// Later fits composed while walking durable rows backwards.
-pub opaque type Replacements {
-  Replacements(Dict(String, types.Image))
-}
-
-pub fn replacements() -> Replacements {
-  Replacements(dict.new())
-}
-
-/// Earlier fits override the same source; their copy first receives later fits.
-pub fn add(
-  replacements: Replacements,
-  fit: transcript.ImageFit,
-) -> Replacements {
-  let Replacements(images) = replacements
-  let image = dict.get(images, source(fit.image)) |> result.unwrap(fit.image)
-  Replacements(dict.insert(images, fit.source, image))
-}
-
-pub fn apply_replacements(
-  input: types.Input,
-  replacements: Replacements,
-) -> types.Input {
-  let Replacements(images) = replacements
-  let swap = fn(image) {
-    dict.get(images, source(image)) |> result.unwrap(image)
-  }
-  case input {
-    types.UserImage(text, images) ->
-      types.UserImage(text, list.map(images, swap))
-    types.ToolOutput(id, text, images) ->
-      types.ToolOutput(id, text, list.map(images, swap))
-    _ -> input
-  }
 }

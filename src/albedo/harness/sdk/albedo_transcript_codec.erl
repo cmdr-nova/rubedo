@@ -1,4 +1,4 @@
--module(albedo_conversation).
+-module(albedo_transcript_codec).
 -export([
     pack/1,
     pack_fit/3,

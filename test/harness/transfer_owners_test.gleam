@@ -25,6 +25,7 @@ import albedo/harness/extensions/work/transfer as work_transfer
 import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/history
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import albedo/transfer
@@ -211,7 +212,7 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
   graph.pending(target, "moved")
   |> should.equal(Ok([graph.Pending(51, 103, 104, "pending")]))
   // lcm.expand reads the node's range from the transcript.
-  let assert Ok(snapshot) = conversation.snapshot(target, "moved")
+  let assert Ok(snapshot) = history.snapshot(target, "moved")
   let assert Ok(#(page, _, _)) =
     tool.source_page(target, snapshot, 101, 104, "source", 0, 8000)
   should.be_true(string.contains(page, "moved row 1"))
@@ -455,7 +456,7 @@ pub fn memory_installs_into_the_destination_once_test() -> Nil {
   })
 }
 
-@external(erlang, "albedo_conversation", "pack")
+@external(erlang, "albedo_transcript_codec", "pack")
 fn pack(input: types.Input) -> BitArray
 
 @external(erlang, "erlang", "term_to_binary")

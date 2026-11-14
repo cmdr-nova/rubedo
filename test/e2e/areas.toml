@@ -461,6 +461,39 @@
   "imagegen_test.py",
   "kernel_state_test.py",
 ]
+"src/albedo/harness/sdk/transcript_codec.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+  "image_limits_test.py",
+]
+"src/albedo/harness/sdk/albedo_transcript_codec.erl" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+  "image_limits_test.py",
+]
+"src/albedo/harness/sdk/image_fit.gleam" = [
+  "context_test.py",
+  "compaction_test.py",
+  "compaction_provider_usage_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "imagegen_test.py",
+  "kernel_state_test.py",
+  "image_limits_test.py",
+]
 "src/albedo/harness/sdk/projection.gleam" = [
   "context_test.py",
   "compaction_test.py",
@@ -675,29 +708,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"src/albedo/harness/sdk/notifications.gleam" = [
-  "agents_test.py",
-  "agents_python_test.py",
-  "agents_swarm_test.py",
-  "webhooks_test.py",
-  "discord_test.py",
-  "worktrees_test.py",
-  "paperclips_test.py",
-  "schedule_test.py",
-  "links_test.py",
-  "move_test.py",
-  "move_forward_test.py",
-  "move_checklist_test.py",
-  "persistent_agent_test.py",
-  "shell_commands_test.py",
-]
 "src/albedo/harness/sdk/editor_mcp.gleam" = [
-  "acp_test.py",
-  "acp_daemon_test.py",
-  "mcp_test.py",
-  "mcp_ownership_test.py",
-]
-"src/albedo/harness/sdk/editor_overlay.gleam" = [
   "acp_test.py",
   "acp_daemon_test.py",
   "mcp_test.py",

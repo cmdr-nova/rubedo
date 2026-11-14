@@ -4,10 +4,12 @@
 //// in `images`. Loading a session therefore reads references, and a payload is
 //// read only while a request body is written (albedo_openai_transport.erl).
 //// Rows are content-addressed, so forks and repeated screenshots share one copy.
+//// Payload reads and inserts live in `albedo/harness/sdk/images`; this module
+//// keeps the schema, externalizing writes, release, and elision.
 
-import albedo/daemon/image_payloads
 import albedo/daemon/store
 import albedo/harness/kernel/cell_storage
+import albedo/harness/sdk/images as image_store
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -20,63 +22,6 @@ import sqlight
 pub const schema =
   "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
 
-/// Fetches stored payloads in separate snapshots; do not call inside a store callback.
-pub fn reader(ledger: store.Store) -> fn(String) -> Result(String, Nil) {
-  fn(hash) { store.snapshot(ledger, fn(db) { read(db, hash) }) }
-}
-
-/// Fetches a stored payload on the caller's connection.
-pub fn read(db: sqlight.Connection, hash: String) -> Result(String, Nil) {
-  // Older databases can hold TEXT rows until their startup migration completes.
-  case
-    store.rows(
-      db,
-      "SELECT data FROM images WHERE hash=? AND typeof(data)='text'",
-      [sqlight.text(hash)],
-      decode.field(0, decode.string, decode.success),
-    )
-  {
-    Ok([data]) -> Ok(data)
-    Ok([]) ->
-      case
-        store.rows(
-          db,
-          "SELECT data FROM images WHERE hash=? AND typeof(data)='blob'",
-          [sqlight.text(hash)],
-          decode.field(0, decode.bit_array, decode.success),
-        )
-      {
-        Ok([data]) -> Ok(encode_base64(data))
-        _ -> Error(Nil)
-      }
-    _ -> Error(Nil)
-  }
-}
-
-/// An image's decoded bytes. Do not call inside a store callback.
-pub fn bytes(ledger: store.Store, image: types.Image) -> Result(BitArray, Nil) {
-  case types.image_data(image) {
-    types.InlineData(data) -> decode_legacy_base64(data)
-    types.StoredData(hash: hash, ..) -> stored_bytes(ledger, hash)
-  }
-}
-
-fn stored_bytes(ledger: store.Store, hash: String) -> Result(BitArray, Nil) {
-  store.snapshot(ledger, fn(db) {
-    case
-      store.rows(
-        db,
-        "SELECT data FROM images WHERE hash=? AND typeof(data)='blob'",
-        [sqlight.text(hash)],
-        decode.field(0, decode.bit_array, decode.success),
-      )
-    {
-      Ok([data]) -> Ok(data)
-      _ -> read(db, hash) |> result.try(decode_legacy_base64)
-    }
-  })
-}
-
 /// The input with its inline images replaced by stored references, after
 /// writing their payloads. Runs inside the caller's transaction.
 pub fn externalize(
@@ -85,21 +30,8 @@ pub fn externalize(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(types.Input, String) {
   let #(stored, blobs) = split(input, read)
-  use _ <- result.try(image_payloads.insert(db, blobs))
+  use _ <- result.try(image_store.insert(db, blobs))
   Ok(stored)
-}
-
-/// Stores inline images, such as a cell's, in the caller's transaction. The
-/// returned references acquire their live reader when their row is loaded.
-pub fn store_images(
-  db: sqlight.Connection,
-  images: List(types.Image),
-) -> Result(List(types.Image), String) {
-  let #(stored, blobs) =
-    split(types.ToolOutput("", "", images), fn(_) { Error(Nil) })
-  use _ <- result.try(image_payloads.insert(db, blobs))
-  let assert types.ToolOutput(_, _, images) = stored
-  Ok(images)
 }
 
 /// Hashes the given session's rows reference, read before those rows are
@@ -279,7 +211,7 @@ fn write(
   |> result.map_error(fn(e) { e.message })
 }
 
-@external(erlang, "albedo_conversation", "elide_tool_images")
+@external(erlang, "albedo_transcript_codec", "elide_tool_images")
 fn elide_tool_images(
   payload: BitArray,
 ) -> Result(#(String, BitArray, List(String)), Nil)
@@ -302,9 +234,3 @@ fn referenced(
 
 @external(erlang, "albedo_image_codec", "hashes")
 fn hashes(payload: BitArray) -> List(String)
-
-@external(erlang, "albedo_image_codec", "encode_base64")
-fn encode_base64(data: BitArray) -> String
-
-@external(erlang, "albedo_image_codec", "decode_legacy_base64")
-fn decode_legacy_base64(data: String) -> Result(BitArray, Nil)

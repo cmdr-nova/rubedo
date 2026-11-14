@@ -1,10 +1,10 @@
 //// Interactive pseudo-terminal WebSocket attachment and lifecycle routes.
 
 import albedo/clock
-import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Message}
 import albedo/harness/runtime
+import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -125,7 +125,7 @@ fn resolve_cwd(
         Ok(session_id) if session_id != "" ->
           case registry.host(registry) {
             Ok(host) ->
-              case conversation.get(runtime.ledger(host), session_id) {
+              case history.get(runtime.ledger(host), session_id) {
                 Ok(info) -> info.cwd
                 Error(_) -> ""
               }

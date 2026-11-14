@@ -1,10 +1,10 @@
 //// Cursor-bound reads of unfinished model output. The session owns writes.
 
 import albedo/daemon/active_output
-import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/store
+import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dynamic/decode
 import gleam/http/request
@@ -132,7 +132,7 @@ pub fn content(
     use boundary <- result.try(captured_boundary(config.token, req.path, token))
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use _ <- result.try(
-      conversation.get(ledger, session_id)
+      history.get(ledger, session_id)
       |> result.map_error(fn(error) {
         case error {
           "session not found" ->

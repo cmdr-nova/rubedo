@@ -75,8 +75,14 @@ deleting the conversation.
 
 The actor exposes `rewind` and history capture operations.
 [`history.gleam`](../src/albedo/daemon/history.gleam) owns durable forks and
-rewinds. Each runs in one store transaction. Extensions that index transcript
-rows by position follow a fork or a cut through
+rewinds. Each runs in one store transaction. Read-only history folds, boundary
+snapshots, and session metadata reads live in
+[`sdk/history`](../src/albedo/harness/sdk/history.gleam), which daemon and
+extension readers share. The stored row format lives in
+[`sdk/transcript_codec`](../src/albedo/harness/sdk/transcript_codec.gleam).
+Transcript writes stay in
+[`conversation.gleam`](../src/albedo/daemon/conversation.gleam). Extensions that
+index transcript rows by position follow a fork or a cut through
 [`FollowPlugin`](plugins.md#daemon-contributions) inside that transaction. A
 follower's error rolls back the fork or rewind. Callers pass
 `runtime.followers`, which holds every declared extension's followers, enabled

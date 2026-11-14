@@ -11,6 +11,7 @@ import albedo/daemon/session_state
 import albedo/daemon/store
 import albedo/daemon/tool_results
 import albedo/harness/runtime
+import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/transcript
@@ -241,7 +242,7 @@ pub fn remember_response(
     timestamp,
     thought_ms,
     None,
-    conversation.snapshot(runtime.ledger(state.host), state.info.id),
+    history.snapshot(runtime.ledger(state.host), state.info.id),
   )
 }
 

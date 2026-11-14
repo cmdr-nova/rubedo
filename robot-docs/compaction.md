@@ -93,8 +93,9 @@ preparation after the strategy commits.
 [`images.elide_evicted`](../src/albedo/daemon/images.gleam) can replace evicted
 tool-output images with a marker while retaining their text. Unreferenced
 payloads are then released. User uploads are excluded from that cleanup. The
-same module implements age-based tool-image expiry. A transcript row or a saved
-summary does not guarantee continued access to an image payload.
+same module implements age-based tool-image expiry. Payload reads and inserts
+live in [`sdk/images`](../src/albedo/harness/sdk/images.gleam). A transcript row
+or a saved summary does not guarantee continued access to an image payload.
 
 ## Related pages
 

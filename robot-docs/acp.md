@@ -63,6 +63,13 @@ publication fails. A session that requires an absent overlay must reattach
 before using it. Overlay contents and credentials are runtime configuration and
 must be handled accordingly.
 
+Session preparation reaches the overlay through
+[`acp_overlay.resolve`](../src/albedo/daemon/acp_overlay.gleam), which the
+composition binds to `extension.Preparation.editor_overlay`. It reads the ACP
+marker first and returns `None` for a session without one, so ordinary turns do
+not load `acp_session`. Its catalogue lookup and save callbacks keep the
+revision it captured. See [MCP](mcp.md#editor-servers-over-acp).
+
 ## Related pages
 
 - [All topics](README.md)
