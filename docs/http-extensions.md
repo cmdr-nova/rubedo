@@ -33,6 +33,33 @@ committed ledger edit remains successful if notifying an agent fails.
 Secret-generating POSTs have no automatic retry after response loss. The caller
 reads the resource and explicitly rotates if the secret was lost.
 
+## Personas
+
+The
+[persona service](../extensions/personas/src/albedo_ext_personas/service.gleam)
+imports explicit Markdown files into an immutable catalog. Workspace entries
+shadow global entries with the same filename-derived ID. Discovery does not read
+source files or change existing sessions. See
+[personas](../robot-docs/personas.md) for authoring and limits.
+
+Import requires `If-None-Match: *` for a new or archived head, or the observed
+detail `If-Match` to replace an active head. Invalid input writes nothing. An
+unchanged import retains its revision. Import returns `200` and an ETag; do not
+automatically replay it after losing the response. Archive uses the exact scope
+and its observed validator, returns `204`, and preserves pinned revisions.
+Export returns standalone Markdown with included blocks flattened into its body.
+
+New and child creation can select a persona. The daemon captures its resolved
+revision before admission and commits a self-contained snapshot with the
+session. Explicit model and effort choices take precedence over persona
+defaults. Forks retain the snapshot; ordinary children do not inherit it.
+Resumes and transfers do not consult catalog heads. Responses expose bounded
+metadata separately from session names and roles. There is no live switch.
+
+Without a selected persona, legacy prompt files retain their behavior. Model
+bindings discover and select personas but do not expose catalog mutation. This
+is not a sandbox against a caller with unrestricted host database access.
+
 ## Work
 
 Work operations are scoped by the invoking workspace's linked group. The

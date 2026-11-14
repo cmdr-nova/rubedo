@@ -7,6 +7,7 @@ import albedo_sdk/input
 import albedo_sdk/kernel
 import albedo_sdk/letter
 import albedo_sdk/mail
+import albedo_sdk/personas
 import albedo_sdk/session_control
 import albedo_sdk/storage
 import albedo_sdk/web_search
@@ -34,6 +35,7 @@ pub type Context {
     session: String,
     workspace: String,
     searches: List(web_search.Provider),
+    personas: personas.Reader,
     /// The host's worktree service over this session's enabled providers
     /// (`sdk/worktree.Worktrees`). Its `remove` runs every declared
     /// extension's followers.

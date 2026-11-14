@@ -126,7 +126,7 @@ type PromptFingerprint {
 }
 
 /// Content facts for retaining an unchanged discovery observation.
-pub fn inputs(workspace: String, home: String) -> Inputs {
+pub fn inputs(workspace: String, home: String, legacy_prompts: Bool) -> Inputs {
   let instructions =
     discover_instructions(workspace, home)
     |> result.map(
@@ -134,16 +134,21 @@ pub fn inputs(workspace: String, home: String) -> Inputs {
         #(file.path, file_fingerprint.fingerprint(file.path, max_file_bytes))
       }),
     )
-  let prompts =
-    list.map(["SYSTEM.md", "APPEND_SYSTEM.md"], fn(name) {
-      #(
-        name,
-        discover_named(workspace, home, name)
-          |> result.map(
-            list.map(_, fn(file) { #(file.path, prompt_fingerprint(file.path)) }),
-          ),
-      )
-    })
+  let prompts = case legacy_prompts {
+    True ->
+      list.map(["SYSTEM.md", "APPEND_SYSTEM.md"], fn(name) {
+        #(
+          name,
+          discover_named(workspace, home, name)
+            |> result.map(
+              list.map(_, fn(file) {
+                #(file.path, prompt_fingerprint(file.path))
+              }),
+            ),
+        )
+      })
+    False -> []
+  }
   Inputs(instructions, prompts)
 }
 

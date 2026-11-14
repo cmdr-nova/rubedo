@@ -9,9 +9,11 @@ import gleam/bit_array
 
 import albedo/refusal.{type Refusal}
 import albedo/session/family
+import albedo/session/session_persona
 import albedo/storage/operations
 import albedo/usage/usage
 import albedo_model as types
+import albedo_sdk/personas
 import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/list
@@ -50,6 +52,7 @@ pub type Configuration {
     family: family.Facts,
     preferences: Preferences,
     selection: Selection,
+    persona: Option(personas.Metadata),
   )
 }
 
@@ -524,6 +527,7 @@ pub fn read_in(
 ) -> Result(Configuration, String) {
   use family <- result.try(family.capture_in(db, id))
   use selection <- result.try(selection_in(db, id))
+  use persona <- result.try(session_persona.read_metadata_in(db, id))
   session_configuration_sql.read_in(db: db, id: id)
   |> result.map(
     list.map(_, fn(row) {
@@ -556,6 +560,7 @@ pub fn read_in(
         family,
         Preferences(pinned, pin_order, archived, opens),
         selection,
+        persona,
       )
     }),
   )

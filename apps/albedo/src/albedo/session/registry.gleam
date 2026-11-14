@@ -11,6 +11,7 @@ import albedo_sdk/family as families
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
 import albedo_sdk/oauth_flows
+import albedo_sdk/personas
 import albedo_sdk/session_control as agents
 import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info
@@ -107,6 +108,13 @@ fn sweep_interval(config: Config) -> Int {
   int.clamp(int.min(config.idle_ms, config.unload_ms) / 4, 250, 60_000)
 }
 
+pub type CreationSelection {
+  CreationSelection(
+    persona: Option(personas.Definition),
+    model: Option(child_models.Choice),
+  )
+}
+
 pub type Message {
   /// A session under a client-chosen id. A child carries the provider and
   /// model its creator resolved (see `child_models`), so the registry never
@@ -114,7 +122,7 @@ pub type Message {
   CreateIdentified(
     String,
     session_creation.Intent,
-    Option(child_models.Choice),
+    Result(CreationSelection, Refusal),
     Subject(Result(Creating, Refusal)),
   )
   /// The caller committed this creation; hold the session it made.
@@ -925,8 +933,8 @@ pub fn start(
                 agents.RestartedKernel(session.kernel_restart_json(report))
               })
             }
-            agents.Spawn(parent, _, _, model, _, _, _, intent) -> {
-              let choice = resolve(parent, model)
+            agents.Spawn(parent, _, _, model, _, _, _, intent, persona) -> {
+              let choice = resolve(parent, persona_model(model, persona))
               let checked = case choice, intent {
                 Ok(#(provider, selected)), Some("daybreak_blue") ->
                   case
@@ -957,10 +965,10 @@ pub fn start(
               actor.call(self, 60_000, AgentOp(op, Some(checked), _))
               |> result.try(run_agent_plan(self, _))
             }
-            agents.Start(caller, _, _, model, _, _, _) ->
+            agents.Start(caller, _, _, model, _, _, _, persona) ->
               actor.call(self, 60_000, AgentOp(
                 op,
-                Some(resolve(caller, model)),
+                Some(resolve(caller, persona_model(model, persona))),
                 _,
               ))
               |> result.try(run_agent_plan(self, _))
@@ -1279,6 +1287,26 @@ fn activate(
   }
 }
 
+fn persona_model(
+  model: String,
+  persona: Option(personas.Definition),
+) -> String {
+  case string.trim(model) {
+    "" -> option.then(persona, fn(value) { value.model }) |> option.unwrap("")
+    _ -> model
+  }
+}
+
+fn persona_effort(
+  requested: Option(String),
+  persona: Option(personas.Definition),
+) -> Option(String) {
+  case requested {
+    Some(_) -> requested
+    None -> option.then(persona, fn(value) { value.effort })
+  }
+}
+
 /// A root peer, owned by its starter and handed a request as its first letter.
 fn create_peer(
   state: State,
@@ -1289,6 +1317,7 @@ fn create_peer(
   cwd: String,
   role: String,
   requested_effort: Option(String),
+  persona: Option(personas.Definition),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
   use #(cached, _) <- result.try(
@@ -1313,7 +1342,10 @@ fn create_peer(
       provider.name,
       selected_model,
     )
-  use effort <- result.try(agent_effort(efforts, requested_effort))
+  use effort <- result.try(agent_effort(
+    efforts,
+    persona_effort(requested_effort, persona),
+  ))
   use _ <- result.try(
     session_provider.validate_effort(
       state.host,
@@ -1342,7 +1374,8 @@ fn create_peer(
   Ok(CreateAgent(
     commit: fn() {
       use _ <- result.try(
-        conversation.create_peer(db, info, caller, role) |> refusal.storage,
+        conversation.create_peer(db, info, caller, role, persona)
+        |> refusal.storage,
       )
       Ok(#(info, None))
     },
@@ -1366,6 +1399,7 @@ fn create_child(
   choice: child_models.Choice,
   requested_effort: Option(String),
   cyber_access: Option(String),
+  persona: Option(personas.Definition),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
   use _ <- result.try(
@@ -1392,7 +1426,10 @@ fn create_child(
       provider.name,
       selected_model,
     )
-  use effort <- result.try(agent_effort(efforts, requested_effort))
+  use effort <- result.try(agent_effort(
+    efforts,
+    persona_effort(requested_effort, persona),
+  ))
   use _ <- result.try(
     session_provider.validate_effort(
       state.host,
@@ -1419,7 +1456,7 @@ fn create_child(
     )
   Ok(CreateAgent(
     commit: fn() {
-      conversation.create_child(db, info, parent, name, verifier)
+      conversation.create_child(db, info, parent, name, verifier, persona)
       |> result.map(fn(created) { #(created.0, Some(created.1)) })
     },
     // The letter is durable, so a failed hand-off is the dispatcher's.
@@ -1551,7 +1588,7 @@ fn agent_op(
     }
   }
   case op {
-    agents.Spawn(parent, name, task, _, effort, cwd, verifier, intent) -> #(
+    agents.Spawn(parent, name, task, _, effort, cwd, verifier, intent, persona) -> #(
       state,
       create_child(
         state,
@@ -1563,11 +1600,12 @@ fn agent_op(
         choice,
         effort,
         intent,
+        persona,
       ),
     )
-    agents.Start(caller, task, name, _, cwd, role, effort) -> #(
+    agents.Start(caller, task, name, _, cwd, role, effort, persona) -> #(
       state,
-      create_peer(state, caller, task, name, choice, cwd, role, effort),
+      create_peer(state, caller, task, name, choice, cwd, role, effort, persona),
     )
     agents.Running(id) -> #(
       state,
@@ -1650,7 +1688,7 @@ fn create_identified(
   state: State,
   id: String,
   intent: session_creation.Intent,
-  choice: Option(child_models.Choice),
+  choice: Result(CreationSelection, Refusal),
 ) -> Creating {
   let db = runtime.ledger(state.host)
   let submitted = session_creation.encode(intent) |> json.to_string
@@ -1680,7 +1718,7 @@ fn create_checked(
   db: store.Store,
   id: String,
   intent: session_creation.Intent,
-  choice: Option(child_models.Choice),
+  choice: Result(CreationSelection, Refusal),
   submitted: String,
   operation: operations.Request,
 ) -> Creating {
@@ -1708,142 +1746,174 @@ fn create_checked(
     Error(reason) -> Decided(Error(reason))
     Ok(Some(receipt)) -> Decided(Ok(receipt))
     Ok(None) -> {
-      let prepared = case intent {
-        session_creation.NewSession(
-          workspace,
-          _name,
-          provider_name,
-          model,
-          effort,
-          _,
-          cyber_access,
-        ) -> {
-          use workspace <- result.try(
-            locations.workspace(workspace)
-            |> result.map_error(refusal.workspace),
-          )
-          use provider <- result.try({
-            case provider_name {
-              Some(name) -> {
-                use profiles <- result.try(
-                  configuration.profiles(state.config.home)
-                  |> result.map_error(refusal.ProviderUnconfigured),
-                )
-                case
-                  list.find(profiles, fn(profile) {
-                    case profile {
-                      Ok(provider) -> provider.name == name
-                      Error(#(id, _)) -> id == name
-                    }
-                  })
-                {
-                  Ok(Ok(provider)) -> Ok(provider)
-                  Ok(Error(#(_, reason))) ->
-                    Error(refusal.ProviderUnconfigured(reason))
-                  Error(_) -> Error(refusal.ProviderProfileUnknown)
-                }
-              }
-              None ->
-                configuration.active(state.config.home)
-                |> result.map_error(refusal.ProviderUnconfigured)
-            }
-          })
-          let model = option.unwrap(model, provider.model)
-          use effort <- result.try(selected_effort(
-            state,
-            provider.name,
+      let prepared = {
+        use selected <- result.try(choice)
+        let persona = selected.persona
+        let choice = selected.model
+        let outcome = case intent {
+          session_creation.NewSession(
+            workspace,
+            _name,
+            provider_name,
             model,
             effort,
-          ))
-          Ok(session_info.Info(
-            id,
-            "new session",
-            location.to_string(workspace),
-            provider.name,
-            model,
-            provider.protocol,
-            session_info.Idle,
-            None,
-            effort,
-            False,
+            _,
             cyber_access,
-          ))
-        }
-        session_creation.AcpSession(workspace, _, _) -> {
-          use workspace <- result.try(
-            locations.workspace(workspace)
-            |> result.map_error(refusal.workspace),
-          )
-          use provider <- result.try(
-            configuration.active(state.config.home)
-            |> result.map_error(refusal.ProviderUnconfigured),
-          )
-          use effort <- result.try(selected_effort(
-            state,
-            provider.name,
-            provider.model,
-            None,
-          ))
-          Ok(session_info.Info(
-            id,
-            "new session",
-            location.to_string(workspace),
-            provider.name,
-            provider.model,
-            provider.protocol,
-            session_info.Idle,
-            None,
+            _persona,
+          ) -> {
+            use workspace <- result.try(
+              locations.workspace(workspace)
+              |> result.map_error(refusal.workspace),
+            )
+            use provider <- result.try({
+              case choice {
+                Some(Ok(#(provider, _))) -> Ok(provider)
+                Some(Error(reason)) -> Error(reason)
+                None ->
+                  case provider_name {
+                    Some(name) -> {
+                      use profiles <- result.try(
+                        configuration.profiles(state.config.home)
+                        |> result.map_error(refusal.ProviderUnconfigured),
+                      )
+                      case
+                        list.find(profiles, fn(profile) {
+                          case profile {
+                            Ok(provider) -> provider.name == name
+                            Error(#(id, _)) -> id == name
+                          }
+                        })
+                      {
+                        Ok(Ok(provider)) -> Ok(provider)
+                        Ok(Error(#(_, reason))) ->
+                          Error(refusal.ProviderUnconfigured(reason))
+                        Error(_) -> Error(refusal.ProviderProfileUnknown)
+                      }
+                    }
+                    None ->
+                      configuration.active(state.config.home)
+                      |> result.map_error(refusal.ProviderUnconfigured)
+                  }
+              }
+            })
+            use #(provider, model) <- result.try(case choice {
+              Some(choice) -> choice
+              None -> Ok(#(provider, option.unwrap(model, provider.model)))
+            })
+            let effort = persona_effort(effort, persona)
+            use effort <- result.try(selected_effort(
+              state,
+              provider.name,
+              model,
+              effort,
+            ))
+            Ok(session_info.Info(
+              id,
+              "new session",
+              location.to_string(workspace),
+              provider.name,
+              model,
+              provider.protocol,
+              session_info.Idle,
+              None,
+              effort,
+              False,
+              cyber_access,
+            ))
+          }
+          session_creation.AcpSession(workspace, _, _) -> {
+            use workspace <- result.try(
+              locations.workspace(workspace)
+              |> result.map_error(refusal.workspace),
+            )
+            use provider <- result.try(
+              configuration.active(state.config.home)
+              |> result.map_error(refusal.ProviderUnconfigured),
+            )
+            use effort <- result.try(selected_effort(
+              state,
+              provider.name,
+              provider.model,
+              None,
+            ))
+            Ok(session_info.Info(
+              id,
+              "new session",
+              location.to_string(workspace),
+              provider.name,
+              provider.model,
+              provider.protocol,
+              session_info.Idle,
+              None,
+              effort,
+              False,
+              None,
+            ))
+          }
+          session_creation.ForkSession(source, _, _name)
+          | session_creation.SideQuestionSession(source, _, _name, _) -> {
+            use above <- result.try(session_lookup.info(
+              storage.host(db),
+              source,
+            ))
+            Ok(
+              session_info.Info(
+                ..above,
+                id: id,
+                stage: session_info.Idle,
+                last_assistant_at: None,
+              ),
+            )
+          }
+          session_creation.ChildSession(
+            parent,
+            address,
+            _name,
+            _,
+            _,
+            _,
             effort,
-            False,
-            None,
-          ))
+            _,
+          ) -> {
+            use above <- result.try(session_lookup.info(
+              storage.host(db),
+              parent,
+            ))
+            use _ <- result.try(
+              families.valid_name(address)
+              |> result.map_error(fn(failure) {
+                refusal.ChildAddressInvalid(families.name_text(failure))
+              }),
+            )
+            use #(provider, model) <- result.try(option.unwrap(
+              choice,
+              Error(refusal.Unavailable("the model choice was not resolved")),
+            ))
+            let effort = persona_effort(effort, persona)
+            use effort <- result.try(selected_effort(
+              state,
+              provider.name,
+              model,
+              effort,
+            ))
+            Ok(
+              session_info.Info(
+                ..above,
+                id: id,
+                title: address,
+                provider: provider.name,
+                model: model,
+                protocol: provider.protocol,
+                stage: session_info.Idle,
+                last_assistant_at: None,
+                effort: effort,
+                fast: False,
+                cyber_access: None,
+              ),
+            )
+          }
         }
-        session_creation.ForkSession(source, _, _name)
-        | session_creation.SideQuestionSession(source, _, _name, _) -> {
-          use above <- result.try(session_lookup.info(storage.host(db), source))
-          Ok(
-            session_info.Info(
-              ..above,
-              id: id,
-              stage: session_info.Idle,
-              last_assistant_at: None,
-            ),
-          )
-        }
-        session_creation.ChildSession(parent, address, _name, _, _, _, effort) -> {
-          use above <- result.try(session_lookup.info(storage.host(db), parent))
-          use _ <- result.try(
-            families.valid_name(address)
-            |> result.map_error(fn(failure) {
-              refusal.ChildAddressInvalid(families.name_text(failure))
-            }),
-          )
-          use #(provider, model) <- result.try(option.unwrap(
-            choice,
-            Error(refusal.Unavailable("the model choice was not resolved")),
-          ))
-          use effort <- result.try(selected_effort(
-            state,
-            provider.name,
-            model,
-            effort,
-          ))
-          Ok(
-            session_info.Info(
-              ..above,
-              id: id,
-              title: address,
-              provider: provider.name,
-              model: model,
-              protocol: provider.protocol,
-              stage: session_info.Idle,
-              last_assistant_at: None,
-              effort: effort,
-              fast: False,
-              cyber_access: None,
-            ),
-          )
-        }
+        result.map(outcome, fn(info) { #(info, persona) })
       }
       case prepared {
         Error(reason) ->
@@ -1855,17 +1925,18 @@ fn create_checked(
             )
             |> result.map(fn(receipt) { #(receipt, False) })
           })
-        Ok(info) -> {
+        Ok(#(info, persona)) -> {
           let resolved = conversation.resolved_creation(info)
           let name = case intent {
-            session_creation.NewSession(_, name, _, _, _, _, _)
+            session_creation.NewSession(_, name, _, _, _, _, _, _)
             | session_creation.ForkSession(_, _, name)
             | session_creation.SideQuestionSession(_, _, name, _) -> name
-            session_creation.ChildSession(_, _, name, _, _, _, _) -> Some(name)
+            session_creation.ChildSession(_, _, name, _, _, _, _, _) ->
+              Some(name)
             session_creation.AcpSession(..) -> None
           }
           let creation =
-            conversation.Creation(operation, submitted, resolved, name)
+            conversation.Creation(operation, submitted, resolved, name, persona)
           Commit(fn() {
             commit_creation(
               db,
@@ -1929,7 +2000,7 @@ fn commit_creation(
         history.ForkCreation(source, id, checkpoint, creation, []),
       )
     }
-    session_creation.ChildSession(parent, address, _, input_id, task, _, _) -> {
+    session_creation.ChildSession(parent, address, _, input_id, task, _, _, _) -> {
       let letter =
         mail_value.Letter(
           input_id,
@@ -1990,7 +2061,7 @@ fn created(state: State, id: String, intent: session_creation.Intent) -> State {
     False, Ok(info) -> {
       let state = holding(state, id, #(info, None))
       case intent {
-        session_creation.ChildSession(parent, _, _, input_id, task, _, _) -> {
+        session_creation.ChildSession(parent, _, _, input_id, task, _, _, _) -> {
           case families.get(storage.host(db), id) {
             Ok(Some(member)) -> bus.spawned(member)
             _ -> Nil
@@ -2164,7 +2235,7 @@ pub fn create_session_identified(
   registry: Subject(Message),
   id: String,
   creation: session_creation.Intent,
-  choice: Option(child_models.Choice),
+  choice: Result(CreationSelection, Refusal),
 ) -> Result(operations.Receipt, Refusal) {
   use creating <- result.try(
     call(registry, CreateIdentified(id, creation, choice, _)),

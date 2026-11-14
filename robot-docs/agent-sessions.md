@@ -24,8 +24,8 @@ session. See [session attachment](sessions.md).
 The [Python binding](../python/albedo_plugins/agents.py) exposes `agents.start`
 for a root peer and `agents.self.spawn` for a child. Both return an `Agent`
 handle. Spawn also accepts a verifier and cyber access choice. The host rejects
-an empty task or model, validates the name, and limits the verifier to 4096
-Unicode scalars.
+an empty task, requires a model or persona, validates the name, and limits the
+verifier to 4096 Unicode scalars.
 [`dispatch`](../extensions/agents/src/albedo_ext_agents/extension.gleam) passes
 the request to the daemon.
 [Conversation storage](../apps/albedo/src/albedo/history/conversation.gleam)
@@ -36,6 +36,22 @@ A task that cannot be posted leaves the peer started and idle.
 handles the requested workspace before starting an agent. A workspace and its
 files are shared resources unless the chosen worktree gives the agent a separate
 directory.
+
+## Personas
+
+`await agents.personas()` returns bounded metadata for personas visible to the
+caller's workspace. Project entries shadow global entries with the same ID. Pass
+`persona="slug"` to `agents.self.spawn` or `agents.start`; with a persona, the
+model may be omitted. An explicit model or effort overrides the persona's
+default, followed by the ordinary creation fallback.
+
+For a root peer, lookup uses the requested `cwd`, or the caller's workspace when
+omitted. A fresh or existing worktree uses that same base workspace, not its
+checkout directory. Lookup happens before worktree allocation. Unknown IDs are
+refused. Children do not inherit their parent's persona. Creation pins the
+selected revision; handles expose its metadata as `persona` or `None`. Roles
+remain descriptive metadata. See [persona contracts](personas.md) and
+[the Python binding](../python/albedo_plugins/agents.py).
 
 ## Relationships and operations
 

@@ -6,6 +6,7 @@
 //// typed functions below with that `Control` and never send `Op` values
 //// themselves.
 
+import albedo_sdk/personas
 import albedo_sdk/session_identity
 import albedo_sdk/session_info
 import gleam/json
@@ -26,6 +27,7 @@ pub type Op {
     cwd: String,
     verifier: String,
     cyber_access: Option(String),
+    persona: Option(personas.Definition),
   )
   /// Start a root peer owned by the caller.
   Start(
@@ -36,6 +38,7 @@ pub type Op {
     cwd: String,
     role: String,
     effort: Option(String),
+    persona: Option(personas.Definition),
   )
   /// Switch an owned session at its next model request.
   Switch(caller: String, session: String, model: String)
@@ -79,6 +82,7 @@ pub type Child {
     cwd: String,
     verifier: String,
     cyber_access: Option(String),
+    persona: Option(personas.Definition),
   )
 }
 
@@ -91,6 +95,7 @@ pub type Peer {
     cwd: String,
     role: String,
     effort: Option(String),
+    persona: Option(personas.Definition),
   )
 }
 
@@ -111,6 +116,7 @@ pub fn spawn(
       child.cwd,
       child.verifier,
       child.cyber_access,
+      child.persona,
     )),
   )
   case reply {
@@ -134,6 +140,7 @@ pub fn start(
       peer.cwd,
       peer.role,
       peer.effort,
+      peer.persona,
     )),
   )
   case reply {

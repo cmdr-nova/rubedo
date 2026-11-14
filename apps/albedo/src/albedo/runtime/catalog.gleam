@@ -7,6 +7,7 @@ import albedo/generated/sql/runtime/catalog_sql
 import albedo/history/conversation
 import albedo/refusal
 import albedo/session/session_configuration
+import albedo/session/session_persona
 import albedo/settings/capability_preferences
 import albedo/settings/composition
 import albedo/workspace/instruction_files
@@ -20,6 +21,7 @@ import albedo_sdk/capabilities
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/links
+import albedo_sdk/personas
 import albedo_sdk/settings_store
 import albedo_sdk/skills/catalog as skills
 import albedo_sdk/skills/files as skill_files
@@ -143,6 +145,7 @@ pub fn inputs(
       project_files.observed(choices.0) |> option.unwrap(""),
       instruction_files.home(),
       skills.native_builtin(),
+      choices.3 == None,
     )
     |> failed,
   )
@@ -185,15 +188,26 @@ fn link_group(
 fn saved_choices(
   inventory: Inventory,
   id: String,
-) -> Result(#(String, Int, List(#(String, String, String, Bool))), Failure) {
+) -> Result(
+  #(
+    String,
+    Int,
+    List(#(String, String, String, Bool)),
+    Option(personas.Metadata),
+  ),
+  Failure,
+) {
   store.snapshot(inventory.ledger, fn(db) {
     use config <- result.try(
       catalog_sql.session_config_revision(db:, id:)
       |> failed
       |> albedo_sqlite.first(missing: SessionMissing),
     )
-    use choices <- result.map(
+    use choices <- result.try(
       session_configuration.choices_in(db, id) |> failed,
+    )
+    use persona <- result.map(
+      session_persona.read_metadata_in(db, id) |> failed,
     )
     #(
       config.cwd,
@@ -201,6 +215,7 @@ fn saved_choices(
       list.map(choices, fn(choice) {
         #(choice.kind, choice.candidate, choice.preference_key, choice.enabled)
       }),
+      persona,
     )
   })
 }
@@ -247,13 +262,14 @@ fn walk_sources(
   workspace: String,
   sources_home: String,
   builtin: String,
+  legacy_prompts: Bool,
 ) -> Result(#(String, String), String) {
   use saved <- result.try(saved_documents(home))
   use saved <- result.try(saved |> result.replace_error(unavailable))
   albedo_protect.attempt(fn() {
     let files = #(
       skill_files.inputs(workspace, sources_home, builtin),
-      instruction_files.inputs(workspace, sources_home),
+      instruction_files.inputs(workspace, sources_home, legacy_prompts),
     )
     let section = fn(file, key) {
       list.key_find(saved, file)

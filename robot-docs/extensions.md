@@ -46,6 +46,10 @@ A quarantined extension appears in summaries with its reason and no
 capabilities. See
 [selection.gleam](../apps/albedo/src/albedo/composition/selection.gleam).
 
+The built-in [personas extension](personas.md) is enabled by default. It owns
+explicit import, export, and catalog lifecycle. Shared typed catalog and pinned
+snapshot access live in the SDK so core does not import extension internals.
+
 ## External extensions in Nix builds
 
 Publish the extension as a Nix package from its own flake, for example as

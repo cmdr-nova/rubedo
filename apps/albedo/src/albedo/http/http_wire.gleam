@@ -24,6 +24,7 @@ import albedo_model as types
 import albedo_model/size
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
+import albedo_sdk/personas
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -61,6 +62,10 @@ pub fn summary_fields(capture: session.Capture) -> List(#(String, json.Json)) {
       json.string(session_configuration.display_name(capture.configuration)),
     ),
     #("automatic_name", json.string(capture.automatic_name)),
+    #(
+      "persona",
+      json.nullable(capture.configuration.persona, personas.encode_metadata),
+    ),
     #("workspace", json.string(capture.info.cwd)),
     #(
       "location",
@@ -174,6 +179,10 @@ pub fn summary(
       json.string(session_configuration.display_name(durable.configuration)),
     ),
     #("automatic_name", json.string(durable.automatic_name)),
+    #(
+      "persona",
+      json.nullable(durable.configuration.persona, personas.encode_metadata),
+    ),
     #("workspace", json.string(info.cwd)),
     #(
       "location",

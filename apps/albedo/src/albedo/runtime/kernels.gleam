@@ -96,6 +96,7 @@ pub fn kernel_routes(
       id,
       workspace,
       extension.searches(composition.extensions(composed)),
+      extension.persona_catalog(owner, composition.extensions(composed)),
       worktree.capability(
         extension.worktree_providers(composition.extensions(composed)),
         followers,

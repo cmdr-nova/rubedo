@@ -22,6 +22,7 @@ pub type Intent {
     /// The window this session compacts against, instead of the model's.
     context_window: Option(Int),
     cyber_access: Option(String),
+    persona: Option(String),
   )
   ForkSession(
     source_session_id: String,
@@ -42,6 +43,7 @@ pub type Intent {
     task: String,
     model: Option(String),
     effort: Option(String),
+    persona: Option(String),
   )
   /// An editor's session over ACP. The servers carry literal secrets and
   /// never reach the encoded intent; their identities do.
@@ -57,7 +59,16 @@ pub type Intent {
 /// this representation affects retries of previously recorded decisions.
 pub fn encode(intent: Intent) -> json.Json {
   json.object(case intent {
-    NewSession(workspace, name, provider, model, effort, window, cyber_access) ->
+    NewSession(
+      workspace,
+      name,
+      provider,
+      model,
+      effort,
+      window,
+      cyber_access,
+      persona,
+    ) ->
       list.flatten([
         [
           #("kind", json.string("new")),
@@ -76,6 +87,11 @@ pub fn encode(intent: Intent) -> json.Json {
           Some(tokens) -> [#("context_window", json.int(tokens))]
           None -> []
         },
+        // Absent unless selected, preserving fingerprints of older requests.
+        case persona {
+          Some(id) -> [#("persona", json.string(id))]
+          None -> []
+        },
       ])
     ForkSession(source, checkpoint, name) -> [
       #("kind", json.string("fork")),
@@ -89,16 +105,23 @@ pub fn encode(intent: Intent) -> json.Json {
       #("side_question_id", json.string(question)),
       #("name", json.nullable(name, json.string)),
     ]
-    ChildSession(parent, address, name, input_id, task, model, effort) -> [
-      #("kind", json.string("child")),
-      #("parent_id", json.string(parent)),
-      #("address", json.string(address)),
-      #("name", json.string(name)),
-      #("initial_input_id", json.string(input_id)),
-      #("task", json.string(task)),
-      #("model", json.nullable(model, json.string)),
-      #("effort", json.nullable(effort, json.string)),
-    ]
+    ChildSession(parent, address, name, input_id, task, model, effort, persona) ->
+      list.append(
+        [
+          #("kind", json.string("child")),
+          #("parent_id", json.string(parent)),
+          #("address", json.string(address)),
+          #("name", json.string(name)),
+          #("initial_input_id", json.string(input_id)),
+          #("task", json.string(task)),
+          #("model", json.nullable(model, json.string)),
+          #("effort", json.nullable(effort, json.string)),
+        ],
+        case persona {
+          Some(id) -> [#("persona", json.string(id))]
+          None -> []
+        },
+      )
     AcpSession(workspace, _, identities) -> [
       #("kind", json.string("acp")),
       #("workspace", json.string(workspace)),

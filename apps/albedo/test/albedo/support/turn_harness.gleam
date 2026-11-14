@@ -474,6 +474,7 @@ pub fn child(harness: Harness, name: String) -> String {
       harness.id,
       name,
       "",
+      None,
     )
   id
 }

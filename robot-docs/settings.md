@@ -156,6 +156,19 @@ level was selected by the user or an older client. See
 [reasoning defaults](models.md#reasoning-defaults) for profile precedence,
 provider resolution, and legacy null behavior.
 
+The session's read-only `persona` is null or bounded imported metadata. New and
+child creation can select a slug. Explicit model and effort choices override
+persona defaults; supported-effort validation still applies. A child without a
+selection does not inherit its parent's persona.
+
+There is no live persona switch. Forks retain the exact revision after catalog
+replacement or archive. Creation and fork transactions save a self-contained
+`persona_snapshot` and separate `persona_metadata` on the session row. Transfers
+carry both without consulting the destination catalog.
+[`Core session persona`](../apps/albedo/src/albedo/session/session_persona.gleam)
+owns snapshot binding, copying, and reads. See [personas](personas.md) and
+[selected-persona context](context.md#selected-personas).
+
 ## Persistence and recovery
 
 [`sdk/settings_store`](../packages/albedo_sdk/src/albedo_sdk/settings_store.gleam)

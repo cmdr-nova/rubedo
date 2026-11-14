@@ -30,6 +30,8 @@ ALTER TABLE sessions ADD COLUMN fast INTEGER NOT NULL DEFAULT 0 CHECK(fast IN (0
 ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN started_by TEXT;
 ALTER TABLE sessions ADD COLUMN peer_closed_at INTEGER;
+ALTER TABLE sessions ADD COLUMN persona_snapshot TEXT;
+ALTER TABLE sessions ADD COLUMN persona_metadata TEXT;
 ALTER TABLE sessions ADD COLUMN pending_switch_caller TEXT;
 ALTER TABLE sessions ADD COLUMN pending_switch_provider TEXT;
 ALTER TABLE sessions ADD COLUMN pending_switch_model TEXT;

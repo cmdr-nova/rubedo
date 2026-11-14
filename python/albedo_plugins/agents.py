@@ -52,7 +52,7 @@ class Agent:
     were not looked up. `cwd`, `model`, `last_active` (unix seconds of its
     last answer), and `matches` are set only on snapshots from sessions().
     `worktree` is the Worktree the agent runs in, or None; closing the agent
-    never removes it.
+    never removes it. `persona` is the pinned persona metadata, or None.
     `running=False` does not rule out a task waiting for kernel preparation."""
 
     id: str
@@ -68,14 +68,16 @@ class Agent:
     last_active: int | None = None
     matches: list[dict] | None = field(default=None, compare=False)
     worktree: Worktree | None = None
+    persona: Record | None = field(default=None, compare=False)
 
     async def spawn(
         self,
         task: str,
         *,
         name: str,
-        model: str,
+        model: str | None = None,
         effort: str | None = None,
+        persona: str | None = None,
         deliverable: str | None = None,
         evidence_bar: str | None = None,
         falsifier: str | None = None,
@@ -84,20 +86,26 @@ class Agent:
         worktree: Worktree | bool = False,
     ) -> "Agent":
         """Start a child with `task`. Returns at once; its answer comes as mail.
+        Choose a model or imported persona; an explicit model overrides its default.
         `worktree=True` runs it in a fresh worktree of your repository, a
         Worktree runs it in that one; see child.worktree."""
         if self.id != agents.self.id:
             raise PermissionError(
                 "only agents.self.spawn(...) starts children: you spawn your own"
             )
-        for label, value in (("task", task), ("name", name), ("model", model)):
+        selection = _selection(model, persona)
+        for label, value in (("task", task), ("name", name)):
             if not isinstance(value, str) or not value.strip():
                 raise TypeError(f"{label} must be a non-empty str")
         if effort is not None and (not isinstance(effort, str) or not effort.strip()):
             raise TypeError("effort must be a non-empty str")
         # The flag dies with the kernel a rest replaces, so a model from the
         # list still spawns.
-        if not _models_seen and not _listed(model, await _offered()):
+        if (
+            model is not None
+            and not _models_seen
+            and not _listed(model, await _offered())
+        ):
             raise RuntimeError(
                 "call await agents.models() first and pick a model from it"
             )
@@ -113,7 +121,7 @@ class Agent:
             falsifier=falsifier,
             verifier=verifier,
         )
-        payload: dict[str, object] = {"task": brief, "name": name, "model": model}
+        payload: dict[str, object] = {"task": brief, "name": name, **selection}
         if effort is not None:
             payload["effort"] = effort.strip().lower()
         if verifier is not None:
@@ -269,7 +277,22 @@ def _agent(raw: dict) -> Agent:
         last_active=raw.get("last_active"),
         matches=raw.get("matches"),
         worktree=_worktree(wt) if isinstance(wt := raw.get("worktree"), dict) else None,
+        persona=Record(value)
+        if isinstance(value := raw.get("persona"), dict)
+        else None,
     )
+
+
+def _selection(model: str | None, persona: str | None) -> dict[str, object]:
+    if model is None and persona is None:
+        raise TypeError("provide a model or persona")
+    for label, value in (("model", model), ("persona", persona)):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise TypeError(f"{label} must be a non-empty str")
+    selected: dict[str, object] = {"model": model or ""}
+    if persona is not None:
+        selected["persona"] = persona
+    return selected
 
 
 def _worktree_arg(worktree: object) -> str | bool | None:
@@ -365,30 +388,37 @@ class Agents:
         _models_seen = True
         return await _offered(cyber_access)
 
+    async def personas(self) -> list[Record]:
+        """Available persona metadata in this workspace, with project overrides."""
+        return [
+            Record(item) for item in cast(list[dict], await host("agents.personas", {}))
+        ]
+
     async def start(
         self,
         task: str,
         name: str,
-        model: str,
+        model: str | None = None,
         *,
+        persona: str | None = None,
         cwd: str | None = None,
         role: str | None = None,
         worktree: Worktree | bool = False,
         effort: str | None = None,
     ) -> "Agent":
         """Start a root peer owned by this session; its first letter is a request.
+        Choose a model or imported persona; an explicit model overrides its default.
         `worktree=True` runs it in a fresh worktree of the repository at `cwd`
         (default yours), a Worktree runs it in that one."""
-        if not all(
-            isinstance(value, str) and value.strip() for value in (task, name, model)
-        ):
-            raise TypeError("task, name, and model must be non-empty strings")
+        selection = _selection(model, persona)
+        if not all(isinstance(value, str) and value.strip() for value in (task, name)):
+            raise TypeError("task and name must be non-empty strings")
         if effort is not None and (not isinstance(effort, str) or not effort.strip()):
             raise TypeError("effort must be a non-empty str")
         payload: dict[str, object] = {
             "task": task,
             "name": name,
-            "model": model,
+            **selection,
             "cwd": _directory(cwd),
             "role": role or "",
         }

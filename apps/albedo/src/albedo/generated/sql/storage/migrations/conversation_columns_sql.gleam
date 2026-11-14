@@ -155,6 +155,14 @@ pub fn upgrade_sessions(
           "ALTER TABLE sessions ADD COLUMN peer_closed_at INTEGER;",
         ),
         #(
+          "persona_snapshot",
+          "ALTER TABLE sessions ADD COLUMN persona_snapshot TEXT;",
+        ),
+        #(
+          "persona_metadata",
+          "ALTER TABLE sessions ADD COLUMN persona_metadata TEXT;",
+        ),
+        #(
           "pending_switch_caller",
           "ALTER TABLE sessions ADD COLUMN pending_switch_caller TEXT;",
         ),

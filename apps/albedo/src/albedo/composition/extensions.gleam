@@ -39,6 +39,7 @@ import albedo_ext_opencode_zen
 import albedo_ext_paperclips
 import albedo_ext_perplexity
 import albedo_ext_persistent_agent
+import albedo_ext_personas
 import albedo_ext_photon
 import albedo_ext_proxy
 import albedo_ext_remote
@@ -180,6 +181,7 @@ pub fn declared() -> Config {
     albedo_ext_git.extension(),
     albedo_ext_worktrees.extension(),
     albedo_ext_agents.extension(),
+    albedo_ext_personas.extension(),
     albedo_ext_schedule.extension(),
     albedo_ext_paperclips.extension(),
     albedo_ext_checklist.extension(),
@@ -243,8 +245,8 @@ pub fn declared() -> Config {
     // Packaged extension constructors.
   ]
   let defaults = [
-    "run", "work", "mail", "jj", "git", "worktrees", "agents", "schedule",
-    "files", "memory", "links", "instructions", "commands", "skills",
+    "run", "work", "mail", "jj", "git", "worktrees", "agents", "personas",
+    "schedule", "files", "memory", "links", "instructions", "commands", "skills",
     "paperclips", "artifacts", "models", "openai", "codex", "opencode-go",
     "opencode-zen", "bedrock", "claude", "vertex", "google-ai-studio", "rolling",
     "snapcompact-memory", "lcm-memory", "notes", "remote", "browser", "warm",

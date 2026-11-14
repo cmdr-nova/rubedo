@@ -402,7 +402,7 @@ pub fn peer_creation_rolls_back_when_origin_is_refused_test() -> Nil {
       [],
     )
 
-  conversation.create_peer(ledger, peer, caller.id, "reviewer")
+  conversation.create_peer(ledger, peer, caller.id, "reviewer", None)
   |> should.equal(Error("origin rejected"))
   store.reading(ledger, session_rows.info(_, peer.id))
   |> should.equal(Ok(None))
@@ -410,7 +410,7 @@ pub fn peer_creation_rolls_back_when_origin_is_refused_test() -> Nil {
 
   let assert Ok(_) =
     store_fixture.write(ledger, "DROP TRIGGER reject_peer_origin", [])
-  conversation.create_peer(ledger, peer, caller.id, "reviewer")
+  conversation.create_peer(ledger, peer, caller.id, "reviewer", None)
   |> should.equal(Ok(Nil))
   store.reading(ledger, session_rows.info(_, peer.id))
   |> should.equal(Ok(Some(peer)))

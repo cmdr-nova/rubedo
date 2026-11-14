@@ -661,8 +661,11 @@ type ChildSessionIntent struct {
 	Name           string `json:"name"`
 
 	// ParentID Opaque identity. Never infer a resource type or route from its contents.
-	ParentID ID     `json:"parent_id"`
-	Task     string `json:"task"`
+	ParentID ID `json:"parent_id"`
+
+	// Persona Select an imported persona; omitted uses legacy prompt behavior.
+	Persona *PersonaID `json:"persona,omitempty"`
+	Task    string     `json:"task"`
 }
 
 // ChildSessionRequest defines model for ChildSessionRequest.
@@ -679,8 +682,11 @@ type ChildSessionRequest struct {
 	Name           string `json:"name"`
 
 	// ParentID Opaque identity. Never infer a resource type or route from its contents.
-	ParentID ID     `json:"parent_id"`
-	Task     string `json:"task"`
+	ParentID ID `json:"parent_id"`
+
+	// Persona Select an imported persona; omitted uses legacy prompt behavior.
+	Persona *PersonaID `json:"persona,omitempty"`
+	Task    string     `json:"task"`
 }
 
 // CollectionBatch Examples: {"events":[{"data":{"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"session_id":"01a0fcea-2b00-7000-8000-000000000001","status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null}},"type":"activity"}]}
@@ -2567,11 +2573,14 @@ type NewSessionIntent struct {
 	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
 
 	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
-	Effort          *string `json:"effort" nullable:"true"`
-	Kind            string  `json:"kind"`
-	Model           *ID     `json:"model" nullable:"true"`
-	Name            *string `json:"name" nullable:"true"`
-	ProviderProfile *ID     `json:"provider_profile" nullable:"true"`
+	Effort *string `json:"effort" nullable:"true"`
+	Kind   string  `json:"kind"`
+	Model  *ID     `json:"model" nullable:"true"`
+	Name   *string `json:"name" nullable:"true"`
+
+	// Persona Select an imported persona; omitted uses legacy prompt behavior.
+	Persona         *PersonaID `json:"persona,omitempty"`
+	ProviderProfile *ID        `json:"provider_profile" nullable:"true"`
 
 	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
 	Workspace Workspace `json:"workspace"`
@@ -2586,11 +2595,14 @@ type NewSessionRequest struct {
 	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
 
 	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
-	Effort          *string `json:"effort,omitempty" nullable:"true"`
-	Kind            string  `json:"kind"`
-	Model           *ID     `json:"model,omitempty" nullable:"true"`
-	Name            *string `json:"name,omitempty" nullable:"true"`
-	ProviderProfile *ID     `json:"provider_profile,omitempty" nullable:"true"`
+	Effort *string `json:"effort,omitempty" nullable:"true"`
+	Kind   string  `json:"kind"`
+	Model  *ID     `json:"model,omitempty" nullable:"true"`
+	Name   *string `json:"name,omitempty" nullable:"true"`
+
+	// Persona Select an imported persona; omitted uses legacy prompt behavior.
+	Persona         *PersonaID `json:"persona,omitempty"`
+	ProviderProfile *ID        `json:"provider_profile,omitempty" nullable:"true"`
 
 	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
 	Workspace Workspace `json:"workspace"`
@@ -2731,6 +2743,67 @@ type PendingInput struct {
 	Kind    string  `json:"kind"`
 	Preview Preview `json:"preview"`
 }
+
+// PersonaDefinition defines model for PersonaDefinition.
+type PersonaDefinition struct {
+	Archived    bool    `json:"archived"`
+	Description string  `json:"description"`
+	Effort      *string `json:"effort" nullable:"true"`
+
+	// ID Persona filename without the .md suffix.
+	ID           PersonaID `json:"id"`
+	Instructions string    `json:"instructions"`
+	Model        *string   `json:"model" nullable:"true"`
+	Name         string    `json:"name"`
+	Revision     int64     `json:"revision"`
+	Source       string    `json:"source"`
+
+	// Workspace Exact workspace scope, or the empty string for global definitions.
+	Workspace PersonaWorkspace `json:"workspace"`
+}
+
+// PersonaExport defines model for PersonaExport.
+type PersonaExport struct {
+	// Content Standalone Markdown with YAML frontmatter and resolved includes flattened into the body.
+	Content  string `json:"content"`
+	Filename string `json:"filename"`
+}
+
+// PersonaID Persona filename without the .md suffix.
+type PersonaID = string
+
+// PersonaImport defines model for PersonaImport.
+type PersonaImport struct {
+	// Path Absolute local path to the persona Markdown file to import explicitly.
+	Path string `json:"path"`
+
+	// Workspace Exact workspace scope, or the empty string for global definitions.
+	Workspace PersonaWorkspace `json:"workspace"`
+}
+
+// PersonaMetadata defines model for PersonaMetadata.
+type PersonaMetadata struct {
+	Description string  `json:"description"`
+	Effort      *string `json:"effort" nullable:"true"`
+
+	// ID Persona filename without the .md suffix.
+	ID       PersonaID `json:"id"`
+	Model    *string   `json:"model" nullable:"true"`
+	Name     string    `json:"name"`
+	Revision int64     `json:"revision"`
+	Source   string    `json:"source"`
+
+	// Workspace Exact workspace scope, or the empty string for global definitions.
+	Workspace PersonaWorkspace `json:"workspace"`
+}
+
+// PersonaPage defines model for PersonaPage.
+type PersonaPage struct {
+	Items []PersonaMetadata `json:"items"`
+}
+
+// PersonaWorkspace Exact workspace scope, or the empty string for global definitions.
+type PersonaWorkspace = string
 
 // PhotonStatus defines model for PhotonStatus.
 type PhotonStatus struct {
@@ -3486,10 +3559,13 @@ type Session struct {
 	MovePending *SessionMovePending `json:"move_pending,omitempty" nullable:"true"`
 
 	// Moved Set once the session moved to another daemon; it then refuses new input (409 session_moved).
-	Moved           *SessionMoved      `json:"moved,omitempty" nullable:"true"`
-	Name            string             `json:"name"`
-	ParentID        *ID                `json:"parent_id" nullable:"true"`
-	PendingInputs   []PendingInput     `json:"pending_inputs"`
+	Moved         *SessionMoved  `json:"moved,omitempty" nullable:"true"`
+	Name          string         `json:"name"`
+	ParentID      *ID            `json:"parent_id" nullable:"true"`
+	PendingInputs []PendingInput `json:"pending_inputs"`
+
+	// Persona Immutable persona revision selected when this session was created.
+	Persona         *PersonaMetadata   `json:"persona,omitempty" nullable:"true"`
 	Preferences     SessionPreferences `json:"preferences"`
 	Preview         Preview            `json:"preview"`
 	ProviderProfile *ID                `json:"provider_profile" nullable:"true"`
@@ -3569,7 +3645,10 @@ type SessionConfiguration struct {
 	Model *ID `json:"model" nullable:"true"`
 
 	// Name Explicit name. Null shows the automatic title for a root, or the family name for a child; the session representation carries the displayed name.
-	Name        *string `json:"name" nullable:"true"`
+	Name *string `json:"name" nullable:"true"`
+
+	// Persona Immutable persona revision selected when this session was created.
+	Persona     *PersonaMetadata `json:"persona,omitempty" nullable:"true"`
 	Preferences struct {
 		Archived bool     `json:"archived"`
 		PinOrder *Counter `json:"pin_order" nullable:"true"`
@@ -3935,9 +4014,12 @@ type SessionSummary struct {
 	MovePending *SessionMovePending `json:"move_pending,omitempty" nullable:"true"`
 
 	// Moved Set once the session moved to another daemon; it then refuses new input (409 session_moved).
-	Moved           *SessionMoved      `json:"moved,omitempty" nullable:"true"`
-	Name            string             `json:"name"`
-	ParentID        *ID                `json:"parent_id" nullable:"true"`
+	Moved    *SessionMoved `json:"moved,omitempty" nullable:"true"`
+	Name     string        `json:"name"`
+	ParentID *ID           `json:"parent_id" nullable:"true"`
+
+	// Persona Immutable persona revision selected when this session was created.
+	Persona         *PersonaMetadata   `json:"persona,omitempty" nullable:"true"`
 	Preferences     SessionPreferences `json:"preferences"`
 	Preview         Preview            `json:"preview"`
 	ProviderProfile *ID                `json:"provider_profile" nullable:"true"`
@@ -5123,6 +5205,35 @@ type PatchPaperclipsParams struct {
 	IfMatch IfMatch `json:"If-Match"`
 }
 
+// ImportPersonaParams defines parameters for ImportPersona.
+type ImportPersonaParams struct {
+	IfMatch     *ETag   `json:"If-Match,omitempty"`
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// ListPersonasParams defines parameters for ListPersonas.
+type ListPersonasParams struct {
+	Workspace PersonaWorkspace `form:"workspace" json:"workspace"`
+}
+
+// DeletePersonaParams defines parameters for DeletePersona.
+type DeletePersonaParams struct {
+	Workspace PersonaWorkspace `form:"workspace" json:"workspace"`
+
+	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
+	IfMatch IfMatch `json:"If-Match"`
+}
+
+// GetPersonaParams defines parameters for GetPersona.
+type GetPersonaParams struct {
+	Workspace PersonaWorkspace `form:"workspace" json:"workspace"`
+}
+
+// ExportPersonaParams defines parameters for ExportPersona.
+type ExportPersonaParams struct {
+	Workspace PersonaWorkspace `form:"workspace" json:"workspace"`
+}
+
 // ReadJobOutputParams defines parameters for ReadJobOutput.
 type ReadJobOutputParams struct {
 	// Offset Byte to start from. Omitted, the page ends at the end of the output.
@@ -5731,6 +5842,9 @@ type CreatePaperclipsJSONRequestBody = PaperclipCreate
 
 // PatchPaperclipsApplicationMergePatchPlusJSONRequestBody defines body for PatchPaperclips for application/merge-patch+json ContentType.
 type PatchPaperclipsApplicationMergePatchPlusJSONRequestBody = PaperclipPatch
+
+// ImportPersonaJSONRequestBody defines body for ImportPersona for application/json ContentType.
+type ImportPersonaJSONRequestBody = PersonaImport
 
 // CreateProxyCompletionJSONRequestBody defines body for CreateProxyCompletion for application/json ContentType.
 type CreateProxyCompletionJSONRequestBody = ProxyCompletionRequest
@@ -6469,6 +6583,48 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /extensions/paperclips/items/{item_id} (the `PatchPaperclips` operationId).
 	PatchPaperclipsWithApplicationMergePatchPlusJSONBody(ctx context.Context, itemID ID, params *PatchPaperclipsParams, body PatchPaperclipsApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ImportPersonaWithBody Explicitly import a persona file and its instruction blocks
+	//
+	// Requires exactly one conditional header. If-None-Match creates a catalog head; If-Match replaces the observed revision. Validation fails without changing the saved definition. An unchanged import retains its revision. No automatic lost-response retry.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/personas/import (the `ImportPersona` operationId).
+	ImportPersonaWithBody(ctx context.Context, params *ImportPersonaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ImportPersona Explicitly import a persona file and its instruction blocks
+	//
+	// Requires exactly one conditional header. If-None-Match creates a catalog head; If-Match replaces the observed revision. Validation fails without changing the saved definition. An unchanged import retains its revision. No automatic lost-response retry.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/personas/import (the `ImportPersona` operationId).
+	ImportPersona(ctx context.Context, params *ImportPersonaParams, body ImportPersonaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPersonas List imported personas available in a workspace
+	//
+	// Workspace definitions shadow global definitions with the same filename-derived ID. No files are imported by reading this catalog.
+	//
+	// Corresponds with GET /extensions/personas/items (the `ListPersonas` operationId).
+	ListPersonas(ctx context.Context, params *ListPersonasParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeletePersona Archive a persona without removing revisions used by sessions
+	//
+	// Acts on the exact supplied scope. Existing sessions and forks retain their pinned revisions.
+	//
+	// Corresponds with DELETE /extensions/personas/items/{persona_id} (the `DeletePersona` operationId).
+	DeletePersona(ctx context.Context, personaID PersonaID, params *DeletePersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetPersona Read an imported persona definition
+	//
+	// Corresponds with GET /extensions/personas/items/{persona_id} (the `GetPersona` operationId).
+	GetPersona(ctx context.Context, personaID PersonaID, params *GetPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportPersona Export a standalone persona Markdown file
+	//
+	// Corresponds with GET /extensions/personas/items/{persona_id}/export (the `ExportPersona` operationId).
+	ExportPersona(ctx context.Context, personaID PersonaID, params *ExportPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPhotonStatus Read the local iMessage pairing and transport readiness
 	//
@@ -9026,6 +9182,108 @@ func (c *Client) PatchPaperclipsWithBody(ctx context.Context, itemID ID, params 
 // Corresponds with PATCH /extensions/paperclips/items/{item_id} (the `PatchPaperclips` operationId).
 func (c *Client) PatchPaperclipsWithApplicationMergePatchPlusJSONBody(ctx context.Context, itemID ID, params *PatchPaperclipsParams, body PatchPaperclipsApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPatchPaperclipsRequestWithApplicationMergePatchPlusJSONBody(c.Server, itemID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ImportPersonaWithBody Explicitly import a persona file and its instruction blocks
+//
+// Requires exactly one conditional header. If-None-Match creates a catalog head; If-Match replaces the observed revision. Validation fails without changing the saved definition. An unchanged import retains its revision. No automatic lost-response retry.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/personas/import (the `ImportPersona` operationId).
+func (c *Client) ImportPersonaWithBody(ctx context.Context, params *ImportPersonaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewImportPersonaRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ImportPersona Explicitly import a persona file and its instruction blocks
+//
+// Requires exactly one conditional header. If-None-Match creates a catalog head; If-Match replaces the observed revision. Validation fails without changing the saved definition. An unchanged import retains its revision. No automatic lost-response retry.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/personas/import (the `ImportPersona` operationId).
+func (c *Client) ImportPersona(ctx context.Context, params *ImportPersonaParams, body ImportPersonaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewImportPersonaRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPersonas List imported personas available in a workspace
+//
+// Workspace definitions shadow global definitions with the same filename-derived ID. No files are imported by reading this catalog.
+//
+// Corresponds with GET /extensions/personas/items (the `ListPersonas` operationId).
+func (c *Client) ListPersonas(ctx context.Context, params *ListPersonasParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPersonasRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeletePersona Archive a persona without removing revisions used by sessions
+//
+// Acts on the exact supplied scope. Existing sessions and forks retain their pinned revisions.
+//
+// Corresponds with DELETE /extensions/personas/items/{persona_id} (the `DeletePersona` operationId).
+func (c *Client) DeletePersona(ctx context.Context, personaID PersonaID, params *DeletePersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeletePersonaRequest(c.Server, personaID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPersona Read an imported persona definition
+//
+// Corresponds with GET /extensions/personas/items/{persona_id} (the `GetPersona` operationId).
+func (c *Client) GetPersona(ctx context.Context, personaID PersonaID, params *GetPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPersonaRequest(c.Server, personaID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportPersona Export a standalone persona Markdown file
+//
+// Corresponds with GET /extensions/personas/items/{persona_id}/export (the `ExportPersona` operationId).
+func (c *Client) ExportPersona(ctx context.Context, personaID PersonaID, params *ExportPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportPersonaRequest(c.Server, personaID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -14447,6 +14705,306 @@ func NewPatchPaperclipsRequestWithBody(server string, itemID ID, params *PatchPa
 
 		req.Header.Set("If-Match", headerParam0)
 
+	}
+
+	return req, nil
+}
+
+// NewImportPersonaRequest calls the generic ImportPersona builder with application/json body
+func NewImportPersonaRequest(server string, params *ImportPersonaParams, body ImportPersonaJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewImportPersonaRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewImportPersonaRequestWithBody constructs an http.Request for the ImportPersona method, with any body, and a specified content type
+func NewImportPersonaRequestWithBody(server string, params *ImportPersonaParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/import")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", *params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+		if params.IfNoneMatch != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewListPersonasRequest constructs an http.Request for the ListPersonas method
+func NewListPersonasRequest(server string, params *ListPersonasParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/items")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeletePersonaRequest constructs an http.Request for the DeletePersona method
+func NewDeletePersonaRequest(server string, personaID PersonaID, params *DeletePersonaParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "persona_id", personaID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/items/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetPersonaRequest constructs an http.Request for the GetPersona method
+func NewGetPersonaRequest(server string, personaID PersonaID, params *GetPersonaParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "persona_id", personaID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/items/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewExportPersonaRequest constructs an http.Request for the ExportPersona method
+func NewExportPersonaRequest(server string, personaID PersonaID, params *ExportPersonaParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "persona_id", personaID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/items/%s/export", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil

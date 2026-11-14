@@ -9,6 +9,7 @@ import albedo/commands/shell_commands
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/session/session_configuration
+import albedo/session/session_persona
 import albedo/storage/images
 import albedo/storage/operations
 import albedo/storage/session_rows
@@ -177,6 +178,9 @@ fn fork_in(
   let title = prefix_title(rows)
   use _ <- result.try(
     insert_session(db, source, branch_id, title) |> refusal.storage,
+  )
+  use _ <- result.try(
+    session_persona.copy_in(db, source_id, branch_id) |> refusal.storage,
   )
   use copies <- result.try(
     copy_prefix(db, source_id, branch_id, checkpoint, rows)

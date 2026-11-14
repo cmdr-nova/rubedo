@@ -20,6 +20,7 @@
 //// name them.
 
 import albedo_sdk/conversation_text
+import albedo_sdk/personas
 import albedo_sdk/session_identity.{type Address, type Member, type Stub}
 import albedo_sdk/session_info.{
   type ContextUse, type Info, type Names, type Standing, type Summary,
@@ -78,6 +79,9 @@ pub type Sessions {
     acp_marker: fn(Connection, String) -> Result(Option(String), String),
     /// The session's pin and context use, or `None` when it has no row.
     context_use: fn(Connection, String) -> Result(Option(ContextUse), String),
+    /// Bounded metadata of the immutable persona selected for this session.
+    persona_metadata: fn(Connection, String) ->
+      Result(Option(personas.Metadata), String),
   )
 }
 

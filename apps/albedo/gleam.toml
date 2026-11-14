@@ -69,6 +69,7 @@ albedo_ext_opencode_zen = { path = "../../extensions/opencode_zen" }
 albedo_ext_paperclips = { path = "../../extensions/paperclips" }
 albedo_ext_perplexity = { path = "../../extensions/perplexity" }
 albedo_ext_persistent_agent = { path = "../../extensions/persistent_agent" }
+albedo_ext_personas = { path = "../../extensions/personas" }
 albedo_ext_proxy = { path = "../../extensions/proxy" }
 albedo_ext_remote = { path = "../../extensions/remote" }
 albedo_ext_rolling = { path = "../../extensions/rolling" }

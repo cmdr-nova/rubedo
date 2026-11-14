@@ -1,0 +1,145 @@
+//// Connection-level persistence of the local persona catalog.
+
+import albedo_ext_personas/generated/sql/ledger_sql
+import albedo_sdk/personas.{
+  type Definition, type Error, type Metadata, Definition, Invalid, NotFound,
+  Storage,
+}
+import albedo_sdk/storage
+import albedo_sqlite
+import gleam/json
+import gleam/list
+import gleam/result
+import sqlight
+
+pub const tables = ["persona_heads", "persona_definitions"]
+
+pub fn reader(db: storage.Storage) -> personas.Reader {
+  personas.Reader(
+    list_metadata: fn(workspace) {
+      storage.snapshot(db, list_metadata(_, workspace))
+    },
+    get: fn(workspace, id) { storage.snapshot(db, get(_, workspace, id)) },
+  )
+}
+
+fn definition(raw: String) -> Result(Definition, Error) {
+  json.parse(raw, personas.definition_decoder())
+  |> result.replace_error(Storage("invalid persona definition"))
+}
+
+pub fn get_exact(
+  db: sqlight.Connection,
+  workspace: String,
+  id: String,
+) -> Result(Definition, Error) {
+  use raw <- result.try(
+    ledger_sql.get_exact(db:, workspace:, id:)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound),
+  )
+  definition(raw)
+}
+
+pub fn get(
+  db: sqlight.Connection,
+  workspace: String,
+  id: String,
+) -> Result(Definition, Error) {
+  case get_exact(db, workspace, id) {
+    Error(NotFound) if workspace != "" -> get_exact(db, "", id)
+    other -> other
+  }
+}
+
+pub fn list_metadata(
+  db: sqlight.Connection,
+  workspace: String,
+) -> Result(List(Metadata), Error) {
+  use items <- result.try(
+    ledger_sql.list_metadata(db:, workspace:)
+    |> result.map_error(Storage),
+  )
+  use items <- result.try(
+    list.try_map(items, fn(raw) {
+      json.parse(raw, personas.metadata_decoder())
+      |> result.replace_error(Storage("invalid persona metadata"))
+    }),
+  )
+  case list.length(items) > 200 {
+    True -> Error(Invalid("persona catalog exceeds 200 visible items"))
+    False -> Ok(items)
+  }
+}
+
+/// Internal head lookup includes archived entries for monotonic revisions.
+pub fn head(
+  db: sqlight.Connection,
+  workspace: String,
+  id: String,
+) -> Result(Definition, Error) {
+  use row <- result.try(
+    ledger_sql.head(db:, workspace:, id:)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound),
+  )
+  use value <- result.map(definition(row.definition))
+  Definition(..value, archived: row.archived == 1)
+}
+
+/// The writer owns the compare-and-swap check and this version insertion together.
+pub fn save(
+  db: sqlight.Connection,
+  d: Definition,
+) -> Result(Definition, Error) {
+  let previous = head(db, d.workspace, d.id)
+  use revision <- result.try(case previous {
+    Ok(p) -> Ok(p.revision)
+    Error(NotFound) -> Ok(0)
+    Error(e) -> Error(e)
+  })
+  case previous {
+    Ok(p) if !p.archived -> {
+      case Definition(..d, revision: p.revision) == p {
+        True -> Ok(p)
+        False -> insert(db, d, revision + 1)
+      }
+    }
+    _ -> insert(db, d, revision + 1)
+  }
+}
+
+fn insert(
+  db: sqlight.Connection,
+  original: Definition,
+  revision: Int,
+) -> Result(Definition, Error) {
+  let d = Definition(..original, revision: revision, archived: False)
+  storage.transaction(db, fn() {
+    use _ <- result.try(ledger_sql.insert_definition(
+      db:,
+      workspace: d.workspace,
+      id: d.id,
+      revision: d.revision,
+      definition: json.to_string(personas.encode(d)),
+      metadata: json.to_string(personas.encode_metadata(personas.metadata(d))),
+    ))
+    use _ <- result.try(ledger_sql.upsert_head(
+      db:,
+      workspace: d.workspace,
+      id: d.id,
+      revision: d.revision,
+    ))
+    Ok(d)
+  })
+  |> result.map_error(Storage)
+}
+
+pub fn archive(
+  db: sqlight.Connection,
+  workspace: String,
+  id: String,
+) -> Result(Nil, Error) {
+  ledger_sql.archive(db:, workspace:, id:)
+  |> result.map_error(Storage)
+}

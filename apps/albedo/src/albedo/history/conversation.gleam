@@ -18,6 +18,7 @@ import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/session/session_configuration
 import albedo/session/session_lookup
+import albedo/session/session_persona
 import albedo/session/session_workspace
 import albedo/storage/images
 import albedo/storage/mail
@@ -37,6 +38,7 @@ import albedo_sdk/image_fit
 import albedo_sdk/images as image_store
 import albedo_sdk/letter as mail_value
 import albedo_sdk/message_content as events
+import albedo_sdk/personas
 import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info.{Importing, Info, Interrupted, Model, Tool}
 import albedo_sdk/storage
@@ -179,6 +181,7 @@ pub type Creation {
     submitted: String,
     resolved: String,
     name: Option(String),
+    persona: Option(personas.Definition),
   )
 }
 
@@ -260,6 +263,10 @@ pub fn create_identified(
         None,
         fn(db) {
           use _ <- result.try(refusal.storage(create_in(db, info)))
+          use _ <- result.try(
+            session_persona.bind_in(db, info.id, creation.persona)
+            |> refusal.storage,
+          )
           use _ <- result.try(
             refusal.storage(session_configuration.save_context_window_in(
               db,
@@ -360,6 +367,10 @@ pub fn create_child_identified(
             Error(error) -> Error(error)
           })
           use _ <- result.try(refusal.storage(create_in(db, info)))
+          use _ <- result.try(
+            session_persona.bind_in(db, info.id, creation.persona)
+            |> refusal.storage,
+          )
           use _ <- result.try(family.link_in(
             db,
             child.info.id,
@@ -1102,6 +1113,7 @@ pub fn create_child(
   parent: String,
   name: String,
   verifier: String,
+  persona: Option(personas.Definition),
 ) -> Result(#(Info, identity.Member), Refusal) {
   use limits <- result.try(family.limits() |> refusal.storage)
   store.query(ledger, fn(db) {
@@ -1116,6 +1128,9 @@ pub fn create_child(
       }
       let info = Info(..info, cwd: child_cwd)
       use _ <- result.try(create_in(db, info) |> refusal.storage)
+      use _ <- result.try(
+        session_persona.bind_in(db, info.id, persona) |> refusal.storage,
+      )
       use member <- result.try(family.link_in(db, info.id, parent, name, limits))
       use _ <- result.try(
         case string.trim(verifier) {
@@ -1135,15 +1150,18 @@ pub fn create(store: store.Store, info: Info) -> Result(Nil, String) {
 }
 
 /// Make the peer and its origin visible together before its task is posted.
+/// A peer's ownership, persona and session row become visible together.
 pub fn create_peer(
   ledger: store.Store,
   info: Info,
   caller: String,
   role: String,
+  persona: Option(personas.Definition),
 ) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(create_in(db, info))
+      use _ <- result.try(session_persona.bind_in(db, info.id, persona))
       conversation_sql.record_peer_origin(
         db:,
         role:,

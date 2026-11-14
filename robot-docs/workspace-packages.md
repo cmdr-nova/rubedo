@@ -389,9 +389,9 @@ model providers are `anthropic_api`, `antigravity`, `bedrock`, `claude`,
 `codex`, `github_copilot`, `google_ai_studio`, `mistral`, `models`, `openai`,
 `opencode_go`, `opencode_zen`, `perplexity` and `vertex`. The features are
 `agents`, `artifacts`, `commands`, `discord`, [`honcho`](honcho.md), `imagegen`,
-`links`, `mail`, `mcp`, `memory`, `notes`, `paperclips`, `photon`, `proxy`,
-`run`, `schedule`, `skills`, `warm`, `web_search`, `webhooks` and `work`. The
-compaction extensions are `lcm`, `persistent_agent`, `rolling` and
+`links`, `mail`, `mcp`, `memory`, `notes`, `paperclips`, `personas`, `photon`,
+`proxy`, `run`, `schedule`, `skills`, `warm`, `web_search`, `webhooks` and
+`work`. The compaction extensions are `lcm`, `persistent_agent`, `rolling` and
 `snapcompact`. Of the extension code, albedo's `src/` keeps only the
 [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam).
 Each package depends on `albedo_sdk` and on the general packages, provider wire

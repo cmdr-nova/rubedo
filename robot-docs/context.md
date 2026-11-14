@@ -45,6 +45,23 @@ context meter weighs its images, audio and video slices by these numbers, and
 falls back to its own estimate from the history only for a daemon that does not
 send them.
 
+## Selected personas
+
+A session created with an imported persona uses the immutable instructions
+captured at creation, not the current catalog head or source Markdown. The
+system prompt names the selected persona and includes its resolved instructions
+alongside the core harness and enabled extension/tool instructions. Workspace
+conventions still load normally; conflicting identity preferences in those
+conventions do not replace the selected persona. A persona name is not the
+session title, and an agent role remains descriptive metadata.
+
+Selected sessions never load `SYSTEM.md` or `APPEND_SYSTEM.md`, and changes to
+those legacy files do not invalidate their prepared composition. Sessions
+without a persona keep the existing replacement/append behavior. Persona
+snapshots survive restarts, forks, rewind archives and session transfer without
+consulting the live catalog. Compaction changes conversation history, not the
+selected persona.
+
 ## Local API
 
 The session request handler in

@@ -46,6 +46,7 @@ const built_in = [
   #("commands", #("builtins", "slash commands, shared with python")),
   #("instructions", #("builtins", "loads AGENTS.md and friends")),
   #("skills", #("builtins", "agent skills on demand")),
+  #("personas", #("builtins", "imported versioned agent personas")),
   #("memory", #("builtins", "project memory and a journal")),
   #("links", #("builtins", "linked workspaces share memory")),
   #("work", #("builtins", "the shared work ledger")),

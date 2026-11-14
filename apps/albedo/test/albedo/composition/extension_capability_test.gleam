@@ -49,11 +49,13 @@ import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/letter
 import albedo_sdk/location
 import albedo_sdk/mail as sdk_mail
+import albedo_sdk/personas
 import albedo_sdk/request_history as requests
 import albedo_sdk/search
 import albedo_sdk/selection as sdk_selection
 import albedo_sdk/session_control
 import albedo_sdk/session_info
+import albedo_sdk/session_persona
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -481,6 +483,7 @@ fn host_context(world: World) -> host.Context {
     own,
     "/work",
     [coerce(1)],
+    personas.Reader(fn(_) { Ok([coerce(4)]) }, fn(_, _) { Ok(coerce(5)) }),
     worktree.capability([], []),
     [coerce(3)],
     fn(_) { Nil },
@@ -598,8 +601,8 @@ fn contexts(
       "host.Context",
       [
         "inbox", "letters", "session", "workspace", "searches", "worktrees",
-        "imagegens", "progress", "read_shell_output", "send_mail", "ask_moved",
-        "correspondents", "session_state", "control", "stage_media",
+        "personas", "imagegens", "progress", "read_shell_output", "send_mail",
+        "ask_moved", "correspondents", "session_state", "control", "stage_media",
         "kernel_resources", "origins", "storage",
       ],
       record_values(host_context(world)),
@@ -785,6 +788,9 @@ fn field_calls(world: World) -> List(Call) {
     }),
     on_host("searches", [capability.Providers], fn(c) {
       present(c.searches != [])
+    }),
+    on_host("personas", [capability.Providers], fn(c) {
+      present(c.personas.list_metadata("/work") == Ok([coerce(4)]))
     }),
     on_host("imagegens", [capability.Providers], fn(c) {
       present(c.imagegens != [])
@@ -1007,6 +1013,12 @@ fn function_calls(world: World) -> List(Call) {
     beyond("albedo_sdk/family.set_verifier", [capability.SessionControl], fn(h) {
       outcome(family.set_verifier(h, other, "true"))
     }),
+    listed(
+      "albedo_sdk/session_persona.read_metadata_for",
+      [],
+      Some(capability.Sessions),
+      fn(h, s) { outcome(session_persona.read_metadata_for(h, s)) },
+    ),
     // A session's workspace, which every `Sessions` listing shows.
     listed(
       "albedo_sdk/sessions.describe",

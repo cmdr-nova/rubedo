@@ -4,6 +4,7 @@
 import albedo/http/http_api
 import albedo/session/session_configuration
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/personas
 import albedo_web/etag
 import gleam/dict
 import gleam/dynamic/decode
@@ -299,6 +300,7 @@ pub fn family_revision(value: session_configuration.Configuration) -> String {
 
 pub fn encode(value: session_configuration.Configuration) -> json.Json {
   json.object([
+    #("persona", json.nullable(value.persona, personas.encode_metadata)),
     #("id", json.string(value.id)),
     // Only the explicit name: the automatic title follows every prompt, and
     // folding it in would turn each prompt into a configuration conflict.

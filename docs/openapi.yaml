@@ -47,7 +47,226 @@ tags:
   - name: proxy
   - name: terminals
   - name: transfers
+  - name: personas
 paths:
+  /extensions/personas/items:
+    get:
+      operationId: listPersonas
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+      summary: List imported personas available in a workspace
+      tags:
+        - personas
+      description: >-
+        Workspace definitions shadow global definitions with the same
+        filename-derived ID. No files are imported by reading this catalog.
+      parameters:
+        - name: workspace
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PersonaWorkspace'
+      responses:
+        '200':
+          description: Active persona metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /extensions/personas/items/{persona_id}:
+    parameters:
+      - name: persona_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/PersonaID'
+      - name: workspace
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/PersonaWorkspace'
+    get:
+      operationId: getPersona
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+      summary: Read an imported persona definition
+      tags:
+        - personas
+      responses:
+        '200':
+          description:
+            Current active definition with resolved instruction content.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaDefinition'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    delete:
+      operationId: deletePersona
+      x-albedo-audience: extension
+      x-albedo-recovery: refresh-before-edit
+      summary: Archive a persona without removing revisions used by sessions
+      tags:
+        - personas
+      description: >-
+        Acts on the exact supplied scope. Existing sessions and forks retain
+        their pinned revisions.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: Persona archived.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /extensions/personas/items/{persona_id}/export:
+    get:
+      operationId: exportPersona
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+      summary: Export a standalone persona Markdown file
+      tags:
+        - personas
+      parameters:
+        - name: persona_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/PersonaID'
+        - name: workspace
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PersonaWorkspace'
+      responses:
+        '200':
+          description:
+            Canonical Markdown with imported blocks flattened into its body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaExport'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /extensions/personas/import:
+    post:
+      operationId: importPersona
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
+      summary: Explicitly import a persona file and its instruction blocks
+      tags:
+        - personas
+      description: >-
+        Requires exactly one conditional header. If-None-Match creates a catalog
+        head; If-Match replaces the observed revision. Validation fails without
+        changing the saved definition. An unchanged import retains its revision.
+        No automatic lost-response retry.
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          schema:
+            $ref: '#/components/schemas/ETag'
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            const: '*'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaImport'
+      responses:
+        '200':
+          description: Imported immutable definition.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaDefinition'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /transfers/protocol:
     get:
       operationId: getTransferProtocol
@@ -10324,6 +10543,145 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/IrohBrowser'
+    PersonaID:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: ^[a-z0-9][a-z0-9_-]*$
+      description: Persona filename without the .md suffix.
+    PersonaWorkspace:
+      type: string
+      maxLength: 4096
+      description:
+        Exact workspace scope, or the empty string for global definitions.
+    PersonaMetadata:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/PersonaID'
+        revision:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        workspace:
+          $ref: '#/components/schemas/PersonaWorkspace'
+        model:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        effort:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        source:
+          type: string
+          maxLength: 4096
+      required:
+        - id
+        - revision
+        - name
+        - description
+        - workspace
+        - model
+        - effort
+        - source
+      additionalProperties: false
+    PersonaDefinition:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/PersonaID'
+        revision:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        workspace:
+          $ref: '#/components/schemas/PersonaWorkspace'
+        model:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        effort:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        source:
+          type: string
+          maxLength: 4096
+        instructions:
+          type: string
+          maxLength: 1048576
+        archived:
+          type: boolean
+      required:
+        - id
+        - revision
+        - name
+        - description
+        - workspace
+        - model
+        - effort
+        - source
+        - instructions
+        - archived
+      additionalProperties: false
+    PersonaPage:
+      type: object
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PersonaMetadata'
+      required:
+        - items
+      additionalProperties: false
+    PersonaImport:
+      type: object
+      properties:
+        workspace:
+          $ref: '#/components/schemas/PersonaWorkspace'
+        path:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description:
+            Absolute local path to the persona Markdown file to import
+            explicitly.
+      required:
+        - workspace
+        - path
+      additionalProperties: false
+    PersonaExport:
+      type: object
+      properties:
+        filename:
+          type: string
+          maxLength: 67
+        content:
+          type: string
+          maxLength: 1100000
+          description: >-
+            Standalone Markdown with YAML frontmatter and resolved includes
+            flattened into the body.
+      required:
+        - filename
+        - content
+      additionalProperties: false
     TransferPreflight:
       type: object
       additionalProperties: false
@@ -13000,6 +13358,12 @@ components:
       properties:
         configuration_etag:
           $ref: '#/components/schemas/ETag'
+        persona:
+          description:
+            Immutable persona revision selected when this session was created.
+          anyOf:
+            - $ref: '#/components/schemas/PersonaMetadata'
+            - type: 'null'
         id:
           $ref: '#/components/schemas/ID'
         name:
@@ -13326,6 +13690,12 @@ components:
     SessionConfiguration:
       type: object
       properties:
+        persona:
+          description:
+            Immutable persona revision selected when this session was created.
+          anyOf:
+            - $ref: '#/components/schemas/PersonaMetadata'
+            - type: 'null'
         id:
           $ref: '#/components/schemas/ID'
         name:
@@ -13508,6 +13878,10 @@ components:
     NewSessionRequest:
       type: object
       properties:
+        persona:
+          $ref: '#/components/schemas/PersonaID'
+          description:
+            Select an imported persona; omitted uses legacy prompt behavior.
         kind:
           const: new
         workspace:
@@ -13556,6 +13930,10 @@ components:
     NewSessionIntent:
       type: object
       properties:
+        persona:
+          $ref: '#/components/schemas/PersonaID'
+          description:
+            Select an imported persona; omitted uses legacy prompt behavior.
         kind:
           const: new
         workspace:
@@ -13633,6 +14011,10 @@ components:
     ChildSessionRequest:
       type: object
       properties:
+        persona:
+          $ref: '#/components/schemas/PersonaID'
+          description:
+            Select an imported persona; omitted uses legacy prompt behavior.
         kind:
           const: child
         parent_id:
@@ -13669,6 +14051,10 @@ components:
     ChildSessionIntent:
       type: object
       properties:
+        persona:
+          $ref: '#/components/schemas/PersonaID'
+          description:
+            Select an imported persona; omitted uses legacy prompt behavior.
         kind:
           const: child
         parent_id:

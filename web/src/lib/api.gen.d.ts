@@ -4,6 +4,88 @@
  */
 
 export interface paths {
+    "/extensions/personas/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List imported personas available in a workspace
+         * @description Workspace definitions shadow global definitions with the same filename-derived ID. No files are imported by reading this catalog.
+         */
+        get: operations["listPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/personas/items/{persona_id}": {
+        parameters: {
+            query: {
+                workspace: components["schemas"]["PersonaWorkspace"];
+            };
+            header?: never;
+            path: {
+                persona_id: components["schemas"]["PersonaID"];
+            };
+            cookie?: never;
+        };
+        /** Read an imported persona definition */
+        get: operations["getPersona"];
+        put?: never;
+        post?: never;
+        /**
+         * Archive a persona without removing revisions used by sessions
+         * @description Acts on the exact supplied scope. Existing sessions and forks retain their pinned revisions.
+         */
+        delete: operations["deletePersona"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/personas/items/{persona_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export a standalone persona Markdown file */
+        get: operations["exportPersona"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/personas/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explicitly import a persona file and its instruction blocks
+         * @description Requires exactly one conditional header. If-None-Match creates a catalog head; If-Match replaces the observed revision. Validation fails without changing the saved definition. An unchanged import retains its revision. No automatic lost-response retry.
+         */
+        post: operations["importPersona"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/transfers/protocol": {
         parameters: {
             query?: never;
@@ -2853,6 +2935,45 @@ export interface components {
             measures_relay: boolean;
             browsers: components["schemas"]["IrohBrowser"][];
         };
+        /** @description Persona filename without the .md suffix. */
+        PersonaID: string;
+        /** @description Exact workspace scope, or the empty string for global definitions. */
+        PersonaWorkspace: string;
+        PersonaMetadata: {
+            id: components["schemas"]["PersonaID"];
+            revision: number;
+            name: string;
+            description: string;
+            workspace: components["schemas"]["PersonaWorkspace"];
+            model: string | null;
+            effort: string | null;
+            source: string;
+        };
+        PersonaDefinition: {
+            id: components["schemas"]["PersonaID"];
+            revision: number;
+            name: string;
+            description: string;
+            workspace: components["schemas"]["PersonaWorkspace"];
+            model: string | null;
+            effort: string | null;
+            source: string;
+            instructions: string;
+            archived: boolean;
+        };
+        PersonaPage: {
+            items: components["schemas"]["PersonaMetadata"][];
+        };
+        PersonaImport: {
+            workspace: components["schemas"]["PersonaWorkspace"];
+            /** @description Absolute local path to the persona Markdown file to import explicitly. */
+            path: string;
+        };
+        PersonaExport: {
+            filename: string;
+            /** @description Standalone Markdown with YAML frontmatter and resolved includes flattened into the body. */
+            content: string;
+        };
         TransferPreflight: {
             available: boolean;
             /** @description Why the move is unavailable, in words for a person. */
@@ -3915,6 +4036,8 @@ export interface components {
         /** @description Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored. */
         SessionSummary: {
             configuration_etag?: components["schemas"]["ETag"];
+            /** @description Immutable persona revision selected when this session was created. */
+            persona?: components["schemas"]["PersonaMetadata"] | null;
             id: components["schemas"]["ID"];
             name: string;
             automatic_name: string;
@@ -4098,6 +4221,8 @@ export interface components {
          *     }
          */
         SessionConfiguration: {
+            /** @description Immutable persona revision selected when this session was created. */
+            persona?: components["schemas"]["PersonaMetadata"] | null;
             id: components["schemas"]["ID"];
             /** @description Explicit name. Null shows the automatic title for a root, or the family name for a child; the session representation carries the displayed name. */
             name: string | null;
@@ -4178,6 +4303,8 @@ export interface components {
          *     }
          */
         NewSessionRequest: {
+            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
+            persona?: components["schemas"]["PersonaID"];
             /** @constant */
             kind: "new";
             workspace: components["schemas"]["Workspace"];
@@ -4195,6 +4322,8 @@ export interface components {
             cyber_access?: "daybreak_blue" | null;
         };
         NewSessionIntent: {
+            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
+            persona?: components["schemas"]["PersonaID"];
             /** @constant */
             kind: "new";
             workspace: components["schemas"]["Workspace"];
@@ -4226,6 +4355,8 @@ export interface components {
             name: string | null;
         };
         ChildSessionRequest: {
+            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
+            persona?: components["schemas"]["PersonaID"];
             /** @constant */
             kind: "child";
             parent_id: components["schemas"]["ID"];
@@ -4238,6 +4369,8 @@ export interface components {
             effort?: string | null;
         };
         ChildSessionIntent: {
+            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
+            persona?: components["schemas"]["PersonaID"];
             /** @constant */
             kind: "child";
             parent_id: components["schemas"]["ID"];
@@ -7550,6 +7683,171 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listPersonas: {
+        parameters: {
+            query: {
+                workspace: components["schemas"]["PersonaWorkspace"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active persona metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaPage"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPersona: {
+        parameters: {
+            query: {
+                workspace: components["schemas"]["PersonaWorkspace"];
+            };
+            header?: never;
+            path: {
+                persona_id: components["schemas"]["PersonaID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current active definition with resolved instruction content. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaDefinition"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    deletePersona: {
+        parameters: {
+            query: {
+                workspace: components["schemas"]["PersonaWorkspace"];
+            };
+            header: {
+                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                persona_id: components["schemas"]["PersonaID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persona archived. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            412: components["responses"]["Problem412"];
+            428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    exportPersona: {
+        parameters: {
+            query: {
+                workspace: components["schemas"]["PersonaWorkspace"];
+            };
+            header?: never;
+            path: {
+                persona_id: components["schemas"]["PersonaID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canonical Markdown with imported blocks flattened into its body. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaExport"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    importPersona: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: components["schemas"]["ETag"];
+                "If-None-Match"?: "*";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaImport"];
+            };
+        };
+        responses: {
+            /** @description Imported immutable definition. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaDefinition"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            412: components["responses"]["Problem412"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     getTransferProtocol: {
         parameters: {
             query?: never;

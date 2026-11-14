@@ -46,7 +46,9 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
+import albedo_sdk/personas
 import albedo_sdk/profiles as configuration
+import albedo_sdk/session_info
 import albedo_sdk/skills/catalog as skills
 import albedo_sdk/skills/mentions
 import albedo_sdk/storage
@@ -132,7 +134,12 @@ fn blue_creation_preflight(
   ledger: store.Store,
   id: String,
   intent: session_creation.Intent,
+  selection: Result(registry.CreationSelection, Refusal),
 ) -> Result(Nil, sdk_http_api.Failure) {
+  let selected = case selection {
+    Ok(value) -> option.then(value.model, option.from_result)
+    Error(_) -> None
+  }
   case intent {
     session_creation.NewSession(
       provider_profile: profile,
@@ -151,9 +158,13 @@ fn blue_creation_preflight(
             Ok(_) -> Ok(Nil)
             Error(refusal.SessionNotFound) -> {
               use provider <- result.try(
-                case profile {
-                  Some(name) -> configuration.named(config.home, name)
-                  None -> configuration.active(config.home)
+                case selected {
+                  Some(#(provider, _)) -> Ok(provider)
+                  None ->
+                    case profile {
+                      Some(name) -> configuration.named(config.home, name)
+                      None -> configuration.active(config.home)
+                    }
                 }
                 |> result.map_error(fn(why) {
                   refusal.failure(refusal.ProviderUnconfigured(why))
@@ -166,7 +177,10 @@ fn blue_creation_preflight(
                   config.home,
                   provider.name,
                   provider.extension,
-                  option.unwrap(model, provider.model),
+                  case selected {
+                    Some(#(_, model)) -> model
+                    None -> option.unwrap(model, provider.model)
+                  },
                   provider.protocol,
                 )
               {
@@ -213,24 +227,14 @@ pub fn create(
     ))
     // Resolved here, not in the registry: listing models can wait on an
     // endpoint. A missing parent is left for the registry to report.
-    let choice = case submitted {
-      session_creation.ChildSession(parent, _, _, _, _, model, _) ->
-        session_lookup.info(storage.host(ledger), parent)
-        |> result.map(child_models.resolve(
-          host,
-          config.home,
-          _,
-          option.unwrap(model, ""),
-        ))
-        |> option.from_result
-      _ -> None
-    }
+    let choice = resolve_creation(config, host, ledger, submitted)
     use _ <- result.try(blue_creation_preflight(
       config,
       host,
       ledger,
       id,
       submitted,
+      choice,
     ))
     use #(submitted, side_owner) <- result.try(resolve_side_creation(
       registry,
@@ -296,6 +300,131 @@ pub fn create(
     }
   }
   http_api.answer(outcome)
+}
+
+/// Freeze the imported revision and resolve model catalogs outside the registry.
+fn resolve_creation(
+  config: Config,
+  host: runtime.Runtime,
+  ledger: store.Store,
+  intent: session_creation.Intent,
+) -> Result(registry.CreationSelection, Refusal) {
+  case intent {
+    session_creation.NewSession(
+      workspace:,
+      provider_profile:,
+      model:,
+      persona:,
+      ..,
+    ) -> {
+      use selected <- result.try(case persona {
+        None -> Ok(None)
+        Some(_) -> {
+          use workspace <- result.try(
+            locations.workspace(workspace)
+            |> result.map(location.to_string)
+            |> result.map_error(refusal.workspace),
+          )
+          resolve_persona(host, ledger, workspace, persona)
+        }
+      })
+      let requested = case model {
+        Some(_) -> None
+        None -> option.then(selected, fn(value) { value.model })
+      }
+      use choice <- result.try(case requested {
+        None -> Ok(None)
+        Some(requested) -> {
+          use profiles <- result.try(
+            configuration.providers(config.home)
+            |> result.map_error(refusal.ProviderUnconfigured),
+          )
+          let named =
+            list.find(profiles, fn(provider) {
+              string.starts_with(requested, provider.name <> "/")
+            })
+          use provider <- result.try(
+            case named {
+              Ok(provider) -> Ok(provider)
+              Error(_) ->
+                case provider_profile {
+                  Some(name) -> configuration.named(config.home, name)
+                  None -> configuration.active(config.home)
+                }
+            }
+            |> result.map_error(refusal.ProviderUnconfigured),
+          )
+          let base =
+            session_info.Info(
+              "",
+              "",
+              workspace,
+              provider.name,
+              provider.model,
+              provider.protocol,
+              session_info.Idle,
+              None,
+              None,
+              False,
+              None,
+            )
+          child_models.resolve(host, config.home, base, requested)
+          |> result.map(fn(choice) { Some(Ok(choice)) })
+        }
+      })
+      Ok(registry.CreationSelection(selected, choice))
+    }
+    session_creation.ChildSession(parent_id:, model:, persona:, ..) -> {
+      use above <- result.try(session_lookup.info(
+        storage.host(ledger),
+        parent_id,
+      ))
+      use desired <- result.try(
+        store.snapshot(ledger, session_configuration.read_in(_, parent_id))
+        |> refusal.storage,
+      )
+      use selected <- result.try(resolve_persona(
+        host,
+        ledger,
+        desired.workspace,
+        persona,
+      ))
+      let requested = case model {
+        Some(model) -> model
+        None ->
+          option.then(selected, fn(value) { value.model }) |> option.unwrap("")
+      }
+      let choice = child_models.resolve(host, config.home, above, requested)
+      Ok(registry.CreationSelection(selected, Some(choice)))
+    }
+    _ -> Ok(registry.CreationSelection(None, None))
+  }
+}
+
+fn resolve_persona(
+  host: runtime.Runtime,
+  ledger: store.Store,
+  workspace: String,
+  selected: Option(String),
+) -> Result(Option(personas.Definition), Refusal) {
+  case selected {
+    None -> Ok(None)
+    Some(_) -> {
+      use extensions <- result.try(runtime.global(host) |> refusal.storage)
+      extension.persona_catalog(ledger, extensions)
+      |> personas.resolve(workspace, selected)
+      |> result.map_error(persona_refusal)
+    }
+  }
+}
+
+fn persona_refusal(error: personas.Error) -> Refusal {
+  case error {
+    personas.NotFound -> refusal.PersonaNotFound
+    personas.Invalid(reason) ->
+      refusal.Unavailable("invalid persona: " <> reason)
+    personas.Storage(reason) -> refusal.Unavailable(reason)
+  }
 }
 
 // An ambiguous reply can follow a durable commit. Keep the claim until a

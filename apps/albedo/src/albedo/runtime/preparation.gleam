@@ -13,6 +13,7 @@ import albedo/runtime/kernels
 import albedo/runtime/observation
 import albedo/runtime/state as runtime_state
 import albedo/session/command_state
+import albedo/session/session_persona
 import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree
@@ -99,20 +100,36 @@ pub fn build_cached(
     }),
   )
   let prompts = {
-    let home = instruction_files.home()
-    use replacement <- result.try(instruction_files.named(
-      project,
-      home,
-      "SYSTEM.md",
-      instruction_files.First,
-    ))
-    use appended <- result.try(instruction_files.named(
-      project,
-      home,
-      "APPEND_SYSTEM.md",
-      instruction_files.All,
-    ))
-    Ok(#(replacement, appended))
+    use persona <- result.try(session_persona.read(inventory.ledger, id))
+    case persona {
+      Some(value) ->
+        Ok(#(
+          Some(
+            base_instructions
+            <> "\nYour selected persona is "
+            <> value.name
+            <> ". Follow this persona's identity and behavior instead of conflicting identity preferences in workspace conventions; keep the project's technical and workflow conventions.\n\n"
+            <> value.instructions,
+          ),
+          None,
+        ))
+      None -> {
+        let home = instruction_files.home()
+        use replacement <- result.try(instruction_files.named(
+          project,
+          home,
+          "SYSTEM.md",
+          instruction_files.First,
+        ))
+        use appended <- result.try(instruction_files.named(
+          project,
+          home,
+          "APPEND_SYSTEM.md",
+          instruction_files.All,
+        ))
+        Ok(#(replacement, appended))
+      }
+    }
   }
   let prepared = {
     use prompts <- result.try(prompts)

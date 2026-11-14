@@ -216,6 +216,36 @@ Recovery: `refresh-before-edit`.
 
 Recovery: `no-automatic-replay`.
 
+## importPersona
+
+`POST /extensions/personas/import`
+
+Recovery: `no-automatic-replay`.
+
+## listPersonas
+
+`GET /extensions/personas/items`
+
+Recovery: `safe-read`.
+
+## getPersona
+
+`GET /extensions/personas/items/{persona_id}`
+
+Recovery: `safe-read`.
+
+## deletePersona
+
+`DELETE /extensions/personas/items/{persona_id}`
+
+Recovery: `refresh-before-edit`.
+
+## exportPersona
+
+`GET /extensions/personas/items/{persona_id}/export`
+
+Recovery: `safe-read`.
+
 ## getPhotonStatus
 
 `GET /extensions/photon/status`

@@ -229,6 +229,7 @@ pub fn agents_stopping_hook_honors_quieted_and_awaiting_test() -> Nil {
       "parent",
       "child",
       "",
+      None,
     )
   let assert Ok(_) =
     mail.post(
