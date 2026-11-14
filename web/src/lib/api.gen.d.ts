@@ -3543,16 +3543,16 @@ export interface components {
         QueueItem: {
             id: components["schemas"]["ID"];
             /** @enum {string} */
-            kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event_tool" | "event_turn" | "event_next" | "chat" | "continue" | "acp";
+            kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event" | "chat" | "continue" | "acp" | "shell" | "note" | "job";
             /** @description Who submitted it, as the transcript names the source. */
             source: string;
             from: string;
             sender_session_id: components["schemas"]["ID"] | null;
             /**
-             * @description `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, and `next_turn` rides with the next turn without starting one.
+             * @description `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, `next_turn` joins a running turn at its next step or rides with the next turn without starting one, and `attach` joins a running turn at its next step or is written into a resting session's transcript without a turn.
              * @enum {string}
              */
-            delivery: "steer" | "wait" | "alone" | "next_turn";
+            delivery: "steer" | "wait" | "alone" | "next_turn" | "attach";
             text: string;
             text_truncated: boolean;
             images: components["schemas"]["QueueImage"][];
@@ -4308,7 +4308,7 @@ export interface components {
             sender_session_id: components["schemas"]["ID"] | null;
             sender_label: string;
             /** @enum {string} */
-            kind: "task" | "message" | "result" | "unreviewed" | "webhook" | "event_tool" | "event_turn";
+            kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event";
         };
         HistoryEntry: {
             id: components["schemas"]["ID"];
@@ -5075,7 +5075,7 @@ export interface components {
             sender_session_id: components["schemas"]["ID"] | null;
             receiver_session_id: components["schemas"]["ID"];
             /** @enum {string} */
-            kind: "task" | "message" | "result" | "unreviewed" | "webhook" | "event_tool" | "event_turn";
+            kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event";
             bytes: components["schemas"]["Counter"];
             sender_label: string | null;
         };

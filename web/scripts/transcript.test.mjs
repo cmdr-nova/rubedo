@@ -29,6 +29,7 @@ const apiURL = moduleURL(`
     return found;
   }
   export async function readRequests() { return { items: [], next: null }; }
+  export async function readQueue() { return { items: [], total: 0, limit: 1000 }; }
   export async function sendContinue(session, id) { continues.push({ session, id }); }
   export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
   export function uuidv7() { return 'input-' + (++nextId); }

@@ -10906,12 +10906,13 @@ components:
               result,
               unreviewed,
               webhook,
-              event_tool,
-              event_turn,
-              event_next,
+              event,
               chat,
               continue,
               acp,
+              shell,
+              note,
+              job,
             ]
         source:
           type: string
@@ -10926,11 +10927,13 @@ components:
             - type: 'null'
         delivery:
           type: string
-          enum: [steer, wait, alone, next_turn]
+          enum: [steer, wait, alone, next_turn, attach]
           description:
-            '`steer` joins a running turn at its next step, `wait` waits for the
-            turn to end, `alone` takes a turn of its own, and `next_turn` rides
-            with the next turn without starting one.'
+            "`steer` joins a running turn at its next step, `wait` waits for the
+            turn to end, `alone` takes a turn of its own, `next_turn` joins a
+            running turn at its next step or rides with the next turn without
+            starting one, and `attach` joins a running turn at its next step or
+            is written into a resting session's transcript without a turn."
         text:
           type: string
           maxLength: 2000
@@ -12763,8 +12766,7 @@ components:
           type: string
         kind:
           type: string
-          enum:
-            [task, message, result, unreviewed, webhook, event_tool, event_turn]
+          enum: [task, request, message, result, unreviewed, webhook, event]
       required: [mail_id, sender_session_id, sender_label, kind]
       additionalProperties: false
     HistoryEntry:
@@ -15231,8 +15233,7 @@ components:
           $ref: '#/components/schemas/ID'
         kind:
           type: string
-          enum:
-            [task, message, result, unreviewed, webhook, event_tool, event_turn]
+          enum: [task, request, message, result, unreviewed, webhook, event]
         bytes:
           $ref: '#/components/schemas/Counter'
         sender_label:

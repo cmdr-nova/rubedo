@@ -8,14 +8,15 @@ prepared composition and kernel.
 
 ## Submissions and cancellation
 
-Every submission but a shell receipt is first stored in the session's
-[inbox](inbox.md), then offered to the actor (`session.submit_stored`,
-`session.admit_durable`). The actor checks workspace readiness and coordinates
-queued work, turn preparation, and kernel acquisition. Its queue is the inbox's
-waiting rows, which it reads again when it loads. `session.cancel_input` and
-`session.interrupt` are separate operations. The actor also handles shell
-commands and side questions through separate messages. See
-[`session.gleam`](../src/albedo/daemon/session.gleam),
+Every submission is first stored in the session's [inbox](inbox.md), and the
+actor hears of it after the commit (`mail.register`); a person's input is
+admitted through the actor (`session.admit_durable`). The actor checks workspace
+readiness and coordinates turn preparation and kernel acquisition. Its queue is
+the inbox itself: it reads the waiting rows when a row arrives, when a turn
+ends, at each step, and when it loads, and holds only the rows its running turn
+took. `session.cancel_input` and `session.interrupt` are separate operations.
+The actor also handles shell commands and side questions through separate
+messages. See [`session.gleam`](../src/albedo/daemon/session.gleam),
 [`session_submission.gleam`](../src/albedo/daemon/session_submission.gleam), and
 [`session_run.gleam`](../src/albedo/daemon/session_run.gleam).
 

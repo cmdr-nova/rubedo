@@ -1,11 +1,11 @@
 //// Durable hook definitions. All mutations run on the daemon store owner.
 
-import albedo/clock
 import albedo/harness/sdk/letter as mail_value
 
 import albedo/daemon/store
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/ids
+import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/text_scalars
@@ -161,27 +161,29 @@ fn move_inbox(connection: sqlight.Connection) -> Result(Nil, String) {
     delivery_decoder(),
   ))
   list.try_each(waiting, fn(delivery) {
-    mail.insert(connection, letter(delivery))
+    input.post_in(connection, posted(delivery))
+    |> result.map_error(input.refused_text)
     |> result.replace(Nil)
   })
 }
 
-/// A delivery as the letter its session reads: a bounded preview, with the
-/// whole payload a `webhooks.delivery(id)` call away.
-fn letter(delivery: Delivery) -> mail_value.Letter {
+/// A delivery as its session reads it: a bounded preview, with the whole
+/// payload a `webhooks.delivery(id)` call away. It is outside data, read once
+/// the running turn ends.
+fn posted(delivery: Delivery) -> input.Input {
   let preview =
     delivery.body
     |> bit_array.to_string
     |> result.map(fn(text) { text_scalars.take(text, 4000) })
     |> result.unwrap("[binary payload; read the delivery by id]")
-  mail_value.Letter(
-    delivery.id,
+  input.Input(
     delivery.session,
-    None,
-    delivery.name,
+    input.Outside(delivery.name),
     mail_value.Webhook,
     preview,
-    clock.system_ms(),
+    preview,
+    mail_value.AfterTurn,
+    input.Once(delivery.id),
   )
 }
 
@@ -1073,10 +1075,10 @@ fn enqueue(
     case inserted {
       [] -> Ok([])
       _ ->
-        case mail.insert(connection, letter(delivery)) {
-          Ok(True) -> Ok(inserted)
-          Ok(False) -> Error(Overloaded)
-          Error(message) -> Error(Storage(message))
+        case input.post_in(connection, posted(delivery)) {
+          Ok(_) -> Ok(inserted)
+          Error(input.Full) -> Error(Overloaded)
+          Error(input.Failed(message)) -> Error(Storage(message))
         }
     }
   }

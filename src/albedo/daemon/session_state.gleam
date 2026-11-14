@@ -8,7 +8,6 @@ import albedo/daemon/conversation
 import albedo/daemon/event_buffer
 import albedo/daemon/events as view
 import albedo/daemon/mail
-import albedo/daemon/operations
 import albedo/daemon/session_activity
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
@@ -28,7 +27,6 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/result
 import gleam/string
 
 pub type Watcher {
@@ -90,9 +88,7 @@ pub type State(message) {
     spent: Option(types.Cost),
     activity: turn.Activity,
     pending_switch: Option(PendingSwitch),
-    steering: List(Submission),
-    /// Admitted inputs whose receipts the store has not committed yet; each
-    /// joins `steering` once it has.
+    /// Admitted inputs whose receipts the store has not committed yet.
     admitting: Int,
     /// The run ended and its end is being committed; it holds the session
     /// until then.
@@ -103,6 +99,9 @@ pub type State(message) {
     sequence: Int,
     events: event_buffer.Buffer,
     watchers: List(Watcher),
+    /// What the kernel last told the model about itself (restored, lost,
+    /// restarted), until a turn reads it; it waits in the inbox meanwhile
+    /// (`session_namespace.set_notice`).
     notice: Option(String),
     context: context_snapshot.Snapshot,
     pin: loop.Pin,
@@ -125,6 +124,8 @@ pub type State(message) {
     /// daemon (`moves.watch`), or None while it lives here.
     moved: Option(String),
     blocked_until: Int,
+    /// Why waiting inputs could not start a turn, until `blocked_until`.
+    blocking: Option(String),
     /// A child's failure letter waits briefly for its siblings' before its
     /// turn starts; the session reports itself preparing meanwhile.
     holding_failure: Bool,
@@ -139,8 +140,6 @@ pub type State(message) {
     /// published only when they differ.
     announced_kernel: Option(view.KernelFacts),
     announced_glances: Option(List(selection.Glance)),
-    /// The inbox rows the queue held when clients were last told, in order.
-    announced_queue: List(String),
     /// The actor's own messages: ask for the next sidebar read, and report a
     /// kernel the port owner saw change.
     glances_due: message,
@@ -357,21 +356,13 @@ fn scalar_chunks(
 /// A status transition is observed at the same owner boundary as the event
 /// that caused it. Repeated deltas do not allocate repeated status events.
 pub fn announce(state: State(message)) -> State(message) {
-  announce_status(flush_output(state)) |> announce_queue
+  announce_status(flush_output(state))
 }
 
-/// A client showing the queue reads it again (`queue.url`) when what waits
-/// in it, or its order, changed.
-fn announce_queue(state: State(message)) -> State(message) {
-  let held = turn.letters(state.steering)
-  case held == state.announced_queue {
-    True -> state
-    False ->
-      publish(
-        State(..state, announced_queue: held),
-        view.Invalidate("extension", queue.url(state.info.id)),
-      )
-  }
+/// What waits in the session's inbox, or its order, changed: a client showing
+/// the queue reads it again (`queue.url`).
+pub fn queue_changed(state: State(message)) -> State(message) {
+  publish(state, view.Invalidate("extension", queue.url(state.info.id)))
 }
 
 fn announce_status(state: State(message)) -> State(message) {
@@ -461,17 +452,9 @@ pub fn retry_pending(deadline: Int, monotonic_now: Int) -> Bool {
 }
 
 pub fn current_status(state: State(message)) -> session_activity.Status {
-  let blocking = case
-    retry_pending(state.blocked_until, clock.monotonic_ms()),
-    state.steering
-  {
-    True, [first, ..] ->
-      option.then(first.operation_id, fn(id) {
-        operations.input_outcome(runtime.ledger(state.host), id)
-        |> result.unwrap(None)
-        |> option.then(fn(outcome) { outcome.receipt.blocking_reason })
-      })
-    _, _ -> None
+  let blocking = case retry_pending(state.blocked_until, clock.monotonic_ms()) {
+    True -> state.blocking
+    False -> None
   }
   session_activity.status(
     state.activity,

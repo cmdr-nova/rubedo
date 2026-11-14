@@ -7,9 +7,10 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Data}
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
+import albedo/harness/sdk/input
+import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/wake
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}
@@ -60,11 +61,10 @@ fn command() -> command.Command {
   )
 }
 
-/// The kernel's wake route: a finished background job reports itself here,
-/// and its session stores the notice in its inbox, where it waits for a
-/// running turn to end, so the model never polls for completion. The reply is
-/// the notice's inbox id; the kernel withdraws the notice if the result is
-/// read first, and asks which of its notices still wait.
+/// The kernel's notice route: a finished background job whose result nobody
+/// read posts a notice under the kernel's own key; the notice waits for a
+/// running turn to end, so the model never polls for completion. The kernel
+/// withdraws it by that key once the result is read.
 fn route(
   store: store.Store,
   session: String,
@@ -73,40 +73,23 @@ fn route(
 ) -> Result(json.Json, #(String, String)) {
   case method {
     "jobs.completed" ->
-      case rpc.args(args, notice_decoder(), Nil) {
-        Ok(#(display, text)) ->
-          case wake.deliver(session, "job", display, text) {
-            wake.Queued(id) -> Ok(json.string(id))
-            wake.Unavailable(reason) -> Error(#("unavailable", reason))
-          }
+      case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {
+        Ok(posted) ->
+          input.post(store, posted)
+          |> result.replace(json.null())
+          |> result.map_error(fn(refused) {
+            #("unavailable", input.refused_text(refused))
+          })
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
     "jobs.withdraw" ->
-      case rpc.args(args, ids_decoder(), Nil) {
-        Ok(ids) ->
-          wake.withdraw(session, ids)
+      case rpc.args(args, notice.keys_decoder(), Nil) {
+        Ok(keys) ->
+          notice.withdraw(store, session, keys)
           |> result.replace(json.null())
           |> result.map_error(fn(reason) { #("unavailable", reason) })
-        Error(_) -> Error(#("invalid", "invalid notice ids"))
-      }
-    "jobs.waiting" ->
-      case rpc.args(args, ids_decoder(), Nil) {
-        Ok(ids) ->
-          wake.waiting(store, session, ids)
-          |> result.map(json.array(_, json.string))
-          |> result.map_error(fn(reason) { #("unavailable", reason) })
-        Error(_) -> Error(#("invalid", "invalid notice ids"))
+        Error(_) -> Error(#("invalid", "invalid notice keys"))
       }
     _ -> Error(#("invalid", "unknown jobs operation"))
   }
-}
-
-fn ids_decoder() -> decode.Decoder(List(String)) {
-  decode.field("ids", decode.list(decode.string), decode.success)
-}
-
-fn notice_decoder() -> decode.Decoder(#(String, String)) {
-  use display <- decode.field("display", decode.string)
-  use text <- decode.field("text", decode.string)
-  decode.success(#(display, text))
 }

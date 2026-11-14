@@ -34,6 +34,7 @@ from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
 
 from albedo_api import OutputCapture, PythonApi, ReadyList, Text, check_timeout, excerpt
 import albedo_bundle
+import albedo_notices
 from albedo_values import InvalidValue, decode
 import albedo_shell
 import albedo_ssh
@@ -770,7 +771,7 @@ class RemoteConnection:
         ]
         if not facts:
             return None
-        return await host_call("jobs.completed", notice(facts))
+        return await host_call("jobs.completed", {"key": args["key"], **notice(facts)})
 
     def _claimed_here(self, job: object) -> bool:
         return any(
@@ -835,9 +836,11 @@ class RemoteConnection:
             }
             for job in jobs
         ]
+        # Nothing withdraws it; one key keeps a retry from posting it twice.
+        posted = albedo_notices.key()
         while True:
             try:
-                await self._wake({"jobs": facts})
+                await self._wake({"key": posted, "jobs": facts})
                 return
             except Exception as error:
                 # The host route may not be up yet; anything else means the
@@ -1415,12 +1418,13 @@ class FallbackJob(JobOutput):
             self._announcer = loop.create_task(self._announce())
 
     async def _announce(self) -> None:
-        """Store this command's notice in the session's inbox, withdrawn
+        """Post this command's notice to the session's inbox, withdrawn
         (`notices`) once its result is read."""
         call = host_call
         while self._unreported and call is not None:
+            posted = albedo_notices.key()
             try:
-                stored = await call("jobs.completed", self._notice())
+                await call("jobs.completed", {"key": posted, **self._notice()})
             except HostErrorType as error:
                 if getattr(error, "code", "") == "unknown":
                     await asyncio.sleep(NOTICE_RETRY)
@@ -1429,7 +1433,7 @@ class FallbackJob(JobOutput):
                 return
             except Exception:
                 return  # the kernel is going away; the result stays on the handle
-            notices.watch(call, stored, lambda: not self._unreported)
+            notices.watch(call, posted, lambda: not self._unreported)
             return
 
     def _satisfied(self) -> None:

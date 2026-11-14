@@ -4,11 +4,14 @@ import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/session_history
 import albedo/daemon/session_state
+import albedo/daemon/turn
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/input
+import albedo/harness/sdk/letter
 import albedo/harness/ssh
 import albedo/text_scalars
 import gleam/bool
@@ -471,7 +474,7 @@ pub fn restarted(
     <> ended_clauses(jobs, ended, "the restart")
     <> "</system-note>"
   let state =
-    session_state.State(..state, notice: Some(notice))
+    set_notice(state, Some(notice))
     |> noted(Some(lost_text(jobs, ended, None)))
   #(state, list.map(ended, fn(cell) { cell.0 }))
 }
@@ -552,8 +555,59 @@ fn adopted(
   notice: Option(String),
   text: Option(String),
 ) -> session_state.State(message) {
-  session_state.State(..state, kernel: Some(kernel), notice: notice)
+  session_state.State(..state, kernel: Some(kernel))
+  |> set_notice(notice)
   |> noted(text)
+}
+
+/// The kernel's notice for the model waits in the session's inbox as a note
+/// from `kernel`: it rides with the next turn, or joins a running one at its
+/// next step. A newer notice replaces one no turn has read yet.
+pub fn set_notice(
+  state: session_state.State(message),
+  notice: Option(String),
+) -> session_state.State(message) {
+  let db = runtime.ledger(state.host)
+  let _ = case notice {
+    Some(text) ->
+      input.post(
+        db,
+        input.Input(
+          state.info.id,
+          input.Daemon(notice_origin),
+          letter.Note,
+          text,
+          text,
+          letter.NextTurn,
+          input.Latest(notice_key),
+        ),
+      )
+      |> result.replace(Nil)
+      |> result.map_error(input.refused_text)
+    None ->
+      input.withdraw(db, state.info.id, notice_key)
+      |> result.replace(Nil)
+  }
+  session_state.State(..state, notice: notice)
+}
+
+const notice_origin = "kernel"
+
+const notice_key = "kernel-notice"
+
+/// A turn read the kernel's notice: it is among `submissions`.
+pub fn notice_read(
+  state: session_state.State(message),
+  submissions: List(turn.Submission),
+) -> session_state.State(message) {
+  case
+    list.any(submissions, fn(submission) {
+      submission.source == turn.Note(notice_origin)
+    })
+  {
+    True -> session_state.State(..state, notice: None)
+    False -> state
+  }
 }
 
 /// `state` with the kernel note shown on the stream, when there is one.
@@ -614,10 +668,7 @@ fn fallen_back(
         "<system-note>This python kernel runs the last albedo python code that started cleanly, because the current priv/python failed at startup: "
         <> reason
         <> ". Fix that code; the session's next new kernel uses it once it starts.</system-note>"
-      session_state.State(
-        ..state,
-        notice: Some(option.unwrap(state.notice, "") <> notice),
-      )
+      set_notice(state, Some(option.unwrap(state.notice, "") <> notice))
       |> session_state.emit(view.note("daemon", fallback_text))
     }
   }
@@ -707,11 +758,11 @@ fn resumed(
   // A session with history is told the kernel carried on even when nothing
   // runs, so it need not probe its variables; what still runs must not be
   // mistaken for what the restart killed.
-  let notice = case running, held.rows {
-    Running([], []), False -> state.notice
-    _, _ -> Some(resumed_notice(running))
+  let state = session_state.State(..state, kernel: Some(kernel))
+  case running, held.rows {
+    Running([], []), False -> state
+    _, _ -> set_notice(state, Some(resumed_notice(running)))
   }
-  session_state.State(..state, kernel: Some(kernel), notice: notice)
   |> session_state.emit(view.note("daemon", resumed_text(running)))
 }
 

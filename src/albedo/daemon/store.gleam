@@ -249,10 +249,15 @@ fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
   case message {
     Run(caller, callback, _, run) -> {
       let began = clock.monotonic_ms()
+      let _ = take_committed()
       let delivery = run(db)
+      let committed = take_committed()
       log_duration(caller, callback, began)
       collect_over(131_072)
-      delivery
+      fn() {
+        delivery()
+        list.each(committed, fn(callback) { callback() })
+      }
     }
     _ -> fn() { Nil }
   }
@@ -609,6 +614,13 @@ pub fn one(
   list.first(found) |> result.replace_error(missing)
 }
 
+/// Runs `callback` on the writer once the write `db` belongs to commits, right
+/// after that write's caller has its answer; a rolled-back transaction drops
+/// it. Call it inside a `query` or `query_then` run. `callback` must only send.
+pub fn after_commit(_db: sqlight.Connection, callback: fn() -> Nil) -> Nil {
+  register_committed(callback)
+}
+
 /// Commits `body` on success and rolls it back on failure. Nested calls use
 /// a savepoint; an outer transaction acquires the write lock immediately.
 pub fn transaction(
@@ -624,17 +636,21 @@ pub fn transaction(
     )
   }
   use _ <- result.try(exec(db, begin))
+  // A rolled-back body committed nothing, so nobody hears of it.
+  let registered = committed_mark()
   case body() {
     Ok(value) ->
       case exec(db, commit) {
         Ok(_) -> Ok(value)
         Error(error) -> {
           let _ = sqlight.exec(rollback, db)
+          committed_restore(registered)
           Error(error)
         }
       }
     Error(error) -> {
       let _ = sqlight.exec(rollback, db)
+      committed_restore(registered)
       Error(error)
     }
   }
@@ -715,6 +731,18 @@ fn hold_connection(db: sqlight.Connection) -> Nil
 
 @external(erlang, "albedo_store", "held")
 fn held_connection() -> Result(sqlight.Connection, Nil)
+
+@external(erlang, "albedo_store", "after_commit")
+fn register_committed(callback: fn() -> Nil) -> Nil
+
+@external(erlang, "albedo_store", "take_committed")
+fn take_committed() -> List(fn() -> Nil)
+
+@external(erlang, "albedo_store", "committed_mark")
+fn committed_mark() -> dynamic.Dynamic
+
+@external(erlang, "albedo_store", "committed_restore")
+fn committed_restore(mark: dynamic.Dynamic) -> Nil
 
 @external(erlang, "proc_lib", "get_label")
 fn caller_label(pid: process.Pid) -> dynamic.Dynamic

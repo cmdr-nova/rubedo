@@ -1,12 +1,12 @@
-//// Durable mail operations for extensions. Insert participates in the caller
-//// transaction; notify the dispatcher only after that transaction commits.
+//// Letters between agents: sending one, and the requests and replies they
+//// owe each other. Anything else a session should read is posted through
+//// `sdk/input`.
 
 import albedo/daemon/forwarding
 import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/sdk/letter
 import gleam/json
-import sqlight
 
 /// Rows one recipient's inbox holds waiting.
 pub const pending_limit = mail.pending_limit
@@ -15,17 +15,6 @@ pub const pending_limit = mail.pending_limit
 /// Database errors propagate.
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
   mail.initialise(db)
-}
-
-/// Insert a letter using the caller's connection and transaction.
-/// `Ok(False)` means the recipient's inbox is full. Database errors propagate.
-/// The caller validates the letter and commits before calling `deliver` or
-/// `waiting`; insertion alone does not admit the letter to a session.
-pub fn insert(
-  connection: sqlight.Connection,
-  letter: letter.Letter,
-) -> Result(Bool, String) {
-  mail.insert(connection, letter)
 }
 
 /// List senders whose delivered requests this recipient has not answered.
@@ -55,19 +44,6 @@ pub fn open_json(
   session: String,
 ) -> Result(json.Json, String) {
   mail.open_json(db, session)
-}
-
-/// Offer an already committed letter to its recipient's mailbox.
-/// Return the mailbox's acceptance result; on error, wake the durable dispatcher
-/// for retry. This does not insert a letter or bypass session admission.
-pub fn deliver(letter: letter.Letter) -> Result(Bool, String) {
-  mail.deliver(letter)
-}
-
-/// Notify the dispatcher that committed mail needs another delivery attempt.
-/// Call after commit or when a busy recipient becomes available.
-pub fn waiting() -> Nil {
-  mail.waiting()
 }
 
 /// Generate a mail ID from 16 cryptographically random bytes encoded as hex.

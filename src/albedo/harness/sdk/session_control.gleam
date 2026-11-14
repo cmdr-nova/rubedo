@@ -2,8 +2,6 @@
 //// admission semantics remain with that owner; callers never send its messages.
 
 import albedo/daemon/agents
-import albedo/daemon/session_notes
-import albedo/daemon/store
 import albedo/harness/sdk/session_identity
 import albedo/harness/sdk/session_info
 import gleam/option.{type Option}
@@ -124,14 +122,4 @@ pub fn running(session: String) -> Bool {
     Ok(agents.RunningState(running)) -> running
     _ -> False
   }
-}
-
-/// Records a note through the owning actor when loaded, or durable storage
-/// otherwise. It does not start a model turn.
-pub fn record_note(
-  ledger: store.Store,
-  session: String,
-  text: String,
-) -> Result(Nil, String) {
-  session_notes.record(ledger, session, text)
 }

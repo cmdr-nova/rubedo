@@ -1,24 +1,30 @@
+import albedo/daemon/store
 import albedo/harness/extensions/work/ledger
-import albedo/harness/sdk/command
+import albedo/harness/sdk/input
 import gleam/int
-import gleam/json
 
+/// Tells `session` the user changed one of its work items.
 pub fn queue(
+  db: store.Store,
+  session: String,
   item: ledger.Item,
   verb: String,
-  send: fn(command.StateOp) -> Result(json.Json, String),
-) -> Result(json.Json, String) {
-  send(command.Note(
-    "work",
-    verb <> " work item " <> item.title,
-    "<system-note>The user "
-      <> verb
-      <> " work item #"
-      <> int.to_string(item.id)
-      <> " · "
-      <> item.title
-      <> " (status "
-      <> ledger.status_name(item.status)
-      <> ") in the shared work ledger.</system-note>",
-  ))
+) -> Result(Bool, input.Refused) {
+  input.post(
+    db,
+    input.note(
+      session,
+      "work",
+      verb <> " work item " <> item.title,
+      "<system-note>The user "
+        <> verb
+        <> " work item #"
+        <> int.to_string(item.id)
+        <> " · "
+        <> item.title
+        <> " (status "
+        <> ledger.status_name(item.status)
+        <> ") in the shared work ledger.</system-note>",
+    ),
+  )
 }

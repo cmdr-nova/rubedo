@@ -1,7 +1,7 @@
 %% Shared ETS plumbing for session-id -> closure registries whose table must
 %% outlive every individual session. Each table's payload contract belongs to
-%% its own module: albedo_wakes carries turn submissions, albedo_mailbox
-%% carries letters, albedo_commands carries session state operations,
+%% its own module: albedo_mailbox carries the call that tells a session its
+%% inbox changed, albedo_commands carries session state operations,
 %% albedo_sdk_memo carries expiring values and albedo_sdk_once carries the
 %% process that holds a single-flight claim.
 -module(albedo_registry).

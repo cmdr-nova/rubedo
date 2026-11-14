@@ -195,10 +195,14 @@ shared value types. Replay projection, note encoding, and image validation use
 returns the latest successful transcript turn's input identity. Background pings
 do not replace that observation.
 
-Use [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) with the shared
-[`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) values. Its `insert`
-operation takes the caller's connection so feature changes and their mail can
-commit together.
+Give a session something to read through
+[`sdk/input`](../src/albedo/harness/sdk/input.gleam) with the shared
+[`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) kinds and deliveries:
+describe the input and post it. `input.post_in` takes the caller's connection,
+so feature changes and their input commit together, and the session hears of it
+after the commit. Do not reach into the inbox's storage or the session's actor.
+See [inbox](inbox.md). Agents' letters to each other go through
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam).
 [`sdk/images.store_images`](../src/albedo/harness/sdk/images.gleam) likewise
 retains the caller's transaction.
 [`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
@@ -209,10 +213,9 @@ service changes; `host.Context.progress` is bound to its session.
 `host.Context.read_shell_output` reads only that session's captured user-command
 output. Background services without a request context use
 [`sdk/notifications.invalidate`](../src/albedo/harness/sdk/notifications.gleam)
-after commit. [`sdk/wake`](../src/albedo/harness/sdk/wake.gleam) stores
-completed tool notices in the session's [inbox](inbox.md) and answers their ids;
-`wake.withdraw` takes back one whose result was read first. `Unavailable` is
-terminal.
+after commit. [`sdk/notice`](../src/albedo/harness/sdk/notice.gleam) decodes the
+completion notices a kernel posts under its own keys and withdraws them by key
+once their result was read.
 [`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
 supplies the daemon intake listener's port and delivery addresses.
 

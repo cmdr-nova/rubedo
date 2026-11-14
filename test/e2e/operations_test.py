@@ -50,7 +50,7 @@ class InputScenario(unittest.TestCase):
                 f"filler-{session}-{index}" for index in range(INBOX_LIMIT - waiting)
             ]
             database.executemany(
-                "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,position) VALUES(?,?,'test','event_next','filler',0,0)",
+                "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,position,deliver) VALUES(?,?,'test','note','filler',0,0,'next_turn')",
                 [(id, session) for id in ids],
             )
         return ids

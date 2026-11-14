@@ -119,6 +119,28 @@ class QueueTests(unittest.TestCase):
         said = json.dumps([record["request"] for record in self.provider.requests])
         self.assertFalse(any(f"waiting {index}" in said for index in range(3)))
 
+    def test_a_long_queue_reaches_the_model_in_bounded_batches_in_order(self):
+        session = self.app.session()
+        self.app.prompt(session, "hold the turn").close()
+        self.assertTrue(self.started.wait(10))
+        for index in range(70):
+            self.put_input(session, {"kind": "message", "text": f"queued {index:02} ."})
+        self.assertEqual(self.queue(session)["total"], 70)
+        self.gate.set()
+        self.app.idle(session)
+        self.assertEqual(self.queue(session)["items"], [])
+        seen = []
+        for record in self.provider.requests:
+            said = json.dumps(record["request"]["input"])
+            present = [index for index in range(70) if f"queued {index:02} ." in said]
+            new = [index for index in present if index not in seen]
+            # No step takes more than one batch from the inbox.
+            self.assertLessEqual(len(new), 64)
+            seen.extend(new)
+            # What a request repeats from history keeps its order.
+            self.assertEqual(present, sorted(present))
+        self.assertEqual(seen, list(range(70)))
+
 
 if __name__ == "__main__":
     unittest.main()

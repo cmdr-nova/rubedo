@@ -4,8 +4,8 @@ import albedo/harness/extensions/links/presence
 import albedo/harness/extensions/memory/linked
 import albedo/harness/location
 import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/input
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
@@ -291,11 +291,15 @@ fn change(
   let #(outcomes, _) =
     list.fold(targets, #([], 0), fn(state, target) {
       let outcome =
-        command.context(target.0).state(command.Note(
-          "links",
-          "workspace links changed",
-          "<system-note>" <> target.1 <> "</system-note>",
-        ))
+        input.post(
+          daemon.ledger,
+          input.note(
+            target.0,
+            "links",
+            "workspace links changed",
+            "<system-note>" <> target.1 <> "</system-note>",
+          ),
+        )
       let outcome =
         json.object([
           #("session_id", json.string(target.0)),

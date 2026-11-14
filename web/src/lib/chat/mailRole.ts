@@ -10,7 +10,7 @@ type MailUserBlock = {
   turnType?: HistoryEntry['turn_type'];
 };
 
-const EXTERNAL_MAIL = new Set(['webhook', 'event_tool', 'event_turn']);
+const EXTERNAL_MAIL = new Set(['webhook', 'event']);
 
 /**
  * Classifies a `user` block for chat bubble placement and tinting: null for

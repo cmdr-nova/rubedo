@@ -1,6 +1,7 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
 import albedo/harness/sdk/ids
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
@@ -17,7 +18,6 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/history
-import albedo/daemon/inbox
 import albedo/daemon/mail
 import albedo/daemon/maintenance
 import albedo/daemon/migrations
@@ -28,7 +28,6 @@ import albedo/daemon/session
 import albedo/daemon/session/creation as session_creation
 import albedo/daemon/session_preferences
 import albedo/daemon/session_provider
-import albedo/daemon/session_submission
 import albedo/daemon/state_expiry
 import albedo/daemon/store
 import albedo/daemon/transfer as core_transfer
@@ -801,14 +800,6 @@ pub fn start(
           }
         })
         mail.on_waiting(fn() { process.send(self, MailWaiting) })
-        // A kernel reattached after a restart wakes its idle session, whose
-        // actor nothing has loaded yet.
-        wakes_on_missing(fn(id) {
-          case actor_call.try_call(self, 30_000, Lookup(id, _)) {
-            Ok(Ok(_)) -> True
-            _ -> False
-          }
-        })
       }
       _ -> Nil
     }
@@ -872,11 +863,10 @@ fn dispatch_schedules(
   }
 }
 
-/// Make sure each session with a waiting row that starts a turn holds it. A
-/// session not running is loaded, and reads its inbox as it starts; a running
-/// one is offered the rows it does not hold, which covers a hand-off that did
-/// not land. Each recipient is served in turn, so one long queue holds up no
-/// other.
+/// Make sure each session with a waiting row that starts a turn reads it: a
+/// session not running is loaded and reads its inbox as it starts, and a
+/// running one is reminded, which covers a hand-off that did not land. The
+/// rows of a session that moved away are settled here instead.
 fn dispatch_mail(host: runtime.Runtime, registry: Subject(Message)) -> Nil {
   let db = runtime.ledger(host)
   case mail.recipients(db) {
@@ -891,51 +881,52 @@ fn dispatch_to(
   recipient: String,
 ) -> Nil {
   let db = runtime.ledger(host)
-  let outcome = {
-    use worker <- result.try(lookup(registry, recipient))
-    use held <- result.try(
-      session.held(worker) |> result.replace_error("session did not answer"),
-    )
-    use waiting <- result.try(mail.queued_except(db, recipient, held))
-    list.try_each(waiting, fn(row) {
-      case session.submit_stored(worker, inbox.submission(row)) {
-        // Settled here: its sender written back to, or its hook or bot
-        // disarmed by its owner and the session told once. An input that
-        // carries more than its text cannot follow as a letter.
-        Error(session.Moved(detail)) if row.payload == None -> {
-          moves.refuse_letter(
-            db,
-            core_transfer.adapters(host),
-            row.letter,
-            detail,
-          )
-          Ok(Nil)
-        }
-        Error(session.Moved(detail)) -> {
-          record(db, row.letter.id, detail)
-          store.query(db, mail.drop_in(_, recipient, [row.letter.id]))
-          |> result.replace(Nil)
-        }
-        // A session that did not answer still holds the row or gets it again
-        // (redelivery is deduplicated); that is not worth recording.
-        Error(session.Busy) | Error(session.Unanswered) -> Ok(Nil)
-        Error(other) -> {
-          record(db, row.letter.id, session.submission_error(other))
-          Ok(Nil)
-        }
-        Ok(_) -> Ok(Nil)
-      }
-    })
+  let outcome = case moves.moved(db, recipient) {
+    Error(error) -> Error(error)
+    Ok(Some(record)) ->
+      settle_moved(host, recipient, moves.refusal(record).detail)
+    Ok(None) ->
+      lookup(registry, recipient) |> result.map(fn(_) { mail.tell(recipient) })
   }
   case outcome {
     Ok(_) -> Nil
     // Refused by a closing registry: it goes out after the restart.
     Error(reason) if reason == closed -> Nil
     Error(reason) ->
-      io.println_error(
-        "inbox of " <> recipient <> " not handed over: " <> reason,
-      )
+      io.println_error("inbox of " <> recipient <> " not read: " <> reason)
   }
+}
+
+/// A moved session runs nothing here, so the rows that would start a turn are
+/// settled: a letter's sender is written back to, or its hook or bot disarmed
+/// by its owner, and anything else is dropped with the reason. The rows that
+/// never start a turn are the session's to write into its transcript.
+fn settle_moved(
+  host: runtime.Runtime,
+  recipient: String,
+  detail: String,
+) -> Result(Nil, String) {
+  let db = runtime.ledger(host)
+  use waiting <- result.try(mail.queued(db, recipient))
+  list.try_each(waiting, fn(row) {
+    case row.delivery, mail.is_letter(row.letter.kind) {
+      mail_value.NextTurn, _ | mail_value.Attach, _ -> Ok(Nil)
+      _, True -> {
+        moves.refuse_letter(
+          db,
+          core_transfer.adapters(host),
+          row.letter,
+          detail,
+        )
+        Ok(Nil)
+      }
+      _, False -> {
+        record(db, row.letter.id, detail)
+        store.query(db, mail.drop_in(_, recipient, [row.letter.id]))
+        |> result.replace(Nil)
+      }
+    }
+  })
 }
 
 fn record(db: store.Store, id: String, reason: String) -> Nil {
@@ -963,7 +954,7 @@ fn dispatch_schedule(
     False, Error(_) -> Nil
     // A heartbeat skips a busy session.
     False, Ok(_) if skipped -> advance(db, job)
-    False, Ok(worker) ->
+    False, Ok(_) ->
       case moves.moved(db, job.session) {
         Ok(Some(_)) ->
           moves.refuse(
@@ -973,12 +964,8 @@ fn dispatch_schedule(
           )
         Ok(None) ->
           case store_occurrence(db, job, id) {
-            Ok(Some(prompt)) -> {
-              moves.ran_schedule(db, job.session, job.id, job.next_at)
-              let _ = session.submit_stored(worker, prompt)
-              Nil
-            }
-            Ok(None) -> Nil
+            Ok(True) -> moves.ran_schedule(db, job.session, job.id, job.next_at)
+            Ok(False) -> Nil
             // A full inbox or a failed write: the next tick tries again.
             Error(error) ->
               io.println_error("schedule occurrence not queued: " <> error)
@@ -989,27 +976,15 @@ fn dispatch_schedule(
   }
 }
 
-/// The occurrence's prompt, stored in its session's inbox in the transaction
-/// that advances it, so it is queued exactly once; None when another tick
-/// already advanced it.
+/// The occurrence's prompt, posted in the transaction that advances it, so
+/// it is queued exactly once; False when another tick already advanced it. It
+/// steers a running turn like a typed message.
 fn store_occurrence(
   db: store.Store,
   job: schedule.Job,
   id: String,
-) -> Result(Option(turn.Submission), String) {
+) -> Result(Bool, String) {
   let text = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
-  let prompt =
-    turn.Submission(
-      text,
-      text,
-      "schedule",
-      turn.Chat,
-      [],
-      Some(mail.new_id()),
-      None,
-      None,
-      [],
-    )
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use advanced <- result.try(schedule.advance_in(
@@ -1017,17 +992,20 @@ fn store_occurrence(
         job,
         clock.system_seconds(),
       ))
-      use <- bool.guard(!advanced, Ok(None))
-      use stored <- result.try(inbox.insert(
+      use <- bool.guard(!advanced, Ok(False))
+      input.post_in(
         connection,
-        job.session,
-        "schedule",
-        prompt,
-      ))
-      case stored {
-        True -> Ok(Some(prompt))
-        False -> Error("recipient's inbox is full")
-      }
+        input.Input(
+          job.session,
+          input.Daemon("schedule"),
+          mail_value.Input(mail_value.Typed),
+          text,
+          text,
+          mail_value.Steer,
+          input.Unkeyed,
+        ),
+      )
+      |> result.map_error(input.refused_text)
     })
   })
 }
@@ -1061,9 +1039,6 @@ fn waiting_parents(
   })
   |> list.unique
 }
-
-@external(erlang, "albedo_wakes", "on_missing")
-fn wakes_on_missing(load: fn(String) -> Bool) -> Nil
 
 fn report_start_error(id: String, error: actor.StartError) -> Nil {
   let reason = case error {
@@ -1261,7 +1236,8 @@ pub opaque type AgentPlan {
   )
 }
 
-/// Posts an agent's first letter; the session it went to admits it.
+/// Posts an agent's first letter; the session it went to hears of it once it
+/// commits.
 fn post_task(
   db: store.Store,
   recipient: String,
@@ -1269,7 +1245,7 @@ fn post_task(
   kind: mail_value.Kind,
   task: String,
 ) -> Result(Nil, String) {
-  use letter <- result.try(mail.post(
+  use _ <- result.try(mail.post(
     db,
     mail.new_id(),
     recipient,
@@ -1278,17 +1254,6 @@ fn post_task(
     kind,
     task,
   ))
-  // Off the registry and its caller: admitting the task may boot a kernel.
-  let _ =
-    process.spawn_unlinked(fn() {
-      case session.live(recipient) {
-        Some(worker) -> {
-          let _ = session.submit_mail(worker, letter)
-          Nil
-        }
-        None -> Nil
-      }
-    })
   Ok(Nil)
 }
 
@@ -1824,7 +1789,7 @@ fn commit_creation(
           parent,
           address,
           input,
-          session_submission.encode(submitted),
+          turn.encode(submitted),
           letter,
         ),
       )

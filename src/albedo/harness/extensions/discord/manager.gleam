@@ -11,7 +11,6 @@ import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
-import albedo/harness/sdk/mail
 import albedo/harness/sdk/notifications as bus
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -464,11 +463,8 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
     Ok(Seen(message)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
       case ingest.ingest(state.db, bot, self_id, message) {
-        Ok(Some(letter)) -> {
-          let _ = mail.deliver(letter)
-          Nil
-        }
-        Ok(None) ->
+        Ok(True) -> Nil
+        Ok(False) ->
           case message.is_dm {
             True -> changed(bot)
             False -> Nil
@@ -481,11 +477,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
     Ok(Reacted(reaction)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
       case ingest.ingest_reaction(state.db, bot, self_id, reaction) {
-        Ok(Some(letter)) -> {
-          let _ = mail.deliver(letter)
-          Nil
-        }
-        Ok(None) -> Nil
+        Ok(_) -> Nil
         Error(reason) ->
           io.println_error(
             "discord: reaction " <> reaction.id <> ": " <> reason,

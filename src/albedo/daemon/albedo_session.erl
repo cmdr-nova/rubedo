@@ -62,13 +62,33 @@ later({subject, Pid, Tag}, Message) ->
 
 %% Submissions saved before title text or attached files lack those fields.
 decode_submission(Payload) ->
-    case binary_to_term(Payload, [safe]) of
+    case safe_term(Payload) of
         Old when tuple_size(Old) =:= 8, element(1, Old) =:= submission ->
             erlang:append_element(erlang:append_element(Old, none), []);
         Old when tuple_size(Old) =:= 9, element(1, Old) =:= submission ->
             erlang:append_element(Old, []);
         Current ->
             Current
+    end.
+
+%% A safe decode refuses an atom nobody created yet, and a submission's
+%% constructors exist only once the modules defining them are loaded: early in
+%% startup (a storage migration) they may not be.
+safe_term(Payload) ->
+    try
+        binary_to_term(Payload, [safe])
+    catch
+        error:badarg ->
+            lists:foreach(
+                fun code:ensure_loaded/1,
+                [
+                    'albedo@daemon@turn',
+                    'albedo@openai_api@types',
+                    'albedo@harness@sdk@letter',
+                    'albedo@daemon@operations'
+                ]
+            ),
+            binary_to_term(Payload, [safe])
     end.
 
 %% A saved submission's display text and the inbox kind it is stored as.

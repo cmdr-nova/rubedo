@@ -7,6 +7,7 @@ import albedo/harness/extensions/python/jobs as job_book
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/input
 import gleam/http.{Get, Post}
 import gleam/http/request
 import gleam/http/response
@@ -95,11 +96,17 @@ pub fn dispatch(
         |> result.map_error(failure),
       )
       let _ =
-        command.context(id).state(command.Note(
-          "jobs",
-          "stopped background job " <> job,
-          "<system-note>background job " <> job <> " was stopped</system-note>",
-        ))
+        input.post(
+          daemon.ledger,
+          input.note(
+            id,
+            "jobs",
+            "stopped background job " <> job,
+            "<system-note>background job "
+              <> job
+              <> " was stopped</system-note>",
+          ),
+        )
       Ok(api.reply(200, json.object([#("stopped", json.string(job))])))
     }
     Get, ["sessions", id, "jobs", "recent"], _ -> {

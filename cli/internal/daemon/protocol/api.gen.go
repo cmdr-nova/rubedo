@@ -2784,7 +2784,7 @@ type QueueItem struct {
 	// CreatedAt UTC RFC 3339.
 	CreatedAt Timestamp `json:"created_at"`
 
-	// Delivery `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, and `next_turn` rides with the next turn without starting one.
+	// Delivery `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, `next_turn` joins a running turn at its next step or rides with the next turn without starting one, and `attach` joins a running turn at its next step or is written into a resting session's transcript without a turn.
 	Delivery string      `json:"delivery"`
 	Files    []QueueFile `json:"files"`
 	From     string      `json:"from"`

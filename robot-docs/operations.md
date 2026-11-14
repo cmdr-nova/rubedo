@@ -36,10 +36,11 @@ transcript ownership are described in [sessions](sessions.md).
 
 ## Human shell identity
 
-Human shell commands have their own durable identity and are separate from the
-input queue. [`shell_commands.gleam`](../src/albedo/daemon/shell_commands.gleam)
-admits commands, records output and completion, and tracks transcript attachment
-and delivery. Its `interrupt_orphans_in` marks orphaned running commands
+Human shell commands have their own durable identity.
+[`shell_commands.gleam`](../src/albedo/daemon/shell_commands.gleam) admits
+commands, records output and completion, and tracks transcript attachment and
+delivery. A finished command's receipt waits in the [inbox](inbox.md) under the
+command's id. Its `interrupt_orphans_in` marks orphaned running commands
 interrupted during recovery. Attachment to history alone does not establish
 provider delivery. `mark_delivered_in` records that state separately. See also
 [sessions](sessions.md).

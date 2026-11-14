@@ -778,20 +778,23 @@ def is_note(item):
 
 
 def turn_notes(request):
-    """The daemon notes since the last prompt: those riding on it, and those
-    sent after a cell's result, such as the one a kernel's arrival leaves."""
+    """The daemon notes of the last prompt's turn: those queued ahead of the
+    prompt that the turn opened with, those riding on it, and those sent after
+    a cell's result, such as the one a kernel's arrival leaves."""
     messages = request.get("messages", request.get("input", []))
-    users = [
-        str(item.get("content", "")) for item in messages if item.get("role") == "user"
-    ]
     prompts = [
-        i for i, text in enumerate(users) if not text.startswith("<system-note>")
+        i
+        for i, item in enumerate(messages)
+        if item.get("role") == "user" and not is_note(item)
     ]
-    since = users[prompts[-1] :] if prompts else users
+    start = prompts[-1] if prompts else 0
+    while start > 0 and is_note(messages[start - 1]):
+        start -= 1
     return [
         "<system-note>" + part
-        for text in since
-        for part in text.split("<system-note>")[1:]
+        for item in messages[start:]
+        if item.get("role") == "user"
+        for part in str(item.get("content", "")).split("<system-note>")[1:]
     ]
 
 

@@ -14,8 +14,8 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/helper
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
+import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
-import albedo/harness/sdk/note
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/session_control as agents
@@ -702,11 +702,10 @@ fn dispatch(
           ))
       })
       use _ <- result.try(family.set_verifier(db, child, change.0))
-      use _ <- result.try(agents.record_note(
-        db,
-        child,
-        note.wrap("agents", change.1),
-      ))
+      use _ <- result.try(
+        input.post(db, input.note(child, "agents", change.1, change.1))
+        |> result.map_error(input.refused_text),
+      )
       Ok(json.bool(True))
     }
     "agents.progress" -> {

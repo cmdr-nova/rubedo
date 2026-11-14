@@ -72,10 +72,6 @@ pub type StateOp {
   /// Refetch every enabled model catalog's own list, answering which ones
   /// reloaded and why the rest kept their previous list.
   ReloadCatalogs
-  /// Tell the agent something without starting a turn: the note waits in the
-  /// session's queue and reaches the model at its next step or next turn.
-  /// `origin` labels it in the transcript.
-  Note(origin: String, display: String, text: String)
   /// Project the first `limit` inputs waiting in the session's inbox, in the
   /// order they will be read, and how many wait in all, outside the actor;
   /// the callback is pure.

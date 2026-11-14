@@ -75,11 +75,7 @@ fn refuse(
   db: store.Store,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
-  let events = [
-    mail_value.kind_name(mail_value.Event(mail_value.AfterTool)),
-    mail_value.kind_name(mail_value.Event(mail_value.AfterTurn)),
-  ]
-  case list.contains(events, arrival.kind) {
+  case arrival.kind == mail_value.kind_name(mail_value.Event) {
     False -> Ok(None)
     True ->
       retire(db, arrival.session)

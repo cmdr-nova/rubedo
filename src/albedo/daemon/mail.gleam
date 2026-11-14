@@ -2,15 +2,15 @@
 ////
 //// A row is stored before anyone is told about it, and marked delivered in the
 //// same transaction that writes it into the recipient's transcript, so a
-//// crash between the two redelivers it instead of losing or doubling it. A
-//// session reads its waiting rows when it loads; the daemon's dispatcher loads
-//// recipients with rows that start a turn and retries hand-offs that failed.
+//// crash between the two redelivers it instead of losing or doubling it. Once
+//// the transaction that stored a row commits, its session is told
+//// (`register`); the daemon's dispatcher loads a recipient that is not
+//// running when a waiting row starts a turn.
 ////
-//// Agents write to each other here, a webhook delivery or a Discord message
-//// is a letter from outside the daemon, and a person's message, a job's
-//// completion notice, a scheduled prompt and an extension's note are rows
-//// that carry their whole submission (`insert_carrying`). Producers own their
-//// own records (a webhook keeps its raw body); this table owns only delivery.
+//// Producers post through `sdk/input`; agents write to each other through
+//// `post` and `send_to`. A person's input carries its whole submission in
+//// `payload`. Producers own their own records (a webhook keeps its raw body);
+//// this table owns only delivery.
 
 import albedo/daemon/bus
 import albedo/daemon/child_failure
@@ -20,7 +20,7 @@ import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/letter.{
-  Answer, Event, Input, Letter, Message, Receipt, Webhook,
+  Answer, Event, Input, Job, Letter, Message, Note, Receipt, Webhook,
 } as mail_value
 import albedo/harness/sdk/session_identity as identity
 import albedo/text_scalars
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS mail (
  recipient TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
  sender TEXT REFERENCES sessions(id) ON DELETE SET NULL,
  sender_name TEXT NOT NULL,
- kind TEXT NOT NULL CHECK(kind IN ('task','request','message','result','unreviewed','webhook','event_tool','event_turn','event_next','chat','continue','acp')),
+ kind TEXT NOT NULL CHECK(kind IN ('task','request','message','result','unreviewed','webhook','event','chat','continue','acp','shell','note','job')),
  body TEXT NOT NULL,
  created_at INTEGER NOT NULL,
  delivered_at INTEGER,
@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS mail (
  position INTEGER NOT NULL DEFAULT 0,
  display TEXT,
  payload BLOB,
- dropped_at INTEGER
+ dropped_at INTEGER,
+ deliver TEXT NOT NULL DEFAULT 'steer' CHECK(deliver IN ('steer','wait','alone','next_turn','attach')),
+ key TEXT
 );
 CREATE TABLE IF NOT EXISTS mail_remote (
  letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
@@ -107,6 +109,7 @@ DROP INDEX IF EXISTS mail_pending;
 CREATE INDEX IF NOT EXISTS mail_waiting ON mail(recipient,position) WHERE delivered_at IS NULL AND dropped_at IS NULL;
 CREATE INDEX IF NOT EXISTS mail_conversation ON mail(recipient,sender,created_at);
 CREATE INDEX IF NOT EXISTS mail_outgoing ON mail(sender,recipient,created_at);
+CREATE INDEX IF NOT EXISTS mail_key ON mail(recipient,key) WHERE key IS NOT NULL;
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
@@ -123,6 +126,8 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
           #("display", "TEXT"),
           #("payload", "BLOB"),
           #("dropped_at", "INTEGER"),
+          #("deliver", "TEXT NOT NULL DEFAULT 'steer'"),
+          #("key", "TEXT"),
         ]),
       )
       use _ <- result.try(mail_kinds.apply(connection, schema))
@@ -198,6 +203,22 @@ pub fn history_in(
   }
 }
 
+fn delivery_decoder() -> decode.Decoder(Delivery) {
+  use name <- decode.then(decode.string)
+  case mail_value.parse_delivery(name) {
+    Ok(delivery) -> decode.success(delivery)
+    Error(_) -> decode.failure(mail_value.Steer, "mail delivery")
+  }
+}
+
+fn kind_decoder() -> decode.Decoder(Kind) {
+  use name <- decode.then(decode.string)
+  case parse_kind(name) {
+    Ok(kind) -> decode.success(kind)
+    Error(_) -> decode.failure(Message, "mail kind")
+  }
+}
+
 fn decoder() -> decode.Decoder(Letter) {
   use id <- decode.field(0, decode.string)
   use recipient <- decode.field(1, decode.string)
@@ -240,10 +261,10 @@ pub fn post(
   let letter =
     Letter(id, recipient, sender, sender_name, kind, body, usage.now())
   store.query(db, fn(connection) { insert(connection, letter) })
-  |> result.try(stored(_, letter))
+  |> result.try(posted(_, letter))
 }
 
-fn stored(inserted: Bool, letter: Letter) -> Result(Letter, String) {
+fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
   case inserted {
     True -> Ok(letter)
     False -> Error("recipient's inbox is full")
@@ -267,49 +288,97 @@ pub fn check(
   }
 }
 
-/// Store a letter inside the caller's transaction: False when the recipient's
-/// inbox is full. Producers with their own records (a webhook's raw body) write
-/// both in one transaction.
+/// Store a letter inside the caller's transaction, read the way its kind is
+/// by default: False when the recipient's inbox is full. Producers with their
+/// own records (a webhook's raw body) write both in one transaction.
 pub fn insert(
   connection: sqlight.Connection,
   letter: Letter,
 ) -> Result(Bool, String) {
-  use inserted <- result.map(write(connection, letter, None))
+  put(connection, letter, stored(letter.kind))
+}
+
+/// How a row is kept beside its letter: the line the queue shows, the whole
+/// submission it carries, when its session reads it, the key under which a
+/// newer row replaces it while it waits, and whether it goes to the front of
+/// the queue rather than the back.
+pub type Stored {
+  Stored(
+    display: Option(String),
+    payload: Option(BitArray),
+    delivery: Delivery,
+    latest: Option(String),
+    first: Bool,
+  )
+}
+
+/// A row of `kind` with nothing beside its letter, read when that kind is.
+pub fn stored(kind: Kind) -> Stored {
+  Stored(None, None, mail_value.default_delivery(kind), None, False)
+}
+
+/// Store a row inside the caller's transaction: False when the recipient's
+/// inbox is full. Once that transaction commits, the recipient's session is
+/// told (`register`), or the dispatcher when none runs it.
+pub fn put(
+  connection: sqlight.Connection,
+  letter: Letter,
+  how: Stored,
+) -> Result(Bool, String) {
+  use _ <- result.try(case how.latest {
+    Some(key) ->
+      store.run(
+        connection,
+        "UPDATE mail SET dropped_at=?,payload=NULL WHERE recipient=? AND key=? AND "
+          <> waits,
+        [
+          sqlight.int(usage.now()),
+          sqlight.text(letter.recipient),
+          sqlight.text(key),
+        ],
+      )
+    None -> Ok(Nil)
+  })
+  use inserted <- result.map(write(connection, letter, how))
   case inserted {
     True ->
-      bus.mailed(
-        letter.id,
-        letter.sender,
-        letter.sender_name,
-        letter.recipient,
-        kind_name(letter.kind),
-        string.byte_size(letter.body),
-      )
+      store.after_commit(connection, fn() {
+        case is_letter(letter.kind) {
+          True ->
+            bus.mailed(
+              letter.id,
+              letter.sender,
+              letter.sender_name,
+              letter.recipient,
+              kind_name(letter.kind),
+              string.byte_size(letter.body),
+            )
+          False -> Nil
+        }
+        mailbox_tell(letter.recipient)
+      })
     False -> Nil
   }
   inserted
 }
 
-/// `insert` for an input that carries its whole submission (`post_carrying`).
-pub fn insert_carrying(
-  connection: sqlight.Connection,
-  letter: Letter,
-  display: String,
-  payload: BitArray,
-) -> Result(Bool, String) {
-  write(connection, letter, Some(#(display, payload)))
-}
-
-/// A new row goes to the back of the recipient's queue.
 fn write(
   connection: sqlight.Connection,
   letter: Letter,
-  carried: Option(#(String, BitArray)),
+  how: Stored,
 ) -> Result(Bool, String) {
   let Letter(id, recipient, sender, sender_name, kind, body, created_at) =
     letter
+  let position = case how.first {
+    True ->
+      "COALESCE((SELECT MIN(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),1)-1"
+    False ->
+      "COALESCE((SELECT MAX(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),0)+1"
+  }
   sqlight.query(
-    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload) SELECT ?1,?2,?3,?4,?5,?6,?7,COALESCE((SELECT MAX(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),0)+1,?8,?9 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
+    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload,deliver,key) SELECT ?1,?2,?3,?4,?5,?6,?7,"
+      <> position
+      <> ",?8,?9,?11,?12 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
     connection,
     [
       sqlight.text(id),
@@ -319,9 +388,11 @@ fn write(
       sqlight.text(kind_name(kind)),
       sqlight.text(body),
       sqlight.int(created_at),
-      sqlight.nullable(sqlight.text, option.map(carried, fn(c) { c.0 })),
-      sqlight.nullable(sqlight.blob, option.map(carried, fn(c) { c.1 })),
+      sqlight.nullable(sqlight.text, how.display),
+      sqlight.nullable(sqlight.blob, how.payload),
       sqlight.int(pending_limit),
+      sqlight.text(mail_value.delivery_name(how.delivery)),
+      sqlight.nullable(sqlight.text, how.latest),
     ],
     decode.field(0, decode.string, decode.success),
   )
@@ -334,6 +405,52 @@ fn write(
   |> result.map(fn(rows) { rows != [] })
 }
 
+/// Whether row `id` was ever stored, waiting or not.
+pub fn exists(
+  connection: sqlight.Connection,
+  id: String,
+) -> Result(Bool, String) {
+  store.rows(
+    connection,
+    "SELECT 1 FROM mail WHERE id=?",
+    [sqlight.text(id)],
+    decode.field(0, decode.int, decode.success),
+  )
+  |> result.map(fn(rows) { rows != [] })
+}
+
+/// Take `recipient`'s waiting rows stored under `key`, or with that id, out
+/// of its queue; answers whether one waited. A person's input, which carries
+/// its submission, is cancelled through its operation and never withdrawn.
+pub fn withdraw_in(
+  connection: sqlight.Connection,
+  recipient: String,
+  key: String,
+) -> Result(Bool, String) {
+  store.rows(
+    connection,
+    "UPDATE mail SET dropped_at=? WHERE recipient=? AND (id=? OR key=?) AND payload IS NULL AND "
+      <> waits
+      <> " RETURNING id",
+    [
+      sqlight.int(usage.now()),
+      sqlight.text(recipient),
+      sqlight.text(key),
+      sqlight.text(key),
+    ],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.map(fn(rows) {
+    case rows {
+      [] -> False
+      _ -> {
+        store.after_commit(connection, fn() { mailbox_tell(recipient) })
+        True
+      }
+    }
+  })
+}
+
 /// One row in a session's queue: its letter, and for an input that carries
 /// its whole submission, the line people see and that submission.
 pub type Waiting {
@@ -341,13 +458,27 @@ pub type Waiting {
     letter: Letter,
     display: Option(String),
     payload: Option(BitArray),
+    delivery: Delivery,
     position: Int,
     attempts: Int,
     last_error: Option(String),
   )
 }
 
-const waiting_columns = ",display,payload,position,attempts,last_error"
+const waiting_columns = ",display,payload,deliver,position,attempts,last_error"
+
+/// Letters from agents and from outside the daemon, as opposed to a person's
+/// input and the daemon's own notes: what a closed agent leaves unread.
+const letter_kinds =
+  "('task','request','message','result','unreviewed','webhook','event')"
+
+/// Whether a row of this kind is a letter from an agent or from outside.
+pub fn is_letter(kind: Kind) -> Bool {
+  case kind {
+    Input(_) | Note | Job -> False
+    _ -> True
+  }
+}
 
 const waits = "delivered_at IS NULL AND dropped_at IS NULL"
 
@@ -356,7 +487,7 @@ pub fn queued(
   db: store.Store,
   recipient: String,
 ) -> Result(List(Waiting), String) {
-  select_waiting(db, recipient, [], -1)
+  select_waiting(db, recipient, "", [], -1)
 }
 
 /// The first `limit` of `recipient`'s waiting rows in queue order.
@@ -365,41 +496,58 @@ pub fn queued_first(
   recipient: String,
   limit: Int,
 ) -> Result(List(Waiting), String) {
-  select_waiting(db, recipient, [], limit)
+  select_waiting(db, recipient, "", [], limit)
 }
 
-/// `recipient`'s waiting rows in queue order, but for those in `held`.
-pub fn queued_except(
+/// Rows `ids` of `recipient` that still wait, in queue order.
+pub fn queued_rows(
   db: store.Store,
   recipient: String,
-  held: List(String),
+  ids: List(String),
 ) -> Result(List(Waiting), String) {
-  select_waiting(db, recipient, held, -1)
+  case ids {
+    [] -> Ok([])
+    _ ->
+      select_waiting(
+        db,
+        recipient,
+        " AND id IN (" <> placeholders(ids) <> ")",
+        list.map(ids, sqlight.text),
+        -1,
+      )
+  }
 }
 
-/// A `limit` of -1 is SQLite's none.
-fn select_waiting(
+/// `recipient`'s waiting rows in queue order, but for those in `except`, as
+/// id, kind, delivery and the bytes each stores, without reading what they
+/// carry. With `letters` False, letters from agents and from outside are left
+/// out too.
+pub fn index(
   db: store.Store,
   recipient: String,
   except: List(String),
-  limit: Int,
-) -> Result(List(Waiting), String) {
+  letters: Bool,
+) -> Result(List(#(String, Kind, Delivery, Int)), String) {
   store.read(
     db,
-    "SELECT "
-      <> selected
-      <> waiting_columns
-      <> " FROM mail WHERE recipient=? AND "
+    "SELECT id,kind,deliver,COALESCE(length(payload),length(CAST(body AS BLOB))) FROM mail WHERE recipient=? AND "
       <> waits
       <> " AND id NOT IN ("
-      <> string.join(list.map(except, fn(_) { "?" }), ",")
-      <> ") ORDER BY position,created_at,id LIMIT ?",
-    list.flatten([
-      [sqlight.text(recipient)],
-      list.map(except, sqlight.text),
-      [sqlight.int(limit)],
-    ]),
-    waiting_decoder(),
+      <> placeholders(except)
+      <> ")"
+      <> case letters {
+      True -> ""
+      False -> " AND kind NOT IN " <> letter_kinds
+    }
+      <> " ORDER BY position,created_at,id",
+    [sqlight.text(recipient), ..list.map(except, sqlight.text)],
+    {
+      use id <- decode.field(0, decode.string)
+      use kind <- decode.field(1, kind_decoder())
+      use delivery <- decode.field(2, delivery_decoder())
+      use bytes <- decode.field(3, decode.int)
+      decode.success(#(id, kind, delivery, bytes))
+    },
   )
 }
 
@@ -417,17 +565,45 @@ pub fn waiting_count(
   |> result.map(fn(rows) { list.first(rows) |> result.unwrap(0) })
 }
 
+/// A `limit` of -1 is SQLite's none.
+fn select_waiting(
+  db: store.Store,
+  recipient: String,
+  condition: String,
+  arguments: List(sqlight.Value),
+  limit: Int,
+) -> Result(List(Waiting), String) {
+  store.read(
+    db,
+    "SELECT "
+      <> selected
+      <> waiting_columns
+      <> " FROM mail WHERE recipient=? AND "
+      <> waits
+      <> condition
+      <> " ORDER BY position,created_at,id LIMIT ?",
+    list.flatten([[sqlight.text(recipient)], arguments, [sqlight.int(limit)]]),
+    waiting_decoder(),
+  )
+}
+
+fn placeholders(values: List(a)) -> String {
+  string.join(list.map(values, fn(_) { "?" }), ",")
+}
+
 fn waiting_decoder() -> decode.Decoder(Waiting) {
   use letter <- decode.then(decoder())
   use display <- decode.field(7, decode.optional(decode.string))
   use payload <- decode.field(8, decode.optional(decode.bit_array))
-  use position <- decode.field(9, decode.int)
-  use attempts <- decode.field(10, decode.int)
-  use last_error <- decode.field(11, decode.optional(decode.string))
+  use delivery <- decode.field(9, delivery_decoder())
+  use position <- decode.field(10, decode.int)
+  use attempts <- decode.field(11, decode.int)
+  use last_error <- decode.field(12, decode.optional(decode.string))
   decode.success(Waiting(
     letter,
     display,
     payload,
+    delivery,
     position,
     attempts,
     last_error,
@@ -435,14 +611,17 @@ fn waiting_decoder() -> decode.Decoder(Waiting) {
 }
 
 /// Sessions holding a waiting row that starts a turn, longest waiting first.
-/// Closed and importing recipients are left alone, and a row that only rides
-/// along waits for its session to load for another reason.
+/// Importing recipients are left alone, and so are the letters a closed agent
+/// leaves unread; a row that does not start a turn waits for its session to
+/// load for another reason.
 pub fn recipients(db: store.Store) -> Result(List(String), String) {
   store.read(
     db,
     "SELECT recipient FROM mail WHERE "
       <> waits
-      <> " AND kind!='event_next' AND recipient NOT IN (SELECT id FROM sessions WHERE stage='importing') AND NOT EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL) GROUP BY recipient ORDER BY MIN(created_at)",
+      <> " AND deliver IN ('steer','wait','alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage='importing') AND NOT (kind IN "
+      <> letter_kinds
+      <> " AND EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL)) GROUP BY recipient ORDER BY MIN(created_at)",
     [],
     decode.field(0, decode.string, decode.success),
   )
@@ -652,8 +831,8 @@ const close = "</mail>"
 pub fn text(letter: Letter) -> String {
   case letter.kind {
     Webhook -> webhook_text(letter.sender_name, letter.id, letter.body)
-    Input(_) -> letter.body
-    Event(_) ->
+    Input(_) | Note | Job -> letter.body
+    Event ->
       event_open
       <> "id=\""
       <> letter.id
@@ -689,7 +868,7 @@ pub fn text(letter: Letter) -> String {
 pub fn display(letter: Letter) -> String {
   case letter.kind {
     Webhook -> "webhook " <> letter.sender_name <> " #" <> letter.id
-    Event(_) | Input(_) -> letter.body
+    Event | Input(_) | Note | Job -> letter.body
     Answer(True) ->
       case child_failure.is_failure(letter.body) {
         True -> letter.sender_name <> ": " <> letter.body
@@ -745,8 +924,8 @@ pub fn receipt_json(receipt: Receipt) -> json.Json {
 }
 
 /// One agent writes to another here, at `address` (`family.locate`). The
-/// letter is stored first, so it arrives even when the hand-off below cannot
-/// happen now.
+/// receipt says how the recipient stood when the letter was stored: its turn
+/// running (`queued`), resting (`delivered`), or not loaded (`pending`).
 pub fn send_to(
   db: store.Store,
   from: String,
@@ -763,10 +942,13 @@ pub fn send_to(
     kind,
     body,
   ))
-  let status = case deliver(letter) {
-    Ok(True) -> "queued"
-    Ok(False) -> "delivered"
-    Error(_) -> "pending"
+  let status = case
+    mailbox_registered(letter.recipient),
+    bus.is_running(letter.recipient)
+  {
+    False, _ -> "pending"
+    True, True -> "queued"
+    True, False -> "delivered"
   }
   Ok(Receipt(letter.id, address.session, address.name, status, None))
 }
@@ -921,20 +1103,24 @@ fn awaiting_elsewhere(
   )
 }
 
-/// Hand a stored letter to its recipient's actor now. Ok(True) means it waits
-/// in the recipient's queue behind a running turn. An error leaves the letter
-/// for the dispatcher, woken at once, so senders do not need to retry.
-pub fn deliver(letter: Letter) -> Result(Bool, String) {
-  let delivered = mailbox_deliver(letter.recipient, letter)
-  case delivered {
-    Ok(_) -> Nil
-    Error(_) -> waiting()
-  }
-  delivered
+/// Called by a session actor as it starts: `told` runs, on the store's
+/// writer, after each commit that changed its inbox, so it must only send. It
+/// answers whether the actor is still alive to hear; when it is not, the
+/// dispatcher is woken instead.
+pub fn register(session: String, told: fn() -> Bool) -> Nil {
+  mailbox_register(session, told)
 }
 
-/// Wake the dispatcher: a stored letter was not taken, or a recipient that
-/// refused one while busy has come to rest.
+pub fn forget(session: String) -> Nil {
+  mailbox_forget(session)
+}
+
+/// Tell `session` its inbox changed, or the dispatcher when no actor runs it.
+pub fn tell(session: String) -> Nil {
+  mailbox_tell(session)
+}
+
+/// Wake the dispatcher: a stored row has no session reading it yet.
 pub fn waiting() -> Nil {
   mailbox_waiting()
 }
@@ -944,14 +1130,23 @@ pub fn on_waiting(wake: fn() -> Nil) -> Nil {
   mailbox_on_waiting(wake)
 }
 
+@external(erlang, "albedo_mailbox", "register")
+fn mailbox_register(session: String, told: fn() -> Bool) -> Nil
+
+@external(erlang, "albedo_mailbox", "forget")
+fn mailbox_forget(session: String) -> Nil
+
+@external(erlang, "albedo_mailbox", "tell")
+fn mailbox_tell(session: String) -> Nil
+
 @external(erlang, "albedo_mailbox", "waiting")
 fn mailbox_waiting() -> Nil
 
+@external(erlang, "albedo_mailbox", "registered")
+fn mailbox_registered(session: String) -> Bool
+
 @external(erlang, "albedo_mailbox", "on_waiting")
 fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil
-
-@external(erlang, "albedo_mailbox", "deliver")
-fn mailbox_deliver(session: String, letter: Letter) -> Result(Bool, String)
 
 pub fn new_id() -> String {
   ids.random_hex(16)

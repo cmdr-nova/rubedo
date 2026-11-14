@@ -17,13 +17,16 @@ pub type Kind {
   /// recipient's running turn to end.
   Webhook
   /// A message from an extension's outside channel, such as a Discord DM or
-  /// channel post, in the text its producer wrote. `delivery` says whether it
-  /// reaches a running turn after the current tool call or waits for the turn
-  /// to end.
-  Event(delivery: Delivery)
+  /// channel post, in the text its producer wrote.
+  Event
   /// A person's input, stored whole with its attachments: the inbox row's id
   /// is also its operation receipt's.
   Input(form: InputForm)
+  /// Something the daemon or an extension tells the agent: a work ledger
+  /// change, the kernel's state, a restart. `sender_name` is its origin.
+  Note
+  /// A finished background job or cell whose result nobody read.
+  Job
 }
 
 pub type InputForm {
@@ -33,19 +36,61 @@ pub type InputForm {
   Continued
   /// An editor prompt through ACP, which takes a turn of its own.
   Editor
+  /// A finished shell command's receipt: it joins a running turn at its next
+  /// step, and while the session rests it is written at once, without a turn.
+  Shelled
 }
 
-/// When an event reaches a session. A resting session starts a turn for the
-/// first two; one that only rides along waits for something else to start it.
+/// When a waiting row reaches its session. A resting session starts a turn
+/// for the first three.
 pub type Delivery {
-  /// Steers the running turn after its current tool call, like a letter
-  /// between agents.
-  AfterTool
+  /// Joins a running turn at its next step.
+  Steer
   /// Waits for the running turn to end, then starts the next one together
   /// with whatever else waited.
   AfterTurn
-  /// Rides with the next turn, whatever starts it, and never starts one.
-  WithNextTurn
+  /// Takes a turn of its own, after the running one.
+  Alone
+  /// Joins a running turn at its next step, or rides with the next turn
+  /// something else starts; it never starts one.
+  NextTurn
+  /// Joins a running turn at its next step; a resting session writes it into
+  /// its transcript at once, without a turn.
+  Attach
+}
+
+/// Its stored name, which the queue shows.
+pub fn delivery_name(delivery: Delivery) -> String {
+  case delivery {
+    Steer -> "steer"
+    AfterTurn -> "wait"
+    Alone -> "alone"
+    NextTurn -> "next_turn"
+    Attach -> "attach"
+  }
+}
+
+pub fn parse_delivery(name: String) -> Result(Delivery, Nil) {
+  case name {
+    "steer" -> Ok(Steer)
+    "wait" -> Ok(AfterTurn)
+    "alone" -> Ok(Alone)
+    "next_turn" -> Ok(NextTurn)
+    "attach" -> Ok(Attach)
+    _ -> Error(Nil)
+  }
+}
+
+/// How a row of this kind reaches its session unless its producer says
+/// otherwise.
+pub fn default_delivery(kind: Kind) -> Delivery {
+  case kind {
+    Webhook | Job -> AfterTurn
+    Input(Editor) -> Alone
+    Input(Shelled) -> Attach
+    Note -> NextTurn
+    _ -> Steer
+  }
 }
 
 pub type Letter {
@@ -83,12 +128,13 @@ pub fn kind_name(kind: Kind) -> String {
     Answer(False) -> "result"
     Answer(True) -> "unreviewed"
     Webhook -> "webhook"
-    Event(AfterTool) -> "event_tool"
-    Event(AfterTurn) -> "event_turn"
-    Event(WithNextTurn) -> "event_next"
+    Event -> "event"
+    Note -> "note"
+    Job -> "job"
     Input(Typed) -> "chat"
     Input(Continued) -> "continue"
     Input(Editor) -> "acp"
+    Input(Shelled) -> "shell"
   }
 }
 
@@ -101,12 +147,13 @@ pub fn parse_kind(name: String) -> Result(Kind, Nil) {
     "result" -> Ok(Answer(False))
     "unreviewed" -> Ok(Answer(True))
     "webhook" -> Ok(Webhook)
-    "event_tool" -> Ok(Event(AfterTool))
-    "event_turn" -> Ok(Event(AfterTurn))
-    "event_next" -> Ok(Event(WithNextTurn))
+    "event" -> Ok(Event)
+    "note" -> Ok(Note)
+    "job" -> Ok(Job)
     "chat" -> Ok(Input(Typed))
     "continue" -> Ok(Input(Continued))
     "acp" -> Ok(Input(Editor))
+    "shell" -> Ok(Input(Shelled))
     _ -> Error(Nil)
   }
 }

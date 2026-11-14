@@ -17,12 +17,11 @@ import albedo/daemon/forwarding
 import albedo/daemon/http_api
 import albedo/daemon/mail
 import albedo/daemon/relays
-import albedo/daemon/session_notes
 import albedo/daemon/store
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/note
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
@@ -1632,7 +1631,7 @@ fn occurrences(
   )
   use letters <- result.try(store.read(
     ledger,
-    "SELECT id FROM mail WHERE kind IN ('event_tool','event_turn') AND created_at>=? AND recipient IN (SELECT value FROM json_each(?))",
+    "SELECT id FROM mail WHERE kind='event' AND created_at>=? AND recipient IN (SELECT value FROM json_each(?))",
     [
       sqlight.int(since),
       sqlight.text(json.to_string(json.array(sessions, json.string))),
@@ -1870,10 +1869,7 @@ fn write_back(
       body,
     )
   {
-    Ok(reply) -> {
-      let _ = mail.deliver(reply)
-      Nil
-    }
+    Ok(_) -> Nil
     Error(reason) ->
       io.println_error(
         "moves: refused letter not answered to " <> sender <> ": " <> reason,
@@ -1887,20 +1883,30 @@ pub fn tell_refused(ledger: store.Store, session: String, what: String) -> Nil {
   case moved(ledger, session) {
     Ok(Some(record)) -> {
       let text =
-        note.wrap(
-          "moved",
-          what
-            <> " arrived after this session moved to "
-            <> record.host
-            <> " ("
-            <> record.workspace
-            <> "). It did not run here, and this daemon refuses it from now on; the session goes on there.",
+        what
+        <> " arrived after this session moved to "
+        <> record.host
+        <> " ("
+        <> record.workspace
+        <> "). It did not run here, and this daemon refuses it from now on; the session goes on there."
+      // The session runs nothing here any more: the note is attached to its
+      // transcript at once, for whoever reads it.
+      case
+        input.post(
+          ledger,
+          input.Input(
+            ..input.note(session, "moved", text, text),
+            delivery: mail_value.Attach,
+          ),
         )
-      case session_notes.record(ledger, session, text) {
+      {
         Ok(_) -> Nil
-        Error(reason) ->
+        Error(refused) ->
           io.println_error(
-            "moves: note for " <> session <> " not recorded: " <> reason,
+            "moves: note for "
+            <> session
+            <> " not recorded: "
+            <> input.refused_text(refused),
           )
       }
     }

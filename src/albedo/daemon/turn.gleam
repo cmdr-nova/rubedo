@@ -20,10 +20,9 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
-/// Who submitted a turn. Every source but a shell receipt is stored in the
-/// session's inbox first (`inbox`) and marked delivered when its input
-/// commits. Chat messages steer a running turn; a job wake waits for it to
-/// end; a note always waits, and never starts a turn on its own.
+/// Who submitted a turn. Every submission is a row in the session's inbox
+/// (`inbox`), marked delivered when its input commits; its stored kind
+/// (`kind`) decides how it reaches a turn.
 pub type Source {
   Chat
   JobWake
@@ -33,7 +32,7 @@ pub type Source {
   /// Something an extension tells the agent, such as a user's work ledger
   /// change. `origin` labels it in the transcript.
   Note(origin: String)
-  /// A finished human shell receipt: steers a run but never starts one.
+  /// A finished human shell command's receipt.
   Shell(id: String)
   Continue
   /// An editor prompt through an ACP attachment. It is the only member of
@@ -58,6 +57,13 @@ pub type Submission {
     files: List(operations.FileMetadata),
   )
 }
+
+/// The bytes a submission is stored as in its inbox row's `payload`.
+@external(erlang, "erlang", "term_to_binary")
+pub fn encode(submission: Submission) -> BitArray
+
+@external(erlang, "albedo_session", "decode_submission")
+pub fn decode(payload: BitArray) -> Submission
 
 pub type CompactionObservation {
   CompactionObservation(
@@ -222,20 +228,15 @@ pub type Admission {
 }
 
 pub type Rejection {
-  Busy
   Oversized
 }
-
-/// The most inputs waiting in one session's queue: everything in it is stored
-/// in its inbox, which holds this many (`mail.pending_limit`).
-const queue_limit = 1000
 
 pub fn source_name(source: Source) -> String {
   case source {
     Chat -> "chat"
     JobWake -> "job"
     Mail(_, mail_value.Webhook) -> "webhook"
-    Mail(_, mail_value.Event(_)) -> "event"
+    Mail(_, mail_value.Event) -> "event"
     Mail(..) -> "mail"
     Note(origin) -> origin
     Shell(_) -> "shell"
@@ -244,84 +245,137 @@ pub fn source_name(source: Source) -> String {
   }
 }
 
-type SourceRule {
-  StartsTurn
-  SteersOnly
-  /// Starts a turn, or queues behind a running one without steering it.
-  WaitsForTurn
-}
-
-fn source_rule(source: Source) -> SourceRule {
+/// The inbox kind a submission is stored as.
+pub fn kind(source: Source) -> mail_value.Kind {
   case source {
-    JobWake
-    | Mail(_, mail_value.Webhook)
-    | Mail(_, mail_value.Event(mail_value.AfterTurn))
-    | Acp -> WaitsForTurn
-    Note(_) | Shell(_) | Mail(_, mail_value.Event(mail_value.WithNextTurn)) ->
-      SteersOnly
-    _ -> StartsTurn
+    Chat -> mail_value.Input(mail_value.Typed)
+    Continue -> mail_value.Input(mail_value.Continued)
+    Acp -> mail_value.Input(mail_value.Editor)
+    Shell(_) -> mail_value.Input(mail_value.Shelled)
+    Mail(_, kind) -> kind
+    Note(_) -> mail_value.Note
+    JobWake -> mail_value.Job
   }
 }
 
-/// How a queued submission reaches the session, as the queue names it:
-/// `steer` joins a running turn at its next step, `wait` waits for the turn
-/// to end, `alone` takes a turn of its own, and `next_turn` never starts one.
-pub fn delivery_name(submission: Submission) -> String {
-  case source_rule(submission.source), submission.source {
-    WaitsForTurn, Acp -> "alone"
-    WaitsForTurn, _ -> "wait"
-    SteersOnly, _ -> "next_turn"
-    StartsTurn, _ -> "steer"
+/// When a submission the session stores itself is read: its kind's default.
+pub fn delivery(source: Source) -> mail_value.Delivery {
+  mail_value.default_delivery(kind(source))
+}
+
+/// One row waiting in the inbox as the queue's rules see them: its id, its
+/// kind, when it is read, and the bytes it stores.
+pub type Queued {
+  Queued(
+    id: String,
+    kind: mail_value.Kind,
+    delivery: mail_value.Delivery,
+    bytes: Int,
+  )
+}
+
+/// The most rows one batch takes from the inbox, and the most bytes they may
+/// store: the rest wait there for the next step or turn.
+const batch_rows = 64
+
+const batch_bytes = 33_554_432
+
+/// Whether a row read this way starts a turn while the session rests.
+fn starts(delivery: mail_value.Delivery) -> Bool {
+  case delivery {
+    mail_value.Steer | mail_value.AfterTurn | mail_value.Alone -> True
+    mail_value.NextTurn | mail_value.Attach -> False
   }
 }
 
-/// Whether a stored submission only rides with the next turn: a stop that
-/// clears the queue keeps it, since nothing offers it again until a session
-/// loads.
-pub fn rides_along(submission: Submission) -> Bool {
-  source_rule(submission.source) == SteersOnly && letters([submission]) != []
+/// Whether one of these waiting rows starts a turn.
+pub fn starts_turn(queued: List(Queued)) -> Bool {
+  list.any(queued, fn(row) { starts(row.delivery) })
 }
 
-/// Whether a queued submission joins the running turn at its next tool
-/// boundary; the rest wait for the turn to end and start the next together.
-pub fn steers(submission: Submission) -> Bool {
-  source_rule(submission.source) != WaitsForTurn
+/// The rows a new turn starts with. A row read alone takes its turn by
+/// itself, and what waits ahead of one goes without it. A batch the bounds cut
+/// short of any row that starts a turn takes the first such row too. Rows that
+/// only ride along go ahead of the rows that start the turn, so what started
+/// it is the last thing the model reads; each group keeps its queue order.
+pub fn opening(queued: List(Queued)) -> List(String) {
+  let taken = case queued {
+    [Queued(delivery: mail_value.Alone, ..) as first, ..] -> [first]
+    _ ->
+      list.take_while(queued, fn(row) { row.delivery != mail_value.Alone })
+      |> bounded_batch
+  }
+  let first_starter = list.find(queued, fn(row) { starts(row.delivery) })
+  let rows = case starts_turn(taken), first_starter {
+    False, Ok(Queued(delivery: mail_value.Alone, ..) as alone) -> [alone]
+    False, Ok(row) -> list.append(taken, [row])
+    _, _ -> taken
+  }
+  let #(starting, along) =
+    list.partition(rows, fn(row) { starts(row.delivery) })
+  list.map(list.append(along, starting), fn(row) { row.id })
 }
 
-/// Whether these submissions form an ACP turn, which cannot be steered.
-pub fn exclusive(members: List(Submission)) -> Bool {
-  list.any(members, fn(submission) { submission.source == Acp })
+/// The rows that join the running turn at its next step, in queue order:
+/// none for a turn read alone, which nothing joins.
+pub fn steering(queued: List(Queued), exclusive: Bool) -> List(String) {
+  case exclusive {
+    True -> []
+    False ->
+      list.filter(queued, fn(row) {
+        case row.delivery {
+          mail_value.Steer | mail_value.NextTurn | mail_value.Attach -> True
+          mail_value.AfterTurn | mail_value.Alone -> False
+        }
+      })
+      |> bounded_batch
+      |> list.map(fn(row) { row.id })
+  }
 }
 
-/// The submissions that start the next turn together, and the rest, which
-/// keep waiting. An ACP prompt goes alone; everything queued ahead of it
-/// goes first, without it.
-pub fn next_batch(
-  queued: List(Submission),
-) -> #(List(Submission), List(Submission)) {
+/// The rows a resting session writes into its transcript at once.
+pub fn attached(queued: List(Queued)) -> List(String) {
+  list.filter(queued, fn(row) { row.delivery == mail_value.Attach })
+  |> bounded_batch
+  |> list.map(fn(row) { row.id })
+}
+
+/// The rows a session that moved away writes into its transcript, for whoever
+/// reads it there: everything that never starts a turn. The dispatcher settles
+/// the rest.
+pub fn left_behind(queued: List(Queued)) -> List(String) {
+  list.filter(queued, fn(row) { !starts(row.delivery) })
+  |> bounded_batch
+  |> list.map(fn(row) { row.id })
+}
+
+/// The leading rows within `batch_rows` and `batch_bytes`, up to the first
+/// row that does not fit; the first row is always taken.
+fn bounded_batch(queued: List(Queued)) -> List(Queued) {
+  bounded_from(queued, [], 0, 0)
+}
+
+fn bounded_from(
+  queued: List(Queued),
+  taken: List(Queued),
+  count: Int,
+  bytes: Int,
+) -> List(Queued) {
   case queued {
-    [Submission(source: Acp, ..) as first, ..rest] -> #([first], rest)
-    _ -> list.split_while(queued, fn(submission) { submission.source != Acp })
+    [row, ..rest]
+      if count == 0 || count < batch_rows && bytes + row.bytes <= batch_bytes
+    -> bounded_from(rest, [row, ..taken], count + 1, bytes + row.bytes)
+    _ -> list.reverse(taken)
   }
 }
 
-pub fn admit(
-  activity: Activity,
-  submission: Submission,
-  queued: Int,
-) -> Admission {
-  case
-    bounded(submission),
-    queued < queue_limit,
-    source_rule(submission.source),
-    activity
-  {
-    False, _, _, _ -> Reject(Oversized)
-    True, False, _, _ -> Reject(Busy)
-    True, True, SteersOnly, _ -> Queue
-    True, True, StartsTurn, Running(_) | True, True, WaitsForTurn, Running(_) ->
-      Queue
-    True, True, _, _ -> Start
+/// Whether `submission` may be admitted, and whether it starts a turn now or
+/// waits in the inbox for one.
+pub fn admit(activity: Activity, submission: Submission) -> Admission {
+  case bounded(submission), starts(delivery(submission.source)), activity {
+    False, _, _ -> Reject(Oversized)
+    True, True, Resting | True, True, Interrupted -> Start
+    True, _, _ -> Queue
   }
 }
 
@@ -337,12 +391,9 @@ pub fn bounded(submission: Submission) -> Bool {
   && string.byte_size(submission.display) <= 1_048_576
 }
 
-/// Whether a finished run should start another for this queue: what only
-/// rides along waits for something else to start one.
-pub fn starts_turn(queued: List(Submission)) -> Bool {
-  list.any(queued, fn(submission) {
-    source_rule(submission.source) != SteersOnly
-  })
+/// Whether these submissions form an ACP turn, which cannot be steered.
+pub fn exclusive(members: List(Submission)) -> Bool {
+  list.any(members, fn(submission) { submission.source == Acp })
 }
 
 /// The inbox rows these submissions deliver, for the commit that writes
@@ -352,7 +403,6 @@ pub fn letters(submissions: List(Submission)) -> List(String) {
   list.filter_map(submissions, fn(submission) {
     case submission.source {
       Mail(id, _) -> Ok(id)
-      Shell(_) -> Error(Nil)
       _ ->
         option.or(submission.submission_id, submission.operation_id)
         |> option.to_result(Nil)
@@ -360,9 +410,9 @@ pub fn letters(submissions: List(Submission)) -> List(String) {
   })
 }
 
-/// Whether letter `id` already waits in this queue.
-pub fn holds_letter(queued: List(Submission), id: String) -> Bool {
-  list.contains(letters(queued), id)
+/// Whether row `id` is among these submissions.
+pub fn holds_letter(submissions: List(Submission), id: String) -> Bool {
+  list.contains(letters(submissions), id)
 }
 
 pub fn running(activity: Activity) -> Option(Run) {

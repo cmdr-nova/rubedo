@@ -11,10 +11,10 @@ import albedo/daemon/http_wire
 import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/session
-import albedo/daemon/session_submission
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
 import albedo/daemon/store
+import albedo/daemon/turn
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import gleam/dict
@@ -73,7 +73,7 @@ pub fn creation(
 }
 
 fn pending_input(input: operations.Pending) -> json.Json {
-  let submission = session_submission.decode(input.payload)
+  let submission = turn.decode(input.payload)
   let preview = http_api.scalar_prefix(submission.display, 256)
   json.object([
     #("id", json.string(input.id)),

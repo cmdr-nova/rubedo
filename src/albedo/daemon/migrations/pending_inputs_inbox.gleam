@@ -48,7 +48,7 @@ pub fn move_in(db: sqlight.Connection) -> Result(Nil, String) {
         False ->
           store.run(
             db,
-            "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,display,payload) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,display,payload,deliver) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,CASE ?4 WHEN 'acp' THEN 'alone' ELSE 'steer' END)",
             [
               sqlight.text(id),
               sqlight.text(session),

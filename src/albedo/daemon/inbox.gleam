@@ -1,9 +1,10 @@
-//// The inbox as a session's queue: the submission each waiting row delivers,
-//// and the rows an input that is more than a letter is stored as. Storage
-//// itself is `mail`'s.
+//// The inbox is a session's queue: every input the session will read waits
+//// here as a row, in order, and the session reads it from here. Producers
+//// post through `sdk/input`; the session itself stores the inputs a person
+//// gives it and its own restart notice here. This module turns rows into
+//// submissions and queue items. Storage itself is `mail`'s.
 
 import albedo/daemon/mail
-import albedo/daemon/session_submission
 import albedo/daemon/store
 import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
@@ -12,13 +13,14 @@ import albedo/harness/sdk/queue
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
+import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import sqlight
 
 /// The submission a plain letter delivers.
-pub fn letter_submission(letter: Letter) -> Submission {
+fn letter_submission(letter: Letter) -> Submission {
   Submission(
     mail.display(letter),
     mail.text(letter),
@@ -33,18 +35,36 @@ pub fn letter_submission(letter: Letter) -> Submission {
 }
 
 /// The submission a waiting row delivers: the one it carries, or the one its
-/// letter makes.
-pub fn submission(row: mail.Waiting) -> Submission {
-  case row.payload {
-    Some(payload) -> session_submission.decode(payload)
-    None -> letter_submission(row.letter)
+/// kind makes of its text.
+fn submission(row: mail.Waiting) -> Submission {
+  let letter = row.letter
+  let display = option.unwrap(row.display, letter.body)
+  let made = fn(source) {
+    Submission(
+      display,
+      letter.body,
+      letter.sender_name,
+      source,
+      [],
+      Some(letter.id),
+      None,
+      None,
+      [],
+    )
+  }
+  case row.payload, letter.kind {
+    Some(payload), _ -> turn.decode(payload)
+    None, mail_value.Note -> made(turn.Note(letter.sender_name))
+    None, mail_value.Job -> made(turn.JobWake)
+    None, mail_value.Input(mail_value.Shelled) -> made(turn.Shell(letter.id))
+    None, mail_value.Input(mail_value.Typed) -> made(turn.Chat)
+    None, _ -> letter_submission(letter)
   }
 }
 
 /// The row `submission` is stored as in `session`'s inbox, under its own id,
-/// shown in the queue as from `sender_name`. Shell receipts and the restart
-/// notice are not stored.
-pub fn letter(
+/// shown in the queue as from `sender_name`.
+fn letter(
   session: String,
   sender_name: String,
   submission: Submission,
@@ -53,40 +73,48 @@ pub fn letter(
     submission.submission_id,
     "the input has no inbox id",
   ))
-  use kind <- result.try(kind(submission.source))
   Ok(Letter(
     id,
     session,
     None,
     sender_name,
-    kind,
+    turn.kind(submission.source),
     submission.display,
     usage.now(),
   ))
 }
 
-fn kind(source: turn.Source) -> Result(mail_value.Kind, String) {
-  case source {
-    turn.Chat -> Ok(mail_value.Input(mail_value.Typed))
-    turn.Continue -> Ok(mail_value.Input(mail_value.Continued))
-    turn.Acp -> Ok(mail_value.Input(mail_value.Editor))
-    turn.Mail(_, kind) -> Ok(kind)
-    turn.Note(_) -> Ok(mail_value.Event(mail_value.WithNextTurn))
-    turn.JobWake -> Ok(mail_value.Event(mail_value.AfterTurn))
-    turn.Shell(_) -> Error("a shell receipt is not stored in the inbox")
-  }
-}
-
-/// Store `submission` at the back of `session`'s queue; the caller hands it
-/// to the session after.
+/// Store an input the session takes itself (a person's command) at the back
+/// of its queue.
 pub fn post(
   db: store.Store,
   session: String,
   sender_name: String,
   submission: Submission,
 ) -> Result(Submission, String) {
+  post_at(db, session, sender_name, submission, False)
+}
+
+/// Store the session's own notice at the front of its queue, for the next
+/// turn to read first.
+pub fn post_first(
+  db: store.Store,
+  session: String,
+  sender_name: String,
+  submission: Submission,
+) -> Result(Submission, String) {
+  post_at(db, session, sender_name, submission, True)
+}
+
+fn post_at(
+  db: store.Store,
+  session: String,
+  sender_name: String,
+  submission: Submission,
+  first: Bool,
+) -> Result(Submission, String) {
   use stored <- result.try(
-    store.query(db, insert(_, session, sender_name, submission)),
+    store.query(db, insert_at(_, session, sender_name, submission, first)),
   )
   case stored {
     True -> Ok(submission)
@@ -94,25 +122,66 @@ pub fn post(
   }
 }
 
-/// `post` inside the caller's transaction; False when the inbox is full. One
-/// the session could never admit is refused here.
+/// Store a person's input inside the caller's transaction, whole with its
+/// attachments; False when the inbox is full. One the session could never
+/// admit is refused here.
 pub fn insert(
   connection: sqlight.Connection,
   session: String,
   sender_name: String,
   submission: Submission,
 ) -> Result(Bool, String) {
+  insert_at(connection, session, sender_name, submission, False)
+}
+
+fn insert_at(
+  connection: sqlight.Connection,
+  session: String,
+  sender_name: String,
+  submission: Submission,
+  first: Bool,
+) -> Result(Bool, String) {
   use <- bool.guard(
     !turn.bounded(submission),
     Error("prompt or activation exceeds its bounded size"),
   )
   use letter <- result.try(letter(session, sender_name, submission))
-  mail.insert_carrying(
+  mail.put(
     connection,
     letter,
-    submission.display,
-    session_submission.encode(submission),
+    mail.Stored(
+      display: Some(submission.display),
+      payload: Some(turn.encode(submission)),
+      delivery: turn.delivery(submission.source),
+      latest: None,
+      first: first,
+    ),
   )
+}
+
+/// `session`'s waiting rows as the queue's rules see them, leaving out
+/// `taken`, the rows its running turn holds. A closed session's letters from
+/// agents and from outside are left out: it reads none.
+pub fn waiting(
+  db: store.Store,
+  session: String,
+  taken: List(String),
+  closed: Bool,
+) -> Result(List(turn.Queued), String) {
+  use rows <- result.map(mail.index(db, session, taken, !closed))
+  list.map(rows, fn(row) { turn.Queued(row.0, row.1, row.2, row.3) })
+}
+
+/// The submissions rows `ids` deliver, in the order `ids` names them; one
+/// that stopped waiting meanwhile is left out.
+pub fn take(
+  db: store.Store,
+  session: String,
+  ids: List(String),
+) -> Result(List(Submission), String) {
+  use rows <- result.map(mail.queued_rows(db, session, ids))
+  let found = dict.from_list(list.map(rows, fn(row) { #(row.letter.id, row) }))
+  list.filter_map(ids, fn(id) { dict.get(found, id) |> result.map(submission) })
 }
 
 /// The longest text the queue shows of one row, in Unicode scalars.
@@ -139,7 +208,7 @@ fn item(row: mail.Waiting) -> queue.Item {
     source: turn.source_name(submission.source),
     from: row.letter.sender_name,
     sender: row.letter.sender,
-    delivery: turn.delivery_name(submission),
+    delivery: mail_value.delivery_name(row.delivery),
     text: text,
     text_truncated: text != submission.display,
     images: list.map(submission.images, fn(image) {

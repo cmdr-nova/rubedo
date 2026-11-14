@@ -411,7 +411,7 @@ pub fn admit_pending_then(
 }
 
 /// `queue` stores the input in the session's inbox under the request's id
-/// (`mail.insert_carrying`), after its acceptance order is taken.
+/// (`inbox.insert`), after its acceptance order is taken.
 pub fn admit_pending_in(
   db: sqlight.Connection,
   request: Request,
@@ -804,9 +804,17 @@ pub fn cancel_acp_pending_in(db: sqlight.Connection) -> Result(Nil, String) {
   cancel_rows_in(db, ids)
 }
 
-pub fn cancel(ledger: store.Store, session: String) -> Result(Nil, String) {
+/// Cancels every input of a person's still waiting for `session`, answering
+/// their ids.
+pub fn cancel(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(String), String) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() { cancel_in(db, session) })
+    store.transaction(db, fn() {
+      use ids <- result.try(identified_in(db, session))
+      cancel_rows_in(db, ids) |> result.replace(ids)
+    })
   })
 }
 

@@ -4,7 +4,6 @@ import albedo/daemon/http_api as api
 import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/mail
 import albedo/harness/sdk/session_transfer as moves
 import albedo/harness/sdk/webhook_address as webhook_intake
 import gleam/bit_array
@@ -358,7 +357,6 @@ fn dispatch(
           }
         }),
       )
-      mail.waiting()
       daemon.invalidate(
         [
           "/extensions/webhooks/hooks/" <> id,

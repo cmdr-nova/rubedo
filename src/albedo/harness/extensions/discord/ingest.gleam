@@ -7,8 +7,8 @@ import albedo/clock
 import albedo/daemon/store
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/refs
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/mail
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode
@@ -159,15 +159,15 @@ pub fn ingest_reaction(
   bot: String,
   self_id: Option(String),
   reaction: Reaction,
-) -> Result(Option(mail_value.Letter), String) {
+) -> Result(Bool, String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use recipient <- result.try(recipient(connection, bot))
       case recipient {
-        None -> Ok(None)
+        None -> Ok(False)
         Some(#(session, owner, stored_self)) -> {
           let self_id = option.or(self_id, stored_self)
-          use <- bool.guard(self_id == Some(reaction.author.id), Ok(None))
+          use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
           use delivery <- result.try(reaction_delivery(
             connection,
             bot,
@@ -176,7 +176,7 @@ pub fn ingest_reaction(
             reaction,
           ))
           case delivery {
-            None -> Ok(None)
+            None -> Ok(False)
             Some(delivery) -> {
               use channel <- result.try(refs.channel(
                 connection,
@@ -225,7 +225,7 @@ fn reaction_delivery(
         reaction.author.id,
       ))
       case allowed {
-        True -> Ok(Some(mail_value.AfterTool))
+        True -> Ok(Some(mail_value.Steer))
         False -> Ok(None)
       }
     }
@@ -250,7 +250,7 @@ fn reaction_delivery(
             False -> Ok(None)
             True -> {
               let delivery = case config.delivery {
-                "tool" -> mail_value.AfterTool
+                "tool" -> mail_value.Steer
                 _ -> mail_value.AfterTurn
               }
               Ok(Some(delivery))
@@ -299,12 +299,12 @@ pub fn ingest(
   bot: String,
   self_id: Option(String),
   message: Message,
-) -> Result(Option(mail_value.Letter), String) {
+) -> Result(Bool, String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use found <- result.try(recipient(connection, bot))
       case found {
-        None -> Ok(None)
+        None -> Ok(False)
         Some(#(session, owner, stored_self)) -> {
           let self_id = option.or(self_id, stored_self)
           let own = Some(message.author.id) == self_id
@@ -348,7 +348,7 @@ fn direct(
   owner: String,
   own: Bool,
   message: Message,
-) -> Result(Option(mail_value.Letter), String) {
+) -> Result(Bool, String) {
   use allowed <- result.try(ledger.whitelisted(
     connection,
     bot,
@@ -363,7 +363,7 @@ fn direct(
         True -> ledger.advance(connection, bot, message.channel_id, message.id)
         False -> Ok(Nil)
       }
-      |> result.replace(None)
+      |> result.replace(False)
     }
     False, True -> {
       use _ <- result.try(ledger.advance(
@@ -372,7 +372,7 @@ fn direct(
         message.channel_id,
         message.id,
       ))
-      store_letter(connection, bot, session, mail_value.AfterTool, message)
+      store_letter(connection, bot, session, mail_value.Steer, message)
     }
     False, False ->
       ledger.refuse(
@@ -382,7 +382,7 @@ fn direct(
         message.author.username,
         message.content,
       )
-      |> result.replace(None)
+      |> result.replace(False)
   }
 }
 
@@ -406,7 +406,7 @@ fn guild(
   session: String,
   own: Bool,
   message: Message,
-) -> Result(Option(mail_value.Letter), String) {
+) -> Result(Bool, String) {
   use config <- result.try(ledger.channel_config(
     connection,
     bot,
@@ -414,7 +414,7 @@ fn guild(
     message.parent_id,
   ))
   case config {
-    None -> Ok(None)
+    None -> Ok(False)
     Some(config) -> {
       use _ <- result.try(ledger.advance(
         connection,
@@ -423,10 +423,10 @@ fn guild(
         message.id,
       ))
       case own || { config.mentions_only && !message.mentions_me } {
-        True -> Ok(None)
+        True -> Ok(False)
         False -> {
           let delivery = case config.delivery {
-            "tool" -> mail_value.AfterTool
+            "tool" -> mail_value.Steer
             _ -> mail_value.AfterTurn
           }
           store_letter(connection, bot, session, delivery, message)
@@ -444,7 +444,7 @@ fn store_letter(
   session: String,
   delivery: mail_value.Delivery,
   message: Message,
-) -> Result(Option(mail_value.Letter), String) {
+) -> Result(Bool, String) {
   use channel <- result.try(refs.channel(
     connection,
     bot,
@@ -493,7 +493,7 @@ fn store_event_letter(
   session: String,
   delivery: mail_value.Delivery,
   body: String,
-) -> Result(Option(mail_value.Letter), String) {
+) -> Result(Bool, String) {
   // A letter the daemon this session moved from delivered after its export
   // counts as delivered here too (`transfers.record_occurrences`).
   use existing <- result.try(store.rows(
@@ -503,24 +503,26 @@ fn store_event_letter(
     decode.success(Nil),
   ))
   case existing {
-    [_, ..] -> Ok(None)
-    [] -> {
-      let letter =
-        mail_value.Letter(
-          id,
-          session,
-          None,
-          "discord",
-          mail_value.Event(delivery),
-          body,
-          clock.system_ms(),
+    [_, ..] -> Ok(False)
+    [] ->
+      case
+        input.post_in(
+          connection,
+          input.Input(
+            session,
+            input.Outside("discord"),
+            mail_value.Event,
+            body,
+            body,
+            delivery,
+            input.Once(id),
+          ),
         )
-      use stored <- result.try(mail.insert(connection, letter))
-      case stored {
-        True -> Ok(Some(letter))
-        False -> Ok(None)
+      {
+        Ok(stored) -> Ok(stored)
+        Error(input.Full) -> Ok(False)
+        Error(input.Failed(reason)) -> Error(reason)
       }
-    }
   }
 }
 

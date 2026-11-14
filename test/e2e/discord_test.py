@@ -489,12 +489,13 @@ class DiscordTests(unittest.TestCase):
 
         def reaction_rows():
             with self.database() as database:
-                return dict(
-                    database.execute(
-                        "SELECT id,kind FROM mail WHERE id LIKE ?",
+                return {
+                    id: (kind, deliver)
+                    for id, kind, deliver in database.execute(
+                        "SELECT id,kind,deliver FROM mail WHERE id LIKE ?",
                         (f"discord-{bot['id']}-reaction-%",),
                     )
-                )
+                }
 
         wait_until(
             lambda: len(reaction_rows()) == len(accepted), 20, "missing reactions"
@@ -502,9 +503,11 @@ class DiscordTests(unittest.TestCase):
         rows = reaction_rows()
         for event in steering:
             self.assertEqual(
-                rows[f"discord-{bot['id']}-reaction-{event}"], "event_tool"
+                rows[f"discord-{bot['id']}-reaction-{event}"], ("event", "steer")
             )
-        self.assertEqual(rows[f"discord-{bot['id']}-reaction-{queued}"], "event_turn")
+        self.assertEqual(
+            rows[f"discord-{bot['id']}-reaction-{queued}"], ("event", "wait")
+        )
         for event in ignored:
             self.assertNotIn(f"discord-{bot['id']}-reaction-{event}", rows)
         with self.database() as database:

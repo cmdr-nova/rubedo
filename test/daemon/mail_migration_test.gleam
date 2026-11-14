@@ -81,7 +81,7 @@ pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
     decode.field(0, decode.string, decode.success),
   )
   |> should.equal(Ok(["far-session"]))
-  list.each(["event_turn", "request", "event_next", "chat"], fn(kind) {
+  list.each(["event", "request", "note", "job", "shell", "chat"], fn(kind) {
     store.write(
       db,
       "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at)
@@ -97,5 +97,57 @@ pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
     [],
   )
   |> should.equal(Ok(Nil))
+  store.close(db)
+}
+
+/// The table as main's daemon created it: events said in their kind when they
+/// were read, and there were no queue columns yet.
+const main_schema =
+  "
+CREATE TABLE sessions(id TEXT PRIMARY KEY);
+INSERT INTO sessions VALUES('recipient');
+CREATE TABLE mail (
+ id TEXT PRIMARY KEY,
+ recipient TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ sender TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+ sender_name TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('task','request','message','result','unreviewed','webhook','event_tool','event_turn')),
+ body TEXT NOT NULL,
+ created_at INTEGER NOT NULL,
+ delivered_at INTEGER,
+ delivery_owner TEXT NOT NULL DEFAULT 'mail' CHECK(delivery_owner IN ('mail','input')),
+ attempts INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT
+);
+CREATE TABLE mail_remote (
+ letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
+ sender TEXT NOT NULL,
+ peer TEXT NOT NULL,
+ host TEXT NOT NULL
+) WITHOUT ROWID;
+INSERT INTO mail(id,recipient,sender_name,kind,body,created_at) VALUES
+ ('a','recipient','discord','event_tool','dm',1),
+ ('b','recipient','discord','event_turn','post',2),
+ ('c','recipient','hook','webhook','payload',3),
+ ('d','recipient','parent','request','ask',4);
+"
+
+pub fn main_event_kinds_split_into_kind_and_delivery_test() -> Nil {
+  let assert Ok(db) = store.start(":memory:", main_schema)
+  mail.initialise(db) |> should.equal(Ok(Nil))
+  store.read(db, "SELECT id,kind,deliver FROM mail ORDER BY id", [], {
+    use id <- decode.field(0, decode.string)
+    use kind <- decode.field(1, decode.string)
+    use deliver <- decode.field(2, decode.string)
+    decode.success(#(id, kind, deliver))
+  })
+  |> should.equal(
+    Ok([
+      #("a", "event", "steer"),
+      #("b", "event", "wait"),
+      #("c", "webhook", "wait"),
+      #("d", "request", "steer"),
+    ]),
+  )
   store.close(db)
 }

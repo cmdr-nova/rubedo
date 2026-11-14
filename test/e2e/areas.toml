@@ -585,7 +585,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"src/albedo/harness/sdk/wake.gleam" = [
+"src/albedo/harness/sdk/input.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -595,11 +595,23 @@
   "paperclips_test.py",
   "schedule_test.py",
   "links_test.py",
+  "work_test.py",
   "move_test.py",
   "move_forward_test.py",
   "move_checklist_test.py",
   "persistent_agent_test.py",
   "shell_commands_test.py",
+  "queue_test.py",
+  "notes_test.py",
+  "job_wake_test.py",
+  "cell_background_test.py",
+  "kernel_restart_test.py",
+]
+"src/albedo/harness/sdk/notice.gleam" = [
+  "job_wake_test.py",
+  "cell_background_test.py",
+  "kernel_swap_wakes_test.py",
+  "python_test.py",
 ]
 "src/albedo/harness/sdk/webhook_address.gleam" = [
   "agents_test.py",

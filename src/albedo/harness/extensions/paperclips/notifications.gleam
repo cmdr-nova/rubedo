@@ -1,24 +1,34 @@
+import albedo/daemon/store
 import albedo/harness/extensions/paperclips/ledger
-import albedo/harness/sdk/command
+import albedo/harness/sdk/input
 import gleam/int
-import gleam/json
 import gleam/option.{None, Some}
+import gleam/result
 
 /// Persistence precedes this best-effort notification in both adapters.
-pub fn reply(vent: ledger.Vent, answer: String) -> Result(json.Json, String) {
+pub fn reply(
+  db: store.Store,
+  vent: ledger.Vent,
+  answer: String,
+) -> Result(Bool, String) {
   case vent.session {
     None -> Error("the vent records no session to answer")
     Some(session) ->
-      command.context(session).state(command.Note(
-        "paperclips",
-        "answered vent #" <> int.to_string(vent.id),
-        "<system-note>The user read your vent #"
-          <> int.to_string(vent.id)
-          <> " ("
-          <> vent.message
-          <> ") and answers: "
-          <> answer
-          <> "</system-note>",
-      ))
+      input.post(
+        db,
+        input.note(
+          session,
+          "paperclips",
+          "answered vent #" <> int.to_string(vent.id),
+          "<system-note>The user read your vent #"
+            <> int.to_string(vent.id)
+            <> " ("
+            <> vent.message
+            <> ") and answers: "
+            <> answer
+            <> "</system-note>",
+        ),
+      )
+      |> result.map_error(input.refused_text)
   }
 }

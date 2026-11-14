@@ -1020,7 +1020,7 @@ def owe(job: Job) -> None:
 
 
 async def _announce() -> None:
-    """Store a notice for every owed result in the session's inbox.
+    """Post a notice for every owed result to the session's inbox.
 
     Jobs owed together share one notice, which waits there for a running turn
     to end; `notices` withdraws it once every job it names was read. A read or
@@ -1035,9 +1035,11 @@ async def _announce() -> None:
         if not owed or notify is None:
             return
         batch = list(owed.values())
+        posted: str | None = albedo_notices.key()
         try:
-            stored = await notify(
-                "jobs.completed", notice([job._facts() for job in batch])
+            await notify(
+                "jobs.completed",
+                {"key": posted, **notice([job._facts() for job in batch])},
             )
         except Exception as error:
             if getattr(error, "code", "") == "unknown":
@@ -1045,12 +1047,12 @@ async def _announce() -> None:
                 continue
             for job in batch:
                 job.capture.write(f"\n[completion notice not delivered: {error}]\n")
-            stored = None
+            posted = None
         for job in batch:
             owed.pop(job.id, None)
         notices.watch(
             notify,
-            stored,
+            posted,
             lambda batch=batch: not any(job._unreported for job in batch),
         )
 

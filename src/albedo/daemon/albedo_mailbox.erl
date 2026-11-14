@@ -1,14 +1,12 @@
-%% Session mailbox registry: session id -> the closure its actor registered to
-%% admit one letter.
+%% Session inbox registry: session id -> the closure its actor registered to
+%% hear that its inbox changed.
 %%
-%% Letters are posted from outside any session actor (a kernel host route, an
-%% HTTP request, another session finishing), so posting needs a lookup from
-%% session id to the actor that can admit a turn. A closure answers the Gleam
-%% Result(Bool, String): {ok, Queued} or {error, Reason}. A missing or crashed
-%% session is not an error the sender must handle: the letter is durable, and
-%% the dispatcher delivers it once the session is running.
+%% Rows are stored from outside any session actor (a kernel host route, an
+%% HTTP request, an extension's service), so the inbox needs a lookup from
+%% session id to the actor that reads it. A missing or crashed session is not
+%% an error: the row is durable, and the dispatcher loads the session.
 -module(albedo_mailbox).
--export([register/2, forget/1, deliver/2, on_waiting/1, waiting/0]).
+-export([register/2, forget/1, tell/1, registered/1, on_waiting/1, waiting/0]).
 
 -define(TABLE, albedo_mailbox).
 
@@ -16,18 +14,20 @@ register(Id, Fun) -> albedo_registry:register(?TABLE, Id, Fun).
 
 forget(Id) -> albedo_registry:forget(?TABLE, Id).
 
-deliver(Id, Letter) ->
-    albedo_registry:call(
-        ?TABLE,
-        Id,
-        1,
-        [Letter],
-        {error, <<"session unavailable">>},
-        {error, <<"session unavailable">>}
-    ).
+registered(Id) ->
+    albedo_registry:lookup(?TABLE, Id) =/= undefined.
 
-%% The daemon's dispatcher: woken when a stored letter was not taken, instead
-%% of waiting for its next tick.
+%% The closure only sends, so this runs on the store's writer after a commit.
+%% It answers whether its actor is alive; a dead one's rows go to the
+%% dispatcher.
+tell(Id) ->
+    case albedo_registry:call(?TABLE, Id, 0, [], false, false) of
+        true -> nil;
+        _ -> waiting()
+    end.
+
+%% The daemon's dispatcher: woken when a stored row has no session to read
+%% it, instead of waiting for its next tick.
 on_waiting(Wake) ->
     persistent_term:put({?MODULE, dispatcher}, Wake),
     nil.

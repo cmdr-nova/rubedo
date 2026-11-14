@@ -76,12 +76,6 @@ pub fn emit(
   list.fold(submissions, state, observed)
 }
 
-@external(erlang, "erlang", "term_to_binary")
-pub fn encode(submission: Submission) -> BitArray
-
-@external(erlang, "albedo_session", "decode_submission")
-pub fn decode(payload: BitArray) -> Submission
-
 /// The child a failure letter reports, when `submission` is one.
 pub fn failed_child(
   submission: Submission,

@@ -3,7 +3,6 @@ import albedo/daemon/store
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/notifications
 import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
 import gleam/dynamic/decode
@@ -148,7 +147,7 @@ pub fn dispatch(
       Ok(
         api.reply(
           201,
-          change(daemon, item, workspace, notify(target, item, "added")),
+          change(daemon, item, workspace, notify(daemon, target, item, "added")),
         )
         |> response.set_header("location", url(item.id, workspace)),
       )
@@ -237,7 +236,12 @@ pub fn dispatch(
           daemon,
           changed,
           workspace,
-          notify(option_target(fields.5, changed.session), changed, "changed"),
+          notify(
+            daemon,
+            option_target(fields.5, changed.session),
+            changed,
+            "changed",
+          ),
         ),
       ))
     }
@@ -269,6 +273,7 @@ pub fn dispatch(
           #(
             "notification",
             api.notification(notify(
+              daemon,
               option_target(requested, deleted.session),
               deleted,
               "removed",
@@ -369,6 +374,7 @@ fn change(
 }
 
 fn notify(
+  daemon: extension.Daemon,
   target: Option(String),
   item: work.Item,
   verb: String,
@@ -376,7 +382,7 @@ fn notify(
   case target {
     None -> api.NotRequested
     Some(session) ->
-      case notifications.queue(item, verb, command.context(session).state) {
+      case notifications.queue(daemon.ledger, session, item, verb) {
         Ok(_) -> api.Queued
         Error(_) -> api.Failed("the session could not accept the work note")
       }

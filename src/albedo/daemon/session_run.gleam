@@ -80,10 +80,7 @@ pub type Messages(message) {
     compacting: fn(String, compaction.ProgressUpdate, Subject(Nil)) -> message,
     finished: fn(String, Result(Nil, String)) -> message,
     collect: message,
-    acquire: fn(
-      String,
-      Subject(Result(#(runtime.Session, Option(String)), String)),
-    ) -> message,
+    acquire: fn(String, Subject(Result(runtime.Session, String))) -> message,
     boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
       message,
   )
@@ -351,7 +348,7 @@ fn acquire_fn(
   owner: Subject(message),
   run_id: String,
   messages: Messages(message),
-) -> fn() -> Result(#(runtime.Session, Option(String)), String) {
+) -> fn() -> Result(runtime.Session, String) {
   fn() {
     confirm(owner, "python kernel", waiting: 185_000, sending: messages.acquire(
       run_id,

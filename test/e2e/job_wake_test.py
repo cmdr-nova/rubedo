@@ -184,7 +184,7 @@ class JobWakeTests(JobWakeCase):
         )
         self.assertEqual(
             [(item["kind"], item["from"], item["delivery"]) for item in waiting],
-            [("event_turn", "job", "wait")],
+            [("job", "job", "wait")],
         )
         self.hold.set()
         self.app.idle(session)

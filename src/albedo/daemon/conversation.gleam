@@ -401,11 +401,14 @@ pub fn create_child_identified(
             child.input,
             fn(db) {
               case
-                mail.insert_carrying(
+                mail.put(
                   db,
                   child.task,
-                  mail.display(child.task),
-                  child.payload,
+                  mail.Stored(
+                    ..mail.stored(child.task.kind),
+                    display: Some(mail.display(child.task)),
+                    payload: Some(child.payload),
+                  ),
                 )
               {
                 Ok(True) -> Ok(Nil)
@@ -2993,28 +2996,6 @@ pub fn commit_fits(
   })
 }
 
-/// Appends a user note on its own, with no profile; answers its timestamp.
-pub fn append_note(
-  store: store.Store,
-  id: String,
-  text: String,
-) -> Result(Int, String) {
-  let input = types.User(text)
-  let timestamp = usage.now()
-  store.query(store, fn(db) {
-    store.transaction(db, fn() {
-      use position <- result.try(store.one(
-        db,
-        "INSERT INTO transcript(session,payload,timestamp,row_class) VALUES(?,?,?,'user') RETURNING seq",
-        [sqlight.text(id), sqlight.blob(pack(input)), sqlight.int(timestamp)],
-        decode.field(0, decode.int, decode.success),
-        "note was not committed",
-      ))
-      index_entry_in(db, id, position, input) |> result.replace(timestamp)
-    })
-  })
-}
-
 /// Append a user note in the caller's configuration transaction.
 pub fn append_note_in(
   db: sqlight.Connection,
@@ -3092,17 +3073,39 @@ pub fn acknowledge_shells(
   }
 }
 
-/// A human command becomes model-visible at an idle or steering boundary.
-/// The outcome reference and transcript row commit together on the core writer.
+/// A note waiting in the inbox to be attached (row `id`) is written into the
+/// transcript while the session rests; the row's delivery commits with it.
+/// Answers the note's timestamp.
+pub fn commit_note(
+  ledger: store.Store,
+  session: String,
+  id: String,
+  text: String,
+  provider: String,
+) -> Result(Int, String) {
+  let timestamp = usage.now()
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(mail.receive(db, session, [id]))
+      append_note_in(db, session, text, timestamp, provider)
+      |> result.replace(timestamp)
+    })
+  })
+}
+
+/// A human command's receipt waiting in the inbox (its row id is the
+/// command's) becomes model-visible while the session rests. The outcome
+/// reference, transcript row and the row's delivery commit together.
 pub fn commit_shell(
   ledger: store.Store,
   session: String,
-  command: shell_commands.Command,
+  id: String,
   provider: String,
 ) -> Result(shell_commands.Command, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use current <- result.try(shell_commands.read_in(db, session, command.id))
+      use current <- result.try(shell_commands.read_in(db, session, id))
+      use _ <- result.try(mail.receive(db, session, [id]))
       case current.history_seq, current.status {
         Some(_), _ -> Ok(current)
         _, "running" -> Error("shell command is still running")

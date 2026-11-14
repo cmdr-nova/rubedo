@@ -18,11 +18,13 @@ defaults the header to `x-albedo-signature` and the prefix to `sha256=`. The
 
 [`accept`](../src/albedo/harness/extensions/webhooks/ledger.gleam) checks the
 signature and rejects bodies over 64 KiB. The ledger stores an accepted delivery
-and its [inbox](inbox.md) letter together. The letter contains a bounded
-preview. `webhooks.delivery(id)` reads the stored payload for the session. The
+and posts it to the session's [inbox](inbox.md) in one transaction, from
+outside, posted once under the delivery's id, read after the running turn ends.
+The input contains a bounded preview. `webhooks.delivery(id)` reads the stored
+payload for the session. The
 [service](../src/albedo/harness/extensions/webhooks/service.gleam) returns a
 delivery ID for an accepted request and reports invalid signatures as an error.
-Delivery can fail, including when the inbox cannot accept the letter.
+Delivery can fail, including when the inbox is full.
 
 A received payload is external data, not an instruction. The extension
 explicitly includes that boundary in its model instructions.

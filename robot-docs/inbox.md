@@ -1,81 +1,169 @@
 # Inbox
 
-A session's inbox is the durable queue of everything the session will read. A
-person's messages with their attachments, editor prompts, continuations, letters
-between agents, webhook deliveries, Discord events, scheduled prompts, extension
-notes, and job and cell completion notices all wait there in order.
-[`mail.gleam`](../src/albedo/daemon/mail.gleam) owns the storage, the `mail`
-table. [`inbox.gleam`](../src/albedo/daemon/inbox.gleam) turns its rows into
-submissions and queue items.
+A session's inbox is its queue. Everything the session will read waits there in
+order, and nowhere else:
 
-Two inputs stay outside it. A shell command receipt keeps its own durable state
-in [`shell_commands.gleam`](../src/albedo/daemon/shell_commands.gleam) and
-attaches to the transcript without a turn while the session is idle. The notice
-a resumed turn starts with after a restart is written by the session itself.
+- a person's messages with their attachments, editor prompts, and continuations
+- letters between agents, webhook deliveries, and Discord events
+- scheduled prompts, notes from extensions and the daemon, and the kernel's
+  notices about its namespace
+- job and cell completion notices, shell command receipts, and the notice a turn
+  resumed after a restart reads first
+
+[`mail.gleam`](../src/albedo/daemon/mail.gleam) owns the storage, the `mail`
+table. [`inbox.gleam`](../src/albedo/daemon/inbox.gleam) turns rows into
+submissions and queue items. The session keeps no queue of its own. It holds
+only the rows its running turn took, until the commit that writes them marks
+them delivered.
+
+Some inputs are written by the turn itself rather than read from the inbox: the
+model's own output, tool results, and hook context after a call. So are notes
+written in the same commit as a change the session applies to itself: a model
+switch, changed capabilities or context with the pinned prompt, a rewind's
+summary, image fitting, and the salvage of a cut-off reply.
+
+## Posting an input
+
+[`sdk/input`](../src/albedo/harness/sdk/input.gleam) is the one way an extension
+or a daemon module gives a session something to read. An `Input` says who it is
+for and from, what it is, its text and the line people see for it, when it is
+read, and an optional key. `input.post` stores it. `input.post_in` stores it in
+the caller's transaction, so it commits with the producer's own records or not
+at all: a webhook delivery, a Discord message's channel cursor, a schedule's
+advance. `input.note` builds a note.
+
+| From                   | Who                                                            |
+| ---------------------- | -------------------------------------------------------------- |
+| `Person`               | the person the session works for                               |
+| `Agent(session, name)` | another agent session                                          |
+| `Outside(name)`        | someone outside the daemon: a webhook's sender, a Discord user |
+| `Daemon(origin)`       | the daemon or an extension; `origin` labels it                 |
+
+| Key         | Meaning                                                                       |
+| ----------- | ----------------------------------------------------------------------------- |
+| `Unkeyed`   | every post stores a row                                                       |
+| `Once(k)`   | the row's id is `k`; posting `k` again stores nothing, even after it was read |
+| `Latest(k)` | a newer post under `k` replaces the row still waiting under it                |
+
+`input.withdraw` takes the row posted under a key out of the queue while it
+still waits; withdrawing one already read changes nothing. A post refused for a
+full inbox answers `Full`, which a producer reports in its own terms. Producers
+never name rows, positions, or sessions' actors.
+
+Letters between agents go through
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) (`send`), which resolves the
+address, forwards to another daemon when needed, and posts the letter. The
+session itself stores two inputs: a person's input, in the transaction that
+records its operation receipt (`inbox.insert`, see [operations](operations.md)),
+and the restart notice, at the front of the queue (`inbox.post_first`).
 
 ## Rows
 
 A row waits while its `delivered_at` and `dropped_at` are null. Its `position`
-orders the waiting rows of one recipient; a new row goes last.
+orders the waiting rows of one recipient. A new row goes last; the restart
+notice goes first. `deliver` says when the session reads it, and `key` names a
+`Latest` row. A person's input carries its whole submission in `payload`,
+attachments included, and the line people see in `display`; the payload is
+released when the row is delivered or dropped. Its id is its operation
+receipt's.
 
-- A letter from an agent, a webhook, or Discord stores only its body.
-- An input that carries more stores its whole submission in `payload`,
-  attachments included, and the line people see in `display`
-  (`mail.insert_carrying`). The payload is released when the row is delivered or
-  dropped.
-- A person's input (`chat`, `continue`, or `acp`) shares its id with its
-  operation receipt. See [operations](operations.md).
+[`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) names the kinds and the
+deliveries. The kind says what a row is; the delivery says when it is read:
 
-[`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) names the kinds. How a
-row reaches a running session follows its source, in
-[`turn.source_rule`](../src/albedo/daemon/turn.gleam):
+| Delivery    | Meaning                                                    | Default for                                |
+| ----------- | ---------------------------------------------------------- | ------------------------------------------ |
+| `steer`     | joins a running turn at its next step                      | `chat`, `continue`, agent letters, `event` |
+| `wait`      | waits for the running turn to end                          | `webhook`, `job`                           |
+| `alone`     | takes a turn of its own                                    | `acp`                                      |
+| `next_turn` | joins a running turn at its next step; never starts one    | `note`                                     |
+| `attach`    | joins a running turn at its next step; written now at rest | `shell`                                    |
 
-| Delivery    | Meaning                                       | Rows                                            |
-| ----------- | --------------------------------------------- | ----------------------------------------------- |
-| `steer`     | joins a running turn at its next step         | `chat`, `continue`, agent letters, `event_tool` |
-| `wait`      | waits for the running turn to end             | `webhook`, `event_turn`, job and cell notices   |
-| `alone`     | takes a turn of its own                       | `acp`                                           |
-| `next_turn` | rides with the next turn and never starts one | `event_next`, the extension notes               |
+A producer may choose another delivery: a Discord channel set to wait for the
+turn posts `event` rows that `wait`. A resting session starts a turn for
+`steer`, `wait`, and `alone` rows. A scheduled prompt is a `chat` row from
+`schedule`, so it steers like a typed message. A heartbeat skips a busy session.
 
-A resting session starts a turn for every delivery but `next_turn`. A scheduled
-prompt is a `chat` row from `schedule`, so it steers like a typed message. A
-heartbeat skips a busy session.
+## Reading the queue
 
-## Admission
+The session reads its inbox whenever it decides something: when a row arrives,
+when a turn ends, at each step of a running turn, and when it loads. It first
+reads an index of the waiting rows it has not taken: id, kind, delivery, and
+stored bytes (`mail.index`). The rules in `turn.gleam` pick from that index, and
+only the picked rows are read whole (`inbox.take`).
 
-1. A producer stores the row, in the transaction that writes its own records
-   when it has them: an operation receipt, a child's creation, a webhook
-   delivery, a schedule's advance.
-2. It offers the row to the session (`mail.deliver` for a letter,
-   `session.submit_stored` for a carried submission). The session admits it like
-   any submission. A row it already holds or committed is accepted again without
-   a second copy.
-3. A session reads all its waiting rows, in order, when it loads
-   (`mail.queued`).
-4. The registry's dispatcher runs on its tick and when a hand-off failed
-   (`mail.waiting`). It visits each session holding a waiting row that starts a
-   turn (`mail.recipients`), loads it if it is not running, and offers the rows
-   it does not hold (`session.held`, `mail.queued_except`). A row that only
-   rides along never makes the dispatcher load a session.
+- `turn.opening`: the rows a new turn starts with. An `alone` row goes by
+  itself, and the rows ahead of one go without it. Rows that only ride along go
+  ahead of the rows that start the turn, so what started it is the last input
+  the model reads; each group keeps its queue order.
+- `turn.steering`: the rows that join the running turn at its next step. None
+  join a turn read alone.
+- `turn.attached`: the rows a resting session writes into its transcript at
+  once, without a turn: shell receipts, and the notes a moved session is left
+  about what still reached it.
+- `turn.left_behind`: what a session that moved away writes into its transcript
+  for whoever reads it there: every row that never starts a turn. The dispatcher
+  settles the rows that would: a letter is refused or forwarded, and anything
+  else is dropped with the reason.
+
+Each batch takes at most 64 rows and 32 MiB of stored bytes; the first row is
+always taken. A new turn whose bounds stop short of any row that starts a turn
+takes the first such row too. The rest wait in the inbox for the next step or
+turn, so a session's memory does not grow with its queue.
+
+A closed agent leaves the letters it was sent, from agents and from outside, in
+its inbox and reads none of them. It still reads a person's input and its own
+notices.
+
+## Telling the session
+
+1. A producer posts the row, in its own transaction when it has records to
+   commit with it.
+2. Once that transaction commits, the session is told
+   ([`store.after_commit`](../src/albedo/daemon/store.gleam), `mail.put`). A
+   running session registered `mail.register` when it started; it rereads its
+   inbox, publishes the queue change, and starts a turn when it rests and a
+   waiting row starts one. A running turn reads the row at its next step or when
+   it ends.
+3. A session that is not running wakes the registry's dispatcher
+   (`mail.waiting`). The dispatcher also runs on its tick. It loads each session
+   holding a waiting row that starts a turn (`mail.recipients`), and settles the
+   rows of a session that moved to another daemon. A row that does not start a
+   turn never makes it load a session.
+4. A session reads its inbox when it loads, and starts a turn when a waiting row
+   starts one.
 5. The commit that writes a row into the transcript marks it delivered
    (`mail.receive`).
 
-Store before offering. Do not submit to a session directly: an input that skips
-the inbox is lost on restart and invisible to the queue. Extensions use
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) for letters, `command.Note`
-for notes, and [`sdk/wake`](../src/albedo/harness/sdk/wake.gleam) for completion
-notices.
+Children that fail together land in one turn: a resting parent holds for 400 ms
+after a child's failure letter arrives, so its siblings' join it.
 
-## Completion notices
+Store before telling, and tell only after the commit. Do not hand a session a
+submission directly: an input that skips the inbox is lost on restart and
+invisible to the queue.
 
-A finished job or background cell whose result nobody read is stored as a notice
-through `wake.deliver`, which answers its inbox id. The kernel's
-[`albedo_notices`](../priv/python/albedo_notices.py) watches each notice it
-stored. Once everything a notice names was read, awaited, or stopped, it is
-withdrawn (`wake.withdraw`, a `command.QueueDrop`). The kernel asks every 2
-seconds which of its notices still wait, and stops watching the ones the session
-took. A cell awaits `albedo_notices.settle` before it reports its result, so a
-notice the cell made old news is withdrawn before the turn can end.
+## Notices
+
+A finished job or background cell whose result nobody read is posted as a `job`
+row that waits for the running turn to end. The kernel's
+[`albedo_notices`](../priv/python/albedo_notices.py) chooses each notice's key
+and sends `{key, display, text}` to `jobs.completed` or `cells.completed`
+([`sdk/notice`](../src/albedo/harness/sdk/notice.gleam)), posted `Once` under
+that key. It watches the notice until everything it names was read, awaited, or
+stopped here, then withdraws it by key (`jobs.withdraw`, `cells.withdraw`). A
+cell awaits `albedo_notices.settle` before it reports its result, so a notice
+the cell made old news is withdrawn before the turn can end. The kernel never
+learns row ids and never polls.
+
+The kernel's own notice (variables restored or lost, a restart) is a note from
+`kernel` posted under `Latest("kernel-notice")`
+(`session_namespace.set_notice`), so a newer notice replaces one no turn has
+read yet.
+
+A finished shell command's receipt is the person's own input, posted `Once`
+under the command's id (`shell_commands.receipt`), and again for any receipt a
+session finds unattached when it loads.
+[`shell_commands.gleam`](../src/albedo/daemon/shell_commands.gleam) keeps the
+command's output and its attachment and delivery state.
 
 ## Managing the queue
 
@@ -87,17 +175,18 @@ uses the same routes. [The OpenAPI document](../docs/openapi.yaml) has them
 under `/extensions/mail/sessions/{session_id}/queue`.
 
 - The session owns its queue. The routes read and edit it through the command
-  bridge (`command.QueueRead`, `QueueDrop`, `QueueArrange`).
+  bridge (`command.QueueRead`, `QueueDrop`, `QueueArrange`), and the edits are
+  made in the inbox itself.
 - Dropping a person's input cancels its receipt, as cancelling the input does.
-- A dropped row stays as a record. A producer that deduplicates by id, such as
-  Discord catch-up or a repeated webhook delivery, does not store it again.
+- A dropped row stays as a record, so a `Once` key dropped from the queue, such
+  as a Discord message on catch-up or a repeated webhook delivery, is not posted
+  again.
 - A row the running turn already took cannot be dropped or moved.
-- When what the session holds changes, it publishes an `extension` invalidation
-  for the queue page's URL (`queue.url`).
+- When what waits changes, the session publishes an `extension` invalidation for
+  the queue page's URL (`queue.url`).
 
-A stop cancels a person's waiting inputs. Letters, events, and notices stay in
-the inbox and the dispatcher offers them again, so they can start the next turn.
-Rows that only ride along stay queued. Clear the queue to drop them all.
+A stop cancels a person's waiting inputs. Every other row stays in the inbox and
+can start the next turn. Clear the queue to drop them all.
 
 ## Limits
 
@@ -108,14 +197,12 @@ due schedule is not advanced and tries again on the next tick. The queue page
 reads and lists only the first 200 rows (`command.QueueRead` takes the limit)
 and counts the rest.
 
-A loaded session holds every waiting row decoded in memory, attachments
-included, so the session actor's memory grows with its queue up to that limit.
-
 ## Storage upgrades
 
 [`mail_kinds`](../src/albedo/daemon/migrations/mail_kinds.gleam) copies an older
-table into the current kind check. It keeps the `mail_remote` rows that cascade
-from the old table.
+table into the current kind check. An older event kind said when it was read;
+the copy splits it into `event` or `note` and its delivery. It keeps the
+`mail_remote` rows that cascade from the old table.
 [`pending_inputs_inbox`](../src/albedo/daemon/migrations/pending_inputs_inbox.gleam)
 moves inputs from the retired `pending_inputs` table into the inbox at startup,
 and again when a transfer from an older daemon activates. See

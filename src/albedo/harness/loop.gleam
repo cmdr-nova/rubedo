@@ -58,7 +58,7 @@ pub type Loop {
     prepared: runtime.Prepared,
     /// The session's kernel for one tool call, and the notice its arrival
     /// left for the model; the turn holds no kernel between calls.
-    acquire: fn() -> Result(#(runtime.Session, Option(String)), String),
+    acquire: fn() -> Result(runtime.Session, String),
     pin: Pin,
     upstream: extension.Upstream,
     publish: fn(view.Event) -> Bool,
@@ -905,17 +905,15 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
       ..call,
       arguments: option.unwrap(calling.arguments, call.arguments),
     )
-  use #(#(output, failed), notice) <- result.try(case calling.block {
-    Some(reason) ->
-      Ok(#(#(refused(call, "blocked by a hook: " <> reason), True), None))
+  use #(output, failed) <- result.try(case calling.block {
+    Some(reason) -> Ok(#(refused(call, "blocked by a hook: " <> reason), True))
     None ->
       case state.acquire() {
         // The model hears why and may go on; a cancelled turn stops at its
         // next checkpoint.
-        Error(why) -> Ok(#(#(refused(call, why), True), None))
-        Ok(#(kernel, notice)) ->
+        Error(why) -> Ok(#(refused(call, why), True))
+        Ok(kernel) ->
           runtime.invoke(state.host, kernel, call, state.upstream.images)
-          |> result.map(fn(output) { #(output, notice) })
       }
   })
   let body = case output {
@@ -936,7 +934,6 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   // A block after the call cannot undo it: its reason is context.
   let added =
     list.flatten([
-      option.values([notice]),
       calling.context,
       option.values([option.map(called.block, hook.input(by, _))]),
       called.context,

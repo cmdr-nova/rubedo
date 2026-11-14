@@ -38,6 +38,7 @@
       wait: 'after this turn',
       alone: 'own turn',
       next_turn: 'with next turn',
+      attach: 'attached now',
     }[item.delivery];
   }
   function attached(item: QueueItem) {

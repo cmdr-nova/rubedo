@@ -5,6 +5,8 @@
 import albedo/daemon/operations
 import albedo/daemon/store
 import albedo/daemon/usage
+import albedo/harness/sdk/input
+import albedo/harness/sdk/letter
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
@@ -656,6 +658,21 @@ pub fn encode(c: Command) -> json.Json {
     ),
     #("delivery", json.string(c.delivery)),
   ])
+}
+
+/// A finished command's receipt as its session reads it: the person's own
+/// input, posted once under the command's id. A running turn reads it at its
+/// next step; a resting session writes it into its transcript at once.
+pub fn receipt(session: String, c: Command) -> input.Input {
+  input.Input(
+    session,
+    input.Person,
+    letter.Input(letter.Shelled),
+    model_text(session, c),
+    c.command,
+    letter.Attach,
+    input.Once(c.id),
+  )
 }
 
 pub fn model_text(session: String, c: Command) -> String {

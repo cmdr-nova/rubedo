@@ -1,23 +1,27 @@
 """Completion notices waiting in the session's inbox.
 
 A finished job or background cell whose result nobody read is announced by a
-notice the host stores in the session's inbox, where it waits for a running
-turn to end. Each one is watched until the session reads it: once everything
-it names has been read here, it is withdrawn, so a notice never outlives the
-read that satisfies it.
+notice posted to the session's inbox under a key the kernel chooses, where it
+waits for a running turn to end. Once everything a notice names has been read
+here, it is withdrawn by that key, so a notice never outlives the read that
+satisfies it. Withdrawing one the session already read changes nothing.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import uuid
 from collections.abc import Awaitable, Callable
-
-POLL = 2.0  # seconds between asking which notices the session has not read
 
 Call = Callable[[str, dict[str, object]], Awaitable[object]]
 
 routes: list[Notices] = []  # every route's notices, for `settle`
+
+
+def key() -> str:
+    """A fresh notice key: posting under it twice stores one notice."""
+    return uuid.uuid4().hex
 
 
 async def settle() -> None:
@@ -28,7 +32,7 @@ async def settle() -> None:
 
 
 class Notices:
-    """The notices one route (`jobs` or `cells`) stored and still watches."""
+    """The notices one route (`jobs` or `cells`) posted and still watches."""
 
     def __init__(self, route: str) -> None:
         self.route = route
@@ -38,20 +42,20 @@ class Notices:
         self.call: Call | None = None
         routes.append(self)
 
-    def watch(self, call: Call, notice: object, read: Callable[[], bool]) -> None:
-        """Watch the stored `notice` (its inbox id) until the session reads
-        it; `read` says whether everything it names was read here."""
-        if not isinstance(notice, str):
-            return  # nothing was stored
+    def watch(self, call: Call, notice: str | None, read: Callable[[], bool]) -> None:
+        """Watch the notice posted under `notice` until its results are read
+        here; `read` says whether everything it names was read."""
+        if notice is None:
+            return  # nothing was posted
         self.call = call
         self.waiting[notice] = read
         if read():
             self.read.set()
         if self.watcher is None or self.watcher.done():
-            self.watcher = asyncio.get_running_loop().create_task(self._watch(call))
+            self.watcher = asyncio.get_running_loop().create_task(self._watch())
 
     def poke(self) -> None:
-        """A result was read here: check the notices now, not at the next poll."""
+        """A result was read here: withdraw the notices it satisfies."""
         if self.waiting:
             self.read.set()
 
@@ -63,20 +67,10 @@ class Notices:
         for notice in satisfied:
             self.waiting.pop(notice, None)
         with contextlib.suppress(Exception):  # a host going away keeps them
-            await self.call(f"{self.route}.withdraw", {"ids": satisfied})
+            await self.call(f"{self.route}.withdraw", {"keys": satisfied})
 
-    async def _watch(self, call: Call) -> None:
+    async def _watch(self) -> None:
         while self.waiting:
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self.read.wait(), POLL)
+            await self.read.wait()
             self.read.clear()
             await self.withdraw()
-            if not self.waiting:
-                return
-            try:
-                still = await call(f"{self.route}.waiting", {"ids": list(self.waiting)})
-            except Exception:
-                return  # the host is going away; the notices stay as stored
-            unread = set(still) if isinstance(still, list) else set()
-            for notice in [notice for notice in self.waiting if notice not in unread]:
-                del self.waiting[notice]

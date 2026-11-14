@@ -589,13 +589,7 @@ fn admit_here(
           })
         })
       case inserted {
-        Ok(True) -> {
-          let _ =
-            mail.deliver(
-              mail_value.Letter(..stored, sender: Some(letter.sender)),
-            )
-          Ok(Nil)
-        }
+        Ok(True) -> Ok(Nil)
         Ok(False) -> Error(Full)
         Error(reason) -> Error(Refused(reason))
       }

@@ -46,7 +46,7 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: null, kind: 'event_turn' }, turnType: 'event' },
+      { mail: { senderId: null, kind: 'event' }, turnType: 'event' },
       'root',
       known,
     ),

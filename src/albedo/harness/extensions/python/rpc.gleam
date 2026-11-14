@@ -1,8 +1,9 @@
 import albedo/daemon/store
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/sdk/input
+import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/wake
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -33,25 +34,17 @@ pub fn handle(
     fn(method, args) {
       case method {
         "cells.completed" -> {
-          let decoder = {
-            use display <- decode.field("display", decode.string)
-            use text <- decode.field("text", decode.string)
-            decode.success(#(display, text))
-          }
-          use #(display, text) <- result.try(parse(args, decoder))
-          case wake.deliver(session, "cell", display, text) {
-            wake.Queued(id) -> Ok(json.string(id))
-            wake.Unavailable(reason) -> Error(reason)
-          }
+          use posted <- result.try(parse(
+            args,
+            notice.posted_decoder(session, "cell"),
+          ))
+          input.post(store, posted)
+          |> result.replace(json.null())
+          |> result.map_error(input.refused_text)
         }
         "cells.withdraw" -> {
-          use ids <- result.try(parse(args, ids_decoder()))
-          wake.withdraw(session, ids) |> result.replace(json.null())
-        }
-        "cells.waiting" -> {
-          use ids <- result.try(parse(args, ids_decoder()))
-          wake.waiting(store, session, ids)
-          |> result.map(json.array(_, json.string))
+          use keys <- result.try(parse(args, notice.keys_decoder()))
+          notice.withdraw(store, session, keys) |> result.replace(json.null())
         }
         "cells.list" -> {
           let limit =
@@ -208,8 +201,4 @@ fn to_json(cell: journal.Cell) -> json.Json {
     #("status", json.string(status(cell))),
     #("duration", json.nullable(duration(cell), json.float)),
   ])
-}
-
-fn ids_decoder() -> decode.Decoder(List(String)) {
-  decode.field("ids", decode.list(decode.string), decode.success)
 }

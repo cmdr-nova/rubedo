@@ -1,5 +1,6 @@
 //// One coordinator per session. Workers own model/tool loops; clients never own workers.
 
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_info
 
@@ -34,7 +35,6 @@ import albedo/daemon/session_history
 import albedo/daemon/session_last_call
 import albedo/daemon/session_namespace
 import albedo/daemon/session_naming
-import albedo/daemon/session_notes
 import albedo/daemon/session_prompt
 import albedo/daemon/session_provider
 import albedo/daemon/session_run
@@ -63,7 +63,6 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/transcript
-import albedo/harness/sdk/wake
 import albedo/harness/ssh
 import albedo/openai_api/types
 import gleam/bool
@@ -83,18 +82,19 @@ import sqlight
 const restart_text =
   "albedo restarted while this turn was running. Tool calls that were in flight are marked interrupted with an unknown outcome; check their effects before retrying anything, then continue the task."
 
-const restart_note =
+fn restart_note() -> Submission {
   Submission(
     restart_text,
     restart_text,
     "daemon",
     turn.Note("daemon restart"),
     [],
-    None,
+    Some(mail.new_id()),
     None,
     None,
     [],
   )
+}
 
 const continue_prompt =
   "<system-notice>
@@ -216,24 +216,16 @@ pub type ModelSelection {
   )
 }
 
+/// Why waiting inputs could not start a turn.
 pub type SubmissionError {
   WorkspaceMissing(String)
-  /// A run is active and this submission cannot wait for it.
-  Busy
-  /// The session did not answer in time; it may still take the submission.
-  Unanswered
   Rejected(String)
-  /// The session moved to another daemon; the words name where.
-  Moved(String)
 }
 
 pub fn submission_error(error: SubmissionError) -> String {
   case error {
     WorkspaceMissing(path) -> "workspace not found: " <> path
-    Busy -> "session is busy or message queue is full"
-    Unanswered -> "session did not answer in time"
     Rejected(message) -> message
-    Moved(detail) -> detail
   }
 }
 
@@ -248,7 +240,7 @@ pub type Message {
     Option(String),
     Subject(Result(Nil, String)),
   )
-  FlushShell
+  FlushAttached
   Resume
   /// An idle session started after a daemon restart because it waits on
   /// work that will wake it: its extensions hear its last turn call again.
@@ -269,8 +261,10 @@ pub type Message {
   ReadAwaited(Subject(fn() -> Bool))
   /// The kernel handle, for a read that must wait on it outside the actor.
   ReadKernel(Subject(Option(python.Kernel)))
-  /// A note for the transcript that starts no turn (`session_notes`).
-  RecordNote(String, Subject(session_notes.Outcome))
+  /// A commit stored or withdrew a row in this session's inbox
+  /// (`mail.register`): clients reread the queue, and a resting session
+  /// starts a turn if a waiting row starts one.
+  InboxChanged
   /// A move of this session finished; the words name where it went.
   MovedAway(String)
   SwitchModel(String, String, String, Subject(Result(Bool, String)))
@@ -283,8 +277,6 @@ pub type Message {
   )
   InterruptCaptured(Option(String), Int, Subject(Result(Interruption, String)))
   Abort(String)
-  Submit(Submission, Subject(Result(Bool, SubmissionError)))
-  ReadHeld(Subject(List(String)))
   DropQueued(List(String), Subject(Result(List(String), String)))
   ArrangeQueue(List(String), Subject(Result(Nil, String)))
   CancelInput(
@@ -496,10 +488,7 @@ pub type Message {
   /// was armed; see `request_resting_release`.
   IdleKernel(Int)
   /// A run's worker asks for the kernel its next tool call runs in.
-  AcquireKernel(
-    String,
-    Subject(Result(#(runtime.Session, Option(String)), String)),
-  )
+  AcquireKernel(String, Subject(Result(runtime.Session, String)))
   WorkspaceReset(session_workspace.Pending, Result(Nil, String))
   /// A workspace probe completed outside the actor; stale generations are ignored.
   WorkspaceReady(String, WorkspaceProbe, Result(Nil, String))
@@ -595,7 +584,7 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
-    process.send(self, FlushShell)
+    process.send(self, FlushAttached)
     case conversation.resumable(info.stage) {
       True -> process.send(self, Resume)
       False -> Nil
@@ -604,17 +593,30 @@ pub fn start(
       session_info.Idle -> turn.Resting
       _ -> turn.Interrupted
     }
-    // Everything waiting in its inbox, in queue order: a row that arrives
-    // meanwhile is handed over again and recognised as held. A closed agent
-    // leaves the letters it was sent there, as the dispatcher does.
-    use waiting <- result.try(mail.queued(runtime.ledger(host), info.id))
+    // A finished command's receipt waits in the inbox; one that finished
+    // before this session loaded is posted now (once: its key is its id).
+    list.each(shells, fn(command) {
+      case command.status {
+        "running" -> Ok(False)
+        _ ->
+          input.post(
+            runtime.ledger(host),
+            shell_commands.receipt(info.id, command),
+          )
+      }
+    })
+    // What waits in the inbox starts a turn once the session is up. A closed
+    // agent leaves the letters it was sent there.
     let closed = family.closed(runtime.ledger(host), info.id) == Ok(True)
-    let steering =
-      list.map(waiting, inbox.submission)
-      |> list.filter(fn(submission) { !closed || !is_letter(submission) })
-    case steering {
-      [] -> Nil
-      _ -> process.send(self, StartQueued)
+    use waiting <- result.try(inbox.waiting(
+      runtime.ledger(host),
+      info.id,
+      [],
+      closed,
+    ))
+    case turn.starts_turn(waiting) {
+      False -> Nil
+      True -> process.send(self, StartQueued)
     }
     let generation = new_generation()
     let state =
@@ -640,7 +642,6 @@ pub fn start(
         spent: spent,
         activity: activity,
         pending_switch: None,
-        steering: steering,
         admitting: 0,
         finishing: False,
         pending_agent_close: None,
@@ -664,6 +665,7 @@ pub fn start(
         releasing: None,
         closing: False,
         blocked_until: 0,
+        blocking: None,
         holding_failure: False,
         generation: generation,
         tool_progress: tool_progress_state.new(),
@@ -676,7 +678,6 @@ pub fn start(
         announced_status: None,
         announced_kernel: None,
         announced_glances: None,
-        announced_queue: [],
         glances_due: GlancesDue,
         kernel_changed: KernelJobs,
         glance_timer: None,
@@ -689,44 +690,18 @@ pub fn start(
         captures: [],
         moved: moved,
       )
-    // Background jobs and cells wake through their kernel host routes; the
-    // registered closure stores a completion notice in the inbox and hands it
-    // over like any input, so it waits for a running turn to end. Its own
-    // id keeps the one-line display beside the model's longer notice.
-    wakes_register(info.id, fn(origin, display, text) {
-      let id = mail.new_id()
-      let notice =
-        Submission(
-          display,
-          text,
-          origin,
-          turn.JobWake,
-          [],
-          Some(id),
-          None,
-          None,
-          [],
-        )
-      case inbox.post(runtime.ledger(host), info.id, origin, notice) {
-        Error(reason) -> wake.Unavailable(reason)
-        Ok(notice) -> {
-          hand_over(self, notice)
-          wake.Queued(id)
-        }
-      }
-    })
     commands_register(info.id, fn(op) {
       command_op(self, host, home, info.id, op)
     })
     bus.register_progress(info.id, process.self(), fn(text) {
       process.send(self, AgentProgress(text))
     })
-    mailbox_register(info.id, fn(letter) {
-      submit_mail(self, letter) |> result.map_error(submission_error)
-    })
-    session_notes.register(info.id, fn(text) {
-      actor_call.try_call(self, 10_000, RecordNote(text, _))
-      |> result.unwrap(session_notes.Failed("the session did not answer"))
+    // Whoever stores a row in this session's inbox, it hears after the
+    // commit.
+    let actor_pid = process.self()
+    mail.register(info.id, fn() {
+      process.send(self, InboxChanged)
+      process.is_alive(actor_pid)
     })
     Ok(
       actor.initialised(state)
@@ -750,31 +725,6 @@ pub fn start(
     process.unlink(p.pid)
     p.data
   })
-}
-
-/// A stored letter, admitted like any submission (`submit_stored`).
-pub fn submit_mail(
-  session: Session,
-  letter: mail_value.Letter,
-) -> Result(Bool, SubmissionError) {
-  submit_stored(session, inbox.letter_submission(letter))
-}
-
-/// The submission of a row already in this session's inbox, admitted like any
-/// other. It is marked delivered in the commit that writes it into the
-/// transcript; one already queued or committed is accepted again without a
-/// second copy.
-pub fn submit_stored(
-  session: Session,
-  submission: Submission,
-) -> Result(Bool, SubmissionError) {
-  call_submit(session, submission)
-}
-
-/// The inbox rows this session holds, queued or in its running turn.
-pub fn held(session: Session) -> Result(List(String), Nil) {
-  actor_call.try_call(session, 5000, ReadHeld)
-  |> result.replace_error(Nil)
 }
 
 /// Take these rows out of the session's queue for good and return the ones
@@ -1538,8 +1488,8 @@ fn begin_restart(
   })
   case operations.cancel(runtime.ledger(state.host), state.info.id) {
     Error(error) -> answer(state, reply, Error(error))
-    Ok(_) -> {
-      let #(state, _) = stop_waiting(state)
+    Ok(cancelled) -> {
+      let #(state, _) = stop_waiting(state, cancelled)
       case replacing_kernel(state) || state.booting != None {
         True -> actor.continue(park(state, RestartKernel(by, reply)))
         False -> restart_now(state, by, reply)
@@ -1587,17 +1537,6 @@ fn restart_now(
     |> session_state.announce
     |> session_state.invalidate("session", "/sessions/" <> state.info.id),
   )
-}
-
-fn call_submit(
-  session: Session,
-  submission: Submission,
-) -> Result(Bool, SubmissionError) {
-  case actor_call.try_call(session, 10_000, Submit(submission, _)) {
-    Ok(outcome) -> outcome
-    Error(actor_call.TimedOut) -> Error(Unanswered)
-    Error(actor_call.CalleeDown) -> Error(Rejected("the session stopped"))
-  }
 }
 
 fn summary_state(state: State) -> Summary {
@@ -1760,10 +1699,8 @@ fn publish_active(state: State, event: view.Event) -> State {
 }
 
 fn cleanup_registrations(id: String) -> Nil {
-  wakes_forget(id)
   commands_forget(id)
-  mailbox_forget(id)
-  session_notes.forget(id)
+  mail.forget(id)
   moves.unwatch(id)
   live_forget(id)
 }
@@ -1775,8 +1712,7 @@ fn handle(
   // Anything a client sends counts as attention; a detached session goes quiet.
   // Listing sessions reads their summaries and is not attention.
   let state = case message {
-    Submit(..)
-    | ReadCapture(..)
+    ReadCapture(..)
     | ReadStatus(..)
     | ChangeConfiguration(..)
     | GenerateTitle(..)
@@ -1847,7 +1783,7 @@ fn handle(
             )
             |> session_state.emit(view.ShellCommand(command))
             |> queue_shell(command)
-            |> flush_shell
+            |> flush_attached
           answer(state, reply, Ok(Nil))
         }
       }
@@ -1864,10 +1800,10 @@ fn handle(
         ])
         |> session_state.emit(view.ShellCommand(command))
         |> queue_shell(command)
-        |> flush_shell
+        |> flush_attached
       answer(state, reply, Nil)
     }
-    FlushShell -> actor.continue(flush_shell(state))
+    FlushAttached -> actor.continue(flush_attached(state))
     ReadCapture(reply) -> answer(state, reply, capture_state(state))
     CaptureIn(db, reply) ->
       actor.continue(answer_captures(
@@ -1897,26 +1833,7 @@ fn handle(
         reply,
         option.map(state.kernel, fn(session) { session.kernel }),
       )
-    RecordNote(text, reply) ->
-      case
-        conversation.append_note(
-          runtime.ledger(state.host),
-          state.info.id,
-          text,
-        )
-      {
-        Error(reason) -> answer(state, reply, session_notes.Failed(reason))
-        Ok(timestamp) -> {
-          let state =
-            session_history.remember(state, [types.User(text)], timestamp)
-          // A turn still running commits on its own boundary; reload after it.
-          let state = case turn.running(state.activity) {
-            None -> state
-            Some(_) -> session_state.State(..state, history: None)
-          }
-          answer(state, reply, session_notes.Appended)
-        }
-      }
+    InboxChanged -> actor.continue(inbox_changed(state))
     MovedAway(detail) ->
       actor.continue(
         session_state.State(..session_naming.cancel(state), moved: Some(detail)),
@@ -1954,7 +1871,7 @@ fn handle(
     }
     Resume -> actor.continue(begin_workspace_probe(state, ResumeStart))
     Rewarm ->
-      case busy(state) || state.steering != [] {
+      case busy(state) || queue_starts(state) {
         True -> actor.continue(state)
         False ->
           // Rewarming rebuilds the last request, which needs only the
@@ -2099,28 +2016,6 @@ fn handle(
         }
         _ -> actor.continue(state)
       }
-    // The dispatcher retries rows it cannot see were admitted; one already
-    // queued or committed here is accepted again without a second copy.
-    Submit(Submission(submission_id: Some(id), ..) as submission, reply) ->
-      // A row in a turn whose commit is still queued is held too.
-      case
-        turn.holds_letter(
-          list.append(state.steering, state.active_submissions),
-          id,
-        ),
-        mail.undelivered(runtime.ledger(state.host), id)
-      {
-        True, _ -> answer(state, reply, Ok(True))
-        False, False -> answer(state, reply, Ok(False))
-        False, True -> admit(state, submission, reply)
-      }
-    Submit(submission, reply) -> admit(state, submission, reply)
-    ReadHeld(reply) ->
-      answer(
-        state,
-        reply,
-        turn.letters(list.append(state.steering, state.active_submissions)),
-      )
     DropQueued(ids, reply) -> {
       let #(state, dropped) = drop_queued_in(state, ids)
       answer(state, reply, dropped)
@@ -2160,14 +2055,6 @@ fn handle(
         Error(error) -> answer(state, reply, Error(error))
         Ok(cancelled) -> {
           let state = session_naming.cancel_through(state, through_order)
-          let steering =
-            list.filter(state.steering, fn(input) {
-              case input.operation_id {
-                Some(id) -> !list.contains(cancelled, id)
-                None -> True
-              }
-            })
-          let state = session_state.State(..state, steering: steering)
           let requested = case interruptible_run(state), run_id {
             Some(run), Some(id) if run.id == id -> {
               interrupt_kernel(state)
@@ -2186,6 +2073,7 @@ fn handle(
           }
           let state =
             session_submission.refresh_ids(state, cancelled)
+            |> session_state.queue_changed
             |> session_state.announce
           answer(state, reply, Ok(Interruption(run_id, requested, cancelled)))
         }
@@ -2196,7 +2084,7 @@ fn handle(
       case operations.cancel(runtime.ledger(state.host), state.info.id) {
         Error(error) ->
           answer(session_state.emit(state, view.error(error)), reply, False)
-        Ok(_) -> interrupt_waiting(state, reply)
+        Ok(cancelled) -> interrupt_waiting(state, cancelled, reply)
       }
     }
     ChangeWorkspace(request, reply) -> {
@@ -2749,26 +2637,33 @@ fn handle(
         continue(session_state.State(..state, writing: state.writing - 1))
       actor.continue(answer_captures(state))
     }
-    // Inputs that wait for the turn to end stay queued; the run's end starts
-    // the next turn with them.
+    // The running turn takes what steers it from the inbox at each step; what
+    // waits for the turn to end stays there and starts the next one.
     DrainSteering(id, answer, ack) -> {
       process.send(ack, Nil)
-      case
-        turn.live(state.activity, id),
-        case turn.exclusive(state.active_submissions) {
-          True -> #([], state.steering)
-          False -> list.partition(state.steering, turn.steers)
-        }
-      {
-        False, _ -> {
+      let exclusive = turn.exclusive(state.active_submissions)
+      let #(state, taken) = case turn.live(state.activity, id) {
+        False -> #(state, Error(Nil))
+        True ->
+          case take_queued(state, turn.steering(_, exclusive)) {
+            Ok(queued) -> #(state, Ok(queued))
+            // An unreadable inbox steers nothing this step.
+            Error(error) -> #(
+              session_state.emit(state, view.error(error)),
+              Ok([]),
+            )
+          }
+      }
+      case taken {
+        Error(_) -> {
           process.send(answer, Error("cancelled"))
           actor.continue(state)
         }
-        True, #([], _) -> {
+        Ok([]) -> {
           process.send(answer, Ok([]))
           actor.continue(state)
         }
-        True, #(queued, held) -> {
+        Ok(queued) -> {
           let inputs = session_submission.inputs(queued)
           let #(ledger, session, provider, cwd) = #(
             runtime.ledger(state.host),
@@ -2779,12 +2674,11 @@ fn handle(
           let letters = turn.letters(queued)
           let commits = session_submission.commits(queued, 0)
           let shells = session_submission.shells(queued, 0)
-          // The drained inputs join the run now, so a retried letter finds
-          // them held; a failed commit puts them back in the queue.
+          // The drained rows join the run now; a failed commit leaves them
+          // waiting in the inbox.
           let drained =
             session_state.State(
               ..state,
-              steering: held,
               active_submissions: list.append(state.active_submissions, queued),
             )
           drained
@@ -2810,7 +2704,6 @@ fn handle(
                 Error(_) ->
                   session_state.State(
                     ..state,
-                    steering: list.append(queued, state.steering),
                     active_submissions: list.filter(
                       state.active_submissions,
                       fn(active) { !list.contains(queued, active) },
@@ -2826,6 +2719,8 @@ fn handle(
                   |> session_submission.emit(queued, timestamp)
                   |> session_submission.membership(id)
                   |> publish_steered_shells(shells, id, timestamp)
+                  |> session_namespace.notice_read(queued)
+                  |> session_state.queue_changed
               }
             },
           )
@@ -3120,11 +3015,12 @@ fn handle(
           )
         },
       )
-      use <- bool.lazy_guard(
-        operations.cancel(runtime.ledger(state.host), state.info.id) != Ok(Nil),
-        fn() { answer(state, reply, Error("could not cancel agent inputs")) },
-      )
-      let #(state, _) = stop_waiting(state)
+      let cancelled =
+        operations.cancel(runtime.ledger(state.host), state.info.id)
+      use <- bool.lazy_guard(result.is_error(cancelled), fn() {
+        answer(state, reply, Error("could not cancel agent inputs"))
+      })
+      let #(state, _) = stop_waiting(state, result.unwrap(cancelled, []))
       use <- bool.lazy_guard(
         turn.running(state.activity) != None || state.finishing,
         fn() {
@@ -3154,9 +3050,7 @@ fn handle(
               let stopped = close_agent_kernel(host, home, id, kernel)
               process.send(self, Deleted(stopped, reply))
             })
-          actor.continue(
-            session_state.State(..state, closing: True, steering: []),
-          )
+          actor.continue(session_state.State(..state, closing: True))
         }
       }
     }
@@ -3168,7 +3062,6 @@ fn handle(
       let state =
         session_state.State(
           ..state,
-          steering: [],
           booting: None,
           activity: cancel_turn(state),
         )
@@ -3358,37 +3251,28 @@ fn start_shell(
   }
 }
 
-/// Finished shell outputs enter the same FIFO as human steering, but carry
-/// no ordinary input identity and cannot start a turn while idle.
+/// A finished command's receipt waits in the inbox like any input: a running
+/// turn reads it at its next step, and a resting session writes it into its
+/// transcript at once (`flush_attached`).
 fn queue_shell(state: State, command: shell_commands.Command) -> State {
-  case turn.running(state.activity), command.status {
-    Some(turn.Run(work: turn.Turn(..), ..)), status if status != "running" -> {
-      let already_queued =
-        list.any(state.steering, fn(submission) {
-          submission.source == turn.Shell(command.id)
-        })
-      case already_queued {
-        True -> state
-        False ->
-          session_state.State(
-            ..state,
-            steering: list.append(state.steering, [
-              Submission(
-                command.command,
-                shell_commands.model_text(state.info.id, command),
-                "shell",
-                turn.Shell(command.id),
-                [],
-                None,
-                None,
-                None,
-                [],
-              ),
-            ]),
+  case command.status {
+    "running" -> state
+    _ ->
+      case
+        input.post(
+          runtime.ledger(state.host),
+          shell_commands.receipt(state.info.id, command),
+        )
+      {
+        Error(refused) ->
+          session_state.emit(
+            state,
+            view.error(
+              "shell receipt not queued: " <> input.refused_text(refused),
+            ),
           )
+        Ok(_) -> state
       }
-    }
-    _, _ -> state
   }
 }
 
@@ -3425,43 +3309,75 @@ fn publish_steered_shells(
   })
 }
 
-/// Idle publication attaches context without ever starting a model turn.
-/// This function never submits input or starts a model turn.
-fn flush_shell(state: State) -> State {
+/// A resting session writes the rows waiting in its inbox to be attached
+/// (shell receipts, a moved session's notes) into its transcript at once. It
+/// never starts a model turn.
+fn flush_attached(state: State) -> State {
+  flush(state, turn.attached)
+}
+
+/// The rows `pick` chooses, written into the transcript while the session
+/// rests.
+fn flush(state: State, pick: fn(List(turn.Queued)) -> List(String)) -> State {
   case turn.running(state.activity), state.closing {
     None, False ->
-      list.fold(list.reverse(state.shell_commands), state, fn(state, command) {
-        case command.status {
-          "running" -> state
-          _ ->
-            case
-              conversation.commit_shell(
-                runtime.ledger(state.host),
-                state.info.id,
-                command,
-                state.info.provider,
-              )
-            {
-              Error(error) -> session_state.emit(state, view.error(error))
-              Ok(committed) ->
-                session_state.State(
-                  ..state,
-                  history: None,
-                  steering: list.filter(state.steering, fn(submission) {
-                    submission.source != turn.Shell(committed.id)
-                  }),
-                  shell_commands: list.filter(state.shell_commands, fn(c) {
-                    c.id != committed.id
-                  }),
-                )
-                |> session_state.emit(
-                  view.Message(http_history.shell_entry(committed, None), []),
-                )
-                |> session_state.emit(view.ShellCommand(committed))
-            }
-        }
-      })
+      case take_queued(state, pick) {
+        Error(error) -> session_state.emit(state, view.error(error))
+        Ok([]) -> state
+        Ok(attached) ->
+          list.fold(attached, state, flush_one)
+          |> session_state.queue_changed
+      }
     _, _ -> state
+  }
+}
+
+fn flush_one(state: State, receipt: Submission) -> State {
+  case receipt.source, receipt.submission_id {
+    turn.Note(_), Some(id) ->
+      case
+        conversation.commit_note(
+          runtime.ledger(state.host),
+          state.info.id,
+          id,
+          receipt.text,
+          state.info.provider,
+        )
+      {
+        Error(error) -> session_state.emit(state, view.error(error))
+        Ok(timestamp) ->
+          session_history.remember(state, [types.User(receipt.text)], timestamp)
+      }
+    _, _ -> flush_receipt(state, receipt)
+  }
+}
+
+fn flush_receipt(state: State, receipt: Submission) -> State {
+  case receipt.source {
+    turn.Shell(id) ->
+      case
+        conversation.commit_shell(
+          runtime.ledger(state.host),
+          state.info.id,
+          id,
+          state.info.provider,
+        )
+      {
+        Error(error) -> session_state.emit(state, view.error(error))
+        Ok(committed) ->
+          session_state.State(
+            ..state,
+            history: None,
+            shell_commands: list.filter(state.shell_commands, fn(c) {
+              c.id != committed.id
+            }),
+          )
+          |> session_state.emit(
+            view.Message(http_history.shell_entry(committed, None), []),
+          )
+          |> session_state.emit(view.ShellCommand(committed))
+      }
+    _ -> state
   }
 }
 
@@ -3565,7 +3481,6 @@ fn occupied(state: State) -> Bool {
   || state.shell_worker != None
   || state.booting != None
   || uses_kernel_transition(state)
-  || state.steering != []
   || jobs > 0
 }
 
@@ -3684,9 +3599,8 @@ fn command_op(
     command.Accounts -> oauth.account_overview(home, runtime.logins(host))
     command.ContextPage(section, page) -> context_page(session, section, page)
     command.Submit(display, text, client) ->
-      submitted(
-        session,
-        host,
+      inbox.post(
+        runtime.ledger(host),
         id,
         "command",
         Submission(
@@ -3700,27 +3614,8 @@ fn command_op(
           None,
           [],
         ),
-        "submitted",
       )
-    command.Note(origin, display, text) ->
-      submitted(
-        session,
-        host,
-        id,
-        origin,
-        Submission(
-          display,
-          text,
-          "",
-          turn.Note(origin),
-          [],
-          Some(mail.new_id()),
-          None,
-          None,
-          [],
-        ),
-        "queued",
-      )
+      |> result.replace(json.object([#("submitted", json.bool(True))]))
     command.QueueRead(limit, project) ->
       inbox.items(runtime.ledger(host), id, limit)
       |> result.map(fn(read) { project(read.0, read.1) })
@@ -3777,26 +3672,6 @@ fn command_op(
       |> result.replace_error("session unavailable")
       |> result.try(read)
   }
-}
-
-/// One command-routed submission: stored in the inbox and handed over like
-/// any other, reported as `{"<key>": true}` once it is stored.
-fn submitted(
-  session: Session,
-  host: runtime.Runtime,
-  id: String,
-  sender_name: String,
-  submission: Submission,
-  key: String,
-) -> Result(json.Json, String) {
-  use stored <- result.try(inbox.post(
-    runtime.ledger(host),
-    id,
-    sender_name,
-    submission,
-  ))
-  hand_over(session, stored)
-  Ok(json.object([#(key, json.bool(True))]))
 }
 
 /// `{"reloaded": [catalog, ..], "failed": {catalog: error, ..}}`.
@@ -3895,15 +3770,6 @@ fn activity(subject: Subject(Message), message: Message) -> Nil
 @external(erlang, "albedo_session", "quiet")
 fn quiet(subject: Subject(Message), message: Message) -> Nil
 
-@external(erlang, "albedo_wakes", "register")
-fn wakes_register(
-  session: String,
-  submit: fn(String, String, String) -> wake.Outcome,
-) -> Nil
-
-@external(erlang, "albedo_wakes", "forget")
-fn wakes_forget(session: String) -> Nil
-
 @external(erlang, "albedo_commands", "register")
 fn commands_register(
   session: String,
@@ -3912,15 +3778,6 @@ fn commands_register(
 
 @external(erlang, "albedo_commands", "forget")
 fn commands_forget(session: String) -> Nil
-
-@external(erlang, "albedo_mailbox", "register")
-fn mailbox_register(
-  session: String,
-  admit: fn(mail_value.Letter) -> Result(Bool, String),
-) -> Nil
-
-@external(erlang, "albedo_mailbox", "forget")
-fn mailbox_forget(session: String) -> Nil
 
 @external(erlang, "albedo_sessions", "register")
 fn live_register(session: String, subject: Session) -> Nil
@@ -4049,7 +3906,7 @@ fn prepared_opened(
 fn acquire_kernel(
   state: State,
   id: String,
-  reply: Subject(Result(#(runtime.Session, Option(String)), String)),
+  reply: Subject(Result(runtime.Session, String)),
 ) -> actor.Next(State, Message) {
   let state = session_state.State(..state, rest_token: state.rest_token + 1)
   case turn.live(state.activity, id) && !state.closing {
@@ -4071,7 +3928,7 @@ fn acquire_kernel(
 fn acquire_parked(
   state: State,
   id: String,
-  reply: Subject(Result(#(runtime.Session, Option(String)), String)),
+  reply: Subject(Result(runtime.Session, String)),
 ) -> actor.Next(State, Message) {
   case kernel_or_park(state, AcquireKernel(id, reply)) {
     Error(state) -> actor.continue(state)
@@ -4088,13 +3945,9 @@ fn acquire_parked(
 fn hand_kernel(
   state: State,
   kernel: runtime.Session,
-  reply: Subject(Result(#(runtime.Session, Option(String)), String)),
+  reply: Subject(Result(runtime.Session, String)),
 ) -> actor.Next(State, Message) {
-  answer(
-    session_state.State(..state, notice: None, history: None),
-    reply,
-    Ok(#(kernel, state.notice)),
-  )
+  answer(session_state.State(..state, history: None), reply, Ok(kernel))
 }
 
 const acquire_refused = "the turn ended before its python kernel was ready"
@@ -4167,23 +4020,6 @@ fn kernel_or_park(state: State, work: Message) -> Result(State, State) {
         #(state, Some(_)) -> Ok(state)
         #(state, None) -> Error(park(state, work))
       }
-  }
-}
-
-/// The kernel's notice (variables restored or lost) rides on the newest
-/// input this turn commits, where the model reads it. It is committed with it,
-/// so later requests repeat the prefix this one sent; a chat bubble shows the
-/// submission's own display text.
-fn with_notice(
-  accepted: List(types.Input),
-  notice: Option(String),
-) -> List(types.Input) {
-  case notice, list.reverse(accepted) {
-    Some(notice), [types.User(text), ..rest] ->
-      list.reverse([types.User(text <> notice), ..rest])
-    Some(notice), [types.UserImage(text, image), ..rest] ->
-      list.reverse([types.UserImage(text <> notice, image), ..rest])
-    _, _ -> accepted
   }
 }
 
@@ -4430,20 +4266,25 @@ fn run_parked(state: State, parked: List(Message)) -> State {
   })
 }
 
+/// What waits in the inbox could not start a turn: its people's inputs say
+/// why, and the session tries again in 15 s.
 fn failed_queued(state: State, error: String) -> State {
-  let _ =
-    operations.block(
-      runtime.ledger(state.host),
-      turn.operations(state.steering),
-      error,
-    )
+  let state = session_state.State(..state, active_submissions: [])
+  let waiting =
+    queued(state)
+    |> result.map(list.map(_, fn(row: turn.Queued) { row.id }))
+    |> result.unwrap([])
+  let _ = operations.block(runtime.ledger(state.host), waiting, error)
   let _ = clock.send_after(state.self, 15_000, StartQueued)
   session_state.emit(
-    session_state.State(..state, blocked_until: clock.monotonic_ms() + 15_000),
+    session_state.State(
+      ..state,
+      blocked_until: clock.monotonic_ms() + 15_000,
+      blocking: Some(error),
+    ),
     view.error("waiting inputs are blocked: " <> error),
   )
-  |> session_submission.refresh_ids(turn.operations(state.steering))
-  |> fn(state) { session_state.State(..state, active_submissions: []) }
+  |> session_submission.refresh_ids(waiting)
 }
 
 /// A session that ends still owing replies sends each requester its last words,
@@ -4453,7 +4294,7 @@ fn answer_parent(
   outcome: Result(Nil, String),
 ) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
-  let owed = case turn.starts_turn(state.steering) {
+  let owed = case queue_starts(state) {
     True -> []
     False -> mail.owed_requesters(db, state.info.id) |> result.unwrap([])
   }
@@ -4487,17 +4328,15 @@ fn answer_parent(
   }
 }
 
-/// Hands each posted answer to its requester, or says why it was not posted.
+/// Says why an answer to a requester was not posted; one that was reaches its
+/// requester once it commits.
 fn answered(
   state: State,
   posted: List(Result(mail_value.Letter, String)),
 ) -> State {
   list.fold(posted, state, fn(state, posted) {
     case posted {
-      Ok(letter) -> {
-        let _ = process.spawn_unlinked(fn() { mail.deliver(letter) })
-        state
-      }
+      Ok(_) -> state
       Error(error) ->
         session_state.emit(
           state,
@@ -4519,62 +4358,6 @@ fn last_words(state: State) -> #(State, Option(String)) {
 /// Whether this session's durable family member has been closed.
 fn family_closed(state: State) -> Result(Bool, String) {
   family.closed(runtime.ledger(state.host), state.info.id)
-}
-
-/// Whether a queued submission is one a closed agent must not start: a
-/// durable agent letter, or a background job's wake.
-fn waiting_mail(submissions: List(Submission)) -> Bool {
-  list.any(submissions, is_letter)
-}
-
-fn is_letter(submission: Submission) -> Bool {
-  case submission.source {
-    turn.Mail(..) | turn.JobWake -> True
-    _ -> False
-  }
-}
-
-/// Drop queued work after close, before a parked kernel can start it.
-fn cancel_closed_waiting(state: State) -> State {
-  case operations.cancel(runtime.ledger(state.host), state.info.id) {
-    Error(error) -> session_state.emit(state, view.error(error))
-    Ok(_) -> {
-      let ids = turn.operations(state.steering)
-      session_state.State(..state, steering: [], active_submissions: [])
-      |> session_submission.refresh_ids(ids)
-      |> session_state.announce
-    }
-  }
-}
-
-/// Whether a submission starts a run, waits in the queue, or is refused.
-fn admit(
-  state: State,
-  submission: Submission,
-  reply: Subject(Result(Bool, SubmissionError)),
-) -> actor.Next(State, Message) {
-  // Anything a client submits counts as attention.
-  let state = stirred(state)
-  case state.moved {
-    // Whoever sent it decides what a refusal means (`registry` notes it once).
-    Some(detail) -> answer(state, reply, Error(Moved(detail)))
-    None -> {
-      let closed = case submission.source {
-        turn.Mail(..) | turn.JobWake -> family_closed(state)
-        _ -> Ok(False)
-      }
-      case closed {
-        Ok(True) -> answer(state, reply, Error(Rejected("session is closed")))
-        Error(error) -> answer(state, reply, Error(Rejected(error)))
-        Ok(False) ->
-          case refused_image(state, submission) {
-            #(state, Some(reason)) ->
-              answer(state, reply, Error(Rejected(reason)))
-            #(state, None) -> admit_within_limits(state, submission, reply)
-          }
-      }
-    }
-  }
 }
 
 /// Why the session's provider would refuse one of the submission's images,
@@ -4601,115 +4384,22 @@ fn refused_image(
   }
 }
 
-fn park_submission(
-  state: State,
-  submission: Submission,
-  reply: Subject(Result(Bool, SubmissionError)),
-) -> actor.Next(State, Message) {
-  let state =
-    session_state.State(
-      ..state,
-      steering: list.append(state.steering, [submission]),
-    )
-  answer(
-    case turn_or_park(state, StartQueued) {
-      Error(state) -> state
-      Ok(state) -> start_queued(state)
-    },
-    reply,
-    Ok(False),
-  )
-}
-
-fn cached_workspace_error(state: State) -> Option(SubmissionError) {
-  case location.parse(state.info.cwd) {
-    Ok(location.Remote(..) as at) ->
-      case location.ssh_target(at) {
-        Ok(target) ->
-          case ssh.known(target) {
-            Error(ssh.Warming) -> None
-            Error(failure) -> Some(Rejected(ssh.describe(target, failure)))
-            Ok(_) -> None
-          }
-        Error(_) -> None
-      }
-    _ -> None
-  }
-}
-
-/// How long an idle parent waits for more of its children to report failure.
-const failure_hold_ms = 400
-
-fn admit_within_limits(
-  state: State,
-  submission: Submission,
-  reply: Subject(Result(Bool, SubmissionError)),
-) -> actor.Next(State, Message) {
-  let failed_child = result.is_ok(session_submission.failed_child(submission))
-  case turn.admit(state.activity, submission, list.length(state.steering)) {
-    turn.Reject(turn.Busy) -> answer(state, reply, Error(Busy))
-    turn.Reject(turn.Oversized) ->
-      answer(
-        state,
-        reply,
-        Error(Rejected("prompt or activation exceeds its bounded size")),
-      )
-    turn.Queue ->
-      answer(
-        session_state.State(
-          ..state,
-          steering: list.append(state.steering, [submission]),
-        ),
-        reply,
-        Ok(True),
-      )
-    // Children that fail together land in one turn: the first waits briefly
-    // so its siblings join it.
-    turn.Start if failed_child -> {
-      let _ = clock.send_after(state.self, failure_hold_ms, StartQueued)
-      answer(
-        session_state.State(
-          ..state,
-          steering: list.append(state.steering, [submission]),
-          holding_failure: True,
-        )
-          |> session_state.announce,
-        reply,
-        Ok(True),
-      )
-    }
-    turn.Start ->
-      case turn_ready(state) {
-        // It starts once the kernel boots, not behind another turn, so to
-        // the caller it is not queued; the actor keeps answering meanwhile.
-        #(state, False) ->
-          case workspace_probe_target(state) {
-            Some(_) ->
-              case cached_workspace_error(state) {
-                Some(error) -> answer(state, reply, Error(error))
-                None -> park_submission(state, submission, reply)
-              }
-            None ->
-              case check_workspace_ready(state) {
-                Error(error) -> answer(state, reply, Error(error))
-                Ok(Nil) -> park_submission(state, submission, reply)
-              }
-          }
-        #(state, True) -> start_now(state, submission, reply)
-      }
-  }
-}
-
+/// The resumed turn reads the restart notice first, ahead of everything that
+/// waited in the inbox.
 fn resume(state: State) -> State {
   case
-    prepare_turn_pipeline(state, list.append([restart_note], state.steering))
+    inbox.post_first(
+      runtime.ledger(state.host),
+      state.info.id,
+      "daemon",
+      restart_note(),
+    )
   {
-    Error(#(state, err)) ->
-      failed_queued(
-        session_state.State(..state, activity: turn.Resting),
-        submission_error(err),
-      )
-    Ok(#(state, opening)) -> start_turn(state, opening)
+    Error(error) ->
+      failed_queued(session_state.State(..state, activity: turn.Resting), error)
+    Ok(_) ->
+      session_state.State(..state, activity: turn.Resting)
+      |> open_queued(turn.opening)
   }
 }
 
@@ -4921,15 +4611,11 @@ fn prepare_turn_pipeline(
       )
     None -> []
   }
-  // What stays queued waits for this turn to end: an ACP prompt starts a
-  // turn of its own.
-  let #(submissions, waiting) = turn.next_batch(submissions)
   let accepted =
     list.append(
       list.map(recovered, fn(result) { result.0 }),
       session_submission.inputs(submissions),
     )
-    |> with_notice(state.notice)
   let run_id = mail.new_id()
   let #(ledger, session, provider, cwd) = #(
     runtime.ledger(state.host),
@@ -4962,12 +4648,11 @@ fn prepare_turn_pipeline(
       outcomes,
     )
   }
-  // The inputs leave the queue now; the turn's commit, which the worker
-  // waits for, puts them back if it fails.
+  // The turn holds its rows now; they leave the inbox with the commit the
+  // worker waits for, and stay there if it fails.
   let state =
     session_state.State(
       ..state,
-      steering: waiting,
       active_submissions: submissions,
       blocked_until: 0,
     )
@@ -5029,24 +4714,18 @@ fn opened(
         Some(run) -> turn.Running(turn.open(run, boundary.upper))
         None -> state.activity
       }
-      session_state.State(..state, activity: activity, notice: None)
+      session_state.State(..state, activity: activity)
+      |> session_namespace.notice_read(submissions)
       |> session_history.remember_committed(accepted, timestamp, boundary)
       |> session_submission.emit(submissions, timestamp)
+      |> session_state.queue_changed
       |> session_state.announce
     }
     Error(error), Some(run) -> {
       process.demonitor_process(run.monitor)
       kill(run.pid)
       bus.running(state.info.id, False)
-      session_state.State(
-        ..state,
-        activity: turn.Resting,
-        steering: list.append(
-          list.filter(submissions, fn(submission) { submission != restart_note }),
-          state.steering,
-        ),
-        active_submissions: [],
-      )
+      session_state.State(..state, activity: turn.Resting)
       |> failed_queued(error)
       |> session_state.announce
     }
@@ -5069,19 +4748,6 @@ fn editor_ready(state: State) -> Result(Nil, String) {
   use marker <- result.try(conversation.acp_marker(ledger, state.info.id))
   acp_session.resolve_overlay(marker, state.info.id, enabled)
   |> result.replace(Nil)
-}
-
-fn start_now(
-  state: State,
-  submission: Submission,
-  reply: Subject(Result(Bool, SubmissionError)),
-) -> actor.Next(State, Message) {
-  // Notes queued while idle ride along ahead of this message.
-  case prepare_turn_pipeline(state, list.append(state.steering, [submission])) {
-    Error(#(state, err)) -> answer(state, reply, Error(err))
-    Ok(#(state, opening)) ->
-      answer(start_turn(state, opening), reply, Ok(False))
-  }
 }
 
 fn finish_run(
@@ -5180,9 +4846,6 @@ fn finished_turn(
     |> follow_up
   let #(state, _) = session_switch.apply_pending(state)
   bus.running(state.info.id, False)
-  // A webhook or wake refused while this run held the session can
-  // be admitted now.
-  mail.waiting()
   let state =
     session_state.State(
       ..state,
@@ -5391,9 +5054,6 @@ fn background_finish(
     |> follow_up
     |> session_state.announce
   let #(state, _) = session_switch.apply_pending(state)
-  // A webhook or wake refused while the call held the session can be
-  // admitted now.
-  mail.waiting()
   actor.continue(start_queued(state))
 }
 
@@ -5426,7 +5086,6 @@ fn summary_finish(
     |> follow_up
     |> session_state.announce
   let #(state, _) = session_switch.apply_pending(state)
-  mail.waiting()
   actor.continue(start_queued(state))
 }
 
@@ -5663,7 +5322,8 @@ fn start_queued(state: State) -> State {
       session_state.State(..state, pending_agent_close: None)
     },
   )
-  let state = flush_shell(session_state.State(..state, holding_failure: False))
+  let state =
+    flush_attached(session_state.State(..state, holding_failure: False))
   case turn.running(state.activity) {
     Some(_) -> state
     None ->
@@ -5677,18 +5337,6 @@ fn start_queued(state: State) -> State {
 }
 
 fn start_waiting(state: State) -> State {
-  case waiting_mail(state.steering) {
-    False -> start_waiting_open(state)
-    True ->
-      case family_closed(state) {
-        Ok(True) -> cancel_closed_waiting(state)
-        Ok(False) -> start_waiting_open(state)
-        Error(error) -> session_state.emit(state, view.error(error))
-      }
-  }
-}
-
-fn start_waiting_open(state: State) -> State {
   case state.booting {
     Some(_) -> start_waiting_in_workspace(state)
     None ->
@@ -5705,7 +5353,7 @@ fn start_waiting_in_workspace(state: State) -> State {
   // matching, so parking behind a False `starts_turn` started a swap whose
   // arriving kernel was then dropped with no notice, killing the old kernel
   // and the wakes it still owed.
-  case turn.starts_turn(state.steering) {
+  case queue_starts(state) {
     False -> state
     True ->
       // Remote readiness can wait for SSH. Probe outside the actor so status,
@@ -5788,20 +5436,24 @@ fn workspace_ready(
 fn start_in_workspace(state: State) -> State {
   case turn_or_park(state, StartQueued) {
     Error(state) -> state
-    Ok(state) ->
-      case prepare_turn_pipeline(state, state.steering) {
-        Error(#(state, err)) -> failed_queued(state, submission_error(err))
-        Ok(#(state, opening)) -> start_turn(state, opening)
-      }
+    Ok(state) -> open_queued(state, turn.opening)
   }
 }
 
-/// Offer a stored row to its session. A row it did not take stays in the
-/// inbox, and the dispatcher offers it again.
-fn hand_over(session: Session, submission: Submission) -> Nil {
-  case call_submit(session, submission) {
-    Ok(_) -> Nil
-    Error(_) -> mail.waiting()
+/// Starts a turn with the rows `pick` chooses from the inbox; with none, the
+/// session rests.
+fn open_queued(
+  state: State,
+  pick: fn(List(turn.Queued)) -> List(String),
+) -> State {
+  case take_queued(state, pick) {
+    Error(error) -> failed_queued(state, error)
+    Ok([]) -> state
+    Ok(batch) ->
+      case prepare_turn_pipeline(state, batch) {
+        Error(#(state, err)) -> failed_queued(state, submission_error(err))
+        Ok(#(state, opening)) -> start_turn(state, opening)
+      }
   }
 }
 
@@ -5973,9 +5625,9 @@ fn workspace_reset(
           kernel: None,
           released: None,
           prepared: None,
-          notice: Some(session_namespace.lost_notice),
           context: session_state.unprepared(),
-        ),
+        )
+          |> session_namespace.set_notice(Some(session_namespace.lost_notice)),
         pending,
         True,
       )
@@ -6024,9 +5676,9 @@ fn finish_workspace(
     True -> {
       // Inputs a missing folder blocked try the new one now, not when
       // their 15 s retry comes round.
-      case state.steering {
-        [] -> Nil
-        _ -> process.send(state.self, StartQueued)
+      case queue_starts(state) {
+        False -> Nil
+        True -> process.send(state.self, StartQueued)
       }
       let state =
         session_state.State(
@@ -6064,7 +5716,7 @@ fn read_only(message: Message) -> Bool {
     | ShellChanged(_, _)
     | StopShell(_, _)
     | StartShell(_, _, _)
-    | FlushShell
+    | FlushAttached
     | ReadCapture(_)
     | CaptureIn(_, _)
     | Released(..)
@@ -6201,7 +5853,6 @@ fn admit_operation(
     Ok(Some(receipt)) -> answer(state, reply, Decided(Ok(receipt)))
     Ok(None) -> {
       let #(state, image_error) = refused_image(state, submission)
-      let queued = list.length(state.steering) + state.admitting
       // Preparation saved the files for a local workspace; the actor orders
       // this check after any workspace change that won the race.
       let remote_files =
@@ -6213,7 +5864,7 @@ fn admit_operation(
       let refusal = case
         remote_files,
         image_error,
-        turn.admit(state.activity, submission, queued)
+        turn.admit(state.activity, submission)
       {
         True, _, _ ->
           Some(operations.Rejection(
@@ -6223,22 +5874,6 @@ fn admit_operation(
           ))
         _, Some(reason), _ ->
           Some(operations.Rejection(409, "image_rejected", reason))
-        _, _, turn.Reject(turn.Busy) -> {
-          case turn.admit(turn.Resting, submission, queued) {
-            turn.Reject(turn.Busy) ->
-              Some(operations.Rejection(
-                429,
-                "queue_full",
-                "the session's inbox is full",
-              ))
-            _ ->
-              Some(operations.Rejection(
-                409,
-                "session_busy",
-                "the session cannot admit this input while busy",
-              ))
-          }
-        }
         _, _, turn.Reject(turn.Oversized) ->
           Some(operations.Rejection(
             413,
@@ -6288,8 +5923,8 @@ fn admit_operation(
   }
 }
 
-/// A committed admission joins the queue unless a cancellation that ran after
-/// its commit (an interrupt, a close) already took it off the store's.
+/// A committed admission waits in the inbox unless a cancellation that ran
+/// after its commit (an interrupt, a close) already dropped it there.
 fn admission_committed(
   state: State,
   submission: Submission,
@@ -6301,11 +5936,7 @@ fn admission_committed(
     Error(_) -> state
     Ok(receipt) -> {
       let id = receipt.operation.id
-      let held =
-        list.any(
-          list.append(state.steering, state.active_submissions),
-          fn(queued) { queued.operation_id == Some(id) },
-        )
+      let held = turn.holds_letter(state.active_submissions, id)
       case operations.input_outcome(runtime.ledger(state.host), id), held {
         Ok(Some(outcome)), False
           if outcome.receipt.delivery == Some("pending")
@@ -6318,14 +5949,12 @@ fn admission_committed(
               TitleFinished,
             )
           process.send(state.self, StartQueued)
-          session_state.State(
-            ..state,
-            steering: list.append(state.steering, [submission]),
-          )
+          state
           |> session_state.emit(view.Input(
             outcome,
             Some(session_submission.display(submission)),
           ))
+          |> session_state.queue_changed
           |> session_state.announce
         }
         _, _ -> state
@@ -6350,30 +5979,26 @@ fn answer_captures(state: State) -> State {
 
 fn interrupt_waiting(
   state: State,
+  cancelled: List(String),
   reply: Subject(Bool),
 ) -> actor.Next(State, Message) {
-  let #(state, stopped) = stop_waiting(state)
+  let #(state, stopped) = stop_waiting(state, cancelled)
   answer(state, reply, stopped)
 }
 
-/// Cancels the running turn, or the one waiting for the kernel, and drops
-/// what was queued behind it; the Bool says whether there was any. Stored
-/// rows other than a person's inputs still wait in the inbox, and the
-/// dispatcher offers them again; what only rides along stays queued.
-fn stop_waiting(state: State) -> #(State, Bool) {
-  let waiting =
-    list.any(state.steering, fn(s) { !turn.rides_along(s) })
-    || waiting_turn(state)
-  let kept = list.filter(state.steering, turn.rides_along)
+/// Cancels the running turn, or the one waiting for the kernel to start
+/// what waits in the inbox; the Bool says whether there was any. The caller
+/// already cancelled a person's waiting inputs (`cancelled`); every other
+/// row stays in the inbox and can start a later turn.
+fn stop_waiting(state: State, cancelled: List(String)) -> #(State, Bool) {
+  let waiting = cancelled != [] || waiting_turn(state) || queue_starts(state)
+  let state = session_submission.refresh_ids(state, cancelled)
   case interruptible_run(state), waiting {
     None, True -> {
-      let state =
-        clear_tool_progress(state)
-        |> session_submission.refresh_ids(turn.operations(state.steering))
+      let state = clear_tool_progress(state)
       #(
         session_state.State(
           ..state,
-          steering: kept,
           // A finishing run still reports its inputs when its end lands.
           active_submissions: case state.finishing {
             True -> state.active_submissions
@@ -6391,6 +6016,7 @@ fn stop_waiting(state: State) -> #(State, Bool) {
           }),
         )
           |> withdraw_unused_boot
+          |> session_state.queue_changed
           |> session_state.announce,
         True,
       )
@@ -6402,10 +6028,10 @@ fn stop_waiting(state: State) -> #(State, Bool) {
       #(
         session_state.State(
           ..clear_tool_progress(refuse_acquires(state)),
-          steering: kept,
           blocked_until: 0,
           activity: cancel_turn(state),
         )
+          |> session_state.queue_changed
           |> session_state.announce,
         True,
       )
@@ -6422,8 +6048,8 @@ fn withdraw_unused_boot(state: State) -> State {
 }
 
 fn withdraw_empty_queue_boot(state: State) -> State {
-  case state.steering, turn.running(state.activity) {
-    [], None ->
+  case queue_starts(state), turn.running(state.activity) {
+    False, None ->
       session_state.State(
         ..state,
         booting: option.map(state.booting, fn(boot) {
@@ -6589,6 +6215,84 @@ fn forget_recomputed_context(state: State) -> State {
   }
 }
 
+/// The rows waiting in this session's inbox that its running turn has not
+/// taken, as the queue's rules see them. A closed agent's letters are left
+/// out: it reads none.
+fn queued(state: State) -> Result(List(turn.Queued), String) {
+  inbox.waiting(
+    runtime.ledger(state.host),
+    state.info.id,
+    turn.letters(state.active_submissions),
+    family_closed(state) == Ok(True),
+  )
+}
+
+/// Someone stored or withdrew a row in this session's inbox: clients read the
+/// queue again, and a resting session starts a turn when a waiting row starts
+/// one. A session that moved away leaves its rows to the dispatcher, which
+/// settles them. Children that fail together land in one turn: a resting
+/// parent waits briefly after a failure letter so its siblings' join it.
+fn inbox_changed(state: State) -> State {
+  let state = session_state.queue_changed(state)
+  case state.moved, state.holding_failure, turn.running(state.activity) {
+    Some(_), _, _ -> {
+      mail.waiting()
+      flush(state, turn.left_behind)
+    }
+    None, True, _ -> state
+    None, False, None ->
+      case failure_waits(state) {
+        True -> {
+          let _ = clock.send_after(state.self, failure_hold_ms, StartQueued)
+          session_state.State(..state, holding_failure: True)
+          |> session_state.announce
+        }
+        False -> start_queued(state)
+      }
+    None, False, Some(_) -> start_queued(state)
+  }
+}
+
+/// How long an idle parent waits for more of its children to report failure.
+const failure_hold_ms = 400
+
+/// Whether a child's failure letter waits in the inbox. Only the unreviewed
+/// answers are read to tell.
+fn failure_waits(state: State) -> Bool {
+  let answers =
+    queued(state)
+    |> result.unwrap([])
+    |> list.filter_map(fn(row) {
+      case row.kind {
+        mail_value.Answer(unreviewed: True) -> Ok(row.id)
+        _ -> Error(Nil)
+      }
+    })
+  case answers {
+    [] -> False
+    ids ->
+      inbox.take(runtime.ledger(state.host), state.info.id, ids)
+      |> result.unwrap([])
+      |> list.any(fn(submission) {
+        result.is_ok(session_submission.failed_child(submission))
+      })
+  }
+}
+
+/// Whether a row waiting in the inbox starts a turn.
+fn queue_starts(state: State) -> Bool {
+  queued(state) |> result.map(turn.starts_turn) |> result.unwrap(False)
+}
+
+/// The waiting rows `pick` chooses, as submissions, in queue order.
+fn take_queued(
+  state: State,
+  pick: fn(List(turn.Queued)) -> List(String),
+) -> Result(List(Submission), String) {
+  use queued <- result.try(queued(state))
+  inbox.take(runtime.ledger(state.host), state.info.id, pick(queued))
+}
+
 /// Rows waiting in the inbox that this session never took are dropped there
 /// too; those its running turn took are not. A dropped row with a receipt is
 /// cancelled, and its clients hear so.
@@ -6613,45 +6317,25 @@ fn drop_queued_in(
   case dropped {
     Error(error) -> #(state, Error(error))
     Ok(dropped) -> #(
-      session_state.State(
-        ..state,
-        steering: list.filter(state.steering, fn(submission) {
-          !list.any(turn.letters([submission]), list.contains(dropped, _))
-        }),
-      )
+      state
         |> session_submission.refresh_ids(dropped)
         |> withdraw_empty_queue_boot
+        |> session_state.queue_changed
         |> session_state.announce,
       Ok(dropped),
     )
   }
 }
 
+/// The inbox orders the queue; the session reads it in that order.
 fn arrange_queue_in(
   state: State,
   ids: List(String),
 ) -> #(State, Result(Nil, String)) {
-  let first =
-    list.filter_map(ids, fn(id) {
-      list.find(state.steering, fn(submission) {
-        turn.letters([submission]) == [id]
-      })
-    })
-  let steering =
-    list.append(
-      first,
-      list.filter(state.steering, fn(submission) {
-        !list.contains(first, submission)
-      }),
-    )
   let ledger = runtime.ledger(state.host)
   case store.query(ledger, mail.arrange_in(_, state.info.id, ids)) {
     Error(error) -> #(state, Error(error))
-    Ok(_) -> #(
-      session_state.State(..state, steering: steering)
-        |> session_state.announce,
-      Ok(Nil),
-    )
+    Ok(_) -> #(session_state.queue_changed(state), Ok(Nil))
   }
 }
 
@@ -6660,32 +6344,33 @@ fn cancel_input_in(
   id: String,
   reply: Subject(Result(InputCancellation, String)),
 ) -> State {
-  let #(selected, remaining) =
-    list.partition(state.steering, fn(submission) {
-      submission.operation_id == Some(id)
-    })
-  case list.length(remaining) != list.length(state.steering) {
-    True ->
-      case
-        operations.cancel_inputs(
-          runtime.ledger(state.host),
-          state.info.id,
-          turn.operations(selected),
-        )
-      {
+  let ledger = runtime.ledger(state.host)
+  let taken = turn.letters(state.active_submissions)
+  let waiting = case list.contains(taken, id) {
+    True -> Ok([])
+    False -> mail.still_waiting(ledger, state.info.id, [id])
+  }
+  case waiting {
+    Error(error) -> {
+      process.send(reply, Error(error))
+      state
+    }
+    Ok([_, ..]) ->
+      case operations.cancel_inputs(ledger, state.info.id, [id]) {
         Error(error) -> {
           process.send(reply, Error(error))
           state
         }
         Ok(_) -> {
           process.send(reply, Ok(Cancelled))
-          session_state.State(..state, steering: remaining)
+          state
           |> session_submission.refresh_ids([id])
           |> withdraw_empty_queue_boot
+          |> session_state.queue_changed
           |> session_state.announce
         }
       }
-    False ->
+    Ok([]) ->
       case interruptible_run(state), state.active_submissions {
         // The turn's opening commit is still on the writer: once it lands,
         // the input is the open turn's or back in the queue, so decide then.
