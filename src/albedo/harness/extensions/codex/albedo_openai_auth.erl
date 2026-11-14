@@ -1,19 +1,20 @@
 -module(albedo_openai_auth).
-%% Atomic revoked-account/profile pruning.
--export([codex_revoke/4]).
--define(STORE, <<"openai-codex">>).
+%% The credential-store primitives Codex's revoked-account pruning needs: the
+%% settings lock, raw creds.json sections, and the journaled settings commit.
+%% No SDK helper exposes them. The pruning policy is Gleam (codex/accounts).
+-export([
+    with_credentials_lock/2,
+    stored_accounts/1,
+    oauth_values/2,
+    read_settings/2,
+    commit_settings/2
+]).
 
-credentials(Data) -> albedo_credentials:oauth(Data, ?STORE).
-
-%% Drops the account whose access token the server rejected, so the next turn
-%% picks a sibling or asks for /login instead of replaying a revoked token.
-%% Returns the removed account's email, or <<>> when none is recorded.
-codex_revoke(Home0, PublicId, Access, Refresh) ->
-    Path = albedo_credentials:creds_path(Home0),
+with_credentials_lock(Home, Run) ->
     case
         albedo_settings_lock:with_lock(
-            filename:dirname(Path),
-            fun() -> remove_snapshot(Path, PublicId, Access, Refresh) end,
+            directory(Home),
+            Run,
             fun() -> {error, <<"credential store is busy">>} end
         )
     of
@@ -22,63 +23,31 @@ codex_revoke(Home0, PublicId, Access, Refresh) ->
         _ -> {error, <<"could not remove revoked Codex credential">>}
     end.
 
-remove_snapshot(Path, PublicId, Access, Refresh) ->
-    case albedo_credentials:accounts(Path) of
-        {ok, Data} ->
-            Values = credentials(Data),
-            Revoked = fun(Value) ->
-                maps:get(<<"access">>, Value, <<>>) =:= Access andalso
-                    maps:get(<<"refresh">>, Value, <<>>) =:= Refresh andalso
-                    (PublicId =:= <<>> orelse
-                        maps:get(<<"_albedo_account_id">>, Value, <<>>) =:= PublicId)
-            end,
-            case lists:partition(Revoked, Values) of
-                {[], _} ->
-                    {ok, <<>>};
-                {[Removed | _] = Rejected, Kept} ->
-                    Ids = [Id || #{<<"_albedo_account_id">> := Id} <- Rejected],
-                    case
-                        remove_accounts(
-                            Path, albedo_credentials:put_values(Data, ?STORE, Kept), Ids
-                        )
-                    of
-                        ok ->
-                            {ok, 'albedo@harness@extensions@codex@accounts':public_email(Removed)};
-                        {error, _} ->
-                            {error, <<"could not remove revoked Codex credential">>}
-                    end
-            end;
-        {error, enoent} ->
-            {ok, <<>>};
-        {error, _} ->
-            {error, <<"stored Codex credentials are unreadable">>}
+%% {ok, Accounts}, {error, true} when creds.json is missing, or {error, false}.
+stored_accounts(Home) ->
+    case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
+        {ok, Data} -> {ok, Data};
+        {error, enoent} -> {error, true};
+        {error, _} -> {error, false}
     end.
 
-remove_accounts(Path, Accounts, RemovedIds) ->
-    Home = unicode:characters_to_binary(filename:dirname(Path)),
+oauth_values(Data, Key) -> albedo_credentials:oauth(Data, Key).
+
+read_settings(Home, Name) ->
     try
-        Config = albedo_settings_store:read(Home, <<"config.json">>),
-        Creds = albedo_settings_store:read(Home, <<"creds.json">>),
-        Profiles = maps:get(<<"providers">>, Config, #{}),
-        Updated = maps:map(fun(_, Profile) -> prune_rotation(Profile, RemovedIds) end, Profiles),
-        Documents = #{<<"creds.json">> => Creds#{<<"accounts">> => Accounts}},
-        Next =
-            case Updated =:= Profiles of
-                true -> Documents;
-                false -> Documents#{<<"config.json">> => Config#{<<"providers">> => Updated}}
-            end,
-        albedo_settings_store:commit_group(Home, Next)
+        {ok, albedo_settings_store:read(settings_home(Home), Name)}
     catch
-        _:_ -> {error, <<"could not remove revoked Codex credential">>}
+        _:_ -> {error, nil}
     end.
 
-prune_rotation(Profile, RemovedIds) ->
-    case maps:get(<<"accountIds">>, Profile, null) of
-        Ids when is_list(Ids), Ids =/= [] ->
-            case [Id || Id <- Ids, not lists:member(Id, RemovedIds)] of
-                [] -> maps:remove(<<"accountIds">>, Profile#{<<"accountId">> => hd(Ids)});
-                Kept -> Profile#{<<"accountIds">> => Kept}
-            end;
-        _ ->
-            Profile
+commit_settings(Home, Documents) ->
+    try albedo_settings_store:commit_group(settings_home(Home), Documents) of
+        ok -> {ok, nil};
+        _ -> {error, nil}
+    catch
+        _:_ -> {error, nil}
     end.
+
+directory(Home) -> filename:dirname(albedo_credentials:creds_path(Home)).
+
+settings_home(Home) -> unicode:characters_to_binary(directory(Home)).
