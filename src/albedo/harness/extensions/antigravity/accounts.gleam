@@ -2,7 +2,8 @@
 //// limit cannot be attributed to a replacement credential with the same email.
 
 import albedo/clock
-import albedo/harness/extensions/antigravity/catalog
+import albedo/harness/extensions/antigravity/family
+import albedo/harness/extensions/antigravity/identity as client
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/oauth
@@ -116,8 +117,8 @@ fn renew(
   google_oauth.renew(
     google_oauth.App(
       "Antigravity",
-      client_id(),
-      client_secret(),
+      client.client_id(),
+      client.client_secret(),
       "https://oauth2.googleapis.com/token",
     ),
     account,
@@ -373,12 +374,6 @@ pub fn meter_title(meter: String) -> String {
   }
 }
 
-@external(erlang, "albedo_antigravity", "client_id")
-fn client_id() -> String
-
-@external(erlang, "albedo_antigravity", "client_secret")
-fn client_secret() -> String
-
 type LimitInput {
   LimitInput(
     quota: Bool,
@@ -513,7 +508,7 @@ fn meter_of(value: Option(String)) -> Option(String) {
     Some("claude") -> Some("claude")
     Some("gpt-oss") -> Some("gpt-oss")
     Some("gemini") -> Some("gemini")
-    Some(model) -> Some(catalog.meter_of_id(model))
+    Some(model) -> Some(family.meter_of_id(model))
   }
 }
 

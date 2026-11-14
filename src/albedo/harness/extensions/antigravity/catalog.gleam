@@ -1,6 +1,10 @@
 //// Antigravity's model table: limits, thinking controls, and the request
 //// labels captured from the real antigravity/hub client.
 
+import albedo/harness/extensions/antigravity/discovery
+import albedo/harness/extensions/antigravity/family.{
+  type Family, Claude, Gemini, GptOss,
+}
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/file
@@ -18,12 +22,6 @@ import gleam/result
 import gleam/string
 
 pub const endpoint = "https://daily-cloudcode-pa.googleapis.com"
-
-pub type Family {
-  Gemini
-  Claude
-  GptOss
-}
 
 /// How a model is asked to think: token budgets per effort, or Google's
 /// named levels. Without a requested effort a model thinks at its high end.
@@ -48,34 +46,11 @@ pub type Model {
 }
 
 pub fn family(model: Model) -> Family {
-  family_of_id(model.id)
-}
-
-pub fn family_of_id(id: String) -> Family {
-  case string.starts_with(id, "claude-") {
-    True -> Claude
-    False ->
-      case string.starts_with(id, "gpt-oss-") {
-        True -> GptOss
-        False -> Gemini
-      }
-  }
-}
-
-pub fn meter_name(fam: Family) -> String {
-  case fam {
-    Gemini -> "gemini"
-    Claude -> "claude"
-    GptOss -> "gpt-oss"
-  }
+  family.of_id(model.id)
 }
 
 pub fn meter(model: Model) -> String {
-  meter_name(family(model))
-}
-
-pub fn meter_of_id(id: String) -> String {
-  meter_name(family_of_id(id))
+  family.meter_name(family(model))
 }
 
 /// Claude and GPT-OSS routes correlate function calls and responses by id.
@@ -102,7 +77,7 @@ const default_budget = Budget(4096, 8192, 16_384)
 /// What the backend last offered, with this table's thinking hints, or the
 /// table itself before the first discovery.
 fn models(home: String) -> List(Model) {
-  refresh(home)
+  discovery.refresh(home)
   discovered(home)
 }
 
@@ -235,7 +210,7 @@ pub fn resolve_variant(
   let all = models(home)
   let ren = renamed(home, id)
   let #(base_id, id_effort) = split_id(ren)
-  let target_effort = case family_of_id(base_id) {
+  let target_effort = case family.of_id(base_id) {
     Gemini -> id_effort
     Claude | GptOss -> option.or(effort, id_effort)
   }
@@ -379,7 +354,7 @@ fn list_models(
       extension.Remote(
         "antigravity",
         fn() {
-          native_reload(home) |> result.map(fn(_) { base_model_ids(home) })
+          discovery.reload(home) |> result.map(fn(_) { base_model_ids(home) })
         },
         base_model_ids(home),
       )
@@ -391,9 +366,3 @@ fn list_models(
 fn read_discovered(home: String) -> Result(BitArray, Nil) {
   file.home_read(home, "antigravity.json")
 }
-
-@external(erlang, "albedo_antigravity", "refresh")
-fn refresh(home: String) -> Nil
-
-@external(erlang, "albedo_antigravity", "reload")
-fn native_reload(home: String) -> Result(Nil, String)

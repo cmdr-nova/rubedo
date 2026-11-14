@@ -160,13 +160,15 @@ default to `agent`. Purpose does not select a model or change instructions,
 tools, or input. It is not a generic JSON request field for other providers.
 
 The
-[native identity helper](../src/albedo/harness/extensions/antigravity/albedo_antigravity.erl)
+[identity module](../src/albedo/harness/extensions/antigravity/identity.gleam)
 uses the hub user-agent family and the reference darwin/arm64 platform. The
 fallback release is 2.32.1, paired with build 1021296516. Only that release gets
 a `cl` field. Other cached or overridden versions omit it rather than claiming
-an unrelated build. Model discovery still refreshes the version from the public
-updater manifest. `ALBEDO_ANTIGRAVITY_VERSION` overrides the inference and
-sign-in version, not discovery's manifest version.
+an unrelated build.
+[Model discovery](../src/albedo/harness/extensions/antigravity/discovery.gleam)
+still refreshes the version from the public updater manifest.
+`ALBEDO_ANTIGRAVITY_VERSION` overrides the inference and sign-in version, not
+discovery's manifest version.
 
 These choices do not establish provider acceptance or prevent account
 restrictions. Preserve the

@@ -7,12 +7,16 @@ import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/counter
 import albedo/harness/extensions/antigravity/errors
+import albedo/harness/extensions/antigravity/family
+import albedo/harness/extensions/antigravity/identity
+import albedo/harness/extensions/antigravity/provision
 import albedo/harness/extensions/antigravity/search as antigravity_search
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/transfer
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
@@ -108,7 +112,7 @@ pub fn login(endpoints: Endpoints) -> oauth.Login {
       |> Ok
     },
     fn(grant, code, progress) {
-      native_exchange(code, grant.redirect, progress, endpoints)
+      exchange(code, grant.redirect, progress, endpoints)
     },
     account,
     Some(
@@ -141,7 +145,7 @@ fn resolve(
     "Antigravity",
     types.ChatCompletions,
   )
-  let meter = catalog.meter_of_id(context.model)
+  let meter = family.meter_of_id(context.model)
   use access <- result.map(connect(
     context.home,
     context.session,
@@ -287,8 +291,8 @@ fn upstream(
     // The Google account's email; blank credentials report no account.
     fn(access) { access.access.email },
     case catalog.family(model) {
-      catalog.Claude -> types.anthropic_images
-      catalog.Gemini | catalog.GptOss -> types.any_images
+      family.Claude -> types.anthropic_images
+      family.Gemini | family.GptOss -> types.any_images
     },
   )
 }
@@ -312,7 +316,7 @@ pub fn pool_for_model(
   stream: fn(Access, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(Connection) {
-  profile_pool(home, session, "", Some(catalog.meter_of_id(model)), stream)
+  profile_pool(home, session, "", Some(family.meter_of_id(model)), stream)
 }
 
 fn profile_pool(
@@ -471,19 +475,58 @@ fn none_left(account: String, limit: Limited, where: String) -> String {
   }
 }
 
-@external(erlang, "albedo_antigravity", "user_agent")
-fn user_agent(home: String) -> String
+fn user_agent(home: String) -> String {
+  identity.user_agent(home)
+}
 
-@external(erlang, "albedo_antigravity", "exchange")
-fn native_exchange(
+fn client_id() -> String {
+  identity.client_id()
+}
+
+/// Exchanges the sign-in code, then finds the account's Cloud Code Assist
+/// project, provisioning the free tier first when the account has none, as
+/// the Antigravity IDE does.
+fn exchange(
   code: String,
   redirect: String,
   progress: fn(String) -> Nil,
   endpoints: Endpoints,
-) -> Result(Dict(String, Dynamic), String)
-
-@external(erlang, "albedo_antigravity", "client_id")
-fn client_id() -> String
+) -> Result(Dict(String, Dynamic), String) {
+  let app =
+    google_oauth.App(
+      "Antigravity",
+      identity.client_id(),
+      identity.client_secret(),
+      endpoints.token,
+    )
+  use tokens <- result.try(google_oauth.exchange(app, code, redirect))
+  progress("getting user info")
+  let email = google_oauth.email(endpoints.userinfo, tokens.access)
+  use project <- result.try(provision.discover(
+    provision.Context(
+      endpoints.cloud_code,
+      tokens.access,
+      email,
+      identity.sign_in_user_agent(),
+    ),
+    progress,
+  ))
+  let fields = [
+    #("access", dynamic.string(tokens.access)),
+    #("refresh", dynamic.string(tokens.refresh)),
+    #("type", dynamic.string("oauth")),
+    #("projectId", dynamic.string(project)),
+    ..case tokens.expires {
+      Some(expires) -> [#("expires", dynamic.int(expires))]
+      None -> []
+    }
+  ]
+  let fields = case email {
+    "" -> fields
+    email -> [#("email", dynamic.string(email)), ..fields]
+  }
+  Ok(dict.from_list(fields))
+}
 
 /// How /login names a stored Google account, with any limit still running.
 fn account(credential: Dynamic) -> oauth.Account {

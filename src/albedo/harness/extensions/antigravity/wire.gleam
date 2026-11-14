@@ -1,6 +1,8 @@
 //// Albedo requests as Cloud Code Assist `streamGenerateContent` envelopes.
 
 import albedo/harness/extensions/antigravity/catalog.{type Model}
+import albedo/harness/extensions/antigravity/family
+import albedo/harness/extensions/antigravity/identity
 import albedo/harness/extensions/antigravity/schema
 import albedo/harness/sdk/ids
 import albedo/openai_api
@@ -179,7 +181,7 @@ pub fn encode_with(
     tools -> [#("tools", json.preprocessed_array(tools)), ..fields]
   }
   let fields = case request.tools, catalog.family(model) {
-    [], catalog.Gemini -> fields
+    [], family.Gemini -> fields
     _, _ -> [
       #("toolConfig", tool_config(model, request.options.tool_choice)),
       ..fields
@@ -207,11 +209,11 @@ pub fn encode_with(
     #("user-agent", context.user_agent),
   ]
   let headers = case catalog.family(model) {
-    catalog.Claude -> [
+    family.Claude -> [
       #("anthropic-beta", "interleaved-thinking-2025-05-14"),
       ..headers
     ]
-    catalog.Gemini | catalog.GptOss -> headers
+    family.Gemini | family.GptOss -> headers
   }
   Ok(openai_api.Exchange(
     catalog.endpoint <> path,
@@ -354,7 +356,7 @@ fn portable_parts(message: Message, model: Model) -> List(Json) {
         [#("name", json.string(call.name)), #("args", arguments(call))]
         |> when(catalog.correlates_calls(model), #("id", json.string(call.id)))
       [#("functionCall", json.object(function))]
-      |> when(catalog.family(model) == catalog.Gemini, #(
+      |> when(catalog.family(model) == family.Gemini, #(
         "thoughtSignature",
         json.string(foreign_signature),
       ))
@@ -495,7 +497,7 @@ fn generation(
 /// choice in the transcript.
 fn tool_config(model: Model, choice: Option(types.ToolChoice)) -> Json {
   let #(mode, names) = case catalog.family(model), choice {
-    catalog.Claude, _ | _, None -> #("VALIDATED", [])
+    family.Claude, _ | _, None -> #("VALIDATED", [])
     _, Some(types.AutoTool) -> #("AUTO", [])
     _, Some(types.NoTool) -> #("NONE", [])
     _, Some(types.AnyTool) -> #("ANY", [])
@@ -517,8 +519,8 @@ fn tool_config(model: Model, choice: Option(types.ToolChoice)) -> Json {
 
 fn forced(model: Model, choice: Option(types.ToolChoice)) -> Option(String) {
   case catalog.family(model), choice {
-    catalog.Gemini, Some(types.AnyTool) -> Some(forced_directive)
-    catalog.Gemini, Some(types.NamedTool(name)) ->
+    family.Gemini, Some(types.AnyTool) -> Some(forced_directive)
+    family.Gemini, Some(types.NamedTool(name)) ->
       Some(forced_directive <> "Call " <> name <> ".\n")
     _, _ -> None
   }
@@ -544,8 +546,8 @@ fn cascade(context: Context) -> String {
 
 fn labels(context: Context, input: List(Input)) -> Json {
   let claude = case catalog.family(context.model) {
-    catalog.Claude -> "true"
-    catalog.Gemini | catalog.GptOss -> "false"
+    family.Claude -> "true"
+    family.Gemini | family.GptOss -> "false"
   }
   [
     #("cascade_id", json.string(cascade(context))),
@@ -563,8 +565,8 @@ fn labels(context: Context, input: List(Input)) -> Json {
     #(
       "used_non_gemini_model",
       json.string(case catalog.family(context.model) {
-        catalog.Gemini -> "false"
-        catalog.Claude | catalog.GptOss -> "true"
+        family.Gemini -> "false"
+        family.Claude | family.GptOss -> "true"
       }),
     ),
   ]
@@ -614,5 +616,6 @@ fn optional(
 }
 
 /// hashes albedo's session id with fnv-1a64 because the native client's seed isn't known
-@external(erlang, "albedo_antigravity", "session_number")
-pub fn session_number(seed: String) -> String
+pub fn session_number(seed: String) -> String {
+  identity.session_number(seed)
+}

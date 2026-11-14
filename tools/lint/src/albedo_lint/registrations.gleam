@@ -152,13 +152,6 @@ pub const reviewed = [
   ),
   Allowed(
     extensions
-    <> "antigravity/albedo_antigravity.erl",
-    "erlang:register",
-    SingleFlight,
-    "one catalog refresh at a time; the name is never looked up",
-  ),
-  Allowed(
-    extensions
     <> "models/albedo_models.erl",
     "persistent_term:get",
     Cache,

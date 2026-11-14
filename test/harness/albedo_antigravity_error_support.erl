@@ -5,9 +5,9 @@
 is_offered(Id, ModelJson) ->
     case json:decode(ModelJson) of
         Map when is_map(Map) ->
-            case albedo_antigravity:offered({Id, Map}) of
-                {true, _} -> true;
-                false -> false
+            case 'albedo@harness@extensions@antigravity@discovery':offered(Id, Map) of
+                {some, _} -> true;
+                none -> false
             end;
         _ ->
             false
@@ -41,9 +41,11 @@ discover(Body) ->
     end),
     Base = iolist_to_binary(["http://127.0.0.1:", integer_to_list(Port)]),
     try
-        albedo_antigravity:discover(<<"test-token">>, {endpoints, <<>>, <<>>, Base}, fun(_) ->
-            nil
-        end)
+        'albedo@harness@extensions@antigravity@provision':discover(
+            {context, Base, <<"test-token">>, <<>>,
+                'albedo@harness@extensions@antigravity@identity':sign_in_user_agent()},
+            fun(_) -> nil end
+        )
     after
         gen_tcp:close(Listen),
         receive
