@@ -1189,7 +1189,7 @@
     position: relative;
     display: block;
     padding: 7px 12px;
-    background: var(--field);
+    background: var(--bubble);
     border-radius: 14px;
     transition: box-shadow 120ms ease;
   }
@@ -1447,9 +1447,7 @@
   .composer.stacked {
     padding: 10px 8px 8px 14px;
     border-radius: 14px;
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px
-      color-mix(in oklab, var(--text) 12%, transparent);
+    box-shadow: none;
   }
   .stacked .editor {
     min-height: 26px;
