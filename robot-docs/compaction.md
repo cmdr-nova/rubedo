@@ -54,10 +54,11 @@ replacement characters. The scanner retains limited CSI and OSC handling,
 including OSC termination by ESC followed by any character, rather than acting
 as a terminal emulator. Frames count scalars, including combining marks and
 joiners, independently. Nonpositive advance, width, or row count, or a frame
-with no cells, returns no pages. The
-[native renderer](../src/albedo/harness/extensions/snapcompact/albedo_snapcompact.erl)
-retains subprocess invocation, temporary-file cleanup, hashing, and argument
-formatting.
+with no cells, returns no pages. `render_frames` writes every missing chunk to
+one scratch directory and renders them in one
+[`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam) run. Input names
+sort in chunk order. The renderer subprocess and its 30-second timeout belong to
+[`albedo_render`](../src/albedo/harness/albedo_render.erl).
 
 The other strategies have their own state and configuration in
 [`rolling`](../src/albedo/harness/extensions/rolling/strategy.gleam),

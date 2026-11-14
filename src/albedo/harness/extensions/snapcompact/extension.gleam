@@ -13,6 +13,9 @@ import albedo/harness/extensions/snapcompact/transcript
 import albedo/harness/extensions/snapcompact/transfer
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/file
+import albedo/harness/sdk/file_status
+import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/openai_api/types
@@ -80,13 +83,94 @@ const description =
 /// U+2588 FULL BLOCK: the cell that stands for a newline in the archive.
 const newline_cell = "\u{2588}"
 
-@external(erlang, "albedo_snapcompact", "render_frames")
+/// Renders every chunk in one renderer run, so the font is parsed once, and
+/// answers `#(width, height, decoded_bytes, base64)` per frame in order. The
+/// renderer reads `NN.txt` inputs in name order and writes `out/snap-N.png`,
+/// reporting one `image PATH WxH` line per frame.
 fn render_frames(
   chunks: List(String),
   advance: Int,
   pitch: Int,
   width: Int,
-) -> Result(List(#(Int, Int, Int, String)), String)
+) -> Result(List(#(Int, Int, Int, String)), String) {
+  use scratch <- renderer.in_scratch(
+    "albedo-snapcompact-",
+    "frame rendering failed",
+  )
+  let out = file_status.join(scratch, "out")
+  let assert Ok(Nil) = renderer.make_directory(out)
+  // Names sort in chunk order: two digits, more when there are more chunks.
+  let digits = int.max(2, string.byte_size(int.to_string(list.length(chunks))))
+  list.index_map(chunks, fn(chunk, index) {
+    let name = string.pad_start(int.to_string(index + 1), digits, "0")
+    renderer.write_input(file_status.join(scratch, name <> ".txt"), chunk)
+  })
+  let args = [
+    "--snapcompact-dir",
+    scratch,
+    "--out",
+    out,
+    "--advance",
+    int.to_string(advance),
+    "--pitch",
+    int.to_string(pitch),
+    "--width",
+    int.to_string(width),
+  ]
+  use output <- result.try(renderer.run(args))
+  collect_frames(output, [])
+}
+
+fn collect_frames(
+  output: BitArray,
+  frames: List(#(Int, Int, Int, String)),
+) -> Result(List(#(Int, Int, Int, String)), String) {
+  case output {
+    <<>> ->
+      case frames {
+        [] -> Error("the renderer produced no frames")
+        _ -> Ok(list.reverse(frames))
+      }
+    _ -> {
+      let #(line, rest, more) = split_line(output, 0)
+      case renderer.parse_line(line), more {
+        renderer.Image(path, width, height), _ ->
+          case file.read(path) {
+            Ok(png) ->
+              collect_frames(rest, [
+                #(
+                  width,
+                  height,
+                  bit_array.byte_size(png),
+                  bit_array.base64_encode(png, True),
+                ),
+                ..frames
+              ])
+            Error(Nil) -> Error("the renderer produced no frame file")
+          }
+        renderer.Unparseable, _ -> Error("unparseable renderer output")
+        // A blank line before more output was never part of the report.
+        renderer.Blank, True -> Error("frame rendering failed")
+        renderer.Blank, False -> collect_frames(<<>>, frames)
+      }
+    }
+  }
+}
+
+/// The bytes before the first newline at or after `at`, the bytes after it,
+/// and whether there was a newline.
+fn split_line(bytes: BitArray, at: Int) -> #(BitArray, BitArray, Bool) {
+  case bit_array.slice(bytes, at, 1) {
+    Ok(<<"\n">>) -> {
+      let size = bit_array.byte_size(bytes)
+      let assert Ok(line) = bit_array.slice(bytes, 0, at)
+      let assert Ok(rest) = bit_array.slice(bytes, at + 1, size - at - 1)
+      #(line, rest, True)
+    }
+    Ok(_) -> split_line(bytes, at + 1)
+    Error(Nil) -> #(bytes, <<>>, False)
+  }
+}
 
 /// One frame rendered now, for tests: `Ok(#(width, height, base64))`.
 pub fn render_frame_test(

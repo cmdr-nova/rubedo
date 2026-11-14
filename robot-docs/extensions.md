@@ -207,6 +207,9 @@ The SDK also provides these helpers.
   subprocess execution with explicit outcomes.
 - [`sdk/rsa`](../src/albedo/harness/sdk/rsa.gleam): RS256 signing for provider
   authentication.
+- [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
+  optional `albedo-render` binary, its report lines, and a scratch directory
+  deleted after each render.
 - [`sdk/memo`](../src/albedo/harness/sdk/memo.gleam): Typed cache handles with
   explicit expiry clocks and decoded reads. The owner sweeps expired entries
   every second. Each namespace keeps at most 1024 entries and evicts its oldest
