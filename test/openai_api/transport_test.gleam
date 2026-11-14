@@ -71,6 +71,15 @@ fn unopened(fixture: Fixture) -> Bool
 @external(erlang, "albedo_openai_transport_test_server", "await_headers")
 fn await_headers(fixture: Fixture) -> String
 
+@external(erlang, "albedo_openai_transport_test_server", "await_body")
+fn await_body(fixture: Fixture) -> BitArray
+
+@external(erlang, "albedo_openai_transport_test_server", "unzstd")
+fn unzstd(bytes: BitArray) -> BitArray
+
+@external(erlang, "albedo_openai_transport_test_server", "image_body")
+fn image_body() -> string_tree.StringTree
+
 pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
   let invalid = [
     #("x-probe", "secret\rvalue"),
@@ -125,6 +134,33 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
   string.split(string.lowercase(captured), "\r\nhost:")
   |> list.length
   |> should.equal(2)
+  transport.close(connection)
+  stop(fixture)
+}
+
+pub fn a_zstd_body_is_sent_compressed_unless_it_carries_images_test() -> Nil {
+  let text = string.repeat("{\"role\":\"user\",\"content\":\"hello\"},", 200)
+  let body = transport.zstd(string_tree.from_string(text))
+  let fixture = start(HeaderProbe)
+  let assert Ok(connection) = transport.open(url(fixture), [], body, 1000)
+  let head = await_headers(fixture)
+  string.contains(head, "\r\ncontent-encoding: zstd\r\n") |> should.be_true
+  transport.close(connection)
+  stop(fixture)
+
+  let fixture = start(ContentLength)
+  let assert Ok(connection) = transport.open(url(fixture), [], body, 1000)
+  let sent = await_body(fixture)
+  { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
+  unzstd(sent) |> should.equal(<<text:utf8>>)
+  transport.close(connection)
+  stop(fixture)
+
+  let fixture = start(HeaderProbe)
+  let assert Ok(connection) =
+    transport.open(url(fixture), [], transport.zstd(image_body()), 1000)
+  string.contains(await_headers(fixture), "content-encoding")
+  |> should.be_false
   transport.close(connection)
   stop(fixture)
 }

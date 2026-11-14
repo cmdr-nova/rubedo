@@ -44,6 +44,11 @@ pub fn open(
   timeout_ms: Int,
 ) -> Result(Connection, Error)
 
+/// `body` sent zstd-compressed under `content-encoding: zstd`, for a server
+/// known to accept that. A body carrying stored images is sent uncompressed.
+@external(erlang, "albedo_openai_transport", "zstd")
+pub fn zstd(body: StringTree) -> StringTree
+
 /// `open` with another HTTP method; a GET sends no body.
 @external(erlang, "albedo_openai_transport", "open")
 pub fn open_method(

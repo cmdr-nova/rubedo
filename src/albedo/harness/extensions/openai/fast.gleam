@@ -46,7 +46,8 @@ pub fn request_for_mode(
   )
 }
 
-fn canonical(endpoint: String) -> Bool {
+/// Whether `endpoint` is OpenAI's own API root.
+pub fn canonical(endpoint: String) -> Bool {
   endpoint == "https://api.openai.com/v1"
   || endpoint == "https://api.openai.com/v1/"
 }

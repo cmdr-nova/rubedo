@@ -5,6 +5,7 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/request as shared
 import albedo/openai_api/stream
+import albedo/openai_api/transport
 import albedo/openai_api/types
 import gleam/json
 import gleam/list
@@ -76,7 +77,8 @@ pub fn stream(
     openai_api.Exchange(
       string.remove_suffix(connection.base_url, "/") <> "/codex/responses",
       headers(client, request.model, request.options.service_tier),
-      body,
+      // The Codex CLI sends this endpoint zstd bodies by default.
+      transport.zstd(body),
       connection.timeout_ms,
       None,
       connection.max_event_bytes,

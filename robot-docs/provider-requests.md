@@ -95,6 +95,16 @@ access category send games and calls ahead of large request uploads. A platform
 that refuses the option leaves the connection unmarked. See `mark_bulk` in the
 [native adapter](../src/albedo/openai_api/albedo_connect.erl).
 
+A wire asks for a zstd request body with
+[`transport.zstd`](../src/albedo/openai_api/transport.gleam); the transport
+compresses it once before taking a connection and adds `content-encoding: zstd`,
+so a pooled retry resends the same bytes. Only endpoints known to accept it ask:
+the Codex backend, whose own CLI sends zstd by default, and Responses on
+`https://api.openai.com/v1`, where OpenAI documents it. A body carrying stored
+images goes out uncompressed, because compressing it would hold every image in
+memory at once and base64 images barely shrink. See `encode_body` in the
+[streaming transport](../src/albedo/openai_api/albedo_openai_transport.erl).
+
 Keep socket ownership and process cleanup in the
 [native adapter](../src/albedo/openai_api/albedo_connect.erl), and connection
 selection policy in the coordinator. Attempts must not send HTTP requests. Only

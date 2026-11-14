@@ -14,8 +14,15 @@
     owner_after_headers/1,
     kill_owner/1,
     unopened/1,
-    await_headers/1
+    await_headers/1,
+    unzstd/1,
+    image_body/0
 ]).
+
+unzstd(Bytes) -> iolist_to_binary(zstd:decompress(Bytes)).
+
+%% A body with a stored image the transport reads only while sending.
+image_body() -> [<<"{\"image\":\"">>, {albedo_image, 3, fun() -> {ok, <<"abc">>} end}, <<"\"}">>].
 
 start(Mode) ->
     {ok, Listen} = gen_tcp:listen(0, [

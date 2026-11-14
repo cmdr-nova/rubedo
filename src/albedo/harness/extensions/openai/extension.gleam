@@ -15,6 +15,9 @@ import albedo/harness/sdk/usage_feed
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/cost
+import albedo/openai_api/request as wire
+import albedo/openai_api/stream as reducer
+import albedo/openai_api/transport
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dict
@@ -25,6 +28,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/string_tree.{type StringTree}
 import gleam/uri
 
 type Config {
@@ -281,9 +285,28 @@ fn pool_mode(
         request,
         fast_enabled,
       ))
-      openai_api.stream(client, request, on_event, cost.gateway)
+      openai_api.stream_encoded(
+        client,
+        request,
+        encoder(client),
+        reducer.reducer_with(client.protocol, cost.gateway),
+        on_event,
+      )
     },
   )
+}
+
+/// The request encoder, sending zstd bodies where OpenAI documents them:
+/// Responses on its own API.
+fn encoder(
+  client: types.Client,
+) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
+  case client.protocol == types.Responses && fast.canonical(client.base_url) {
+    True -> fn(protocol, request) {
+      wire.encode(protocol, request) |> result.map(transport.zstd)
+    }
+    False -> wire.encode
+  }
 }
 
 fn explain(error: types.Error) -> Option(String) {

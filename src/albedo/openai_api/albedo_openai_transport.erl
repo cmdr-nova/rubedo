@@ -13,6 +13,7 @@
 -export([
     open/4, open/5,
     open_once/4,
+    zstd/1,
     receive_message/1, receive_message/2,
     receive_until/2,
     close/1,
@@ -91,7 +92,8 @@ open_valid_headers(Method, URL, Headers, Body, Timeout) ->
     case parse_url(URL) of
         {ok, Request} ->
             Guard = get({?MODULE, request_guard}),
-            case connection(Request#{guard => Guard, method => Method}, Headers, Body, Timeout) of
+            {Encoded, Sent} = encode_body(Headers, Body),
+            case connection(Request#{guard => Guard, method => Method}, Encoded, Sent, Timeout) of
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),
@@ -137,7 +139,8 @@ open_once_valid_headers(URL, Headers, Body, Timeout) ->
     case parse_url(URL) of
         {ok, Request} ->
             Guard = get({?MODULE, request_guard}),
-            case fresh(Request#{guard => Guard, method => <<"POST">>}, Headers, Body, Timeout) of
+            {Encoded, Sent} = encode_body(Headers, Body),
+            case fresh(Request#{guard => Guard, method => <<"POST">>}, Encoded, Sent, Timeout) of
                 {ok, State} ->
                     Ref = make_ref(),
                     put({?MODULE, Ref}, State),
@@ -147,6 +150,36 @@ open_once_valid_headers(URL, Headers, Body, Timeout) ->
             end;
         error ->
             {error, invalid_url}
+    end.
+
+%% Asks for Body to be sent zstd-compressed, for a server known to accept it.
+zstd(Body) ->
+    {albedo_compress, zstd, Body}.
+
+%% Compresses a body wrapped by zstd/1 once, before any connection is taken,
+%% so a pooled retry resends the same bytes. A body with stored images goes
+%% out uncompressed: compressing it would hold every image in memory at once,
+%% and base64 images barely shrink. A body that cannot be materialized also
+%% goes out as it is, so sending reports its error.
+encode_body(Headers, {albedo_compress, zstd, Body}) ->
+    case compressible(Body) andalso materialize(Body) of
+        {ok, Plain} ->
+            {
+                [{<<"content-encoding">>, <<"zstd">>} | Headers],
+                iolist_to_binary(zstd:compress(Plain))
+            };
+        _ ->
+            {Headers, Body}
+    end;
+encode_body(Headers, Body) ->
+    {Headers, Body}.
+
+compressible(Body) ->
+    try segments(Body) of
+        {_, _, images} -> false;
+        _ -> true
+    catch
+        error:{attested_body, _} -> false
     end.
 
 %% The ms ALBEDO_PROVIDER_TIMEOUT_MS holds every provider budget to, or 0.
