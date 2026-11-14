@@ -382,6 +382,12 @@ class ActivationTests(unittest.TestCase):
         ]
         return transfer, manifest, segments
 
+    def gone(self, path):
+        """The staged directory goes in the step after the state commits, so a
+        crash between them leaves it to startup; until then a reader can see
+        the new state with the directory still there (3-7 ms under load)."""
+        wait_until(lambda: not path.exists(), 10, f"{path} was not removed")
+
     # ---- tests -------------------------------------------------------------
 
     def test_imported_request_history_does_not_count_as_target_usage(self):
@@ -433,9 +439,7 @@ class ActivationTests(unittest.TestCase):
             o["sequence"]: o["offset"] for o in self.receipt(transfer)["offsets"]
         }
         self.assertGreater(offsets["transcript"], 0)
-        self.assertFalse(
-            (self.target.home / "transfers" / transfer / "import").exists()
-        )
+        self.gone(self.target.home / "transfers" / transfer / "import")
 
         # History reads the same, at shifted positions.
         after = self.history(self.target, session)
@@ -602,9 +606,7 @@ class ActivationTests(unittest.TestCase):
             self.assertIsNone(
                 db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone()
             )
-        self.assertFalse(
-            (self.target.home / "transfers" / transfer / "import").exists()
-        )
+        self.gone(self.target.home / "transfers" / transfer / "import")
 
     def test_an_install_interrupted_before_the_flip_resumes_without_reapplying(self):
         session = self.folded_session()
@@ -641,7 +643,7 @@ class ActivationTests(unittest.TestCase):
         self.assertTrue(capture.exists())
         for table, count in counts.items():
             self.assertEqual(self.target_rows(table, session), count, table)
-        self.assertFalse(staged.exists())
+        self.gone(staged)
         self.say(self.target, session, "still answers after the resumed install")
 
 
