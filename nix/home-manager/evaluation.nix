@@ -99,6 +99,15 @@
         X-Client = "albedo";
       };
     };
+    # A token named inside the header, the shape home-manager's other clients
+    # use. Albedo imports it as bearerTokenEnvVar and drops that one header.
+    token = {
+      url = "https://mcp.example.com/mcp";
+      headers = {
+        Authorization = "Bearer {env:MCP_TOKEN}";
+        X-Client = "albedo";
+      };
+    };
   };
   mcpModule = {
     servers ? sharedMcpServers,
@@ -365,9 +374,16 @@ in
       };
     }
     {
-      partial = {
+      embedded = {
         url = "https://example.com/mcp";
-        headers.Authorization = "Bearer {env:TOKEN}";
+        headers.Authorization = "Bearer {env:TOKEN} extra";
+      };
+    }
+    {
+      conflicting = {
+        url = "https://example.com/mcp";
+        headers.Authorization = "Bearer {env:ONE}";
+        bearerTokenEnvVar = "TWO";
       };
     }
   ]) "Unsupported MCP import accepted";

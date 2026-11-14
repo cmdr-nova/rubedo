@@ -143,6 +143,14 @@ jq -e '
     "env": {"LOG_LEVEL": "debug"},
     "callTimeoutMs": 30000
   }
+  # The Authorization header named a variable, so Albedo reads the variable
+  # rather than sending the header, and keeps the headers it can send as written.
+  and .mcp.servers.token == {
+    "type": "http",
+    "url": "https://mcp.example.com/mcp",
+    "headers": {"X-Client": "albedo"},
+    "bearerTokenEnvVar": "MCP_TOKEN"
+  }
   and .mcp.servers.codeberg.type == "stdio"
   and (.mcp.servers.codeberg.command | startswith("/"))
   and (.mcp.servers.codeberg | has("args") or has("env") | not)

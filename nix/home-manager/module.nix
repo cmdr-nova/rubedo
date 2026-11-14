@@ -10,20 +10,45 @@
   allowedDocuments = ["config" "extensions" "capabilities" "picker"];
   unsupportedDocuments = lib.filter (name: !(lib.elem name allowedDocuments)) (lib.attrNames service.settings);
 
+  declaredExtensions = service.settings.extensions or {};
+  declaredMcpServers = declaredExtensions.mcp.servers or {};
+  # A server declared in services.albedo.settings replaces the imported one
+  # of the same name as a whole, so only the shared servers without one are read.
+  survivingRawServers = removeAttrs config.programs.mcp.servers (lib.attrNames declaredMcpServers);
+
   # programs.mcp.servers in Albedo's native MCP server shape. home-manager's helpers set
   # `type` and wrap file-backed env entries in a script that reads them when
-  # the server starts. Albedo has no templating, so only a whole "{env:VAR}"
-  # value becomes a native environment reference.
+  # the server starts. Albedo has no templating, so a value becomes a native
+  # reference only where the whole value is one: "{env:VAR}" everywhere, and
+  # "Bearer {env:VAR}" in an Authorization header, which becomes the server's
+  # `bearerTokenEnvVar` and stops being a header.
   importsMcpServers = service.enable && service.enableMcpIntegration && config.programs.mcp.enable;
+  envPattern = "[{]env:([A-Za-z_][A-Za-z0-9_]*)[}]";
+  bearerPattern = "[Bb]earer [{]env:([A-Za-z_][A-Za-z0-9_]*)[}]";
+  capture = pattern: value:
+    if lib.isString value
+    then builtins.match pattern value
+    else null;
   toNativeValue = value: let
-    placeholder =
-      if lib.isString value
-      then builtins.match "[{]env:([A-Za-z_][A-Za-z0-9_]*)[}]" value
-      else null;
+    placeholder = capture envPattern value;
   in
     if placeholder == null
     then value
     else {env = lib.head placeholder;};
+  # The variable an Authorization header sends as its bearer token. Albedo has
+  # no header templating, but it sends a named variable as the bearer token, so
+  # this one header can keep its meaning instead of being refused.
+  bearerHeader = headers: let
+    named = lib.filter (name:
+      lib.toLower name == "authorization" && capture bearerPattern headers.${name} != null)
+    (lib.attrNames headers);
+  in
+    if named == []
+    then null
+    else {
+      name = lib.head named;
+      variable = lib.head (capture bearerPattern headers.${lib.head named});
+    };
   importMcpServer = name: server: let
     transformed = lib.hm.mcp.transformMcpServer {
       inherit server;
@@ -33,14 +58,21 @@
       ];
     };
     valueMaps = lib.filterAttrs (field: _: field == "env" || field == "headers") transformed;
+    translated = transformed // lib.mapAttrs (_: lib.mapAttrs (_: toNativeValue)) valueMaps;
+    headers = translated.headers or {};
+    bearer = bearerHeader headers;
   in
-    transformed // lib.mapAttrs (_: lib.mapAttrs (_: toNativeValue)) valueMaps;
-  importedMcpServers = lib.optionalAttrs importsMcpServers (lib.mapAttrs importMcpServer config.programs.mcp.servers);
-  declaredExtensions = service.settings.extensions or {};
-  declaredMcpServers = declaredExtensions.mcp.servers or {};
-  # A server declared in services.albedo.settings replaces the imported one
-  # of the same name as a whole, so checks only see imports that survive.
-  survivingMcpImports = removeAttrs importedMcpServers (lib.attrNames declaredMcpServers);
+    if bearer == null
+    then translated
+    else let
+      remaining = removeAttrs headers [bearer.name];
+    in
+      (removeAttrs translated ["headers"])
+      // {bearerTokenEnvVar = bearer.variable;}
+      // lib.optionalAttrs (remaining != {}) {headers = remaining;};
+  importedMcpServers = lib.optionalAttrs importsMcpServers (lib.mapAttrs importMcpServer survivingRawServers);
+  # Every import that reaches the declaration, after translation.
+  survivingMcpImports = importedMcpServers;
   # Importing into an extension that is off would do nothing, so a non-empty
   # import turns `mcp` on unless the declaration says otherwise.
   extensionsWithMcpImports =
@@ -63,14 +95,26 @@
         lib.isString value && (lib.hasInfix "{env:" value || lib.hasInfix "{file:" value))
       server.${field} or {}))
     ["env" "headers"];
-  mcpImportProblems = lib.concatLists (lib.mapAttrsToList (name: server:
-    lib.optional (!validMcpServerName name)
-    "programs.mcp.servers.${name}: Albedo server names start with a letter or digit, use only letters, digits, '_' and '-', and have at most 64 characters."
-    ++ lib.optional (!lib.elem (server.type or null) ["stdio" "http"])
-    "programs.mcp.servers.${name}: Albedo supports only type \"stdio\" or \"http\", not ${builtins.toJSON (server.type or null)}."
-    ++ map (path: "programs.mcp.servers.${name}.${path}: Albedo would send this placeholder as text. Use a whole \"{env:NAME}\" value with a valid variable name.")
-    (unresolvedPlaceholders server))
-  survivingMcpImports);
+  # One token has one variable: the header a client sends and the field Albedo
+  # reads cannot name two. Servers the import never reads go unchecked, as they
+  # do for every other problem.
+  mcpBearerConflicts = lib.optionals importsMcpServers (lib.concatLists (lib.mapAttrsToList (name: server: let
+    bearer = bearerHeader (server.headers or {});
+    declared = server.bearerTokenEnvVar or null;
+  in
+    lib.optional (bearer != null && declared != null && declared != bearer.variable)
+    "programs.mcp.servers.${name}: headers.${bearer.name} sends ${bearer.variable}, but bearerTokenEnvVar names ${declared}. Name one variable.")
+  survivingRawServers));
+  mcpImportProblems =
+    lib.concatLists (lib.mapAttrsToList (name: server:
+      lib.optional (!validMcpServerName name)
+      "programs.mcp.servers.${name}: Albedo server names start with a letter or digit, use only letters, digits, '_' and '-', and have at most 64 characters."
+      ++ lib.optional (!lib.elem (server.type or null) ["stdio" "http"])
+      "programs.mcp.servers.${name}: Albedo supports only type \"stdio\" or \"http\", not ${builtins.toJSON (server.type or null)}."
+      ++ map (path: "programs.mcp.servers.${name}.${path}: Albedo would send this placeholder as text. Use a whole \"{env:NAME}\" value, or \"Bearer {env:NAME}\" as an Authorization header, with a valid variable name.")
+      (unresolvedPlaceholders server))
+    survivingMcpImports)
+    ++ mcpBearerConflicts;
 
   documents = lib.filterAttrs (_: value: value != {}) effectiveSettings;
   staticSettings = lib.mapAttrs (name: value: jsonFormat.generate "albedo-${name}.json" value) documents;

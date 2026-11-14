@@ -178,11 +178,12 @@ Albedo does not read `~/.config/mcp/mcp.json`, the file `programs.mcp` writes
 for other clients.
 
 A server with `url` becomes an `http` server. A server with `command` becomes a
-`stdio` server. Other fields, including Albedo's own such as `cwd`,
-`bearerTokenEnvVar`, `enabledTools`, and `callTimeoutMs`, are copied as written.
-If at least one server is imported, `enabled.mcp` is set to `true`, so the `mcp`
-extension is on by default. To keep it off, declare
-`services.albedo.settings.extensions.enabled.mcp = false`.
+`stdio` server. An `Authorization` header of `"Bearer {env:NAME}"` becomes
+`bearerTokenEnvVar`, so a token is named once for every client. Other fields,
+including Albedo's own such as `cwd`, `bearerTokenEnvVar`, `enabledTools`, and
+`callTimeoutMs`, are copied as written. If at least one server is imported,
+`enabled.mcp` is set to `true`, so the `mcp` extension is on by default. To keep
+it off, declare `services.albedo.settings.extensions.enabled.mcp = false`.
 
 ### Server names and values Albedo accepts
 
@@ -193,10 +194,14 @@ work in Albedo:
   `-`, and have at most 64 characters.
 - `type` must be `stdio` or `http`. Albedo has no `sse` transport.
 - An `env` or `headers` value that contains `{env:` or `{file:` must be a whole
-  `"{env:NAME}"` placeholder with a valid variable name. Albedo does not fill
-  placeholders inside text such as `"Bearer {env:TOKEN}"`. For a bearer token,
-  declare the server in Albedo's settings with `bearerTokenEnvVar`, as in the
-  next section.
+  `"{env:NAME}"` placeholder with a valid variable name, except an
+  `Authorization` header of exactly `"Bearer {env:NAME}"`. That header becomes
+  the server's `bearerTokenEnvVar`, which Albedo sends as the bearer token; the
+  header is dropped and the other headers arrive as written. Albedo fills no
+  placeholder inside text anywhere else, so `"Bearer {env:TOKEN} extra"` is
+  refused.
+- A server cannot name two variables for one token: an `Authorization` bearer
+  header and a different `bearerTokenEnvVar` fail evaluation.
 
 Albedo sends a literal `env` or header value as written. A whole `"{env:NAME}"`
 value becomes Albedo's `{ "env": "NAME" }` reference, which reads `NAME` from
