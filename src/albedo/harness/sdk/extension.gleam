@@ -15,9 +15,11 @@ import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/page
+import albedo/harness/sdk/profiles
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/harness/settings/declared as declared_settings
 import albedo/harness/worktree
@@ -539,6 +541,31 @@ pub type Plugin {
   /// The settings this extension reads from its own section of
   /// extensions.json, which the daemon lists and saves for it.
   SettingsPlugin(declaration: settings.Declaration)
+  /// Accounts the daemon's quota poller reads usage for. Every installed
+  /// extension's source is polled, enabled or not.
+  QuotaPlugin(source: usage_feed.Source)
+  /// Model rules for saved profiles that name this extension. Core asks the
+  /// installed extension the profile names, enabled or not.
+  ProfileModelPlugin(rules: ProfileModel)
+  /// The environment variables that may hold an API key for an endpoint,
+  /// given the home and the endpoint. Key accounts read them as environment
+  /// accounts.
+  KeyEnvironmentPlugin(names: fn(String, String) -> List(String))
+}
+
+/// What a provider extension decides about a model on one of its saved
+/// profiles, without resolving an upstream or reaching the network.
+pub type ProfileModel {
+  ProfileModel(
+    /// The reasoning efforts `model` accepts on saved profile `profile` under
+    /// `home`, called as `efforts(home, profile, model)`. `Some` replaces the
+    /// catalog's list, and `Some([])` accepts none. `None` keeps the catalog's.
+    efforts: fn(String, String, String) -> Option(List(String)),
+    /// Whether history projected for the profile can be replayed to `model`.
+    /// The error is the message a model switch is refused with.
+    replay: fn(profiles.Provider, String, List(types.Input)) ->
+      Result(Nil, String),
+  )
 }
 
 pub type Migration {
@@ -1049,6 +1076,46 @@ pub fn cleaners(installed: List(Extension)) -> List(Cleaner) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       CleanPlugin(clean) -> Ok(clean)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// Every installed extension's quota source with its extension's name, in
+/// registry order.
+pub fn quota_sources(
+  installed: List(Extension),
+) -> List(#(String, usage_feed.Source)) {
+  plugin_values(installed, fn(name, plugin) {
+    case plugin {
+      QuotaPlugin(source) -> Ok(#(name, source))
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The profile model rules of the installed extension named `extension`.
+pub fn profile_model(
+  installed: List(Extension),
+  extension: String,
+) -> Option(ProfileModel) {
+  plugin_values(installed, fn(name, plugin) {
+    case plugin {
+      ProfileModelPlugin(rules) if name == extension -> Ok(rules)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.first
+  |> option.from_result
+}
+
+/// Every installed extension's key environment lookup, in registry order.
+pub fn key_environments(
+  installed: List(Extension),
+) -> List(fn(String, String) -> List(String)) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      KeyEnvironmentPlugin(names) -> Ok(names)
       _ -> Error(Nil)
     }
   })

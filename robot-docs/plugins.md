@@ -87,6 +87,34 @@ Startup callbacks run after the schema transaction commits. The host does not
 roll back an earlier successful startup if a later startup or dependency check
 fails. Extensions own the lifetime of long-lived startup resources.
 
+## Provider account and profile contributions
+
+Core reaches these provider contracts through the installed extensions, enabled
+or not. Do not import a provider extension from core to reach the same behavior.
+
+- `QuotaPlugin` contributes a
+  [`usage_feed.Source`](../src/albedo/harness/sdk/usage_feed.gleam). `accounts`
+  lists the extension's sign-in accounts as `Target` values. `profile` maps a
+  saved profile that names the extension to one `Target`, or `Error(Nil)`.
+  `heal` runs after every report the feed returns for one of the source's
+  targets. Use `accounts_source` for a source with only sign-in accounts, and
+  `key_target` for an API key. See [quota](quota.md#accounts).
+- `ProfileModelPlugin` contributes a `ProfileModel` for saved profiles that name
+  the extension. `efforts(home, profile, model)` replaces the catalog's effort
+  list when it answers `Some`. `replay(profile, model, inputs)` refuses a model
+  switch whose projected history the profile cannot replay. See
+  [model efforts](models.md#profile-effort-and-replay-rules).
+- `KeyEnvironmentPlugin` names the environment variables that may hold an API
+  key for an endpoint. The [runtime](../src/albedo/harness/runtime.gleam)
+  publishes every declared lookup with `key_accounts.publish_environment` before
+  extensions install, so native credential readers, initialisers, and startup
+  callbacks can ask them without a runtime. Published lookups accumulate for the
+  VM and are never removed. See
+  [typed key accounts](auth.md#typed-key-accounts).
+
+Helpers in [extension.gleam](../src/albedo/harness/sdk/extension.gleam) collect
+them: `quota_sources`, `profile_model`, and `key_environments`.
+
 ## Persisted extension settings
 
 Use [`settings.Section`](../src/albedo/harness/sdk/settings.gleam) for a typed

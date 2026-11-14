@@ -13,6 +13,7 @@ import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/profiles
+import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/models/catalogue as models
@@ -47,9 +48,54 @@ pub fn extension() -> extension.Extension {
         resolve,
         Some(fast_mode),
       )),
+      extension.ProfileModelPlugin(profile_model()),
     ],
     extension.no_initialise,
   )
+}
+
+/// The efforts and replay rules of saved Bedrock profiles.
+pub fn profile_model() -> extension.ProfileModel {
+  extension.ProfileModel(efforts: profile_efforts, replay: replay)
+}
+
+/// Only a saved Converse profile has these verified wire controls.
+/// `Some([])` deliberately suppresses generic guesses for unknown models.
+/// Messages profiles keep the catalog's efforts.
+fn profile_efforts(
+  home: String,
+  profile: String,
+  model: String,
+) -> Option(List(String)) {
+  let api =
+    configuration.settings(
+      home,
+      profile,
+      decode.optional_field("api", "messages", decode.string, decode.success),
+    )
+  case api, configuration.named(home, profile) {
+    Ok("converse"), Ok(_) -> Some(reasoning.efforts(model))
+    Ok("messages"), Ok(_) -> None
+    _, _ -> Some([])
+  }
+}
+
+/// A Converse profile refuses a model switch when the projected history holds
+/// native blocks that only their origin model can replay. Messages profiles
+/// keep the Messages encoder's own policy.
+fn replay(
+  profile: configuration.Provider,
+  model: String,
+  inputs: List(types.Input),
+) -> Result(Nil, String) {
+  case profile.api {
+    Some("converse") ->
+      converse_wire.validate_replay(model, inputs)
+      |> result.replace_error(
+        "cannot switch model: history is incompatible with Bedrock Converse replay",
+      )
+    _ -> Ok(Nil)
+  }
 }
 
 /// Facts for a model at a Bedrock endpoint, from models.dev's

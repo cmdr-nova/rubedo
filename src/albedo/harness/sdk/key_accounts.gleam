@@ -229,6 +229,17 @@ pub fn environment(profile: Profile, variable: String) -> Option(Account) {
   }
 }
 
+/// Make `lookups` the daemon-wide source of the environment variables that may
+/// hold an API key for an endpoint. Each is called as `lookup(home, endpoint)`.
+/// Environment discovery asks every lookup, including from native callers
+/// without a runtime. Before any publication it finds only the variables that
+/// a provider or saved profile names itself. Publish once per daemon, from
+/// the installed `KeyEnvironmentPlugin` contributions.
+@external(erlang, "albedo_key_accounts", "publish_environment")
+pub fn publish_environment(
+  lookups: List(fn(String, String) -> List(String)),
+) -> Nil
+
 @external(erlang, "albedo_key_accounts", "resolve_checked")
 fn resolve_native(
   home: String,

@@ -7,7 +7,6 @@ import albedo/harness/compaction
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
-import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/link
@@ -23,6 +22,7 @@ import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
+import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
@@ -248,6 +248,10 @@ pub fn start_with_config(
         error
       }),
     )
+    // Native credential readers have no runtime to ask. Publish the declared
+    // extensions' key environment lookups before any initialiser or startup
+    // callback can read a credential.
+    key_accounts.publish_environment(extension.key_environments(installed))
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(installed, default_enabled, ledger)
@@ -2209,7 +2213,7 @@ pub fn profile_efforts(
   provider: String,
   model: String,
 ) -> List(String) {
-  case profile_effort_override(home, profile, model) {
+  case profile_effort_override(runtime, home, profile, model) {
     Some(efforts) -> efforts
     None -> {
       let endpoint =
@@ -2233,35 +2237,18 @@ fn profile_extension(home: String, profile: String) -> String {
   |> result.unwrap("openai")
 }
 
-/// Only a saved Bedrock Converse profile has these verified wire controls.
-/// `Some([])` deliberately suppresses generic guesses for unknown models.
-/// Messages profiles and provider-only catalog queries retain their behavior.
+/// The efforts the installed extension a saved profile names allows for
+/// `model` on that profile, enabled or not, in place of the catalog's.
+/// `None` keeps the catalog's list, as do provider-only catalog queries.
 pub fn profile_effort_override(
+  runtime: Runtime,
   home: String,
   provider: String,
   model: String,
 ) -> option.Option(List(String)) {
-  case profile_extension(home, provider) {
-    "bedrock" -> {
-      let api =
-        configuration.settings(
-          home,
-          provider,
-          decode.optional_field(
-            "api",
-            "messages",
-            decode.string,
-            decode.success,
-          ),
-        )
-      case api, configuration.named(home, provider) {
-        Ok("converse"), Ok(_) -> Some(reasoning.efforts(model))
-        Ok("messages"), Ok(_) -> None
-        _, _ -> Some([])
-      }
-    }
-    _ -> None
-  }
+  installed(runtime)
+  |> extension.profile_model(profile_extension(home, provider))
+  |> option.then(fn(rules) { rules.efforts(home, provider, model) })
 }
 
 /// Resolve saved reasoning intent at the provider boundary. Null retains legacy

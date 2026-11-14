@@ -140,6 +140,13 @@ pub fn list(provider: String, endpoint: Option(String)) -> List(String) {
   |> result.unwrap([])
 }
 
+/// The environment variables the cached catalog under `home` names for the
+/// API keys of providers whose endpoint host matches `endpoint`. It reads the
+/// cache only and never starts a refresh.
+pub fn env_names(home: String, endpoint: String) -> List(String) {
+  native_env_names(home <> "/" <> catalog_file, endpoint)
+}
+
 fn with_source(
   info: extension.ModelInfo,
   catalog: String,
@@ -172,6 +179,9 @@ fn native_lookup_provider(
   provider: String,
   model: String,
 ) -> Result(extension.ModelInfo, LookupError)
+
+@external(erlang, "albedo_models", "env_names")
+fn native_env_names(catalog: String, endpoint: String) -> List(String)
 
 @external(erlang, "albedo_models", "list")
 fn native_list(

@@ -13,6 +13,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/openai_api/types
 import gleam/bool
@@ -56,6 +57,10 @@ pub fn extension() -> extension.Extension {
           |> result.map(fn(access) { #(access.token, access.account_id) })
         }),
       ),
+      extension.QuotaPlugin(usage_feed.accounts_source(
+        "openai-codex",
+        accounts.quota,
+      )),
     ],
     extension.no_initialise,
   )

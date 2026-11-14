@@ -41,9 +41,18 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       ],
       harness.no_initialise,
     )
+  // Bedrock's profile rules alone, so its provider never answers the catalog.
+  let rules =
+    harness.Extension(
+      "bedrock",
+      "Bedrock profile rules",
+      [],
+      [harness.ProfileModelPlugin(bedrock.profile_model())],
+      harness.no_initialise,
+    )
   let assert Ok(host) =
-    runtime.start_with_extensions(home <> "/catalog.db", [catalog])
-  assert runtime.profile_effort_override(home, "converse", model)
+    runtime.start_with_extensions(home <> "/catalog.db", [catalog, rules])
+  assert runtime.profile_effort_override(host, home, "converse", model)
     == Some(reasoning.efforts(model))
   assert session_provider.model_efforts(host, home, "converse", model)
     == ["low", "medium", "high", "max"]
@@ -54,15 +63,17 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/anthropic.claude-opus-4-6-v1",
     ],
     fn(id) {
-      assert runtime.profile_effort_override(home, "converse", id) == Some([])
+      assert runtime.profile_effort_override(host, home, "converse", id)
+        == Some([])
       assert session_provider.model_efforts(host, home, "converse", id) == []
     },
   )
   list.each(["messages", "legacy", "other", "missing"], fn(profile) {
-    assert runtime.profile_effort_override(home, profile, model) == None
+    assert runtime.profile_effort_override(host, home, profile, model) == None
     assert session_provider.model_efforts(host, home, profile, model) == generic
   })
-  assert runtime.profile_effort_override(home, "invalid", model) == Some([])
+  assert runtime.profile_effort_override(host, home, "invalid", model)
+    == Some([])
   assert session_provider.model_efforts(host, home, "invalid", model) == []
   let assert Some(info) =
     harness.model_info(runtime.global(host) |> unwrap_extensions, model, None)
@@ -114,7 +125,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       "arn:aws:bedrock:!:123456789012:inference-profile/us.anthropic.claude-opus-4-6-v1",
     ],
     fn(id) {
-      assert runtime.profile_effort_override(home, "converse", id) == Some([])
+      assert bedrock.profile_model().efforts(home, "converse", id) == Some([])
       let assert Error(types.Unsupported(_)) =
         converse.stream(request(id, Some("low")), fn(_) { types.Continue })
       assert helper_calls() == 0

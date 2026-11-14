@@ -8,12 +8,25 @@ storage, and queries.
 
 ## Accounts
 
-`enumerate` collects eligible Claude, Codex, Google Antigravity, OpenCode Go,
-and profile targets. A target includes a provider, a non-secret account label,
-and credentials for the fetch. Discovery and individual polls run outside the
-poller actor. See
-[`enumerate` and `start_due`](../src/albedo/daemon/quota.gleam) and
-[authentication](auth.md).
+Provider extensions supply the accounts through `QuotaPlugin` sources. The
+[daemon server](../src/albedo/daemon/server.gleam) passes every installed source
+to the poller, enabled or not. `enumerate` collects each source's sign-in
+accounts first. It then asks the source of the extension each saved profile
+names for that profile's target. A target includes a provider, a non-secret
+account label, and credentials for the fetch. Discovery and individual polls run
+outside the poller actor. See
+[`enumerate` and `start_due`](../src/albedo/daemon/quota.gleam),
+[provider contributions](plugins.md#provider-account-and-profile-contributions),
+and [authentication](auth.md).
+
+These extensions contribute sources today:
+
+- Claude, Codex, Google Antigravity, and OpenCode Go poll their sign-in accounts
+  as `anthropic`, `openai-codex`, `google-antigravity`, and `opencode-go`.
+- An OpenCode Go key profile polls the first key it resolves to.
+- An OpenAI-compatible profile polls the feed its endpoint host names. The
+  [OpenAI extension](../src/albedo/harness/extensions/openai/extension.gleam)
+  maps the Hyper, DeepSeek, and Alibaba hosts.
 
 ## Cadence
 
@@ -31,9 +44,11 @@ capped at one hour. See
 ## Readings
 
 `record` stores one row per reported limit, or an error row with an empty limit
-ID when a report has no limits. Every returned Antigravity report also updates
-account limit marks through `heal_antigravity`, including reports with an error
-or no limits. Empty reports prune expired marks and remove integer legacy global
+ID when a report has no limits. Every returned report then runs its source's
+`heal`. Antigravity's
+[`quota_source`](../src/albedo/harness/extensions/antigravity/accounts.gleam)
+heal updates account limit marks, including for reports with an error or no
+limits. Empty reports prune expired marks and remove integer legacy global
 marks. The
 [account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
 owns reconciliation; the native adapter retains matching, locking, storage

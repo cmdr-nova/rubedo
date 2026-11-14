@@ -206,8 +206,6 @@ natives directly, and no lint rule checks them:
   calls `albedo_mcp` and `albedo_mcp_oauth`.
 - [`albedo_oauth.erl`](../src/albedo/harness/sdk/albedo_oauth.erl) calls
   `albedo_mcp_oauth`.
-- [`albedo_key_accounts.erl`](../src/albedo/harness/sdk/albedo_key_accounts.erl)
-  calls `albedo_models`.
 
 Do not add calls of this kind. Move them behind a plugin contract when changing
 those modules.

@@ -12,7 +12,6 @@ import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/harness/context_limits
 import albedo/harness/extension/selection
-import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/extension
@@ -548,15 +547,16 @@ fn validate_model(
     }),
   )
   // Validate the latest projection at queue and apply time, before configuration,
-  // or a switch note can be saved. Other adapters keep their policy.
-  use _ <- result.try(case provider.extension, provider.api {
-    "bedrock", Some("converse") ->
-      converse_wire.validate_replay(candidate.model, inputs)
-      |> result.replace_error(
-        "cannot switch model: history is incompatible with Bedrock Converse replay",
-      )
-    _, _ -> Ok(Nil)
-  })
+  // or a switch note can be saved. The profile's installed extension decides,
+  // enabled or not. An extension without profile model rules accepts it.
+  use _ <- result.try(
+    case
+      extension.profile_model(runtime.installed(state.host), provider.extension)
+    {
+      Some(rules) -> rules.replay(provider, candidate.model, inputs)
+      None -> Ok(Nil)
+    },
+  )
   Ok(#(state, provider, candidate))
 }
 

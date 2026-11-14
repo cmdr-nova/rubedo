@@ -101,6 +101,28 @@ separate explicit action. Do not expose `inherit` and `default` as competing
 effort levels. See the [terminal controls](tui.md#reasoning-controls) and
 [web controls](web.md#reasoning-controls).
 
+## Profile effort and replay rules
+
+A provider extension can override catalog facts for its own saved profiles
+through `ProfileModelPlugin`. Core asks the installed extension that the profile
+names, enabled or not:
+
+- [`runtime.profile_effort_override`](../src/albedo/harness/runtime.gleam) uses
+  its `efforts` in place of the catalog's list. The model resource and session
+  effort validation both read it.
+- [`session_configure`](../src/albedo/daemon/session_configure.gleam) calls its
+  `replay` with the latest projected history before it queues or applies a model
+  switch.
+
+The
+[Bedrock extension](../src/albedo/harness/extensions/bedrock/extension.gleam) is
+the only contributor. A saved Converse profile answers its verified effort
+controls, and `Some([])` for an unknown model. A Messages profile keeps the
+catalog's efforts. Any other or unreadable `api` value answers `Some([])`. A
+Converse profile refuses a switch when history holds native blocks that only
+their origin model can replay. See the
+[contract](plugins.md#provider-account-and-profile-contributions).
+
 ## Model lists
 
 [`model_lists`](../src/albedo/harness/sdk/model_lists.gleam) exposes `ids`,

@@ -226,6 +226,33 @@ pub fn quota(home: String) -> List(#(String, json.Json)) {
   })
 }
 
+/// The quota poller's view of the sign-in accounts. A poll is the provider's
+/// own view of the account's quota, so it is also what heals that account's
+/// marks: a legacy `limitedUntil` is re-keyed to the meters its reset
+/// matched, a meter at 100 percent is marked until the reset the report
+/// names, and a mark the report has superseded is dropped.
+pub fn quota_source() -> usage_feed.Source {
+  usage_feed.Source(
+    ..usage_feed.accounts_source("google-antigravity", quota),
+    heal: heal,
+  )
+}
+
+fn heal(home: String, account: String, limits: List(usage_feed.Limit)) -> Nil {
+  let readings =
+    list.map(limits, fn(limit) {
+      #(limit.id, limit.used_percent, limit.resets_at)
+    })
+  native_heal(home, account, readings)
+}
+
+@external(erlang, "albedo_antigravity", "heal")
+fn native_heal(
+  home: String,
+  account: String,
+  readings: List(#(String, Option(Float), Option(Int))),
+) -> Nil
+
 pub fn expire(account: credentials.Stored(Account)) -> Nil {
   let _ = credentials.expire(account)
   Nil

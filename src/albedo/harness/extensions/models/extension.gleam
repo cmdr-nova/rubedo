@@ -21,6 +21,7 @@ pub fn extension() -> extension.Extension {
         },
         Some(catalogue.reload),
       )),
+      extension.KeyEnvironmentPlugin(catalogue.env_names),
     ],
     initialise,
   )

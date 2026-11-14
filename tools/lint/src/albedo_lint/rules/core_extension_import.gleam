@@ -20,33 +20,8 @@ const baseline = [
   ),
   #("src/albedo/daemon/history.gleam", "albedo/harness/extensions/lcm/graph"),
   #(
-    "src/albedo/daemon/quota.gleam",
-    "albedo/harness/extensions/antigravity/accounts",
-  ),
-  #(
-    "src/albedo/daemon/quota.gleam",
-    "albedo/harness/extensions/claude/accounts",
-  ),
-  #("src/albedo/daemon/quota.gleam", "albedo/harness/extensions/codex/accounts"),
-  #(
-    "src/albedo/daemon/quota.gleam",
-    "albedo/harness/extensions/openai/extension",
-  ),
-  #(
-    "src/albedo/daemon/quota.gleam",
-    "albedo/harness/extensions/opencode_go/accounts",
-  ),
-  #(
     "src/albedo/daemon/registry.gleam",
     "albedo/harness/extensions/schedule/ledger",
-  ),
-  #(
-    "src/albedo/daemon/session_configure.gleam",
-    "albedo/harness/extensions/bedrock/converse_wire",
-  ),
-  #(
-    "src/albedo/harness/runtime.gleam",
-    "albedo/harness/extensions/bedrock/reasoning",
   ),
   #(
     "src/albedo/harness/worktree.gleam",
@@ -57,9 +32,7 @@ const baseline = [
 // Core Gleam bindings to extension-owned Erlang modules that predate this rule.
 // The same shrink-only policy applies. Core Erlang modules that call extension
 // natives directly are outside this rule; robot-docs/extensions.md lists them.
-const native_baseline = [
-  #("src/albedo/daemon/quota.gleam", "albedo_antigravity"),
-]
+const native_baseline: List(#(String, String)) = []
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(

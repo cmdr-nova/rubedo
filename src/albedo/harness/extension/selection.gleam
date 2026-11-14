@@ -591,6 +591,9 @@ pub fn summaries(
             extension.ImagegenPlugin(_) -> "imagegen"
             extension.SettingsPlugin(_) -> "settings"
             extension.TransferPlugin(_) -> "transfer"
+            extension.QuotaPlugin(_) -> "quota"
+            extension.ProfileModelPlugin(_) -> "profile_model"
+            extension.KeyEnvironmentPlugin(_) -> "key_environment"
           }
         }),
         None,

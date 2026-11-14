@@ -10,6 +10,7 @@ import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/usage_feed
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/cost
@@ -41,6 +42,13 @@ pub fn extension() -> extension.Extension {
         resolve,
         Some(fast_mode),
       )),
+      extension.QuotaPlugin(
+        usage_feed.Source(
+          accounts: fn(_) { [] },
+          profile: profile_quota,
+          heal: fn(_, _, _) { Nil },
+        ),
+      ),
     ],
     extension.no_initialise,
   )
@@ -173,6 +181,55 @@ pub fn pool(
   protocol: types.Protocol,
 ) -> rotation.Pool(key_accounts.Connection) {
   pool_mode(home, profile, session, protocol, False)
+}
+
+/// A compatible profile polls the feed its endpoint host names, with the key
+/// its requests would send. Alibaba's feed is its `bl` CLI, which needs none.
+fn profile_quota(home: String, name: String) -> Result(usage_feed.Target, Nil) {
+  use #(base_url, _) <- result.try(
+    configuration.settings(home, name, quota_profile_decoder())
+    |> result.replace_error(Nil),
+  )
+  use provider <- result.try(feed_provider(base_url))
+  case provider {
+    "alibaba" ->
+      Ok(usage_feed.Target(
+        "alibaba",
+        "alibaba",
+        json.object([#("kind", json.string("cli"))]),
+      ))
+    _ -> {
+      let pool = pool(home, name, "quota", types.Responses)
+      use connection <- result.try(pool.current() |> result.replace_error(Nil))
+      usage_feed.key_target(
+        provider,
+        name,
+        key_accounts.key(connection.account),
+      )
+    }
+  }
+}
+
+fn quota_profile_decoder() -> decode.Decoder(#(String, String)) {
+  use base_url <- decode.optional_field("baseUrl", "", decode.string)
+  use api_key <- decode.optional_field("apiKey", "", decode.string)
+  decode.success(#(base_url, api_key))
+}
+
+/// The usage feed an endpoint host names. Alibaba's hosts share one feed.
+fn feed_provider(base_url: String) -> Result(String, Nil) {
+  use parsed <- result.try(uri.parse(base_url) |> result.replace_error(Nil))
+  use host <- result.try(parsed.host |> option.to_result(Nil))
+  case string.lowercase(host) {
+    "hyper.charm.land" -> Ok("hyper")
+    "api.deepseek.com" -> Ok("deepseek")
+    "token-plan.ap-southeast-1.maas.aliyuncs.com"
+    | "dashscope.aliyuncs.com"
+    | "dashscope-intl.aliyuncs.com"
+    | "coding.dashscope.aliyuncs.com"
+    | "coding-intl.dashscope.aliyuncs.com" -> Ok("alibaba")
+    _ -> Error(Nil)
+  }
 }
 
 fn pool_mode(

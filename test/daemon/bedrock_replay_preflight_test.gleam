@@ -19,6 +19,7 @@ import albedo/daemon/store
 import albedo/daemon/tool_progress
 import albedo/daemon/turn
 import albedo/harness/extensions/bedrock/converse_wire
+import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
@@ -130,6 +131,7 @@ fn fake_provider() -> extension.Extension {
         },
         None,
       )),
+      extension.ProfileModelPlugin(bedrock.profile_model()),
     ],
     extension.no_initialise,
   )

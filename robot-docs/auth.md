@@ -94,6 +94,14 @@ environment discovery. The shared `select` operation does not acquire saved
 sibling accounts for an unbound profile; provider-owned selection can have a
 different policy. Selection and affinity updates stay in the caller's process.
 
+Environment discovery reads the variables that the profile's account IDs name.
+OpenCode Go and Mistral also name their own variables. Other key stores ask the
+lookups that `key_accounts.publish_environment` published. Each runtime
+publishes its declared `KeyEnvironmentPlugin` lookups before its extensions
+install, and published lookups accumulate for the VM. The models extension
+contributes the variables its cached models.dev catalog names for the endpoint
+host. Before any runtime starts, discovery finds only the self-named variables.
+
 The [native adapter](../src/albedo/harness/sdk/albedo_key_accounts.erl)
 validates saved identity, key, and original endpoint under the settings lock
 before recording a limit. Deleted or replaced credentials are refused without

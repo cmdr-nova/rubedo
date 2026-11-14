@@ -44,6 +44,62 @@ pub fn oauth_credential(
   }
 }
 
+/// One polled account: a provide-usage provider id, the account's non-secret
+/// label, and the credential to poll it with.
+pub type Target {
+  Target(provider: String, label: String, credential: json.Json)
+}
+
+/// The accounts one provider extension offers the daemon's quota poller.
+pub type Source {
+  Source(
+    /// The extension's own sign-in accounts under `home`, with credentials
+    /// refreshed the way requests refresh them.
+    accounts: fn(String) -> List(Target),
+    /// The account a saved profile of this extension polls, given `home` and
+    /// the profile name, or `Error(Nil)` when the profile has no feed.
+    profile: fn(String, String) -> Result(Target, Nil),
+    /// Runs after every report the feed returns for one of this source's
+    /// targets, given `home`, the target's label, and the report's limits.
+    heal: fn(String, String, List(Limit)) -> Nil,
+  )
+}
+
+/// A source that polls only `provider` sign-in accounts: `quota` lists each
+/// account's label and credential.
+pub fn accounts_source(
+  provider: String,
+  quota: fn(String) -> List(#(String, json.Json)),
+) -> Source {
+  Source(
+    accounts: fn(home) {
+      list.map(quota(home), fn(value) { Target(provider, value.0, value.1) })
+    },
+    profile: fn(_, _) { Error(Nil) },
+    heal: fn(_, _, _) { Nil },
+  )
+}
+
+/// The target for an API key, or `Error(Nil)` when the key is blank.
+pub fn key_target(
+  provider: String,
+  label: String,
+  api_key: String,
+) -> Result(Target, Nil) {
+  case string.trim(api_key) {
+    "" -> Error(Nil)
+    key ->
+      Ok(Target(
+        provider,
+        label,
+        json.object([
+          #("kind", json.string("apiKey")),
+          #("apiKey", json.string(key)),
+        ]),
+      ))
+  }
+}
+
 pub type Limit {
   Limit(
     id: String,

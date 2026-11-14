@@ -95,14 +95,7 @@ pub fn main() {
     core_extension_import.rule,
     "src/albedo/daemon/quota.gleam",
     "import albedo/harness/extensions/codex/accounts\nimport albedo/harness/extensions/openai/extension",
-    0,
-  )
-  check_at(
-    root,
-    core_extension_import.rule,
-    "src/albedo/daemon/quota.gleam",
-    "import albedo/harness/extensions/codex/accounts\nimport albedo/harness/extensions/codex/extension",
-    1,
+    2,
   )
   check_at(
     root,
@@ -161,7 +154,7 @@ pub fn main() {
     core_extension_import.rule,
     "src/albedo/daemon/quota.gleam",
     "@external(erlang, \"albedo_antigravity\", \"heal\")\nfn heal() -> Nil\n@external(erlang, \"sdk_native\", \"run\")\nfn run() -> Nil",
-    0,
+    1,
   )
   check_at(
     root,

@@ -63,6 +63,7 @@ pub fn extension() -> extension.Extension {
         search,
       )),
       extension.SettingsPlugin(settings.declaration(search_settings())),
+      extension.QuotaPlugin(accounts.quota_source()),
     ],
     counter.initialise,
   )

@@ -106,7 +106,12 @@ pub fn start(
     // cadence, recorded as raw readings.
     |> supervisor.add(
       supervision.worker(fn() {
-        quota.start(config.home, runtime.ledger(host), usage_feed.fetch)
+        quota.start(
+          config.home,
+          runtime.ledger(host),
+          usage_feed.fetch,
+          extension.quota_sources(runtime.installed(host)),
+        )
       }),
     )
     |> supervisor.start

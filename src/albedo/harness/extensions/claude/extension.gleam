@@ -14,6 +14,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/openai_api/types
 import gleam/bool
@@ -44,6 +45,10 @@ pub fn extension() -> extension.Extension {
       )),
       extension.SearchPlugin(web_search.Provider("claude", "Claude", search)),
       extension.SettingsPlugin(settings.declaration(search_settings())),
+      extension.QuotaPlugin(usage_feed.accounts_source(
+        "anthropic",
+        accounts.quota,
+      )),
     ],
     extension.no_initialise,
   )

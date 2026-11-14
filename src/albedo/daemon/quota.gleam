@@ -14,22 +14,14 @@
 //// derives what it needs from these rows.
 
 import albedo/clock
-import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
-import albedo/harness/extensions/claude/accounts as claude_accounts
-import albedo/harness/extensions/codex/accounts as codex_accounts
-import albedo/harness/extensions/opencode_go/accounts as go_accounts
-import albedo/harness/sdk/protect
-import albedo/openai_api/types
-import gleam/erlang/atom
-
 import albedo/daemon/store
-import albedo/harness/extensions/openai/extension as openai
-import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/usage_feed.{type Limit, type Report}
+import albedo/harness/sdk/usage_feed.{type Limit, type Report, type Target}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -38,19 +30,11 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
-import gleam/string
-import gleam/uri
 import sqlight
 
 /// The feed the poller polls through: the real one, or a fake in tests.
 pub type Fetch =
   fn(String, json.Json, Int) -> Result(Report, String)
-
-/// One polled account: a provide-usage provider id, the account's non-secret
-/// label, and the credential to poll it with.
-pub type Target {
-  Target(provider: String, label: String, credential: json.Json)
-}
 
 pub type Settings {
   Settings(poll_seconds: Int, busy_poll_seconds: Int, enabled: Bool)
@@ -85,111 +69,32 @@ fn clamped(settings: Settings) -> Settings {
   )
 }
 
+/// One account to poll, and the step its source runs after each report.
+pub opaque type Watched {
+  Watched(target: Target, heal: fn(String, String, List(Limit)) -> Nil)
+}
+
 /// The accounts this daemon can poll, with credentials refreshed the way
-/// requests refresh them.
-fn enumerate(home: String) -> List(Target) {
-  list.flatten([
-    oauth_targets("anthropic", claude_accounts.quota(home)),
-    oauth_targets("openai-codex", codex_accounts.quota(home)),
-    oauth_targets("google-antigravity", antigravity_accounts.quota(home)),
-    oauth_targets("opencode-go", go_accounts.quota(home)),
-    profile_targets(home),
-  ])
-}
-
-fn oauth_targets(
-  provider: String,
-  values: List(#(String, json.Json)),
-) -> List(Target) {
-  list.map(values, fn(value) { Target(provider, value.0, value.1) })
-}
-
-/// Compatible profiles map to a feed by endpoint host; Alibaba uses `bl`.
-fn profile_targets(home: String) -> List(Target) {
-  configuration.providers(home)
-  |> result.unwrap([])
-  |> list.filter_map(fn(profile) {
-    case profile.extension {
-      "opencode-go" -> provider_key_target(home, profile.name, "opencode-go")
-      "openai" -> key_target(home, profile.name)
-      _ -> Error(Nil)
-    }
-  })
-}
-
-fn provider_key_target(
+/// requests refresh them: every source's sign-in accounts, then each saved
+/// profile the source of its extension maps to a feed.
+fn enumerate(
   home: String,
-  name: String,
-  provider: String,
-) -> Result(Target, Nil) {
-  use keys <- result.try(
-    key_accounts.resolve(key_accounts.Profile(home, provider, name))
-    |> result.replace_error(Nil),
-  )
-  use account <- result.try(list.first(keys))
-  let api_key = key_accounts.key(account)
-  api_key_target(provider, name, api_key)
-}
-
-fn key_target(home: String, name: String) -> Result(Target, Nil) {
-  use #(base_url, _) <- result.try(
-    configuration.settings(home, name, profile_decoder())
-    |> result.replace_error(Nil),
-  )
-  use provider <- result.try(feed_provider(base_url))
-  case provider {
-    "alibaba" ->
-      Ok(Target(
-        "alibaba",
-        "alibaba",
-        json.object([#("kind", json.string("cli"))]),
-      ))
-    _ -> {
-      let pool = openai.pool(home, name, "quota", types.Responses)
-      use connection <- result.try(pool.current() |> result.replace_error(Nil))
-      api_key_target(provider, name, key_accounts.key(connection.account))
-    }
-  }
-}
-
-fn api_key_target(
-  provider: String,
-  name: String,
-  api_key: String,
-) -> Result(Target, Nil) {
-  case string.trim(api_key) {
-    "" -> Error(Nil)
-    key ->
-      Ok(Target(
-        provider,
-        name,
-        json.object([
-          #("kind", json.string("apiKey")),
-          #("apiKey", json.string(key)),
-        ]),
-      ))
-  }
-}
-
-fn profile_decoder() -> decode.Decoder(#(String, String)) {
-  use base_url <- decode.optional_field("baseUrl", "", decode.string)
-  use api_key <- decode.optional_field("apiKey", "", decode.string)
-  decode.success(#(base_url, api_key))
-}
-
-fn feed_provider(base_url: String) -> Result(String, Nil) {
-  use parsed <- result.try(uri.parse(base_url) |> result.replace_error(Nil))
-  use host <- result.try(parsed.host |> option.to_result(Nil))
-  case string.lowercase(host) {
-    "hyper.charm.land" -> Ok("hyper")
-    "api.deepseek.com" -> Ok("deepseek")
-    "token-plan.ap-southeast-1.maas.aliyuncs.com"
-    | "dashscope.aliyuncs.com"
-    | "dashscope-intl.aliyuncs.com"
-    | "coding.dashscope.aliyuncs.com"
-    | "coding-intl.dashscope.aliyuncs.com" -> Ok("alibaba")
-    _ -> Error(Nil)
-  }
+  sources: List(#(String, usage_feed.Source)),
+) -> List(Watched) {
+  let accounts =
+    list.flat_map(sources, fn(entry) {
+      let source = entry.1
+      list.map(source.accounts(home), Watched(_, source.heal))
+    })
+  let profiles =
+    configuration.providers(home)
+    |> result.unwrap([])
+    |> list.filter_map(fn(profile) {
+      use source <- result.try(list.key_find(sources, profile.extension))
+      use target <- result.map(source.profile(home, profile.name))
+      Watched(target, source.heal)
+    })
+  list.append(accounts, profiles)
 }
 
 // ---- the poller ---------------------------------------------------------
@@ -197,7 +102,7 @@ fn feed_provider(base_url: String) -> Result(String, Nil) {
 pub type Message {
   Tick
   /// The account list, as a spawn saw it.
-  Enumerated(List(Target))
+  Enumerated(List(Watched))
   /// One poll finished: the account key, whether it failed, and whether it
   /// is busy.
   Polled(key: String, failed: Bool, busy: Bool, attempted_at: Int)
@@ -208,7 +113,7 @@ type Account {
   Account(
     /// provider <> "/" <> label: one polled account, never two polls at once.
     key: String,
-    target: Target,
+    watched: Watched,
     /// Wall-clock milliseconds for this account's next poll.
     next_due: Int,
     /// Consecutive failed polls, for backoff.
@@ -223,6 +128,8 @@ type State {
     home: String,
     database: store.Store,
     fetch: Fetch,
+    /// Every installed extension's quota source, with its extension's name.
+    sources: List(#(String, usage_feed.Source)),
     accounts: Dict(String, Account),
     self: Subject(Message),
     /// A tick is already scheduled.
@@ -239,6 +146,7 @@ pub fn start(
   home: String,
   database: store.Store,
   fetch: Fetch,
+  sources: List(#(String, usage_feed.Source)),
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
     label("albedo_quota", home)
@@ -248,6 +156,7 @@ pub fn start(
         home,
         database,
         fetch,
+        sources,
         dict.new(),
         self,
         True,
@@ -307,9 +216,10 @@ fn on_tick(state: State) -> State {
 fn enumerate_now(state: State, now: Int) -> State {
   let self = state.self
   let home = state.home
+  let sources = state.sources
   let pid =
     process.spawn_unlinked(fn() {
-      process.send(self, Enumerated(enumerate(home)))
+      process.send(self, Enumerated(enumerate(home, sources)))
     })
   let _ = process.monitor(pid)
   State(..state, enumerating: Some(pid), last_enumerated: now)
@@ -317,13 +227,13 @@ fn enumerate_now(state: State, now: Int) -> State {
 
 /// New accounts poll at once; an account that is polling now finishes first,
 /// so its readings stay even if the account has since gone.
-fn merged(state: State, targets: List(Target), now: Int) -> State {
+fn merged(state: State, targets: List(Watched), now: Int) -> State {
   let fresh =
-    list.fold(targets, dict.new(), fn(accounts, target) {
-      let key = key_of(target)
+    list.fold(targets, dict.new(), fn(accounts, watched) {
+      let key = key_of(watched.target)
       let account = case dict.get(state.accounts, key) {
-        Ok(existing) -> Account(..existing, target: target)
-        Error(_) -> Account(key, target, now, 0, None)
+        Ok(existing) -> Account(..existing, watched: watched)
+        Error(_) -> Account(key, watched, now, 0, None)
       }
       dict.insert(accounts, key, account)
     })
@@ -344,11 +254,11 @@ fn start_due(state: State, now: Int) -> State {
   dict.fold(state.accounts, state, fn(state, key, account) {
     case account.next_due <= now, account.polling {
       True, None -> {
-        let target = account.target
+        let watched = account.watched
         let home = state.home
         let pid =
           process.spawn_unlinked(fn() {
-            let #(failed, busy) = run(fetch, database, target, home)
+            let #(failed, busy) = run(fetch, database, watched, home)
             process.send(self, Polled(key, failed, busy, now))
           })
         let _ = process.monitor(pid)
@@ -471,23 +381,20 @@ fn minimum(values: List(Int)) -> Option(Int) {
 }
 
 /// One poll of one account, off the poller: whatever comes back is recorded
-/// exactly as it came, then the schedule hears whether it failed and whether
-/// the account is busy.
+/// exactly as it came, then the account's source heals from the report, and
+/// the schedule hears whether it failed and whether the account is busy.
 fn run(
   fetch: Fetch,
   database: store.Store,
-  target: Target,
+  watched: Watched,
   home: String,
 ) -> #(Bool, Bool) {
+  let target = watched.target
   let now = clock.system_ms()
   case fetch(target.provider, target.credential, now) {
     Ok(report) -> {
       record(database, target, report.plan, report.limits, report.error, now)
-      case target.provider {
-        "google-antigravity" ->
-          heal_antigravity(home, target.label, report.limits)
-        _ -> Nil
-      }
+      watched.heal(home, target.label, report.limits)
       #(report.error != None, is_busy(report, now))
     }
     Error(message) -> {
@@ -496,29 +403,6 @@ fn run(
     }
   }
 }
-
-/// A poll is the provider's own view of the account's quota, so it is also
-/// what heals that account's marks: a legacy `limitedUntil` is re-keyed to the
-/// meters its reset matched, a meter at 100 percent is marked until the reset
-/// the report names, and a mark the report has superseded is dropped.
-fn heal_antigravity(
-  home: String,
-  account: String,
-  limits: List(usage_feed.Limit),
-) -> Nil {
-  let readings =
-    list.map(limits, fn(limit) {
-      #(limit.id, limit.used_percent, limit.resets_at)
-    })
-  native_heal(home, account, readings)
-}
-
-@external(erlang, "albedo_antigravity", "heal")
-fn native_heal(
-  home: String,
-  account: String,
-  readings: List(#(String, Option(Float), Option(Int))),
-) -> Nil
 
 fn is_busy(report: Report, now: Int) -> Bool {
   list.any(report.limits, fn(limit) {

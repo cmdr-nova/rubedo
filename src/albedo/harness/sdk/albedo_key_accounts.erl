@@ -13,7 +13,8 @@
     resolve_checked/3,
     stored_checked/2,
     selected/1,
-    mark_selected/5
+    mark_selected/5,
+    publish_environment/1
 ]).
 
 %% The extensions whose API keys are stored as accounts, so one key can be
@@ -32,6 +33,27 @@ providers() ->
         %% the store the extension reads beside GITHUB_TOKEN.
         <<"github-copilot">>
     ].
+
+%% Key environment lookups, published by each runtime before its extensions
+%% install. Lookups accumulate: a runtime never removes another's, and every
+%% lookup reads the catalog of the home it is given. Republishing known
+%% lookups leaves the persistent term alone, which would otherwise cost a
+%% global garbage collection pass.
+publish_environment(Lookups) ->
+    Known = persistent_term:get({?MODULE, environment}, []),
+    case [Lookup || Lookup <- Lookups, not lists:member(Lookup, Known)] of
+        [] ->
+            nil;
+        New ->
+            persistent_term:put({?MODULE, environment}, Known ++ New),
+            nil
+    end.
+
+published_env(Home, Endpoint) ->
+    lists:append([
+        Lookup(Home, Endpoint)
+     || Lookup <- persistent_term:get({?MODULE, environment}, [])
+    ]).
 
 label(Key) -> 'albedo@harness@sdk@rotation':key_label(Key).
 
@@ -53,9 +75,7 @@ env(Home, Store, Endpoint0) ->
             <<"mistral">> ->
                 [<<"MISTRAL_API_KEY">>];
             _ ->
-                albedo_models:env_names(
-                    filename:join(unicode:characters_to_list(Home), "models.json"), Endpoint
-                )
+                published_env(Home, Endpoint)
         end,
     Vars = lists:usort(CatalogVars ++ referenced_env(Home, Store, Endpoint0)),
     [

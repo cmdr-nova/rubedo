@@ -7,12 +7,15 @@ import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
+import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -32,9 +35,25 @@ pub fn extension() -> extension.Extension {
         resolve,
         None,
       )),
+      extension.QuotaPlugin(
+        usage_feed.Source(
+          ..usage_feed.accounts_source(provider_name, accounts.quota),
+          profile: profile_quota,
+        ),
+      ),
     ],
     extension.no_initialise,
   )
+}
+
+/// A key profile polls the first key it resolves to.
+fn profile_quota(home: String, name: String) -> Result(usage_feed.Target, Nil) {
+  use keys <- result.try(
+    key_accounts.resolve(key_accounts.Profile(home, provider_name, name))
+    |> result.replace_error(Nil),
+  )
+  use account <- result.try(list.first(keys))
+  usage_feed.key_target(provider_name, name, key_accounts.key(account))
 }
 
 pub fn login() -> oauth.Login {
