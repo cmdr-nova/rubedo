@@ -61,6 +61,17 @@
     const ids = items.map((item) => item.id);
     await act('all', () => clearQueue(sessionId), ids);
   }
+  async function unsend(id: string) {
+    busy = id;
+    try {
+      await transcript.unsend(id);
+      failed = '';
+    } catch (cause) {
+      failed = (cause as Error).message;
+    } finally {
+      busy = null;
+    }
+  }
   async function reorder(target: string) {
     if (!dragging || dragging === target) return;
     const ids = items.map((item) => item.id);
@@ -91,6 +102,7 @@
             draggable="true"
             class:dragging={dragging === item.id}
             class:busy={busy === item.id}
+            class:editing={transcript.editing?.id === item.id}
             ondragstart={() => (dragging = item.id)}
             ondragover={(event) => event.preventDefault()}
             ondrop={() => reorder(item.id)}
@@ -104,8 +116,19 @@
                 class="attached"
                 title={attached(item)}>{attached(item)}</span
               >{/if}
-            <span class="delivery">{delivery(item)}</span>
+            <span class="delivery"
+              >{transcript.editing?.id === item.id
+                ? 'editing'
+                : delivery(item)}</span
+            >
             <span class="actions">
+              {#if transcript.own(item.id)}
+                <button
+                  class="quiet"
+                  disabled={busy !== null || transcript.editing !== null}
+                  onclick={() => transcript.beginEdit(item.id)}>edit</button
+                >
+              {/if}
               <button
                 class:first={index === 0}
                 aria-label="move to the front"
@@ -129,11 +152,19 @@
                 ></button
               ><button
                 class="drop"
-                aria-label="drop"
-                title="drop"
+                aria-label={transcript.own(item.id)
+                  ? 'take back into the composer'
+                  : 'drop'}
+                title={transcript.own(item.id)
+                  ? 'take back into the composer'
+                  : 'drop'}
                 disabled={busy !== null}
                 onclick={() =>
-                  act(item.id, () => dropQueued(sessionId, item.id), [item.id])}
+                  transcript.own(item.id)
+                    ? unsend(item.id)
+                    : act(item.id, () => dropQueued(sessionId, item.id), [
+                        item.id,
+                      ])}
                 ><svg
                   viewBox="0 0 16 16"
                   width="11"
@@ -200,6 +231,16 @@
   .clear:hover:not(:disabled),
   .drop:hover:not(:disabled) {
     color: var(--danger);
+  }
+  .quiet {
+    padding: 0 5px;
+    font-size: calc(11px * var(--canvas-scale));
+  }
+  li.editing {
+    background: var(--hover);
+  }
+  li.editing .delivery {
+    color: var(--accent);
   }
   ol {
     display: grid;

@@ -33,7 +33,38 @@ const apiURL = moduleURL(`
   export async function sendContinue(session, id) { continues.push({ session, id }); }
   export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
   export function uuidv7() { return 'input-' + (++nextId); }
+  export const held = [], released = [], edits = [], drops = [];
+  export let holdError = null, editError = null, dropError = null;
+  export async function holdInput(session, id) { held.push(id); if (holdError) throw holdError; return { lease_ms: 30000 }; }
+  export async function releaseInput(session, id) { released.push(id); }
+  export async function editInput(session, id, text, images, files) { edits.push({ id, text, images, files }); if (editError) throw editError; return { input: {} }; }
+  export async function dropQueued(session, id) { drops.push(id); if (dropError) throw dropError; return { items: [], total: 0, limit: 1000, page: null }; }
+  export function failEdits(hold, edit, drop) { holdError = hold; editError = edit; dropError = drop; }
 `);
+const draftsURL = moduleURL(`
+  export const drafts = new Map();
+  export function draftOf(session) {
+    let draft = drafts.get(session);
+    if (!draft) {
+      draft = {
+        text: '', notice: '', images: new Map(), files: new Map(), next: 0, loads: [], restores: [], focus: null, focusRequested: false,
+        snapshot() { return { text: this.text, images: new Map(this.images), files: new Map(this.files), next: this.next }; },
+        load(snapshot) { this.loads.push(snapshot); this.text = snapshot.text; this.images = new Map(snapshot.images); this.files = new Map(snapshot.files); this.next = snapshot.next; },
+        restore(sends) { this.restores.push(sends); this.text = [this.text, ...sends.map((send) => send.text)].filter(Boolean).join('\\n\\n'); },
+      };
+      drafts.set(session, draft);
+    }
+    return draft;
+  }
+`);
+const attachmentsURL = moduleURL(`
+  export function resolve(text, images) { return { text, images: [...images.values()] }; }
+`);
+const queueEditURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(new URL('../src/lib/queueEdit.ts', import.meta.url), 'utf8'),
+  ),
+);
 const api = await import(apiURL);
 const streamURL = moduleURL(`
   let receiver;
@@ -56,6 +87,9 @@ const imports = new Map([
   ['./stream', streamURL],
   ['./moods', moodsURL],
   ['./burst', burstURL],
+  ['./chat/drafts', draftsURL],
+  ['./chat/attachments', attachmentsURL],
+  ['./queueEdit', queueEditURL],
 ]);
 const source = await readFile(
   new URL('../src/lib/transcript.svelte.ts', import.meta.url),
@@ -765,6 +799,87 @@ test('display activities surface on live poll, summarize in bursts, and parse ma
   await transcript.poll();
   assert.equal(transcript.displayed.length, 3);
   assert.equal(transcript.displayed[0].title, 'design notes');
+});
+
+const { draftOf } = await import(draftsURL);
+const queued = (id) => ({
+  items: [{ id, text: '' }],
+  total: 1,
+  limit: 1000,
+  page: null,
+});
+
+async function queuedSend(text) {
+  const transcript = new Transcript('session');
+  await transcript.load();
+  await transcript.send(text);
+  const [{ id }] = transcript.pending;
+  transcript.applyQueue(queued(id));
+  const draft = draftOf('session');
+  Object.assign(draft, { text: '', notice: '' });
+  return { transcript, id, draft };
+}
+
+test('editing a queued message holds it, loads it, and saves it in place', async () => {
+  api.reset([]);
+  api.failEdits(null, null, null);
+  const { transcript, id, draft } = await queuedSend('fix the parser');
+  draft.text = 'half typed';
+  await transcript.beginEdit(id);
+  assert.deepEqual(api.held, [id]);
+  assert.equal(transcript.editing.id, id);
+  assert.equal(draft.text, 'fix the parser');
+  await transcript.saveEdit('fix the lexer', [], []);
+  assert.deepEqual(api.edits.at(-1), {
+    id,
+    text: 'fix the lexer',
+    images: [],
+    files: [],
+  });
+  assert.equal(transcript.editing, null);
+  assert.equal(draft.text, 'half typed', 'the stashed draft comes back');
+  assert.equal(transcript.pending[0].text, 'fix the lexer');
+});
+
+test('submitting an empty edit cancels the queued message', async () => {
+  api.reset([]);
+  api.failEdits(null, null, null);
+  const { transcript, id, draft } = await queuedSend('drop me');
+  await transcript.beginEdit(id);
+  await transcript.saveEdit('', [], []);
+  assert.deepEqual(api.drops, [id]);
+  assert.equal(transcript.pending.length, 0);
+  assert.equal(transcript.editing, null);
+  assert.equal(draft.text, '');
+});
+
+test('a hold the agent already refused changes nothing and says so', async () => {
+  api.reset([]);
+  api.failEdits(
+    Object.assign(new Error('read'), { code: 'input_not_waiting' }),
+    null,
+    null,
+  );
+  const { transcript, id, draft } = await queuedSend('too late');
+  await transcript.beginEdit(id);
+  assert.equal(transcript.editing, null);
+  assert.equal(draft.text, '');
+  assert.match(draft.notice, /already read/);
+});
+
+test('an edit refused as already read keeps what was typed as a draft', async () => {
+  api.reset([]);
+  api.failEdits(
+    null,
+    Object.assign(new Error('read'), { code: 'input_not_waiting' }),
+    null,
+  );
+  const { transcript, id, draft } = await queuedSend('original');
+  await transcript.beginEdit(id);
+  await transcript.saveEdit('my correction', [], []);
+  assert.equal(transcript.editing, null);
+  assert.match(draft.text, /my correction/);
+  assert.match(draft.notice, /already read/);
 });
 
 test('user blocks keep mail sender metadata and do not carry user read receipts', async () => {

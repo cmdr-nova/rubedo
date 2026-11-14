@@ -102,6 +102,28 @@ export class Draft {
     };
   }
 
+  /** What the draft holds now, to bring back with `load`. */
+  snapshot(): DraftSnapshot {
+    return {
+      text: this.#text,
+      images: new Map(this.images),
+      files: new Map(this.files),
+      next: this.next,
+    };
+  }
+
+  /** Replaces the draft with a snapshot, its attachment numbers included. */
+  load(snapshot: DraftSnapshot) {
+    this.images.clear();
+    this.files.clear();
+    for (const [n, image] of snapshot.images) this.images.set(n, image);
+    for (const [n, file] of snapshot.files) this.files.set(n, file);
+    this.next = Math.max(this.next, snapshot.next);
+    this.text = snapshot.text;
+    this.#notify();
+    this.show?.(snapshot.text);
+  }
+
   /** Reads belong to the draft, so leaving a board cannot enable Send early. */
   readAttachments(read: () => Promise<void>): Promise<void> {
     this.#reading++;
@@ -166,6 +188,13 @@ export class Draft {
       else localStorage.removeItem(KEY + this.#session);
     } catch {}
   }
+}
+
+export interface DraftSnapshot {
+  text: string;
+  images: Map<number, Attached>;
+  files: Map<number, AttachedFile>;
+  next: number;
 }
 
 const drafts = new Map<string, Draft>();

@@ -45,6 +45,9 @@
     tools,
     locked = '',
     remote = false,
+    editing = false,
+    onedit,
+    oncanceledit,
   }: {
     /** What was typed and not sent, kept by the chat so another board does not lose it. */
     draft: Draft;
@@ -70,6 +73,12 @@
     locked?: string;
     /** Generic file paths are usable only by a local kernel; images still work remotely. */
     remote?: boolean;
+    /** Editing a waiting message: Send saves it, and an empty field cancels it. */
+    editing?: boolean;
+    /** Up arrow in an empty field: edit the newest waiting message. */
+    onedit?: () => void;
+    /** Escape while editing: the message goes back as it was. */
+    oncanceledit?: () => void;
   } = $props();
   let stopping = $state(false);
   let toolsWidth = $state(0);
@@ -186,7 +195,11 @@
   });
 
   const ready = $derived(
-    !locked && (text.trim().length > 0 || attachmentCount > 0 || attached > 0),
+    !locked &&
+      (text.trim().length > 0 ||
+        attachmentCount > 0 ||
+        attached > 0 ||
+        editing),
   );
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
@@ -611,6 +624,16 @@
         return;
       }
     }
+    if (event.key === 'Escape' && editing && oncanceledit) {
+      event.preventDefault();
+      oncanceledit();
+      return;
+    }
+    if (event.key === 'ArrowUp' && !text && !editing && onedit) {
+      event.preventDefault();
+      onedit();
+      return;
+    }
     // Escape in an empty field stops the turn, as in the terminal; otherwise it leaves the field so canvas shortcuts work.
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -829,6 +852,17 @@
         </li>
       {/each}
     </ul>
+  {/if}
+  {#if editing}
+    <div class="editing" role="status">
+      <span
+        >editing a waiting message · {text.trim()
+          ? 'enter saves'
+          : 'clear the field to cancel it'}</span
+      >
+      <button type="button" onclick={() => oncanceledit?.()}>cancel edit</button
+      >
+    </div>
   {/if}
   {#if feedback}<span class="hint" class:reading={reading > 0} role="status"
       >{feedback}</span
@@ -1415,5 +1449,27 @@
   }
   .hint.reading {
     color: var(--muted);
+  }
+  .editing {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 2px 0 6px;
+    color: var(--accent);
+    font-size: calc(11.5px * var(--canvas-scale));
+  }
+  .editing button {
+    padding: 2px 6px;
+    color: var(--muted);
+    font: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .editing button:hover {
+    color: var(--text);
+    background: var(--hover);
   }
 </style>

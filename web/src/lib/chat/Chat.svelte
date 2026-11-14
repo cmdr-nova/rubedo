@@ -714,18 +714,28 @@
   /** Stops the turn; messages queued behind it were cancelled, so they come back to the composer. */
   async function stop() {
     const id = sessionId;
+    // An edit ends first, so the message it held comes back through the cancel path.
+    transcript.cancelEdit();
     const cancelled = await interruptSession(id);
     const sends = transcript.take(cancelled);
     if (sends.length) draftOf(id).restore(sends);
   }
 
   function send(text: string, images: Attached[], files: AttachedFile[]) {
+    if (transcript.editing)
+      return void transcript.saveEdit(text, images, files);
     pinned = true;
     const board = boards.board;
     if (!board || !going.length)
       return void transcript.send(text, images, files);
     transcript.send(compose(board, going, text), images, files);
     finishNotes(board, going);
+  }
+
+  /** Up arrow in an empty composer: edits the newest message still waiting. */
+  function editLatest() {
+    const id = transcript.latestOwn();
+    if (id) void transcript.beginEdit(id);
   }
 
   // Slash commands: skills and command inputs join the transcript like a
@@ -1680,6 +1690,9 @@
       tools={full ? tools : chips}
       draft={draftOf(sessionId)}
       onsend={send}
+      editing={!!transcript.editing}
+      onedit={editLatest}
+      oncanceledit={() => transcript.cancelEdit()}
       busy={running}
       commands={offered}
       locked={session?.moved

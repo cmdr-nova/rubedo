@@ -1274,6 +1274,19 @@ export function sendCommand(
   });
 }
 
+function messageBody(
+  text: string,
+  images: ImageUpload[] = [],
+  files: FileUpload[] = [],
+) {
+  return {
+    kind: 'message',
+    text,
+    ...(images.length ? { images } : {}),
+    ...(files.length ? { files } : {}),
+  };
+}
+
 export function sendMessage(
   sessionId: string,
   inputId: string,
@@ -1281,13 +1294,50 @@ export function sendMessage(
   images: ImageUpload[] = [],
   files: FileUpload[] = [],
 ): Promise<unknown> {
-  const body = {
-    kind: 'message',
-    text,
-    ...(images.length ? { images } : {}),
-    ...(files.length ? { files } : {}),
-  };
-  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, { body });
+  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
+    body: messageBody(text, images, files),
+  });
+}
+
+export type InputHold = components['schemas']['InputHold'];
+export type InputEdit = components['schemas']['InputEdit'];
+
+/**
+ * Holds a typed message still waiting in the queue, so the agent does not
+ * read it while it is edited. Asking again renews the lease, which runs out
+ * after `lease_ms` unless renewed. 409 `input_not_waiting`: already read.
+ */
+export function holdInput(
+  sessionId: string,
+  inputId: string,
+): Promise<InputHold> {
+  return request('POST', `/sessions/${sessionId}/inputs/${inputId}/hold`, {
+    body: {},
+  });
+}
+
+/** Lets a held message be read as it was. Idempotent. */
+export function releaseInput(
+  sessionId: string,
+  inputId: string,
+): Promise<void> {
+  return request('DELETE', `/sessions/${sessionId}/inputs/${inputId}/hold`);
+}
+
+/**
+ * Replaces a waiting message in place: same id and queue position, hold
+ * released. 409 `input_not_waiting` once it was read or cancelled.
+ */
+export function editInput(
+  sessionId: string,
+  inputId: string,
+  text: string,
+  images: ImageUpload[] = [],
+  files: FileUpload[] = [],
+): Promise<InputEdit> {
+  return request('POST', `/sessions/${sessionId}/inputs/${inputId}/edit`, {
+    body: messageBody(text, images, files),
+  });
 }
 
 export function sendContinue(

@@ -1,10 +1,14 @@
 import {
+  dropQueued,
+  editInput,
   getShellCommand,
+  holdInput,
   readContentBatch,
   readEntryContent,
   readHistory,
   readQueue,
   readRequests,
+  releaseInput,
   sendContinue,
   sendMessage,
   uuidv7,
@@ -19,10 +23,12 @@ import {
   type ShellCommand,
 } from './api';
 import { oneLine, type Trace } from './burst';
-import type { Attached, AttachedFile } from './chat/attachments';
+import { resolve, type Attached, type AttachedFile } from './chat/attachments';
+import { draftOf, type Draft, type DraftSnapshot } from './chat/drafts';
 import type { Usage } from './context';
 import { follow, type Batch } from './stream';
 import { formatGap, outcome, type Mood } from './moods';
+import { isNotWaiting, renewalDelay, waitingSend } from './queueEdit';
 
 // One session's transcript as the chat shows it. Entries arrive as history
 // pages; blocks are what the chat draws. Content a page only referenced is
@@ -526,6 +532,30 @@ export async function hydrateAll(
   });
 }
 
+/** The message an edit is working on, its id, the composer draft it stashed, and that draft. */
+interface Editing {
+  id: string;
+  stash: DraftSnapshot;
+  draft: Draft;
+}
+
+function snapshotOf(
+  text: string,
+  images: Attached[],
+  files: AttachedFile[],
+): DraftSnapshot {
+  return {
+    text,
+    images: new Map(images.map((image, index) => [index + 1, image])),
+    files: new Map(files.map((file, index) => [index + 1, file])),
+    next: 0,
+  };
+}
+
+function errorText(error: unknown): string {
+  return String((error as Error).message ?? error);
+}
+
 export class Transcript {
   entries = $state.raw<HistoryEntry[]>([]);
   pending = $state.raw<Pending[]>([]);
@@ -544,7 +574,10 @@ export class Transcript {
   queue = $state.raw<QueueItem[]>([]);
   queueTotal = $state(0);
   queueError = $state<string | null>(null);
+  /** The waiting message being edited: its composer draft waits here until the edit ends. */
+  editing = $state.raw<Editing | null>(null);
   #queueRead = 0;
+  #lease: ReturnType<typeof setTimeout> | undefined;
   #stop: (() => void) | null = null;
   #settle: ReturnType<typeof setTimeout> | undefined;
   /** Live output ids history has committed, kept until a read that began after their commit succeeds. */
@@ -1004,6 +1037,166 @@ export class Transcript {
     this.queueError = null;
     if (dropped.length)
       this.pending = this.pending.filter((send) => !dropped.includes(send.id));
+  }
+
+  /** Whether a message this client sent is still waiting in the queue, so it can be edited or cancelled. */
+  own(id: string): boolean {
+    return waitingSend(
+      this.pending.find((send) => send.id === id),
+      this.queue,
+    );
+  }
+
+  /** The newest of this client's waiting messages, which the up arrow edits. */
+  latestOwn(): string | null {
+    return this.queue.findLast((item) => this.own(item.id))?.id ?? null;
+  }
+
+  /**
+   * Holds a waiting message and loads it into the composer, with the draft
+   * stashed until the edit ends. A refusal is said in the composer's notice.
+   */
+  async beginEdit(id: string) {
+    const draft = draftOf(this.sessionId);
+    if (this.editing)
+      return this.#say(draft, 'finish the edit in progress first');
+    const send = this.pending.find((candidate) => candidate.id === id);
+    if (!send || !this.own(id))
+      return this.#say(draft, "that message isn't waiting any more");
+    try {
+      const hold = await holdInput(this.sessionId, id);
+      this.#scheduleRenewal(id, hold.lease_ms);
+    } catch (error) {
+      if (isNotWaiting(error)) {
+        void this.refreshQueue();
+        return this.#say(draft, 'the agent already read it; nothing changed');
+      }
+      return this.#say(draft, errorText(error));
+    }
+    const stash = draft.snapshot();
+    this.editing = { id, stash, draft };
+    draft.load({
+      text: '',
+      images: new Map(),
+      files: new Map(),
+      next: stash.next,
+    });
+    draft.restore([send]);
+    draft.focusRequested = true;
+    draft.focus?.();
+  }
+
+  /** Saves the composer's text as the held message's text; an empty composer cancels the message. */
+  async saveEdit(text: string, images: Attached[], files: AttachedFile[]) {
+    const edit = this.editing;
+    if (!edit) return;
+    const typed = snapshotOf(text, images, files);
+    const cancel = !text.trim() && !images.length && !files.length;
+    try {
+      if (cancel) {
+        this.applyQueue(await dropQueued(this.sessionId, edit.id), [edit.id]);
+      } else {
+        await editInput(
+          this.sessionId,
+          edit.id,
+          text,
+          images.map(({ mime_type, data }) => ({ mime_type, data })),
+          files.map(({ name, data }) => ({ name, data })),
+        );
+        this.pending = this.pending.map((send) =>
+          send.id === edit.id ? { ...send, text, images, files } : send,
+        );
+        void this.refreshQueue();
+      }
+      this.#end(edit);
+    } catch (error) {
+      this.#end(edit, typed);
+      if (isNotWaiting(error)) {
+        void this.refreshQueue();
+        return this.#say(
+          edit.draft,
+          'the agent already read it; your edit is kept as a draft',
+        );
+      }
+      void releaseInput(this.sessionId, edit.id).catch(() => {});
+      this.#say(edit.draft, `couldn't save the edit: ${errorText(error)}`);
+    }
+  }
+
+  /** Ends the edit as it was: the message goes unchanged and the composer returns to its own draft. */
+  cancelEdit() {
+    const edit = this.editing;
+    if (!edit) return;
+    this.#end(edit);
+    void releaseInput(this.sessionId, edit.id).catch(() => {});
+  }
+
+  /** Cancels one of this client's waiting messages and returns it to the composer; the running turn is left alone. */
+  async unsend(id: string) {
+    const draft = draftOf(this.sessionId);
+    if (this.editing)
+      return this.#say(draft, 'finish the edit in progress first');
+    if (!this.own(id)) return;
+    try {
+      const queue = await dropQueued(this.sessionId, id);
+      const sends = this.take([id]);
+      this.applyQueue(queue);
+      draft.restore(sends);
+    } catch (error) {
+      if (isNotWaiting(error)) {
+        void this.refreshQueue();
+        return this.#say(draft, 'the agent already read it; nothing changed');
+      }
+      this.#say(draft, errorText(error));
+    }
+  }
+
+  #say(draft: Draft, notice: string) {
+    draft.notice = notice;
+  }
+
+  #scheduleRenewal(id: string, leaseMs: number) {
+    clearTimeout(this.#lease);
+    this.#lease = setTimeout(() => void this.#renew(id), renewalDelay(leaseMs));
+  }
+
+  async #renew(id: string) {
+    const edit = this.editing;
+    if (!edit || edit.id !== id) return;
+    try {
+      const hold = await holdInput(this.sessionId, id);
+      if (this.editing === edit) this.#scheduleRenewal(id, hold.lease_ms);
+    } catch (error) {
+      if (this.editing !== edit) return;
+      if (isNotWaiting(error)) {
+        const typed = edit.draft.snapshot();
+        this.#end(edit, typed);
+        void this.refreshQueue();
+        return this.#say(
+          edit.draft,
+          'the agent already read it while you were editing; what you typed is kept as a draft',
+        );
+      }
+      this.#scheduleRenewal(id, 3000);
+    }
+  }
+
+  /** Leaves the edit: the stashed draft returns, with `typed` after it when given. */
+  #end(edit: Editing, typed?: DraftSnapshot) {
+    clearTimeout(this.#lease);
+    this.#lease = undefined;
+    this.editing = null;
+    edit.draft.load(edit.stash);
+    if (typed && (typed.text.trim() || typed.images.size || typed.files.size)) {
+      const kept = resolve(typed.text, typed.images);
+      edit.draft.restore([
+        {
+          text: kept.text,
+          images: kept.images,
+          files: [...typed.files.values()],
+        },
+      ]);
+    }
   }
 
   /** Removes the sends the daemon cancelled and returns them in the order they were sent. */
