@@ -3,6 +3,7 @@
 //// tools, context, instructions, commands, routes, observers, and hooks.
 
 import albedo/daemon/store
+import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -320,12 +321,12 @@ pub fn instructions(composition: Composition) -> String {
   |> string.join("\n")
 }
 
-/// Empty without a python tool; a tool beside it is named, since its schema
+/// Empty without the cell tool; a tool beside it is named, since its schema
 /// is the only place it is described.
 fn reach(tools: List(String)) -> String {
   case
-    list.contains(tools, "python"),
-    list.filter(tools, fn(name) { name != "python" })
+    list.contains(tools, cell_tool.name),
+    list.filter(tools, fn(name) { name != cell_tool.name })
   {
     False, _ -> ""
     True, [] ->

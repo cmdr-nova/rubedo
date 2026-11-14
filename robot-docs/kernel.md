@@ -39,6 +39,10 @@ The modules in that directory divide the work as follows:
   the SQL that daemon accounting and deletion run on the journal.
 - [`kernel/result_view`](../src/albedo/harness/kernel/result_view.gleam) renders
   a stored cell result for a model request.
+- [`kernel/tool`](../src/albedo/harness/kernel/tool.gleam) names the cell tool.
+  Core matches calls against `tool.name` for binding rewrites, progress,
+  repetition, and the composed instructions. Do not spell the name as a literal
+  in core.
 - [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam) and
   [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam) serve job
   observation and recorded process ownership to the run and agents extensions.

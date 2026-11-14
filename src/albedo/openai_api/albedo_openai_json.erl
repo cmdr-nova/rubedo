@@ -343,6 +343,7 @@ elide_degenerate_item({replay_item, Protocol, Value, _Json} = Item) when is_map(
 elide_degenerate_item(Item) ->
     Item.
 
+%% `python` is the kernel's cell tool, albedo/harness/kernel/tool.name.
 elide_replay_value(
     responses,
     #{

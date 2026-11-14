@@ -1,6 +1,7 @@
 //// Bounded live projection of a streaming tool's JSON arguments.
 
 import albedo/cell_title
+import albedo/harness/kernel/tool as cell_tool
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dict.{type Dict}
@@ -353,8 +354,8 @@ fn snapshot(call: Call) -> Snapshot {
   let tail = queue_values(call.scanner.code_tail)
   let code = case call.scanner.disabled, call.name, tail {
     True, _, _ -> None
-    False, "python", [] -> None
-    False, "python", _ ->
+    False, name, [] if name == cell_tool.name -> None
+    False, name, _ if name == cell_tool.name ->
       Some(#(
         call.scanner.code_total - call.scanner.code_tail.size,
         string.from_utf_codepoints(tail),
@@ -374,7 +375,7 @@ fn snapshot(call: Call) -> Snapshot {
 /// Derives the title of a tool call in bounded O(1) time by scanning a 512-scalar prefix.
 pub fn call_title(call: types.ToolCall) -> Option(String) {
   case call.name {
-    "python" -> {
+    name if name == cell_tool.name -> {
       let prefix = text_scalars.take(call.arguments, 512)
       let s = scan(scanner(), prefix)
       resolve_title(s)

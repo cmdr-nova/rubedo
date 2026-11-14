@@ -10,6 +10,7 @@ import albedo/harness/extensions
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/link
+import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot
 import albedo/harness/runtime/catalog as session_catalog
@@ -1756,11 +1757,15 @@ pub fn as_cell(prepared: Prepared, call: types.ToolCall) -> types.ToolCall {
     composition.tools(prepared.composition)
     |> list.any(fn(tool) { tool.definition.name == name })
   }
-  case !declared(call.name) && declared("python") && binding(call.name) {
+  case !declared(call.name) && declared(cell_tool.name) && binding(call.name) {
     False -> call
     True -> {
       let code = json.object([#("code", json.string(binding_cell(call)))])
-      types.ToolCall(..call, name: "python", arguments: json.to_string(code))
+      types.ToolCall(
+        ..call,
+        name: cell_tool.name,
+        arguments: json.to_string(code),
+      )
     }
   }
 }

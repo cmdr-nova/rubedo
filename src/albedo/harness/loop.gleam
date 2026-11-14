@@ -1,5 +1,6 @@
 //// Model → tools → model. The session owns cancellation and durable commits.
 
+import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/session_info
 
 import albedo/clock
@@ -852,7 +853,7 @@ fn ran_cell(
   saved: Option(Dynamic),
 ) -> Result(repetition.Cell, Nil) {
   case call.name {
-    "python" -> {
+    name if name == cell_tool.name -> {
       use code <- result.map(
         json.parse(
           call.arguments,

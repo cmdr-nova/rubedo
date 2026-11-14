@@ -5,6 +5,7 @@ import albedo/harness/extensions/python/rpc as cells
 import albedo/harness/extensions/python/transfer
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
+import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -26,7 +27,7 @@ const default_timeout_ms = 300_000
 
 fn definition() -> types.Tool {
   types.Tool(
-    "python",
+    cell_tool.name,
     "Execute Python in your persistent session. Provide code (string); timeout_ms (integer, 1–3600000) is optional and defaults to 300000. Cells still running after 60 seconds return status=backgrounded and keep running under their cell id, with the original timeout_ms deadline. The session wakes automatically when they finish, so you can end your turn instead of polling or sleeping. Do other useful work without changing variables the running cell uses, or give the user a short status report and end your turn. await cells.cancel(id) cancels a running cell and suppresses its wake; jobs the cell started keep running, and the cancel names them. Read finished results with output.read(id) and await cells.info(id); reading output, source, status, or trace after completion suppresses its wake. Top-level await works. Variables stay alive. asyncio, base64, collections, datetime, functools, hashlib, itertools, json, math, os, pathlib.Path, re, shutil, sys, textwrap and time are already imported, and `from albedo import files` reaches any injected helper. A time.sleep of a second or more raises an error so it does not block the whole kernel: start the work with run() and do other useful work while it runs, and if nothing else is left, give the user a status report first, then wait with await asyncio.sleep(n). Injected tool names (files, run, cells, output, etc.) are reserved in cell globals; choose another variable name. A result is one JSON line, then the printed output as is: status and duration (the cell's wall seconds), value for a final expression, cell_id and repair when a cell fails, and truncated when the output passed the 32 KiB preview: the whole output (up to 16 MiB) is then in the file the result names, under $ALBEDO_HOME/output, kept 14 days, and output.read(cell_id, offset=32768, limit=65536) pages the retained output, including its spill file up to 16 MiB, while the cell is among the 16 most recent; offsets are bytes, and reads crossing discarded output raise. The kernel's memory is capped at 256 MiB: a cell that pushes it past the cap is interrupted and told so, the namespace stays, so del what you no longer need or work in smaller pieces. Failed cells are retained: await cells.read(id) for bounded source, await cells.info(id) for its status (ok, error, interrupted, started, saved) without source, await cells.trace(id) for what the cell read, ran and changed. await output.read_shell(command_id, offset=0, limit=4000) reads retained output from a human's ! shell command in this session without executing anything. It returns {text, next_offset}; follow next_offset until null. Offsets are sanitized UTF-8 bytes; limit is 4–65536, pages never split a codepoint, and capture retains at most 16 MiB. This differs from output.read for kernel cells/jobs.",
     json.object([
       #("type", json.string("object")),

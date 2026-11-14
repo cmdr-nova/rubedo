@@ -67,8 +67,9 @@ saved job reads and fallback rules, and
 exposes the supported kernel resource types. Any extension may import the core
 skills modules under [`albedo/harness/skills/`](../src/albedo/harness/skills).
 Only the python extension may import
-[`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam) and
-[`kernel/journal`](../src/albedo/harness/kernel/journal.gleam). The other kernel
+[`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
+[`kernel/journal`](../src/albedo/harness/kernel/journal.gleam), and
+[`kernel/tool`](../src/albedo/harness/kernel/tool.gleam). The other kernel
 modules, such as link, launch, recovery, termination, and cell storage, stay
 private to core. Shared helpers outside the SDK are
 [`albedo/clock`](../src/albedo/clock.gleam),

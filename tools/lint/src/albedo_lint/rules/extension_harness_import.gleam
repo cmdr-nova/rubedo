@@ -30,6 +30,7 @@ const allowed_prefixes = ["albedo/harness/skills/"]
 const owned = [
   #("python", "albedo/harness/kernel"),
   #("python", "albedo/harness/kernel/journal"),
+  #("python", "albedo/harness/kernel/tool"),
 ]
 
 pub fn rule(index: Index) -> rule.Rule {
