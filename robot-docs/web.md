@@ -68,7 +68,8 @@ message field, and Send or Stop controls. Focusing the field expands it to show
 model and reasoning controls. Drafts, attachments, pending reads, notices, and
 edits keep it expanded. Moving focus into its toolbar or picker does not
 collapse it. Desktop composers keep their existing layout. The composer uses the
-user-message bubble color instead of a persistent outline.
+user-message bubble color instead of a persistent outline. Model, reasoning, and
+context controls use text and icons without pill backgrounds.
 
 [`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
 the browser limits in `attachmentProblem`: ten images, ten other files, and 20

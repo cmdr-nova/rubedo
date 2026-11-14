@@ -192,19 +192,18 @@
   }
   .word {
     padding: 5px 4px;
-    color: var(--muted);
+    color: var(--text);
     font: inherit;
     font-size: calc(12px * var(--ui-scale));
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     cursor: pointer;
   }
   .word:hover,
   .word[aria-expanded='true'] {
     color: var(--accent);
-    background: var(--hover);
   }
   .word.override {
     color: var(--accent);

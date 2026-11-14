@@ -909,33 +909,30 @@
     gap: 4px;
     height: 26px;
     padding: 0 8px;
-    color: var(--muted);
+    color: var(--text);
     font: inherit;
     font-size: calc(11.5px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
-    background: var(--well);
+    background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: 4px;
     cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
+    transition: color 120ms ease;
   }
   .context-chip.cold {
-    color: var(--faint);
+    color: var(--text);
   }
   .context-chip.cold svg {
-    opacity: 0.45;
+    opacity: 0.75;
   }
   .context-chip.near {
     color: var(--danger);
   }
   .context-chip:hover,
   .context-chip[aria-expanded='true'] {
-    color: var(--text);
-    background: var(--field);
+    color: var(--accent);
   }
   .context-chip.near:hover,
   .context-chip.near[aria-expanded='true'] {
