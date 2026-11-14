@@ -514,11 +514,9 @@
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
+    transition: color 120ms ease;
   }
   .blue-indicator {
     color: var(--accent);
@@ -583,7 +581,6 @@
   .model-chip:hover,
   .model-chip[aria-expanded='true'] {
     color: var(--text);
-    background: var(--field);
   }
   .name {
     min-width: 0;
