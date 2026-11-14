@@ -400,7 +400,8 @@ pub fn get(
   store.snapshot(db, find_owned(_, actor, session, id))
 }
 
-pub fn to_json(hook: Hook) -> json.Json {
+/// `port` is the intake's bound port, read from the host's `intake_port`.
+pub fn to_json(hook: Hook, port: Result(Int, Nil)) -> json.Json {
   json.object([
     #("id", json.string(hook.id)),
     #("session", json.string(hook.session)),
@@ -409,7 +410,7 @@ pub fn to_json(hook: Hook) -> json.Json {
     #("url", json.string(webhook_intake.delivery_path(hook.id))),
     #(
       "intakeUrl",
-      json.nullable(webhook_intake.port() |> option.from_result, fn(port) {
+      json.nullable(option.from_result(port), fn(port) {
         json.string(webhook_intake.delivery_url(port, hook.id))
       }),
     ),

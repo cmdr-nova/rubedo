@@ -44,10 +44,9 @@ fn remap(
 
 /// Every job of `sessions`, with its prompt and cadence.
 fn bindings(
-  db: store.Store,
-  sessions: List(String),
+  context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
-  use jobs <- result.try(schedule.for_sessions(db, sessions))
+  use jobs <- result.try(schedule.for_sessions(context.ledger, context.sessions))
   Ok(list.map(jobs, binding))
 }
 

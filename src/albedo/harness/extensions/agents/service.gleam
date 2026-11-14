@@ -38,7 +38,7 @@ pub fn dispatch(
         })
         |> result.replace_error(http_api.invalid("the body must be JSON")),
       )
-      act(daemon.ledger, "", target, op, args)
+      act(daemon.ledger, daemon.control, "", target, op, args)
       |> result.map(http_api.reply(200, _))
       |> result.map_error(http_api.Failure(422, "agents_refused", _))
     }
@@ -51,6 +51,7 @@ pub fn dispatch(
 /// there (`dispatch`).
 pub fn act(
   db: store.Store,
+  control: agents.Control,
   caller: String,
   target: String,
   op: String,
@@ -59,22 +60,27 @@ pub fn act(
   case op {
     "switch" -> {
       use model <- result.try(text(args, "model"))
-      use #(model, pending) <- result.map(agents.switch(caller, target, model))
+      use #(model, pending) <- result.map(agents.switch(
+        control,
+        caller,
+        target,
+        model,
+      ))
       json.object([
         #("model", json.string(model)),
         #("pending", json.bool(pending)),
       ])
     }
     "close" ->
-      agents.close(target)
+      agents.close(control, target)
       |> result.replace(json.bool(True))
     "cancel" -> {
       use tree <- result.try(tree_flag(args))
       use child <- result.try(family.get(db, target))
       case child {
-        Some(member) -> stop_all(db, [member], tree)
+        Some(member) -> stop_all(db, control, [member], tree)
         None ->
-          agents.stop(target)
+          agents.stop(control, target)
           |> result.replace(json.array([], json.string))
       }
     }
@@ -133,20 +139,22 @@ pub fn tree_flag(args: dynamic.Dynamic) -> Result(Bool, String) {
 /// Answers the sessions that were running.
 pub fn stop_all(
   db: store.Store,
+  control: agents.Control,
   members: List(identity.Member),
   tree: Bool,
 ) -> Result(json.Json, String) {
-  use stopped <- result.try(stop_each(db, members, tree))
+  use stopped <- result.try(stop_each(db, control, members, tree))
   Ok(json.array(stopped, json.string))
 }
 
 fn stop_each(
   db: store.Store,
+  control: agents.Control,
   members: List(identity.Member),
   tree: Bool,
 ) -> Result(List(String), String) {
   list.try_fold(members, [], fn(stopped, member) {
-    use running <- result.try(agents.stop(member.session))
+    use running <- result.try(agents.stop(control, member.session))
     let stopped = case running {
       True -> list.append(stopped, [member.session])
       False -> stopped
@@ -155,7 +163,7 @@ fn stop_each(
       False -> Ok(stopped)
       True -> {
         use below <- result.try(family.children(db, member.session))
-        use more <- result.try(stop_each(db, below, tree))
+        use more <- result.try(stop_each(db, control, below, tree))
         Ok(list.append(stopped, more))
       }
     }

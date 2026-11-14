@@ -16,6 +16,7 @@ import albedo/daemon/forwarding
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers.{type Refusal, Refusal}
+import albedo/daemon/webhook_intake
 import albedo/harness/location
 import albedo/harness/sdk/family
 import albedo/harness/sdk/http_api as sdk_http_api
@@ -1406,7 +1407,11 @@ fn armed(
   sessions: List(String),
 ) -> Result(List(Binding), String) {
   list.try_map(adapters, fn(adapter) {
-    adapter.bindings(ledger, sessions)
+    adapter.bindings(transfer.BindingsContext(
+      ledger,
+      sessions,
+      webhook_intake.url,
+    ))
     |> absent
     |> result.map(list.map(_, Binding(adapter.name, _, "pending", None)))
   })

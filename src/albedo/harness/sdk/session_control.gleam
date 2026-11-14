@@ -1,8 +1,10 @@
 //// Typed operations on the daemon's session coordinator: start a child or a
 //// peer, stop or close one, see whether it runs, and list models. The
-//// coordinator is the daemon's session registry, which registers its handler
-//// when it starts. Admission semantics remain with that owner. Extensions call
-//// the typed functions below and never send `Op` values themselves.
+//// coordinator is the daemon's session registry. Its admission semantics stay
+//// with that owner. The host passes it to extensions as a `Control` in
+//// `host.Context.control` and `extension.Daemon.control`. Extensions call the
+//// typed functions below with that `Control` and never send `Op` values
+//// themselves.
 
 import albedo/harness/sdk/session_identity
 import albedo/harness/sdk/session_info
@@ -61,15 +63,11 @@ pub type Reply {
   RestartedKernel(report: json.Json)
 }
 
-/// Ask the registered coordinator. With no handler registered, or when the
-/// handler crashes, this returns an error instead of crashing the caller.
-@external(erlang, "albedo_agents", "call")
-pub fn call(op: Op) -> Result(Reply, String)
-
-/// Install the coordinator's handler. The daemon's session registry calls this
-/// once as it starts.
-@external(erlang, "albedo_agents", "register")
-pub fn register(handler: fn(Op) -> Result(Reply, String)) -> Nil
+/// The coordinator, as the host supplies it. It runs in the caller's process
+/// and answers an error, never a crash, when the coordinator is unavailable or
+/// fails mid-call.
+pub type Control =
+  fn(Op) -> Result(Reply, String)
 
 pub type Child {
   Child(
@@ -99,9 +97,12 @@ pub type Peer {
 /// Ask the coordinator to create and start a named child with its task and
 /// optional model settings. Return its family membership, or the coordinator
 /// error. The coordinator owns family limits and admission.
-pub fn spawn(child: Child) -> Result(session_identity.Member, String) {
+pub fn spawn(
+  control: Control,
+  child: Child,
+) -> Result(session_identity.Member, String) {
   use reply <- result.try(
-    call(Spawn(
+    control(Spawn(
       child.parent,
       child.name,
       child.task,
@@ -120,9 +121,12 @@ pub fn spawn(child: Child) -> Result(session_identity.Member, String) {
 
 /// Ask the coordinator to start a peer session on behalf of the caller.
 /// Return session metadata, or the coordinator's admission or startup error.
-pub fn start(peer: Peer) -> Result(session_info.Info, String) {
+pub fn start(
+  control: Control,
+  peer: Peer,
+) -> Result(session_info.Info, String) {
   use reply <- result.try(
-    call(Start(
+    control(Start(
       peer.caller,
       peer.task,
       peer.name,
@@ -141,10 +145,11 @@ pub fn start(peer: Peer) -> Result(session_info.Info, String) {
 /// Ask which model IDs the session may use under the optional access choice.
 /// Transport errors propagate; an unexpected reply returns an empty list.
 pub fn models(
+  control: Control,
   session: String,
   cyber_access: Option(String),
 ) -> Result(List(String), String) {
-  use reply <- result.map(call(Models(session, cyber_access)))
+  use reply <- result.map(control(Models(session, cyber_access)))
   case reply {
     AvailableModels(models) -> models
     _ -> []
@@ -154,11 +159,12 @@ pub fn models(
 /// Request a model change on behalf of `caller`. Return the resolved model
 /// and whether the change is pending. Coordinator refusals propagate.
 pub fn switch(
+  control: Control,
   caller: String,
   session: String,
   model: String,
 ) -> Result(#(String, Bool), String) {
-  use reply <- result.try(call(Switch(caller, session, model)))
+  use reply <- result.try(control(Switch(caller, session, model)))
   case reply {
     Switched(model, pending) -> Ok(#(model, pending))
     _ -> Error("switch answered unexpectedly")
@@ -167,13 +173,13 @@ pub fn switch(
 
 /// Ask the coordinator to close a session. Errors propagate; success means
 /// the coordinator accepted the close operation, not deletion of its history.
-pub fn close(session: String) -> Result(Nil, String) {
-  call(Close(session)) |> result.replace(Nil)
+pub fn close(control: Control, session: String) -> Result(Nil, String) {
+  control(Close(session)) |> result.replace(Nil)
 }
 
 /// Whether an active turn was stopped, not whether the session was deleted.
-pub fn stop(session: String) -> Result(Bool, String) {
-  use reply <- result.map(call(Stop(session)))
+pub fn stop(control: Control, session: String) -> Result(Bool, String) {
+  use reply <- result.map(control(Stop(session)))
   case reply {
     Stopped(running) -> running
     _ -> False
@@ -181,8 +187,8 @@ pub fn stop(session: String) -> Result(Bool, String) {
 }
 
 /// A last-known observation. A failed coordinator lookup reports not running.
-pub fn running(session: String) -> Bool {
-  case call(Running(session)) {
+pub fn running(control: Control, session: String) -> Bool {
+  case control(Running(session)) {
     Ok(RunningState(running)) -> running
     _ -> False
   }

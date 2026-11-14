@@ -26,6 +26,7 @@ albedo@daemon@quota
 albedo@daemon@registry
 albedo@daemon@server
 albedo@daemon@session_configuration
+albedo@daemon@session_control
 albedo@daemon@session_preferences
 albedo@daemon@session_workspace
 albedo@harness@sdk@store
@@ -38,7 +39,7 @@ albedo@harness@sdk@extension
 albedo@harness@sdk@family
 albedo@harness@sdk@input
 albedo@harness@sdk@mail
-albedo@harness@sdk@webhook_address
+albedo@daemon@webhook_intake
 albedo@harness@extension@selection
 albedo@harness@extensions
 albedo@harness@extensions@artifacts@ledger

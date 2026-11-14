@@ -7,6 +7,7 @@ import albedo/daemon/family as daemon_family
 import albedo/daemon/forwarding
 import albedo/daemon/mail
 import albedo/daemon/moves
+import albedo/daemon/session_control
 import albedo/daemon/shell_commands
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
@@ -87,6 +88,7 @@ pub fn kernel_routes(
       fn(session, path, body) { moves.ask_moved(owner, session, path, body) },
       daemon_family.correspondents(owner),
       command_state.context(id),
+      session_control.call,
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

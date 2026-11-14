@@ -10,7 +10,12 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub fn command(db: hooks.Store, session: String) -> Command {
+/// `intake_port` reads the webhook intake's port each time a hook is shown.
+pub fn command(
+  db: hooks.Store,
+  session: String,
+  intake_port: fn() -> Result(Int, Nil),
+) -> Command {
   Command(
     "/webhooks",
     "Manage signed webhooks targeting this session. Agent management requires the human opt-in on the Webhooks screen. Generated secrets are returned only on create or rotate.",
@@ -34,15 +39,19 @@ pub fn command(db: hooks.Store, session: String) -> Command {
     None,
     fn(_, caller, args) {
       let #(action, details) = page.args(args, "")
+      let view = fn(hook) { hooks.to_json(hook, intake_port()) }
+      let receipt = fn(provisioned, generated) {
+        receipt(provisioned, generated, intake_port())
+      }
       let actor = case caller {
         UserCall -> hooks.Human
         ModelCall -> hooks.Agent(session)
       }
       case action, caller {
-        "", UserCall | "list", UserCall -> listing(db, session)
+        "", UserCall | "list", UserCall -> listing(db, session, view)
         "", ModelCall | "list", ModelCall ->
           check(hooks.list(db, actor, session))
-          |> result.map(fn(items) { Data(json.array(items, hooks.to_json)) })
+          |> result.map(fn(items) { Data(json.array(items, view)) })
         "agent_on", UserCall | "agent_off", UserCall -> {
           let on = action == "agent_on"
           check(hooks.allow_agent(db, session, on))
@@ -80,7 +89,7 @@ pub fn command(db: hooks.Store, session: String) -> Command {
             header,
             prefix,
           ))
-          |> result.map(fn(updated) { Data(hooks.to_json(updated)) })
+          |> result.map(fn(updated) { Data(view(updated)) })
         }
         "rotate", _ | "rotate_with_secret", _ -> {
           let #(id, secret) = secret_args(action, details)
@@ -104,7 +113,7 @@ pub fn command(db: hooks.Store, session: String) -> Command {
               )
           }
           |> check
-          |> result.map(fn(updated) { Data(hooks.to_json(updated)) })
+          |> result.map(fn(updated) { Data(view(updated)) })
         }
         _, _ -> Error("unknown webhook action")
       }
@@ -152,13 +161,17 @@ fn done(message: String) -> command.Outcome {
   Data(json.object([#("message", json.string(message))]))
 }
 
-fn receipt(provisioned: hooks.Provisioned, generated: Bool) -> command.Outcome {
+fn receipt(
+  provisioned: hooks.Provisioned,
+  generated: Bool,
+  port: Result(Int, Nil),
+) -> command.Outcome {
   let fields = [
-    #("hook", hooks.to_json(provisioned.hook)),
+    #("hook", hooks.to_json(provisioned.hook, port)),
     #(
       "message",
       json.string(
-        webhook_intake.address(provisioned.hook.id)
+        webhook_intake.address(port, provisioned.hook.id)
         <> case generated {
           True -> " · secret (copy now): " <> provisioned.secret
           False -> " · secret saved"
@@ -180,6 +193,7 @@ fn receipt(provisioned: hooks.Provisioned, generated: Bool) -> command.Outcome {
 fn listing(
   db: hooks.Store,
   session: String,
+  view: fn(hooks.Hook) -> json.Json,
 ) -> Result(command.Outcome, String) {
   use items <- result.try(check(hooks.list_all(db)))
   use agent <- result.try(check(hooks.agent_management(db, session)))
@@ -193,7 +207,7 @@ fn listing(
       )
       Ok(
         json.object([
-          #("hook", hooks.to_json(hook)),
+          #("hook", view(hook)),
           #("queued", json.int(queued)),
           #("deferred", json.nullable(failure, json.string)),
         ]),

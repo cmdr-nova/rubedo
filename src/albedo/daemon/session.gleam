@@ -32,6 +32,7 @@ import albedo/daemon/requests
 import albedo/daemon/session_activity
 import albedo/daemon/session_configuration
 import albedo/daemon/session_configure
+import albedo/daemon/session_control
 import albedo/daemon/session_extensions
 import albedo/daemon/session_history
 import albedo/daemon/session_last_call
@@ -3600,7 +3601,7 @@ fn restart_another(
       }
   }
   use by <- result.try(by)
-  case agents.call(agents.RestartKernel(address.session, by)) {
+  case session_control.call(agents.RestartKernel(address.session, by)) {
     Ok(agents.RestartedKernel(report)) -> Ok(report)
     Ok(_) -> Error("kernel restart answered unexpectedly")
     Error(reason) -> Error(reason)

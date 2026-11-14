@@ -4,6 +4,7 @@
 
 import albedo/daemon/acp_overlay
 import albedo/daemon/mail
+import albedo/daemon/webhook_intake
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -426,16 +427,15 @@ pub fn prepare(
         Ok(
           #(name, fn() {
             use owned <- result.map(
-              run(
-                extension.Preparation(
-                  owner,
-                  ledger,
-                  mail.letters(),
-                  session,
-                  workspace,
-                  fn() { acp_overlay.resolve(ledger, session) },
-                ),
-              ),
+              run(extension.Preparation(
+                owner,
+                ledger,
+                mail.letters(),
+                session,
+                workspace,
+                fn() { acp_overlay.resolve(ledger, session) },
+                webhook_intake.port,
+              )),
             )
             option.map(owned, extension.owned_value)
           }),

@@ -36,10 +36,9 @@ pub fn adapter() -> transfer.Adapter {
 /// The hooks of `sessions` that still take deliveries here, with their url
 /// here and the route that answers their url on the target.
 fn bindings(
-  db: store.Store,
-  sessions: List(String),
+  context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
-  use found <- result.try(hooks.for_sessions(db, sessions))
+  use found <- result.try(hooks.for_sessions(context.ledger, context.sessions))
   Ok(
     list.map(found, fn(hook) {
       transfer.Binding(
@@ -48,7 +47,10 @@ fn bindings(
         session: hook.session,
         label: hook.name,
         detail: "webhook " <> hook.name,
-        old_url: Some(webhook_intake.address(hook.id)),
+        old_url: Some(
+          context.intake_url(webhook_intake.delivery_path(hook.id))
+          |> option.lazy_unwrap(fn() { webhook_intake.delivery_path(hook.id) }),
+        ),
         new_url: None,
         locate: Some("/extensions/webhooks/hooks/" <> hook.id),
       )

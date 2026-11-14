@@ -27,16 +27,17 @@ import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/quota
 import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
+import albedo/daemon/session_control
 import albedo/daemon/session_provider
 import albedo/daemon/settings
 import albedo/daemon/transfers
+import albedo/daemon/webhook_intake
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
-import albedo/harness/sdk/webhook_address
 import albedo/startup
 import gleam/bit_array
 import gleam/bool
@@ -196,7 +197,7 @@ pub fn start(
     ),
   )
   startup.finished("services", services_began)
-  webhook_address.publish(intake_port)
+  webhook_intake.publish(intake_port)
   Ok(#(port, intake_port))
 }
 
@@ -286,7 +287,7 @@ type BindFailure {
 
 /// After the intake gives up, nothing names a port no listener holds.
 fn stop_intake(home: String) -> Nil {
-  webhook_address.clear()
+  webhook_intake.clear()
   forget_webhook_port(home)
   io.println_error(
     "webhook intake stopped; restart the daemon to bring it back",
@@ -718,6 +719,8 @@ fn daemon(
     },
     fn(session, url) { moves.hook_gone(runtime.ledger(host), session, url) },
     command_state.context,
+    session_control.call,
+    webhook_intake.port,
   )
 }
 

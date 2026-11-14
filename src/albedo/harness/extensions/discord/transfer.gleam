@@ -39,10 +39,9 @@ pub fn adapter() -> transfer.Adapter {
 
 /// The enabled bots of `sessions`, each with the channels it sees.
 fn bindings(
-  db: store.Store,
-  sessions: List(String),
+  context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
-  use found <- result.try(discord.armed(db, sessions))
+  use found <- result.try(discord.armed(context.ledger, context.sessions))
   Ok(
     list.map(found, fn(found) {
       let #(bot, channels) = found

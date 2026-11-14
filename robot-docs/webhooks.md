@@ -8,10 +8,20 @@ connects the service, storage, transfer adapter, and Python binding. See also
 ## Setup
 
 [`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
-constructs the intake path and, when a port is published, a loopback delivery
-URL. The [daemon server](../src/albedo/daemon/server.gleam) publishes the port
-once the intake listener binds and clears it when the intake stops for good. A
-hook has a secret, an enabled flag, a signature header, and a prefix.
+constructs the intake path and, given a port, a loopback delivery URL. The
+[daemon server](../src/albedo/daemon/server.gleam) records the port in
+[`daemon/webhook_intake`](../src/albedo/daemon/webhook_intake.gleam) once the
+intake listener binds, and clears it when the intake stops for good. The host
+passes `webhook_intake.port` to the extension as `intake_port`, a function that
+reads the current port. The service reads it from `extension.Daemon`. Kernel
+routes and the `/webhooks` command read it from `extension.Preparation`, so the
+extension prepares its session contribution with `OwnedManagedPlugin`. Its
+transfer adapter reads addresses through `intake_url` in
+[`transfer.BindingsContext`](../src/albedo/transfer.gleam), which resolves a
+path against the live listener and answers `None` while there is none. Other
+transfer owners ignore that field. Read the port each time an address is shown,
+and do not keep the number, because a stopped intake must show no URL. A hook
+has a secret, an enabled flag, a signature header, and a prefix.
 [`ledger.gleam`](../src/albedo/harness/extensions/webhooks/ledger.gleam)
 defaults the header to `x-albedo-signature` and the prefix to `sha256=`. The
 [terminal client](tui.md) and [web client](web.md) provide management pages.

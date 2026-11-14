@@ -221,9 +221,16 @@ native infrastructure, such as `albedo_registry`, `albedo_priv`, and
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
 [`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv
-directory, with the link the daemon resolved at boot. The seams the daemon
-registers handlers into, such as
-[`albedo_agents`](../src/albedo/harness/sdk/albedo_agents.erl), live in the SDK.
+directory, with the link the daemon resolved at boot. The daemon keeps its own
+handler registries, such as
+[`albedo_agents`](../src/albedo/daemon/albedo_agents.erl) and
+[`albedo_commands`](../src/albedo/daemon/albedo_commands.erl). Extensions reach
+them only through capabilities in their context, such as `control` and
+`session_state`. Do not let the SDK or an extension find a process, handler, or
+callback that carries daemon behavior through a process-wide registration, such
+as a registered name, a registry key, or a persistent term. Pass a capability in
+a context instead. Caches, single-flight claims, subscriptions, and locks may
+stay process-wide, because they hand out no daemon behavior.
 
 The first four rules do not restrict SDK implementation imports or JavaScript
 external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)
@@ -289,23 +296,26 @@ the calling session's
 request names. Both reach session state through `command.StateOp` values, which
 the session's actor answers. The daemon owns the lookup from session ID to actor
 in [`command_state`](../src/albedo/daemon/command_state.gleam). The SDK cannot
-build a `command.Context`, so take the one the host supplies. Do not call
-`state` from inside the session's actor, because the call waits on that actor.
-`host.Context.read_shell_output` reads only that session's captured user-command
-output. A background service without a request context keeps the
+discover a session's state callback, so use the context the host supplies. Do
+not call `state` from inside the session's actor, because the call waits on that
+actor. `host.Context.read_shell_output` reads only that session's captured
+user-command output. A background service without a request context keeps the
 `extension.Startup.invalidate` callback its `StartupPlugin` received and calls
 it after commit. [`sdk/notice`](../src/albedo/harness/sdk/notice.gleam) decodes
 the completion notices a kernel posts under its own keys and withdraws them by
 key once their result was read. Its `post`, `withdraw`, and `waiting` take the
 route's `host.Context.inbox`.
-[`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
-supplies the daemon intake listener's port and delivery addresses. The daemon
-publishes the port there once the listener binds.
+[`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam) builds
+delivery paths and addresses from a port. `extension.Daemon.intake_port` and
+`extension.Preparation.intake_port` read the daemon intake listener's current
+port, or `Error(Nil)` while it has none. Read it when you show an address. See
+[webhooks](webhooks.md#setup).
 
 [`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam) exposes
 typed session operations. It also defines the coordinator's `Op` and `Reply`
-values, which only the daemon's session registry handles. Call the typed
-functions rather than `call`.
+values, which only the daemon's session registry handles. Each typed function
+takes the `session_control.Control` that `host.Context.control` and
+`extension.Daemon.control` carry. See [agents](agent-sessions.md).
 [`sdk/family`](../src/albedo/harness/sdk/family.gleam) owns the family tables,
 their schema, and the extension-facing family operations.
 [`daemon/family`](../src/albedo/daemon/family.gleam) keeps child admission,

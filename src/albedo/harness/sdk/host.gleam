@@ -7,6 +7,7 @@ import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/session_control
 import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
@@ -51,6 +52,9 @@ pub type Context {
     /// This session's command context. Its state calls serialize through the
     /// session's actor, so a route must not wait on it from inside that actor.
     session_state: command.Context,
+    /// The daemon's session coordinator. Pass it to the typed
+    /// `sdk/session_control` functions.
+    control: session_control.Control,
   )
 }
 

@@ -56,6 +56,7 @@ pub fn extension() -> extension.Extension {
             context.progress,
             context.ask_moved,
             context.correspondents,
+            context.control,
             method,
             args,
           )
@@ -287,6 +288,7 @@ fn handle(
   progress: fn(String) -> Nil,
   ask_moved: AskMoved,
   correspondents: family.Correspondents,
+  control: agents.Control,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -304,6 +306,7 @@ fn handle(
         progress,
         ask_moved,
         correspondents,
+        control,
         method,
         args,
       )
@@ -466,6 +469,7 @@ fn dispatch(
   progress: fn(String) -> Nil,
   ask_moved: AskMoved,
   correspondents: family.Correspondents,
+  control: agents.Control,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
@@ -492,7 +496,7 @@ fn dispatch(
     }
     "agents.models" -> {
       use cyber_access <- result.try(cyber_arg(args))
-      agents.models(session, cyber_access)
+      agents.models(control, session, cyber_access)
       |> result.map(fn(models) { json.array(models, json.string) })
     }
     "agents.start" -> {
@@ -508,15 +512,10 @@ fn dispatch(
         |> result.unwrap("")
       use started <- result.try(
         with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
-          agents.start(agents.Peer(
-            session,
-            task,
-            name,
-            model,
-            dir,
-            role,
-            effort,
-          ))
+          agents.start(
+            control,
+            agents.Peer(session, task, name, model, dir, role, effort),
+          )
           |> result.map(fn(info) { #(info, info.id) })
         }),
       )
@@ -551,16 +550,19 @@ fn dispatch(
       use _ <- result.try(family.valid_name(name))
       use member <- result.try(
         with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
-          agents.spawn(agents.Child(
-            session,
-            name,
-            task,
-            model,
-            effort,
-            dir,
-            verifier,
-            cyber_access,
-          ))
+          agents.spawn(
+            control,
+            agents.Child(
+              session,
+              name,
+              task,
+              model,
+              effort,
+              dir,
+              verifier,
+              cyber_access,
+            ),
+          )
           |> result.map(fn(member) { #(member, member.session) })
         }),
       )
@@ -577,7 +579,7 @@ fn dispatch(
       case destination {
         identity.Here(address) -> {
           use member <- result.try(family.get(db, address.session))
-          Ok(status_json(db, address.session, member))
+          Ok(status_json(db, control, address.session, member))
         }
         // Its handle names it; every call on it is refused (`elsewhere`).
         identity.There(address, _, _) ->
@@ -595,7 +597,7 @@ fn dispatch(
     }
     "agents.children" -> {
       use members <- result.try(family.children(db, session))
-      Ok(json.array(members, member_status(db, _)))
+      Ok(json.array(members, member_status(db, control, _)))
     }
     "agents.siblings" ->
       case family.get(db, session) {
@@ -603,7 +605,7 @@ fn dispatch(
           use members <- result.try(family.children(db, me.parent))
           members
           |> list.filter(fn(member) { member.session != session })
-          |> json.array(member_status(db, _))
+          |> json.array(member_status(db, control, _))
           |> Ok
         }
         _ -> Ok(json.array([], json.string))
@@ -611,32 +613,32 @@ fn dispatch(
     "agents.switch" -> {
       use child <- result.try(own_target(db, session, correspondents, args))
       use <- moved_here(ask_moved, child, "switch", args)
-      service.act(db, session, child, "switch", args)
+      service.act(db, control, session, child, "switch", args)
     }
     "agents.close" -> {
       use child <- result.try(own_target(db, session, correspondents, args))
       use <- moved_here(ask_moved, child, "close", args)
-      service.act(db, session, child, "close", args)
+      service.act(db, control, session, child, "close", args)
     }
     "agents.cancel" -> {
       use child <- result.try(own_target(db, session, correspondents, args))
       use <- moved_here(ask_moved, child, "cancel", args)
-      service.act(db, session, child, "cancel", args)
+      service.act(db, control, session, child, "cancel", args)
     }
     "agents.cancel_all" -> {
       use tree <- result.try(service.tree_flag(args))
       use children <- result.try(family.children(db, session))
-      service.stop_all(db, children, tree)
+      service.stop_all(db, control, children, tree)
     }
     "agents.messages" -> {
       use target <- result.try(addressed(db, session, correspondents, args))
       use <- moved_here(ask_moved, target, "messages", args)
-      service.act(db, session, target, "messages", args)
+      service.act(db, control, session, target, "messages", args)
     }
     "agents.search_messages" -> {
       use target <- result.try(addressed(db, session, correspondents, args))
       use <- moved_here(ask_moved, target, "search_messages", args)
-      service.act(db, session, target, "search_messages", args)
+      service.act(db, control, session, target, "search_messages", args)
     }
     "agents.sessions" -> {
       use #(query, cwd, limit, offset) <- result.try(rpc.args(
@@ -654,7 +656,7 @@ fn dispatch(
       found
       |> list.drop(int.max(offset, 0))
       |> list.take(int.clamp(limit, 1, 100))
-      |> json.array(found_json(db, letters, _))
+      |> json.array(found_json(db, control, letters, _))
       |> Ok
     }
     "agents.resources" -> {
@@ -883,18 +885,20 @@ fn handle_fields(
 /// A handle with its live state; a root is never closed.
 fn status_json(
   db: store.Store,
+  control: agents.Control,
   session: String,
   member: Option(identity.Member),
 ) -> json.Json {
-  json.object(status_fields(db, session, member))
+  json.object(status_fields(db, control, session, member))
 }
 
 fn status_fields(
   db: store.Store,
+  control: agents.Control,
   session: String,
   member: Option(identity.Member),
 ) -> List(#(String, json.Json)) {
-  let running = agents.running(session)
+  let running = agents.running(control, session)
   let closed = family.closed(db, session) |> result.unwrap(False)
   list.append(handle_fields(db, session, member), [
     #("running", json.bool(running)),
@@ -906,13 +910,14 @@ fn status_fields(
 /// model, when it last answered (unix seconds), and why a query matched it.
 fn found_json(
   db: store.Store,
+  control: agents.Control,
   letters: mail.Letters,
   found: sessions.Found,
 ) -> json.Json {
   let info = found.info
   let member = family.get(db, info.id) |> result.unwrap(None)
   json.object(list.append(
-    status_fields(db, info.id, member),
+    status_fields(db, control, info.id, member),
     list.append(
       [
         #("role", json.string(family.role(db, info.id) |> result.unwrap(""))),
@@ -986,6 +991,10 @@ fn snapshot_fields(
   ]
 }
 
-fn member_status(db: store.Store, member: identity.Member) -> json.Json {
-  status_json(db, member.session, Some(member))
+fn member_status(
+  db: store.Store,
+  control: agents.Control,
+  member: identity.Member,
+) -> json.Json {
+  status_json(db, control, member.session, Some(member))
 }

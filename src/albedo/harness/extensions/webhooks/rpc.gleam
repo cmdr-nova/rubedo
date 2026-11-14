@@ -11,13 +11,14 @@ import gleam/result
 pub fn handle(
   db: store.Store,
   session: String,
+  intake_port: fn() -> Result(Int, Nil),
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(db, session, method, args) },
+    fn(method, args) { dispatch(db, session, intake_port, method, args) },
     describe,
   )
 }
@@ -51,13 +52,15 @@ fn id_revision_decoder() -> decode.Decoder(#(String, Int)) {
 fn dispatch(
   db: store.Store,
   session: String,
+  intake_port: fn() -> Result(Int, Nil),
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, hooks.Error) {
   let actor = hooks.Agent(session)
+  let view = fn(hook) { hooks.to_json(hook, intake_port()) }
   case method {
     "webhooks.list" ->
-      hooks.list(db, actor, session) |> result.map(json.array(_, hooks.to_json))
+      hooks.list(db, actor, session) |> result.map(json.array(_, view))
     "webhooks.delivery" -> {
       use id <- result.try(parse(
         args,
@@ -87,7 +90,7 @@ fn dispatch(
       }
       use #(name, secret) <- result.try(parse(args, decoder))
       hooks.create(db, actor, session, name, secret)
-      |> result.map(provisioned)
+      |> result.map(provisioned(_, view))
     }
     "webhooks.rotate" -> {
       let decoder = {
@@ -101,7 +104,7 @@ fn dispatch(
       }
       use #(id, revision, secret) <- result.try(parse(args, decoder))
       hooks.rotate(db, actor, session, id, revision, secret)
-      |> result.map(provisioned)
+      |> result.map(provisioned(_, view))
     }
     "webhooks.configure" -> {
       let decoder = {
@@ -112,7 +115,7 @@ fn dispatch(
       }
       use #(id, revision, header, prefix) <- result.try(parse(args, decoder))
       hooks.configure(db, actor, session, id, revision, header, prefix)
-      |> result.map(hooks.to_json)
+      |> result.map(view)
     }
     "webhooks.enable" | "webhooks.disable" | "webhooks.delete" -> {
       use #(id, revision) <- result.try(parse(args, id_revision_decoder()))
@@ -128,15 +131,18 @@ fn dispatch(
             method == "webhooks.enable",
           )
       }
-      |> result.map(hooks.to_json)
+      |> result.map(view)
     }
     _ -> Error(hooks.Invalid("unknown webhook method"))
   }
 }
 
-fn provisioned(receipt: hooks.Provisioned) -> json.Json {
+fn provisioned(
+  receipt: hooks.Provisioned,
+  view: fn(hooks.Hook) -> json.Json,
+) -> json.Json {
   json.object([
-    #("hook", hooks.to_json(receipt.hook)),
+    #("hook", view(receipt.hook)),
     #("secret", json.string(receipt.secret)),
   ])
 }

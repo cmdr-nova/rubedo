@@ -116,7 +116,7 @@ fn dispatch(
           list.take(found, limit),
           api.response_limit - 1025,
           1,
-          hook_view,
+          hook_view(_, daemon.intake_port()),
         )
       let items = list.map(encoded, fn(item) { item.0 })
       let next =
@@ -221,7 +221,10 @@ fn dispatch(
             hooks.last_failure(daemon.ledger, hook.session, id)
             |> result.map_error(failure),
           )
-          Ok(hook_view(hooks.Overview(hook, pending, deferred)))
+          Ok(hook_view(
+            hooks.Overview(hook, pending, deferred),
+            daemon.intake_port(),
+          ))
         }
       })
       Ok(api.reply(200, value) |> response.set_header("etag", hook_etag(hook)))
@@ -549,12 +552,12 @@ fn resource(hook: hooks.Hook) -> json.Json {
   api.resource(configuration_url(hook.id), hook_etag(hook), configuration(hook))
 }
 
-fn hook_view(overview: hooks.Overview) -> json.Json {
+fn hook_view(overview: hooks.Overview, port: Result(Int, Nil)) -> json.Json {
   json.object([
     #("configuration_resource", resource(overview.hook)),
     #(
       "delivery_url",
-      json.nullable(webhook_intake.port() |> option.from_result, fn(port) {
+      json.nullable(option.from_result(port), fn(port) {
         json.string(webhook_intake.delivery_url(port, overview.hook.id))
       }),
     ),

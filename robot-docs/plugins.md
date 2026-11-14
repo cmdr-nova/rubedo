@@ -18,8 +18,10 @@ the declaration. `ManagedPlugin` prepares a session contribution.
 `OwnedManagedPlugin` receives an `extension.Preparation` for resources that must
 survive handoff safely. It holds the preparation owner, store, the daemon's
 `letters`, session ID, and workspace, plus an `editor_overlay` callback that
-resolves the session's ACP editor overlay without allocating a client. The
-agents extension uses it for a hook that reads `letters`, with the empty
+resolves the session's ACP editor overlay without allocating a client, and an
+`intake_port` callback that reads the webhook intake's current port. The agents
+extension uses it for a hook that reads `letters`, and the webhooks extension
+for routes and a command that show intake addresses. Both use the empty
 contribution's callbacks, because a `ManagedPlugin` receives only the store,
 session ID, and workspace. `CommandPlugin` contributes session commands. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
@@ -51,7 +53,10 @@ through it. `send_mail` sends an agent letter from the session through
 call to the daemon a session moved to through
 [`moves.ask_moved`](../src/albedo/daemon/moves.gleam). `correspondents` finds a
 session on another daemon that wrote to a caller, from the daemon's mail tables.
-Pass it to `family.locate` and `family.remote`.
+Pass it to `family.locate` and `family.remote`. `control` is the daemon's
+session coordinator for the typed
+[`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam)
+functions. See [agents](agent-sessions.md).
 [`kernels.kernel_routes`](../src/albedo/harness/runtime/kernels.gleam) builds it
 from the same loaded `Cached` snapshot as the route composition. Reloads replace
 the callback for later calls. Calls already running keep their captured context,
@@ -210,6 +215,8 @@ acts on a session its path names, such as the
 that session's state through `Daemon.session_state(id)`. A missing session
 answers `session unavailable`. See the
 [session data and effects contract](extensions.md#session-data-and-effects).
+`Daemon.control` is the session coordinator, as `host.Context.control` is for
+kernel routes. `Daemon.intake_port` reads the webhook intake's current port.
 
 [`service.json(body_limit, handle)`](../src/albedo/harness/sdk/service.gleam)
 supplies daemon-token authentication and a fixed body limit. Its handler

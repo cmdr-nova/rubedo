@@ -27,6 +27,7 @@ import albedo/daemon/operations
 import albedo/daemon/quota
 import albedo/daemon/session
 import albedo/daemon/session/creation as session_creation
+import albedo/daemon/session_control
 import albedo/daemon/session_preferences
 import albedo/daemon/session_provider
 import albedo/daemon/state_expiry
@@ -695,7 +696,7 @@ pub fn start(
         // Agents start and stop other sessions from kernel host routes.
         // Model choices are resolved here, in the caller's process: listing a
         // provider's models can wait on its endpoint.
-        agents.register(fn(op) {
+        session_control.register(fn(op) {
           let resolve = fn(id, model) {
             stored_history.get(ledger, id)
             |> result.replace_error("session not found")

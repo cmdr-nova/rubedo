@@ -131,8 +131,8 @@ pub type Adapter {
     /// Installs this owner's staged files on the target at activation.
     /// Answers what could not be restored, for the move's report.
     install: fn(Scope, Origin, List(Staged)) -> Result(List(String), String),
-    /// What this owner armed here for `sessions`.
-    bindings: fn(store.Store, List(String)) -> Result(List(Binding), String),
+    /// What this owner armed here for the context's sessions.
+    bindings: fn(BindingsContext) -> Result(List(Binding), String),
     /// Disarms one of its bindings; one already disarmed is Ok.
     disarm: fn(store.Store, Binding) -> Result(Nil, String),
     /// What `sessions` received through this owner from `since_ms` on.
@@ -145,6 +145,17 @@ pub type Adapter {
     /// An occurrence the source reported, with this owner's numbers moved to
     /// the target's by the import's offsets; others' come back unchanged.
     remap: fn(Occurrence, fn(Sequence) -> Int) -> Occurrence,
+  )
+}
+
+/// What an owner's `bindings` reads: the store, the sessions that are moving,
+/// and `intake_url`, which answers the address senders reach `path` at on this
+/// daemon's intake listener, or `None` while it has none.
+pub type BindingsContext {
+  BindingsContext(
+    ledger: store.Store,
+    sessions: List(String),
+    intake_url: fn(String) -> Option(String),
   )
 }
 
@@ -165,7 +176,7 @@ pub fn declare(
     [],
     fn(_, _) { Ok([]) },
     fn(_, _, _) { Ok([]) },
-    fn(_, _) { Ok([]) },
+    fn(_) { Ok([]) },
     fn(_, _) { Ok(Nil) },
     fn(_, _, _) { Ok([]) },
     fn(_, _) { Ok(None) },

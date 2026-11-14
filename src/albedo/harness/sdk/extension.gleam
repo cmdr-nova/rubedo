@@ -19,6 +19,7 @@ import albedo/harness/sdk/page
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/request_history
+import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
@@ -205,6 +206,10 @@ pub type Preparation {
     /// Resolution allocates no MCP client. Marker and authorization failures
     /// return errors. The daemon owns the overlay state.
     editor_overlay: fn() -> Result(Option(editor_mcp.Overlay), String),
+    /// Read the webhook intake listener's port now, or `Error(Nil)` while it
+    /// has none. The port can disappear while the daemon runs, so read it
+    /// each time an address is shown (`sdk/webhook_address`).
+    intake_port: fn() -> Result(Int, Nil),
   )
 }
 
@@ -730,6 +735,12 @@ pub type Daemon {
     /// through that session's actor and answer "session unavailable" when the
     /// session has no actor here.
     session_state: fn(String) -> command.Context,
+    /// The daemon's session coordinator. Pass it to the typed
+    /// `sdk/session_control` functions.
+    control: session_control.Control,
+    /// Read the webhook intake listener's port now, as
+    /// `Preparation.intake_port` does.
+    intake_port: fn() -> Result(Int, Nil),
   )
 }
 

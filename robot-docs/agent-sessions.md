@@ -5,10 +5,19 @@ code. Its routes are implemented by
 [`agents/extension.gleam`](../src/albedo/harness/extensions/agents/extension.gleam),
 with daemon operations reached through
 [`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam). The
-daemon's session registry registers the handler for its `Op` values when it
-starts. Extensions call the typed functions, such as `spawn` and `stop`, and do
-not build `Op` values. A missing or crashed handler answers an error. Each agent
-is a session. See [session attachment](sessions.md).
+host passes the daemon's coordinator as a `session_control.Control` in
+`host.Context.control` for kernel routes and `extension.Daemon.control` for the
+agents service. Pass that value to the typed functions, such as `spawn` and
+`stop`, and do not build `Op` values. Do not keep it in process-wide state.
+
+The daemon's session registry installs the coordinator's handler in
+[`daemon/session_control`](../src/albedo/daemon/session_control.gleam) when it
+starts, and the host binds `session_control.call` into both contexts. A call
+runs in the caller's process, outside every actor. Before the handler is
+installed it answers `agents are unavailable`. A handler that crashes mid-call
+answers `agents are unavailable; outcome unknown`. The daemon's own
+`/kernel restart <session>` command calls the same function. Each agent is a
+session. See [session attachment](sessions.md).
 
 ## Starting agents
 
