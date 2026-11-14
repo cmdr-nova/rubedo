@@ -2,6 +2,7 @@
 import albedo/anthropic_api/schema as schemas
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/claude/accounts as claude_accounts
+import albedo/harness/extensions/claude/billing
 import albedo/harness/extensions/claude/wire
 import albedo/harness/loop
 import albedo/harness/sdk/extension
@@ -670,6 +671,8 @@ pub fn claude_billing_hash_agrees_across_chunk_boundaries_test() -> Nil {
       "{\"messages\":[{\"role\":\"user\",\"content\":\"hello cch=00000\"}],",
       37,
     )
+  // The digits Claude Code's XXH64 gives this body; the wire depends on them.
+  assert billing_hash(body) == "27b51"
   assert billing_hash(body) == billing_hash_streamed([body])
   assert billing_hash(body) == billing_hash_streamed(split_every(body, 1))
   assert billing_hash(body) == billing_hash_streamed(split_every(body, 7))
@@ -1046,11 +1049,13 @@ pub fn claude_api_key_requests_keep_only_the_identity_test() -> Result(
     )
 }
 
-@external(erlang, "albedo_claude_billing", "hash")
-fn billing_hash(body: String) -> String
+fn billing_hash(body: String) -> String {
+  billing.hash(<<body:utf8>>)
+}
 
-@external(erlang, "albedo_claude_billing", "hash_streamed")
-fn billing_hash_streamed(chunks: List(String)) -> String
+fn billing_hash_streamed(chunks: List(String)) -> String {
+  billing.hash_streamed(list.map(chunks, fn(chunk) { <<chunk:utf8>> }))
+}
 
 @external(erlang, "albedo_openai_transport", "materialize")
 fn materialize(body: StringTree) -> Result(String, String)

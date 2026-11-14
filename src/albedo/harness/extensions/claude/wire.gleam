@@ -4,6 +4,7 @@
 import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/schema
 import albedo/anthropic_api/stream as messages_stream
+import albedo/harness/extensions/claude/billing
 import albedo/harness/extensions/claude/fast as fast_mode
 import albedo/harness/extensions/claude/files
 import albedo/harness/sdk/rotation
@@ -491,7 +492,7 @@ fn system_blocks(
 ) -> List(Json) {
   let identity = "You are Claude Code, Anthropic's official CLI for Claude."
   let billing = case auth {
-    Subscription(..) -> [billing_block(claude_code_version, first_user)]
+    Subscription(..) -> [billing.billing_block(claude_code_version, first_user)]
     ApiKey(_) -> []
   }
   let head = case request.options.cache {
@@ -699,6 +700,3 @@ fn canonical_name(name: String) -> String {
   })
   |> result.unwrap(name)
 }
-
-@external(erlang, "albedo_claude_billing", "billing_block")
-fn billing_block(version: String, first_user: String) -> Json
