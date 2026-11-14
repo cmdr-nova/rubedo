@@ -241,8 +241,13 @@ pub fn required_output_limit(
   }
 }
 
-/// Generation controls a caller may set; `None` and `[]` keep the provider's
-/// default. A provider applies the ones its wire can express.
+pub type Purpose {
+  GeneralRequest
+  SessionTitle
+}
+
+/// Request controls; `None` and `[]` keep the provider's default.
+/// A provider applies the ones its wire can express.
 pub type Options {
   Options(
     temperature: Option(Float),
@@ -274,6 +279,7 @@ pub type Options {
     /// cache prefixes ends one there, so a new session reads them from cache;
     /// 0 marks none.
     shared_instructions: Int,
+    purpose: Purpose,
   )
 }
 
@@ -292,6 +298,7 @@ pub const defaults =
     True,
     None,
     0,
+    GeneralRequest,
   )
 
 /// `request`'s instructions cut after the start every session shares

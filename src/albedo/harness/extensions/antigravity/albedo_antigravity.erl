@@ -4,6 +4,7 @@
 -export([
     heal/3,
     user_agent/1,
+    session_number/1,
     refresh/1,
     reload/1,
     exchange/4,
@@ -21,7 +22,7 @@
 -define(CATALOG, "antigravity.json").
 -define(CATALOG_MAX_AGE_MS, 21600000).
 -define(REFRESH_PROCESS, albedo_antigravity_refresh).
--define(DEFAULT_VERSION, <<"2.16.0">>).
+-define(DEFAULT_VERSION, <<"2.32.1">>).
 -define(ENDPOINT, "https://daily-cloudcode-pa.googleapis.com").
 -define(MANIFEST_URL,
     "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml"
@@ -133,7 +134,15 @@ reconciled(V, Readings, Now, Acc) ->
         end,
     {Final, Acc orelse Final =/= V}.
 
-%% ---- request identity ---------------------------------------------------
+session_number(Seed) ->
+    Hash = fnv1a(Seed, 16#cbf29ce484222325),
+    <<Signed:64/signed>> = <<Hash:64>>,
+    integer_to_binary(Signed).
+
+fnv1a(<<>>, Hash) ->
+    Hash;
+fnv1a(<<Byte, Rest/binary>>, Hash) ->
+    fnv1a(Rest, ((Hash bxor Byte) * 16#100000001b3) band 16#ffffffffffffffff).
 
 %% The backend gates newer models on this client version; os and arch are
 %% pinned to the reference darwin/arm64 build regardless of the host.
@@ -274,8 +283,13 @@ recommended(_) ->
     [].
 
 user_agent_for(Version) ->
-    <<"antigravity/hub/", Version/binary,
-        " (aidev_client; os_type=darwin; arch=arm64; cl=963137146)">>.
+    Build =
+        case Version of
+            <<"2.32.1">> -> <<"; cl=1021296516">>;
+            _ -> <<>>
+        end,
+    <<"antigravity/hub/", Version/binary, " (aidev_client; os_type=darwin; arch=arm64",
+        Build/binary, ")">>.
 
 %% Chat models only: internal, disabled, autocomplete (tab_*), and unnamed tier aliases
 %% are not agent models.

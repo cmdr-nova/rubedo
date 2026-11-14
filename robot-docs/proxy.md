@@ -74,6 +74,12 @@ verbatim only to the profile that produced them.
 state into URL-safe compressed text and bounds decompression to 4 MiB. Invalid
 or altered packed state takes the portable replay path.
 
+The synthetic conversation identity can also key provider-owned metadata.
+[Antigravity](provider-requests.md#antigravity-metadata) persists a local
+trajectory and request counter for it, without storing the supplied history.
+Those rows have no normal session-deletion lifecycle and remain in the daemon's
+database.
+
 ## Related pages
 
 - [All topics](README.md)

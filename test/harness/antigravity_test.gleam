@@ -68,6 +68,9 @@ fn context(id: String) -> wire.Context {
     "session-1",
     model(id),
     "antigravity/hub/test",
+    1_700_000_000_000,
+    0,
+    "00000000-0000-4000-8000-000000000001",
   )
 }
 

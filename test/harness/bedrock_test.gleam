@@ -5,6 +5,7 @@
 // never real AWS credentials or network.
 
 import albedo/anthropic_api/stream as messages_stream
+import albedo/daemon/store
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/sigv4
@@ -505,8 +506,10 @@ pub fn reused_upstream_refreshes(
         _ -> Error(Nil)
       }
     })
+  let assert Ok(ledger) = store.start(":memory:", "")
   let assert Some(Ok(upstream)) =
     provider.resolve(harness_extension.ModelContext(
+      ledger,
       home,
       "test-session",
       "bedrock",
@@ -526,4 +529,5 @@ pub fn reused_upstream_refreshes(
   let assert Error(types.InvalidRequest(second)) =
     upstream.stream(invalid, fn(_) { types.Continue })
   assert string.contains(second, "Bedrock credentials missing")
+  store.close(ledger)
 }

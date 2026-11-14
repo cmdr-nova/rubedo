@@ -18,6 +18,7 @@ reused_upstream_lanes() ->
     ]),
     {ok, {_, Port}} = inet:sockname(Listen),
     URL = iolist_to_binary(io_lib:format("http://127.0.0.1:~B/v1", [Port])),
+    {ok, Ledger} = 'albedo@daemon@store':start(<<":memory:">>, <<>>),
     Parent = self(),
     Server = spawn_link(fun() -> serve(Listen, Parent) end),
     try
@@ -39,8 +40,9 @@ reused_upstream_lanes() ->
         lists:foreach(
             fun({Profile, Resolved, Sends}) ->
                 Context =
-                    {model_context, unicode:characters_to_binary(Home), <<"zen-lanes-session">>,
-                        Profile, <<"opencode-zen">>, Resolved, chat_completions, none, false, none},
+                    {model_context, Ledger, unicode:characters_to_binary(Home),
+                        <<"zen-lanes-session">>, Profile, <<"opencode-zen">>, Resolved,
+                        chat_completions, none, false, none},
                 {ok, Upstream} = 'albedo@harness@sdk@extension':upstream(
                     ['albedo@harness@extensions@opencode_zen@extension':extension()], Context
                 ),
@@ -81,6 +83,7 @@ reused_upstream_lanes() ->
         ),
         true
     after
+        'albedo@daemon@store':close(Ledger),
         unlink(Server),
         exit(Server, shutdown),
         gen_tcp:close(Listen),

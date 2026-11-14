@@ -90,6 +90,65 @@ the selected connection reaches the existing request guard and HTTP writer.
 Preserve certificate and hostname verification, pool ownership, and the rule
 that guarded requests never replay implicitly when changing this path.
 
+## Antigravity metadata
+
+The
+[Antigravity wire encoder](../src/albedo/harness/extensions/antigravity/wire.gleam)
+derives each session's cascade UUID from the Albedo session ID. Each session is
+its own root cascade, including forks and child sessions. The cascade UUID also
+starts the agent envelope's `requestId`. The
+[provider adapter](../src/albedo/harness/extensions/antigravity/extension.gleam)
+keeps that envelope ID across a signature-only resend.
+
+The [counter owner](../src/albedo/harness/extensions/antigravity/counter.gleam)
+stores a random trajectory UUID and the next request index in
+`antigravity_request_state`. `ModelContext.ledger` and `web_search.Query.ledger`
+supply the existing store without allocating state during model resolution. Each
+attempted agent envelope reserves an index on the database writer before
+encoding and sending. Its `request_id` label is `<trajectory>-<index>`, starting
+at zero. Signature resends, quota retries, and Antigravity searches each reserve
+another index. Titles do not. A crash or encoding failure may leave a gap. SQL
+errors and exhaustion prevent that send rather than resetting the counter.
+Losing the store stops the caller through the existing store failure boundary.
+
+The row survives restarts and history projection. Session deletion removes it.
+[Transfers exclude it](../src/albedo/harness/extensions/antigravity/transfer.gleam)
+because the source can still send after export. A target with no local row
+starts a new trajectory at zero; an existing local row resumes its own
+trajectory and index. Cascade and session IDs stay unchanged across the move.
+There is one row per provider conversation identity, not per attempt. Synthetic
+[proxy identities](proxy.md#state) have no session-deletion lifecycle, so their
+counter rows remain in that daemon's database.
+
+The outer agent step still starts at one and counts model turns in supplied
+input. It is not the request counter and can shrink after projection.
+`sessionId` is now signed FNV-1a64 over the UTF-8 Albedo session ID. This
+changes the previous SHA-derived wire value for existing sessions. The native
+client's hash seed is unknown; Albedo uses its own session identity rather than
+a shared constant from a capture. Counter semantics are Albedo's explicit
+reservation policy, not a recovered native retry protocol.
+
+[Session naming](../src/albedo/daemon/session_naming.gleam) sets
+[`Options.purpose`](../src/albedo/openai_api/types.gleam) to `SessionTitle`.
+Antigravity encodes it as `requestType: checkpoint` with a fresh
+`checkpoint/<uuid>` request ID and omits agent lifecycle labels. Other requests
+default to `agent`. Purpose does not select a model or change instructions,
+tools, or input. It is not a generic JSON request field for other providers.
+
+The
+[native identity helper](../src/albedo/harness/extensions/antigravity/albedo_antigravity.erl)
+uses the hub user-agent family and the reference darwin/arm64 platform. The
+fallback release is 2.32.1, paired with build 1021296516. Only that release gets
+a `cl` field. Other cached or overridden versions omit it rather than claiming
+an unrelated build. Model discovery still refreshes the version from the public
+updater manifest. `ALBEDO_ANTIGRAVITY_VERSION` overrides the inference and
+sign-in version, not discovery's manifest version.
+
+These choices do not establish provider acceptance or prevent account
+restrictions. Preserve the
+[provider and retry boundaries](contributing.md#preserve-provider-and-retry-boundaries)
+when changing this metadata.
+
 ## Mistral wire projection
 
 The [Mistral wire module](../src/albedo/harness/extensions/mistral/wire.gleam)

@@ -1,10 +1,7 @@
 //// Albedo requests as Cloud Code Assist `streamGenerateContent` envelopes.
 
-import albedo/clock
-
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/schema
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/ids
 import albedo/openai_api
 import albedo/openai_api/replay
@@ -39,6 +36,9 @@ pub type Context {
     session: String,
     model: Model,
     user_agent: String,
+    request_time: Int,
+    request_index: Int,
+    trajectory: String,
   )
 }
 
@@ -145,9 +145,12 @@ pub fn encode_with(
         "generationConfig",
         generation(model, request.max_output_tokens, request.options),
       ),
-      #("labels", labels(context, request.input)),
       #("sessionId", json.string(session_number(context.session))),
     ]
+    |> when(request.options.purpose == types.GeneralRequest, #(
+      "labels",
+      labels(context, request.input),
+    ))
     |> optional("systemInstruction", request.instructions, fn(text) {
       json.object([
         #("role", json.string("user")),
@@ -185,11 +188,17 @@ pub fn encode_with(
   let envelope =
     json.object([
       #("project", json.string(context.project)),
-      #("requestId", json.string(request_id(context, request.input))),
+      #("requestId", json.string(request_id(context, request))),
       #("request", json.object(fields)),
       #("model", json.string(model.id)),
       #("userAgent", json.string("antigravity")),
-      #("requestType", json.string("agent")),
+      #(
+        "requestType",
+        json.string(case request.options.purpose {
+          types.SessionTitle -> "checkpoint"
+          types.GeneralRequest -> "agent"
+        }),
+      ),
     ])
   let headers = [
     #("authorization", "Bearer " <> context.token),
@@ -518,10 +527,9 @@ fn forced(model: Model, choice: Option(types.ToolChoice)) -> Option(String) {
 const forced_directive =
   "TOOL-ONLY TURN. This turn accepts a tool call and nothing else; a text reply here is discarded unread and you will be re-prompted. Emit the tool call now.\n"
 
-/// The antigravity/hub client numbers each agent step within a trajectory.
-/// Deriving it from history keeps it stable across daemon restarts.
+/// supplied turn count, not the persisted request counter (projection can shrink it)
 fn step(input: List(Input)) -> Int {
-  2
+  1
   + list.count(input, fn(input) {
     case input {
       Assistant(_) | Replay(_) -> True
@@ -530,8 +538,8 @@ fn step(input: List(Input)) -> Int {
   })
 }
 
-fn trajectory(context: Context) -> String {
-  ids.seeded_uuid(context.session <> ":trajectory")
+fn cascade(context: Context) -> String {
+  ids.seeded_uuid(context.session <> ":cascade")
 }
 
 fn labels(context: Context, input: List(Input)) -> Json {
@@ -540,22 +548,44 @@ fn labels(context: Context, input: List(Input)) -> Json {
     catalog.Gemini | catalog.GptOss -> "false"
   }
   [
+    #("cascade_id", json.string(cascade(context))),
+    #("root_cascade_id", json.string(cascade(context))),
     #("last_step_index", json.string(int.to_string(step(input) - 1))),
-    #("trajectory_id", json.string(trajectory(context))),
+    #("trajectory_id", json.string(context.trajectory)),
+    #(
+      "request_id",
+      json.string(
+        context.trajectory <> "-" <> int.to_string(context.request_index),
+      ),
+    ),
     #("used_claude", json.string(claude)),
     #("used_claude_conservative", json.string(claude)),
+    #(
+      "used_non_gemini_model",
+      json.string(case catalog.family(context.model) {
+        catalog.Gemini -> "false"
+        catalog.Claude | catalog.GptOss -> "true"
+      }),
+    ),
   ]
   |> optional("model_enum", context.model.model_enum, json.string)
   |> json.object
 }
 
-fn request_id(context: Context, input: List(Input)) -> String {
+fn request_id(context: Context, request: Request) -> String {
+  case request.options.purpose {
+    types.SessionTitle -> "checkpoint/" <> ids.seeded_uuid(ids.random_hex(16))
+    types.GeneralRequest -> agent_request_id(context, request.input)
+  }
+}
+
+fn agent_request_id(context: Context, input: List(Input)) -> String {
   "agent/"
-  <> ids.seeded_uuid(ids.random_hex(16))
+  <> cascade(context)
   <> "/"
-  <> int.to_string(clock.system_ms())
+  <> int.to_string(context.request_time)
   <> "/"
-  <> trajectory(context)
+  <> context.trajectory
   <> "/"
   <> int.to_string(step(input))
 }
@@ -583,10 +613,6 @@ fn optional(
   }
 }
 
-/// The negative decimal session number the antigravity/hub client sends: the
-/// first 63 bits of the seed's SHA-256 after a skipped sign bit.
-pub fn session_number(seed: String) -> String {
-  let assert <<_:size(1), value:size(63), _:bits>> =
-    digest.sha256(<<seed:utf8>>)
-  "-" <> int.to_string(value)
-}
+/// hashes albedo's session id with fnv-1a64 because the native client's seed isn't known
+@external(erlang, "albedo_antigravity", "session_number")
+pub fn session_number(seed: String) -> String

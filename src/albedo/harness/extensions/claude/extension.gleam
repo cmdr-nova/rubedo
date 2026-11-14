@@ -195,6 +195,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   // Signed out fails here, before listing models can reach the network.
   use auth <- result.try(authenticate(
     extension.ModelContext(
+      query.ledger,
       home,
       query.session,
       "",

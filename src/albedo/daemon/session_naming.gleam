@@ -384,6 +384,7 @@ fn generate(
         effort: effort,
         cache: False,
         patient: False,
+        purpose: types.SessionTitle,
       ),
     )
   let ctx =

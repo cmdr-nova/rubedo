@@ -337,6 +337,8 @@ pub type Listing {
 
 pub type ModelContext {
   ModelContext(
+    /// do not write request state during resolve
+    ledger: store.Store,
     home: String,
     session: String,
     profile: String,

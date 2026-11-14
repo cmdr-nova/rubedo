@@ -2103,6 +2103,7 @@ pub fn fast_mode(
       extension.fast_mode(
         selected,
         extension.ModelContext(
+          ledger(runtime),
           home,
           session,
           profile,
@@ -2131,6 +2132,7 @@ pub fn cyber_catalog(
   extension.cyber_catalog(
     selected,
     extension.ModelContext(
+      ledger(runtime),
       home,
       session,
       profile,
@@ -2158,6 +2160,7 @@ pub fn cyber_access(
   extension.cyber_access(
     selected,
     extension.ModelContext(
+      ledger(runtime),
       home,
       session,
       profile,
@@ -2333,6 +2336,7 @@ pub fn upstream(
   use selected <- result.try(enabled_for(runtime, session))
   let context =
     extension.ModelContext(
+      ledger(runtime),
       home,
       session,
       profile,

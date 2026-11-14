@@ -4,11 +4,13 @@ Only native network destinations change in a private sealed test snapshot.
 Fake signatures check preservation, not Google's signature validation or OAuth.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import sqlite3
 import unittest
 from typing import Any
+from uuid import UUID
 
 import antigravity_support as offline
 from harness import Albedo, Provider, Reply, error, exclusive, python, text, wait_until
@@ -28,11 +30,21 @@ def parts(record: dict[str, Any]) -> list[dict[str, Any]]:
 @exclusive
 class AntigravityTests(unittest.TestCase):
     def start(
-        self, replies: list[Reply], *, model: str = offline.CLAUDE
+        self,
+        replies: list[Reply],
+        *,
+        model: str = offline.CLAUDE,
+        version: str | None = None,
     ) -> tuple[Albedo, Provider]:
         provider = Provider(lambda _: replies)
         provider.title_script = lambda request: text("Arithmetic")
         self.addCleanup(provider.close)
+
+        def prepare(app: Albedo) -> None:
+            offline.prepare(app, provider)
+            if version is not None:
+                app.env["ALBEDO_ANTIGRAVITY_VERSION"] = version
+
         app = Albedo(
             provider,
             providers={
@@ -43,7 +55,7 @@ class AntigravityTests(unittest.TestCase):
                     **({"effort": "low"} if model == offline.CLAUDE else {}),
                 }
             },
-            prepare=lambda app: offline.prepare(app, provider),
+            prepare=prepare,
         )
         app.__enter__()
         self.addCleanup(app.__exit__, None, None, None)
@@ -69,6 +81,34 @@ class AntigravityTests(unittest.TestCase):
             route, {"effort": "high"}, method="PATCH", headers={"If-Match": etag}
         ) as response:
             response.read()
+
+    def assert_identity(
+        self, record: dict[str, Any], step: int, index: int, *, claude: bool = False
+    ) -> tuple[str, str, str]:
+        envelope = record["request"]
+        inner = envelope["request"]
+        labels = inner["labels"]
+        kind, cascade, timestamp, trajectory, number = envelope["requestId"].split("/")
+        self.assertEqual(kind, "agent")
+        self.assertGreater(int(timestamp), 0)
+        self.assertEqual(number, str(step))
+        self.assertEqual(str(UUID(cascade)), cascade)
+        self.assertEqual(str(UUID(trajectory)), trajectory)
+        self.assertNotEqual(cascade, trajectory)
+        self.assertEqual(labels["cascade_id"], cascade)
+        self.assertEqual(labels["root_cascade_id"], cascade)
+        self.assertEqual(labels["trajectory_id"], trajectory)
+        self.assertEqual(labels["request_id"], f"{trajectory}-{index}")
+        self.assertEqual(labels["last_step_index"], str(step - 1))
+        self.assertEqual(labels["used_claude"], str(claude).lower())
+        self.assertEqual(labels["used_claude_conservative"], str(claude).lower())
+        self.assertEqual(labels["used_non_gemini_model"], str(claude).lower())
+        self.assertEqual(
+            labels["model_enum"],
+            "FIXTURE_" + envelope["model"].upper().replace("-", "_"),
+        )
+        self.assertEqual(str(int(inner["sessionId"])), inner["sessionId"])
+        return cascade, trajectory, inner["sessionId"]
 
     def test_tool_turn_replays_signed_parts_after_restart(self) -> None:
         events = list(antigravity_events(text("the answer is 42"), "{}", "unused", 20))
@@ -115,7 +155,39 @@ class AntigravityTests(unittest.TestCase):
             first["path"].endswith("/v1internal:streamGenerateContent?alt=sse")
         )
         self.assertEqual(first["request"]["project"], "fixture-project")
-        self.assertEqual(first["request"]["requestType"], "agent")
+        identity = self.assert_identity(first, 1, 0)
+        self.assertEqual(identity[2], offline.session_number(session))
+        self.assertEqual(self.assert_identity(provider.requests[1], 2, 1), identity)
+        self.assertEqual(
+            first["headers"]["user-agent"],
+            "antigravity/hub/2.32.1 (aidev_client; os_type=darwin; arch=arm64; cl=1021296516)",
+        )
+        self.assertEqual(
+            first["request"]["request"]["systemInstruction"]["role"], "user"
+        )
+        self.assertNotIn("You are Antigravity", json.dumps(first["request"]["request"]))
+        title = provider.title_requests[0]
+        self.assertEqual(title["model"], offline.GEMINI)
+        self.assertEqual(title["request"]["requestType"], "checkpoint")
+        title_kind, title_id = title["request"]["requestId"].split("/")
+        self.assertEqual(title_kind, "checkpoint")
+        self.assertEqual(str(UUID(title_id)), title_id)
+        self.assertEqual(title["headers"]["user-agent"], first["headers"]["user-agent"])
+        title_inner = title["request"]["request"]
+        self.assertNotIn("tools", title_inner)
+        self.assertNotIn("labels", title_inner)
+        self.assertEqual(
+            title_inner["contents"],
+            [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": '{"task":"session_title","message":"calculate"}'}
+                    ],
+                }
+            ],
+        )
+        self.assertNotIn("You are Antigravity", json.dumps(title_inner))
         declarations = first["request"]["request"]["tools"][0]["functionDeclarations"]
         self.assertIn("python", [tool["name"] for tool in declarations])
         replay = parts(provider.requests[1])
@@ -128,9 +200,12 @@ class AntigravityTests(unittest.TestCase):
         self.assertIn("multiply first", json.dumps(history))
         self.assertIn("the answer is 42", json.dumps(history))
         with app.api(f"/sessions/{session}/context?view=requests") as response:
-            rows = [
-                row for row in json.load(response)["items"] if row["kind"] == "turn"
-            ]
+            all_rows = json.load(response)["items"]
+        [title_row] = [row for row in all_rows if row["kind"] == "title"]
+        self.assertEqual(title_row["provider_profile"], "ag")
+        self.assertEqual(title_row["account_id"], "fixture@example.invalid")
+        self.assertEqual(title_row["model"], offline.GEMINI)
+        rows = [row for row in all_rows if row["kind"] == "turn"]
         final = rows[-1]
         self.assertEqual(final["provider_profile"], "ag")
         self.assertEqual(final["account_id"], "fixture@example.invalid")
@@ -165,6 +240,100 @@ class AntigravityTests(unittest.TestCase):
         ]
         self.assertEqual(replayed, signed)
         self.assertEqual(len(provider.title_requests), 1)
+        self.assertEqual(self.assert_identity(provider.requests[2], 3, 2), identity)
+        self.assertTrue(
+            all(
+                record["request"]["requestType"] == "agent"
+                for record in provider.requests
+            )
+        )
+        other = app.session(name="separate identity")
+        self.turn(app, other)
+        other_identity = self.assert_identity(provider.requests[3], 1, 0)
+        for original, separate in zip(identity, other_identity):
+            self.assertNotEqual(original, separate)
+
+    def proxy_turn(self, app: Albedo, messages: list[dict[str, str]]) -> None:
+        with app.api(
+            "/extensions/proxy/v1/chat/completions",
+            {"model": "ag", "messages": messages, "max_tokens": 100},
+        ) as response:
+            self.assertEqual(
+                json.load(response)["choices"][0]["message"]["content"], "42"
+            )
+
+    def test_counter_survives_concurrent_sends_shorter_history_and_restart(
+        self,
+    ) -> None:
+        app, provider = self.start([text("42")], model=offline.GEMINI)
+        app.write_extensions({"quota": {"enabled": False}, "enabled": {"proxy": True}})
+        with app.api("/extensions/proxy/v1/models") as response:
+            response.read()
+        opening = [{"role": "user", "content": "one shared proxy conversation"}]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda _: self.proxy_turn(app, opening), range(8)))
+        self.assertEqual(len(provider.requests), 8)
+        seen = []
+        for record in provider.requests:
+            label = record["request"]["request"]["labels"]["request_id"]
+            index = int(label.rsplit("-", 1)[1])
+            seen.append(index)
+            self.assert_identity(record, 1, index)
+        self.assertEqual(sorted(seen), list(range(8)))
+        identity = self.assert_identity(provider.requests[0], 1, seen[0])
+        self.proxy_turn(
+            app,
+            opening
+            + [
+                {"role": "assistant", "content": "42"},
+                {"role": "user", "content": "again"},
+            ],
+        )
+        self.assertEqual(self.assert_identity(provider.requests[-1], 2, 8), identity)
+        self.proxy_turn(app, opening)
+        self.assertEqual(self.assert_identity(provider.requests[-1], 1, 9), identity)
+        app.restart()
+        self.proxy_turn(app, opening)
+        self.assertEqual(self.assert_identity(provider.requests[-1], 1, 10), identity)
+
+    def test_exhausted_counter_refuses_without_sending_or_resetting(self) -> None:
+        app, provider = self.start([text("42")])
+        session = app.session(name="counter exhaustion")
+        self.turn(app, session)
+        maximum = (1 << 63) - 1
+        with sqlite3.connect(app.home / "albedo.sqlite") as db:
+            db.execute(
+                "UPDATE antigravity_request_state SET next_request=? WHERE session=?",
+                (maximum, session),
+            )
+        for restart in (False, True):
+            if restart:
+                app.restart()
+            app.prompt(session, "the exhausted counter must not send").close()
+            state = app.idle(session)
+            self.assertIn("request counter is invalid or exhausted", json.dumps(state))
+            self.assertEqual(len(provider.requests), 1)
+        with closing(
+            sqlite3.connect(f"file:{app.home / 'albedo.sqlite'}?mode=ro", uri=True)
+        ) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT next_request,typeof(next_request) FROM antigravity_request_state WHERE session=?",
+                    (session,),
+                ).fetchone(),
+                (maximum, "integer"),
+            )
+        app.delete_tree(session)
+        with closing(
+            sqlite3.connect(f"file:{app.home / 'albedo.sqlite'}?mode=ro", uri=True)
+        ) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM antigravity_request_state WHERE session=?",
+                    (session,),
+                ).fetchone(),
+                (0,),
+            )
 
     def session_name(self, app: Albedo, session: str) -> str:
         with app.api(f"/sessions/{session}?tail=0") as response:
@@ -202,6 +371,23 @@ class AntigravityTests(unittest.TestCase):
             )
         )
         self.assertEqual(retry["authorization"], first["authorization"])
+        self.assert_identity(first, 3, 2, claude=True)
+        self.assert_identity(retry, 3, 3, claude=True)
+        self.assertEqual(retry["request"]["requestId"], first["request"]["requestId"])
+        first_labels = first["request"]["request"]["labels"]
+        retry_labels = retry["request"]["request"]["labels"]
+        self.assertEqual(
+            {key: value for key, value in first_labels.items() if key != "request_id"},
+            {key: value for key, value in retry_labels.items() if key != "request_id"},
+        )
+
+    def test_unknown_version_omits_the_reference_build(self) -> None:
+        app, provider = self.start([text("42")], version="9.8.7")
+        self.turn(app, app.session(name="version override"))
+        self.assertEqual(
+            provider.requests[0]["headers"]["user-agent"],
+            "antigravity/hub/9.8.7 (aidev_client; os_type=darwin; arch=arm64)",
+        )
 
     def test_same_variant_signature_refusal_does_not_resend(self) -> None:
         app, provider = self.start(
@@ -265,6 +451,8 @@ class AntigravityTests(unittest.TestCase):
         app, provider = self.start([failure, text("recovered")])
         self.turn(app, app.session(name="no account mark"))
         self.assertGreaterEqual(len(provider.requests), 2)
+        for index, record in enumerate(provider.requests):
+            self.assert_identity(record, 1, index, claude=True)
         account = self.saved_account(app)
         self.assertNotIn("limitedMeters", account)
         self.assertNotIn("limitedUntil", account)

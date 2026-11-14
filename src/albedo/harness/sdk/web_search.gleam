@@ -2,6 +2,7 @@
 //// sign-in. The `web-search` extension ranks the providers and falls
 //// through them in the user's order.
 
+import albedo/daemon/store
 import albedo/harness/sdk/settings
 import albedo/openai_api
 import albedo/openai_api/stream
@@ -29,6 +30,7 @@ pub type Query {
     limit: Int,
     /// The asking session, for providers that keep an account per session.
     session: String,
+    ledger: store.Store,
   )
 }
 

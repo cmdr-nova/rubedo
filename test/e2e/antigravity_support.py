@@ -146,7 +146,7 @@ def prepare(app: Albedo, provider: Provider) -> None:
     (app.home / "antigravity.json").write_text(
         json.dumps(
             {
-                "version": "2.16.0",
+                "version": "2.32.1",
                 "models": [
                     {
                         "id": name,
@@ -154,6 +154,7 @@ def prepare(app: Albedo, provider: Provider) -> None:
                         "context": 200000,
                         "output": 8192,
                         "images": True,
+                        "modelEnum": "FIXTURE_" + name.upper().replace("-", "_"),
                     }
                     for name in [GEMINI, CLAUDE + "-low", CLAUDE + "-high"]
                 ],
@@ -161,6 +162,13 @@ def prepare(app: Albedo, provider: Provider) -> None:
             }
         )
     )
+
+
+def session_number(seed: str) -> str:
+    value = 0xCBF29CE484222325
+    for byte in seed.encode():
+        value = ((value ^ byte) * 0x100000001B3) & ((1 << 64) - 1)
+    return str(value if value < (1 << 63) else value - (1 << 64))
 
 
 def limit_response(details: object) -> Reply:

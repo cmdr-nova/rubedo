@@ -4,8 +4,8 @@
 //// session numbers and UUIDs, and stored credential fields all leave the
 //// daemon as text. A change of hex case, padding or bit layout would break a
 //// stored row or an upstream cache without failing a scenario, so each value
-//// here is pinned to the output albedo has always produced. The seeds cover
-//// empty input, Unicode text and digests that begin with a zero byte.
+//// here is pinned to an expected encoding. The seeds cover empty input, Unicode
+//// text, leading zero bytes, and signed 64-bit overflow.
 
 import albedo/harness/extensions/antigravity/wire as antigravity_wire
 import albedo/harness/extensions/proxy/extension as proxy
@@ -136,15 +136,16 @@ pub fn seeded_uuid_keeps_the_version_and_variant_layout_test() -> Nil {
   |> should.equal("00f05cfe-cece-41c3-9532-119ada1dc2c8")
 }
 
-pub fn antigravity_session_number_drops_the_sign_bit_test() -> Nil {
-  // seed-0's digest starts with its top bit set; seed-93's with a zero byte.
+pub fn antigravity_session_number_matches_signed_fnv1a64_test() -> Nil {
+  antigravity_wire.session_number("hello world")
+  |> should.equal("8618312879776256743")
   antigravity_wire.session_number("seed-0")
-  |> should.equal("-1080126587633258980")
+  |> should.equal("-3293997480711204455")
   antigravity_wire.session_number(zero_sha256)
-  |> should.equal("-67656243871617475")
-  antigravity_wire.session_number("") |> should.equal("-7183457195969485844")
+  |> should.equal("-9217408853894395433")
+  antigravity_wire.session_number("") |> should.equal("-3750763034362895579")
   antigravity_wire.session_number(unicode)
-  |> should.equal("-4729232641454592212")
+  |> should.equal("-8847811134071694416")
 }
 
 pub fn random_ids_have_their_length_and_alphabet_test() -> Nil {

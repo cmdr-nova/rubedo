@@ -3,11 +3,14 @@
 //// transport, so history, projection, and tools stay provider-neutral.
 
 import albedo/clock
+import albedo/daemon/store
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
+import albedo/harness/extensions/antigravity/counter
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/search as antigravity_search
 import albedo/harness/extensions/antigravity/stream
+import albedo/harness/extensions/antigravity/transfer
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
@@ -45,6 +48,8 @@ pub fn extension() -> extension.Extension {
     "Google Antigravity OAuth for Gemini 3 and Claude through Cloud Code Assist, with session-sticky multi-account selection that moves past rate limits and spent quotas",
     [],
     [
+      extension.CleanPlugin(counter.clean),
+      extension.TransferPlugin(transfer.adapter()),
       extension.LoginPlugin(login(google)),
       extension.ModelsPlugin(catalog.catalog()),
       extension.ModelProviderPlugin(extension.ModelProvider(
@@ -59,7 +64,7 @@ pub fn extension() -> extension.Extension {
       )),
       extension.SettingsPlugin(settings.declaration(search_settings())),
     ],
-    extension.no_initialise,
+    counter.initialise,
   )
 }
 
@@ -142,6 +147,7 @@ fn resolve(
     Some(meter),
   ))
   upstream(
+    context.ledger,
     context.home,
     access,
     context.session,
@@ -168,6 +174,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       |> list.find(string.starts_with(_, "gemini"))
       |> result.replace_error("Antigravity lists no Gemini model")
   })
+  use reservation <- result.try(counter.reserve(query.ledger, query.session))
   antigravity_search.run(
     wire.Context(
       access.access.token,
@@ -175,6 +182,9 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       query.session,
       catalog.model(home, model, Some("low")),
       user_agent(home),
+      clock.system_ms(),
+      reservation.index,
+      reservation.trajectory,
     ),
     query,
   )
@@ -195,6 +205,7 @@ fn connect(
 
 /// Streams on `access`, and on sibling Google accounts when it hits a limit.
 fn upstream(
+  ledger: store.Store,
   home: String,
   access: Connection,
   session: String,
@@ -223,10 +234,23 @@ fn upstream(
             session,
             resolved_model,
             user_agent,
+            clock.system_ms(),
+            0,
+            "",
           )
         let send = fn(replay) {
+          use reservation <- result.try(case request.options.purpose {
+            types.SessionTitle -> Ok(counter.Reservation("", 0))
+            types.GeneralRequest ->
+              counter.reserve(ledger, session)
+              |> result.map_error(types.InvalidRequest)
+          })
           use exchange <- result.try(wire.encode_with(
-            context,
+            wire.Context(
+              ..context,
+              request_index: reservation.index,
+              trajectory: reservation.trajectory,
+            ),
             request,
             [],
             replay,

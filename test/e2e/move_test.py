@@ -238,6 +238,33 @@ class MoveTests(unittest.TestCase):
                 "SELECT count(*) FROM transfers WHERE id=?", (transfer,)
             ).fetchone()[0]
 
+    def test_move_keeps_provider_request_counters_local(self):
+        session = self.session()
+        trajectory = operation_id()
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
+            db.execute(
+                "INSERT INTO antigravity_request_state(session,trajectory,next_request) VALUES(?,?,17)",
+                (session, trajectory),
+            )
+        transfer = operation_id()
+        self.move(session, transfer, f"vassago:{self.destination}")
+        moved = self.settled(transfer)
+        self.assertEqual(moved["state"], "checklist", moved)
+        for home, expected in [
+            (self.app.home, [(trajectory, 17)]),
+            (self.target.home, []),
+        ]:
+            with closing(
+                sqlite3.connect(f"file:{home / 'albedo.sqlite'}?mode=ro", uri=True)
+            ) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT trajectory,next_request FROM antigravity_request_state WHERE session=?",
+                        (session,),
+                    ).fetchall(),
+                    expected,
+                )
+
     def test_a_session_moves_and_the_source_copy_refuses_input(self):
         session = self.session()
         target = f"vassago:{self.destination}"

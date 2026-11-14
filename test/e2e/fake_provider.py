@@ -178,7 +178,10 @@ def _provider_server(port: int = 0):
                     self.send_error(404)
                 return provider
 
-        _server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        class Server(http.server.ThreadingHTTPServer):
+            request_queue_size = 128
+
+        _server = Server(("127.0.0.1", port), Handler)
         _server.daemon_threads = True
         threading.Thread(target=_server.serve_forever, daemon=True).start()
     return _server

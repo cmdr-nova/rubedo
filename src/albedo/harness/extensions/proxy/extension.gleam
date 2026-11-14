@@ -360,8 +360,8 @@ fn respond(status: Int, value: Json) -> response.Response(mist.ResponseData) {
   ))
 }
 
-/// Names one client conversation for upstream identity without storing it:
 /// `proxy-` and the first 12 bytes of the seed's SHA-256 as lowercase hex.
+/// providers may key small metadata on this id, not history
 pub fn conversation(seed: String) -> String {
   let assert <<head:bytes-size(12), _:bytes>> = digest.sha256(<<seed:utf8>>)
   "proxy-" <> digest.hex(head)

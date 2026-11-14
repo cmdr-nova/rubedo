@@ -2,6 +2,7 @@
 // that a loopback provider cannot exercise under the fixed AWS host policy.
 
 import albedo/daemon/session_provider
+import albedo/daemon/store
 import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
@@ -171,8 +172,10 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
         _ -> Error(Nil)
       }
     })
+  let assert Ok(ledger) = store.start(":memory:", "")
   let assert Some(Ok(upstream)) =
     provider.resolve(harness.ModelContext(
+      ledger,
       home,
       "fixture-session",
       profile,
@@ -183,6 +186,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
       False,
       None,
     ))
+  store.close(ledger)
   upstream
 }
 

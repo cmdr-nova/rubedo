@@ -2,6 +2,7 @@
 //// search: the user's preferred provider from the `/web-search` page
 //// searches, and only when it fails does the query fall back to the next.
 
+import albedo/daemon/store
 import albedo/harness/extensions/web_search/order
 import albedo/harness/extensions/web_search/service
 import albedo/harness/sdk/client_api
@@ -27,7 +28,7 @@ pub fn extension() -> extension.Extension {
     [
       extension.ToolPlugin(instructions, [], ["web_search"], [
         #("web_search", fn(context: host.Context, method, args) {
-          handle(context.searches, context.session, method, args)
+          handle(context.store, context.searches, context.session, method, args)
         }),
       ]),
       extension.CommandPlugin([
@@ -60,6 +61,7 @@ const instructions =
   "await web_search(query, limit=8) searches the web. It returns a record with answer (a written answer, possibly empty) and sources, each with title, url, snippet, and published; printing it shows both. Use it for anything that may have changed since you were trained: releases, docs, changelogs, errors other people hit. It is the way to search the web; use an MCP server for it only when asked or for what web_search does not do, such as reading a known page. Independent queries run together: await parallel(web_search(a), web_search(b))."
 
 fn handle(
+  ledger: store.Store,
   providers: List(web_search.Provider),
   session: String,
   method: String,
@@ -74,7 +76,7 @@ fn handle(
           let decoder = {
             use text <- decode.field("query", decode.string)
             use limit <- decode.optional_field("limit", 8, decode.int)
-            decode.success(web_search.Query(text, limit, session))
+            decode.success(web_search.Query(text, limit, session, ledger))
           }
           use query <- result.try(
             rpc.args(args, decoder, #(
