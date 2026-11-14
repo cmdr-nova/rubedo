@@ -3,8 +3,9 @@
 %% all use it, so it lives outside each of them. Each table's payload contract
 %% belongs to its own module: albedo_mailbox carries the call that tells a
 %% session its inbox changed, albedo_commands carries session state operations,
-%% albedo_model_lists carries cached model lists and albedo_sdk_once carries
-%% the process that holds a single-flight claim.
+%% sdk/model_lists' albedo_model_lists table carries cached model lists and
+%% sdk/once's albedo_sdk_once table carries the process that holds a
+%% single-flight claim.
 -module(albedo_registry).
 -export([register/3, forget/2, lookup/2, call/6, claim/3, release/3]).
 

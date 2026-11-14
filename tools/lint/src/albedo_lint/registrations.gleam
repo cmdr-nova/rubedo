@@ -117,21 +117,21 @@ pub const reviewed = [
   ),
   Allowed(
     sdk
-    <> "albedo_model_lists.erl",
+    <> "model_lists.gleam",
     "albedo_registry:register",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
     sdk
-    <> "albedo_model_lists.erl",
+    <> "model_lists.gleam",
     "albedo_registry:lookup",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
     sdk
-    <> "albedo_model_lists.erl",
+    <> "model_lists.gleam",
     "albedo_registry:forget",
     Cache,
     "drops a model list before a forced refetch",
