@@ -2,12 +2,16 @@
 //// requests become albedo's request types, and turns and stream events
 //// become completion objects and chunks.
 
+import albedo/harness/sdk/bytes
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/image
+import albedo/harness/sdk/log
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
+import albedo/harness/sdk/zlib
 import albedo/openai_api/replay
 import albedo/openai_api/types
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
@@ -140,8 +144,16 @@ pub fn request_decoder() -> decode.Decoder(
   decode_request()
 }
 
-@external(erlang, "albedo_proxy", "log_unknown_fields")
-fn log_unknown_fields(fields: List(String)) -> Nil
+fn log_unknown_fields(fields: List(String)) -> Nil {
+  case fields {
+    [] -> Nil
+    _ ->
+      log.debug(
+        "proxy ignored request fields: "
+        <> string.inspect(list.map(fields, bit_array.from_string)),
+      )
+  }
+}
 
 fn decode_request() -> decode.Decoder(
   #(
@@ -908,8 +920,19 @@ pub fn id(seed: Int) -> String {
   "chatcmpl-" <> int.to_base36(seed)
 }
 
-@external(erlang, "albedo_proxy", "pack")
-fn pack(json: String) -> String
+/// The largest provider state a tool-call id may inflate to.
+const max_state_bytes = 4_194_304
 
-@external(erlang, "albedo_proxy", "unpack")
-fn unpack(state: String) -> Result(BitArray, Nil)
+/// Provider state made safe for a tool-call id: `[A-Za-z0-9_-]` only.
+fn pack(json: String) -> String {
+  bit_array.from_string(json)
+  |> zlib.compress
+  |> bit_array.base64_url_encode(False)
+}
+
+/// The state `pack` carried. A client that truncated or rewrote the id fails
+/// the stream checksum and gets the portable path.
+fn unpack(state: String) -> Result(BitArray, Nil) {
+  use compressed <- result.try(bytes.base64_url_decode(state))
+  zlib.inflate(compressed, max_state_bytes)
+}

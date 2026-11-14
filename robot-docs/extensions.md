@@ -174,6 +174,11 @@ The SDK also provides these helpers.
   range reads close descriptors on every outcome. `with_lock` serializes a
   complete cache update within this daemon; it is separate from credential
   transactions and does not coordinate other OS processes.
+- [`sdk/credential_store`](../src/albedo/harness/sdk/credential_store.gleam):
+  `creds.json` reads, private atomic writes, the saved account sections, and
+  cache file age. Hold the settings lock from
+  [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) across
+  a read and the write that depends on it.
 - [`sdk/file_status`](../src/albedo/harness/sdk/file_status.gleam): The kind,
   size, and permission bits of a path without following a final symbolic link,
   for checks that a secret file is private before reading it.
@@ -185,8 +190,14 @@ The SDK also provides these helpers.
   external term format for caches and fingerprints that earlier daemons wrote.
   `decode_safe` refuses bytes that would create unknown atoms or functions. Use
   JSON for new persisted data.
-- [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warnings for the daemon's
-  log. Never include secrets or tokens.
+- [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warning and debug messages
+  for the daemon's log. Never include secrets or tokens.
+- [`sdk/process_flag`](../src/albedo/harness/sdk/process_flag.gleam): Flags in
+  the calling process's dictionary that last as long as that process. Use a key
+  type your module owns.
+- [`sdk/zlib`](../src/albedo/harness/sdk/zlib.gleam): zlib compression and
+  inflation bounded by a caller's byte limit. A damaged stream or checksum
+  mismatch is an error.
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as `albedo_priv:dir` pinned it at boot. A
   failed read names the path and the file error.
