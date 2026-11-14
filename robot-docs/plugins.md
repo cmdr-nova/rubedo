@@ -34,8 +34,10 @@ responsibility.
 
 [`host.Context`](../src/albedo/harness/sdk/host.gleam) supplies the store,
 session ID, workspace, and the loaded search, worktree, and image generation
-providers to kernel host routes. Its `progress` and `read_shell_output`
-callbacks are bound to that session.
+providers to kernel host routes. Its `followers` are every declared extension's
+`FollowPlugin` callbacks, enabled or quarantined or not. Pass them to core
+changes that take them, such as `worktree.remove`. Its `progress` and
+`read_shell_output` callbacks are bound to that session.
 [`kernels.kernel_routes`](../src/albedo/harness/runtime/kernels.gleam) builds it
 from the same loaded `Cached` snapshot as the route composition. Reloads replace
 the callback for later calls. Calls already running keep their captured context,
@@ -75,13 +77,44 @@ the startup wait passed to `worker.start`.
 ## Daemon contributions
 
 The same `Plugin` type declares provider and model catalogs, login, services,
-startup, migrations, settings, cleanup, and state transfer. `ServicePlugin`
-defines an admission policy and a body limit for its routes. `MigrationPlugin`
-distinguishes schema migrations from data migrations. `CleanPlugin` runs for
-installed extensions when a session is deleted, including extensions that are
-disabled. See [extension.gleam](../src/albedo/harness/sdk/extension.gleam). The
-kernel's own tables, startup reconciliation, and session cleanup are not
-plugins. The [runtime owns them](kernel.md#ownership).
+startup, migrations, settings, cleanup, state transfer, history and worktree
+following, and scheduled prompts. `ServicePlugin` defines an admission policy
+and a body limit for its routes. `MigrationPlugin` distinguishes schema
+migrations from data migrations. `CleanPlugin` runs for installed extensions
+when a session is deleted, including extensions that are disabled. See
+[extension.gleam](../src/albedo/harness/sdk/extension.gleam). The kernel's own
+tables, startup reconciliation, and session cleanup are not plugins. The
+[runtime owns them](kernel.md#ownership).
+
+`FollowPlugin` keeps an extension's rows in step with core changes that its rows
+depend on. Its callback receives a
+[`follow.Change`](../src/albedo/harness/sdk/follow.gleam) and the connection of
+the transaction that makes the change. An error rolls that change back. Every
+declared extension's follower runs in registry order, enabled for the session or
+not, and quarantined or not. A quarantined extension's tables can still hold
+rows that must follow the change. Skip when your tables do not exist, and ignore
+the changes your extension keeps nothing for. Core reads the list with
+`runtime.followers`.
+
+- `Forked` follows a fork or a rewind's archive copy, after the prefix is
+  copied. See [`history.fork_in`](../src/albedo/daemon/history.gleam).
+- `Truncated` follows a rewind, after the transcript tail is deleted. See
+  [`history.remove_tail`](../src/albedo/daemon/history.gleam).
+- `WorktreeRemoved` follows worktree removal, after the checkout is deleted and
+  before its record is. See
+  [`worktree.remove`](../src/albedo/harness/worktree.gleam).
+
+`lcm-memory` follows forks and truncations for the LCM graph. `work` follows
+worktree removal for the work ledger.
+
+`SchedulePlugin` contributes a `due` callback that returns the scheduled prompts
+due at a given time as
+[`extension.Due`](../src/albedo/harness/sdk/extension.gleam) values. The
+registry's dispatcher calls every declared extension's callback on its tick,
+quarantined ones included, and posts each prompt. The extension owns the timing
+and repetition. Each `Due` carries an `advance` callback that runs in the
+posting transaction and returns False when another tick already advanced the
+occurrence. See [inbox rows](inbox.md#rows).
 
 Startup callbacks run after the schema transaction commits. The host does not
 roll back an earlier successful startup if a later startup or dependency check
@@ -190,3 +223,7 @@ not authorize requests or validate submitted domain values.
 - [Commands](commands.md)
 - [Settings](settings.md)
 - [The detached kernel](kernel.md)
+- [Sessions](sessions.md)
+- [Inbox](inbox.md)
+- [Worktrees](worktrees.md)
+- [Compaction](compaction.md)

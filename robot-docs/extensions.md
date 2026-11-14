@@ -91,6 +91,8 @@ The existing SDK modules are:
   argument decoding.
 - [`sdk/command`](../src/albedo/harness/sdk/command.gleam): Session command
   declarations and state operations.
+- [`sdk/follow`](../src/albedo/harness/sdk/follow.gleam): Core history and
+  worktree changes that `FollowPlugin` callbacks receive.
 - [`sdk/hook`](../src/albedo/harness/sdk/hook.gleam): Turn and tool hook events
   and verdicts.
 - [`sdk/tool`](../src/albedo/harness/sdk/tool.gleam): Retrieval tool schemas,

@@ -3,6 +3,7 @@ import albedo/harness/extensions/worktrees/transfer
 import albedo/harness/location
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/worktree
@@ -26,6 +27,7 @@ pub fn extension() -> extension.Extension {
           handle(
             context.store,
             context.worktrees,
+            context.followers,
             context.session,
             method,
             args,
@@ -65,6 +67,7 @@ fn context(wt: worktree.Worktree) -> String {
 fn handle(
   db: store.Store,
   providers: List(worktree.Provider),
+  followers: List(follow.Follower),
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -72,7 +75,9 @@ fn handle(
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(db, providers, session, method, args) },
+    fn(method, args) {
+      dispatch(db, providers, followers, session, method, args)
+    },
     fn(message) { #("worktree", message) },
   )
 }
@@ -80,6 +85,7 @@ fn handle(
 fn dispatch(
   db: store.Store,
   providers: List(worktree.Provider),
+  followers: List(follow.Follower),
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -155,7 +161,7 @@ fn dispatch(
         "worktrees.remove takes a target string, an optional force bool, and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.remove(db, providers, origin, target, force)
+      worktree.remove(db, providers, followers, origin, target, force)
       |> result.map(json.bool)
     }
     _ -> Error("unknown host operation")

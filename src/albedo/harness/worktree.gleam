@@ -1,8 +1,8 @@
 import albedo/clock
 import albedo/daemon/bus
 import albedo/daemon/store
-import albedo/harness/extensions/work/ledger as work_ledger
 import albedo/harness/location
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/bool
@@ -382,9 +382,12 @@ pub fn list(
   }
 }
 
+/// Every declared extension's `follow.WorktreeRemoved` runs in the transaction
+/// that deletes the worktree's record, after its checkout is gone.
 pub fn remove(
   ledger: store.Store,
   providers: List(Provider),
+  followers: List(follow.Follower),
   cwd: String,
   target: String,
   force: Bool,
@@ -430,11 +433,10 @@ pub fn remove(
   use _ <- result.try(
     store.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use _ <- result.try(work_ledger.reattribute_workspace(
+        use _ <- result.try(follow.apply(
+          followers,
           db,
-          wt.workspace,
-          wt.path,
-          wt.origin,
+          follow.WorktreeRemoved(wt.workspace, wt.path, wt.origin),
         ))
         store.run(db, "DELETE FROM worktrees WHERE id=?", [sqlight.text(wt.id)])
       })

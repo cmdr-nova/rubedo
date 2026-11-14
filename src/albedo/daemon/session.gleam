@@ -3505,6 +3505,7 @@ fn finish_idle_work(
           case
             history.rewind(
               runtime.ledger(state.host),
+              runtime.followers(state.host),
               state.info.id,
               archive_id,
               checkpoint,

@@ -73,9 +73,15 @@ deleting the conversation.
 
 ## History and recovery
 
-The actor exposes `rewind` and history capture operations. Turn completion and
-salvage have separate paths in
-[`session.gleam`](../src/albedo/daemon/session.gleam) and
+The actor exposes `rewind` and history capture operations.
+[`history.gleam`](../src/albedo/daemon/history.gleam) owns durable forks and
+rewinds. Each runs in one store transaction. Extensions that index transcript
+rows by position follow a fork or a cut through
+[`FollowPlugin`](plugins.md#daemon-contributions) inside that transaction. A
+follower's error rolls back the fork or rewind. Callers pass
+`runtime.followers`, which holds every declared extension's followers, enabled
+for the session or not, and quarantined or not. Turn completion and salvage have
+separate paths in [`session.gleam`](../src/albedo/daemon/session.gleam) and
 [`session_salvage.gleam`](../src/albedo/daemon/session_salvage.gleam).
 Persistence and recovery can fail, so callers must handle the returned results
 rather than infer success from a requested transition.
@@ -115,3 +121,4 @@ title only within the captured input boundary. See [commands](commands.md).
 - [Durable operation admission](operations.md)
 - [Inbox](inbox.md)
 - [ACP adapter](acp.md)
+- [Plugins](plugins.md)

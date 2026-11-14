@@ -9,6 +9,7 @@ import albedo/harness/context_limits
 import albedo/harness/kernel as python
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/imagegen
@@ -551,6 +552,15 @@ pub type Plugin {
   /// given the home and the endpoint. Key accounts read them as environment
   /// accounts.
   KeyEnvironmentPlugin(names: fn(String, String) -> List(String))
+  /// Keeps this extension's rows in step with core history forks and
+  /// truncations and with worktree removal, inside the transaction that makes
+  /// the change. Every declared extension's runs, enabled or not and
+  /// quarantined or not.
+  FollowPlugin(follow: follow.Follower)
+  /// Scheduled prompts this extension keeps. The registry's dispatcher asks
+  /// every declared extension's `due`, quarantined ones included, on each
+  /// tick and delivers what it returns. The extension owns its rows, timing, and repetition.
+  SchedulePlugin(due: fn(store.Store, Int) -> Result(List(Due), String))
 }
 
 /// What a provider extension decides about a model on one of its saved
@@ -565,6 +575,23 @@ pub type ProfileModel {
     /// The error is the message a model switch is refused with.
     replay: fn(profiles.Provider, String, List(types.Input)) ->
       Result(Nil, String),
+  )
+}
+
+/// One due occurrence of a scheduled prompt for `session`. `id` and `kind`
+/// label the posted prompt. `next_at` is the occurrence's due time in seconds.
+/// `advance(connection, now)` consumes this occurrence in the caller's
+/// transaction: it moves a repeating schedule to its next time or removes a
+/// one-time schedule. It returns False when another caller already advanced
+/// or changed the occurrence.
+pub type Due {
+  Due(
+    id: Int,
+    session: String,
+    kind: String,
+    prompt: String,
+    next_at: Int,
+    advance: fn(sqlight.Connection, Int) -> Result(Bool, String),
   )
 }
 
@@ -1116,6 +1143,30 @@ pub fn key_environments(
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       KeyEnvironmentPlugin(names) -> Ok(names)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The history and workspace followers of `installed`, in its order. The
+/// runtime passes every declared extension, quarantined ones included.
+pub fn followers(installed: List(Extension)) -> List(follow.Follower) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      FollowPlugin(value) -> Ok(value)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The due-schedule readers of `installed`, in its order. The runtime passes
+/// every declared extension, quarantined ones included.
+pub fn schedules(
+  installed: List(Extension),
+) -> List(fn(store.Store, Int) -> Result(List(Due), String)) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      SchedulePlugin(due) -> Ok(due)
       _ -> Error(Nil)
     }
   })

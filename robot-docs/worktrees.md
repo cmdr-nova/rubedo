@@ -35,8 +35,11 @@ the matching records.
 
 `worktree.remove` refuses the main checkout and paths outside the managed base.
 Without `force`, it refuses a worktree occupied by a running session. Removal
-deletes the checkout and reattributes work-ledger entries before deleting the
-record. Closing an agent does not automatically delete its worktree. See
+deletes the checkout, then runs every declared extension's `WorktreeRemoved`
+[follower](plugins.md#daemon-contributions) in the transaction that deletes the
+record. Route callers pass `context.followers`. The work extension's follower
+moves work-ledger entries to the origin checkout. Closing an agent does not
+automatically delete its worktree. See
 [`remove`](../src/albedo/harness/worktree.gleam) and the
 [extension instructions](../src/albedo/harness/extensions/worktrees/extension.gleam).
 
@@ -61,3 +64,4 @@ locations and links.
 - [Change guidance](contributing.md)
 - [Agents](agent-sessions.md)
 - [Files extension](files.md)
+- [Plugins](plugins.md)

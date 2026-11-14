@@ -2,6 +2,7 @@
 
 import albedo/clock
 import albedo/daemon/store
+import albedo/harness/sdk/follow
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -160,11 +161,25 @@ pub fn child_nodes(
   )
 }
 
+/// Keep the graph in step with a forked or truncated transcript.
+pub fn follow(
+  db: sqlight.Connection,
+  change: follow.Change,
+) -> Result(Nil, String) {
+  case change {
+    follow.Forked(source, branch, checkpoint, source_seqs) ->
+      inherit_fork_prefix(db, source, branch, checkpoint, source_seqs)
+    follow.Truncated(session, keep_through) ->
+      truncate(db, session, keep_through)
+    follow.WorktreeRemoved(..) -> Ok(Nil)
+  }
+}
+
 /// Copy only summary nodes whose complete source span survives a transcript
 /// fork. The fork transaction owns this connection, so either transcript and
 /// remapped graph both commit or neither does. A node crossing the checkpoint
 /// is omitted; its complete children can still become the branch frontier.
-pub fn inherit_fork_prefix(
+fn inherit_fork_prefix(
   db: sqlight.Connection,
   source: String,
   branch: String,
@@ -306,7 +321,7 @@ fn mapped(mapping: Dict(Int, Int), original: Int) -> Result(Int, String) {
 /// their edges, once the transcript rows after it are gone. Complete children
 /// of a dropped parent stay and become the frontier again, as in a fork, and
 /// the cursor falls back to the last row a surviving leaf covers.
-pub fn truncate(
+fn truncate(
   db: sqlight.Connection,
   session: String,
   keep_through: Int,

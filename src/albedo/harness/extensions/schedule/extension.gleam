@@ -9,6 +9,7 @@ import albedo/harness/sdk/service as http_service
 import gleam/http
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -45,6 +46,7 @@ pub fn extension() -> extension.Extension {
       extension.CleanPlugin(fn(db, session) {
         store.forget_session(db, ["schedules"], session)
       }),
+      extension.SchedulePlugin(due),
       extension.ManagedPlugin(fn(db, session, _) {
         Ok(
           extension.Managed(..extension.empty(), commands: [
@@ -55,6 +57,22 @@ pub fn extension() -> extension.Extension {
     ],
     ledger.initialise,
   )
+}
+
+/// The registry's dispatcher delivers each due occurrence and advances it
+/// through the job it came from.
+fn due(db: store.Store, time: Int) -> Result(List(extension.Due), String) {
+  use jobs <- result.map(ledger.due(db, time))
+  list.map(jobs, fn(job) {
+    extension.Due(
+      job.id,
+      job.session,
+      job.kind,
+      job.prompt,
+      job.next_at,
+      fn(connection, now) { ledger.advance_in(connection, job, now) },
+    )
+  })
 }
 
 fn command(db: store.Store, session: String) -> command.Command {

@@ -594,6 +594,7 @@ fn resolve_choices(
           runtime.installed(state.host),
           runtime.quarantined(state.host),
           runtime.base_defaults(state.host),
+          runtime.followers(state.host),
         ),
         state.info.id,
       ))

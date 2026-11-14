@@ -594,6 +594,8 @@ pub fn summaries(
             extension.QuotaPlugin(_) -> "quota"
             extension.ProfileModelPlugin(_) -> "profile_model"
             extension.KeyEnvironmentPlugin(_) -> "key_environment"
+            extension.FollowPlugin(_) -> "follow"
+            extension.SchedulePlugin(_) -> "schedule"
           }
         }),
         None,

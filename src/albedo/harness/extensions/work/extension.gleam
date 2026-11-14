@@ -5,6 +5,7 @@ import albedo/harness/extensions/work/rpc
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/service as http_service
 import gleam/http
@@ -65,6 +66,13 @@ pub fn extension() -> harness_extension.Extension {
       )),
       harness_extension.CleanPlugin(fn(db, session) {
         store.forget_session(db, ["work"], session)
+      }),
+      harness_extension.FollowPlugin(fn(db, change) {
+        case change {
+          follow.WorktreeRemoved(workspace, path, origin) ->
+            work.reattribute_workspace(db, workspace, path, origin)
+          follow.Forked(..) | follow.Truncated(..) -> Ok(Nil)
+        }
       }),
       harness_extension.ToolPlugin(
         "Humans and agents share this revision-checked work ledger; every call is async. await work.list(after=0, limit=50), work.get(id), work.create(title, notes=\"\", parent=None), work.update(id, revision=, title=, notes=, status=), and work.delete(id, revision=) return item records: item.id and item[\"id\"] both work, and so do revision, status, title, notes, and parent. Status is open, active, blocked, done, or cancelled. Pass the revision you last read; a stale one raises WorkError, so get the item again. Keep execution status separate from work status. People manage the same ledger with /work, and their changes reach you as notes.",

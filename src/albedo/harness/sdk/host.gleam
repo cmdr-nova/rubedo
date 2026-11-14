@@ -1,6 +1,7 @@
 //// Dependencies captured from the active composition for one kernel's RPC routes.
 
 import albedo/daemon/store
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
@@ -16,6 +17,9 @@ pub type Context {
     searches: List(web_search.Provider),
     worktrees: List(worktree.Provider),
     imagegens: List(imagegen.Provider),
+    /// Every declared extension's followers, quarantined ones included, for
+    /// routes that change what they follow, such as removing a worktree.
+    followers: List(follow.Follower),
     /// Publish progress for this session without starting a turn.
     progress: fn(String) -> Nil,
     /// Read bounded shell output belonging to this session.

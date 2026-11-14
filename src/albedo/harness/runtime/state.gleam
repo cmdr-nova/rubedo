@@ -11,6 +11,7 @@ import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/follow
 import albedo/openai_api/types
 import albedo/shared.{type Shared}
 import gleam/dict.{type Dict}
@@ -39,6 +40,15 @@ pub type Installed {
     default_enabled: List(String),
     /// Installed extensions the daemon will not run, with their reasons.
     quarantined: List(extension.Quarantined),
+    /// The history and workspace followers of every declared extension,
+    /// quarantined ones included. Each skips when its tables do not exist, so
+    /// a quarantined extension's rows still follow forks, rewinds, and
+    /// worktree removal.
+    followers: List(follow.Follower),
+    /// The due-schedule readers of every declared extension, quarantined ones
+    /// included, so saved schedules keep firing as they did when the registry
+    /// read the ledger itself.
+    schedules: List(fn(store.Store, Int) -> Result(List(extension.Due), String)),
   )
 }
 
@@ -148,6 +158,9 @@ pub type Cached {
     context: List(types.Input),
     loaded_revision: Option(String),
     basis: Option(Desired),
+    /// Every declared extension's followers, enabled for this session or not
+    /// and quarantined or not, for host routes that change what they follow.
+    followers: List(follow.Follower),
   )
 }
 

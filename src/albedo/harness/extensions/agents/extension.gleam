@@ -11,6 +11,7 @@ import albedo/harness/extensions/agents/service
 import albedo/harness/extensions/agents/sessions
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/helper
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
@@ -49,6 +50,7 @@ pub fn extension() -> extension.Extension {
           handle(
             context.store,
             context.worktrees,
+            context.followers,
             context.session,
             context.progress,
             method,
@@ -269,6 +271,7 @@ fn run_verifier(cwd: String, command: String) -> Result(Nil, String) {
 fn handle(
   db: store.Store,
   worktrees: List(worktree.Provider),
+  followers: List(follow.Follower),
   session: String,
   progress: fn(String) -> Nil,
   method: String,
@@ -278,7 +281,7 @@ fn handle(
     method,
     args,
     fn(method, args) {
-      dispatch(db, worktrees, session, progress, method, args)
+      dispatch(db, worktrees, followers, session, progress, method, args)
     },
     fn(message) { #("invalid", message) },
   )
@@ -342,6 +345,7 @@ fn worktree_arg(args: dynamic.Dynamic) -> Result(WorktreeRequest, String) {
 fn with_worktree(
   db: store.Store,
   worktrees: List(worktree.Provider),
+  followers: List(follow.Follower),
   args: dynamic.Dynamic,
   name: String,
   caller: String,
@@ -393,7 +397,8 @@ fn with_worktree(
           case session_at(db, w.workspace) {
             True -> Nil
             False -> {
-              let _ = worktree.remove(db, worktrees, base, w.id, True)
+              let _ =
+                worktree.remove(db, worktrees, followers, base, w.id, True)
               Nil
             }
           }
@@ -429,6 +434,7 @@ fn requested_effort(args: dynamic.Dynamic) -> Result(Option(String), String) {
 fn dispatch(
   db: store.Store,
   worktrees: List(worktree.Provider),
+  followers: List(follow.Follower),
   session: String,
   progress: fn(String) -> Nil,
   method: String,
@@ -472,7 +478,7 @@ fn dispatch(
         )
         |> result.unwrap("")
       use started <- result.try(
-        with_worktree(db, worktrees, args, name, session, fn(dir) {
+        with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
           agents.start(agents.Peer(
             session,
             task,
@@ -515,7 +521,7 @@ fn dispatch(
       use cyber_access <- result.try(cyber_arg(args))
       use _ <- result.try(family.valid_name(name))
       use member <- result.try(
-        with_worktree(db, worktrees, args, name, session, fn(dir) {
+        with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
           agents.spawn(agents.Child(
             session,
             name,

@@ -10,7 +10,7 @@ import albedo/daemon/session_configuration
 import albedo/daemon/shell_commands
 import albedo/daemon/store
 import albedo/daemon/usage
-import albedo/harness/extensions/lcm/graph as lcm_graph
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
@@ -44,6 +44,7 @@ pub type ForkCreation {
 
 pub fn fork_identified(
   ledger: store.Store,
+  followers: List(follow.Follower),
   request: ForkCreation,
 ) -> Result(operations.Receipt, String) {
   store.query(ledger, fn(db) {
@@ -61,6 +62,7 @@ pub fn fork_identified(
         fn(db) {
           use info <- result.try(fork_in(
             db,
+            followers,
             request.source_id,
             request.branch_id,
             request.checkpoint,
@@ -99,17 +101,23 @@ pub fn fork_identified(
 
 pub fn fork(
   ledger: store.Store,
+  followers: List(follow.Follower),
   source_id: String,
   branch_id: String,
   checkpoint: Int,
 ) -> Result(conversation.Info, String) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() { fork_in(db, source_id, branch_id, checkpoint) })
+    store.transaction(db, fn() {
+      fork_in(db, followers, source_id, branch_id, checkpoint)
+    })
   })
 }
 
+/// Every declared extension's `follow.Forked` runs right after the prefix is
+/// copied, before the selection and completing results are added.
 fn fork_in(
   db: sqlight.Connection,
+  followers: List(follow.Follower),
   source_id: String,
   branch_id: String,
   checkpoint: Int,
@@ -137,12 +145,15 @@ fn fork_in(
   let title = prefix_title(rows)
   use _ <- result.try(insert_session(db, source, branch_id, title))
   use _ <- result.try(copy_prefix(db, source_id, branch_id, checkpoint, rows))
-  use _ <- result.try(lcm_graph.inherit_fork_prefix(
+  use _ <- result.try(follow.apply(
+    followers,
     db,
-    source_id,
-    branch_id,
-    checkpoint,
-    list.map(rows, fn(row) { row.seq }),
+    follow.Forked(
+      source_id,
+      branch_id,
+      checkpoint,
+      list.map(rows, fn(row) { row.seq }),
+    ),
   ))
   use _ <- result.try(copy_selection(db, source_id, branch_id))
   use _ <- result.try(append_incomplete_results(
@@ -180,6 +191,7 @@ pub type Rewound {
 /// is refused when the session has grown past it since.
 pub fn rewind(
   ledger: store.Store,
+  followers: List(follow.Follower),
   session_id: String,
   archive_id: String,
   checkpoint: Int,
@@ -188,13 +200,22 @@ pub fn rewind(
 ) -> Result(Rewound, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      rewind_in(db, session_id, archive_id, checkpoint, summary, expected_last)
+      rewind_in(
+        db,
+        followers,
+        session_id,
+        archive_id,
+        checkpoint,
+        summary,
+        expected_last,
+      )
     })
   })
 }
 
 fn rewind_in(
   db: sqlight.Connection,
+  followers: List(follow.Follower),
   id: String,
   archive_id: String,
   checkpoint: Int,
@@ -215,7 +236,7 @@ fn rewind_in(
     _ -> Ok(Nil)
   })
   use source <- result.try(conversation.read_info(db, id))
-  use _ <- result.try(fork_in(db, id, archive_id, last))
+  use _ <- result.try(fork_in(db, followers, id, archive_id, last))
   use _ <- result.try(
     store.run(db, "UPDATE sessions SET archived=1,title=? WHERE id=?", [
       sqlight.text(conversation.title("rewound: " <> source.title)),
@@ -230,7 +251,7 @@ fn rewind_in(
     Ok(row) -> row.seq
     Error(_) -> 0
   }
-  use _ <- result.try(remove_tail(db, id, checkpoint, through, tail))
+  use _ <- result.try(remove_tail(db, followers, id, checkpoint, through, tail))
   use _ <- result.try(conversation.reset_preview_in(
     db,
     id,
@@ -295,9 +316,12 @@ fn read_tail(
 /// belongs to the input after it, which is gone. Provider request records stay
 /// for usage and lose the link to a row that no longer exists. Notes, rolling
 /// state and archives check their own fingerprint against the history, so a
-/// cut they covered is recomputed rather than trusted.
+/// cut they covered is recomputed rather than trusted. Every declared
+/// extension that indexes rows by position, quarantined ones included, drops
+/// them through `follow.Truncated`.
 fn remove_tail(
   db: sqlight.Connection,
+  followers: List(follow.Follower),
   id: String,
   cut: Int,
   through: Int,
@@ -333,7 +357,7 @@ fn remove_tail(
       [sqlight.text(id), sqlight.int(through)],
     ),
   )
-  lcm_graph.truncate(db, id, through)
+  follow.apply(followers, db, follow.Truncated(id, through))
 }
 
 fn row_decoder() -> decode.Decoder(#(Int, BitArray, Option(Int))) {

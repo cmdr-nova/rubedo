@@ -34,13 +34,14 @@ import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
 import albedo/daemon/usage
-import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
 import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
@@ -864,10 +865,12 @@ fn dispatch_schedules(
   registry: Subject(Message),
 ) -> Nil {
   let time = clock.system_seconds()
-  case schedule.due(runtime.ledger(host), time) {
-    Error(error) -> io.println("scheduler query failed: " <> error)
-    Ok(jobs) -> list.each(jobs, dispatch_schedule(host, registry, _))
-  }
+  list.each(runtime.schedules(host), fn(due) {
+    case due(runtime.ledger(host), time) {
+      Error(error) -> io.println("scheduler query failed: " <> error)
+      Ok(jobs) -> list.each(jobs, dispatch_schedule(host, registry, _))
+    }
+  })
 }
 
 /// Make sure each session with a waiting row that starts a turn reads it: a
@@ -947,7 +950,7 @@ fn record(db: store.Store, id: String, reason: String) -> Nil {
 fn dispatch_schedule(
   host: runtime.Runtime,
   registry: Subject(Message),
-  job: schedule.Job,
+  job: extension.Due,
 ) -> Nil {
   let db = runtime.ledger(host)
   let id = int.to_string(job.id)
@@ -988,17 +991,13 @@ fn dispatch_schedule(
 /// steers a running turn like a typed message.
 fn store_occurrence(
   db: store.Store,
-  job: schedule.Job,
+  job: extension.Due,
   id: String,
 ) -> Result(Bool, String) {
   let text = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
-      use advanced <- result.try(schedule.advance_in(
-        connection,
-        job,
-        clock.system_seconds(),
-      ))
+      use advanced <- result.try(job.advance(connection, clock.system_seconds()))
       use <- bool.guard(!advanced, Ok(False))
       input.post_in(
         connection,
@@ -1017,8 +1016,8 @@ fn store_occurrence(
   })
 }
 
-fn advance(db: store.Store, job: schedule.Job) -> Nil {
-  case schedule.advance(db, job, clock.system_seconds()) {
+fn advance(db: store.Store, job: extension.Due) -> Nil {
+  case store.query(db, job.advance(_, clock.system_seconds())) {
     Ok(_) -> Nil
     Error(error) ->
       io.println_error("schedule occurrence could not be advanced: " <> error)
@@ -1730,7 +1729,15 @@ fn create_checked(
           let creation =
             conversation.Creation(operation, submitted, resolved, name)
           Commit(fn() {
-            commit_creation(db, id, intent, info, creation, operation)
+            commit_creation(
+              db,
+              runtime.followers(state.host),
+              id,
+              intent,
+              info,
+              creation,
+              operation,
+            )
           })
         }
       }
@@ -1742,6 +1749,7 @@ fn create_checked(
 /// receipt of a refusal.
 fn commit_creation(
   db: store.Store,
+  followers: List(follow.Follower),
   id: String,
   intent: session_creation.Intent,
   info: conversation.Info,
@@ -1765,6 +1773,7 @@ fn commit_creation(
       ))
       history.fork_identified(
         db,
+        followers,
         history.ForkCreation(source, id, promotion.checkpoint, creation, [
           types.User(promotion.question),
           types.Assistant(promotion.answer),
@@ -1778,6 +1787,7 @@ fn commit_creation(
       )
       history.fork_identified(
         db,
+        followers,
         history.ForkCreation(source, id, checkpoint, creation, []),
       )
     }

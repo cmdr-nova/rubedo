@@ -66,6 +66,14 @@ The other strategies have their own state and configuration in
 Their implementation, rather than snapcompact's defaults, determines their
 behavior.
 
+`coding-lcm` and `persistent-agent` share the LCM summary graph. The
+[`lcm-memory`](../src/albedo/harness/extensions/lcm/memory.gleam) extension
+follows forks and rewinds for that graph through a
+[`FollowPlugin`](plugins.md#daemon-contributions), whichever strategy is active.
+A fork copies the nodes whose whole source span it keeps. A rewind drops the
+nodes that reach past the cut, and their complete children become the frontier
+again. See [`graph.follow`](../src/albedo/harness/extensions/lcm/graph.gleam).
+
 ## Summary failures and progress
 
 [`reply_text`](../src/albedo/harness/compaction.gleam) rejects an empty
@@ -94,3 +102,4 @@ summary does not guarantee continued access to an image payload.
 - [Change guidance](contributing.md)
 - [Context inspector](context.md)
 - [Python kernel state](kernel-state.md)
+- [Plugins](plugins.md)

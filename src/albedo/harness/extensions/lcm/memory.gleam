@@ -27,6 +27,9 @@ pub fn extension() -> extension.Extension {
         lcm.writers,
         lcm.stored_prior,
       )),
+      // The graph belongs to every strategy that writes it, so it follows
+      // history here, once, whichever strategy is installed.
+      extension.FollowPlugin(graph.follow),
     ],
     graph.initialise,
   )

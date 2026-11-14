@@ -110,8 +110,9 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
   let assert Ok(_) =
     graph.save_parent(ledger, "lcm-test", [one, two, three], "all three units")
 
+  let followers = runtime.followers(host)
   let assert Ok(_) =
-    history.fork(ledger, "lcm-test", "partial", fourth.source.seq)
+    history.fork(ledger, followers, "lcm-test", "partial", fourth.source.seq)
   let assert Ok([branch_one, branch_two]) = graph.frontier(ledger, "partial")
   branch_one.summary |> should.equal("first unit")
   branch_two.summary |> should.equal("second unit")
@@ -121,7 +122,7 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
   |> should.equal(Ok(branch_fourth.source.seq))
 
   let assert Ok(_) =
-    history.fork(ledger, "lcm-test", "mid-leaf", third.source.seq)
+    history.fork(ledger, followers, "lcm-test", "mid-leaf", third.source.seq)
   let assert Ok([only_complete]) = graph.frontier(ledger, "mid-leaf")
   only_complete.summary |> should.equal("first unit")
   let assert Ok([_, middle_second, _]) =

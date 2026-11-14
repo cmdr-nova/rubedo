@@ -8,6 +8,7 @@ import albedo/harness/extension/selection
 import albedo/harness/instruction_files
 import albedo/harness/project_files
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/harness/skills/catalog as skills
 import gleam/dynamic/decode
@@ -55,6 +56,8 @@ pub type Inventory {
     installed: List(extension.Extension),
     quarantined: List(extension.Quarantined),
     defaults: List(String),
+    /// History and workspace followers, quarantined extensions included.
+    followers: List(follow.Follower),
   )
 }
 

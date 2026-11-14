@@ -83,6 +83,17 @@ turn posts `event` rows that `wait`. A resting session starts a turn for
 `steer`, `wait`, and `alone` rows. A scheduled prompt is a `chat` row from
 `schedule`, so it steers like a typed message. A heartbeat skips a busy session.
 
+The registry's dispatcher delivers scheduled prompts on its tick. It asks the
+`due` callback of every declared extension's `SchedulePlugin`, quarantined ones
+included, for occurrences due now. Core reads them with `runtime.schedules`. The
+[schedule extension](../src/albedo/harness/extensions/schedule/extension.gleam)
+answers from its own table. For each occurrence the dispatcher checks the
+session's move state and calls the occurrence's `advance` in the same
+transaction that posts the prompt. A failed `due` read is logged and the next
+tick reads again. See
+[`dispatch_schedules`](../src/albedo/daemon/registry.gleam) and the
+[plugin contract](plugins.md#daemon-contributions).
+
 ## Reading the queue
 
 The session reads its inbox whenever it decides something: when a row arrives,
@@ -287,3 +298,4 @@ and again when a transfer from an older daemon activates. See
 - [Agents](agent-sessions.md)
 - [Webhooks](webhooks.md)
 - [Discord](discord.md)
+- [Plugins](plugins.md)

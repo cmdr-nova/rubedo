@@ -53,7 +53,12 @@ pub fn kernel_routes(
   cached: runtime_state.Cached,
 ) -> fn(String, Dynamic) -> String {
   // Each RPC copies this closure. Capture routes and context, not cached.
-  let runtime_state.Cached(cwd: workspace, composition: composed, ..) = cached
+  let runtime_state.Cached(
+    cwd: workspace,
+    composition: composed,
+    followers: followers,
+    ..,
+  ) = cached
   let routes = [
     hook.route(composition.hooks(composed)),
     ..composition.routes(composed)
@@ -66,6 +71,7 @@ pub fn kernel_routes(
       extension.searches(composition.extensions(composed)),
       extension.worktrees(composition.extensions(composed)),
       extension.imagegens(composition.extensions(composed)),
+      followers,
       fn(text) { bus.progress(id, text) },
       fn(command, offset, limit) {
         shell_commands.output(owner, id, command, offset, limit)

@@ -21,6 +21,7 @@ import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/oauth
@@ -272,6 +273,8 @@ pub fn start_with_config(
         installed,
         default_enabled,
         quarantined,
+        extension.followers(config.extensions),
+        extension.schedules(config.extensions),
       ))
     let admission =
       admission.start(
@@ -2024,6 +2027,20 @@ pub fn quarantined(runtime: Runtime) -> List(extension.Quarantined) {
   shared.read(runtime.installed).quarantined
 }
 
+/// The history and workspace followers of every declared extension,
+/// quarantined ones included, in registry order.
+pub fn followers(runtime: Runtime) -> List(follow.Follower) {
+  shared.read(runtime.installed).followers
+}
+
+/// The due-schedule readers of every declared extension, quarantined ones
+/// included, in registry order.
+pub fn schedules(
+  runtime: Runtime,
+) -> List(fn(store.Store, Int) -> Result(List(extension.Due), String)) {
+  shared.read(runtime.installed).schedules
+}
+
 pub fn base_defaults(runtime: Runtime) -> List(String) {
   shared.read(runtime.installed).default_enabled
 }
@@ -2609,6 +2626,7 @@ pub fn inventory(host: Runtime) -> session_catalog.Inventory {
     installed(host),
     quarantined(host),
     base_defaults(host),
+    followers(host),
   )
 }
 

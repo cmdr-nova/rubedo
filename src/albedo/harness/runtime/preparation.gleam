@@ -119,6 +119,7 @@ pub fn build_cached(
           )
         }),
         basis,
+        inventory.followers,
       ))
     Error(error) -> {
       composition.close(composed)

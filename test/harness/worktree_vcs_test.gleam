@@ -4,12 +4,20 @@
 import albedo/daemon/store
 import albedo/harness/extensions/git/extension as git
 import albedo/harness/extensions/jj/extension as jj
+import albedo/harness/extensions/work/extension as work_extension
 import albedo/harness/extensions/work/ledger as work
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/harness/worktree
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+
+/// The work ledger's follower, as an installed work extension supplies it.
+fn followers() -> List(follow.Follower) {
+  extension.followers([work_extension.extension()])
+}
 
 fn new_ledger() -> store.Store {
   let assert Ok(ledger) = store.start(":memory:", "")
@@ -112,15 +120,18 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
   assert got.id == first.id
 
   run("touch", [worktree.join_path(first.workspace, "dirty")], first.path)
-  let assert Error(_) = worktree.remove(ledger, providers, repo, "one", False)
+  let assert Error(_) =
+    worktree.remove(ledger, providers, followers(), repo, "one", False)
   assert worktree.is_dir(first.path)
-  let assert Ok(True) = worktree.remove(ledger, providers, repo, "one", True)
+  let assert Ok(True) =
+    worktree.remove(ledger, providers, followers(), repo, "one", True)
   assert !worktree.is_dir(first.path)
   let assert Ok(after) = worktree.list(ledger, providers, repo, None, False)
   let remaining = list.map(after, fn(wt) { wt.name })
   assert !list.contains(remaining, "one")
   assert list.contains(remaining, "two")
-  let assert Ok(True) = worktree.remove(ledger, providers, repo, "two", True)
+  let assert Ok(True) =
+    worktree.remove(ledger, providers, followers(), repo, "two", True)
   assert !worktree.is_dir(second.path)
   Nil
 }
@@ -189,7 +200,7 @@ pub fn origin_keeps_the_symlinked_spelling_test() -> Nil {
     )
   assert wt.origin == link
   let assert Ok(True) =
-    worktree.remove(ledger, [git.provider()], repo, "linked", True)
+    worktree.remove(ledger, [git.provider()], followers(), repo, "linked", True)
   Nil
 }
 
@@ -223,9 +234,11 @@ pub fn git_remove_protects_detached_commits_test() -> Nil {
     ],
     wt.path,
   )
-  let assert Error(_) = worktree.remove(ledger, providers, repo, "det", False)
+  let assert Error(_) =
+    worktree.remove(ledger, providers, followers(), repo, "det", False)
   assert worktree.is_dir(wt.path)
-  let assert Ok(True) = worktree.remove(ledger, providers, repo, "det", True)
+  let assert Ok(True) =
+    worktree.remove(ledger, providers, followers(), repo, "det", True)
   assert !worktree.is_dir(wt.path)
   Nil
 }
@@ -238,12 +251,12 @@ pub fn an_agent_worktree_accepts_a_free_form_peer_name_test() -> Nil {
     worktree.create_for_agent(ledger, providers, repo, "My Peer.1", "tester")
   assert wt.name == "my-peer-1"
   let assert Ok(True) =
-    worktree.remove(ledger, providers, repo, "my-peer-1", True)
+    worktree.remove(ledger, providers, followers(), repo, "my-peer-1", True)
   let assert Ok(dotted) =
     worktree.create_for_agent(ledger, providers, repo, ".My Peer.1", "tester")
   assert dotted.name == "my-peer-1"
   assert worktree.sanitize_slug("...") == "repo"
   let assert Ok(True) =
-    worktree.remove(ledger, providers, repo, "my-peer-1", True)
+    worktree.remove(ledger, providers, followers(), repo, "my-peer-1", True)
   Nil
 }

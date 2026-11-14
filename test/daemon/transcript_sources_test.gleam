@@ -188,7 +188,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
       transcript.Continue([fingerprint(row.entry.input), ..acc])
     })
   before |> should.equal([fingerprint(types.UserImage("reuse", [original]))])
-  let assert Ok(_) = history.fork(ledger, "session", "branch", 2)
+  let assert Ok(_) = history.fork(ledger, [], "session", "branch", 2)
   let assert Ok(branch) = conversation.snapshot(ledger, "branch")
   let assert Ok(branch_stats) = conversation.source_stats(ledger, branch, 0)
   branch_stats.uncovered_users |> should.equal(2)

@@ -18,15 +18,6 @@ const baseline = [
     "src/albedo/daemon/http_acp.gleam",
     "albedo/harness/extensions/mcp/extension",
   ),
-  #("src/albedo/daemon/history.gleam", "albedo/harness/extensions/lcm/graph"),
-  #(
-    "src/albedo/daemon/registry.gleam",
-    "albedo/harness/extensions/schedule/ledger",
-  ),
-  #(
-    "src/albedo/harness/worktree.gleam",
-    "albedo/harness/extensions/work/ledger",
-  ),
 ]
 
 // Core Gleam bindings to extension-owned Erlang modules that predate this rule.
