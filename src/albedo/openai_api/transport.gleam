@@ -49,6 +49,10 @@ pub fn open(
 @external(erlang, "albedo_openai_transport", "zstd")
 pub fn zstd(body: StringTree) -> StringTree
 
+/// `body` sent gzip-compressed under `content-encoding: gzip`, as `zstd`.
+@external(erlang, "albedo_openai_transport", "gzip")
+pub fn gzip(body: StringTree) -> StringTree
+
 /// `open` with another HTTP method; a GET sends no body.
 @external(erlang, "albedo_openai_transport", "open")
 pub fn open_method(

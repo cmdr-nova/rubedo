@@ -12,6 +12,7 @@ import albedo/openai_api/cost
 import albedo/openai_api/decoding
 import albedo/openai_api/replay
 import albedo/openai_api/stream
+import albedo/openai_api/transport
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -48,6 +49,9 @@ pub fn stream_for_mode(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use exchange <- result.try(encode_for_mode(home, auth, request, [], fast))
+  // Claude Code gzips its Messages bodies too.
+  let exchange =
+    openai_api.Exchange(..exchange, body: transport.gzip(exchange.body))
   openai_api.exchange(exchange, reducer(request.model, request.tools), on_event)
 }
 

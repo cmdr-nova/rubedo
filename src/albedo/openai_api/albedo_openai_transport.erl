@@ -14,6 +14,7 @@
     open/4, open/5,
     open_once/4,
     zstd/1,
+    gzip/1,
     receive_message/1, receive_message/2,
     receive_until/2,
     close/1,
@@ -152,21 +153,24 @@ open_once_valid_headers(URL, Headers, Body, Timeout) ->
             {error, invalid_url}
     end.
 
-%% Asks for Body to be sent zstd-compressed, for a server known to accept it.
+%% Asks for Body to be sent compressed, for a server known to accept it.
 zstd(Body) ->
     {albedo_compress, zstd, Body}.
 
-%% Compresses a body wrapped by zstd/1 once, before any connection is taken,
-%% so a pooled retry resends the same bytes. A body with stored images goes
+gzip(Body) ->
+    {albedo_compress, gzip, Body}.
+
+%% Compresses a body wrapped by zstd/1 or gzip/1 once, before any connection is
+%% taken, so a pooled retry resends the same bytes. A body with stored images goes
 %% out uncompressed: compressing it would hold every image in memory at once,
 %% and base64 images barely shrink. A body that cannot be materialized also
 %% goes out as it is, so sending reports its error.
-encode_body(Headers, {albedo_compress, zstd, Body}) ->
+encode_body(Headers, {albedo_compress, Encoding, Body}) ->
     case compressible(Body) andalso materialize(Body) of
         {ok, Plain} ->
             {
-                [{<<"content-encoding">>, <<"zstd">>} | Headers],
-                iolist_to_binary(zstd:compress(Plain))
+                [{<<"content-encoding">>, atom_to_binary(Encoding)} | Headers],
+                compress(Encoding, Plain)
             };
         _ ->
             {Headers, Body}
@@ -174,10 +178,13 @@ encode_body(Headers, {albedo_compress, zstd, Body}) ->
 encode_body(Headers, Body) ->
     {Headers, Body}.
 
+compress(zstd, Plain) -> iolist_to_binary(zstd:compress(Plain));
+compress(gzip, Plain) -> zlib:gzip(Plain).
+
 compressible(Body) ->
     try segments(Body) of
-        {_, _, images} -> false;
-        _ -> true
+        plain -> true;
+        {Segments, _Length, _Marker} -> not lists:keymember(image, 1, Segments)
     catch
         error:{attested_body, _} -> false
     end.

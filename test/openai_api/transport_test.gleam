@@ -77,6 +77,9 @@ fn await_body(fixture: Fixture) -> BitArray
 @external(erlang, "albedo_openai_transport_test_server", "unzstd")
 fn unzstd(bytes: BitArray) -> BitArray
 
+@external(erlang, "albedo_openai_transport_test_server", "gunzip")
+fn gunzip(bytes: BitArray) -> BitArray
+
 @external(erlang, "albedo_openai_transport_test_server", "image_body")
 fn image_body() -> string_tree.StringTree
 
@@ -138,13 +141,18 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
   stop(fixture)
 }
 
-pub fn a_zstd_body_is_sent_compressed_unless_it_carries_images_test() -> Nil {
+pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test() -> Nil {
+  use #(compressed, encoding, decompress) <- list.each([
+    #(transport.zstd, "zstd", unzstd),
+    #(transport.gzip, "gzip", gunzip),
+  ])
   let text = string.repeat("{\"role\":\"user\",\"content\":\"hello\"},", 200)
-  let body = transport.zstd(string_tree.from_string(text))
+  let body = compressed(string_tree.from_string(text))
   let fixture = start(HeaderProbe)
   let assert Ok(connection) = transport.open(url(fixture), [], body, 1000)
   let head = await_headers(fixture)
-  string.contains(head, "\r\ncontent-encoding: zstd\r\n") |> should.be_true
+  string.contains(head, "\r\ncontent-encoding: " <> encoding <> "\r\n")
+  |> should.be_true
   transport.close(connection)
   stop(fixture)
 
@@ -152,13 +160,13 @@ pub fn a_zstd_body_is_sent_compressed_unless_it_carries_images_test() -> Nil {
   let assert Ok(connection) = transport.open(url(fixture), [], body, 1000)
   let sent = await_body(fixture)
   { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
-  unzstd(sent) |> should.equal(<<text:utf8>>)
+  decompress(sent) |> should.equal(<<text:utf8>>)
   transport.close(connection)
   stop(fixture)
 
   let fixture = start(HeaderProbe)
   let assert Ok(connection) =
-    transport.open(url(fixture), [], transport.zstd(image_body()), 1000)
+    transport.open(url(fixture), [], compressed(image_body()), 1000)
   string.contains(await_headers(fixture), "content-encoding")
   |> should.be_false
   transport.close(connection)
