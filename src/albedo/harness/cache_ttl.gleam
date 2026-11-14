@@ -7,14 +7,19 @@
 //// putting new ids first, so an override can shadow a general default while
 //// specific defaults keep their place. First match in table order wins a
 //// lookup; values marked `folklore` or `unknown` are placeholders the ledger
-//// replaces with measurements. The file I/O and revision cache live in
-//// `albedo_cache_ttl.erl`; this module owns merging, shapes, and matching.
+//// replaces with measurements. `layered_table` reads the layer files and
+//// caches each revision. This module owns merging, shapes, and matching.
 
+import albedo/harness/layered_table
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
+import albedo/harness/shipped
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/io
 import gleam/json.{type Json}
@@ -154,7 +159,7 @@ const defaults = Config(Some(default_url), 24)
 /// catalog's lookups do.
 pub fn table() -> Table {
   refresh()
-  case native_table() {
+  case layered_table.table(source()) {
     Ok(table) -> table
     Error(reason) -> {
       io.println_error("cache-ttl: " <> reason)
@@ -229,7 +234,7 @@ pub fn lifetime(marks: List(Int), entry: Option(Entry)) -> Option(Int) {
 pub fn reload() -> Result(Nil, String) {
   case settings.load("cacheTtl", config_decoder(), defaults) {
     Ok(Config(url: None, ..)) -> Ok(Nil)
-    Ok(Config(url: Some(url), ..)) -> native_reload(remote_path(), url)
+    Ok(Config(url: Some(url), ..)) -> reload_remote(remote_path(), url)
     Error(reason) -> Error(reason)
   }
 }
@@ -238,7 +243,7 @@ fn refresh() -> Nil {
   case settings.load("cacheTtl", config_decoder(), defaults) {
     Ok(Config(url: Some(url), refresh_hours: hours)) ->
       case hours > 0 {
-        True -> native_refresh(remote_path(), url, hours * 3_600_000)
+        True -> refresh_remote(remote_path(), url, hours * 3_600_000)
         False -> Nil
       }
     _ -> Nil
@@ -643,11 +648,90 @@ fn evidence_name(evidence: Evidence) -> String {
   }
 }
 
-@external(erlang, "albedo_cache_ttl", "table")
-fn native_table() -> Result(Table, String)
+/// Every error this table reports is labelled with its own name.
+const label = "cache-ttl"
 
-@external(erlang, "albedo_cache_ttl", "refresh")
-fn native_refresh(path: String, url: String, max_age_ms: Int) -> Nil
+const max_bytes = 1_048_576
 
-@external(erlang, "albedo_cache_ttl", "reload")
-fn native_reload(path: String, url: String) -> Result(Nil, String)
+/// Default, then remote, then local: later layers replace same-id entries in
+/// place, and their new ids go before every earlier-layer entry.
+fn source() -> layered_table.Source(Table) {
+  let home = settings.home()
+  layered_table.Source(
+    owner: "cache_ttl",
+    label:,
+    layers: [
+      layered_table.Layer("default", shipped.path("cache-ttl.json")),
+      layered_table.Layer("remote", Some(home <> "/" <> remote_file)),
+      layered_table.Layer("local", Some(home <> "/cache-ttl.json")),
+    ],
+    validate: validate_layer,
+    build: fn(layers, reports) {
+      merge_layers(layers)
+      |> list.map(layered_table.entry_value)
+      |> decode_table(
+        list.map(reports, fn(report) {
+          Layer(report.name, report.path, report.loaded, report.error)
+        }),
+      )
+    },
+  )
+}
+
+/// The remote copy is fetched and cached the way the models catalog is,
+/// through `albedo_cached_fetch`: a background refresh when stale, an
+/// explicit reload that reports failures, and a failed fetch leaving the
+/// previous cache untouched.
+fn refresh_remote(path: String, url: String, max_age_ms: Int) -> Nil {
+  cached_fetch_refresh(
+    path,
+    url,
+    max_age_ms,
+    atom.create("albedo_cache_ttl_refresh"),
+    label,
+    accept,
+    after_write,
+  )
+}
+
+fn reload_remote(path: String, url: String) -> Result(Nil, String) {
+  cached_fetch_reload(path, url, label, accept, after_write)
+}
+
+/// A fetched table is committed as it came: no fields are trimmed, it is only
+/// checked to be a table, at this table's own size cap.
+fn accept(body: BitArray) -> Result(BitArray, String) {
+  case bit_array.byte_size(body) <= max_bytes {
+    False -> Error("cache-ttl response is too large")
+    True ->
+      case json.parse_bits(body, decode.dynamic) {
+        Error(_) -> Error("cache-ttl table is not valid JSON")
+        Ok(raw) -> validate_layer(raw) |> result.replace(body)
+      }
+  }
+}
+
+/// A replacement may have the same size and timestamp as the file before it.
+fn after_write(cache: Charlist) -> Nil {
+  layered_table.forget("cache_ttl", charlist.to_string(cache))
+}
+
+@external(erlang, "albedo_cached_fetch", "refresh")
+fn cached_fetch_refresh(
+  cache: String,
+  url: String,
+  max_age_ms: Int,
+  refresh_name: atom.Atom,
+  what: String,
+  accept: fn(BitArray) -> Result(BitArray, String),
+  after: fn(Charlist) -> Nil,
+) -> Nil
+
+@external(erlang, "albedo_cached_fetch", "reload")
+fn cached_fetch_reload(
+  cache: String,
+  url: String,
+  what: String,
+  accept: fn(BitArray) -> Result(BitArray, String),
+  after: fn(Charlist) -> Nil,
+) -> Result(Nil, String)

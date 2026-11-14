@@ -9,6 +9,9 @@
 //// the cap to the provider's ceiling.
 
 import albedo/harness/cache_ttl
+import albedo/harness/layered_table
+import albedo/harness/sdk/settings
+import albedo/harness/shipped
 import albedo/text_scalars
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -40,7 +43,7 @@ pub type Table {
 }
 
 pub fn table() -> Table {
-  case native_table() {
+  case layered_table.table(source()) {
     Ok(table) -> table
     Error(reason) -> {
       io.println_error("context-limits: " <> reason)
@@ -239,5 +242,27 @@ fn invalid_tokens(raw: String) -> String {
   <> raw
 }
 
-@external(erlang, "albedo_context_limits", "table")
-fn native_table() -> Result(Table, String)
+/// The shipped default, then the local override.
+fn source() -> layered_table.Source(Table) {
+  layered_table.Source(
+    owner: "context_limits",
+    label: "context-limits",
+    layers: [
+      layered_table.Layer("default", shipped.path("context-limits.json")),
+      layered_table.Layer(
+        "local",
+        Some(settings.home() <> "/context-limits.json"),
+      ),
+    ],
+    validate: validate_layer,
+    build: fn(layers, reports) {
+      cache_ttl.merge_layers(layers)
+      |> list.map(layered_table.entry_value)
+      |> decode_table(
+        list.map(reports, fn(report) {
+          Layer(report.name, report.path, report.loaded, report.error)
+        }),
+      )
+    },
+  )
+}
