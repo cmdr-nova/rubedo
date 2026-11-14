@@ -7,7 +7,7 @@ import albedo/daemon/migrations/session_prompts
 import albedo/daemon/migrations/session_titles
 import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/migrations/usage_hours
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/result
 
 /// Upgrade image storage, classify transcript rows, note which profiles wrote

@@ -92,7 +92,7 @@ wait_capture() ->
                 case process_info(Pid, current_stacktrace) of
                     {current_stacktrace, Stack} ->
                         lists:any(
-                            fun({M, _, _, _}) -> M =:= 'albedo@daemon@store@readers' end, Stack
+                            fun({M, _, _, _}) -> M =:= 'albedo@harness@sdk@store@readers' end, Stack
                         ) andalso
                             lists:any(
                                 fun({M, _, _, _}) ->
@@ -166,7 +166,7 @@ capture_lock_order(Id, Path) ->
                         {current_stacktrace, Stack} ->
                             lists:any(
                                 fun({M, _, _, _}) ->
-                                    M =:= 'albedo@daemon@store@readers'
+                                    M =:= 'albedo@harness@sdk@store@readers'
                                 end,
                                 Stack
                             );

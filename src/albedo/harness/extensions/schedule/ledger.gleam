@@ -1,5 +1,5 @@
 import albedo/clock
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

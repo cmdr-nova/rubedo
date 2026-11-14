@@ -8,8 +8,8 @@
 //// `Inbox` before any extension is installed, and every function below calls
 //// through it on the caller's own connection.
 
-import albedo/daemon/store
 import albedo/harness/sdk/letter.{type Delivery, type Kind}
+import albedo/harness/sdk/store
 import gleam/result
 import sqlight
 

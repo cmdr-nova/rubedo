@@ -1,7 +1,7 @@
 //// A full inbox must reject new webhook deliveries rather than silently lose mail.
 
-import albedo/daemon/store
 import albedo/harness/extensions/webhooks/ledger as webhooks
+import albedo/harness/sdk/store
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/option.{None}

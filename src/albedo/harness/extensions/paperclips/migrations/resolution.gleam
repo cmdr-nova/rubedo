@@ -1,7 +1,7 @@
 //// A model may close a vent it fixed: the row keeps its note on what fixed
 //// it and the session that closed it, so the user can audit the closure.
 
-import albedo/daemon/store as storage
+import albedo/harness/sdk/store as storage
 import sqlight
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {

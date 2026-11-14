@@ -3,7 +3,6 @@
 //// transport, so history, projection, and tools stay provider-neutral.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/counter
@@ -17,6 +16,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/types

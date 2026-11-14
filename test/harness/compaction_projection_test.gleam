@@ -7,7 +7,6 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/store
 import albedo/harness/extensions
 import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/extension as lcm_extension
@@ -17,6 +16,7 @@ import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/list

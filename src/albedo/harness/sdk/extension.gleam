@@ -1,7 +1,6 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/context_limits
 import albedo/harness/kernel as python
@@ -20,6 +19,7 @@ import albedo/harness/sdk/protect
 import albedo/harness/sdk/request_history
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/harness/settings/declared as declared_settings

@@ -5,7 +5,7 @@
 //// deletes it from the gallery.
 
 import albedo/clock
-import albedo/daemon/store as storage
+import albedo/harness/sdk/store as storage
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool

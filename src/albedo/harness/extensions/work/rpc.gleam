@@ -1,8 +1,8 @@
 //// The same ledger operations used by the Python tool and other clients.
 
-import albedo/daemon/store
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/rpc
+import albedo/harness/sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

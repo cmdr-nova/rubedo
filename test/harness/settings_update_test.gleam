@@ -1,11 +1,11 @@
 //// Callback and encoder rejection are SDK boundaries no HTTP route exposes.
 //// A disposable VM isolates ALBEDO_HOME while exercising the real store/lock.
 
-import albedo/daemon/store
 import albedo/harness/extension/selection
 import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process

@@ -20,12 +20,12 @@ import albedo/clock
 import albedo/daemon/family as daemon_family
 import albedo/daemon/mail
 import albedo/daemon/relays
-import albedo/daemon/store
 import albedo/daemon/transfers
 import albedo/harness/sdk/family
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/erlang/atom

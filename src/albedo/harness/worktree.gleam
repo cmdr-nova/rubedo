@@ -1,9 +1,9 @@
 import albedo/clock
 import albedo/daemon/bus
-import albedo/daemon/store
 import albedo/harness/location
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode

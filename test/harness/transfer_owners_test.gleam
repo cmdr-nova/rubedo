@@ -7,7 +7,6 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/store
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/extensions/artifacts/ledger as artifacts
@@ -26,6 +25,7 @@ import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
+import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import albedo/transfer

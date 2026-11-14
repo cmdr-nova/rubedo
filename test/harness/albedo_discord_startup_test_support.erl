@@ -29,7 +29,7 @@ exercise() ->
     Forms = patch(binary_to_term(Bytes), Copy),
     {ok, Copy, Binary} = compile:forms(Forms, [binary, export_all, nowarn_export_all]),
     {module, Copy} = code:load_binary(Copy, "discord-startup-test", Binary),
-    Store = 'albedo@daemon@store',
+    Store = 'albedo@harness@sdk@store',
     {ok, Db} = Store:start(<<":memory:">>, <<>>),
     {ok, Other} = Store:start(<<":memory:">>, <<>>),
     persistent_term:put({?MODULE, controller}, self()),
@@ -139,7 +139,7 @@ gated_registration(Db, Stop) ->
     case persistent_term:get({?MODULE, mode}) of
         registration_error -> {error, <<"injected registration rejection">>};
         registration_crash -> error(injected_owner_crash);
-        _ -> 'albedo@daemon@store':stop_before_close(Db, Stop)
+        _ -> 'albedo@harness@sdk@store':stop_before_close(Db, Stop)
     end.
 
 failed_attempt(Copy, Db, Mode) ->
@@ -165,7 +165,7 @@ patch({attribute, Line, module, _}, Copy) ->
     {attribute, Line, module, Copy};
 patch({remote, Line, {atom, A, 'gleam@otp@static_supervisor'}, {atom, B, start}}, _) ->
     {remote, Line, {atom, A, ?MODULE}, {atom, B, gated_supervisor}};
-patch({remote, Line, {atom, A, 'albedo@daemon@store'}, {atom, B, stop_before_close}}, _) ->
+patch({remote, Line, {atom, A, 'albedo@harness@sdk@store'}, {atom, B, stop_before_close}}, _) ->
     {remote, Line, {atom, A, ?MODULE}, {atom, B, gated_registration}};
 patch(Tuple, Copy) when is_tuple(Tuple) ->
     list_to_tuple([patch(Value, Copy) || Value <- tuple_to_list(Tuple)]);

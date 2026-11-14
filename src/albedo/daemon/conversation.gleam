@@ -8,7 +8,6 @@ import albedo/daemon/requests
 import albedo/daemon/session_configuration
 import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
-import albedo/daemon/store
 import albedo/daemon/tool_results
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
@@ -25,6 +24,7 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info.{
   Idle, Importing, Info, Interrupted, Model, Tool,
 }
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{type FoldStep, Continue, Stop}
 import albedo/harness/sdk/transcript_codec.{type SourceRow} as codec
 import albedo/harness/skills/catalog as skills

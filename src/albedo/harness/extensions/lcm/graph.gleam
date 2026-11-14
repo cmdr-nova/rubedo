@@ -1,8 +1,8 @@
 //// Derived summary tree. The transcript remains the authority for every leaf.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int

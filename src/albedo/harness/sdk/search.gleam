@@ -6,9 +6,9 @@
 //// decoded. A candidate's text, as retrieval tools show it, then decides,
 //// case-insensitively.
 
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/sdk/history
+import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/text_scalars
 import gleam/bool

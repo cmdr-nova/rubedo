@@ -1,6 +1,6 @@
-import albedo/daemon/store
 import albedo/harness/extensions/paperclips/ledger
 import albedo/harness/sdk/input
+import albedo/harness/sdk/store
 import gleam/int
 import gleam/option.{None, Some}
 import gleam/result

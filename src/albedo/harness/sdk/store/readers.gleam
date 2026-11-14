@@ -218,8 +218,8 @@ fn close_readers(readers: List(Subject(ReaderMessage))) -> Nil {
   list.each(replies, fn(reply) { process.receive_forever(reply) })
 }
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil
 
-@external(erlang, "albedo_session", "collect_over")
+@external(erlang, "albedo_process", "collect_over")
 fn collect_over(words: Int) -> Nil

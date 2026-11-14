@@ -11,10 +11,10 @@ hold_json() ->
     {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
     {store, _, _, {some, Captures}} = Ledger,
-    Lane = 'albedo@daemon@store@readers':owner(Captures),
+    Lane = 'albedo@harness@sdk@store@readers':owner(Captures),
     Caller = self(),
     spawn(fun() ->
-        'albedo@daemon@store':snapshot(Ledger, fun(_) ->
+        'albedo@harness@sdk@store':snapshot(Ledger, fun(_) ->
             Caller ! held,
             Closed = monitor(process, Lane),
             receive

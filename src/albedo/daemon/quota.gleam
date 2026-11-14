@@ -14,10 +14,10 @@
 //// derives what it needs from these rows.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed.{type Limit, type Report, type Target}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -749,5 +749,5 @@ fn key_of(target: Target) -> String {
   target.provider <> "/" <> target.label
 }
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil

@@ -1,9 +1,9 @@
 //// Registration of the models.dev catalogue and its settings.
 
-import albedo/daemon/store
 import albedo/harness/extensions/models/catalogue
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import gleam/erlang/process
 import gleam/option.{Some}
 

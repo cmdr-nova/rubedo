@@ -1,9 +1,9 @@
 //// Webhook permissions, hooks and deliveries of moved sessions, and the
 //// source's hooks a move retires.
 
-import albedo/daemon/store
 import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/store
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/transfer.{Table}
 import gleam/list

@@ -18,7 +18,7 @@ reused_upstream_lanes() ->
     ]),
     {ok, {_, Port}} = inet:sockname(Listen),
     URL = iolist_to_binary(io_lib:format("http://127.0.0.1:~B/v1", [Port])),
-    {ok, Ledger} = 'albedo@daemon@store':start(<<":memory:">>, <<>>),
+    {ok, Ledger} = 'albedo@harness@sdk@store':start(<<":memory:">>, <<>>),
     Parent = self(),
     Server = spawn_link(fun() -> serve(Listen, Parent) end),
     try
@@ -83,7 +83,7 @@ reused_upstream_lanes() ->
         ),
         true
     after
-        'albedo@daemon@store':close(Ledger),
+        'albedo@harness@sdk@store':close(Ledger),
         unlink(Server),
         exit(Server, shutdown),
         gen_tcp:close(Listen),

@@ -3,7 +3,6 @@
 
 import albedo/harness/sdk/digest
 
-import albedo/daemon/store
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
@@ -11,6 +10,7 @@ import albedo/harness/sdk/image
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/images
 import albedo/harness/sdk/rpc
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bool

@@ -1,10 +1,10 @@
 /// Legacy schema migrations preserve titles and event timestamps; E2E uses current schemas.
 import albedo/daemon/conversation
 import albedo/daemon/migrations/session_titles
-import albedo/daemon/store
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/list

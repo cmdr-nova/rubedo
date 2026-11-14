@@ -1,10 +1,10 @@
 //// Default extension wiring for standalone kernel tests.
 
-import albedo/daemon/store
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/rpc
 import albedo/harness/kernel as python
 import albedo/harness/sdk/rpc as harness_rpc
+import albedo/harness/sdk/store
 import gleam/result
 
 pub fn local(

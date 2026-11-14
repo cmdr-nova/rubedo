@@ -1,8 +1,8 @@
 //// Read-only storage accounting. SQL stays on the store owner; filesystem
 //// inspection runs in the HTTP request process after the projection returns.
 
-import albedo/daemon/store
 import albedo/harness/kernel/cell_storage
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option}

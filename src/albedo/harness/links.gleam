@@ -5,7 +5,7 @@
 //// folder is gone stays until someone removes it. robot-docs/workspaces.md
 //// has the rules.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

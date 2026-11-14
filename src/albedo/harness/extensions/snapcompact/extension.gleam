@@ -7,7 +7,6 @@
 
 import albedo/clock
 
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/transcript
@@ -15,6 +14,7 @@ import albedo/harness/extensions/snapcompact/transfer
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array

@@ -2,12 +2,12 @@
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/mail
-import albedo/daemon/store
 import albedo/harness/runtime
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/option.{None, Some}

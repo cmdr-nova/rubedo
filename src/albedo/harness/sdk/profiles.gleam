@@ -256,7 +256,7 @@ type ConfigFile {
   Invalid
 }
 
-@external(erlang, "albedo_daemon", "read_config")
+@external(erlang, "albedo_settings", "read_config")
 fn read_config(home: String) -> Result(Dynamic, ConfigFile)
 
 /// Validate profiles at the daemon boundary without reporting secret values.

@@ -1,12 +1,12 @@
 //// Installation and lifecycle hooks for the rolling compaction strategy.
 
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extensions/rolling/migrations/observation
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/rolling/transfer
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 
 fn bundle(strategy: compaction.Strategy) -> extension.Extension {
   extension.Extension(

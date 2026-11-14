@@ -12,10 +12,10 @@ Session actors, the store transaction connection, the family owner, the settings
 lock, and the bounded bus own the state below. HTTP handlers call these owners
 and project their results.
 
-The runtime passes a generic [`store.Store`](../src/albedo/daemon/store.gleam)
-handle named `ledger`. An extension owns the schema it initializes through that
-handle. A generic store handle does not transfer domain ownership to the HTTP
-adapter.
+The runtime passes a generic
+[`store.Store`](../src/albedo/harness/sdk/store.gleam) handle named `ledger`. An
+extension owns the schema it initializes through that handle. A generic store
+handle does not transfer domain ownership to the HTTP adapter.
 
 | State                                                  | Implementation owner                                                                                                                                                                  | Commit or lifetime boundary                                                                                                         |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

@@ -16,7 +16,6 @@
 import albedo/daemon/bus
 import albedo/daemon/child_failure
 import albedo/daemon/migrations/mail_kinds
-import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/sdk/family
 import albedo/harness/sdk/ids
@@ -26,6 +25,7 @@ import albedo/harness/sdk/letter.{
 } as mail_value
 import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode

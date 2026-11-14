@@ -1,9 +1,9 @@
 //// Sessions as agents find them: every session, most recently active first,
 //// narrowed to one directory and to those a query names or talks about.
 
-import albedo/daemon/store
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/search
+import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/result

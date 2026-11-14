@@ -3,9 +3,9 @@
 import albedo/daemon/active_output
 import albedo/daemon/http_api
 import albedo/daemon/registry
-import albedo/daemon/store
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/http/request
 import gleam/http/response

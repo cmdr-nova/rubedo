@@ -2,9 +2,9 @@
 
 import albedo/harness/sdk/file
 
-import albedo/daemon/store
 import albedo/harness/kernel as python
 import albedo/harness/sdk/images
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}

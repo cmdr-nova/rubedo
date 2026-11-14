@@ -1,10 +1,10 @@
 //// A moved session's bot with its channels, people, cursors and refs, and
 //// the source's bot a move turns off.
 
-import albedo/daemon/store
 import albedo/harness/extensions/discord/ledger as discord
 import albedo/harness/extensions/discord/manager
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/store
 import albedo/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}

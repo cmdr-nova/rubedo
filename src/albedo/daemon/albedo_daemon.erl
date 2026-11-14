@@ -16,7 +16,6 @@
     forget_webhook_port/1,
     ready/4,
     os_pid/0,
-    read_config/1,
     directory/1,
     shutdown/0,
     rss/1,
@@ -94,12 +93,6 @@ bind_failure(Port) ->
 %% config.json with each profile's saved apiKey filled in from creds.json.
 %% Returns {error, invalid} when config.json is not a valid JSON object,
 %% and {error, missing} when it is absent or unreadable.
-read_config(Home) ->
-    case albedo_credentials:config(Home) of
-        {ok, Config} -> {ok, Config};
-        {error, invalid} -> {error, invalid};
-        {error, _} -> {error, missing}
-    end.
 directory(Path) -> filename:pathtype(Path) =:= absolute andalso filelib:is_dir(Path).
 %% The content digest of this daemon's own build: sha256 over the sorted
 %% relative paths and bytes of every regular file under the albedo app's

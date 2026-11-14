@@ -1,7 +1,7 @@
 //// Request identities and the observation needed to bound a memory to the
 //// completed model call. The daemon records provider request rows.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
 import gleam/result

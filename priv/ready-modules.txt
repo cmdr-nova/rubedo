@@ -28,9 +28,9 @@ albedo@daemon@server
 albedo@daemon@session_configuration
 albedo@daemon@session_preferences
 albedo@daemon@session_workspace
-albedo@daemon@store
-albedo@daemon@store@checkpoint
-albedo@daemon@store@readers
+albedo@harness@sdk@store
+albedo@harness@sdk@store@checkpoint
+albedo@harness@sdk@store@readers
 albedo@daemon@usage
 albedo@harness@sdk@command
 albedo@harness@compaction
@@ -105,6 +105,7 @@ albedo_mailbox
 albedo_openai_auth
 albedo_operations
 albedo_priv
+albedo_process
 albedo_protect
 albedo_python
 albedo_registry

@@ -2,7 +2,6 @@
 //// search: the user's preferred provider from the `/web-search` page
 //// searches, and only when it fails does the query fall back to the next.
 
-import albedo/daemon/store
 import albedo/harness/extensions/web_search/order
 import albedo/harness/extensions/web_search/service
 import albedo/harness/sdk/client_api
@@ -11,6 +10,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
+import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import gleam/bool
 import gleam/dynamic/decode

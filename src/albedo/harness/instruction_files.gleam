@@ -1,9 +1,9 @@
 //// Instruction selection, prompt precedence, and rendering over native file IO.
 
-import albedo/daemon/store
 import albedo/harness/capabilities
 import albedo/harness/project_files
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

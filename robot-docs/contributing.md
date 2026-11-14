@@ -113,7 +113,7 @@ run outside the actor whose state operations they call. A handler that waits on
 its own actor deadlocks. See [commands](commands.md) and
 [`session.gleam`](../src/albedo/daemon/session.gleam).
 
-Use [`store.read` or `snapshot`](../src/albedo/daemon/store.gleam) for pure
+Use [`store.read` or `snapshot`](../src/albedo/harness/sdk/store.gleam) for pure
 observations. Keep mutations and read-modify-write work on the writer through
 `query`. Use `query_then` when an actor must remain responsive while a write
 commits. Publish the result after commit, not after enqueueing.
@@ -143,7 +143,7 @@ runtime's failed-stop fencing and result acknowledgment protocol. See the
 Register `stop_before_close` for resources that read the store on their own
 schedule. The stop callback runs on the writer and must not call the store. Keep
 resource shutdown within the store's lifecycle. See
-[`store.gleam`](../src/albedo/daemon/store.gleam).
+[`store.gleam`](../src/albedo/harness/sdk/store.gleam).
 
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child

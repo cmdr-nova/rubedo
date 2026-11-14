@@ -3,9 +3,9 @@
 //// bots sharing a store, or a message edited into a longer text are checked
 //// here against the tables.
 
-import albedo/daemon/store
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/refs
+import albedo/harness/sdk/store
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string

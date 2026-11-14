@@ -144,5 +144,5 @@ fn restart(
   }
 }
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil

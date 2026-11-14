@@ -7,10 +7,10 @@ import albedo/harness/sdk/session_info
 import albedo/daemon/conversation
 import albedo/daemon/history
 import albedo/daemon/migrations/transcript_classes
-import albedo/daemon/store
 import albedo/harness/runtime
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/image_fit
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bit_array

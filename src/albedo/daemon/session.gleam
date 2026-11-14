@@ -47,7 +47,6 @@ import albedo/daemon/session_switch
 import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
-import albedo/daemon/store
 import albedo/daemon/tool_progress as tool_progress_state
 import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
@@ -64,6 +63,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/ssh
 import albedo/openai_api/types
@@ -3829,7 +3829,7 @@ fn check_workspace_ready_values(
 @external(erlang, "albedo_session", "kill")
 fn kill(pid: process.Pid) -> Nil
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil
 
 @external(erlang, "albedo_session", "collect")

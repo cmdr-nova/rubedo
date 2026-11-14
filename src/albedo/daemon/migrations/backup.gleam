@@ -1,7 +1,7 @@
 //// Existing VACUUM INTO backup behavior for image migrations.
 
-import albedo/daemon/store
 import albedo/harness/sdk/file
+import albedo/harness/sdk/store
 import gleam/result
 import sqlight
 

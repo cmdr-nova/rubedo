@@ -4,7 +4,7 @@
 //// in `images`, stored once by content hash. Retention, release, and history
 //// elision stay with the daemon.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/list

@@ -3,10 +3,10 @@
 //// persists bounded sanitized output on the core writer, never whole job results.
 
 import albedo/daemon/operations
-import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/store
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode

@@ -8,12 +8,12 @@ import albedo/daemon/images
 import albedo/daemon/operations
 import albedo/daemon/session_configuration
 import albedo/daemon/shell_commands
-import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/dynamic/decode

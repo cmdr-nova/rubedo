@@ -3,7 +3,6 @@
 //// bot sees. Channels and messages are named as `refs` numbers them (a
 //// snowflake is still accepted); no answer carries a snowflake.
 
-import albedo/daemon/store
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
@@ -11,6 +10,7 @@ import albedo/harness/extensions/discord/refs
 import albedo/harness/extensions/discord/service
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/rpc
+import albedo/harness/sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

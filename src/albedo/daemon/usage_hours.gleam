@@ -5,7 +5,7 @@
 //// rows, or to one account of it, while the scopes it saw are read before that
 //// narrowing: a client that narrows still knows what it could choose.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

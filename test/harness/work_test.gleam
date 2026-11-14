@@ -1,8 +1,8 @@
 //// Concurrent revision updates must have exactly one winner.
 //// Two writes at one revision force the race that E2E cannot reliably order.
 
-import albedo/daemon/store
 import albedo/harness/extensions/work/ledger as work
+import albedo/harness/sdk/store
 import gleam/erlang/process
 import gleam/option.{None}
 

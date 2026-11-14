@@ -28,7 +28,6 @@ import albedo/daemon/session_configuration
 import albedo/daemon/session_deletion
 import albedo/daemon/session_workspace
 import albedo/daemon/side_question
-import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/daemon/uploads
 import albedo/daemon/usage
@@ -42,6 +41,7 @@ import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/store
 import albedo/harness/skills/catalog as skills
 import albedo/harness/skills/mentions
 import albedo/openai_api/types

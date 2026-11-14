@@ -8,7 +8,6 @@ import albedo/daemon/requests
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/session_submission
-import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/compaction
@@ -17,6 +16,7 @@ import albedo/harness/repetition
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/ids
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
@@ -466,7 +466,7 @@ fn abandon(
 @external(erlang, "erlang", "garbage_collect")
 fn collect_garbage() -> Bool
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil
 
 /// Observe actual response starts, not preparation or a completed generation.

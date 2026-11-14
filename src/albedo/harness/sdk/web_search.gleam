@@ -2,8 +2,8 @@
 //// sign-in. The `web-search` extension ranks the providers and falls
 //// through them in the user's order.
 
-import albedo/daemon/store
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/types

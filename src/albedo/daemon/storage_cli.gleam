@@ -1,8 +1,8 @@
 //// Standalone storage helpers. Never initialize or migrate application storage.
 
 import albedo/daemon/server
-import albedo/daemon/store
 import albedo/harness/kernel/cell_storage
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/io

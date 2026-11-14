@@ -6,7 +6,6 @@
 //// unified command catalog, where a user invocation submits the activation as
 //// one turn and a model invocation returns it as data.
 
-import albedo/daemon/store
 import albedo/harness/capabilities
 import albedo/harness/extensions/skills/loads
 import albedo/harness/extensions/skills/rpc
@@ -16,6 +15,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/skills/catalog
 import gleam/dict
 import gleam/list

@@ -3,8 +3,8 @@
 //// replay that reaches this ledger needs a daemon restart between a call and
 //// its acknowledgement, which E2E cannot place; the ledger is driven here.
 
-import albedo/daemon/store
 import albedo/harness/kernel/link
+import albedo/harness/sdk/store
 import gleam/option
 import gleeunit/should
 

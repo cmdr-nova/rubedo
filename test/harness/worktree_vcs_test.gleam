@@ -1,7 +1,6 @@
 //// runs worktree detection against real jj and git repos. a stub provider
 //// can't catch a mismatch with what they really write (.jj/repo, --git-common-dir, porcelain).
 
-import albedo/daemon/store
 import albedo/harness/extensions/git/extension as git
 import albedo/harness/extensions/jj/extension as jj
 import albedo/harness/extensions/work/extension as work_extension
@@ -9,6 +8,7 @@ import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/worktree
 import gleam/list
 import gleam/option.{None, Some}

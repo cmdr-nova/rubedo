@@ -9,8 +9,8 @@ import albedo/actor_call
 import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/family
-import albedo/daemon/store
 import albedo/harness/sdk/editor_mcp
+import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}

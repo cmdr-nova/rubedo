@@ -1,11 +1,11 @@
 //// The Discord page's API under /extensions/discord/, for the human: bots,
 //// the channels each one sees, and its DM whitelist and requests.
 
-import albedo/daemon/store
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{type Method, Delete, Get, Patch, Post, Put}

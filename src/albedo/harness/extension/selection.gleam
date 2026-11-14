@@ -4,13 +4,13 @@
 //// the summaries the UI shows.
 
 import albedo/daemon/family
-import albedo/daemon/store
 import albedo/harness/context_limits
 import albedo/harness/extension/composition
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

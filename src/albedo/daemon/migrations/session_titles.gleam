@@ -1,6 +1,6 @@
 //// Mark sessions with existing history as having used their initial title attempt.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {

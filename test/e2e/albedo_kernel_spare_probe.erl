@@ -6,7 +6,7 @@ run_json(Id, Cwd, ChangedBundle) ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
     {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
-    Owner = 'albedo@daemon@store':owner(Ledger),
+    Owner = 'albedo@harness@sdk@store':owner(Ledger),
     Host = fun(_, _) -> <<"{\"ok\":true,\"value\":null}">> end,
     {ok, Spare} = albedo_python:start_spare(Owner),
     true = albedo_python:spare_current(Spare),

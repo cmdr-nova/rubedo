@@ -5,7 +5,7 @@
 //// them. An event's kind used to say when it was read; the copy splits that
 //// into its kind and its delivery.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/result
 import gleam/string

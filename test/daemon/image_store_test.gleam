@@ -3,12 +3,12 @@ import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/migrations/image_store
-import albedo/daemon/store
 import albedo/harness/runtime
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/image
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/list

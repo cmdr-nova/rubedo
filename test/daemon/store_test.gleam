@@ -3,7 +3,7 @@
 //// nor read at the moment a store closes. Shutdown registration ordering needs a
 //// suspended writer with queued runs and registrations, which HTTP cannot arrange.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list

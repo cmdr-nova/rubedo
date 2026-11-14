@@ -3,7 +3,7 @@
 //// release. The python extension's session transfer and the storage report
 //// also name these tables, so keep their SQL in step with this module.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

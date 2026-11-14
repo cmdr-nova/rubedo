@@ -5,10 +5,10 @@ import albedo/harness/sdk/transcript
 import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/http_history
-import albedo/daemon/store
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/images
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bytes_tree

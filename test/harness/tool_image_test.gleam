@@ -2,10 +2,10 @@
 //// changes; synthetic corrupted and legacy records cannot arise in E2E.
 
 import albedo/daemon/images
-import albedo/daemon/store
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal as cells
 import albedo/harness/kernel/migrations/cell_images
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic
 import gleam/dynamic/decode

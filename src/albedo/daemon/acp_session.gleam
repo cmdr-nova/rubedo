@@ -3,9 +3,9 @@
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/conversation
-import albedo/daemon/store
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/history
+import albedo/harness/sdk/store
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result

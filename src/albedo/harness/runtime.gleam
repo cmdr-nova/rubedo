@@ -5,7 +5,6 @@ import albedo/daemon/bus
 import albedo/daemon/core_settings
 import albedo/daemon/mail
 import albedo/daemon/session_configuration
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
@@ -32,6 +31,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/shared
 import albedo/startup

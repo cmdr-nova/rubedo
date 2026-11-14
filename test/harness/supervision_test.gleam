@@ -1,8 +1,8 @@
 //// Process-group termination must clean up descendants and races beyond normal E2E teardown.
 //// Kernel-level supervision: owned process groups, quota accounting, verified stops.
 
-import albedo/daemon/store
 import albedo/harness/kernel as python
+import albedo/harness/sdk/store
 import gleam/int
 import gleeunit/should
 import harness/kernel_fixture

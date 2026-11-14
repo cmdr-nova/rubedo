@@ -5,9 +5,9 @@
 //// The letters live in the daemon's inbox. The daemon serves the reads below
 //// as `Letters` before any extension is installed.
 
-import albedo/daemon/store
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
+import albedo/harness/sdk/store
 import gleam/json
 import gleam/result
 

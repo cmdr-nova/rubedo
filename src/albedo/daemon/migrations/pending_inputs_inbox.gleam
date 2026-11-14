@@ -3,7 +3,7 @@
 //// had its letter there, so that row gains the submission instead. Waiting
 //// rows from before the queue had an order are numbered by arrival.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

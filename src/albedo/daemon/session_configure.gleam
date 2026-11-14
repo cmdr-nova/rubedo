@@ -8,7 +8,6 @@ import albedo/daemon/session_configuration as config
 import albedo/daemon/session_history
 import albedo/daemon/session_provider
 import albedo/daemon/session_state
-import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/harness/context_limits
 import albedo/harness/extension/selection
@@ -16,6 +15,7 @@ import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}

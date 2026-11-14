@@ -6,10 +6,10 @@ import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/http_api
 import albedo/daemon/registry
-import albedo/daemon/store
 import albedo/harness/runtime
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

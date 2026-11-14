@@ -6,9 +6,9 @@
 
 import albedo/clock
 
-import albedo/daemon/store
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/json

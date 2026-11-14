@@ -2,12 +2,12 @@
 //// writes; these reads only observe committed rows. Callers keep the captured
 //// boundary through every related range read.
 
-import albedo/daemon/store
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info.{
   Idle, Importing, Info, Interrupted, Model, Tool,
 }
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{
   Continue, ImageBefore, ImageFound, Snapshot, SourceStats, Stop,
 }

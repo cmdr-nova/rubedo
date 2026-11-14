@@ -136,7 +136,7 @@ boot_fifo_json(Id, Cwd) ->
     Runtime = host(),
     Parent = self(),
     Store = 'albedo@harness@runtime':ledger(Runtime),
-    Writer = 'albedo@daemon@store':owner(Store),
+    Writer = 'albedo@harness@sdk@store':owner(Store),
     true = erlang:suspend_process(Writer),
     try
         'albedo@harness@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->

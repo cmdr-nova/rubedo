@@ -1,11 +1,11 @@
 //// Installation, settings and migration for coding-lcm.
 
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/extensions/lcm/core
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

@@ -1,12 +1,12 @@
 //// Session-owned MCP clients and dynamically discovered capabilities.
 
-import albedo/daemon/store
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

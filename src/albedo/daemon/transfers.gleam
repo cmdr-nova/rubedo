@@ -11,8 +11,8 @@ import albedo/harness/sdk/session_info
 import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/migrations/pending_inputs_inbox
-import albedo/daemon/store
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
 import gleam/bit_array

@@ -1,6 +1,6 @@
 //// Existing workspace column and index upgrade for the work ledger.
 
-import albedo/daemon/store as storage
+import albedo/harness/sdk/store as storage
 import gleam/result
 import sqlight
 

@@ -30,7 +30,6 @@ import albedo/daemon/session/creation as session_creation
 import albedo/daemon/session_preferences
 import albedo/daemon/session_provider
 import albedo/daemon/state_expiry
-import albedo/daemon/store
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
@@ -46,6 +45,7 @@ import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/transfer
 import gleam/bool

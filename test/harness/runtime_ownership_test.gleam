@@ -6,7 +6,6 @@
 //// resource process itself ends, or survives, as the ownership contract
 //// requires. E2E cannot kill the runtime or a scheduler worker at a gate.
 
-import albedo/daemon/store
 import albedo/harness/extension/selection
 import albedo/harness/extensions
 import albedo/harness/kernel as python
@@ -18,6 +17,7 @@ import albedo/harness/runtime/kernels
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/worker
 import gleam/dict

@@ -2,7 +2,7 @@
 //// `session_prompts`, so the small updates every turn makes to a session row
 //// no longer rewrite the prompt blobs stored beside them.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/list

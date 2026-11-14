@@ -3,11 +3,11 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo/harness/sdk/search`.
 
-import albedo/daemon/store
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars

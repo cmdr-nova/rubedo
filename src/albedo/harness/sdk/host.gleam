@@ -1,10 +1,10 @@
 //// Dependencies captured from the active composition for one kernel's RPC routes.
 
-import albedo/daemon/store
 import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
 import gleam/dynamic.{type Dynamic}

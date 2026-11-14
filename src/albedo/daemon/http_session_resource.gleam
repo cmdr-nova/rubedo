@@ -13,12 +13,12 @@ import albedo/daemon/operations
 import albedo/daemon/session
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
-import albedo/daemon/store
 import albedo/daemon/turn
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/int
 import gleam/json

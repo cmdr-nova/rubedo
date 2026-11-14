@@ -1,8 +1,8 @@
 //// Late recurring advancement must skip missed intervals without duplicate turns.
 //// Explicit timestamps exercise exact due boundaries without a wall-clock race.
 
-import albedo/daemon/store
 import albedo/harness/extensions/schedule/ledger
+import albedo/harness/sdk/store
 import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight

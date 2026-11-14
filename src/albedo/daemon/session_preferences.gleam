@@ -2,8 +2,8 @@
 //// the database. The file owner removes imported fields after the SQL commit.
 
 import albedo/daemon/session_configuration
-import albedo/daemon/store
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

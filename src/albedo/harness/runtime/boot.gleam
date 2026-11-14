@@ -3,7 +3,6 @@
 //// recorded kernels after a daemon restart.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
 import albedo/harness/runtime/admission
@@ -17,6 +16,7 @@ import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}

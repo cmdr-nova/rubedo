@@ -172,7 +172,7 @@ start(
     Parent = self(),
     Ref = make_ref(),
     {Pid, Mon} = spawn_monitor(fun() ->
-        albedo_inspect:label(<<"albedo_kernel">>, Kernel),
+        albedo_process:label(<<"albedo_kernel">>, Kernel),
         process_flag(trap_exit, true),
         monitor(process, Owner),
         %% What the record says the kernel owned, so a kernel found dead at
@@ -334,7 +334,7 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
     Kernel = maps:get(kernel, S),
     Warm = (maps:with([spare, cwd, run_dir, modules, token], S))#{fallback => not primary(Bridge)},
     Relay = spawn(fun() ->
-        albedo_inspect:label(<<"albedo_relay">>, Kernel),
+        albedo_process:label(<<"albedo_relay">>, Kernel),
         albedo_python_launch:relay(Owner, Socket, fun() ->
             case Launch of
                 none -> 0;

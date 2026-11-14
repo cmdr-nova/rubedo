@@ -1,6 +1,6 @@
 //// Versioned owner declarations and bounded transfer segments.
 
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/option.{type Option, None}
 import sqlight
 

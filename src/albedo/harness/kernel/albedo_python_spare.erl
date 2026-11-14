@@ -89,7 +89,7 @@ spare_start(Owner, Parent, Ref, Cleanup) ->
         end,
     case Ready of
         {ok, Chan, Fields = #{<<"pid">> := Pid}} ->
-            albedo_inspect:label(<<"albedo_spare">>, integer_to_binary(Pid)),
+            albedo_process:label(<<"albedo_spare">>, integer_to_binary(Pid)),
             Settled = atomics:new(1, []),
             Checked = fun(Value) ->
                 case Cleanup(Value) of
@@ -441,7 +441,7 @@ zygote_holder(Owner) ->
     end.
 
 zygote_start(Owner) ->
-    albedo_inspect:label(<<"albedo_zygote">>, <<>>),
+    albedo_process:label(<<"albedo_zygote">>, <<>>),
     Watch = monitor(process, Owner),
     Dir = filename:join(
         os:getenv("TMPDIR", "/tmp"),

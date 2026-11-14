@@ -3,7 +3,6 @@
     kill/1,
     discard/1,
     collect/0,
-    collect_over/1,
     activity/2,
     quiet/2,
     decode_submission/1,
@@ -26,15 +25,6 @@ collect() ->
     nil.
 %% Collects only when the heap has grown past Words, so a steady stream of small
 %% messages never pays for a collection.
-collect_over(Words) ->
-    case erlang:process_info(self(), total_heap_size) of
-        {total_heap_size, Size} when Size > Words ->
-            erlang:garbage_collect(),
-            nil;
-        _ ->
-            nil
-    end.
-
 %% One timer follows a burst; messages only mark it dirty, never add timers.
 activity(Subject, Message) ->
     put(albedo_session_dirty, true),

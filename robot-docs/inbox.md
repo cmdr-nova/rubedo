@@ -145,8 +145,8 @@ reads a person's input and the daemon's notes.
 1. A producer posts the row, in its own transaction when it has records to
    commit with it.
 2. Once that transaction commits, the session is told
-   ([`store.after_commit`](../src/albedo/daemon/store.gleam), `mail.put`). A
-   running session registered `mail.register` when it started; it rereads its
+   ([`store.after_commit`](../src/albedo/harness/sdk/store.gleam), `mail.put`).
+   A running session registered `mail.register` when it started; it rereads its
    inbox, publishes the queue change, and starts a turn when it rests and a
    waiting row starts one. A running turn reads the row at its next step or when
    it ends.

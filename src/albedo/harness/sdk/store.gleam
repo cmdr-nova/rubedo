@@ -2,9 +2,9 @@
 
 import albedo/actor_call
 import albedo/clock
-import albedo/daemon/store/checkpoint
-import albedo/daemon/store/readers
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store/checkpoint
+import albedo/harness/sdk/store/readers
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -717,13 +717,13 @@ fn message(error: sqlight.Error) -> String {
   error.message
 }
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 fn label(kind: String, id: String) -> Nil
 
-@external(erlang, "albedo_session", "collect_over")
+@external(erlang, "albedo_process", "collect_over")
 fn collect_over(words: Int) -> Nil
 
-@external(erlang, "albedo_inspect", "callback_name")
+@external(erlang, "albedo_process", "callback_name")
 fn callback_name(callback: fn(sqlight.Connection) -> a) -> String
 
 @external(erlang, "albedo_store", "hold")

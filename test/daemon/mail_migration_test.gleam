@@ -4,7 +4,7 @@
 //// directly and run the storage owner's upgrade.
 
 import albedo/daemon/mail
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleeunit/should

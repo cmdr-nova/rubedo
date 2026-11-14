@@ -7,9 +7,9 @@
 //// Payload reads and inserts live in `albedo/harness/sdk/images`; this module
 //// keeps the schema, externalizing writes, release, and elision.
 
-import albedo/daemon/store
 import albedo/harness/kernel/cell_storage
 import albedo/harness/sdk/images as image_store
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode

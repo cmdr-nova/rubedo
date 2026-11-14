@@ -2,8 +2,8 @@
 //// started, races beyond normal E2E teardown. Split from supervision_test so
 //// the two run side by side.
 
-import albedo/daemon/store
 import albedo/harness/kernel as python
+import albedo/harness/sdk/store
 import gleam/erlang/process
 import gleam/int
 import gleeunit/should

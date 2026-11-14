@@ -5,11 +5,11 @@
 //// submissions and queue items. Storage itself is `mail`'s.
 
 import albedo/daemon/mail
-import albedo/daemon/store
 import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
 import albedo/harness/sdk/letter.{type Letter, Letter} as mail_value
 import albedo/harness/sdk/queue
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool

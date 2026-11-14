@@ -43,7 +43,7 @@ ask(Request) ->
 init(Caller) ->
     true = register(?NAME, self()),
     Store = ledger(),
-    Writer = {element(2, Store), 'albedo@daemon@store':owner(Store)},
+    Writer = {element(2, Store), 'albedo@harness@sdk@store':owner(Store)},
     Gate = enter(gate(Writer)),
     Caller ! {started, self()},
     serve(Writer, Gate).
@@ -109,7 +109,7 @@ inner(_, 0) ->
 inner(Fun, Depth) ->
     {env, Env} = erlang:fun_info(Fun, env),
     lists:append([
-        [albedo_inspect:callback_name(F) | inner(F, Depth - 1)]
+        [albedo_process:callback_name(F) | inner(F, Depth - 1)]
      || F <- Env, is_function(F)
     ]).
 

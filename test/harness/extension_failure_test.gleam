@@ -9,7 +9,6 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/extensions
 import albedo/harness/runtime
@@ -17,6 +16,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import gleam/dynamic/decode

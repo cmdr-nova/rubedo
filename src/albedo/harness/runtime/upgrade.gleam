@@ -2,13 +2,13 @@
 //// scheduler like a boot, carrying what the old namespace could, and settled
 //// when the worker reports which kernel the session ends up with.
 
-import albedo/daemon/store
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}

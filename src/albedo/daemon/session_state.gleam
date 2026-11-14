@@ -11,7 +11,6 @@ import albedo/daemon/mail
 import albedo/daemon/session_activity
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
-import albedo/daemon/store
 import albedo/daemon/tool_progress
 import albedo/daemon/turn.{type Submission}
 import albedo/daemon/usage
@@ -20,6 +19,7 @@ import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/admission
 import albedo/harness/sdk/queue
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/dict

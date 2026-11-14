@@ -3,8 +3,8 @@
 
 import albedo/daemon/family
 import albedo/daemon/session_configuration
-import albedo/daemon/store
 import albedo/harness/location
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list

@@ -1,6 +1,6 @@
-import albedo/daemon/store
 import albedo/harness/extensions/work/ledger
 import albedo/harness/sdk/input
+import albedo/harness/sdk/store
 import gleam/int
 
 /// Tells `session` the user changed one of its work items.

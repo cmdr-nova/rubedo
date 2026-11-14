@@ -11,13 +11,13 @@ import albedo/daemon/http_wire
 import albedo/daemon/operations
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
-import albedo/daemon/store
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/store
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

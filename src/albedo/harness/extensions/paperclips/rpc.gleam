@@ -2,9 +2,9 @@
 //// vent the model fixed. The user's triage runs through the /paperclips
 //// command against the same global ledger.
 
-import albedo/daemon/store
 import albedo/harness/extensions/paperclips/ledger as paperclips
 import albedo/harness/sdk/rpc
+import albedo/harness/sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

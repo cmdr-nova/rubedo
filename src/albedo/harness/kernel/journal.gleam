@@ -1,10 +1,10 @@
 //// Cell source and terminal results survive kernel loss. Never replay automatically.
 
 import albedo/cell_title
-import albedo/daemon/store
 import albedo/harness/kernel as python
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/images
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic.{type Dynamic}

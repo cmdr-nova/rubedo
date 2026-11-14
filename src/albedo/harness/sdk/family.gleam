@@ -7,8 +7,8 @@
 //// The daemon keeps family admission, limits, closing, revisions, remote stubs
 //// and deletion claims in `albedo/daemon/family`, on these same tables.
 
-import albedo/daemon/store
 import albedo/harness/sdk/session_identity.{Address, Here, Member, Stub, There} as identity
+import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/list

@@ -4,8 +4,8 @@
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments as attachments
 import albedo/daemon/family
-import albedo/daemon/store
 import albedo/harness/sdk/editor_mcp
+import albedo/harness/sdk/store
 import gleam/bit_array
 import gleam/dict
 import gleam/erlang/process

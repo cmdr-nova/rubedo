@@ -3,13 +3,13 @@
 //// tools, context, instructions, commands, routes, observers, and hooks.
 
 import albedo/daemon/acp_overlay
-import albedo/daemon/store
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/store
 import gleam/io
 import gleam/list
 import gleam/option

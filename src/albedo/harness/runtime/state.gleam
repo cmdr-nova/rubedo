@@ -2,7 +2,6 @@
 //// `Runtime` handle, a session's `Session`, a prepared `Cached` composition.
 //// The helpers here read or step that state without talking to a kernel.
 
-import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
@@ -12,6 +11,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/shared.{type Shared}
 import gleam/dict.{type Dict}
@@ -597,7 +597,7 @@ pub fn replay(state: State, id: String) -> State {
   State(..state, deferred: dict.delete(state.deferred, id))
 }
 
-@external(erlang, "albedo_inspect", "label")
+@external(erlang, "albedo_process", "label")
 pub fn label(kind: String, id: String) -> Nil
 
 /// How long one composition observation's call waits for the owner.

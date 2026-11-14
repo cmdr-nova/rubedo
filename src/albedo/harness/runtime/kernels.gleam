@@ -6,7 +6,6 @@ import albedo/daemon/family as daemon_family
 import albedo/daemon/forwarding
 import albedo/daemon/moves
 import albedo/daemon/shell_commands
-import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
@@ -16,6 +15,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
+import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process

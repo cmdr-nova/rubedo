@@ -2,8 +2,8 @@
 //// cross-extension contract here: schema-before-use, deferred data, order,
 //// backup propagation, disabled-but-installed owners, and failure short-circuit.
 
-import albedo/daemon/store
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/result
 import gleeunit/should

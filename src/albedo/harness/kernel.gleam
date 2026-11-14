@@ -1,12 +1,12 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
 import albedo/clock
-import albedo/daemon/store
 import albedo/harness/kernel/link
 import albedo/harness/location
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/image
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/text_scalars

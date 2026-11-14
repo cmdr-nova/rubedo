@@ -15,7 +15,6 @@ import albedo/clock
 import albedo/daemon/forwarding
 import albedo/daemon/mail
 import albedo/daemon/relays
-import albedo/daemon/store
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
 import albedo/harness/sdk/family
@@ -23,6 +22,7 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
 import gleam/bit_array

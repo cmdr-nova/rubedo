@@ -2,11 +2,11 @@
 
 import albedo/harness/sdk/letter as mail_value
 
-import albedo/daemon/store
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/store
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/text_scalars
 import gleam/bit_array

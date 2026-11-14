@@ -9,8 +9,8 @@ import albedo/daemon/family
 import albedo/daemon/mail
 import albedo/daemon/session
 import albedo/daemon/shell_commands
-import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/list

@@ -8,7 +8,6 @@ import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/image_fit
 import albedo/daemon/requests
-import albedo/daemon/store
 import albedo/daemon/stream_trace
 import albedo/daemon/tool_progress
 import albedo/daemon/tool_results
@@ -25,6 +24,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/note
 import albedo/harness/sdk/projection
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars

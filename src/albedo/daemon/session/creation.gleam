@@ -5,9 +5,9 @@
 import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/side_question
-import albedo/daemon/store
 import albedo/harness/location
 import albedo/harness/sdk/editor_mcp
+import albedo/harness/sdk/store
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

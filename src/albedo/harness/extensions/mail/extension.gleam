@@ -1,7 +1,6 @@
 //// Mail between sessions for the model: one call, `mail.submit`. The daemon
 //// derives the sender from the calling session, so python never names one.
 
-import albedo/daemon/store
 import albedo/harness/extensions/mail/queue
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -11,6 +10,7 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/queue as sdk_queue
 import albedo/harness/sdk/service
+import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}

@@ -1,4 +1,4 @@
-import albedo/daemon/store
+import albedo/harness/sdk/store
 import sqlight
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
