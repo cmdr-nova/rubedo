@@ -3,7 +3,7 @@
 Mistral refuses any request field it does not document and has two shapes of
 its own, so the assertions here are on what the daemon sends and how it reads
 the answer: no `stream_options` or `max_completion_tokens`, the session as
-`prompt_cache_key`, the catalog's reasoning effort, thinking that streams as
+`prompt_cache_key`, the session's reasoning effort, thinking that streams as
 typed content chunks and goes back the same way, and tool call ids replayed
 as Mistral's nine letters and digits. The picker lists only the models the
 API marks as chatting and calling tools, and a key saved by /login serves a
@@ -257,9 +257,14 @@ class MistralTests(IntegrationScenario):
         for absent in ("stream_options", "max_completion_tokens", "store"):
             self.assertNotIn(absent, body)
         self.assertEqual(body["prompt_cache_key"], session)
-        # models.dev lists none and high for this model; high is the default.
-        self.assertEqual(body["reasoning_effort"], "high")
+        # models.dev lists none and high for this model but no default, so
+        # Mistral decides until the session picks a level.
+        self.assertNotIn("reasoning_effort", body)
         self.assertEqual(body["messages"][-1], {"role": "user", "content": "hello"})
+
+        self.change(app, session, {"effort": "high"})
+        self.ask(app, session, "again")
+        self.assertEqual(provider.requests[-1]["request"]["reasoning_effort"], "high")
 
     def test_thinking_chunks_stream_and_replay_as_mistral_reads_them(self):
         app, provider = self.start(
@@ -270,6 +275,8 @@ class MistralTests(IntegrationScenario):
             ]
         )
         session = app.session()
+        # Thinking is replayed only to a request that asks for reasoning.
+        self.change(app, session, {"effort": "high"})
         self.ask(app, session, "multiply")
         answers = [
             entry

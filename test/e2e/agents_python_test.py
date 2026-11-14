@@ -348,10 +348,12 @@ class AgentsPythonTests(unittest.TestCase):
                         )
                     }
 
+                # The catalog lists efforts but no default, so the default
+                # child omits the control and the provider decides.
                 wait_for(
                     lambda: (
                         {"high", "low"} <= efforts_seen()
-                        and efforts_for_task("default task") == {"medium"}
+                        and efforts_for_task("default task") == {None}
                     ),
                     timeout=60,
                 )
@@ -375,7 +377,7 @@ class AgentsPythonTests(unittest.TestCase):
                     "EFFORT_CREATED high-child low-peer default-child", output
                 )
                 self.assertIn("['default-child', 'high-child']", output)
-                self.assertEqual(efforts_for_task("default task"), {"medium"})
+                self.assertEqual(efforts_for_task("default task"), {None})
                 self.assertIn(
                     "EFFORT_REJECTED unsupported effort bogus; available: low, medium, high",
                     output,
