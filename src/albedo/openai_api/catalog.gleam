@@ -34,6 +34,23 @@ pub fn ids(
   )
 }
 
+/// The input modalities each model reports under `architecture`, as
+/// OpenRouter and llama.cpp-style servers list them. Models without the field
+/// are left out, so an absent list never reads as text-only.
+pub fn input_modalities(body: BitArray) -> List(#(String, List(String))) {
+  let row = {
+    use id <- decode.field("id", decode.string)
+    use modalities <- decode.subfield(
+      ["architecture", "input_modalities"],
+      decode.list(decode.string),
+    )
+    decode.success(#(id, modalities))
+  }
+  json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+  |> result.unwrap([])
+  |> list.filter_map(fn(item) { decode.run(item, row) })
+}
+
 /// Shared /models transport; providers retain credentials and status policy.
 pub fn fetch(
   endpoint: String,

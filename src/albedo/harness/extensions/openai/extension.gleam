@@ -1,8 +1,11 @@
 //// Generic OpenAI-compatible provider authentication and client construction.
 
+import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
+import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/file
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
@@ -12,8 +15,10 @@ import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import gleam/bool
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -30,11 +35,7 @@ pub fn extension() -> extension.Extension {
     "API-key authentication for OpenAI-compatible Responses and Chat Completions providers",
     ["models"],
     [
-      extension.ModelsPlugin(extension.ModelCatalog(
-        fn(_, _) { None },
-        list_models,
-        None,
-      )),
+      extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
       extension.ModelProviderPlugin(extension.ModelProvider(
         "openai",
         resolve,
@@ -236,9 +237,67 @@ fn config_decoder() -> decode.Decoder(Config) {
 fn models(home: String, endpoint: String) -> Result(List(String), String) {
   use #(status, body) <- result.try(fetch_models(home, endpoint))
   case status {
-    200 -> model_catalog.ids(body, is_chat_model)
+    200 -> {
+      save_modalities(home, endpoint, model_catalog.input_modalities(body))
+      model_catalog.ids(body, is_chat_model)
+    }
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
+}
+
+/// What the endpoint's own /models list says a model reads, saved when the
+/// list is fetched; a text-only model then gets no images. Other facts come
+/// from models.dev as before.
+fn lookup(
+  model: String,
+  endpoint: Option(String),
+) -> Option(extension.ModelInfo) {
+  use url <- option.then(endpoint)
+  use saved <- option.then(
+    file.home_read(settings.home(), modalities_file(url))
+    |> result.try(fn(bytes) {
+      json.parse_bits(
+        bytes,
+        decode.dict(decode.string, decode.list(decode.string)),
+      )
+      |> result.replace_error(Nil)
+    })
+    |> option.from_result,
+  )
+  use modalities <- option.then(dict.get(saved, model) |> option.from_result)
+  Some(models.complete_model(
+    extension.ModelInfo(
+      ..extension.blank_model(model, "openai"),
+      input_modalities: modalities,
+      endpoint: Some(url),
+      source: "the endpoint's /models list",
+    ),
+    Some(url),
+  ))
+}
+
+fn save_modalities(
+  home: String,
+  endpoint: String,
+  modalities: List(#(String, List(String))),
+) -> Nil {
+  case modalities {
+    [] -> Nil
+    _ -> {
+      let text =
+        dict.from_list(modalities)
+        |> json.dict(fn(id) { id }, json.array(_, json.string))
+        |> json.to_string
+      let _ = file.home_write(home, modalities_file(endpoint), text)
+      Nil
+    }
+  }
+}
+
+/// One file per endpoint, named by a hash of its root url.
+fn modalities_file(endpoint: String) -> String {
+  let id = digest.hex(digest.sha256(<<model_catalog.root(endpoint):utf8>>))
+  "openai-modalities-" <> id <> ".json"
 }
 
 // Keep non-chat entitlements out of every compatible endpoint's picker.

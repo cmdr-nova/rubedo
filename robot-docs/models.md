@@ -50,9 +50,19 @@ periods. Consumers must handle a missing or unavailable list. The
 OpenAI-compatible lists share
 [`catalog.ids`](../src/albedo/openai_api/catalog.gleam) for sorted, unique IDs.
 Providers retain eligibility, credential precedence, headers, timeouts, and HTTP
-status policy. The [ordinary HTTP client](../src/albedo/harness/sdk/http.gleam)
-preserves response headers for conditional catalog requests. Mixed-credential
-catalog reads do not establish model-session affinity.
+status policy.
+
+The generic
+[OpenAI-compatible extension](../src/albedo/harness/extensions/openai/extension.gleam)
+also keeps the `architecture.input_modalities` each listed model reports (read
+by [`catalog.input_modalities`](../src/albedo/openai_api/catalog.gleam)) in
+`openai-modalities-<hash>.json` per endpoint, and its catalog lookup answers
+with them, completed from models.dev. A model that reports only text input then
+gets its images projected out instead of sent to a server that would refuse
+them. A model whose list entry omits the field keeps the old behavior. The
+[ordinary HTTP client](../src/albedo/harness/sdk/http.gleam) preserves response
+headers for conditional catalog requests. Mixed-credential catalog reads do not
+establish model-session affinity.
 
 Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
