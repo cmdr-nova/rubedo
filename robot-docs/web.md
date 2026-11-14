@@ -1371,6 +1371,28 @@ The transform has consequences for what a window holds:
   [`popover.ts`](../web/src/lib/popover.ts) does, to find the scale an element
   is drawn at.
 
+## Personas
+
+Settings → personas uses
+[`PersonasSettings.svelte`](../web/src/lib/settings/PersonasSettings.svelte) to
+import an explicit Markdown path, inspect resolved instructions, export saved
+Markdown, and archive catalog entries. Replacement and archive use the ETag of
+the inspected revision. A conflict refreshes the catalog while retaining the
+error; existing sessions keep their pinned version.
+
+[`NewSession.svelte`](../web/src/lib/NewSession.svelte) offers persona selection
+before model choice. A workspace change clears the selection and ignores stale
+discovery replies. Model and effort controls stay disabled while discovery is
+pending. A missing optional catalog preserves ordinary creation. A persona's
+model can be selected even when its known profile omits that model from the
+catalog. Explicit model and effort choices still override persona defaults;
+confirming a model retains a manual effort choice.
+
+The pinned name labels assistant messages and the ordinary composer placeholder.
+Notes, moved or locked states keep their own placeholders. Application branding,
+session titles, roles, and model display names remain separate. See
+[persona contracts](personas.md).
+
 ## Settings
 
 In **appearance**, **assistant name** sets the sender label above replies across

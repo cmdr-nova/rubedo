@@ -1,16 +1,19 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import {
+    ApiError,
     browse,
     createSession,
     knownHosts,
     models,
+    personas,
     profiles,
     recentWorkspaces,
     sendMessage,
     uuidv7,
     type Directory,
     type Model,
+    type Persona,
     type Profile,
     type LoginTerms,
     type RecentWorkspace,
@@ -102,6 +105,11 @@
   let highlighted = $state<string | null>(null);
   let picked = $state<ModelRow | null>(null);
   let effort = $state<string | null>('inherit');
+  let personaRows = $state<Persona[]>([]);
+  let personaId = $state('');
+  let personaLoading = $state(false);
+  let personaProblem = $state('');
+  let personaDiscovery = 0;
 
   let text = $state('');
   let starting = $state(false);
@@ -362,6 +370,28 @@
     if (!row || choiceLocked) return;
     if (!row.location) return setQuery(row.complete);
     folder = row.location;
+    const generation = ++personaDiscovery;
+    personaLoading = true;
+    personaProblem = '';
+    personaRows = [];
+    personaId = '';
+    effort = 'inherit';
+    personas(row.location)
+      .then(
+        (found) => {
+          if (generation === personaDiscovery) personaRows = found;
+        },
+        (error) => {
+          if (
+            generation === personaDiscovery &&
+            !(error instanceof ApiError && error.status === 404)
+          )
+            personaProblem = `Could not load personas: ${String((error as Error).message ?? error)}`;
+        },
+      )
+      .finally(() => {
+        if (generation === personaDiscovery) personaLoading = false;
+      });
     step = 1;
     highlighted = picked?.key ?? null;
     filter = '';
@@ -434,16 +464,39 @@
     ];
   }
 
-  // Each profile's catalogue, or its configured model until that arrives.
-  const everyModel = $derived(
-    all.flatMap((p) =>
+  const selectedPersona = $derived(
+    personaRows.find((item) => item.id === personaId),
+  );
+  const personaModel = $derived(selectedPersona?.model ?? null);
+
+  // Keep the imported default available when its known profile omits it.
+  const everyModel = $derived.by(() => {
+    const rows = all.flatMap((p) =>
       catalog[p.id]?.length
         ? catalog[p.id].flatMap((m) => rowsOf(p.id, m.id))
         : p.model
           ? [rowOf(p.id, p.model)]
           : [],
-    ),
-  );
+    );
+    if (personaModel) {
+      const profile = all.find((p) => personaModel.startsWith(`${p.id}/`));
+      if (profile) {
+        const model = personaModel.slice(profile.id.length + 1);
+        if (
+          !rows.some((row) => row.profile === profile.id && row.model === model)
+        )
+          rows.unshift(rowOf(profile.id, model));
+      }
+    }
+    return rows;
+  });
+
+  function choosePersona(id: string) {
+    personaId = id;
+    picked = null;
+    highlighted = null;
+    effort = personaRows.find((item) => item.id === id)?.effort ?? 'inherit';
+  }
 
   const preset = $derived(fallback ? profileOf(fallback) : undefined);
 
@@ -470,7 +523,10 @@
     return rows;
   });
   const defaultKey = $derived(
-    preset?.model ? `${preset.id}/${preset.model}` : null,
+    (personaModel
+      ? everyModel.find((row) => `${row.profile}/${row.model}` === personaModel)
+          ?.key
+      : null) ?? (preset?.model ? `${preset.id}/${preset.model}` : null),
   );
 
   const modelRows = $derived(
@@ -509,7 +565,7 @@
   const shownEffort = $derived(lockedModel ? effort : null);
 
   function lockModel(row: ModelRow | undefined) {
-    if (!row || choiceLocked) return;
+    if (!row || choiceLocked || personaLoading) return;
     picked = row;
     highlighted = row.key;
     if (row.efforts)
@@ -524,12 +580,13 @@
   }
 
   function pickEffort(next: string) {
-    if (!lockedModel || choiceLocked) return;
+    if (!lockedModel || choiceLocked || personaLoading) return;
     picked = lockedModel;
     effort = next;
   }
 
   function modelKey(event: KeyboardEvent) {
+    if (personaLoading || choiceLocked) return;
     const move = moveOf(event);
     const profileEffort = lockedModel
       ? profileOf(lockedModel.profile)?.effort
@@ -626,7 +683,7 @@
   }
 
   async function start(warned = false) {
-    if (!folder || !picked || starting) return;
+    if (!folder || !picked || starting || personaLoading) return;
     const owed = text.trim() && !warned ? terms.owed(picked.profile) : null;
     if (owed) {
       warning = owed;
@@ -646,6 +703,7 @@
           cyber_access: picked.cyberAccess,
         },
         futureSessionId,
+        personaId || undefined,
       );
       if (text.trim()) await sendMessage(made.id, sendId, text);
       await sessions.refresh();
@@ -1000,6 +1058,28 @@
         {/each}
       </div>
     {:else if step === 1}
+      {#if personaLoading}
+        <p class="persona-choice" role="status">loading personas…</p>
+      {:else if personaRows.length}
+        <label class="persona-choice">
+          <span>persona</span>
+          <select
+            value={personaId}
+            onchange={(event) => choosePersona(event.currentTarget.value)}
+            aria-label="Choose a persona"
+            disabled={choiceLocked}
+          >
+            <option value="">No persona</option>
+            {#each personaRows as persona (`${persona.workspace}/${persona.id}`)}
+              <option value={persona.id}
+                >{persona.name} · {persona.workspace || 'global'}{persona.model
+                  ? ` · ${persona.model}`
+                  : ''}</option
+              >
+            {/each}
+          </select>
+        </label>
+      {/if}
       <label class="ask">
         {@render question(1)}
         <span class="field">
@@ -1027,6 +1107,7 @@
               class="row"
               class:hi={i === mhi}
               class:selected={picked?.key === row.key}
+              disabled={personaLoading || choiceLocked}
               class:reason={!!row.blueReason}
               title={[
                 row.model,
@@ -1056,7 +1137,11 @@
           {/each}
         {/if}
       </div>
-      <div class="effort" class:bare={!lockedModel}>
+      <div
+        class="effort"
+        class:bare={!lockedModel}
+        inert={personaLoading || choiceLocked}
+      >
         {#if lockedModel}
           <EffortBar
             efforts={lockedModel.efforts ?? []}
@@ -1082,6 +1167,9 @@
     {/if}
     {#if problem}<p class="problem" role="alert">
         {problem}{#if startDetail}<br />{startDetail}{/if}
+      </p>{/if}
+    {#if personaProblem}<p class="problem" role="alert">
+        {personaProblem}
       </p>{/if}
 
     {#if starting}
@@ -1265,6 +1353,23 @@
     font-weight: var(--weight-strong);
   }
 
+  .persona-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -4px 0 8px;
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .persona-choice select {
+    min-width: 0;
+    max-width: 100%;
+    padding: 5px 8px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
   .field {
     position: relative;
     display: block;

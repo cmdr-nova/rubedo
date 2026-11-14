@@ -25,6 +25,7 @@
   import { mcp } from './settings/mcp.svelte';
   import { settingsNav } from './settingsNav.svelte';
   import ExtensionsView from './views/ExtensionsView.svelte';
+  import PersonasSettings from './settings/PersonasSettings.svelte';
   import { sessions } from './sessions.svelte';
 
   let {
@@ -121,6 +122,11 @@
       scope: 'shared daemon',
       sections: [
         { id: 'extension-directory', label: 'extensions', description: '' },
+        {
+          id: 'personas',
+          label: 'personas',
+          description: 'Reusable instructions for new sessions.',
+        },
       ],
     },
     {
@@ -463,6 +469,11 @@
             configure={configureExtension}
             below={sessionPicker}
           />
+        </section>
+      {/if}
+      {#if visited.includes('personas')}
+        <section hidden={selected !== 'personas'} aria-label="Personas">
+          <PersonasSettings />
         </section>
       {/if}
       {#if visited.includes('accounts')}

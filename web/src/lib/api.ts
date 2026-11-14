@@ -1469,11 +1469,76 @@ export type Choice = Pick<
 export type SessionConfiguration =
   components['schemas']['SessionConfiguration'];
 
+export type Persona = components['schemas']['PersonaMetadata'];
+export type PersonaDetail = components['schemas']['PersonaDefinition'];
+export async function personas(workspace: string): Promise<Persona[]> {
+  const { data } = await requestRaw<{ items: Persona[] }>(
+    'GET',
+    '/extensions/personas/items',
+    { query: { workspace } },
+  );
+  return data.items;
+}
+export async function personaWithEtag(
+  workspace: string,
+  id: string,
+): Promise<{ value: PersonaDetail; etag: string }> {
+  const { data, response } = await requestRaw<PersonaDetail>(
+    'GET',
+    `/extensions/personas/items/${encodeURIComponent(id)}`,
+    { query: { workspace } },
+  );
+  const etag = response.headers.get('etag');
+  if (!etag) throw new Error('Persona response did not include an ETag');
+  return { value: data, etag };
+}
+export async function importPersona(
+  workspace: string,
+  path: string,
+  etag?: string,
+): Promise<PersonaDetail> {
+  const { data } = await requestRaw<PersonaDetail>(
+    'POST',
+    '/extensions/personas/import',
+    {
+      body: { workspace, path },
+      headers: etag ? { 'if-match': etag } : { 'if-none-match': '*' },
+    },
+  );
+  return data;
+}
+export async function exportPersona(
+  workspace: string,
+  id: string,
+): Promise<components['schemas']['PersonaExport']> {
+  const { data } = await requestRaw<components['schemas']['PersonaExport']>(
+    'GET',
+    `/extensions/personas/items/${encodeURIComponent(id)}/export`,
+    { query: { workspace } },
+  );
+  return data;
+}
+export async function archivePersona(
+  workspace: string,
+  id: string,
+  etag: string,
+): Promise<void> {
+  await requestRaw<void>(
+    'DELETE',
+    `/extensions/personas/items/${encodeURIComponent(id)}`,
+    {
+      query: { workspace },
+      headers: { 'if-match': etag },
+    },
+  );
+}
+
 /** Starts a session in a folder; null choices take the defaults. */
 export async function createSession(
   workspace: string,
   choice: Choice,
   sessionId = uuidv7(),
+  personaId?: string,
 ): Promise<Session> {
   // If-None-Match makes the PUT a create: it never replaces a session.
   try {
@@ -1483,7 +1548,12 @@ export async function createSession(
           path: { session_id: sessionId },
           header: { 'If-None-Match': '*' },
         },
-        body: { kind: 'new', workspace, ...choice },
+        body: {
+          kind: 'new',
+          workspace,
+          ...choice,
+          ...(personaId ? { persona: personaId } : {}),
+        },
       }),
     );
   } catch (error) {
@@ -1500,7 +1570,8 @@ export async function createSession(
       submitted.provider_profile === choice.provider_profile &&
       submitted.model === choice.model &&
       submitted.effort === (choice.effort ?? null) &&
-      (submitted.cyber_access ?? null) === (choice.cyber_access ?? null)
+      (submitted.cyber_access ?? null) === (choice.cyber_access ?? null) &&
+      (submitted.persona ?? null) === (personaId ?? null)
     )
       return existing;
     throw error;

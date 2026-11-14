@@ -1715,7 +1715,8 @@
                 data-block={group.key}
               >
                 {#if group.plate}<span class="plate agent"
-                    >{chatName.name.trim() || 'albedo'}</span
+                    >{session?.persona?.name ??
+                      (chatName.name.trim() || 'albedo')}</span
                   >{/if}
                 <Markdown
                   text={group.text}
@@ -2106,7 +2107,9 @@
         attached={going.length}
         placeholder={going.length
           ? 'add a message, or just send the notes…'
-          : undefined}
+          : session?.persona
+            ? `message ${session.persona.name}…`
+            : undefined}
       />
     {/key}
   </div>
