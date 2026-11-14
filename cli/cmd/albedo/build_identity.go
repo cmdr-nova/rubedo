@@ -72,12 +72,12 @@ func hasEbin(dir string) bool {
 }
 
 // digestTree reads a sealed build identity or hashes a mutable tree the way
-// the daemon hashes its own running tree
-// (albedo_daemon:build_digest/0): sha256 over the sorted relative paths and
-// bytes of every regular file under ebin/ and priv/, symlinks followed. An
-// unreadable path fails the whole digest, the call the daemon's walker makes
-// too, and the shared fixture in test/fixtures/build-digest pins both
-// implementations to one constant.
+// the daemon hashes its own running tree (build_digest in
+// src/albedo/daemon/build_identity.gleam): sha256 over the sorted relative
+// paths and bytes of every regular file under ebin/ and priv/, symlinks
+// followed. An unreadable path fails the whole digest, the call the daemon's
+// walker makes too, and the shared fixture in test/fixtures/build-digest pins
+// both implementations to one constant.
 func digestTree(appDir string) string {
 	if file, err := os.Open(filepath.Join(appDir, ".build-digest")); err == nil {
 		data, err := io.ReadAll(io.LimitReader(file, 66))

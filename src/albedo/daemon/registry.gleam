@@ -1,5 +1,6 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
+import albedo/daemon/lifecycle
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
@@ -185,7 +186,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, a) {
     // A second shutdown while the first drains must not cut it short.
     Closing, Shutdown(..) -> actor.continue(state)
     Orphaned, Shutdown(..) -> {
-      shutdown()
+      lifecycle.shutdown()
       actor.continue(state)
     }
     _, _ -> {
@@ -1436,9 +1437,6 @@ fn holding(
 @external(erlang, "albedo_terminals", "stop_all")
 fn albedo_terminals_stop() -> Nil
 
-@external(erlang, "albedo_daemon", "shutdown")
-fn shutdown() -> Nil
-
 type DrainEvent {
   StepStarted(String)
   StepDone(String, Int)
@@ -1478,7 +1476,7 @@ fn drain_within(
       [],
     ),
   )
-  shutdown()
+  lifecycle.shutdown()
 }
 
 /// The line the log keeps about this drain.

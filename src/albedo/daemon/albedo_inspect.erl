@@ -105,7 +105,7 @@ report() -> report(15).
 report(Top) ->
     Memory = erlang:memory(),
     Rss =
-        case albedo_daemon:rss([list_to_integer(os:getpid())]) of
+        case 'albedo@daemon@host_memory':rss([list_to_integer(os:getpid())]) of
             [{_, Kb}] -> Kb * 1024;
             _ -> 0
         end,

@@ -1,5 +1,6 @@
 //// One coordinator per session. Workers own model/tool loops; clients never own workers.
 
+import albedo/daemon/lifecycle
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
@@ -3788,9 +3789,6 @@ fn selection_json(selection: ModelSelection) -> json.Json {
   ])
 }
 
-@external(erlang, "albedo_daemon", "directory")
-fn directory(path: String) -> Bool
-
 /// A turn needs a kernel in the workspace: a local folder that still exists,
 /// or, when a kernel must boot, a host albedo can reach. A host still being
 /// probed after a moment is left to the kernel's boot, which waits for the
@@ -3834,7 +3832,7 @@ fn check_workspace_ready_values(
         }
       }
     _ ->
-      case directory(cwd) {
+      case lifecycle.directory(cwd) {
         True -> Ok(Nil)
         False -> Error(WorkspaceMissing(cwd))
       }

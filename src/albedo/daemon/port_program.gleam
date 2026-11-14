@@ -54,6 +54,18 @@ pub fn next(port: Port, timeout_ms: Int) -> Result(Event, Nil) {
   |> process.selector_receive(timeout_ms)
 }
 
+/// Wait for the program behind `port` to exit and answer its status. Other
+/// messages from the port are dropped.
+pub fn exit_status(port: Port) -> Int {
+  let selector =
+    process.new_selector()
+    |> process.select_record(tag: port, fields: 1, mapping: event)
+  case process.selector_receive_forever(selector) {
+    Exited(status) -> status
+    _ -> exit_status(port)
+  }
+}
+
 /// Close `port`, ignoring one that is already closed.
 pub fn close(port: Port) -> Nil {
   let _ = protect.attempt(fn() { port_close(port) })

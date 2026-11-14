@@ -64,7 +64,7 @@ sealed_digest() ->
         AppDir ->
             case file:read_file(filename:join(AppDir, <<".build-digest">>), [raw]) of
                 {ok, <<Digest:64/binary, $\n>>} ->
-                    case albedo_daemon:build_digest() of
+                    case 'albedo@daemon@build_identity':build_digest() of
                         Digest -> {ok, Digest};
                         _ -> error
                     end;

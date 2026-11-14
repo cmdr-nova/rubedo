@@ -2,8 +2,10 @@ import albedo/clock
 import albedo/daemon/acp_attachments
 import albedo/daemon/active_output
 import albedo/daemon/api_digest
+import albedo/daemon/build_identity
 import albedo/daemon/bus
 import albedo/daemon/command_state
+import albedo/daemon/host_memory
 import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
 import albedo/daemon/http_api
@@ -22,6 +24,7 @@ import albedo/daemon/http_terminals
 import albedo/daemon/http_transcript
 import albedo/daemon/http_transfers
 import albedo/daemon/http_wire
+import albedo/daemon/lifecycle
 import albedo/daemon/listener
 import albedo/daemon/mail
 import albedo/daemon/moves
@@ -175,7 +178,7 @@ pub fn start(
     bind_listener(
       "daemon listener on 127.0.0.1:",
       case port {
-        0 -> free_port()
+        0 -> lifecycle.free_port()
         _ -> port
       },
       case port {
@@ -190,7 +193,7 @@ pub fn start(
     bind_listener(
       "webhook intake on 127.0.0.1:",
       case webhook_port {
-        0 -> free_port()
+        0 -> lifecycle.free_port()
         _ -> webhook_port
       },
       bind_attempts,
@@ -222,8 +225,8 @@ const webhook_port = 8088
 /// the port its last daemon recorded when that is outside 8088's walk, else
 /// one the OS picks (0), so it never takes the default home's port.
 fn default_webhook_port(home: String) -> Int {
-  use <- bool.guard(home == default_home(), webhook_port)
-  case recorded_webhook_port(home) {
+  use <- bool.guard(home == lifecycle.default_home(), webhook_port)
+  case lifecycle.recorded_webhook_port(home) {
     Ok(port) if port < webhook_port || port >= webhook_port + bind_attempts ->
       port
     _ -> 0
@@ -246,8 +249,8 @@ fn bind_listener(
   let address = prefix <> int.to_string(port)
   // A port known to be in use is skipped without starting the listener, whose
   // tree would log the failure as a crash.
-  let started = case bind_failure(port) {
-    Error(AddressInUse) -> Error(listener.Failed("address in use"))
+  let started = case lifecycle.bind_failure(port) {
+    Error(lifecycle.AddressInUse) -> Error(listener.Failed("address in use"))
     _ ->
       listener.keep(
         port,
@@ -268,8 +271,8 @@ fn bind_listener(
     // The listener's tree does not say why it failed; binding the port here
     // does, and a port in use is the one reason to try the next.
     Error(listener.Failed(_)) ->
-      case bind_failure(port) {
-        Error(Unbindable(why)) -> Error(address <> ": " <> why)
+      case lifecycle.bind_failure(port) {
+        Error(lifecycle.Unbindable(why)) -> Error(address <> ": " <> why)
         _ if attempts_left > 1 && port < 65_535 -> {
           io.println_error(
             address <> " is in use; trying " <> int.to_string(port + 1),
@@ -281,16 +284,10 @@ fn bind_listener(
   }
 }
 
-/// A port that will not bind, and why.
-type BindFailure {
-  AddressInUse
-  Unbindable(reason: String)
-}
-
 /// After the intake gives up, nothing names a port no listener holds.
 fn stop_intake(home: String) -> Nil {
   webhook_intake.clear()
-  forget_webhook_port(home)
+  lifecycle.forget_webhook_port(home)
   io.println_error(
     "webhook intake stopped; restart the daemon to bring it back",
   )
@@ -416,7 +413,7 @@ fn route_trusted(
 }
 
 fn configured_list(name: String) -> List(String) {
-  env(name)
+  lifecycle.env(name)
   |> string.split(",")
   |> list.map(string.trim)
   |> list.filter(fn(value) {
@@ -901,7 +898,8 @@ fn daemon_route(
 
 pub fn main() -> Nil {
   startup.finished("main entry", clock.monotonic_ms())
-  let assert Ok(#(home, token)) = startup.measure("defaults", defaults)
+  let assert Ok(#(home, token)) =
+    startup.measure("defaults", lifecycle.defaults)
   // Provider sign-ins, linked to the daemon like its runtime. The owner
   // guards every request, and a lost owner would strand live listeners.
   let assert Ok(oauth) = oauth_flows.start()
@@ -919,11 +917,12 @@ pub fn main() -> Nil {
       oauth,
     )
   // Pressure is known from the first kernel, not from the first sweep.
-  set_kernel_budget(config.budget_kb)
+  host_memory.set_kernel_budget(config.budget_kb)
   case startup.measure("home lock", fn() { claim_home(home) }) {
     Ok(_) -> Nil
     Error(sqlight.SqlightError(code: sqlight.Busy, ..))
-    | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) -> refuse_home(home)
+    | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) ->
+      lifecycle.refuse_home(home)
     Error(error) -> panic as error.message
   }
   startup.measure("preserve code", fn() { preserve_code(home) })
@@ -941,14 +940,14 @@ pub fn main() -> Nil {
   // Before readiness, so a client that sees the daemon can already inspect it.
   inspect(home)
   watch_stalls()
-  let _ = startup.measure("build digest", build_digest)
+  let _ = startup.measure("build digest", build_identity.build_digest)
   let assert Ok(_) =
     startup.measure("publish readiness", fn() {
-      ready(home, port, webhook_port, token)
+      lifecycle.ready(home, port, webhook_port, token)
     })
   // A failed disk snapshot falls back to background preloading.
   preload_code()
-  watch_parent(env("ALBEDO_PARENT_PID"))
+  lifecycle.watch_parent(lifecycle.env("ALBEDO_PARENT_PID"))
   process.sleep_forever()
 }
 
@@ -956,43 +955,19 @@ pub fn main() -> Nil {
 /// a tenth of physical memory, at most 256 MiB, room for one person's few
 /// working agents.
 fn default_budget_mb() -> Int {
-  case physical_memory_mb() {
+  case host_memory.physical_memory_mb() {
     0 -> 256
     total -> int.min(256, total / 10)
   }
 }
 
-@external(erlang, "albedo_daemon", "set_kernel_budget")
-fn set_kernel_budget(kilobytes: Int) -> Nil
-
-@external(erlang, "albedo_daemon", "physical_memory_mb")
-fn physical_memory_mb() -> Int
-
 /// An operator's limit, clamped to a range this daemon can honour.
 fn setting(name: String, fallback: Int, low: Int, high: Int) -> Int {
-  case int.parse(string.trim(env(name))) {
+  case int.parse(string.trim(lifecycle.env(name))) {
     Ok(value) -> int.clamp(value, low, high)
     Error(_) -> fallback
   }
 }
-
-@external(erlang, "albedo_daemon", "free_port")
-fn free_port() -> Int
-
-@external(erlang, "albedo_daemon", "bind_failure")
-fn bind_failure(port: Int) -> Result(Nil, BindFailure)
-
-@external(erlang, "albedo_daemon", "default_home")
-fn default_home() -> String
-
-@external(erlang, "albedo_daemon", "recorded_webhook_port")
-fn recorded_webhook_port(home: String) -> Result(Int, Nil)
-
-@external(erlang, "albedo_daemon", "forget_webhook_port")
-fn forget_webhook_port(home: String) -> Nil
-
-@external(erlang, "albedo_daemon", "env")
-fn env(name: String) -> String
 
 /// Takes an exclusive SQLite lock on `home` for the life of the calling
 /// process. Startup resumes saved sessions, so a second daemon on the same home
@@ -1011,30 +986,13 @@ pub fn claim_home(home: String) -> Result(Nil, sqlight.Error) {
     // lock, and a refused BEGIN leaves no lock behind on its connection.
     sqlight.exec("BEGIN EXCLUSIVE;", connection)
   {
-    Ok(_) -> Ok(hold(connection))
+    Ok(_) -> Ok(lifecycle.hold(connection))
     Error(error) -> {
       let _ = sqlight.close(connection)
       Error(error)
     }
   }
 }
-
-@external(erlang, "albedo_daemon", "hold")
-fn hold(connection: sqlight.Connection) -> Nil
-
-@external(erlang, "albedo_daemon", "build_digest")
-fn build_digest() -> String
-
-@external(erlang, "albedo_daemon", "os_pid")
-fn os_pid() -> Int
-
-@external(erlang, "albedo_daemon", "ready")
-fn ready(
-  home: String,
-  port: Int,
-  webhook_port: Int,
-  token: String,
-) -> Result(Nil, String)
 
 @external(erlang, "albedo_inspect", "start")
 fn inspect(home: String) -> Nil
@@ -1053,12 +1011,6 @@ fn load_applications(names: List(String)) -> Nil
 
 @external(erlang, "albedo_code", "runtime_removed")
 fn runtime_removed() -> Bool
-
-@external(erlang, "albedo_daemon", "watch_parent")
-fn watch_parent(pid: String) -> Nil
-
-@external(erlang, "albedo_daemon", "defaults")
-fn defaults() -> Result(#(String, String), String)
 
 fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
   let methods = case path {
@@ -1216,7 +1168,7 @@ fn protocol_server(
     let quota = json.array(list.take(readings, 200), http_wire.quota)
     let fields = [
       #("instance_id", json.string(instance_id)),
-      #("pid", json.int(os_pid())),
+      #("pid", json.int(lifecycle.os_pid())),
       #("protocol", json.int(3)),
       #("api_digest", json.string(api_digest.digest)),
       #("state", json.string("ready")),
@@ -1257,11 +1209,11 @@ fn protocol_server(
           ),
         ),
       ),
-      #("build", case env("ALBEDO_BUILD") {
+      #("build", case lifecycle.env("ALBEDO_BUILD") {
         "" -> json.null()
         build -> json.string(build)
       }),
-      #("digest", case build_digest() {
+      #("digest", case build_identity.build_digest() {
         "" -> json.null()
         digest -> json.string(digest)
       }),
@@ -1401,6 +1353,3 @@ fn protocol_shutdown(
   }
   http_api.answer(outcome)
 }
-
-@external(erlang, "albedo_daemon", "refuse_home")
-fn refuse_home(home: String) -> Nil

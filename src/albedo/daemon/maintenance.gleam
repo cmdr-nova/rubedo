@@ -1,5 +1,6 @@
 //// One bounded maintenance worker per registry. Session owners decide releases.
 
+import albedo/daemon/host_memory
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
@@ -77,7 +78,7 @@ pub fn run(sweep: Sweep) -> Nil {
     }
     False -> Nil
   }
-  collect_idle()
+  host_memory.collect_idle()
 }
 
 /// Tool-output images older than the retention go the way compaction sends
@@ -124,7 +125,10 @@ fn release_idle(
   let unowned_pids =
     list.filter_map(unowned, fn(entry) { runtime.kernel_pid(entry.1) })
   let usage =
-    rss(list.append(list.map(held, fn(entry) { entry.0 }), unowned_pids))
+    host_memory.rss(list.append(
+      list.map(held, fn(entry) { entry.0 }),
+      unowned_pids,
+    ))
   let candidates =
     list.map(held, fn(entry) {
       let #(pid, _, report) = entry
@@ -153,10 +157,10 @@ fn release_idle(
   // Pressure shortens the idle grace. Only a pool still over the budget once
   // every kernel that saves whole has gone releases one at a loss.
   let pressed = sweep.budget_kb == 0 || total_kb * 10 > sweep.budget_kb * 9
-  set_kernel_pressure(pressed)
+  host_memory.set_kernel_pressure(pressed)
   case list.length(candidates) + list.length(unowned_pids) {
     0 -> Nil
-    count -> set_kernel_average(total_kb / count)
+    count -> host_memory.set_kernel_average(total_kb / count)
   }
   let idle_ms = case pressed {
     True -> int.min(sweep.idle_ms, sweep.detached_ms)
@@ -286,7 +290,7 @@ fn release_unowned(
   over: Int,
   usage: List(#(Int, Int)),
 ) -> Nil {
-  let pressed = kernel_pressure()
+  let pressed = host_memory.kernel_pressure()
   let idle_ms = case pressed {
     True -> int.min(sweep.idle_ms, sweep.detached_ms)
     False -> sweep.idle_ms
@@ -340,15 +344,6 @@ fn release_unowned(
     })
   Nil
 }
-
-@external(erlang, "albedo_daemon", "set_kernel_pressure")
-fn set_kernel_pressure(pressed: Bool) -> Nil
-
-@external(erlang, "albedo_daemon", "kernel_pressure")
-fn kernel_pressure() -> Bool
-
-@external(erlang, "albedo_daemon", "set_kernel_average")
-fn set_kernel_average(kilobytes: Int) -> Nil
 
 fn expire(
   reports: List(#(String, session.Session, session.Report)),
@@ -404,12 +399,6 @@ fn expire(
     }
   }
 }
-
-@external(erlang, "albedo_daemon", "collect_idle")
-fn collect_idle() -> Nil
-
-@external(erlang, "albedo_daemon", "rss")
-fn rss(pids: List(Int)) -> List(#(Int, Int))
 
 pub fn reclaim(
   home: String,
