@@ -5,23 +5,33 @@
 //// then read as if it were the workspace. A mirror is refreshed at most
 //// every few seconds, so composing one session reads the host once.
 
+import albedo/clock
+import albedo/harness/file_info
 import albedo/harness/location
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/file
+import albedo/harness/sdk/file_status
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
+import albedo/text_scalars
 import gleam/bit_array
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 /// Observe an existing mirror without contacting its host or refreshing files.
 /// A missing mirror leaves only the daemon's home sources for inspection.
 pub fn observed(workspace: String) -> Option(String) {
   case location.parse(workspace) {
     Ok(location.Remote(..)) -> {
-      let mirror = settings.home() <> "/mirror/" <> digest(workspace)
+      let mirror = settings.home() <> "/mirror/" <> mirror_name(workspace)
       case mirrored(mirror) {
         True -> Some(mirror)
         False -> None
@@ -31,8 +41,9 @@ pub fn observed(workspace: String) -> Option(String) {
   }
 }
 
-@external(erlang, "albedo_project_mirror", "observed")
-fn mirrored(mirror: String) -> Bool
+fn mirrored(mirror: String) -> Bool {
+  file.is_regular(stamp(mirror))
+}
 
 /// The directory to read `workspace`'s project files from, or why there is
 /// none right now (a host out of reach), which the readers report as a
@@ -43,7 +54,7 @@ pub fn readable(workspace: String) -> Result(String, String) {
       use target <- result.try(
         location.ssh_target(at) |> result.replace_error("not a remote host"),
       )
-      let mirror = settings.home() <> "/mirror/" <> digest(workspace)
+      let mirror = settings.home() <> "/mirror/" <> mirror_name(workspace)
       case fresh(mirror, fresh_ms) {
         True -> Ok(mirror)
         False -> refresh(target, path, mirror)
@@ -97,14 +108,100 @@ fn refresh(
   }
 }
 
-@external(erlang, "albedo_project_mirror", "digest")
-fn digest(workspace: String) -> String
+/// A mirror's directory name: the first 24 hex digits of the workspace's
+/// SHA-256.
+fn mirror_name(workspace: String) -> String {
+  bit_array.from_string(workspace)
+  |> digest.sha256
+  |> digest.hex
+  |> text_scalars.take(24)
+}
 
-@external(erlang, "albedo_project_mirror", "fresh")
-fn fresh(mirror: String, within_ms: Int) -> Bool
+/// The file whose presence marks a whole mirror and whose mtime says how
+/// fresh it is.
+fn stamp(mirror: String) -> String {
+  file_status.join(mirror, ".albedo-mirror")
+}
 
-@external(erlang, "albedo_project_mirror", "replace")
+fn fresh(mirror: String, within_ms: Int) -> Bool {
+  case file_info.read(stamp(mirror)) {
+    Ok(info) ->
+      clock.system_seconds() - info.mtime < int.max(1, within_ms / 1000)
+    Error(_) -> False
+  }
+}
+
+/// Replaces a mirror whole: written beside it, then renamed, so a reader
+/// never sees half of one. A path that would leave the mirror is skipped.
 fn replace(
   mirror: String,
   files: List(#(String, BitArray)),
-) -> Result(Nil, String)
+) -> Result(Nil, String) {
+  let next = mirror <> ".next"
+  let _ = del_dir_r(next)
+  let replaced = {
+    use _ <- result.try(file_result(ensure_path(next)))
+    use _ <- result.try(
+      list.filter(files, fn(entry) { safe(entry.0) })
+      |> list.try_each(fn(entry) {
+        let path = file_status.join(next, entry.0)
+        use _ <- result.try(file_result(ensure_dir(path)))
+        file_result(write_file(path, entry.1))
+      }),
+    )
+    use _ <- result.try(file_result(write_file(stamp(next), <<>>)))
+    let _ = del_dir_r(mirror)
+    file_result(rename(next, mirror))
+  }
+  case replaced {
+    Ok(Nil) -> Ok(Nil)
+    Error(reason) -> {
+      let _ = del_dir_r(next)
+      Error("mirroring project files failed: " <> reason)
+    }
+  }
+}
+
+fn safe(relative: String) -> Bool {
+  relative != ""
+  && pathtype(relative) == atom.create("relative")
+  && !list.contains(split(relative), "..")
+}
+
+/// OTP's `ok`, or the reason of its `{error, Reason}` as text.
+fn file_result(answer: Dynamic) -> Result(Nil, String) {
+  case answer == atom.to_dynamic(atom.create("ok")) {
+    True -> Ok(Nil)
+    False -> {
+      let reason = element(2, answer)
+      case decode.run(reason, atom.decoder()) {
+        Ok(name) -> Error(atom.to_string(name))
+        Error(_) -> Error(string.inspect(reason))
+      }
+    }
+  }
+}
+
+@external(erlang, "erlang", "element")
+fn element(index: Int, tuple: Dynamic) -> Dynamic
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
+
+@external(erlang, "filelib", "ensure_path")
+fn ensure_path(path: String) -> Dynamic
+
+@external(erlang, "filelib", "ensure_dir")
+fn ensure_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, data: BitArray) -> Dynamic
+
+@external(erlang, "file", "rename")
+fn rename(from: String, to: String) -> Dynamic
+
+@external(erlang, "filename", "pathtype")
+fn pathtype(path: String) -> atom.Atom
+
+@external(erlang, "filename", "split")
+fn split(path: String) -> List(String)
