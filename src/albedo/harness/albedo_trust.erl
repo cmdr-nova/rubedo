@@ -27,10 +27,12 @@ cacerts() ->
             Trusted
     end.
 
-%% SSL_CERT_FILE for the programs albedo starts, so their OpenSSL (Python's
-%% ssl among them) trusts the same roots: a PEM of them, or of the bundle
-%% SSL_CERT_FILE already names with the same roots left out. Empty when it
-%% cannot be written.
+%% SSL_CERT_FILE and NIX_SSL_CERT_FILE for the programs albedo starts, so
+%% their OpenSSL (Python's ssl among them) trusts the same roots: a PEM of
+%% them, or of the bundle those already name with the same roots left out.
+%% Nix's OpenSSL reads NIX_SSL_CERT_FILE before SSL_CERT_FILE, and a Nix
+%% install sets it in every shell, so both must name the filtered bundle.
+%% Empty when it cannot be written.
 environment() ->
     case cached(bundle, fun bundle/0) of
         none ->
@@ -48,7 +50,8 @@ environment() ->
                         ok = file:write_file(Temp, Pem),
                         ok = file:rename(Temp, Path)
                 end,
-                [{"SSL_CERT_FILE", unicode:characters_to_list(Path)}]
+                File = unicode:characters_to_list(Path),
+                [{"SSL_CERT_FILE", File}, {"NIX_SSL_CERT_FILE", File}]
             catch
                 _:_ -> []
             end
@@ -110,8 +113,8 @@ spki_hash(Der) ->
 bundle() ->
     try
         Ders =
-            case os:getenv("SSL_CERT_FILE") of
-                false ->
+            case given_bundle() of
+                none ->
                     [Der || #cert{der = Der} <- cacerts()];
                 Given ->
                     {ok, Bundle} = file:read_file(Given),
@@ -128,4 +131,20 @@ bundle() ->
         }
     catch
         _:_ -> none
+    end.
+
+%% The bundle albedo's own environment names, which the programs it starts
+%% would otherwise read: SSL_CERT_FILE, then NIX_SSL_CERT_FILE.
+given_bundle() ->
+    case
+        [
+            File
+         || Name <- ["SSL_CERT_FILE", "NIX_SSL_CERT_FILE"],
+            File <- [os:getenv(Name)],
+            File =/= false,
+            File =/= ""
+        ]
+    of
+        [File | _] -> File;
+        [] -> none
     end.
