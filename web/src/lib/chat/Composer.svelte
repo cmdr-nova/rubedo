@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { parse, suggest, type Command } from '../commands';
   import { skillMentionAt } from '../skill-mentions';
   import {
@@ -82,6 +83,7 @@
   } = $props();
   let stopping = $state(false);
   let toolsWidth = $state(0);
+  const narrow = new MediaQuery('(max-width: 760px)');
   let composing = $state(false);
   let pointerInside = false;
 
@@ -746,6 +748,7 @@
   });
   const expanded = $derived(
     !compact ||
+      !narrow.current ||
       composing ||
       !!text ||
       attachmentCount > 0 ||
