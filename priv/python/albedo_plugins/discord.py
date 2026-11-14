@@ -103,6 +103,12 @@ class Discord:
             {"channel": channel, "message": str(message), "emoji": emoji},
         )
 
+    async def no_reply(self, reason: str = "") -> None:
+        """End this turn without a reply, for a message that needs none: finish
+        with no text and albedo will not ask you for an answer. `reason` is
+        yours alone; it is not sent anywhere."""
+        await host("discord.no_reply", {})
+
     async def channels(self) -> builtins.list[Record]:
         """Channels the bot sees: handle, name, guild, delivery, mentions_only."""
         items = await host("discord.channels", {})

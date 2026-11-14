@@ -285,6 +285,8 @@ pub type Message {
   /// The hold on this input reached this deadline without a renewal.
   HoldLapsed(String, Int)
   ReleaseInput(String, Subject(Nil))
+  /// Let the running turn end without a reply (`turn.quiet`).
+  QuietTurn(Subject(Result(Nil, String)))
   /// Put an edited message in place of the waiting one under its id.
   EditInput(Submission, Subject(Result(Nil, String)))
   CancelInput(
@@ -2077,6 +2079,11 @@ fn handle(
         _ -> actor.continue(state)
       }
     ReleaseInput(id, reply) -> answer(release_input_in(state, id), reply, Nil)
+    QuietTurn(reply) ->
+      answer(state, reply, case turn.quiet(state.activity) {
+        True -> Ok(Nil)
+        False -> Error("no turn is running")
+      })
     EditInput(submission, reply) -> {
       let #(state, edited) = edit_input_in(state, submission)
       answer(state, reply, edited)
@@ -3684,6 +3691,11 @@ fn command_op(
     command.QueueArrange(ids) ->
       arrange_queue(session, ids)
       |> result.replace(json.object([#("arranged", json.bool(True))]))
+    command.QuietTurn ->
+      actor_call.try_call(session, 15_000, QuietTurn)
+      |> result.replace_error("the session did not answer")
+      |> result.flatten
+      |> result.replace(json.object([#("quiet", json.bool(True))]))
     command.KernelReport ->
       capture(session)
       |> result.map(fn(captured) {
@@ -5792,6 +5804,7 @@ fn read_only(message: Message) -> Bool {
     | ReadName(_)
     | Read(_, _)
     | ReadContext(_)
+    | QuietTurn(_)
     | Idle(_) -> True
     _ -> False
   }

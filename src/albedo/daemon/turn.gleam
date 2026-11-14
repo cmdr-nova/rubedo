@@ -146,8 +146,9 @@ fn put(latch: Latch, index: Int, value: Int) -> Dynamic
 @external(erlang, "atomics", "get")
 fn get(latch: Latch, index: Int) -> Int
 
+/// Slot 1 says stop, slot 2 says the turn may end without a reply.
 pub fn latch() -> Latch {
-  new_atomics(1, [])
+  new_atomics(2, [])
 }
 
 fn raise(latch: Latch) -> Nil {
@@ -163,6 +164,24 @@ pub fn cancel_call(worker: process.Pid, stop: Latch) -> Nil {
 
 pub fn raised(latch: Latch) -> Bool {
   get(latch, 1) == 1
+}
+
+/// Let the running turn end without a reply: a step that comes back empty
+/// ends it as it is instead of asking the model again (`quieted`). False when
+/// no turn runs.
+pub fn quiet(activity: Activity) -> Bool {
+  case activity {
+    Running(Run(work: Turn(..), stop:, ..)) -> {
+      let _ = put(stop, 2, 1)
+      True
+    }
+    _ -> False
+  }
+}
+
+/// Whether the session let this worker's turn end without a reply.
+pub fn quieted(latch: Latch) -> Bool {
+  get(latch, 2) == 1
 }
 
 @external(erlang, "albedo_session", "wake_run")

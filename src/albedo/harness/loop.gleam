@@ -117,8 +117,10 @@ pub type Loop {
     spent: Int,
     /// Returns the model switch a parent queued; `run` applies it before a request.
     refresh: fn() -> Result(Option(Selection), String),
-    /// Editor prompts may finish successfully without assistant text.
-    allow_empty_reply: Bool,
+    /// Whether this turn may finish without assistant text: an editor prompt,
+    /// or a turn the model ended quietly (`discord.no_reply`). Asked only when
+    /// a step comes back empty.
+    allow_empty_reply: fn() -> Bool,
     /// Whether this turn's steps keep calling the same bindings with nearly
     /// the same code.
     repeats: repetition.Watch,
@@ -414,7 +416,7 @@ fn converse(
   // Sending the same request again buys another full reasoning pass that
   // likely ends the same way, so the one retry says what went wrong.
   use called <- result.try(
-    case !state.allow_empty_reply && speechless(answered.turn) {
+    case speechless(answered.turn) && !state.allow_empty_reply() {
       False -> Ok(Answered(answered))
       True -> {
         let nudge = types.User(speechless_nudge)
@@ -476,7 +478,7 @@ fn converse(
       },
     ),
   ))
-  let speechless_turn = !state.allow_empty_reply && speechless(turn)
+  let speechless_turn = speechless(turn) && !state.allow_empty_reply()
   let state =
     Loop(
       ..state,

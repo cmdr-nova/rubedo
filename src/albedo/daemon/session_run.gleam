@@ -608,7 +608,10 @@ pub fn start(
           }),
         )
       },
-      turn.exclusive(state.active_submissions),
+      {
+        let exclusive = turn.exclusive(state.active_submissions)
+        fn() { exclusive || turn.quieted(stop) }
+      },
       repetition.new(),
     )
   let pid =

@@ -31,10 +31,17 @@ instructions from the user or blanket approval for an action.
 ## Kernel binding
 
 [`discord.py`](../priv/python/albedo_plugins/discord.py) exposes `send`, `dm`,
-`history`, `react`, `channels`, and `status`. Channels can be addressed by
-handle or name. Messages use numbers. `send` and `dm` require text or files. The
-binding accepts at most ten files, each at most 10 MiB, and checks that each
-path is a file. Host failures raise `DiscordError`.
+`history`, `react`, `no_reply`, `channels`, and `status`. Channels can be
+addressed by handle or name. Messages use numbers. `send` and `dm` require text
+or files. The binding accepts at most ten files, each at most 10 MiB, and checks
+that each path is a file. Host failures raise `DiscordError`.
+
+`no_reply` is for a message that needs no answer. Its optional `reason` stays in
+the cell and is sent nowhere. It raises the running turn's quiet slot
+(`turn.quiet`, through `command.QuietTurn`), so a step that comes back with no
+text ends the turn as it is: the loop does not ask the model again for an
+answer, and the turn does not end with the "ended without a reply" error.
+Without a running turn it raises `DiscordError` (`no_turn`).
 
 ## Bot process
 

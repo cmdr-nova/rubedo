@@ -38,6 +38,9 @@ THREAD = "300000000000000005"
 HOLD = "hold the turn open"
 OWNER_PING = "ping from owner"
 NAMES = "use names and numbers"
+NO_REPLY = "nothing here needs an answer"
+QUIETED = "QUIETED"
+SPEECHLESS = "your previous response ended with no reply and no tool call"
 
 
 def visible(item):
@@ -89,7 +92,11 @@ class DiscordTests(unittest.TestCase):
         last = request["input"][-1]
         seen = visible(last)
         if last.get("type") == "function_call_output":
+            if QUIETED in seen:
+                return text("", reasoning="nothing to add")
             return text("tool done")
+        if NO_REPLY in seen:
+            return python(f"await discord.no_reply('just banter')\nprint({QUIETED!r})")
         if HOLD in seen:
             return python(
                 "import asyncio, pathlib\n"
@@ -227,6 +234,25 @@ class DiscordTests(unittest.TestCase):
         return self.fake.post(channel, content, author=author, **extra)
 
     # -- scenarios ------------------------------------------------------
+
+    def test_a_message_that_needs_no_answer_ends_the_turn_quietly(self):
+        self.create_bot()
+        sent = len(self.fake.sent)
+        self.post(self.fake.dm_channel(OWNER), NO_REPLY)
+        self.wait_seen(NO_REPLY)
+        snapshot = self.app.idle(self.session)
+        asked = self.requests()[self.first_seen(NO_REPLY) :]
+        # The message, then the no_reply call's result; no nudge for an answer.
+        self.assertEqual(len(asked), 2)
+        self.assertIn(QUIETED, visible(asked[1]))
+        self.assertFalse(any(SPEECHLESS in visible(request) for request in asked))
+        errors = [
+            line["text"]
+            for line in snapshot["activity"]["lines"]
+            if line["kind"] == "error"
+        ]
+        self.assertEqual(errors, [])
+        self.assertEqual(len(self.fake.sent), sent)
 
     def test_dms_are_whitelisted_and_the_owner_wakes_the_session(self):
         bot = self.create_bot()

@@ -81,6 +81,9 @@ pub type StateOp {
   QueueDrop(ids: List(String))
   /// Put waiting rows first in the queue, in this order.
   QueueArrange(ids: List(String))
+  /// Let the running turn end without a reply, so the model is not asked
+  /// again for one when it finishes with no text.
+  QuietTurn
   /// Whether the session's kernel is stale and what keeps it.
   KernelReport
   /// Swap a stale kernel now, ending its live jobs as a restart would.
