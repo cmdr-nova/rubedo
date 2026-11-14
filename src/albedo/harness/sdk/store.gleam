@@ -726,23 +726,70 @@ fn collect_over(words: Int) -> Nil
 @external(erlang, "albedo_process", "callback_name")
 fn callback_name(callback: fn(sqlight.Connection) -> a) -> String
 
-@external(erlang, "albedo_store", "hold")
-fn hold_connection(db: sqlight.Connection) -> Nil
+/// The owner process's dictionary keys: the writer connection it keeps for
+/// reentrant runs, and the callbacks a run asks for once its write commits.
+type Held {
+  AlbedoStoreConnection
+  AlbedoStoreCommitted
+}
 
-@external(erlang, "albedo_store", "held")
-fn held_connection() -> Result(sqlight.Connection, Nil)
+/// A process dictionary entry. `Undefined` is the atom `get` answers for an
+/// absent key.
+type Slot(a) {
+  Undefined
+  Slot(a)
+}
 
-@external(erlang, "albedo_store", "after_commit")
-fn register_committed(callback: fn() -> Nil) -> Nil
+fn hold_connection(db: sqlight.Connection) -> Nil {
+  dictionary_put(AlbedoStoreConnection, Slot(db))
+  Nil
+}
 
-@external(erlang, "albedo_store", "take_committed")
-fn take_committed() -> List(fn() -> Nil)
+fn held_connection() -> Result(sqlight.Connection, Nil) {
+  case dictionary_get(AlbedoStoreConnection) {
+    Slot(db) -> Ok(db)
+    Undefined -> Error(Nil)
+  }
+}
 
-@external(erlang, "albedo_store", "committed_mark")
-fn committed_mark() -> dynamic.Dynamic
+fn register_committed(callback: fn() -> Nil) -> Nil {
+  let callbacks = case committed_mark() {
+    Slot(callbacks) -> [callback, ..callbacks]
+    Undefined -> [callback]
+  }
+  dictionary_put(AlbedoStoreCommitted, Slot(callbacks))
+  Nil
+}
 
-@external(erlang, "albedo_store", "committed_restore")
-fn committed_restore(mark: dynamic.Dynamic) -> Nil
+/// The callbacks registered since the last take, oldest first.
+fn take_committed() -> List(fn() -> Nil) {
+  case dictionary_erase(AlbedoStoreCommitted) {
+    Slot(callbacks) -> list.reverse(callbacks)
+    Undefined -> []
+  }
+}
+
+/// What is registered now, for a transaction to restore if it rolls back.
+fn committed_mark() -> Slot(List(fn() -> Nil)) {
+  dictionary_get(AlbedoStoreCommitted)
+}
+
+fn committed_restore(mark: Slot(List(fn() -> Nil))) -> Nil {
+  case mark {
+    Undefined -> dictionary_erase(AlbedoStoreCommitted)
+    Slot(_) -> dictionary_put(AlbedoStoreCommitted, mark)
+  }
+  Nil
+}
+
+@external(erlang, "erlang", "put")
+fn dictionary_put(key: Held, value: Slot(a)) -> Slot(a)
+
+@external(erlang, "erlang", "get")
+fn dictionary_get(key: Held) -> Slot(a)
+
+@external(erlang, "erlang", "erase")
+fn dictionary_erase(key: Held) -> Slot(a)
 
 @external(erlang, "proc_lib", "get_label")
 fn caller_label(pid: process.Pid) -> dynamic.Dynamic

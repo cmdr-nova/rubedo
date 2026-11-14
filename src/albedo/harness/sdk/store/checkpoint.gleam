@@ -1,8 +1,11 @@
 //// WAL backfill runs separately from committing writers.
 
 import albedo/clock
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/io
 import gleam/otp/actor
 import gleam/result
@@ -45,9 +48,103 @@ type State {
 }
 
 /// The WAL's current cycle (its header salt), the frames written in it,
-/// and the page size.
-@external(erlang, "albedo_wal", "frames")
-fn wal_frames(wal: String) -> Result(#(BitArray, Int, Int), Nil)
+/// and the page size, read from the `-wal` file alone. Never open the `-shm`
+/// file here: closing a descriptor of it drops every POSIX lock this
+/// process's SQLite connections hold on it.
+fn wal_frames(wal: String) -> Result(#(BitArray, Int, Int), Nil) {
+  case open_file(wal, [Read, Raw, Binary]) {
+    Ok(file) -> {
+      let counted = count_frames(file)
+      let _ = close_file(file)
+      counted
+    }
+    Error(_) -> Error(Nil)
+  }
+}
+
+fn count_frames(file: File) -> Result(#(BitArray, Int, Int), Nil) {
+  case read_at(file, 0, 32) {
+    Ok(<<
+      _:bytes-size(8),
+      page:size(32),
+      _:bytes-size(4),
+      salt:bytes-size(8),
+      _:bytes,
+    >>)
+      if page > 0
+    -> {
+      use size <- result.try(
+        file_position(file, Eof) |> result.replace_error(Nil),
+      )
+      let frame = 24 + page
+      let max = int.max(0, { size - 32 } / frame)
+      Ok(#(salt, last_frame(file, salt, frame, 0, max), page))
+    }
+    _ -> Error(Nil)
+  }
+}
+
+/// Frames `0..low-1` carry `salt`; find how many of `0..high-1` do. A
+/// restarted WAL overwrites from the start, so a cycle's frames are a prefix
+/// and each step reads one frame header's salt.
+fn last_frame(
+  file: File,
+  salt: BitArray,
+  frame: Int,
+  low: Int,
+  high: Int,
+) -> Int {
+  case low >= high {
+    True -> low
+    False -> {
+      let middle = { low + high } / 2
+      case read_at(file, 32 + middle * frame + 8, 8) {
+        Ok(found) if found == salt ->
+          last_frame(file, salt, frame, middle + 1, high)
+        _ -> last_frame(file, salt, frame, low, middle)
+      }
+    }
+  }
+}
+
+/// The bytes `file:pread` answers, or `Error(Nil)` at EOF or on failure.
+fn read_at(file: File, at: Int, size: Int) -> Result(BitArray, Nil) {
+  pread(file, at, size)
+  |> decode.run({
+    use tag <- decode.field(0, atom.decoder())
+    use bytes <- decode.field(1, decode.bit_array)
+    case tag == atom.create("ok") {
+      True -> decode.success(bytes)
+      False -> decode.failure(bytes, "ok")
+    }
+  })
+  |> result.replace_error(Nil)
+}
+
+type File
+
+/// `file:open` modes, which these constructors spell as Erlang atoms.
+type Mode {
+  Read
+  Raw
+  Binary
+}
+
+type Location {
+  Eof
+}
+
+@external(erlang, "file", "open")
+fn open_file(path: String, modes: List(Mode)) -> Result(File, Dynamic)
+
+@external(erlang, "file", "close")
+fn close_file(file: File) -> Dynamic
+
+@external(erlang, "file", "pread")
+fn pread(file: File, at: Int, size: Int) -> Dynamic
+
+@external(erlang, "file", "position")
+fn file_position(file: File, location: Location) -> Result(Int, Dynamic)
 
 /// `uri` opens the database; `path` is its file, beside which SQLite keeps
 /// the `-wal` file. Nothing here opens the `-shm` file: closing any
@@ -71,9 +168,6 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
       Ok(_) -> {
         let _ = clock.send_after(self, tick_ms, Tick)
         let wal = path <> "-wal"
-        // Loads the helper now: loading it at the first tick fails when the
-        // daemon has run out of file descriptors.
-        let _ = wal_frames(wal)
         let state =
           State(db, self, wal, data_version(db), Error(Nil), #(<<>>, 0))
         Ok(
