@@ -216,61 +216,89 @@ fn add(
       use message <- result.try(
         types.inspect_item(
           item,
-          replay.message_decoder(detail_decoder(model, detail_tag)),
+          replay.message_decoder(case detail_tag {
+            Some(tag) -> native_detail(tag)
+            None -> decode.success(None)
+          }),
         )
         |> result.replace_error(InvalidRequest(
           "replayed assistant message is not portable",
         )),
       )
-      let portable =
-        list.append(
-          case message.text {
-            "" -> []
-            text -> [text_block(text, None)]
-          },
-          list.map(message.calls, fn(call) {
-            tool_use_block(call.id, call.name, call.arguments)
-          }),
+      let blocks = case
+        native_blocks(
+          message.details,
+          model,
+          message.text,
+          message.calls,
+          fn(name) { name },
         )
-      let blocks = case message.details {
-        [native] -> {
-          case native_calls_match(native, message.calls, message.text) {
-            True -> list.map(native, types.encode_value)
-            False -> portable
-          }
-        }
-        _ -> portable
+      {
+        Some(blocks) -> blocks
+        None ->
+          list.append(
+            case message.text {
+              "" -> []
+              text -> [text_block(text, None)]
+            },
+            list.map(message.calls, fn(call) {
+              tool_use_block(call.id, call.name, call.arguments)
+            }),
+          )
       }
       Ok(push(acc, "assistant", blocks))
     }
   }
 }
 
-fn detail_decoder(
-  model: String,
-  detail_tag: Option(String),
-) -> decode.Decoder(Option(List(Dynamic))) {
-  case detail_tag {
-    None -> decode.success(None)
-    Some(tag) -> {
-      use kind <- decode.optional_field("type", "", decode.string)
-      use original_model <- decode.optional_field("model", "", decode.string)
-      case kind == tag && original_model == model {
-        True -> {
-          use blocks <- decode.field("blocks", decode.list(decode.dynamic))
-          decode.success(Some(blocks))
-        }
-        False -> decode.success(None)
-      }
+/// A replay detail's native blocks, as a Messages stream recorded them under
+/// `tag`, with the model that wrote them; None for any other detail.
+pub fn native_detail(
+  tag: String,
+) -> decode.Decoder(Option(#(String, List(Dynamic)))) {
+  use kind <- decode.optional_field("type", "", decode.string)
+  case kind == tag {
+    True -> {
+      use model <- decode.optional_field("model", "", decode.string)
+      use blocks <- decode.optional_field(
+        "blocks",
+        [],
+        decode.list(decode.dynamic),
+      )
+      decode.success(Some(#(model, blocks)))
     }
+    False -> decode.success(None)
   }
 }
 
-// Native text and tool blocks must match portable replay after transcript edits.
-fn native_calls_match(
-  blocks: List(Dynamic),
-  calls: List(types.ToolCall),
+/// The blocks to replay an assistant message with as it was sent: those of its
+/// first native detail, when `model` wrote them and they still hold the
+/// message's text and calls, named as `wire_name` sends them. None after a
+/// model change or a transcript edit; the message is then replayed portably.
+pub fn native_blocks(
+  details: List(#(String, List(Dynamic))),
+  model: String,
   text: String,
+  calls: List(types.ToolCall),
+  wire_name: fn(String) -> String,
+) -> Option(List(Json)) {
+  case details {
+    [#(original, [_, ..] as blocks), ..] if original == model ->
+      case native_matches(blocks, text, calls, wire_name) {
+        True -> Some(list.map(blocks, types.encode_value))
+        False -> None
+      }
+    _ -> None
+  }
+}
+
+// A stream records text, calls, and signed or redacted thinking; the text and
+// calls must still be the transcript's.
+fn native_matches(
+  blocks: List(Dynamic),
+  text: String,
+  calls: List(types.ToolCall),
+  wire_name: fn(String) -> String,
 ) -> Bool {
   let decoder = {
     use kind <- decode.field("type", decode.string)
@@ -279,51 +307,44 @@ fn native_calls_match(
         use id <- decode.field("id", decode.string)
         use name <- decode.field("name", decode.string)
         use input <- decode.field("input", decode.dynamic)
-        decode.success(Some(#(id, name, input)))
+        case id != "" && name != "" {
+          True -> decode.success(#("", Some(#(id, name, input))))
+          False -> decode.failure(#("", None), "native call with an identity")
+        }
       }
       "thinking" -> {
         use _ <- decode.field("thinking", decode.string)
         use signature <- decode.field("signature", decode.string)
         case signature != "" {
-          True -> decode.success(None)
-          False -> decode.failure(None, "signed thinking block")
+          True -> decode.success(#("", None))
+          False -> decode.failure(#("", None), "signed thinking block")
         }
       }
       "redacted_thinking" -> {
         use data <- decode.field("data", decode.string)
         case data != "" {
-          True -> decode.success(None)
-          False -> decode.failure(None, "redacted thinking data")
+          True -> decode.success(#("", None))
+          False -> decode.failure(#("", None), "redacted thinking data")
         }
       }
       "text" -> {
-        use _ <- decode.field("text", decode.string)
-        decode.success(None)
+        use text <- decode.field("text", decode.string)
+        decode.success(#(text, None))
       }
-      _ -> decode.failure(None, "native Anthropic block")
+      _ -> decode.failure(#("", None), "native Anthropic block")
     }
   }
-  let native = list.try_map(blocks, fn(block) { decode.run(block, decoder) })
+  let native = list.try_map(blocks, decode.run(_, decoder))
   let portable =
     list.try_map(calls, fn(call) {
       use input <- result.map(json.parse(call.arguments, decode.dynamic))
-      #(call.id, call.name, input)
+      #(call.id, wire_name(call.name), input)
     })
-  let native_text =
-    blocks
-    |> list.filter_map(fn(block) {
-      decode.run(block, {
-        use kind <- decode.field("type", decode.string)
-        case kind {
-          "text" -> decode.at(["text"], decode.string)
-          _ -> decode.failure("", "text block")
-        }
-      })
-    })
-    |> string.concat
   case native, portable {
-    Ok(native), Ok(portable) ->
-      option.values(native) == portable && native_text == text
+    Ok(native), Ok(portable) -> {
+      let #(texts, native_calls) = list.unzip(native)
+      string.concat(texts) == text && option.values(native_calls) == portable
+    }
     _, _ -> False
   }
 }

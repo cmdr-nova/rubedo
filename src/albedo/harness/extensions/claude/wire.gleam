@@ -398,15 +398,16 @@ fn add(
         }),
       )
       let blocks = case
-        message.original_model == model,
-        message.original_blocks
+        messages_request.native_blocks(
+          message.details,
+          model,
+          message.text,
+          message.calls,
+          claude_name,
+        )
       {
-        True, Some(blocks) ->
-          case native_calls_match(blocks, message.calls) {
-            True -> list.map(blocks, types.encode_value)
-            False -> portable_blocks(message)
-          }
-        _, _ -> portable_blocks(message)
+        Some(blocks) -> blocks
+        None -> portable_blocks(message)
       }
       let calls =
         list.fold(message.calls, history.calls, fn(calls, call) {
@@ -422,63 +423,18 @@ type Replay {
     text: String,
     thinking: String,
     calls: List(types.ToolCall),
-    original_model: String,
-    original_blocks: Option(List(Dynamic)),
+    details: List(#(String, List(Dynamic))),
   )
 }
 
 fn replay_decoder() -> decode.Decoder(Replay) {
-  let detail = {
-    use kind <- decode.field("type", decode.string)
-    use model <- decode.optional_field("model", "", decode.string)
-    use blocks <- decode.optional_field(
-      "blocks",
-      [],
-      decode.list(decode.dynamic),
-    )
-    decode.success(case kind == messages_stream.blocks_detail {
-      True -> Some(#(model, blocks))
-      False -> None
-    })
-  }
-  use message <- decode.then(replay.message_decoder(detail))
+  use message <- decode.then(
+    replay.message_decoder(messages_request.native_detail(
+      messages_stream.blocks_detail,
+    )),
+  )
   use thinking <- decode.optional_field("reasoning_content", "", decode.string)
-  let #(model, blocks) = case list.first(message.details) {
-    Ok(#(model, blocks)) -> #(model, Some(blocks))
-    _ -> #("", None)
-  }
-  decode.success(Replay(message.text, thinking, message.calls, model, blocks))
-}
-
-// Compare the complete ordered call list, including IDs. Membership in the
-// current tools cannot establish that native blocks belong to these saved calls.
-fn native_calls_match(
-  blocks: List(Dynamic),
-  calls: List(types.ToolCall),
-) -> Bool {
-  let call_decoder = {
-    use kind <- decode.field("type", decode.string)
-    case kind {
-      "tool_use" -> {
-        use id <- decode.field("id", decode.string)
-        use name <- decode.field("name", decode.string)
-        case id != "" && name != "" {
-          True -> decode.success(Some(#(id, name)))
-          False -> decode.failure(None, "native tool call with identity")
-        }
-      }
-      "" -> decode.failure(None, "native block type")
-      _ -> decode.success(None)
-    }
-  }
-  let native_calls =
-    list.try_map(blocks, fn(block) { decode.run(block, call_decoder) })
-  case native_calls {
-    Ok(native_calls) ->
-      option.values(native_calls)
-      == list.map(calls, fn(call) { #(call.id, claude_name(call.name)) })
-    Error(_) -> False
-  }
+  decode.success(Replay(message.text, thinking, message.calls, message.details))
 }
 
 fn portable_blocks(message: Replay) -> List(Json) {

@@ -16,10 +16,12 @@ See
 [`warm/extension.gleam`](../src/albedo/harness/extensions/warm/extension.gleam)
 and the [extension architecture](extensions.md).
 
-Custom `anthropic-api` profiles with an explicit thinking effort are not
-eligible for background warming. The one-token ping cannot retain their thinking
-budget. Ordinary turns still use prompt caching. Gateway profiles without an
-explicit effort retain the normal eligibility rules.
+A request with budgeted thinking cannot be warmed: Anthropic keeps the thinking
+budget below `max_tokens`, so a one-token ping cannot carry it, and dropping the
+thinking would change the cached prefix. The `anthropic-api` provider refuses
+such a ping before sending it. The refusal ends warming for that idle stretch
+and shows as one failed background request. Adaptive thinking has no budget and
+warms like any other request.
 
 Explicit cache marks supply their shortest TTL. Without marks, the first clock
 tier of a matching `Refresh` or `Fixed` entry supplies it. See the

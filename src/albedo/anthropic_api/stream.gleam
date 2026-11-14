@@ -42,7 +42,6 @@ type State {
     /// The name this route sends for a tool.
     wire_name: fn(String) -> String,
     detail_tag: String,
-    native_replay: Bool,
   )
 }
 
@@ -65,7 +64,7 @@ pub fn reducer_with_names(
   reader: cost.Reader,
   wire_name: fn(String) -> String,
 ) -> Reducer {
-  reducer_with_policy(model, tools, reader, wire_name, blocks_detail, False)
+  reducer_with_policy(model, tools, reader, wire_name, blocks_detail)
 }
 
 /// A route can isolate its native replay details from other Messages providers.
@@ -75,7 +74,7 @@ pub fn reducer_with_details(
   reader: cost.Reader,
   detail_tag: String,
 ) -> Reducer {
-  reducer_with_policy(model, tools, reader, fn(name) { name }, detail_tag, True)
+  reducer_with_policy(model, tools, reader, fn(name) { name }, detail_tag)
 }
 
 fn reducer_with_policy(
@@ -84,7 +83,6 @@ fn reducer_with_policy(
   reader: cost.Reader,
   wire_name: fn(String) -> String,
   detail_tag: String,
-  native_replay: Bool,
 ) -> Reducer {
   stream.wrap(
     State(
@@ -98,7 +96,6 @@ fn reducer_with_policy(
       reader,
       wire_name,
       detail_tag,
-      native_replay,
     ),
     step,
     fn(_) { Error(types.UnexpectedEnd) },
@@ -224,7 +221,7 @@ fn start(
     "text" -> Some(Text(index, [field(value, ["content_block", "text"])]))
     "thinking" -> {
       let initial = field(value, ["content_block", "signature"])
-      let signature = case state.native_replay && initial != "" {
+      let signature = case initial != "" {
         True -> InitialSignature(initial)
         False -> NoSignature
       }
@@ -234,7 +231,7 @@ fn start(
         signature,
       ))
     }
-    "redacted_thinking" if state.native_replay ->
+    "redacted_thinking" ->
       Some(Redacted(index, field(value, ["content_block", "data"])))
     "tool_use" -> {
       let id = field(value, ["content_block", "id"])
@@ -273,8 +270,7 @@ fn delta(
     "thinking_delta" -> field(value, ["delta", "thinking"])
     _ -> field(value, ["delta", "text"])
   }
-  let #(blocks, events) =
-    update(state.blocks, index, kind, text, state.native_replay)
+  let #(blocks, events) = update(state.blocks, index, kind, text)
   emit(State(..state, blocks: blocks), events)
 }
 
@@ -301,7 +297,6 @@ fn update(
   index: Int,
   kind: String,
   text: String,
-  native_replay: Bool,
 ) -> #(List(Block), List(types.Event)) {
   case blocks {
     [Text(i, chunks), ..rest] if i == index && kind == "text_delta" -> #(
@@ -317,9 +312,9 @@ fn update(
       if i == index && kind == "signature_delta"
     -> {
       // The first delta replaces an initial signature. Later deltas accumulate.
-      let signature = case native_replay, signature {
-        True, SignatureChunks(previous) -> SignatureChunks([text, ..previous])
-        _, _ -> SignatureChunks([text])
+      let signature = case signature {
+        SignatureChunks(previous) -> SignatureChunks([text, ..previous])
+        _ -> SignatureChunks([text])
       }
       #([Thinking(i, chunks, signature), ..rest], [])
     }
@@ -329,7 +324,7 @@ fn update(
       types.ArgumentsDelta(i, name, text),
     ])
     [head, ..rest] -> {
-      let #(rest, events) = update(rest, index, kind, text, native_replay)
+      let #(rest, events) = update(rest, index, kind, text)
       #([head, ..rest], events)
     }
     [] -> #([], [])

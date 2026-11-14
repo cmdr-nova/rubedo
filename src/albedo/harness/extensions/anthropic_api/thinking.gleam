@@ -23,7 +23,9 @@ pub fn fields(
   case request.options.effort {
     None -> Ok([])
     Some(effort) -> {
-      let catalogued = case models.lookup_provider("anthropic", request.model) {
+      let catalogued = case
+        models.lookup_provider("anthropic", claude_id(request.model))
+      {
         Some(info) -> info.efforts
         None -> []
       }
@@ -71,10 +73,22 @@ fn unsupported_alias() -> Result(List(#(String, json.Json)), types.Error) {
   ))
 }
 
+/// The Claude model a gateway's alias names, as the catalog spells it:
+/// `anthropic/claude-…`, Bedrock's `us.anthropic.claude-…` and Vertex's
+/// `claude-…@date` all name `claude-…`.
+pub fn claude_id(model: String) -> String {
+  let model = string.lowercase(model)
+  let model = string.split(model, "/") |> list.last |> result.unwrap(model)
+  let model =
+    string.split(model, "anthropic.") |> list.last |> result.unwrap(model)
+  case string.split_once(model, "@") {
+    Ok(#(name, _)) -> name
+    Error(_) -> model
+  }
+}
+
 fn mode(model: String) -> Option(Mode) {
-  case
-    model |> string.lowercase |> string.replace(".", "-") |> string.split("-")
-  {
+  case claude_id(model) |> string.replace(".", "-") |> string.split("-") {
     ["claude", "3", "7", "sonnet", ..] -> Some(Budget(False))
     ["claude", "mythos", "preview", ..] -> Some(Adaptive)
     ["claude", family, major, ..rest] -> {

@@ -52,9 +52,10 @@ from Claude's catalog and credentials. Model metadata still comes from the
 Anthropic catalog.
 
 The custom `anthropic-api` provider lists models from its configured API root's
-`/models` route. The list contains sorted, unique Claude alias IDs, not model
-limits or thinking capabilities; existing catalog metadata supplies those facts.
-The selected alias remains the request's model ID. See
+`/models` route. The list contains every sorted, unique ID the route returns,
+not model limits or thinking capabilities; the Anthropic catalog supplies those
+facts for Claude models, prefixed aliases included. The selected ID remains the
+request's model ID. See
 [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
 
 OpenAI-compatible lists share

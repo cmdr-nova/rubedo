@@ -41,11 +41,11 @@ fn lookup(
 ) -> Option(extension.ModelInfo) {
   use url <- option.then(endpoint)
   use <- bool.guard(!accounts.owns_endpoint(settings.home(), url), None)
-  let raw = models.lookup_provider("anthropic", model)
+  let raw = models.lookup_provider("anthropic", thinking.claude_id(model))
   case raw {
     Some(info) -> {
       let efforts = thinking.supported_efforts(model, info.efforts)
-      Some(extension.ModelInfo(..info, efforts: efforts))
+      Some(extension.ModelInfo(..info, model: model, efforts: efforts))
     }
     None -> {
       let efforts = thinking.supported_efforts(model, [])

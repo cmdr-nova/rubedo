@@ -121,10 +121,8 @@ fn models(url: String, key: String) -> Result(List(String), String) {
     http.Timeouts(45_000, 5000),
   ))
   case status {
-    200 ->
-      catalog.ids(body, fn(id) {
-        string.starts_with(string.lowercase(id), "claude")
-      })
+    // Anthropic-style endpoints serve other families too (GLM, Kimi, MiniMax).
+    200 -> catalog.ids(body, fn(_) { True })
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
 }

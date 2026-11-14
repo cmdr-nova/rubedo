@@ -70,6 +70,7 @@ MODELS_DEV = {
 }
 CATALOG = {
     "data": [
+        {"id": "anthropic/" + MODEL},
         {"id": "claude-z-fixture"},
         {"id": "gpt-other"},
         {"id": MODEL},
@@ -77,6 +78,8 @@ CATALOG = {
         {"id": "gemini-other"},
     ]
 }
+# Every id the gateway lists, sorted and unique: other families stay.
+LISTED = ["anthropic/" + MODEL, MODEL, "claude-z-fixture", "gemini-other", "gpt-other"]
 
 
 @exclusive
@@ -249,7 +252,7 @@ class AnthropicApiTests(unittest.TestCase):
     def test_foreign_detail_tag_uses_portable_tool_replay(self):
         self.assert_portable_replay("opencode-go")
 
-    def test_thinking_background_work_skips_warming_but_ordinary_gateway_warms(self):
+    def test_budgeted_thinking_is_never_warmed_but_adaptive_thinking_is(self):
         codes = {}
 
         def reply(name):
@@ -265,12 +268,12 @@ class AnthropicApiTests(unittest.TestCase):
 
             return script
 
-        providers = {
-            name: self.gateway(reply(name)) for name in ("thinking", "ordinary")
-        }
+        providers = {name: self.gateway(reply(name)) for name in ("budget", "adaptive")}
         profiles = {
-            "thinking": self.profile(providers["thinking"], effort="low"),
-            "ordinary": self.profile(providers["ordinary"], model="claude-z-fixture"),
+            "budget": self.profile(
+                providers["budget"], model="claude-opus-4-5", effort="low"
+            ),
+            "adaptive": self.profile(providers["adaptive"], effort="low"),
         }
 
         def prepare(app):
@@ -303,7 +306,7 @@ class AnthropicApiTests(unittest.TestCase):
                 }
             )
 
-        app = self.start(providers["thinking"], profiles=profiles, prepare=prepare)
+        app = self.start(providers["budget"], profiles=profiles, prepare=prepare)
         sessions, gates = {}, {}
         for name in providers:
             gate = app.workspace / (name + "-job-release")
@@ -322,10 +325,6 @@ class AnthropicApiTests(unittest.TestCase):
                 "cache_control", providers[name].requests[-1]["request"]["tools"][-1]
             )
 
-        ordinary_turn = providers["ordinary"].requests[-1]["request"]
-        self.assertNotIn("thinking", ordinary_turn)
-        self.assertNotIn("output_config", ordinary_turn)
-
         def warm_rows(name):
             rows = self.read(app, f"/sessions/{sessions[name]}/context?view=requests")[
                 "items"
@@ -333,24 +332,29 @@ class AnthropicApiTests(unittest.TestCase):
             return [row for row in rows if row["kind"] == "background"]
 
         wait_until(
-            lambda: warm_rows("ordinary"),
+            lambda: warm_rows("adaptive"),
             15,
-            "ordinary gateway did not warm its waiting job",
+            "adaptive thinking did not warm its waiting job",
         )
-        # Two marked TTLs leave time for a thinking ping if its plan were eligible.
-        time.sleep(6)
-        self.assertEqual(warm_rows("thinking"), [])
-        self.assertEqual(len(providers["thinking"].requests), 2)
-        self.assertEqual(
-            providers["thinking"].requests[-1]["request"]["output_config"]["effort"],
-            "low",
-        )
+        # The ping keeps the turn's thinking, so the cached prefix it renews
+        # is the one the next turn reads.
         ping = next(
             record["request"]
-            for record in providers["ordinary"].requests
+            for record in providers["adaptive"].requests
             if record["request"]["max_tokens"] == 1
         )
-        self.assertNotIn("thinking", ping)
+        self.assertEqual(ping["thinking"]["type"], "adaptive")
+        self.assertEqual(ping["output_config"]["effort"], "low")
+        # A budget cannot fit a one-token ping, so the provider refuses it
+        # before it is sent. Two marked TTLs leave time for one.
+        time.sleep(6)
+        [refused] = warm_rows("budget")
+        self.assertEqual(refused["outcome"], "failed")
+        self.assertIn("max_tokens", refused["failure"]["detail"])
+        self.assertEqual(len(providers["budget"].requests), 2)
+        self.assertEqual(
+            providers["budget"].requests[-1]["request"]["thinking"]["type"], "enabled"
+        )
         for name, gate in gates.items():
             before = len(providers[name].requests)
             wait_until(
@@ -498,17 +502,18 @@ class AnthropicApiTests(unittest.TestCase):
         self.assertEqual(provider.requests, [])
         self.assertEqual(provider.title_requests, [])
 
-    def test_models_discovery_uses_profile_key_filters_aliases_and_keeps_failed_cache(
+    def test_models_discovery_uses_profile_key_lists_every_model_and_keeps_failed_cache(
         self,
     ):
         provider = self.gateway()
         app = self.start(provider)
         endpoint = provider.url + "/v1"
-        expected = [MODEL, "claude-z-fixture"]
         items = self.listed(app, endpoint)
-        self.assertEqual([item["id"] for item in items], expected)
-        [known] = [item for item in items if item["id"] == MODEL]
-        self.assertEqual(known["max_output_tokens"], CEILING)
+        self.assertEqual([item["id"] for item in items], LISTED)
+        # A prefixed alias gets the facts of the Claude model it names.
+        for name in (MODEL, "anthropic/" + MODEL):
+            [known] = [item for item in items if item["id"] == name]
+            self.assertEqual(known["max_output_tokens"], CEILING)
         self.assertEqual(
             provider.model_requests[-1]["authorization"], "Bearer gateway-key"
         )
@@ -534,14 +539,13 @@ class AnthropicApiTests(unittest.TestCase):
         app.restart()
         self.assertEqual(self.listed(app, endpoint), items)
 
-    def test_unconfigured_gateway_discovers_claude_aliases_without_credentials(self):
+    def test_unconfigured_gateway_discovers_models_without_credentials(self):
         provider = self.gateway()
         app = self.start(
             provider, profiles={"gateway": self.profile(provider, key=None)}
         )
         self.assertEqual(
-            [item["id"] for item in self.listed(app, provider.url + "/v1")],
-            [MODEL, "claude-z-fixture"],
+            [item["id"] for item in self.listed(app, provider.url + "/v1")], LISTED
         )
         self.assertTrue(
             all(record["authorization"] is None for record in provider.model_requests)

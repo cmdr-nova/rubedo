@@ -36,8 +36,12 @@ as with OpenAI-compatible providers. Store the token as an `anthropic-api` key
 account through the login flow. This provider does not refresh gateway tokens.
 
 Discovery resolves credentials against the configured endpoint and does not
-follow HTTP redirects. The catalog keeps Claude aliases and sends the selected
-alias unchanged. It never sends the gateway token as `x-api-key`.
+follow HTTP redirects. It lists every model the endpoint lists, since
+Anthropic-style endpoints also serve other families. A Claude alias with a
+prefix or suffix (`anthropic/claude-…`, Bedrock's `us.anthropic.claude-…`,
+Vertex's `claude-…@date`) takes the catalog facts and thinking policy of the
+model it names (`thinking.claude_id`), and requests still send the alias. It
+never sends the gateway token as `x-api-key`.
 
 The
 [gateway thinking policy](../src/albedo/harness/extensions/anthropic_api/thinking.gleam)
@@ -47,12 +51,14 @@ alone does not establish a supported thinking mode.
 The primary Claude and gateway adapters share Messages streaming and
 [adaptive-thinking encoding](../src/albedo/anthropic_api/request.gleam).
 Claude-specific identity, tool aliases, uploads, hosted tools, and cache policy
-stay in the Claude adapter. Gateway replay preserves signed thinking only for
-its own matching model details. Other provider or model details use portable
-replay instead. Budgeted thinking rejects forced tool choices (`any` or a named
-tool) before transport; use automatic selection or no tools. Adaptive thinking
-retains its own tool-choice behavior. See [cache warming](cache-warming.md) for
-background eligibility, [model lists](models.md#model-lists), and
+stay in the Claude adapter. Both replay a message's signed blocks through
+`request.native_blocks`, each only from details tagged with its own name and
+written by the same model, and only while those blocks still hold the
+transcript's text and calls. Anything else replays portably. Budgeted thinking
+rejects forced tool choices (`any` or a named tool) before transport; use
+automatic selection or no tools. Adaptive thinking retains its own tool-choice
+behavior. See [cache warming](cache-warming.md) for background eligibility,
+[model lists](models.md#model-lists), and
 [provider requests](provider-requests.md).
 
 ## Accounts
