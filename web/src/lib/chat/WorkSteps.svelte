@@ -5,7 +5,6 @@
   import {
     displayedIn,
     jsonField,
-    loadedIn,
     madeIn,
     picturesOf,
     type Block,
@@ -149,15 +148,6 @@
       step.kind === 'tool' ? displayedIn(step.entry.id, step.trace) : [],
     ),
   );
-
-  // Each skill this stretch's cells loaded, once.
-  const loaded = $derived([
-    ...new Set(
-      steps.flatMap((step) =>
-        step.kind === 'tool' ? loadedIn(step.trace) : [],
-      ),
-    ),
-  ]);
 
   // A call picked in a trace opens this stretch and is brought into the chat's view.
   $effect(() => {
@@ -323,11 +313,6 @@
         <span class="title">{item.title}</span>
       </button>
     </div>
-  {/each}
-  {#each loaded as name (name)}
-    <p class="skill" title="loaded the {name} skill">
-      <span class="verb">skill</span> · <span class="name">{name}</span>
-    </p>
   {/each}
   {#if open}
     <div class="steps">
@@ -543,15 +528,6 @@
     flex: none;
     color: var(--faint);
     font-variant-numeric: tabular-nums;
-  }
-  .skill {
-    max-width: 100%;
-    margin: 2px 0 0;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: calc(12.5px * var(--canvas-scale));
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .running {
     display: flex;

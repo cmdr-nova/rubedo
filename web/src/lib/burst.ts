@@ -175,6 +175,7 @@ export function summarize(steps: Step[], workspace: string): Summary {
     made = new Tally(),
     updated = new Tally(),
     python = new Tally(),
+    loaded = new Tally(),
     used = new Tally();
   let thoughts = 0,
     thoughtMs = 0,
@@ -189,12 +190,7 @@ export function summarize(steps: Step[], workspace: string): Summary {
     }
     if (step.failed) failed++;
     const { activities = [], changes = [] } = step.trace ?? {};
-    // a skill shows as its own line under the summary; a cell that did
-    // nothing else reads as the cell it was
-    if (
-      changes.length ||
-      activities.some((activity) => activity.kind !== 'skill')
-    ) {
+    if (changes.length || activities.length) {
       for (const change of changes) {
         edited.add(name(change.path));
         if (change.kind === 'diff') {
@@ -215,6 +211,8 @@ export function summarize(steps: Step[], workspace: string): Summary {
           (activity.artifact?.version === 1 ? made : updated).add(
             oneLine(activity.target),
           );
+        else if (activity.kind === 'skill')
+          loaded.add(oneLine(activity.target));
       }
       continue;
     }
@@ -240,6 +238,7 @@ export function summarize(steps: Step[], workspace: string): Summary {
     clause('made', made.keys),
     clause('updated', updated.keys),
     clause('python', python.counted()),
+    clause('loaded', loaded.keys),
     clause('used', used.counted()),
   ].filter(Boolean);
   return { text: parts.join(' · '), failed, added, removed };

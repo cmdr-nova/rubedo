@@ -148,13 +148,6 @@ export function displayedIn(
   );
 }
 
-/** The skills a trace says its cell loaded, by name. */
-export function loadedIn(trace: Trace | undefined): string[] {
-  return (trace?.activities ?? []).flatMap((activity) =>
-    activity.kind === 'skill' ? [activity.target] : [],
-  );
-}
-
 /** Output the session is writing now, before it commits: one message of thinking or reply. */
 interface Live {
   id: string;

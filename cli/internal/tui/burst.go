@@ -178,11 +178,6 @@ func factsOf(entry HistoryEntry) entryFacts {
 				f.skills = append(f.skills, oneLine(activity.Target))
 			}
 		}
-		// a skill shows as a row under the burst; a cell that did nothing
-		// else reads in the summary as the cell it was
-		if len(f.skills) == len(trace.Activities) && len(trace.Changes) == 0 {
-			f.py = append(f.py, cmp.Or(pyLabel(entry.ToolTitle, arg("code")), "cell"))
-		}
 		return f
 	}
 	switch entry.ToolName {
@@ -320,6 +315,7 @@ func (r TranscriptRenderer) summary(b burst, width int, n namer) string {
 		{verb: "made", noun: "artifacts", n: len(b.made.keys), items: b.made.keys},
 		{verb: "updated", noun: "artifacts", n: len(b.updated.keys), items: b.updated.keys},
 		{verb: "python", noun: "cells", n: len(b.py.keys), items: b.py.counted()},
+		{verb: "loaded", noun: "skills", n: len(b.skills.keys), items: b.skills.keys},
 		{verb: "used", noun: "tools", n: len(b.used.keys), items: b.used.counted()},
 	} {
 		if len(c.items) > 0 {
@@ -444,7 +440,7 @@ func splitDisplayDiff(detail string) (header, diff string, ok bool) {
 }
 
 // countedFirst ranks which list turns into a count first.
-var countedFirst = map[string]int{"read": 0, "searched": 1, "used": 2, "ran": 3, "python": 4, "looked up": 5, "displayed": 6, "edited": 7}
+var countedFirst = map[string]int{"read": 0, "searched": 1, "used": 2, "ran": 3, "python": 4, "loaded": 5, "looked up": 6, "displayed": 7, "edited": 8}
 
 // shorten hides one more item, and reports whether any was left to hide.
 func shorten(clauses []*clause) bool {
@@ -511,9 +507,6 @@ func (r TranscriptRenderer) RenderBurst(entries []HistoryEntry, flags DisplayFla
 	// what the burst made stays one press away, open or not
 	for _, act := range newestArtifacts(b.artifacts) {
 		rows = append(rows, markChrome+artifactRow(act, width))
-	}
-	for _, name := range b.skills.keys {
-		rows = append(rows, markChrome+DefaultStyles.Faint.Render(skillRow(name, width)))
 	}
 	if flags.Diffs {
 		for _, change := range b.changes {
