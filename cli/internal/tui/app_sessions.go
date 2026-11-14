@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"time"
 
@@ -261,9 +262,9 @@ func currentCondition(conn *daemon.Connection, id string) (daemon.SessionConditi
 	return daemon.SessionCondition{ETag: current.ETag, FamilyRevision: current.FamilyRevision}, err
 }
 
-func (m *Workspace) createSessionCmd(gen int, workspace string) tea.Cmd {
+func (m *Workspace) createSessionCmd(gen int, workspace, persona string) tea.Cmd {
 	conn := m.Conn
-	handle, preparationErr := daemon.NewCreation(daemon.CreateSessionRequest{Workspace: workspace})
+	handle, preparationErr := daemon.NewCreation(daemon.CreateSessionRequest{Workspace: workspace, Persona: persona})
 	if preparationErr == nil {
 		if m.pendingCreations == nil {
 			m.pendingCreations = make(map[string]pendingOperation)
@@ -334,7 +335,26 @@ func (m *Workspace) openSession(s daemon.Session) tea.Cmd {
 	return tea.Batch(cmd, m.recordOpenCmd(s.ID))
 }
 
-func (m *Workspace) newSessionCmd() tea.Cmd {
+func (m *Workspace) newSessionCmd() tea.Cmd { return m.newSessionCmdFor(m.Workspace) }
+
+func (m *Workspace) newSessionCmdFor(workspace string) tea.Cmd {
 	m.SessionGen++
-	return m.createSessionCmd(m.SessionGen, m.Workspace)
+	gen, conn := m.SessionGen, m.Conn
+	if m.State != AppStatePersonaPicker {
+		m.personaReturnState = m.State
+	}
+	m.personaWorkspace = workspace
+	m.personaLoading = true
+	m.PersonaPicker = PickerModel{}
+	m.State = AppStatePersonaPicker
+	return func() tea.Msg {
+		if conn == nil {
+			return personasLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
+		}
+		personas, err := daemon.ListPersonas(context.Background(), conn, workspace)
+		if unavailable, ok := errors.AsType[*daemon.APIError](err); ok && unavailable.StatusCode == http.StatusNotFound {
+			err = nil
+		}
+		return personasLoadedMsg{Personas: personas, Err: err, Gen: gen}
+	}
 }

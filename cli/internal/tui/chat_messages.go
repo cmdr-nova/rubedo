@@ -35,6 +35,17 @@ type ChatOlderLoadedMsg struct {
 
 type ChatNewSessionMsg struct{}
 
+type personaSelectedMsg struct {
+	ID  string
+	Gen int
+}
+
+type personasLoadedMsg struct {
+	Err      error
+	Personas []daemon.Persona
+	Gen      int
+}
+
 type ChatOpenModelPickerMsg struct{}
 
 type ChatOpenExtensionPickerMsg struct{}

@@ -107,6 +107,21 @@ func (d *tuiDriver) Send(msg tea.Msg) tea.Msg {
 	return results[0]
 }
 
+// createSessionResult runs discovery and admission, stopping before the new
+// chat's recurring subscription. The fixture's workspace must have no personas.
+func (d *tuiDriver) createSessionResult(msg tea.Msg) tea.Msg {
+	d.t.Helper()
+	discovered := d.Send(msg)
+	if d.App.State != tui.AppStatePersonaPicker {
+		d.t.Fatalf("creation did not start persona discovery: %s", d.View())
+	}
+	result := d.Send(discovered)
+	if d.App.State == tui.AppStatePersonaPicker {
+		d.t.Fatalf("creation fixture unexpectedly needs a persona choice: %s", d.View())
+	}
+	return result
+}
+
 // Key presses code and returns what its command produced.
 func (d *tuiDriver) Key(code rune) tea.Msg {
 	d.t.Helper()

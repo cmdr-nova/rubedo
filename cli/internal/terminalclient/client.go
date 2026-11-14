@@ -34,6 +34,7 @@ const (
 	Quota
 	Usage
 	Settings
+	PersonaPicker
 	RouteCount
 )
 

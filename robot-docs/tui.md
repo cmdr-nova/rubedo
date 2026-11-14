@@ -272,6 +272,20 @@ debugging. Other refusals show their reason as it came. The shot gallery's `cd`
 screen covers these states. The rules behind the codes are in
 [moves between versions](workspaces.md#moves-between-versions).
 
+## Persona selection
+
+Starting a new session discovers personas for its workspace before admission. A
+nonempty catalog opens a searchable picker with `No persona` first. Empty or
+unavailable-extension catalogs keep ordinary creation. Pending discovery clears
+old choices; generations fence late catalog replies and queued choices. A failed
+read returns to the session list with a visible error.
+
+Selecting a persona pins its revision. The chat uses its name as the assistant
+identity, while Albedo branding, session titles, roles, and model display names
+stay separate. `/model` can still change the model. See
+[persona contracts](personas.md) and the
+[wide/narrow gallery](../cli/internal/tui/shot_personas_test.go).
+
 ## Screens and tests
 
 Screen-specific models and rendering live beside the application model. For

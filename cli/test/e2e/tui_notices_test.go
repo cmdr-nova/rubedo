@@ -21,7 +21,7 @@ func TestTUINoticeMovesToANewSessionAndClearsOnSend(t *testing.T) {
 	d.App.AddNotice(notice)
 	// The created session's stream would block a synchronous walk, so only the
 	// create command runs.
-	d.Update(d.Update(tui.ChatNewSessionMsg{})())
+	d.Update(d.createSessionResult(tui.ChatNewSessionMsg{}))
 	if d.App.ActiveSession == nil || !strings.Contains(d.View(), notice) {
 		t.Fatalf("notice did not follow the real new session:\n%s", d.View())
 	}

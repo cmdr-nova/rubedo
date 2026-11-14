@@ -107,6 +107,21 @@ func (m *Workspace) Overlay(content string) string {
 	}
 	return content
 }
+
+func (m *Workspace) personaPickerView(render chrome.FooterRenderer) string {
+	if m.personaLoading {
+		return chrome.DefaultStyles.Faint.Render("Loading personas…") + "\n" + m.personaPickerKeys(m.Width, render)
+	}
+	return m.PersonaPicker.ViewWithFooter(render)
+}
+
+func (m *Workspace) personaPickerKeys(width int, render chrome.FooterRenderer) string {
+	if m.personaLoading {
+		return render(width, []chrome.Hint{{Key: "esc", Does: "cancel"}}, "", false)
+	}
+	return m.PersonaPicker.Keys(width, render)
+}
+
 func (m *Workspace) sessionsPageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	page := m.SessionPicker.PageWithFooter(render)
 	for _, n := range m.Notices {

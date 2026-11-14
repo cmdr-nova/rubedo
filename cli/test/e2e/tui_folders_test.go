@@ -291,7 +291,7 @@ func TestTUISessionsByFolderOpenAndStartSessions(t *testing.T) {
 	if !ok {
 		t.Fatalf("enter on a folder did not start a session: %#v", started)
 	}
-	d.Update(d.Send(started))
+	d.Update(d.createSessionResult(started))
 	if got := d.App.ActiveSession; d.App.State != tui.AppStateChat || got == nil || mustEval(t, got.Workspace) != mustEval(t, empty) {
 		t.Fatalf("the new session is not in %s:\n%s", empty, d.View())
 	}
@@ -337,7 +337,7 @@ func TestTUIStartsASessionOnAHostPickedLikeAFolder(t *testing.T) {
 	if !ok || started.Workspace != "gohost:"+picked {
 		t.Fatalf("enter did not start a session in gohost:%s: %#v", picked, started)
 	}
-	d.Update(d.Send(started))
+	d.Update(d.createSessionResult(started))
 	session := d.App.ActiveSession
 	if d.App.State != tui.AppStateChat || session == nil || session.Workspace != "gohost:"+picked {
 		t.Fatalf("the new session is not on gohost:\n%s", d.View())

@@ -38,6 +38,7 @@ const (
 	AppStateFolderPicker     = terminalclient.Folders
 	AppStateQuota            = terminalclient.Quota
 	AppStateUsage            = terminalclient.Usage
+	AppStatePersonaPicker    = terminalclient.PersonaPicker
 )
 
 type pendingSessionIntents struct {
@@ -88,6 +89,7 @@ type Workspace struct {
 	PageView         PageViewModel
 	Login            LoginModel
 	Agents           agents.Model
+	PersonaPicker    PickerModel
 	// listedFilter is the filter the last listing was asked under.
 	listedFilter   daemon.SessionFilter
 	Chat           ChatModel
@@ -98,8 +100,13 @@ type Workspace struct {
 	settingsReturn AppState
 	// folderReturn is the screen the folder picker goes back to.
 	folderReturn AppState
-	titleMode    titleMode
-	SettingsGen  int
+
+	personaWorkspace   string
+	personaReturnState AppState
+	personaLoading     bool
+
+	titleMode   titleMode
+	SettingsGen int
 	// SessionGen invalidates earlier session-list and session-creation replies.
 	SessionGen      int
 	SessionFactsGen int
@@ -405,8 +412,7 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 
 	case FolderNewSessionMsg:
 		m.FolderPicker.Close()
-		m.SessionGen++
-		return true, m.createSessionCmd(m.SessionGen, msg.Workspace)
+		return true, m.newSessionCmdFor(msg.Workspace)
 
 	case agents.DoneMsg:
 		m.Agents.Close()
@@ -563,6 +569,40 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		return true, tea.Batch(cleanup, m.loadProfilesCmd(msg.Name, m.ProfileGen))
 
+	case personasLoadedMsg:
+		if msg.Gen != m.SessionGen || m.State != AppStatePersonaPicker {
+			return true, nil
+		}
+		m.personaLoading = false
+		if msg.Err != nil {
+			m.State = AppStateSessionPicker
+			m.Notices.AddError("Could not load personas: " + msg.Err.Error())
+			return true, nil
+		}
+		if len(msg.Personas) == 0 {
+			m.State = m.personaReturnState
+			return true, m.createSessionCmd(m.SessionGen, m.personaWorkspace, "")
+		}
+		items := []PickerItem{{ID: "", Label: "No persona", Detail: "Use the standard instructions"}}
+		for _, p := range msg.Personas {
+			detail := p.Description
+			if p.Model != nil {
+				detail += " · " + *p.Model
+			}
+			items = append(items, PickerItem{ID: p.ID, Label: p.Name, Detail: detail})
+		}
+		m.PersonaPicker = NewPickerModel("Choose a persona for the new session", items, true, "")
+		m.PersonaPicker.SetSize(m.Width, m.Height)
+		return true, m.PersonaPicker.Init()
+
+	case personaSelectedMsg:
+		if m.State != AppStatePersonaPicker || m.personaLoading || msg.Gen != m.SessionGen {
+			return true, nil
+		}
+		m.State = m.personaReturnState
+		m.SessionGen++
+		return true, m.createSessionCmd(m.SessionGen, m.personaWorkspace, msg.ID)
+
 	case PickerSelectMsg:
 		if m.State == AppStateSessionPicker {
 			switch msg.ID {
@@ -588,6 +628,12 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 		}
 
 	case PickerCancelMsg:
+		if m.State == AppStatePersonaPicker {
+			m.State = m.personaReturnState
+			m.personaLoading = false
+			m.SessionGen++
+			return true, nil
+		}
 		if m.State == AppStateSessionPicker {
 			if m.SessionPicker.ArchiveView {
 				m.SessionPicker.CloseArchive()
@@ -602,6 +648,31 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 	}
 
 	return false, nil
+}
+
+func (m *Workspace) personaPickerInput(msg tea.Msg) tea.Cmd {
+	if m.personaLoading {
+		if key, ok := msg.(tea.KeyPressMsg); ok {
+			switch key.String() {
+			case "esc", "ctrl+c", "ctrl+d":
+				return func() tea.Msg { return PickerCancelMsg{} }
+			}
+		}
+		return nil
+	}
+	next, cmd := m.PersonaPicker.Update(msg)
+	m.PersonaPicker = next
+	if cmd == nil {
+		return nil
+	}
+	gen := m.SessionGen
+	return func() tea.Msg {
+		result := cmd()
+		if choice, ok := result.(PickerSelectMsg); ok {
+			return personaSelectedMsg{ID: choice.ID, Gen: gen}
+		}
+		return result
+	}
 }
 
 func (m *Workspace) chatInput(msg tea.Msg) tea.Cmd {
@@ -683,5 +754,11 @@ func (m *Workspace) mount() {
 		terminalclient.Folders: folders,
 		terminalclient.Quota:   terminalclient.BindPage(&m.Quota),
 		terminalclient.Usage:   terminalclient.BindPage(&m.Usage),
+		terminalclient.PersonaPicker: {
+			Keys:   m.personaPickerKeys,
+			Draw:   m.personaPickerView,
+			Input:  m.personaPickerInput,
+			Resize: m.PersonaPicker.SetSize,
+		},
 	}, pageTheme)
 }

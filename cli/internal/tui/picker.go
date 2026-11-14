@@ -186,6 +186,10 @@ func (m PickerModel) Update(msg tea.Msg) (PickerModel, tea.Cmd) {
 }
 
 func (m PickerModel) View() string {
+	return m.ViewWithFooter(chrome.FooterLine)
+}
+
+func (m PickerModel) ViewWithFooter(render chrome.FooterRenderer) string {
 	var b strings.Builder
 	if m.Title != "" {
 		b.WriteString(m.Title)
@@ -202,6 +206,10 @@ func (m PickerModel) View() string {
 		b.WriteString(m.SearchInput.View())
 	}
 	b.WriteByte('\n')
-	b.WriteString(chrome.KeyHints(chrome.Hint{Key: chrome.VerticalKeys, Does: "select"}, chrome.Hint{Key: "enter", Does: "choose"}, chrome.Hint{Key: "esc", Does: "cancel"}))
+	b.WriteString(m.Keys(m.Width, render))
 	return b.String()
+}
+
+func (m PickerModel) Keys(width int, render chrome.FooterRenderer) string {
+	return render(width, []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "cancel"}}, "", false)
 }

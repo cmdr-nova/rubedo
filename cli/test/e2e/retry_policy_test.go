@@ -107,7 +107,7 @@ func TestInvalidTUICreationAcknowledgementRecoversCreatedSession(t *testing.T) {
 			proxy := cutAcknowledgement(t, "/sessions", fault)
 			driver := driveTUIWithConnection(t, &initial, proxy.connection)
 			defer driver.App.Chat.Close()
-			result := driver.Send(tui.FolderNewSessionMsg{Workspace: workspace})
+			result := driver.createSessionResult(tui.FolderNewSessionMsg{Workspace: workspace})
 			driver.Update(result)
 			accepted := proxy.acceptedResponse(t)
 			var created struct {
@@ -543,7 +543,7 @@ func TestTUICreationRecoveryRetainsSelectedSession(t *testing.T) {
 	proxy := cutAcknowledgement(t, "/sessions", unresolvedAcknowledgement)
 	driver := driveTUIWithConnection(t, &initial, proxy.connection)
 	t.Cleanup(func() { driver.App.Chat.Close() })
-	uncertain := driver.Send(tui.FolderNewSessionMsg{Workspace: workspace})
+	uncertain := driver.createSessionResult(tui.FolderNewSessionMsg{Workspace: workspace})
 	driver.Update(tui.FolderOpenSessionMsg{Session: other})
 	recovery := driver.Update(uncertain)
 	if recovery == nil {

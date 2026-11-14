@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -297,7 +298,7 @@ func NewChatModel(session *daemon.Session, client *daemon.ChatClient) ChatModel 
 	m := ChatModel{
 		SessionID:    session.ID,
 		Generation:   gen,
-		AgentName:    "albedo",
+		AgentName:    cmp.Or(session.PersonaName(), "albedo"),
 		Workspace:    session.Workspace,
 		Host:         sessionHost(*session),
 		Model:        session.Model,
