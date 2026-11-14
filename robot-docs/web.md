@@ -63,6 +63,12 @@ editor. Other files appear as removable cards with a name and size.
 [`Composer.svelte`](../web/src/lib/chat/Composer.svelte) and
 [`Chat.svelte`](../web/src/lib/chat/Chat.svelte) own this presentation.
 
+On phones, an empty unfocused composer shows one row with the attachment button,
+message field, and Send or Stop controls. Focusing the field expands it to show
+model and reasoning controls. Drafts, attachments, pending reads, notices, and
+edits keep it expanded. Moving focus into its toolbar or picker does not
+collapse it. Desktop composers keep their existing layout.
+
 [`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
 the browser limits in `attachmentProblem`: ten images, ten other files, and 20
 MiB of decoded bytes for both kinds together. These limits keep a send inside

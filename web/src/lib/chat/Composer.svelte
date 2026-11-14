@@ -82,6 +82,8 @@
   } = $props();
   let stopping = $state(false);
   let toolsWidth = $state(0);
+  let composing = $state(false);
+  let pointerInside = false;
 
   async function stop() {
     const stopTurn = onstop;
@@ -742,13 +744,41 @@
       renderToDom(text, false);
     }
   });
+  const expanded = $derived(
+    !compact ||
+      composing ||
+      !!text ||
+      attachmentCount > 0 ||
+      attached > 0 ||
+      reading > 0 ||
+      editing ||
+      dragging ||
+      !!feedback,
+  );
+
+  function leaveComposer(event: FocusEvent) {
+    if (pointerInside) return;
+    const form = event.currentTarget as HTMLFormElement;
+    // A picker or toolbar button is part of the same composing interaction.
+    queueMicrotask(() => {
+      if (mounted && !form.contains(document.activeElement)) composing = false;
+    });
+  }
 </script>
 
+<svelte:window
+  onpointerup={() => (pointerInside = false)}
+  onpointercancel={() => (pointerInside = false)}
+/>
+
 <form
+  onpointerdowncapture={() => (pointerInside = true)}
   class="composer"
   class:locked={!!locked}
   class:compact
   class:stacked={!!tools}
+  class:resting={compact && !expanded}
+  onfocusout={leaveComposer}
   class:dragging
   onsubmit={(event) => (event.preventDefault(), send())}
   use:fileDrops
@@ -884,7 +914,10 @@
     spellcheck="true"
     tabindex="0"
     oninput={onInput}
-    onfocus={() => completing && oncommands?.()}
+    onfocus={() => {
+      composing = true;
+      if (completing) oncommands?.();
+    }}
     onkeydown={keydown}
     onpaste={paste}
   ></div>
@@ -1443,6 +1476,46 @@
   .tools:has(:global([aria-haspopup][aria-expanded='true'])) {
     opacity: 1;
     transition-duration: 120ms;
+  }
+  .composer.compact.resting {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border-radius: 30px;
+  }
+  .resting .editor {
+    grid-area: 1 / 2;
+    min-width: 0;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .resting .actions {
+    display: contents;
+  }
+  .resting .tools {
+    display: none;
+  }
+  .resting .tool,
+  .resting .stop,
+  .resting .send {
+    min-width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+  .resting .tool {
+    grid-area: 1 / 1;
+  }
+  .resting .stop {
+    grid-area: 1 / 3;
+  }
+  .resting .send {
+    grid-area: 1 / 4;
   }
   .hint {
     display: block;
