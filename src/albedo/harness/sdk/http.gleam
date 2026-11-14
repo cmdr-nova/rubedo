@@ -1,7 +1,20 @@
 //// Ordinary credential/service HTTP calls. Streaming stays with its protocol owner.
+////
+//// Every request goes through the httpc binding in `albedo_http`, which owns
+//// TLS verification and the address-family fallback. This module owns method
+//// validation, response conversion, error text, and redirect lookups.
 
+import albedo/clock
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/process
+import gleam/int
 import gleam/json
-import gleam/option.{type Option}
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
 import gleam/uri
 
 pub type Timeouts {
@@ -15,7 +28,7 @@ pub fn get(
   headers: List(#(String, String)),
   timeouts: Timeouts,
 ) -> Result(#(Int, BitArray), String) {
-  get_body(url, headers, timeouts.request_ms, timeouts.connect_ms)
+  buffered(native_get(), url, headers, no_body(), timeouts, True)
 }
 
 /// GET a buffered response without following redirects. Non-2xx statuses remain
@@ -25,16 +38,8 @@ pub fn get_no_redirect(
   headers: List(#(String, String)),
   timeouts: Timeouts,
 ) -> Result(#(Int, BitArray), String) {
-  get_body_no_redirect(url, headers, timeouts.request_ms, timeouts.connect_ms)
+  buffered(native_get(), url, headers, no_body(), timeouts, False)
 }
-
-@external(erlang, "albedo_http", "get_body_no_redirect")
-fn get_body_no_redirect(
-  url: String,
-  headers: List(#(String, String)),
-  timeout: Int,
-  connect: Int,
-) -> Result(#(Int, BitArray), String)
 
 /// Serialize and POST JSON with application/json content type.
 /// Return status and buffered bytes even on non-2xx responses. Transport and
@@ -45,14 +50,7 @@ pub fn post_json(
   body: json.Json,
   timeouts: Timeouts,
 ) -> Result(#(Int, BitArray), String) {
-  post_body(
-    url,
-    headers,
-    "application/json",
-    json.to_string(body),
-    timeouts.request_ms,
-    timeouts.connect_ms,
-  )
+  post_body(url, headers, "application/json", json.to_string(body), timeouts)
 }
 
 /// POST URL-encoded fields with application/x-www-form-urlencoded content
@@ -69,9 +67,19 @@ pub fn post_form(
     headers,
     "application/x-www-form-urlencoded",
     uri.query_to_string(fields),
-    timeouts.request_ms,
-    timeouts.connect_ms,
+    timeouts,
   )
+}
+
+fn post_body(
+  url: String,
+  headers: List(#(String, String)),
+  content_type: String,
+  body: String,
+  timeouts: Timeouts,
+) -> Result(#(Int, BitArray), String) {
+  let payload = dynamic.array([dynamic.string(content_type), to_dynamic(body)])
+  buffered(atom.create("post"), url, headers, payload, timeouts, True)
 }
 
 /// GET a buffered response as `#(status, headers, body)`, including non-2xx
@@ -81,34 +89,53 @@ pub fn get_with_headers(
   headers: List(#(String, String)),
   timeouts: Timeouts,
 ) -> Result(#(Int, List(#(String, String)), BitArray), String) {
-  get_response(url, headers, timeouts.request_ms, timeouts.connect_ms)
+  case
+    native_request(
+      native_get(),
+      url,
+      headers,
+      no_body(),
+      timeouts.request_ms,
+      timeouts.connect_ms,
+      True,
+    )
+  {
+    Ok(#(status, headers, body)) -> Ok(#(status, text_headers(headers), body))
+    Error(reason) -> Error(unreachable(reason))
+  }
 }
 
-@external(erlang, "albedo_http", "get_response")
-fn get_response(
+/// A buffered response without its headers, or the transport failure as
+/// `could not reach endpoint: REASON`.
+fn buffered(
+  method: Atom,
   url: String,
   headers: List(#(String, String)),
-  timeout: Int,
-  connect: Int,
-) -> Result(#(Int, List(#(String, String)), BitArray), String)
+  body: Dynamic,
+  timeouts: Timeouts,
+  redirect: Bool,
+) -> Result(#(Int, BitArray), String) {
+  case
+    native_request(
+      method,
+      url,
+      headers,
+      body,
+      timeouts.request_ms,
+      timeouts.connect_ms,
+      redirect,
+    )
+  {
+    Ok(#(status, _, body)) -> Ok(#(status, body))
+    Error(reason) -> Error(unreachable(reason))
+  }
+}
 
-@external(erlang, "albedo_http", "get_body")
-fn get_body(
-  url: String,
-  headers: List(#(String, String)),
-  timeout: Int,
-  connect: Int,
-) -> Result(#(Int, BitArray), String)
-
-@external(erlang, "albedo_http", "post_body")
-fn post_body(
-  url: String,
-  headers: List(#(String, String)),
-  content_type: String,
-  body: String,
-  timeout: Int,
-  connect: Int,
-) -> Result(#(Int, BitArray), String)
+fn unreachable(reason: Dynamic) -> String {
+  iolist_to_binary(
+    format(charlist.from_string("could not reach endpoint: ~p"), [reason]),
+  )
+}
 
 /// A payload carries its content type separately from the request headers.
 pub type Body {
@@ -117,6 +144,28 @@ pub type Body {
 
 pub type Response {
   Response(status: Int, headers: List(#(String, String)), body: BitArray)
+}
+
+/// Whether `request` sends `method`, compared without case: GET, HEAD, POST,
+/// PUT, PATCH, DELETE, OPTIONS, or TRACE.
+pub fn supported_method(method: String) -> Bool {
+  case native_method(method) {
+    Ok(_) -> True
+    Error(Nil) -> False
+  }
+}
+
+fn native_method(method: String) -> Result(Atom, Nil) {
+  let method = string.lowercase(method)
+  case
+    list.contains(
+      ["get", "head", "post", "put", "patch", "delete", "options", "trace"],
+      method,
+    )
+  {
+    True -> Ok(atom.create(method))
+    False -> Error(Nil)
+  }
 }
 
 /// Make an ordinary HTTP request. Non-success statuses remain responses.
@@ -128,30 +177,147 @@ pub fn request(
   body: Option(Body),
   timeouts: Timeouts,
 ) -> Result(Response, String) {
-  request_native(
-    method,
-    url,
-    headers,
-    body,
-    timeouts.request_ms,
-    timeouts.connect_ms,
-  )
+  case native_method(method) {
+    Error(Nil) -> Error("unsupported HTTP method")
+    Ok(method) -> {
+      // No body stays distinct from an empty payload.
+      let payload = case body {
+        None -> no_body()
+        Some(Body(content_type, bytes)) ->
+          dynamic.array([dynamic.string(content_type), dynamic.bit_array(bytes)])
+      }
+      case
+        native_request(
+          method,
+          url,
+          headers,
+          payload,
+          timeouts.request_ms,
+          timeouts.connect_ms,
+          True,
+        )
+      {
+        Ok(#(status, headers, body)) ->
+          Ok(Response(status, text_headers(headers), body))
+        Error(reason) ->
+          Error(
+            characters_to_binary(format(charlist.from_string("~0p"), [reason])),
+          )
+      }
+    }
+  }
 }
 
-@external(erlang, "albedo_http", "request_sdk")
-fn request_native(
-  method: String,
-  url: String,
-  headers: List(#(String, String)),
-  body: Option(Body),
-  timeout: Int,
-  connect: Int,
-) -> Result(Response, String)
-
 /// Format a failed status with at most the first 2 KiB of response bytes.
-@external(erlang, "albedo_http", "failure")
-pub fn failure(what: String, status: Int, body: BitArray) -> String
+/// The bytes are kept as received, so a cut can end inside a character.
+pub fn failure(what: String, status: Int, body: BitArray) -> String {
+  let size = bit_array.byte_size(body)
+  let prefix = case bit_array.slice(body, 0, int.min(size, 2048)) {
+    Ok(prefix) -> prefix
+    Error(Nil) -> body
+  }
+  bit_array.concat([
+    bit_array.from_string(what <> " failed (" <> int.to_string(status) <> "): "),
+    prefix,
+  ])
+  |> unchecked_text
+}
 
 /// Resolve redirect locations concurrently, retaining URLs that fail or time out.
-@external(erlang, "albedo_http", "locations")
-pub fn locations(urls: List(String), timeout_ms: Int) -> List(String)
+/// Each URL is asked once with HEAD and not followed. A lookup still running
+/// a second after `timeout_ms` is killed.
+pub fn locations(urls: List(String), timeout_ms: Int) -> List(String) {
+  let deadline = clock.monotonic_ms() + timeout_ms + 1000
+  urls
+  |> list.map(fn(url) {
+    let reply = process.new_subject()
+    let asker =
+      process.spawn_unlinked(fn() {
+        process.send(reply, location(url, timeout_ms))
+      })
+    #(url, asker, reply)
+  })
+  |> list.map(fn(ask) {
+    let #(url, asker, reply) = ask
+    case process.receive(reply, int.max(0, deadline - clock.monotonic_ms())) {
+      Ok(Ok(location)) -> location
+      Ok(Error(Nil)) -> url
+      Error(Nil) -> {
+        process.kill(asker)
+        url
+      }
+    }
+  })
+}
+
+/// Where `url` redirects to, when it answers a 3xx with a location.
+fn location(url: String, timeout_ms: Int) -> Result(String, Nil) {
+  case
+    native_request(
+      atom.create("head"),
+      url,
+      [],
+      no_body(),
+      timeout_ms,
+      timeout_ms,
+      False,
+    )
+  {
+    Ok(#(status, headers, _)) if status >= 300 && status < 400 ->
+      list.find_map(headers, fn(header) {
+        case charlist.to_string(header.0) {
+          "location" -> Ok(characters_to_binary(to_dynamic(header.1)))
+          _ -> Error(Nil)
+        }
+      })
+    _ -> Error(Nil)
+  }
+}
+
+fn text_headers(
+  headers: List(#(Charlist, Charlist)),
+) -> List(#(String, String)) {
+  list.map(headers, fn(header) {
+    #(
+      characters_to_binary(to_dynamic(header.0)),
+      characters_to_binary(to_dynamic(header.1)),
+    )
+  })
+}
+
+fn native_get() -> Atom {
+  atom.create("get")
+}
+
+/// The binding's `none`, a request without a body.
+fn no_body() -> Dynamic {
+  atom.to_dynamic(atom.create("none"))
+}
+
+/// `body` is `none` or `{ContentType, Payload}`. Headers in the response are
+/// httpc's character lists.
+@external(erlang, "albedo_http", "request")
+fn native_request(
+  method: Atom,
+  url: String,
+  headers: List(#(String, String)),
+  body: Dynamic,
+  timeout: Int,
+  connect: Int,
+  redirect: Bool,
+) -> Result(#(Int, List(#(Charlist, Charlist)), BitArray), Dynamic)
+
+@external(erlang, "io_lib", "format")
+fn format(format: Charlist, arguments: List(Dynamic)) -> Dynamic
+
+@external(erlang, "erlang", "iolist_to_binary")
+fn iolist_to_binary(data: Dynamic) -> String
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(data: Dynamic) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic

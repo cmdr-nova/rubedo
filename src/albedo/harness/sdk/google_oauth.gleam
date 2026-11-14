@@ -182,7 +182,7 @@ pub fn exchange(
   ))
   use _ <- result.try(case status {
     200 -> Ok(Nil)
-    _ -> Error(failure(app.name <> " token exchange", status, body))
+    _ -> Error(http.failure(app.name <> " token exchange", status, body))
   })
   use #(access, refresh, lifetime) <- result.try(
     json.parse_bits(body, {
@@ -222,6 +222,3 @@ pub fn email(url: String, access: String) -> String {
     _ -> ""
   }
 }
-
-@external(erlang, "albedo_http", "failure")
-fn failure(action: String, status: Int, body: BitArray) -> String
