@@ -4,12 +4,13 @@
 
 -export([
     accounts/2,
-    rename_account/4,
+    rename_account/5,
     put_key/6,
-    auth_snapshot/2,
-    account_overview/2,
-    remove_account/3,
+    auth_snapshot/3,
+    account_overview/3,
+    remove_account/4,
     account_projection/2,
+    account_projection/3,
     signed_in/6
 ]).
 
@@ -53,10 +54,13 @@ signed_in(Creds, Store, Credential0, Account, RawId, Provider) ->
         end,
     {PublicId, Creds#{<<"accounts">> => albedo_credentials:put_values(Accounts, Store, NewValues)}}.
 
-rename_account(Home, Logins, Id, Label) ->
+rename_account(Home, Logins, Id, Label, Lookups) ->
     try
         locked(Home, fun() ->
-            Selected = [A || A <- account_projection(Home, Logins), maps:get(<<"id">>, A) =:= Id],
+            Selected = [
+                A
+             || A <- account_projection(Home, Logins, Lookups), maps:get(<<"id">>, A) =:= Id
+            ],
             ensure(Selected =/= [], 404, <<"account_unknown">>, <<"Unknown provider account.">>),
             ensure(
                 lists:all(fun(A) -> maps:get(<<"source">>, A) =:= <<"saved">> end, Selected),
@@ -91,7 +95,7 @@ rename_account(Home, Logins, Id, Label) ->
             }),
             [Public | _] = [
                 A
-             || A <- account_projection(Home, Logins), maps:get(<<"id">>, A) =:= Id
+             || A <- account_projection(Home, Logins, Lookups), maps:get(<<"id">>, A) =:= Id
             ],
             {ok, iolist_to_binary(json:encode(Public))}
         end)
@@ -236,7 +240,7 @@ put_key(Home, Provider, Id, Endpoint, Key, Label0) ->
             {error, {503, <<"auth_unavailable">>, <<"Provider account storage is unavailable.">>}}
     end.
 
-auth_snapshot(Home, Logins) ->
+auth_snapshot(Home, Logins, Lookups) ->
     try
         locked(Home, fun() ->
             Providers = [
@@ -259,7 +263,7 @@ auth_snapshot(Home, Logins) ->
                 iolist_to_binary(
                     json:encode(#{
                         <<"providers">> => Providers,
-                        <<"accounts">> => account_projection(Home, Logins)
+                        <<"accounts">> => account_projection(Home, Logins, Lookups)
                     })
                 )}
         end)
@@ -282,10 +286,10 @@ terms(Provider, {some, {terms, About, Headline, Paragraphs}}) ->
 
 %% The /auth descriptors plus each account's Google project and per-meter
 %% limits, for the model's /accounts; no secret value leaves this module.
-account_overview(Home, Logins) ->
+account_overview(Home, Logins, Lookups) ->
     try
         locked(Home, fun() ->
-            Accounts = account_projection(Home, Logins),
+            Accounts = account_projection(Home, Logins, Lookups),
             Stored = albedo_settings_store:object(
                 <<"accounts">>, albedo_settings_store:read(Home, <<"creds.json">>)
             ),
@@ -325,7 +329,18 @@ overview(Account, Credential) ->
     }.
 
 %% Caller holds the settings lock; missing account metadata may be persisted.
+%% Lookups is the runtime's `key_environment.KeyEnvironment`, which names the
+%% environment key accounts listed after the saved ones.
+account_projection(Home, Logins, Lookups) ->
+    {Saved, Profiles} = saved_projection(Home, Logins),
+    Saved ++ env_key_projection(Home, Profiles, Lookups).
+
+%% The saved accounts alone, for a caller that never names an environment
+%% account, such as a sign-in listing the accounts it created.
 account_projection(Home, Logins) ->
+    element(1, saved_projection(Home, Logins)).
+
+saved_projection(Home, Logins) ->
     Creds = albedo_settings_store:read(Home, <<"creds.json">>),
     Accounts = albedo_settings_store:object(<<"accounts">>, Creds),
     Config = albedo_settings_store:read(Home, <<"config.json">>),
@@ -395,9 +410,9 @@ account_projection(Home, Logins) ->
         fun(Store) -> key_projection(Store, Updated, Profiles) end,
         albedo_key_accounts:providers()
     ),
-    OAuth ++ Keys ++ env_key_projection(Home, Profiles).
+    {OAuth ++ Keys, Profiles}.
 
-env_key_projection(Home, Profiles) ->
+env_key_projection(Home, Profiles, Lookups) ->
     Endpoints = lists:usort([
         {
             maps:get(<<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()),
@@ -414,7 +429,7 @@ env_key_projection(Home, Profiles) ->
             fun({Provider, Endpoint}) ->
                 [
                     key_descriptor(Provider, Credential, Profiles)
-                 || Credential <- albedo_key_accounts:env(Home, Provider, Endpoint)
+                 || Credential <- albedo_key_accounts:env(Home, Provider, Endpoint, Lookups)
                 ]
             end,
             Endpoints
@@ -481,10 +496,10 @@ host(Endpoint) ->
         _ -> Endpoint
     end.
 
-remove_account(Home, Logins, Id) ->
+remove_account(Home, Logins, Id, Lookups) ->
     try
         locked(Home, fun() ->
-            Accounts = account_projection(Home, Logins),
+            Accounts = account_projection(Home, Logins, Lookups),
             Selected = [A || A <- Accounts, maps:get(<<"id">>, A) =:= Id],
             ensure(Selected =/= [], 404, <<"account_unknown">>, <<"Unknown provider account.">>),
             ensure(

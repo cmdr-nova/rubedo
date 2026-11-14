@@ -12,6 +12,7 @@ import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/harness/sdk/rotation
@@ -522,7 +523,14 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
   let tried = process.new_subject()
   let body =
     "{\"error\":{\"message\":\"Account billing exhausted.\",\"code\":\"Throttling.AllocationQuota\"}}"
-  let pool = openai.pool(home, "rotating", "key-session", types.ChatCompletions)
+  let pool =
+    openai.pool(
+      home,
+      "rotating",
+      "key-session",
+      types.ChatCompletions,
+      key_environment.empty(),
+    )
   let assert Ok(first) = pool.current()
   first.client.api_key |> should.equal(first_key)
   first.client.base_url |> should.equal("http://127.0.0.1:1/a")
@@ -560,7 +568,8 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let tried = process.new_subject()
   let body =
     "{\"error\":{\"type\":\"UsageLimit\",\"message\":\"Rolling 5h usage limit reached\"}}"
-  let pool = opencode_go.pool(home, "rotating", "go-session")
+  let pool =
+    opencode_go.pool(home, "rotating", "go-session", key_environment.empty())
   let assert Ok(first) = pool.current()
   first.client.connection.api_key |> should.equal(first_key)
   first.client.connection.base_url |> should.equal("http://127.0.0.1:1/a")
@@ -591,7 +600,8 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let pinned =
     "{\"providers\":{\"rotating\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"}}}"
   let _ = write(home, "config.json", pinned)
-  let fixed = opencode_go.pool(home, "rotating", "pinned")
+  let fixed =
+    opencode_go.pool(home, "rotating", "pinned", key_environment.empty())
   let assert Ok(fixed_first) = fixed.current()
   let assert Some(rotation.Marked(rotation.Lasting, False)) =
     fixed.mark(fixed_first, body)
@@ -621,7 +631,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
   let body = "{\"error\":{\"type\":\"UsageLimit\"}}"
   list.each(["pinned", "plain"], fn(profile) {
     let tried = process.new_subject()
-    let pool = opencode_go.pool(home, profile, profile)
+    let pool = opencode_go.pool(home, profile, profile, key_environment.empty())
     let assert Ok(first) = pool.current()
     first.client.connection.api_key |> should.equal(first_key)
     rotation.stream(
@@ -654,7 +664,8 @@ pub fn opencode_go_missing_rotation_member_is_an_error_test() -> Nil {
   let #(root, _, home) = fixture()
   let _ = write(home, "config.json", rotating_config("opencode-go"))
   let _ = write(home, "creds.json", "{\"accounts\":{\"opencode-go\":[]}}")
-  let pool = opencode_go.pool(home, "rotating", "missing")
+  let pool =
+    opencode_go.pool(home, "rotating", "missing", key_environment.empty())
   pool.current() |> should.be_error
   cleanup(root)
 }
@@ -676,7 +687,8 @@ pub fn opencode_go_oauth_account_sends_org_header_test() -> Nil {
         <> token
         <> "\",\"refresh\":\"ref-1\",\"expires\":9999999999999,\"accountId\":\"usr_1\",\"email\":\"dawn@example.com\",\"orgId\":\"org_42\",\"orgName\":\"Personal\"}]}}",
     )
-  let pool = opencode_go.pool(home, "go", "go-oauth-session")
+  let pool =
+    opencode_go.pool(home, "go", "go-oauth-session", key_environment.empty())
   let assert Ok(client) = pool.current()
   client.client.connection.api_key |> should.equal(token)
   let sent_headers = opencode_go_wire.headers(client.client)

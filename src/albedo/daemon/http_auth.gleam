@@ -143,6 +143,7 @@ pub fn settings(
             },
             core_settings.all(runtime.installed(host)),
             extension.mcp_servers(runtime.installed(host)),
+            runtime.key_environment(host),
           )
           |> result.map_error(http_api.native_failure),
         )
@@ -282,11 +283,15 @@ pub fn auth(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use logins <- result.try(
-      registry.logins(registry) |> result.map_error(http_api.failure),
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(http_api.failure),
     )
     use value <- result.try(
-      oauth.auth_snapshot(config.home, logins)
+      oauth.auth_snapshot(
+        config.home,
+        runtime.logins(host),
+        runtime.key_environment(host),
+      )
       |> result.map_error(http_api.native_failure),
     )
     Ok(sdk_http_api.raw(200, value))
@@ -455,11 +460,17 @@ pub fn account(
         decode.field("label", decode.string, decode.success),
       ))
       use _ <- result.try(http_api.json_parameters(req, []))
-      use logins <- result.try(
-        registry.logins(registry) |> result.map_error(http_api.failure),
+      use host <- result.try(
+        registry.host(registry) |> result.map_error(http_api.failure),
       )
       use value <- result.try(
-        oauth.rename_account(config.home, logins, id, submitted)
+        oauth.rename_account(
+          config.home,
+          runtime.logins(host),
+          id,
+          submitted,
+          runtime.key_environment(host),
+        )
         |> result.map_error(http_api.native_failure),
       )
       Ok(sdk_http_api.raw(200, value))
@@ -467,11 +478,16 @@ pub fn account(
     Delete -> {
       use _ <- result.try(http_api.json_parameters(req, []))
       use _ <- result.try(sdk_http_api.empty_body(req))
-      use logins <- result.try(
-        registry.logins(registry) |> result.map_error(http_api.failure),
+      use host <- result.try(
+        registry.host(registry) |> result.map_error(http_api.failure),
       )
       use _ <- result.try(
-        oauth.remove_account(config.home, logins, id)
+        oauth.remove_account(
+          config.home,
+          runtime.logins(host),
+          id,
+          runtime.key_environment(host),
+        )
         |> result.map_error(http_api.native_failure),
       )
       Ok(

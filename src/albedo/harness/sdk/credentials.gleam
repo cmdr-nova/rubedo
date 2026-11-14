@@ -1,6 +1,7 @@
 //// Credential data recovery and its startup notification.
 
 import albedo/harness/sdk/digest
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/text_scalars
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -182,6 +183,7 @@ pub fn candidates(
   store: String,
   name: String,
   decoder: decode.Decoder(a),
+  keys: KeyEnvironment,
 ) -> Result(List(Stored(a)), String) {
   use endpoint <- result.try(
     profile(home, name, {
@@ -189,11 +191,12 @@ pub fn candidates(
       decode.success(endpoint)
     }),
   )
-  candidates_at(home, store, name, endpoint, decoder)
+  candidates_at(home, store, name, endpoint, decoder, keys)
 }
 
 /// Read saved and environment candidates using an explicit endpoint.
 /// An inline profile key takes precedence. Skip values the decoder rejects.
+/// `keys` names the environment variables discovered as candidates.
 /// This does not apply profile account binding or choose a session account.
 pub fn candidates_at(
   home: String,
@@ -201,8 +204,15 @@ pub fn candidates_at(
   profile: String,
   endpoint: String,
   decoder: decode.Decoder(a),
+  keys: KeyEnvironment,
 ) -> Result(List(Stored(a)), String) {
-  use values <- result.map(stored_candidates(home, store, profile, endpoint))
+  use values <- result.map(stored_candidates(
+    home,
+    store,
+    profile,
+    endpoint,
+    keys,
+  ))
   list.filter_map(values, fn(native) { snapshot(native, decoder) })
 }
 
@@ -212,6 +222,7 @@ fn stored_candidates(
   store: String,
   profile: String,
   endpoint: String,
+  keys: KeyEnvironment,
 ) -> Result(List(NativeStored), String)
 
 fn snapshot(

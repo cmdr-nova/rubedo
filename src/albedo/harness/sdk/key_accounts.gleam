@@ -3,14 +3,17 @@
 
 import albedo/clock
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/rotation
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
+/// A saved profile's key accounts. `keys` is the runtime's key environment,
+/// which names the environment variables discovered as accounts.
 pub type Profile {
-  Profile(home: String, store: String, name: String)
+  Profile(home: String, store: String, name: String, keys: KeyEnvironment)
 }
 
 type NativeAccount
@@ -100,6 +103,7 @@ pub fn resolve(profile: Profile) -> Result(List(Account), String) {
     profile.home,
     profile.store,
     profile.name,
+    profile.keys,
   ))
   list.try_map(values, fn(value) { snapshot(profile, value) })
 }
@@ -115,6 +119,7 @@ pub fn select(
     profile.home,
     profile.store,
     profile.name,
+    profile.keys,
   ))
   case order(profile.store, values, session, native_identity) {
     [] -> Ok(None)
@@ -147,7 +152,12 @@ pub fn environment_accounts(
   endpoint: String,
 ) -> Result(List(Account), String) {
   let values =
-    environment_accounts_native(profile.home, profile.store, endpoint)
+    environment_accounts_native(
+      profile.home,
+      profile.store,
+      endpoint,
+      profile.keys,
+    )
   list.try_map(values, fn(value) { snapshot(profile, value) })
 }
 
@@ -156,8 +166,9 @@ pub fn environment_keys(
   home: String,
   store: String,
   endpoint: String,
+  keys: KeyEnvironment,
 ) -> List(String) {
-  environment_accounts_native(home, store, endpoint)
+  environment_accounts_native(home, store, endpoint, keys)
   |> list.filter_map(fn(value) {
     fields(value) |> result.map(fn(fields) { fields.2 })
   })
@@ -211,6 +222,7 @@ pub fn mark_limited(
     account.profile.home,
     account.profile.store,
     account.profile.name,
+    account.profile.keys,
     account.native,
     lasting,
   )
@@ -229,22 +241,12 @@ pub fn environment(profile: Profile, variable: String) -> Option(Account) {
   }
 }
 
-/// Make `lookups` the daemon-wide source of the environment variables that may
-/// hold an API key for an endpoint. Each is called as `lookup(home, endpoint)`.
-/// Environment discovery asks every lookup, including from native callers
-/// without a runtime. Before any publication it finds only the variables that
-/// a provider or saved profile names itself. Publish once per daemon, from
-/// the installed `KeyEnvironmentPlugin` contributions.
-@external(erlang, "albedo_key_accounts", "publish_environment")
-pub fn publish_environment(
-  lookups: List(fn(String, String) -> List(String)),
-) -> Nil
-
 @external(erlang, "albedo_key_accounts", "resolve_checked")
 fn resolve_native(
   home: String,
   store: String,
   profile: String,
+  keys: KeyEnvironment,
 ) -> Result(List(NativeAccount), String)
 
 @external(erlang, "albedo_key_accounts", "fields")
@@ -274,6 +276,7 @@ fn mark_selected(
   home: String,
   store: String,
   profile: String,
+  keys: KeyEnvironment,
   account: NativeAccount,
   lasting: Bool,
 ) -> Result(rotation.Limited, String)
@@ -289,6 +292,7 @@ fn environment_accounts_native(
   home: String,
   store: String,
   endpoint: String,
+  keys: KeyEnvironment,
 ) -> List(NativeAccount)
 
 @external(erlang, "albedo_key_accounts", "selected")

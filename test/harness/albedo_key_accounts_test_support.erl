@@ -6,5 +6,7 @@ read(Base, Path) ->
     Contents.
 
 inline_is_limited(Home, Store, Profile) ->
-    {ok, [Account]} = albedo_key_accounts:resolve(Home, Store, Profile),
+    {ok, [Account]} = albedo_key_accounts:resolve(
+        Home, Store, Profile, 'albedo@harness@sdk@key_environment':empty()
+    ),
     maps:get(<<"limitedUntil">>, Account, 0) > erlang:system_time(millisecond).

@@ -4,6 +4,7 @@
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/file
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import albedo/text_scalars
 import gleam/bool
@@ -370,6 +371,7 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 fn list_models(
   provider: String,
   _endpoint: Option(String),
+  _keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider {
     "antigravity" -> {

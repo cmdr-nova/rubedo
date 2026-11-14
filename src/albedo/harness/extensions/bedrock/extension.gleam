@@ -40,7 +40,7 @@ pub fn extension() -> extension.Extension {
     [
       extension.ModelsPlugin(extension.ModelCatalog(
         lookup,
-        fn(_, _) { extension.Unlisted },
+        fn(_, _, _) { extension.Unlisted },
         None,
       )),
       extension.ModelProviderPlugin(extension.ModelProvider(

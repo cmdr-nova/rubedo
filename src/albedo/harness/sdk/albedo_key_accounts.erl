@@ -1,20 +1,19 @@
 -module(albedo_key_accounts).
 %% Key credentials shared by compatible providers. Environment values are never persisted.
 -export([
-    env/3,
+    env/4,
     label/1,
-    resolve/3,
+    resolve/4,
     at/2,
     identity/1,
     providers/0,
     fields/1,
     remember/3,
     environment/2,
-    resolve_checked/3,
+    resolve_checked/4,
     stored_checked/2,
     selected/1,
-    mark_selected/5,
-    publish_environment/1
+    mark_selected/6
 ]).
 
 %% The extensions whose API keys are stored as accounts, so one key can be
@@ -34,33 +33,14 @@ providers() ->
         <<"github-copilot">>
     ].
 
-%% Key environment lookups, published by each runtime before its extensions
-%% install. Lookups accumulate: a runtime never removes another's, and every
-%% lookup reads the catalog of the home it is given. Republishing known
-%% lookups leaves the persistent term alone, which would otherwise cost a
-%% global garbage collection pass.
-publish_environment(Lookups) ->
-    Known = persistent_term:get({?MODULE, environment}, []),
-    case [Lookup || Lookup <- Lookups, not lists:member(Lookup, Known)] of
-        [] ->
-            nil;
-        New ->
-            persistent_term:put({?MODULE, environment}, Known ++ New),
-            nil
-    end.
-
-published_env(Home, Endpoint) ->
-    lists:append([
-        Lookup(Home, Endpoint)
-     || Lookup <- persistent_term:get({?MODULE, environment}, [])
-    ]).
-
 label(Key) -> 'albedo@harness@sdk@rotation':key_label(Key).
 
 identity(#{<<"_albedo_account_id">> := Id}) -> Id;
 identity(Value) -> label(maps:get(<<"apiKey">>, Value)).
 
-env(Home, Store, Endpoint0) ->
+%% Lookups is the runtime's `key_environment.KeyEnvironment`, which names the
+%% catalog variables for every store that does not name its own.
+env(Home, Store, Endpoint0, Lookups) ->
     Endpoint =
         case {Store, Endpoint0} of
             {<<"opencode-go">>, <<>>} -> <<"https://opencode.ai/inference/go/v1">>;
@@ -75,7 +55,7 @@ env(Home, Store, Endpoint0) ->
             <<"mistral">> ->
                 [<<"MISTRAL_API_KEY">>];
             _ ->
-                published_env(Home, Endpoint)
+                'albedo@harness@sdk@key_environment':names(Lookups, Home, Endpoint)
         end,
     Vars = lists:usort(CatalogVars ++ referenced_env(Home, Store, Endpoint0)),
     [
@@ -132,7 +112,7 @@ profile_ids(Profile) ->
             end
     end.
 
-resolve(Home, Store, Profile) ->
+resolve(Home, Store, Profile, Lookups) ->
     albedo_settings_lock:with_lock(
         Home,
         fun() ->
@@ -151,7 +131,7 @@ resolve(Home, Store, Profile) ->
                             _ -> []
                         end,
                     Keys = [V || #{<<"type">> := <<"key">>} = V <- Stored],
-                    Env = env(Home, Store, Endpoint),
+                    Env = env(Home, Store, Endpoint, Lookups),
                     case maps:get(<<"apiKey">>, Saved, <<>>) of
                         <<_, _/binary>> = Key ->
                             {ok, [
@@ -196,7 +176,7 @@ at(Endpoint, Values) ->
 root(Url) when is_binary(Url) -> string:trim(Url, trailing, "/");
 root(_) -> <<>>.
 
-summary(Home, Store, Profile, Account, Lasting, Until, Marked) ->
+summary(Home, Store, Profile, Lookups, Account, Lasting, Until, Marked) ->
     Id = identity(Account),
     case Marked of
         {error, _} = Error ->
@@ -204,7 +184,7 @@ summary(Home, Store, Profile, Account, Lasting, Until, Marked) ->
         {ok, _} ->
             Now = erlang:system_time(millisecond),
             Next =
-                case resolve(Home, Store, Profile) of
+                case resolve(Home, Store, Profile, Lookups) of
                     {ok, Values} ->
                         [V || V <- Values, identity(V) =/= Id, not albedo_accounts:limited(V, Now)];
                     _ ->
@@ -239,8 +219,8 @@ remember(Store, Session, Id) ->
     albedo_accounts:remember(Store, Session, Id),
     nil.
 
-resolve_checked(Home, Store, Profile) ->
-    case normalize(resolve(Home, Store, Profile)) of
+resolve_checked(Home, Store, Profile, Lookups) ->
+    case normalize(resolve(Home, Store, Profile, Lookups)) of
         {ok, Values} -> validate_accounts(Values);
         Error -> Error
     end.
@@ -280,7 +260,7 @@ environment(Store, Var) ->
             end
     end.
 
-mark_selected(Home, Store, Profile, Account, Lasting) ->
+mark_selected(Home, Store, Profile, Lookups, Account, Lasting) ->
     normalize(
         albedo_settings_lock:with_lock(
             Home,
@@ -330,7 +310,7 @@ mark_selected(Home, Store, Profile, Account, Lasting) ->
                                     end
                             end;
                         <<"inline">> ->
-                            case resolve(Home, Store, Profile) of
+                            case resolve(Home, Store, Profile, Lookups) of
                                 {ok, [Current]} ->
                                     case
                                         maps:get(<<"source">>, Current, <<>>) =:= <<"inline">> andalso
@@ -348,7 +328,7 @@ mark_selected(Home, Store, Profile, Account, Lasting) ->
                                     {error, <<"Account is unavailable or changed">>}
                             end
                     end,
-                summary(Home, Store, Profile, Account, Lasting, Until, Marked)
+                summary(Home, Store, Profile, Lookups, Account, Lasting, Until, Marked)
             end,
             fun() -> {error, <<"Credential store is busy">>} end
         )

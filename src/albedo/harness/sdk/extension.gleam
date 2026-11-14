@@ -12,6 +12,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/oauth
@@ -354,7 +355,10 @@ pub fn default_effort(efforts: List(String)) -> Option(String) {
 pub type ModelCatalog {
   ModelCatalog(
     lookup: fn(String, Option(String)) -> Option(ModelInfo),
-    list: fn(String, Option(String)) -> Listing,
+    /// The ids listed for a provider and endpoint. A remote listing that
+    /// discovers an environment key account reads it with the runtime's key
+    /// environment lookups, the third argument.
+    list: fn(String, Option(String), KeyEnvironment) -> Listing,
     /// Refetches a file this catalog keeps besides its model list (the
     /// models.dev download), whatever its age, and reports a failed fetch.
     reload: Option(fn() -> Result(Nil, String)),
@@ -392,6 +396,8 @@ pub type ModelContext {
     /// Whether this session explicitly requested provider fast mode.
     fast: Bool,
     cyber_access: Option(String),
+    /// The runtime's key environment lookups, for key account readers.
+    keys: KeyEnvironment,
   )
 }
 
@@ -590,8 +596,9 @@ pub type Plugin {
   /// installed extension the profile names, enabled or not.
   ProfileModelPlugin(rules: ProfileModel)
   /// The environment variables that may hold an API key for an endpoint,
-  /// given the home and the endpoint. Key accounts read them as environment
-  /// accounts.
+  /// given the home and the endpoint. The runtime composes every declared
+  /// lookup into one `KeyEnvironment` and passes it to key account readers,
+  /// which read the named variables as environment accounts.
   KeyEnvironmentPlugin(names: fn(String, String) -> List(String))
   /// Keeps this extension's rows in step with core history forks and
   /// truncations and with worktree removal, inside the transaction that makes
@@ -1257,16 +1264,16 @@ pub fn profile_model(
   |> option.from_result
 }
 
-/// Every installed extension's key environment lookup, in registry order.
-pub fn key_environments(
-  installed: List(Extension),
-) -> List(fn(String, String) -> List(String)) {
+/// Every installed extension's key environment lookup, in registry order,
+/// composed into the value key account readers are given.
+pub fn key_environment(installed: List(Extension)) -> KeyEnvironment {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       KeyEnvironmentPlugin(names) -> Ok(names)
       _ -> Error(Nil)
     }
   })
+  |> key_environment.new
 }
 
 /// The history and workspace followers of `installed`, in its order. The
@@ -1333,6 +1340,7 @@ const reload_timeout_ms = 60_000
 pub fn reload_catalogs(
   installed: List(Extension),
   profiles: List(#(String, Option(String))),
+  keys: KeyEnvironment,
 ) -> List(#(String, Result(Nil, String))) {
   let files =
     plugin_values(installed, fn(name, plugin) {
@@ -1345,7 +1353,7 @@ pub fn reload_catalogs(
   // Profiles sharing a list refetch it once.
   let lists =
     list.filter_map(profiles, fn(profile) {
-      remote_listing(installed, profile.0, profile.1)
+      remote_listing(installed, profile.0, profile.1, keys)
     })
     |> list.map(fn(remote) { #(#(remote.0, remote.1), remote.2) })
     |> dict.from_list
@@ -1478,10 +1486,11 @@ fn model_names(
   installed: List(Extension),
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> List(String) {
   catalogs(installed)
   |> list.fold_until([], fn(_, entry) {
-    case listed(entry.0, { entry.1 }.list(provider, endpoint)) {
+    case listed(entry.0, { entry.1 }.list(provider, endpoint, keys)) {
       [] -> list.Continue([])
       names -> list.Stop(names)
     }
@@ -1503,12 +1512,13 @@ fn remote_listing(
   installed: List(Extension),
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
   catalog_provider(installed, provider)
   |> result.try(fn(catalog_provider) {
     catalogs(installed)
     |> list.find_map(fn(entry) {
-      case { entry.1 }.list(catalog_provider, endpoint) {
+      case { entry.1 }.list(catalog_provider, endpoint, keys) {
         Remote(key, fetch, _) -> Ok(#(entry.0, key, fetch))
         _ -> Error(Nil)
       }
@@ -1532,9 +1542,10 @@ pub fn provider_model_names(
   installed: List(Extension),
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> List(String) {
   catalog_provider(installed, provider)
-  |> result.map(model_names(installed, _, endpoint))
+  |> result.map(model_names(installed, _, endpoint, keys))
   |> result.unwrap([])
 }
 
@@ -1544,13 +1555,14 @@ pub fn provider_model_names_ready(
   installed: List(Extension),
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> Bool {
   case catalog_provider(installed, provider) {
     Error(Nil) -> True
     Ok(catalog_provider) ->
       catalogs(installed)
       |> list.find_map(fn(entry) {
-        case { entry.1 }.list(catalog_provider, endpoint) {
+        case { entry.1 }.list(catalog_provider, endpoint, keys) {
           Unlisted | Local([]) -> Error(Nil)
           Local(_) -> Ok(True)
           Remote(key, _, _) -> Ok(model_lists.ready(entry.0, key))

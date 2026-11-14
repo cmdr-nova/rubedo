@@ -155,10 +155,11 @@ behavior.
 - `QuotaPlugin` contributes a
   [`usage_feed.Source`](../src/albedo/harness/sdk/usage_feed.gleam). `accounts`
   lists the extension's sign-in accounts as `Target` values. `profile` maps a
-  saved profile that names the extension to one `Target`, or `Error(Nil)`.
-  `heal` runs after every report the feed returns for one of the source's
-  targets. Use `accounts_source` for a source with only sign-in accounts, and
-  `key_target` for an API key. See [quota](quota.md#accounts).
+  saved profile that names the extension to one `Target`, or `Error(Nil)`. Both
+  receive the runtime's key environment for key account reads. `heal` runs after
+  every report the feed returns for one of the source's targets. Use
+  `accounts_source` for a source with only sign-in accounts, and `key_target`
+  for an API key. See [quota](quota.md#accounts).
 - `ProfileModelPlugin` contributes a `ProfileModel` for saved profiles that name
   the extension. `efforts(home, profile, model)` replaces the catalog's effort
   list when it answers `Some`. `replay(profile, model, inputs)` refuses a model
@@ -166,14 +167,14 @@ behavior.
   [model efforts](models.md#profile-effort-and-replay-rules).
 - `KeyEnvironmentPlugin` names the environment variables that may hold an API
   key for an endpoint. The [runtime](../src/albedo/harness/runtime.gleam)
-  publishes every declared lookup with `key_accounts.publish_environment` before
-  extensions install, so native credential readers, initialisers, and startup
-  callbacks can ask them without a runtime. Published lookups accumulate for the
-  VM and are never removed. See
+  composes every declared lookup into one `key_environment.KeyEnvironment`. It
+  passes that value in `ModelContext.keys`, as the third argument of
+  `ModelCatalog.list`, and to quota sources. Key account readers take it as an
+  argument instead of reading shared state. See
   [typed key accounts](auth.md#typed-key-accounts).
 
 Helpers in [extension.gleam](../src/albedo/harness/sdk/extension.gleam) collect
-them: `quota_sources`, `profile_model`, and `key_environments`.
+them: `quota_sources`, `profile_model`, and `key_environment`.
 
 ## Persisted extension settings
 

@@ -10,7 +10,7 @@
 
 -export([
     stored_accounts/2,
-    stored_candidates/4,
+    stored_candidates/5,
     stored_value/1,
     stored_bound/3,
     stored_order/5,
@@ -58,7 +58,7 @@ stored_accounts(Home, Store) ->
         )
     ).
 
-stored_candidates(Home, Store, Profile, Endpoint) ->
+stored_candidates(Home, Store, Profile, Endpoint, Lookups) ->
     credential_result(
         albedo_settings_lock:with_lock(
             Home,
@@ -81,7 +81,7 @@ stored_candidates(Home, Store, Profile, Endpoint) ->
                             {ok, Saved} ->
                                 Env = [
                                     {environment, Home, Store, V}
-                                 || V <- albedo_key_accounts:env(Home, Store, Endpoint)
+                                 || V <- albedo_key_accounts:env(Home, Store, Endpoint, Lookups)
                                 ],
                                 {ok, Saved ++ Env};
                             Error ->

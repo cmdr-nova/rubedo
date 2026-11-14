@@ -4,6 +4,7 @@ import albedo/clock
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
 import albedo/harness/sdk/http
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
@@ -604,6 +605,7 @@ fn encode_patch(account: Account) -> json.Json {
 pub fn candidates(
   home: String,
   name: String,
+  keys: KeyEnvironment,
 ) -> Result(List(credentials.Stored(Account)), String) {
   use profile <- result.try(profile(home, name))
   use values <- result.try(credentials.candidates_at(
@@ -612,6 +614,7 @@ pub fn candidates(
     name,
     profile.endpoint,
     decoder(),
+    keys,
   ))
   use values <- result.try(case profile.inline, profile.bound {
     True, _ -> Ok(values)
@@ -664,8 +667,9 @@ pub fn select(
   home: String,
   name: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> Result(credentials.Stored(Account), String) {
-  use values <- result.try(candidates(home, name))
+  use values <- result.try(candidates(home, name, keys))
   use account <- result.try(
     credentials.order(store, values, session, order_identity, None)
     |> list.first
@@ -684,6 +688,7 @@ pub fn select(
 pub fn limited(
   home: String,
   name: String,
+  keys: KeyEnvironment,
   account: credentials.Stored(Account),
   body: String,
 ) -> Result(rotation.Limited, String) {
@@ -701,7 +706,7 @@ pub fn limited(
     }
   use _ <- result.try(credentials.mark(account, until, None))
   let next =
-    candidates(home, name)
+    candidates(home, name, keys)
     |> result.unwrap([])
     |> list.find(fn(v) {
       access(credentials.value(v)) != access(credentials.value(account))
@@ -738,6 +743,7 @@ pub fn quota(home: String) -> List(#(String, json.Json)) {
 pub fn discovery(
   home: String,
   requested: String,
+  keys: KeyEnvironment,
 ) -> Result(#(String, String), String) {
   let profiles =
     credentials.profiles(home).entries
@@ -749,7 +755,7 @@ pub fn discovery(
   let values =
     names
     |> list.flat_map(fn(name) {
-      candidates(home, name)
+      candidates(home, name, keys)
       |> result.unwrap([])
       |> list.filter_map(fn(v) {
         let account = credentials.value(v)

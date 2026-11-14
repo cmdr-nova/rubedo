@@ -10,6 +10,7 @@ import albedo/harness/extensions/claude/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
@@ -198,6 +199,7 @@ fn resolve(
 fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   let home = settings.home()
   // Signed out fails here, before listing models can reach the network.
+  // Claude reads only its sign-in accounts, never a key account.
   use auth <- result.try(authenticate(
     extension.ModelContext(
       query.ledger,
@@ -210,13 +212,17 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       None,
       False,
       None,
+      key_environment.empty(),
     ),
     None,
   ))
   use model <- result.try(case web_search.configured_model(search_settings()) {
     Some(model) -> Ok(model)
     None ->
-      extension.listed("claude", list_models("anthropic", None))
+      extension.listed(
+        "claude",
+        list_models("anthropic", None, key_environment.empty()),
+      )
       |> list.first
       |> result.replace_error("Anthropic lists no models for this account")
   })
@@ -278,6 +284,7 @@ fn authenticate(
 fn list_models(
   provider: String,
   _endpoint: Option(String),
+  _keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider {
     "anthropic" -> {

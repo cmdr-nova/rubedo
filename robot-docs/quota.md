@@ -10,11 +10,12 @@ storage, and queries.
 
 Provider extensions supply the accounts through `QuotaPlugin` sources. The
 [daemon server](../src/albedo/daemon/server.gleam) passes every installed source
-to the poller, enabled or not. `enumerate` collects each source's sign-in
-accounts first. It then asks the source of the extension each saved profile
-names for that profile's target. A target includes a provider, a non-secret
-account label, and credentials for the fetch. Discovery and individual polls run
-outside the poller actor. See
+to the poller, enabled or not, with the runtime's key environment. The poller
+hands that value to each source so key profiles find environment keys.
+`enumerate` collects each source's sign-in accounts first. It then asks the
+source of the extension each saved profile names for that profile's target. A
+target includes a provider, a non-secret account label, and credentials for the
+fetch. Discovery and individual polls run outside the poller actor. See
 [`enumerate` and `start_due`](../src/albedo/daemon/quota.gleam),
 [provider contributions](plugins.md#provider-account-and-profile-contributions),
 and [authentication](auth.md).

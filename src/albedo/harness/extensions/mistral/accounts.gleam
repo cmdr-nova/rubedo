@@ -3,6 +3,7 @@
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/openai_api/catalog
 import gleam/dynamic/decode
 import gleam/list
@@ -41,9 +42,10 @@ pub fn select(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> Result(key_accounts.Account, String) {
   use settings <- result.try(config(home, profile))
-  let source = key_accounts.Profile(home, "mistral", profile)
+  let source = key_accounts.Profile(home, "mistral", profile, keys)
   let chosen = case settings.bound {
     True -> key_accounts.select(source, session)
     False -> {
@@ -110,7 +112,11 @@ pub fn base_url(value: String) -> String {
   }
 }
 
-pub fn discovery_key(home: String, endpoint: String) -> Result(String, String) {
+pub fn discovery_key(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(String, String) {
   let saved =
     credentials.keys(home, "mistral")
     |> list.filter(fn(key) {
@@ -127,7 +133,7 @@ pub fn discovery_key(home: String, endpoint: String) -> Result(String, String) {
   }
   list.append(
     list.map(saved, fn(key) { key.value }),
-    key_accounts.environment_keys(home, "mistral", ""),
+    key_accounts.environment_keys(home, "mistral", "", keys),
   )
   |> list.first
   |> result.replace_error("no Mistral API key")

@@ -5,6 +5,7 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/catalog
 import gleam/bool
@@ -18,12 +19,16 @@ import gleam/result
 import gleam/string
 import gleam/uri
 
-pub fn listing(home: String, endpoint: String) -> extension.Listing {
+pub fn listing(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> extension.Listing {
   let endpoint = catalog.root(endpoint)
   case official_endpoint(endpoint) {
     True -> extension.Unlisted
     False -> {
-      let key = discovery_key(home, endpoint)
+      let key = discovery_key(home, endpoint, keys)
       extension.Remote(
         endpoint <> "\u{0000}" <> credentials.fingerprint(key),
         fn() {
@@ -68,7 +73,11 @@ pub fn owns_endpoint(home: String, endpoint: String) -> Bool {
   })
 }
 
-pub fn discovery_key(home: String, endpoint: String) -> String {
+pub fn discovery_key(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> String {
   let profiles =
     credentials.profiles(home).entries
     |> list.filter(fn(profile) {
@@ -89,7 +98,7 @@ pub fn discovery_key(home: String, endpoint: String) -> String {
   list.flatten([
     profiles,
     saved,
-    key_accounts.environment_keys(home, "anthropic-api", endpoint),
+    key_accounts.environment_keys(home, "anthropic-api", endpoint, keys),
   ])
   |> list.first
   |> result.unwrap("")

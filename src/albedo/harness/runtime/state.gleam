@@ -11,6 +11,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/shared.{type Shared}
@@ -49,6 +50,9 @@ pub type Installed {
     /// included, so saved schedules keep firing as they did when the registry
     /// read the ledger itself.
     schedules: List(fn(store.Store, Int) -> Result(List(extension.Due), String)),
+    /// The key environment lookups of every declared extension, quarantined
+    /// ones included, which every key account reader is given.
+    keys: KeyEnvironment,
   )
 }
 

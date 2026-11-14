@@ -8,6 +8,7 @@ import albedo/harness/extensions/opencode_go/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/usage_feed
@@ -47,12 +48,16 @@ pub fn extension() -> extension.Extension {
 }
 
 /// A key profile polls the first key it resolves to.
-fn profile_quota(home: String, name: String) -> Result(usage_feed.Target, Nil) {
-  use keys <- result.try(
-    key_accounts.resolve(key_accounts.Profile(home, provider_name, name))
+fn profile_quota(
+  home: String,
+  name: String,
+  keys: KeyEnvironment,
+) -> Result(usage_feed.Target, Nil) {
+  use resolved <- result.try(
+    key_accounts.resolve(key_accounts.Profile(home, provider_name, name, keys))
     |> result.replace_error(Nil),
   )
-  use account <- result.try(list.first(keys))
+  use account <- result.try(list.first(resolved))
   usage_feed.key_target(provider_name, name, key_accounts.key(account))
 }
 
@@ -80,7 +85,7 @@ fn resolve(
     "OpenCode Go",
     types.ChatCompletions,
   )
-  let pool = pool(context.home, context.profile, context.session)
+  let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
   let upstream =
     rotation.upstream(
@@ -89,7 +94,7 @@ fn resolve(
       pool,
       client,
       fn(client, error) {
-        explain_key(context.home, context.profile, client, error)
+        explain_key(context.home, context.profile, context.keys, client, error)
       },
       fn(client) {
         rotation.key_label(accounts.access(credentials.value(client.account)))
@@ -110,11 +115,12 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
-    current: fn() { connect(home, profile, session) },
+    current: fn() { connect(home, profile, session, keys) },
     mark: fn(connection, body) {
-      limited(home, profile, connection, body) |> rotation.mark_limit
+      limited(home, profile, keys, connection, body) |> rotation.mark_limit
     },
     same: fn(a, b) {
       rotation.same_client(a.client.connection, b.client.connection)
@@ -133,8 +139,9 @@ fn connect(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> Result(Connection, String) {
-  use account <- result.try(accounts.select(home, profile, session))
+  use account <- result.try(accounts.select(home, profile, session, keys))
   let value = credentials.value(account)
   use base_url <- result.try(accounts.endpoint(home, profile, value))
   case base_url {
@@ -160,10 +167,11 @@ fn connect(
 fn limited(
   home: String,
   profile: String,
+  keys: KeyEnvironment,
   client: Connection,
   body: String,
 ) -> Result(rotation.Limited, Nil) {
-  accounts.limited(home, profile, client.account, body)
+  accounts.limited(home, profile, keys, client.account, body)
   |> result.replace_error(Nil)
 }
 
@@ -171,12 +179,13 @@ fn limited(
 pub fn explain_key(
   home: String,
   profile: String,
+  keys: KeyEnvironment,
   client: Connection,
   error: types.Error,
 ) -> Option(String) {
   case error {
     types.HttpError(429, body) ->
-      case limited(home, profile, client, body) {
+      case limited(home, profile, keys, client, body) {
         Ok(limit) if limit.next != "" ->
           Some(rotation.next_turn_message(
             "OpenCode Go limit reached until " <> limit.until,

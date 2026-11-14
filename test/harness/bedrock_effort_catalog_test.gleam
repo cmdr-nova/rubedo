@@ -6,6 +6,7 @@ import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
 import albedo/harness/sdk/extension as harness
+import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/list
@@ -35,7 +36,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
               ),
             )
           },
-          fn(_, _) { harness.Local([model, "unknown-model"]) },
+          fn(_, _, _) { harness.Local([model, "unknown-model"]) },
           None,
         )),
       ],
@@ -196,6 +197,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
       None,
       False,
       None,
+      key_environment.empty(),
     ))
   store.close(ledger)
   upstream

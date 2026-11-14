@@ -10,6 +10,7 @@ import albedo/harness/extensions/codex/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -84,6 +85,7 @@ fn lookup(
 fn list_models(
   provider: String,
   _endpoint: Option(String),
+  _keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider {
     "codex" -> {

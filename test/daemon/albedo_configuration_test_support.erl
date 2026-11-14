@@ -172,7 +172,8 @@ patch(Home, Tag, Change) ->
         fun(_) -> error(unused_resolver) end,
         fun(_, _) -> error(unused_defaults) end,
         [],
-        none
+        none,
+        'albedo@harness@sdk@key_environment':empty()
     ).
 
 document_bytes(Home) ->

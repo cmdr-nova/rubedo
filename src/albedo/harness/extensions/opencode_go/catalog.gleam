@@ -4,6 +4,7 @@
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/settings
 import albedo/openai_api/catalog as model_catalog
@@ -72,13 +73,14 @@ fn is_endpoint(url: String) -> Bool {
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider {
     "opencode-go" -> {
       let home = settings.home()
       extension.Remote(
         list_key(endpoint),
-        fn() { models(home, option.unwrap(endpoint, "")) },
+        fn() { models(home, option.unwrap(endpoint, ""), keys) },
         models.list("opencode-go", None),
       )
     }
@@ -91,8 +93,12 @@ fn list_key(endpoint: Option(String)) -> String {
   string.remove_suffix(option.unwrap(endpoint, default_base_url), "/")
 }
 
-fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use #(url, key) <- result.try(accounts.discovery(home, endpoint))
+fn models(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(List(String), String) {
+  use #(url, key) <- result.try(accounts.discovery(home, endpoint, keys))
   use #(status, body) <- result.try(model_catalog.fetch(
     url,
     key,

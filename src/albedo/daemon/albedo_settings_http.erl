@@ -1,5 +1,5 @@
 -module(albedo_settings_http).
--export([observe/3, patch/10]).
+-export([observe/3, patch/11]).
 -import(albedo_settings_store, [object/2, check/1, commit_group/2]).
 
 %% These are HTTP boundary projections. Persisted names remain owned by the
@@ -44,7 +44,8 @@ observe(Home, Group, Declared) ->
     end).
 
 %% Mcp is the Gleam Option(extension.McpServers) of the installed extensions.
-patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Declared, Mcp) ->
+%% Lookups is the runtime's key_environment.KeyEnvironment.
+patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Declared, Mcp, Lookups) ->
     Captured = locked(Home, fun() ->
         guarded(fun() ->
             Docs = documents(Home),
@@ -54,11 +55,13 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
             match_group(Group, Match, Prior, Revisions),
             {ok, Patch} = albedo_sdk_http_api:parse(PatchJSON),
             {Next, Validation} = candidate(
-                Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp
+                Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp, Lookups
             ),
             case Group of
-                <<"providers">> -> validate_provider_accounts(Home, Next, Providers, Logins);
-                _ -> ok
+                <<"providers">> ->
+                    validate_provider_accounts(Home, Next, Providers, Logins, Lookups);
+                _ ->
+                    ok
             end,
             case Group =:= <<"mcp">> andalso maps:get(<<"validate_connection">>, Patch, true) of
                 true ->
@@ -96,7 +99,7 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
                         Revisions = albedo_settings_store:read(Home, <<"settings-revisions.json">>),
                         match_group(Group, Match, Prior, Revisions),
                         {Next, Validation} = candidate(
-                            Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp
+                            Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp, Lookups
                         ),
                         %% Redacted validators alone cannot detect direct secret changes.
                         ensure(
@@ -187,7 +190,7 @@ encode(Value) -> iolist_to_binary(json:encode(Value)).
 nonempty(<<>>) -> null;
 nonempty(Value) -> Value.
 
-candidate(Home, <<"providers">>, Patch, Docs, _, _, _, _) ->
+candidate(Home, <<"providers">>, Patch, Docs, _, _, _, _, Lookups) ->
     fields(Patch, [<<"profiles">>, <<"default_profile">>, <<"renames">>]),
     Config = saved_config(maps:get(<<"config.json">>, Docs)),
     Creds = maps:get(<<"creds.json">>, Docs),
@@ -249,7 +252,7 @@ candidate(Home, <<"providers">>, Patch, Docs, _, _, _, _) ->
                         maps:remove(<<"apiKey">>, Standard), maps:remove(<<"apiKey">>, Validated)
                     ),
                     {Bound, NewKeys, NewAccounts} = profile_key(
-                        Home, Change, Name, Valid, Keys0, Accounts0
+                        Home, Change, Name, Valid, Keys0, Accounts0, Lookups
                     ),
                     nullable_text(maps:get(<<"effort">>, Bound, null), 100),
                     nullable_text(maps:get(<<"accountId">>, Bound, null), 512),
@@ -307,7 +310,7 @@ candidate(Home, <<"providers">>, Patch, Docs, _, _, _, _) ->
         },
         <<"not_applicable">>
     };
-candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _, _) ->
+candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _, _, _) ->
     fields(Patch, [<<"defaults">>]),
     Ext = maps:get(<<"extensions.json">>, Docs),
     Current = object(<<"enabled">>, Ext),
@@ -327,7 +330,7 @@ candidate(_, <<"extensions">>, Patch, Docs, _, Defaults, _, _) ->
             {error, {Status, Code, Detail}} -> refusal(Status, Code, Detail)
         end,
     {Docs#{<<"extensions.json">> => Ext#{<<"enabled">> => Next}}, <<"not_applicable">>};
-candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared, _) ->
+candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared, _, _) ->
     fields(Patch, [<<"values">>]),
     ensure(maps:is_key(<<"values">>, Patch), 400, <<"invalid_request">>, <<"values is required">>),
     Ext = maps:get(<<"extensions.json">>, Docs),
@@ -339,7 +342,7 @@ candidate(_, <<"extension_settings">>, Patch, Docs, _, _, Declared, _) ->
             {error, {Status, Code, Detail}} -> refusal(Status, Code, Detail)
         end,
     {Docs#{<<"extensions.json">> => Next}, <<"not_applicable">>};
-candidate(_, <<"models">>, Patch, Docs, _, _, _, _) ->
+candidate(_, <<"models">>, Patch, Docs, _, _, _, _, _) ->
     fields(Patch, [<<"raised_caps">>, <<"compact_at">>]),
     Ext = maps:get(<<"extensions.json">>, Docs),
     Raised = boolean_choices(object(<<"raisedCaps">>, Ext), object(<<"raised_caps">>, Patch)),
@@ -355,7 +358,7 @@ candidate(_, <<"models">>, Patch, Docs, _, _, _, _) ->
                 Ext
         end,
     {Docs#{<<"extensions.json">> => Next#{<<"raisedCaps">> => Raised}}, <<"not_applicable">>};
-candidate(_, <<"ui">>, Patch, Docs, _, _, _, _) ->
+candidate(_, <<"ui">>, Patch, Docs, _, _, _, _, _) ->
     fields(Patch, [
         <<"thinking">>, <<"tools">>, <<"dismissed_notices">>, <<"web_allow">>, <<"proxy_allow">>
     ]),
@@ -370,7 +373,7 @@ candidate(_, <<"ui">>, Patch, Docs, _, _, _, _) ->
     ),
     Picker = maps:get(<<"picker.json">>, Docs),
     {Docs#{<<"picker.json">> => maps:merge(Picker, Patch)}, <<"not_applicable">>};
-candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _, _) ->
+candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _, _, _) ->
     fields(Patch, [<<"catalog_session_id">>, <<"catalog_revision">>, <<"choices">>]),
     Resolved =
         case Resolve(Patch) of
@@ -405,7 +408,7 @@ candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _, _) ->
         <<"capability preferences exceed their saved byte limit">>
     ),
     {Docs#{<<"capabilities.json">> => Updated}, <<"not_applicable">>};
-candidate(_, <<"mcp">>, Patch, Docs, _, _, _, Mcp) ->
+candidate(_, <<"mcp">>, Patch, Docs, _, _, _, Mcp, _) ->
     fields(Patch, [<<"definitions">>, <<"validate_connection">>]),
     Probe = maps:get(<<"validate_connection">>, Patch, true),
     true = is_boolean(Probe),
@@ -720,7 +723,7 @@ guarded(Run) ->
             {error, {400, <<"invalid_request">>, <<"invalid settings candidate">>}}
     end.
 
-profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
+profile_key(Home, Change, Name, Profile, Keys, Accounts, Lookups) ->
     Extension = maps:get(
         <<"extension">>, Profile, 'albedo@harness@sdk@profiles':default_extension()
     ),
@@ -734,7 +737,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
             Values =
                 albedo_credentials:values(Accounts, Extension) ++
                     albedo_key_accounts:env(
-                        Home, Extension, maps:get(<<"baseUrl">>, Profile, <<>>)
+                        Home, Extension, maps:get(<<"baseUrl">>, Profile, <<>>), Lookups
                     ),
             IsKey = lists:any(
                 fun(V) ->
@@ -796,7 +799,7 @@ profile_key(Home, Change, Name, Profile, Keys, Accounts) ->
             {Profile, Keys#{Name => #{<<"apiKey">> => Key}}, Accounts}
     end.
 
-validate_provider_accounts(Home, Docs, Providers, Logins) ->
+validate_provider_accounts(Home, Docs, Providers, Logins, Lookups) ->
     Config = saved_config(maps:get(<<"config.json">>, Docs)),
     Creds = maps:get(<<"creds.json">>, Docs),
     Accounts = object(<<"accounts">>, Creds),
@@ -823,7 +826,7 @@ validate_provider_accounts(Home, Docs, Providers, Logins) ->
                 case KeyProvider of
                     true ->
                         albedo_key_accounts:env(
-                            Home, Extension, maps:get(<<"baseUrl">>, Normalized)
+                            Home, Extension, maps:get(<<"baseUrl">>, Normalized), Lookups
                         );
                     false ->
                         []

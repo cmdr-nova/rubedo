@@ -3,6 +3,7 @@
 //// race with a pasted code, and sign-in commits. `albedo_auth_accounts` owns
 //// account storage and public descriptors.
 
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -321,6 +322,7 @@ pub fn rename_account(
   logins: List(Login),
   id: String,
   label: String,
+  keys: KeyEnvironment,
 ) -> Result(String, #(Int, String, String))
 
 /// Create an identified key account for a supported key provider. `id` must
@@ -338,12 +340,13 @@ pub fn put_key(
 ) -> Result(#(Bool, String), #(Int, String, String))
 
 /// Read the public authentication resource as serialized JSON under the
-/// settings lock. Login declarations supply provider descriptors.
-/// Errors are `#(HTTP status, code, message)`.
+/// settings lock. Login declarations supply provider descriptors, and `keys`
+/// names the environment key accounts. Errors are `#(HTTP status, code, message)`.
 @external(erlang, "albedo_auth_accounts", "auth_snapshot")
 pub fn auth_snapshot(
   home: String,
   logins: List(Login),
+  keys: KeyEnvironment,
 ) -> Result(String, #(Int, String, String))
 
 /// Every account `GET /auth` describes, with its Google project and
@@ -352,6 +355,7 @@ pub fn auth_snapshot(
 pub fn account_overview(
   home: String,
   logins: List(Login),
+  keys: KeyEnvironment,
 ) -> Result(json.Json, String)
 
 /// Remove a saved account by public ID under the settings lock.
@@ -361,6 +365,7 @@ pub fn remove_account(
   home: String,
   logins: List(Login),
   id: String,
+  keys: KeyEnvironment,
 ) -> Result(Nil, #(Int, String, String))
 
 /// Project saved credentials through this login's account descriptor callback.

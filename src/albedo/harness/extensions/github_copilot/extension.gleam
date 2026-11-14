@@ -12,6 +12,7 @@ import albedo/harness/extensions/github_copilot/catalog
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/types
@@ -70,7 +71,7 @@ fn resolve(
     "GitHub Copilot",
     types.ChatCompletions,
   )
-  let pool = pool(context.home, context.profile, context.session)
+  let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
   let upstream =
     rotation.upstream(
@@ -79,7 +80,7 @@ fn resolve(
       pool,
       client,
       fn(client, error) {
-        explain_key(context.home, context.profile, client, error)
+        explain_key(context.home, context.profile, context.keys, client, error)
       },
       fn(client) { accounts.label(credentials.value(client.access.account)) },
       types.any_images,
@@ -94,10 +95,11 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() {
-      use access <- result.try(accounts.select(home, profile, session))
+      use access <- result.try(accounts.select(home, profile, session, keys))
       case string.trim(access.session.endpoint) {
         "" -> Error("GitHub Copilot has no API endpoint for this account")
         _ ->
@@ -108,7 +110,7 @@ pub fn pool(
       }
     },
     mark: fn(connection, body) {
-      accounts.mark(home, profile, connection.access, body)
+      accounts.mark(home, profile, keys, connection.access, body)
       |> rotation.mark_limit
     },
     same: fn(a, b) {
@@ -126,12 +128,13 @@ pub fn pool(
 pub fn explain_key(
   home: String,
   profile: String,
+  keys: KeyEnvironment,
   client: Connection,
   error: types.Error,
 ) -> Option(String) {
   case error {
     types.HttpError(429, body) ->
-      case accounts.mark(home, profile, client.access, body) {
+      case accounts.mark(home, profile, keys, client.access, body) {
         Ok(limit) if limit.next != "" ->
           Some(rotation.next_turn_message(
             "GitHub Copilot limit reached until " <> limit.until,

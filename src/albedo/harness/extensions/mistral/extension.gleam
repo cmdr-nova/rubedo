@@ -14,6 +14,7 @@ import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -74,7 +75,7 @@ fn resolve(
     "Mistral",
     types.ChatCompletions,
   )
-  let pool = pool(context.home, context.profile, context.session)
+  let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
   key_accounts.upstream(pool, client, explain)
 }
@@ -85,13 +86,14 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
   let session = case string.trim(session) {
     "" -> "albedo"
     id -> id
   }
   key_accounts.pool(
-    fn() { accounts.select(home, profile, session) },
+    fn() { accounts.select(home, profile, session, keys) },
     fn(account) {
       use endpoint <- result.map(accounts.endpoint(home, profile, account))
       openai_api.client(
@@ -170,6 +172,7 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> extension.Listing {
   use <- bool.guard(provider != "mistral", extension.Unlisted)
   let home = settings.home()
@@ -181,8 +184,8 @@ fn list_models(
         string.contains(id, kind)
       })
     })
-  case listing(home, url) {
-    Ok(key) -> extension.Remote(key, fn() { models(home, url) }, fallback)
+  case listing(home, url, keys) {
+    Ok(key) -> extension.Remote(key, fn() { models(home, url, keys) }, fallback)
     Error(Nil) -> extension.Local(fallback)
   }
 }
@@ -202,10 +205,14 @@ fn account(credential: Dynamic) -> oauth.Account {
   }
 }
 
-fn listing(home: String, endpoint: String) -> Result(String, Nil) {
+fn listing(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(String, Nil) {
   let endpoint = accounts.base_url(endpoint)
   use key <- result.map(
-    accounts.discovery_key(home, endpoint) |> result.replace_error(Nil),
+    accounts.discovery_key(home, endpoint, keys) |> result.replace_error(Nil),
   )
   endpoint <> "\u{0000}" <> key
 }
@@ -213,14 +220,19 @@ fn listing(home: String, endpoint: String) -> Result(String, Nil) {
 fn fetch_models(
   home: String,
   endpoint: String,
+  keys: KeyEnvironment,
 ) -> Result(#(Int, BitArray), String) {
   let endpoint = accounts.base_url(endpoint)
-  use key <- result.try(accounts.discovery_key(home, endpoint))
+  use key <- result.try(accounts.discovery_key(home, endpoint, keys))
   model_catalog.fetch(endpoint, key, "albedo", 10_000)
 }
 
-fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use #(status, body) <- result.try(fetch_models(home, endpoint))
+fn models(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(List(String), String) {
+  use #(status, body) <- result.try(fetch_models(home, endpoint, keys))
   case status {
     200 -> chat_model_ids(body)
     401 -> Error("Mistral refused the API key")

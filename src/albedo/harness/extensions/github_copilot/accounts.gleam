@@ -6,6 +6,7 @@ import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
 import albedo/harness/sdk/http
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/memo
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
@@ -131,9 +132,16 @@ pub fn label(value: Credential) -> String {
 fn candidates(
   home: String,
   name: String,
+  keys: KeyEnvironment,
 ) -> Result(List(credentials.Stored(Credential)), String) {
   use profile <- result.try(profile(home, name))
-  use values <- result.try(credentials.candidates(home, store, name, decoder()))
+  use values <- result.try(credentials.candidates(
+    home,
+    store,
+    name,
+    decoder(),
+    keys,
+  ))
   case profile.inline, profile.bound {
     True, _ -> Ok(values)
     False, True -> credentials.bound(home, name, values)
@@ -177,8 +185,9 @@ pub fn select(
   home: String,
   name: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> Result(Access, String) {
-  use values <- result.try(candidates(home, name))
+  use values <- result.try(candidates(home, name, keys))
   use account <- result.try(
     credentials.order(store, values, session, identity, None)
     |> list.first
@@ -205,8 +214,12 @@ fn access(
   Ok(Access(account, Session(..session, endpoint: endpoint)))
 }
 
-pub fn discovery(home: String, endpoint: String) -> Result(Access, String) {
-  use values <- result.try(candidates(home, ""))
+pub fn discovery(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(Access, String) {
+  use values <- result.try(candidates(home, "", keys))
   use account <- result.try(
     list.first(values) |> result.replace_error("no GitHub Copilot account"),
   )
@@ -223,6 +236,7 @@ pub fn expire(access: Access) -> Nil {
 pub fn mark(
   home: String,
   name: String,
+  keys: KeyEnvironment,
   access: Access,
   body: String,
 ) -> Result(rotation.Limited, String) {
@@ -240,7 +254,7 @@ pub fn mark(
   use _ <- result.try(credentials.mark(access.account, until, None))
   let used = identity(credentials.value(access.account))
   let next =
-    candidates(home, name)
+    candidates(home, name, keys)
     |> result.unwrap([])
     |> list.find(fn(account) {
       identity(credentials.value(account)) != used

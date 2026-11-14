@@ -12,6 +12,7 @@
 //// `max_rounds` rounds. A provider failure (a 4xx, an unknown provider, a
 //// flaky CLI) is data: it comes back as `Ok(Report(error: Some(..)))`.
 
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/subprocess
 import gleam/dynamic/decode
 import gleam/int
@@ -54,11 +55,13 @@ pub type Target {
 pub type Source {
   Source(
     /// The extension's own sign-in accounts under `home`, with credentials
-    /// refreshed the way requests refresh them.
-    accounts: fn(String) -> List(Target),
-    /// The account a saved profile of this extension polls, given `home` and
-    /// the profile name, or `Error(Nil)` when the profile has no feed.
-    profile: fn(String, String) -> Result(Target, Nil),
+    /// refreshed the way requests refresh them. The runtime's key environment
+    /// names the environment key accounts a source may also poll.
+    accounts: fn(String, KeyEnvironment) -> List(Target),
+    /// The account a saved profile of this extension polls, given `home`,
+    /// the profile name, and the runtime's key environment, or `Error(Nil)`
+    /// when the profile has no feed.
+    profile: fn(String, String, KeyEnvironment) -> Result(Target, Nil),
     /// Runs after every report the feed returns for one of this source's
     /// targets, given `home`, the target's label, and the report's limits.
     heal: fn(String, String, List(Limit)) -> Nil,
@@ -72,10 +75,10 @@ pub fn accounts_source(
   quota: fn(String) -> List(#(String, json.Json)),
 ) -> Source {
   Source(
-    accounts: fn(home) {
+    accounts: fn(home, _) {
       list.map(quota(home), fn(value) { Target(provider, value.0, value.1) })
     },
-    profile: fn(_, _) { Error(Nil) },
+    profile: fn(_, _, _) { Error(Nil) },
     heal: fn(_, _, _) { Nil },
   )
 }

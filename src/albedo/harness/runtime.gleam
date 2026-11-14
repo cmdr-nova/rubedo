@@ -26,7 +26,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/hook
-import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
@@ -253,10 +253,6 @@ pub fn start_with_config(
         error
       }),
     )
-    // Native credential readers have no runtime to ask. Publish the declared
-    // extensions' key environment lookups before any initialiser or startup
-    // callback can read a credential.
-    key_accounts.publish_environment(extension.key_environments(installed))
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(
@@ -284,6 +280,7 @@ pub fn start_with_config(
         quarantined,
         extension.followers(config.extensions),
         extension.schedules(config.extensions),
+        extension.key_environment(config.extensions),
       ))
     let admission =
       admission.start(
@@ -2036,6 +2033,13 @@ pub fn installed(runtime: Runtime) -> List(extension.Extension) {
   shared.read(runtime.installed).extensions
 }
 
+/// The key environment lookups of every declared extension, quarantined ones
+/// included. Pass it to every reader of key accounts: environment discovery
+/// asks nothing else for the variables a catalog names.
+pub fn key_environment(runtime: Runtime) -> KeyEnvironment {
+  shared.read(runtime.installed).keys
+}
+
 pub fn quarantined(runtime: Runtime) -> List(extension.Quarantined) {
   shared.read(runtime.installed).quarantined
 }
@@ -2080,7 +2084,7 @@ pub fn reload_catalogs(
         |> extension.clean_endpoint
       #(profile.extension, endpoint)
     })
-  extension.reload_catalogs(enabled, profiles)
+  extension.reload_catalogs(enabled, profiles, key_environment(runtime))
 }
 
 pub fn logins(runtime: Runtime) -> List(oauth.Login) {
@@ -2092,7 +2096,12 @@ pub fn model_names(
   provider: String,
   endpoint: Option(String),
 ) -> List(String) {
-  extension.provider_model_names(installed(runtime), provider, endpoint)
+  extension.provider_model_names(
+    installed(runtime),
+    provider,
+    endpoint,
+    key_environment(runtime),
+  )
 }
 
 /// Whether `model_names` answers without waiting on a first fetch.
@@ -2101,7 +2110,12 @@ pub fn model_names_ready(
   provider: String,
   endpoint: Option(String),
 ) -> Bool {
-  extension.provider_model_names_ready(installed(runtime), provider, endpoint)
+  extension.provider_model_names_ready(
+    installed(runtime),
+    provider,
+    endpoint,
+    key_environment(runtime),
+  )
 }
 
 /// One model a provider lists, with what the catalog knows about it.
@@ -2175,6 +2189,7 @@ pub fn fast_mode(
           effort,
           False,
           None,
+          key_environment(runtime),
         ),
       )
   }
@@ -2204,6 +2219,7 @@ pub fn cyber_catalog(
       None,
       False,
       None,
+      key_environment(runtime),
     ),
   )
 }
@@ -2232,6 +2248,7 @@ pub fn cyber_access(
       None,
       False,
       None,
+      key_environment(runtime),
     ),
   )
 }
@@ -2396,6 +2413,7 @@ pub fn upstream(
       effort,
       fast,
       cyber_access,
+      key_environment(runtime),
     )
   use _ <- result.try(case fast {
     False -> Ok(Nil)

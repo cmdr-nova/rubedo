@@ -115,6 +115,7 @@ pub fn start(
           runtime.ledger(host),
           usage_feed.fetch,
           extension.quota_sources(runtime.installed(host)),
+          runtime.key_environment(host),
         )
       }),
     )

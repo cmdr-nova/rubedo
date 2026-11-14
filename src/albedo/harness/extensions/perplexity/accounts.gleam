@@ -3,6 +3,7 @@
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/catalog
 import gleam/dynamic/decode
@@ -20,8 +21,9 @@ pub fn select(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> Result(key_accounts.Account, String) {
-  let source = key_accounts.Profile(home, "perplexity", profile)
+  let source = key_accounts.Profile(home, "perplexity", profile, keys)
   use selected <- result.try(key_accounts.select(source, session))
   let selected = case selected {
     Some(account) -> Some(account)

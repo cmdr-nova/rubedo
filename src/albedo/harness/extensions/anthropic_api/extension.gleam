@@ -7,6 +7,7 @@ import albedo/harness/extensions/anthropic_api/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -70,13 +71,14 @@ const fast_error = "Fast mode is not configured for the Anthropic API provider"
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider {
     "anthropic-api" -> {
       let fallback = models.list("anthropic", endpoint)
       case endpoint {
         Some(url) ->
-          case accounts.listing(settings.home(), url) {
+          case accounts.listing(settings.home(), url, keys) {
             extension.Remote(key, fetch, _) ->
               extension.Remote(key, fetch, fallback)
             _ -> extension.Local(fallback)
@@ -107,7 +109,7 @@ fn resolve(
     image_edge < 1,
     Error("imageEdge in config.json must be a positive number of pixels"),
   )
-  let pool = pool(context.home, context.profile, context.session)
+  let pool = pool(context.home, context.profile, context.session, context.keys)
   use connection <- result.map(pool.current())
   let upstream = key_accounts.upstream(pool, connection, explain)
   extension.Upstream(
@@ -125,8 +127,10 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
-  let account_profile = key_accounts.Profile(home, "anthropic-api", profile)
+  let account_profile =
+    key_accounts.Profile(home, "anthropic-api", profile, keys)
   key_accounts.pool(
     fn() {
       use selected <- result.try(key_accounts.select(account_profile, session))

@@ -2,12 +2,17 @@
 
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/openai_api/catalog
 import gleam/list
 import gleam/option.{Some}
 import gleam/result
 
-pub fn discovery_key(home: String, endpoint: String) -> String {
+pub fn discovery_key(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> String {
   let profiles =
     credentials.profiles(home).entries
     |> list.filter(fn(profile) {
@@ -28,7 +33,7 @@ pub fn discovery_key(home: String, endpoint: String) -> String {
   list.flatten([
     profiles,
     saved,
-    key_accounts.environment_keys(home, "openai", endpoint),
+    key_accounts.environment_keys(home, "openai", endpoint, keys),
   ])
   |> list.first
   |> result.unwrap("")

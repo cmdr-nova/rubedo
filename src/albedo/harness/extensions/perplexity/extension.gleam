@@ -13,6 +13,7 @@ import albedo/harness/extensions/perplexity/search
 import albedo/harness/extensions/perplexity/wire
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
@@ -60,7 +61,13 @@ fn resolve(
     types.Responses,
     fn() {
       let pool =
-        pool_mode(context.home, context.profile, context.session, context.fast)
+        pool_mode(
+          context.home,
+          context.profile,
+          context.session,
+          context.fast,
+          context.keys,
+        )
       use client <- result.try(pool.current())
       Ok(key_accounts.upstream(pool, client, explain))
     },
@@ -90,7 +97,7 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 }
 
 fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
-  let pool = pool(context.home, context.profile, context.session)
+  let pool = pool(context.home, context.profile, context.session, context.keys)
   use _ <- key_accounts.fast_mode(
     pool,
     selection_error_prefix: "could not select a Perplexity API key account: ",
@@ -109,8 +116,9 @@ pub fn pool(
   home: String,
   profile: String,
   session: String,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
-  pool_mode(home, profile, session, False)
+  pool_mode(home, profile, session, False, keys)
 }
 
 fn pool_mode(
@@ -118,9 +126,10 @@ fn pool_mode(
   profile: String,
   session: String,
   fast_enabled: Bool,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
   key_accounts.pool(
-    fn() { accounts.select(home, profile, session) },
+    fn() { accounts.select(home, profile, session, keys) },
     fn(account) {
       let endpoint = accounts.endpoint(home, profile, account)
       // An agent run searches before answering, so its first event can take longer.
@@ -190,6 +199,7 @@ fn names_an_unsupported_model(body: String) -> Bool {
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  _keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider, endpoint {
     // Only the endpoint a profile names is asked: guessing at the Agent API's

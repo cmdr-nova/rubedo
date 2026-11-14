@@ -16,7 +16,7 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(settings.declaration(catalogue.config_section())),
       extension.ModelsPlugin(extension.ModelCatalog(
         catalogue.lookup,
-        fn(provider, endpoint) {
+        fn(provider, endpoint, _) {
           extension.Local(catalogue.list(provider, endpoint))
         },
         Some(catalogue.reload),

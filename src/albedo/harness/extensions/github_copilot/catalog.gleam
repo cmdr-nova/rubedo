@@ -8,6 +8,7 @@ import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -44,26 +45,31 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> extension.Listing {
   use <- bool.guard(provider != provider_name, extension.Unlisted)
   let home = settings.home()
   let url = option.unwrap(endpoint, "")
   let fallback = models.list(provider_name, None)
-  case accounts.discovery(home, url) {
+  case accounts.discovery(home, url, keys) {
     Ok(access) ->
       extension.Remote(
         access.session.endpoint
           <> "\u{0000}"
           <> accounts.identity(credentials.value(access.account)),
-        fn() { models(home, url) },
+        fn() { models(home, url, keys) },
         fallback,
       )
     Error(_) -> extension.Local(fallback)
   }
 }
 
-fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use access <- result.try(accounts.discovery(home, endpoint))
+fn models(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(List(String), String) {
+  use access <- result.try(accounts.discovery(home, endpoint, keys))
   use #(status, body) <- result.try(http.get(
     access.session.endpoint <> "/models",
     accounts.headers(access.session.token, False),

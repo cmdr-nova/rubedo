@@ -130,6 +130,10 @@ The existing SDK modules are:
   connection before invoking the provider's support callback. A selection
   failure returns `FastUnknown` with the provider's error prefix. The callback
   owns model and endpoint eligibility, mode, source, and unavailable reasons.
+- [`sdk/key_environment`](../src/albedo/harness/sdk/key_environment.gleam): The
+  runtime's composed `KeyEnvironmentPlugin` lookups. Pass the value from the
+  context you receive to key account readers. See
+  [typed key accounts](auth.md#typed-key-accounts).
 - [`sdk/accounts`](../src/albedo/harness/sdk/accounts.gleam): Pure account pool
   ordering.
 - [`sdk/rotation`](../src/albedo/harness/sdk/rotation.gleam): Rate-limit account

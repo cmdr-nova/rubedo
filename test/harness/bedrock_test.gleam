@@ -10,6 +10,7 @@ import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/cost
@@ -519,6 +520,7 @@ pub fn reused_upstream_refreshes(
       None,
       False,
       None,
+      key_environment.empty(),
     ))
   // Invalid model deliberately stops before HTTP, after authentication.
   let invalid = request("llama", [types.User("hello")])

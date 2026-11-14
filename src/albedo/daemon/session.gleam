@@ -3664,7 +3664,12 @@ fn command_op(
     // Catalog fetches read no session state, so they stay off the actor.
     command.ReloadCatalogs ->
       runtime.reload_catalogs(host, id) |> result.map(catalogs_json)
-    command.Accounts -> oauth.account_overview(home, runtime.logins(host))
+    command.Accounts ->
+      oauth.account_overview(
+        home,
+        runtime.logins(host),
+        runtime.key_environment(host),
+      )
     command.ContextPage(section, page) -> context_page(session, section, page)
     command.Submit(display, text, client) ->
       inbox.post(

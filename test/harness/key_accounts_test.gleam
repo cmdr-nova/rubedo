@@ -2,6 +2,7 @@
 //// Provider requests cannot reliably isolate a stale snapshot from its write.
 
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/rotation
 import gleam/dynamic/decode
 import gleam/json
@@ -42,7 +43,11 @@ fn setup() -> #(String, String, key_accounts.Profile) {
         <> "]",
       ),
     )
-  #(root, home, key_accounts.Profile(home, "openai", "p"))
+  #(
+    root,
+    home,
+    key_accounts.Profile(home, "openai", "p", key_environment.empty()),
+  )
 }
 
 pub fn stale_snapshot_rejects_changed_key_endpoint_and_deletion_test() -> Nil {
@@ -110,7 +115,8 @@ pub fn singleton_keeps_shape_and_metadata_test() -> Nil {
       "{\"providers\":{\"p\":{\"accountId\":\"one\"}}}",
     )
   let _ = write(home, "creds.json", creds(row("one", "secret", "a", "old")))
-  let profile = key_accounts.Profile(home, "openai", "p")
+  let profile =
+    key_accounts.Profile(home, "openai", "p", key_environment.empty())
   let assert Ok([account]) = key_accounts.resolve(profile)
   let assert Ok(_) = key_accounts.mark_limited(account, rotation.Lasting)
   let contents = read(home, "creds.json")
@@ -144,7 +150,7 @@ pub fn inline_limit_survives_resolution_and_changed_inline_refuses_mark_test() -
       "config.json",
       "{\"providers\":{\"p\":{\"apiKey\":\"inline-secret\"}}}",
     )
-  let profile = key_accounts.Profile(home, root, "p")
+  let profile = key_accounts.Profile(home, root, "p", key_environment.empty())
   let assert Ok([account]) = key_accounts.resolve(profile)
   let assert Ok(_) = key_accounts.mark_limited(account, rotation.Brief)
   inline_is_limited(home, root, "p") |> should.be_true

@@ -14,6 +14,7 @@
 //// derives what it needs from these rows.
 
 import albedo/clock
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
@@ -80,18 +81,19 @@ pub opaque type Watched {
 fn enumerate(
   home: String,
   sources: List(#(String, usage_feed.Source)),
+  keys: KeyEnvironment,
 ) -> List(Watched) {
   let accounts =
     list.flat_map(sources, fn(entry) {
       let source = entry.1
-      list.map(source.accounts(home), Watched(_, source.heal))
+      list.map(source.accounts(home, keys), Watched(_, source.heal))
     })
   let profiles =
     configuration.providers(home)
     |> result.unwrap([])
     |> list.filter_map(fn(profile) {
       use source <- result.try(list.key_find(sources, profile.extension))
-      use target <- result.map(source.profile(home, profile.name))
+      use target <- result.map(source.profile(home, profile.name, keys))
       Watched(target, source.heal)
     })
   list.append(accounts, profiles)
@@ -137,6 +139,8 @@ type State {
     /// The process listing accounts now, so a crash cannot wedge it.
     enumerating: Option(process.Pid),
     last_enumerated: Int,
+    /// The runtime's key environment, for sources that poll key accounts.
+    keys: KeyEnvironment,
   )
 }
 
@@ -147,6 +151,7 @@ pub fn start(
   database: store.Store,
   fetch: Fetch,
   sources: List(#(String, usage_feed.Source)),
+  keys: KeyEnvironment,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
     label("albedo_quota", home)
@@ -162,6 +167,7 @@ pub fn start(
         True,
         None,
         0,
+        keys,
       ))
       |> actor.returning(self)
       |> actor.selecting(
@@ -217,9 +223,10 @@ fn enumerate_now(state: State, now: Int) -> State {
   let self = state.self
   let home = state.home
   let sources = state.sources
+  let keys = state.keys
   let pid =
     process.spawn_unlinked(fn() {
-      process.send(self, Enumerated(enumerate(home, sources)))
+      process.send(self, Enumerated(enumerate(home, sources, keys)))
     })
   let _ = process.monitor(pid)
   State(..state, enumerating: Some(pid), last_enumerated: now)

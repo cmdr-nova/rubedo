@@ -7,6 +7,7 @@ import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/file
 import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -44,7 +45,7 @@ pub fn extension() -> extension.Extension {
       )),
       extension.QuotaPlugin(
         usage_feed.Source(
-          accounts: fn(_) { [] },
+          accounts: fn(_, _) { [] },
           profile: profile_quota,
           heal: fn(_, _, _) { Nil },
         ),
@@ -59,12 +60,13 @@ pub fn extension() -> extension.Extension {
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider, endpoint {
     "openai", Some(url) -> {
       let home = settings.home()
-      case listing_key(home, url) {
-        Ok(key) -> extension.Remote(key, fn() { models(home, url) }, [])
+      case listing_key(home, url, keys) {
+        Ok(key) -> extension.Remote(key, fn() { models(home, url, keys) }, [])
         Error(Nil) -> extension.Unlisted
       }
     }
@@ -72,7 +74,11 @@ fn list_models(
   }
 }
 
-fn listing_key(home: String, endpoint: String) -> Result(String, Nil) {
+fn listing_key(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(String, Nil) {
   let endpoint = model_catalog.root(endpoint)
   let host =
     uri.parse(endpoint)
@@ -80,13 +86,15 @@ fn listing_key(home: String, endpoint: String) -> Result(String, Nil) {
     |> result.unwrap(None)
   case host {
     Some("api.openai.com") | Some("chatgpt.com") -> Error(Nil)
-    _ -> Ok(endpoint <> "\u{0000}" <> accounts.discovery_key(home, endpoint))
+    _ ->
+      Ok(endpoint <> "\u{0000}" <> accounts.discovery_key(home, endpoint, keys))
   }
 }
 
 fn fetch_models(
   home: String,
   endpoint: String,
+  keys: KeyEnvironment,
 ) -> Result(#(Int, BitArray), String) {
   let endpoint = model_catalog.root(endpoint)
   case endpoint {
@@ -94,7 +102,7 @@ fn fetch_models(
     _ ->
       model_catalog.fetch(
         endpoint,
-        accounts.discovery_key(home, endpoint),
+        accounts.discovery_key(home, endpoint, keys),
         "albedo",
         45_000,
       )
@@ -122,6 +130,7 @@ fn resolve(
         context.session,
         context.protocol,
         context.fast,
+        context.keys,
       )
     use connection <- result.map(pool.current())
     let upstream = key_accounts.upstream(pool, connection, explain)
@@ -159,6 +168,7 @@ fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
       context.session,
       context.protocol,
       context.fast,
+      context.keys,
     )
   use connection <- key_accounts.fast_mode(
     pool,
@@ -179,13 +189,18 @@ pub fn pool(
   profile: String,
   session: String,
   protocol: types.Protocol,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
-  pool_mode(home, profile, session, protocol, False)
+  pool_mode(home, profile, session, protocol, False, keys)
 }
 
 /// A compatible profile polls the feed its endpoint host names, with the key
 /// its requests would send. Alibaba's feed is its `bl` CLI, which needs none.
-fn profile_quota(home: String, name: String) -> Result(usage_feed.Target, Nil) {
+fn profile_quota(
+  home: String,
+  name: String,
+  keys: KeyEnvironment,
+) -> Result(usage_feed.Target, Nil) {
   use #(base_url, _) <- result.try(
     configuration.settings(home, name, quota_profile_decoder())
     |> result.replace_error(Nil),
@@ -199,7 +214,7 @@ fn profile_quota(home: String, name: String) -> Result(usage_feed.Target, Nil) {
         json.object([#("kind", json.string("cli"))]),
       ))
     _ -> {
-      let pool = pool(home, name, "quota", types.Responses)
+      let pool = pool(home, name, "quota", types.Responses, keys)
       use connection <- result.try(pool.current() |> result.replace_error(Nil))
       usage_feed.key_target(
         provider,
@@ -238,8 +253,9 @@ fn pool_mode(
   session: String,
   protocol: types.Protocol,
   fast_enabled: Bool,
+  keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
-  let account_profile = key_accounts.Profile(home, "openai", profile)
+  let account_profile = key_accounts.Profile(home, "openai", profile, keys)
   key_accounts.pool(
     fn() {
       use selected <- result.try(key_accounts.select(account_profile, session))
@@ -291,8 +307,12 @@ fn config_decoder() -> decode.Decoder(Config) {
   decode.success(Config(option.unwrap(image_edge, types.max_image_edge)))
 }
 
-fn models(home: String, endpoint: String) -> Result(List(String), String) {
-  use #(status, body) <- result.try(fetch_models(home, endpoint))
+fn models(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(List(String), String) {
+  use #(status, body) <- result.try(fetch_models(home, endpoint, keys))
   case status {
     200 -> {
       save_modalities(home, endpoint, model_catalog.input_modalities(body))

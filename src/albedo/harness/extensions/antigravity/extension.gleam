@@ -13,6 +13,7 @@ import albedo/harness/extensions/antigravity/transfer
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -170,7 +171,8 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
     None ->
       extension.listed(
         "antigravity",
-        catalog.catalog().list("antigravity", None),
+        // This catalog reads no key accounts.
+        catalog.catalog().list("antigravity", None, key_environment.empty()),
       )
       |> list.find(string.starts_with(_, "gemini"))
       |> result.replace_error("Antigravity lists no Gemini model")

@@ -6,6 +6,7 @@
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/settings
 import albedo/openai_api/catalog as model_catalog
@@ -76,6 +77,7 @@ fn is_endpoint(at: Option(String)) -> Bool {
 fn list_models(
   provider: String,
   endpoint: Option(String),
+  _keys: KeyEnvironment,
 ) -> extension.Listing {
   case provider {
     "opencode-zen" -> {

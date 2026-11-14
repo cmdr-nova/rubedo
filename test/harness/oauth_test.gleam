@@ -1,5 +1,6 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
 import albedo/harness/sdk/http_api
+import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
 import gleam/dict
 import gleam/dynamic
@@ -135,7 +136,8 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
   // Terminal outcome remains durable after the flow process has stopped.
   let assert Ok(retained) = oauth.get_identified(home, id, [login])
   assert retained == complete
-  let assert Ok(snapshot) = oauth.auth_snapshot(home, [login])
+  let assert Ok(snapshot) =
+    oauth.auth_snapshot(home, [login], key_environment.empty())
   let assert Ok([provider_kind]) =
     json.parse(
       snapshot,
