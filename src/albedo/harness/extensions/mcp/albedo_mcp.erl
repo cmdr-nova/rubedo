@@ -49,7 +49,7 @@ prepare(ConfigJson, Ledger, Session, Lookup, Save, Preparer, Runtime) ->
                 [] -> none;
                 _ -> {some, {Ledger, Session}}
             end,
-        case 'albedo@harness@capabilities':load(albedo_extension_settings:home(), Selection) of
+        case 'albedo@harness@capabilities':load('albedo@harness@sdk@settings':home(), Selection) of
             {ok, Preferences} ->
                 open_servers(Candidates, Preferences, Retry, {Lookup, Save}, {Preparer, Runtime});
             Error ->

@@ -100,7 +100,6 @@ albedo_credentials
 albedo@harness@sdk@credential_store
 albedo_daemon
 albedo_extension_cache
-albedo_extension_settings
 albedo_http_api
 albedo_inspect
 albedo_lock

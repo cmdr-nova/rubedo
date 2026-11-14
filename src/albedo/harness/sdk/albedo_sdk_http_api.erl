@@ -3,7 +3,7 @@
 %% aborts the decode by raising from its callback, so this stays native. The
 %% rest of the HTTP API contract lives in http_api.gleam.
 -module(albedo_sdk_http_api).
--export([parse/1, timestamp/1]).
+-export([parse/1]).
 
 parse(Bytes) ->
     try
@@ -26,7 +26,3 @@ parse(Bytes) ->
         error:duplicate_key -> {error, <<"JSON contains a duplicate key">>};
         _:_ -> {error, <<"request is not valid JSON">>}
     end.
-
-%% For albedo_auth_accounts, which still calls this module. Gleam callers
-%% use http_api.timestamp.
-timestamp(Milliseconds) -> 'albedo@harness@sdk@http_api':timestamp(Milliseconds).

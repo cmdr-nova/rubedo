@@ -6,6 +6,7 @@ import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/text_scalars
@@ -157,8 +158,19 @@ fn read_config(home: String) -> Result(Dynamic, Nil) {
   |> result.replace_error(Nil)
 }
 
-@external(erlang, "albedo_provider", "saved_values")
-fn saved_values(home: String, store: String) -> List(Dynamic)
+/// The store's saved credentials in file order, or none when creds.json
+/// cannot be read.
+fn saved_values(home: String, store: String) -> List(Dynamic) {
+  protect.attempt(fn() {
+    case credential_store.accounts(credential_store.path(home)) {
+      Ok(accounts) ->
+        credential_store.values(accounts, store)
+        |> list.map(credential_store.to_dynamic)
+      Error(_) -> []
+    }
+  })
+  |> result.unwrap([])
+}
 
 fn read_store(path: String) -> Result(Dynamic, Nil) {
   credential_store.read(path)

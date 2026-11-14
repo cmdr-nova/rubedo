@@ -261,11 +261,6 @@
   "fast_mode_test.py",
   "provider_protocols_test.py",
 ]
-"src/albedo/harness/sdk/albedo_provider.erl" = [
-  "github_copilot_test.py",
-  "opencode_go_login_test.py",
-  "mistral_test.py",
-]
 "src/albedo/harness/extensions/opencode_zen/**" = [
   "integration_test.py",
   "context_test.py",
