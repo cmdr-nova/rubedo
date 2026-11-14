@@ -119,7 +119,10 @@ The existing SDK modules are:
 - [`sdk/http`](../src/albedo/harness/sdk/http.gleam): Buffered HTTP requests and
   timeout settings. `request` returns status, headers, and bytes, including
   non-2xx responses. `failure` formats status errors; `locations` follows
-  redirect locations concurrently.
+  redirect locations concurrently. The httpc binding
+  [`albedo_http`](../src/albedo/harness/sdk/albedo_http.erl) owns TLS options
+  and the address-family fallback. Its `get/4` and `request/6` remain for core
+  Erlang callers.
 - [`sdk/settings`](../src/albedo/harness/sdk/settings.gleam): Extension settings
   declarations and decoding.
 - [`sdk/credentials`](../src/albedo/harness/sdk/credentials.gleam): Credential
@@ -202,7 +205,8 @@ The SDK also provides these helpers.
   shipped in albedo's priv directory, as `albedo_priv:dir` pinned it at boot. A
   failed read names the path and the file error.
 - [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
-  helpers with bounded stdout and timeouts.
+  helpers with bounded stdout and timeouts, the command environment allowlist,
+  and PATH lookup.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
   subprocess execution with explicit outcomes.
 - [`sdk/rsa`](../src/albedo/harness/sdk/rsa.gleam): RS256 signing for provider

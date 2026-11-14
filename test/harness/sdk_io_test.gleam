@@ -5,7 +5,8 @@
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/sdk/http
 import albedo/harness/sdk/subprocess
-import gleam/option.{type Option, None, Some}
+import albedo/harness/sdk/usage_feed
+import gleam/option.{None, Some}
 import gleam/string
 
 pub fn request_without_body_preserves_headers_status_and_bytes_test() -> Nil {
@@ -84,7 +85,7 @@ fn with_unreachable(run: fn(String) -> Nil) -> Nil
 pub fn vertex_transport_failure_keeps_status_zero_and_native_detail_test() -> Nil {
   with_unreachable(fn(url) {
     let #(status, detail) =
-      legacy_request(
+      usage_feed.http_request(
         "POST",
         url,
         [#("content-type", "application/x-www-form-urlencoded")],
@@ -103,14 +104,6 @@ pub fn vertex_transport_failure_keeps_status_zero_and_native_detail_test() -> Ni
       == Error("Vertex token request failed (0): " <> detail)
   })
 }
-
-@external(erlang, "albedo_usage_core", "http_request")
-fn legacy_request(
-  method: String,
-  url: String,
-  headers: List(#(String, String)),
-  body: Option(String),
-) -> #(Int, String)
 
 pub fn unsupported_methods_fail_before_transport_test() -> Nil {
   assert http.request(

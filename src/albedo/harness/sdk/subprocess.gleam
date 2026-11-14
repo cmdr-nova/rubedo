@@ -1,24 +1,141 @@
-//// Bounded local subprocess execution for credential helpers.
+//// Bounded local subprocess execution for credential helpers and the usage
+//// feed's `command` requests. A command runs with a timeout and a stdout
+//// cap. 127 is reserved for "this host will not run commands", so a command
+//// that cannot run or times out answers 126: the feed routes around either
+//// the same way.
 
-import gleam/option.{type Option}
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/charlist.{type Charlist}
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, Some}
+import gleam/string
+
+const default_timeout_ms = 15_000
+
+const timeout_cap_ms = 60_000
+
+const stdout_cap_bytes = 65_536
+
+/// PATH, HOME, locale, timezone and proxies: what a CLI needs to find and
+/// speak to its own backend, and nothing that could leak this session.
+const allowed_environment = [
+  "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "HTTP_PROXY",
+  "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
+  "all_proxy", "no_proxy",
+]
 
 /// Run a local command with the usage driver's environment allowlist, stdout
 /// cap and timeout cap. Status 126 includes unavailable commands and timeouts.
-@external(erlang, "albedo_usage_core", "run_command")
 pub fn execute(
   program: String,
   args: List(String),
   stdin: Option(String),
   timeout_ms: Option(Int),
-) -> #(Int, String)
+) -> #(Int, String) {
+  run_bounded(program, args, stdin, timeout_ms, command_environment())
+}
 
 /// Run a trusted credential helper with explicit port environment overrides.
 /// An empty list retains the inherited environment.
-@external(erlang, "albedo_usage_core", "run_command")
 pub fn run_with_environment(
   program: String,
   args: List(String),
   stdin: Option(String),
   timeout_ms: Option(Int),
   environment: List(#(String, String)),
-) -> #(Int, String)
+) -> #(Int, String) {
+  run_bounded(program, args, stdin, timeout_ms, to_dynamic(environment))
+}
+
+fn run_bounded(
+  program: String,
+  args: List(String),
+  stdin: Option(String),
+  timeout_ms: Option(Int),
+  environment: Dynamic,
+) -> #(Int, String) {
+  let timeout = case timeout_ms {
+    Some(ms) if ms > 0 -> int.min(ms, timeout_cap_ms)
+    _ -> default_timeout_ms
+  }
+  case executable(program) {
+    Error(Nil) -> #(126, program <> " is not on PATH")
+    Ok(path) ->
+      case
+        run(path, args, stdin, environment, timeout, Some(stdout_cap_bytes))
+      {
+        Exited(status, output) -> #(status, output)
+        TimedOut -> #(126, "the command timed out")
+      }
+  }
+}
+
+/// A path in the command is used as given when it names a file; a bare name
+/// is looked up on PATH.
+fn executable(command: String) -> Result(String, Nil) {
+  case string.contains(command, "/") && is_file(command) {
+    True -> Ok(command)
+    False -> on_path(command)
+  }
+}
+
+/// The executable `name` on PATH.
+pub fn on_path(name: String) -> Result(String, Nil) {
+  let found = find_executable(charlist.from_string(name))
+  case found == atom.to_dynamic(atom.create("false")) {
+    True -> Error(Nil)
+    False -> Ok(characters_to_binary(found))
+  }
+}
+
+/// The port environment for a command: every daemon variable outside the
+/// allowlist is removed by name, because a port's environment adds to the
+/// inherited one rather than replacing it.
+pub fn command_environment() -> Dynamic {
+  os_env()
+  |> list.map(fn(entry) {
+    case list.contains(allowed_environment, charlist.to_string(entry.0)) {
+      True -> #(entry.0, to_dynamic(entry.1))
+      False -> #(entry.0, to_dynamic(False))
+    }
+  })
+  |> to_dynamic
+}
+
+/// How a port run ended.
+pub type Exit {
+  /// The child exited with `status` after writing `output`, cut at the cap.
+  Exited(status: Int, output: String)
+  /// The child was killed at the deadline.
+  TimedOut
+}
+
+/// Runs `executable` until it exits or `timeout_ms` passes, writing `stdin`
+/// first without a newline. `environment` is a native port environment.
+/// `cap` bounds the stdout kept. Stderr is not collected.
+@external(erlang, "albedo_usage_core", "run")
+pub fn run(
+  executable: String,
+  args: List(String),
+  stdin: Option(String),
+  environment: Dynamic,
+  timeout_ms: Int,
+  cap: Option(Int),
+) -> Exit
+
+@external(erlang, "os", "env")
+fn os_env() -> List(#(Charlist, Charlist))
+
+@external(erlang, "os", "find_executable")
+fn find_executable(name: Charlist) -> Dynamic
+
+@external(erlang, "filelib", "is_file")
+fn is_file(path: String) -> Bool
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(characters: Dynamic) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic

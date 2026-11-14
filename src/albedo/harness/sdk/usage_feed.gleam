@@ -1,19 +1,24 @@
-//// provide-usage as a stateless one-shot CLI, driven from Erlang. The core
-//// (usage-core, Zig) decides which requests to send and nothing else: each
-//// round is one fresh `usage advance -` process fed the whole history on
-//// stdin, so a credential never reaches argv, and every byte of I/O is
-//// albedo's - `http` requests through albedo's HTTP client, `command`
-//// requests through a PATH, HOME, locale, timezone and proxy environment
-//// with a timeout and a stdout cap. The round loop lives here and the I/O
-//// lives in albedo_usage_core, so neither half can drift from the other.
+//// provide-usage as a stateless one-shot CLI. The core (usage-core, Zig)
+//// decides which requests to send and nothing else: each round is one fresh
+//// `usage advance -` process fed the whole history on stdin, so a credential
+//// never reaches argv, and every byte of I/O is albedo's - `http` requests
+//// through `sdk/http`, `command` requests through `sdk/subprocess` with a
+//// PATH, HOME, locale, timezone and proxy environment, a timeout and a
+//// stdout cap. Nothing the envelope or a response carries is ever logged:
+//// both can hold credentials.
 ////
 //// `Error` from `fetch` means the driver itself failed: the binary is
 //// missing, its output is unparseable, or the feed did not finish in
 //// `max_rounds` rounds. A provider failure (a 4xx, an unknown provider, a
 //// flaky CLI) is data: it comes back as `Ok(Report(error: Some(..)))`.
 
+import albedo/harness/sdk/getenv
+import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/subprocess
+import albedo/harness/sdk/text
+import gleam/bit_array
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -130,16 +135,109 @@ pub type Report {
 /// deepest feed today (hyper) is three rounds.
 const max_rounds = 6
 
-@external(erlang, "albedo_usage_core", "advance")
-fn advance(envelope: String) -> Result(String, String)
+const advance_timeout_ms = 15_000
 
-@external(erlang, "albedo_usage_core", "http_request")
-fn http_request(
+/// One round. The envelope line is the whole message: the CLI stops reading
+/// at the first newline, which is what a port needs (it cannot half-close
+/// stdin), and stdout is read to exit. The last output line is the step.
+fn advance(envelope: String) -> Result(String, String) {
+  case resolve() {
+    Error(Nil) -> Error("usage is not built; run nix build or put it on PATH")
+    Ok(usage) ->
+      case
+        subprocess.run(
+          usage,
+          ["advance", "-"],
+          Some(envelope <> "\n"),
+          dynamic.list([]),
+          advance_timeout_ms,
+          None,
+        )
+      {
+        subprocess.Exited(0, output) -> Ok(output)
+        subprocess.Exited(status, _) ->
+          Error("the usage CLI exited with status " <> int.to_string(status))
+        subprocess.TimedOut -> Error("the usage CLI timed out")
+      }
+  }
+}
+
+/// ALBEDO_USAGE_CORE overrides resolution, so tests can point at a fake; the
+/// shipped binary sits in priv/bin beside albedo-render, and PATH is the last
+/// resort. An override that names no file is looked up on PATH, never
+/// replaced by the shipped binary.
+fn resolve() -> Result(String, Nil) {
+  case getenv.lookup("ALBEDO_USAGE_CORE") {
+    Some(override) if override != "" ->
+      case is_file(override) {
+        True -> Ok(override)
+        False -> subprocess.on_path(override)
+      }
+    _ -> {
+      let shipped = case text.from_characters(priv_dir()) {
+        Ok(Some(priv)) -> Ok(join(priv, "bin/usage"))
+        _ -> Error(Nil)
+      }
+      case shipped {
+        Ok(path) ->
+          case is_file(path) {
+            True -> Ok(path)
+            False -> subprocess.on_path("usage")
+          }
+        Error(Nil) -> subprocess.on_path("usage")
+      }
+    }
+  }
+}
+
+/// An `http` request as the feed answers it. A transport failure is data for
+/// the feed, not a driver failure: the protocol says "no response" with
+/// status 0, and the native reason travels in the body. The body's content
+/// type moves out of the headers, defaulting to `application/json`. Response
+/// bytes pass to the core unchanged.
+pub fn http_request(
   method: String,
   url: String,
   headers: List(#(String, String)),
   body: Option(String),
-) -> #(Int, String)
+) -> #(Int, String) {
+  let content_type = fn(header: #(String, String)) {
+    string.lowercase(header.0) == "content-type"
+  }
+  let body =
+    option.map(body, fn(payload) {
+      http.Body(
+        list.find(headers, content_type)
+          |> result.map(fn(header) { header.1 })
+          |> result.unwrap("application/json"),
+        bit_array.from_string(payload),
+      )
+    })
+  let headers = list.filter(headers, fn(header) { !content_type(header) })
+  case http.supported_method(method) {
+    // httpc's own answer for a method it does not send.
+    False -> #(0, "invalid_method")
+    True ->
+      case
+        http.request(method, url, headers, body, http.Timeouts(30_000, 10_000))
+      {
+        Ok(response) -> #(response.status, unchecked_text(response.body))
+        Error(reason) -> #(0, reason)
+      }
+  }
+}
+
+@external(erlang, "albedo_priv", "dir")
+fn priv_dir() -> dynamic.Dynamic
+
+@external(erlang, "filename", "join")
+fn join(directory: String, name: String) -> String
+
+@external(erlang, "filelib", "is_file")
+fn is_file(path: String) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String
 
 /// Runs a provider's feed to completion. Each round is one `usage advance -`
 /// process fed one envelope line on stdin (never argv: it carries the
