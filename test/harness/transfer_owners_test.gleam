@@ -14,6 +14,7 @@ import albedo/harness/extensions/artifacts/transfer as artifacts_transfer
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/transfer as lcm_transfer
 import albedo/harness/extensions/memory/extension as memory
+import albedo/harness/extensions/memory/files as memory_files
 import albedo/harness/extensions/paperclips/ledger as paperclips
 import albedo/harness/extensions/paperclips/transfer as paperclips_transfer
 import albedo/harness/extensions/python/transfer as python_transfer
@@ -481,5 +482,6 @@ fn delete_tree(path: String) -> Dynamic
 @external(erlang, "albedo@harness@sdk@settings", "home")
 fn home() -> String
 
-@external(erlang, "albedo_memory", "save")
-fn save_memory(workspace: String, text: String) -> Result(Dynamic, Dynamic)
+fn save_memory(workspace: String, text: String) -> Result(String, String) {
+  memory_files.save(workspace, text)
+}

@@ -14,10 +14,10 @@ without following workspace links. Empty memory is omitted. Empty journal files
 are retained. The working directory need not exist locally: memory lives on the
 daemon's disk under `$ALBEDO_HOME/memories`.
 
-[`albedo_memory.erl`](albedo_memory.erl) derives the directory and lock key by
-replacing each non-ASCII-alphanumeric character in the workspace string with
-`-`. This is a lossy slug. Distinct workspace strings can share memory storage
-and a lock. Do not assume collision-free workspace isolation.
+[`files.gleam`](files.gleam) derives the directory and lock key by replacing
+each non-ASCII-alphanumeric character in the workspace string with `-`. This is
+a lossy slug. Distinct workspace strings can share memory storage and a lock. Do
+not assume collision-free workspace isolation.
 
 ## Validation and transfer identity
 
@@ -39,8 +39,8 @@ success for an empty staged list without checking or creating a manifest. See
 
 ## Locks and merge behavior
 
-The Erlang owner serializes cooperating callers with `global:trans`. This is not
-a filesystem lock. External writers do not participate, and the lock is not a
+The owner serializes cooperating callers with `global:trans`. This is not a
+filesystem lock. External writers do not participate, and the lock is not a
 basis for independent daemons to share a home.
 
 Export holds the source lock and recovers pending imports for the files it
@@ -84,9 +84,10 @@ untouched. There is no transaction across files. The protocol handles daemon
 interruption between operations, without a power-loss guarantee for directory
 metadata.
 
-The owner is [`albedo_memory.erl`](albedo_memory.erl). Supporting scenarios live
-in the [snapshot tests](../../../../../test/harness/memory_snapshot_test.erl)
-and
+The owner is [`files.gleam`](files.gleam). Its native
+[`albedo_memory.erl`](albedo_memory.erl) keeps the file, lock, and term-format
+primitives that no SDK helper provides. Supporting scenarios live in the
+[snapshot tests](../../../../../test/harness/memory_snapshot_test.erl) and
 [transfer-owner tests](../../../../../test/harness/transfer_owners_test.gleam).
 See [workspaces](../../../../../robot-docs/workspaces.md) for transfer ownership
 and linked-workspace behavior.
