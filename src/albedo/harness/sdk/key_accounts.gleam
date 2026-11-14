@@ -2,10 +2,12 @@
 //// rotation.Pool; snapshots only select and record the account actually used.
 
 import albedo/clock
+import albedo/harness/sdk/accounts
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/rotation
 import albedo/openai_api/types
+import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -121,7 +123,16 @@ pub fn select(
     profile.name,
     profile.keys,
   ))
-  case order(profile.store, values, session, native_identity) {
+  case
+    accounts.arrange(
+      profile.store,
+      values,
+      session,
+      native_identity,
+      native_raw,
+      None,
+    )
+  {
     [] -> Ok(None)
     [value, ..] -> {
       use account <- result.try(snapshot(profile, value))
@@ -182,7 +193,7 @@ pub fn selected(account: Account) -> Bool {
 /// Whether the snapshot's captured cooldown is still active at the current
 /// Unix millisecond time. This does not reread stored account metadata.
 pub fn limited(account: Account) -> Bool {
-  limited_native(account.native, clock.system_ms())
+  accounts.limited(native_raw(account.native), clock.system_ms())
 }
 
 /// Records provider-owned selection in the calling process, like select.
@@ -257,16 +268,13 @@ fn fields(
 @external(erlang, "albedo_key_accounts", "identity")
 fn native_identity(account: NativeAccount) -> String
 
-@external(erlang, "albedo_accounts", "order")
-fn order(
-  store: String,
-  values: List(NativeAccount),
-  session: String,
-  identity: fn(NativeAccount) -> String,
-) -> List(NativeAccount)
+fn remember_native(store: String, session: String, identity: String) -> Nil {
+  accounts.remember(store, session, identity)
+}
 
-@external(erlang, "albedo_key_accounts", "remember")
-fn remember_native(store: String, session: String, identity: String) -> Nil
+/// A native account is its saved JSON object.
+@external(erlang, "gleam_stdlib", "identity")
+fn native_raw(account: NativeAccount) -> Dynamic
 
 @external(erlang, "albedo_key_accounts", "environment")
 fn environment_native(store: String, variable: String) -> Option(NativeAccount)
@@ -297,6 +305,3 @@ fn environment_accounts_native(
 
 @external(erlang, "albedo_key_accounts", "selected")
 fn selected_native(account: NativeAccount) -> Bool
-
-@external(erlang, "albedo_accounts", "limited")
-fn limited_native(account: NativeAccount, now: Int) -> Bool

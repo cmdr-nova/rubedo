@@ -843,16 +843,21 @@ pub fn account_spreading_preserves_fnv1a_byte_hash_test() -> Nil {
   |> should.equal([2, 3, 4, 5, 6, 0, 1])
 }
 
-@external(erlang, "albedo_accounts", "order")
 fn native_order(
   scope: String,
   values: List(Dict(String, Dynamic)),
   session: String,
   identity: fn(Dict(String, Dynamic)) -> String,
-) -> List(Dict(String, Dynamic))
+) -> List(Dict(String, Dynamic)) {
+  accounts.arrange(scope, values, session, identity, raw, None)
+}
 
-@external(erlang, "albedo_accounts", "remember")
-fn remember(scope: String, session: String, identity: String) -> Dynamic
+@external(erlang, "gleam_stdlib", "identity")
+fn raw(account: Dict(String, Dynamic)) -> Dynamic
+
+fn remember(scope: String, session: String, identity: String) -> Nil {
+  accounts.remember(scope, session, identity)
+}
 
 pub fn native_order_only_reads_identity_for_usable_sticky_accounts_test() -> Nil {
   let account = dict.from_list([#("access", dynamic.string("unread token"))])

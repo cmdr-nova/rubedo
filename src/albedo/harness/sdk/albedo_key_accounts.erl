@@ -68,7 +68,7 @@ env(Home, Store, Endpoint0, Lookups) ->
                 <<"label">> => <<"$", Var/binary>>,
                 <<"_albedo_account_id">> => Id,
                 <<"source">> => <<"env">>,
-                <<"limitedUntil">> => albedo_accounts:noted(Store, Id)
+                <<"limitedUntil">> => 'albedo@harness@sdk@accounts':noted(Store, Id)
             }
         end
      || Var <- Vars,
@@ -142,7 +142,7 @@ resolve(Home, Store, Profile, Lookups) ->
                                     <<"label">> => Profile,
                                     <<"source">> => <<"inline">>,
                                     <<"_albedo_account_id">> => label(Key),
-                                    <<"limitedUntil">> => albedo_accounts:noted(Store, label(Key))
+                                    <<"limitedUntil">> => 'albedo@harness@sdk@accounts':noted(Store, label(Key))
                                 }
                             ]};
                         _ ->
@@ -186,7 +186,7 @@ summary(Home, Store, Profile, Lookups, Account, Lasting, Until, Marked) ->
             Next =
                 case resolve(Home, Store, Profile, Lookups) of
                     {ok, Values} ->
-                        [V || V <- Values, identity(V) =/= Id, not albedo_accounts:limited(V, Now)];
+                        [V || V <- Values, identity(V) =/= Id, not 'albedo@harness@sdk@accounts':limited(V, Now)];
                     _ ->
                         []
                 end,
@@ -196,7 +196,7 @@ summary(Home, Store, Profile, Lookups, Account, Lasting, Until, Marked) ->
                     [] -> <<>>
                 end,
             {ok,
-                {limited, maps:get(<<"label">>, Account, Id), albedo_accounts:local_time(Until),
+                {limited, maps:get(<<"label">>, Account, Id), 'albedo@harness@sdk@accounts':local_time(Until),
                     Name, Lasting}}
     end.
 
@@ -216,7 +216,7 @@ fields(Account) ->
     end.
 
 remember(Store, Session, Id) ->
-    albedo_accounts:remember(Store, Session, Id),
+    'albedo@harness@sdk@accounts':remember(Store, Session, Id),
     nil.
 
 resolve_checked(Home, Store, Profile, Lookups) ->
@@ -254,7 +254,7 @@ environment(Store, Var) ->
                         <<"label">> => <<"$", Var/binary>>,
                         <<"_albedo_account_id">> => Id,
                         <<"source">> => <<"env">>,
-                        <<"limitedUntil">> => albedo_accounts:noted(Store, Id),
+                        <<"limitedUntil">> => 'albedo@harness@sdk@accounts':noted(Store, Id),
                         <<"trimmed_env">> => true
                     }}
             end
@@ -277,7 +277,7 @@ mark_selected(Home, Store, Profile, Lookups, Account, Lasting) ->
                 Marked =
                     case maps:get(<<"source">>, Account, <<"saved">>) of
                         <<"saved">> ->
-                            albedo_accounts:mark_exact(
+                            'albedo@harness@sdk@accounts':mark_exact(
                                 albedo_credentials:creds_path(Home),
                                 Store,
                                 fun(V) ->
@@ -286,7 +286,8 @@ mark_selected(Home, Store, Profile, Lookups, Account, Lasting) ->
                                         identity(V) =:= Id andalso
                                         maps:get(<<"endpoint">>, V, <<>>) =:= Endpoint
                                 end,
-                                Until
+                                Until,
+                                none
                             );
                         <<"env">> ->
                             <<"env:", Var/binary>> = Id,
@@ -303,7 +304,7 @@ mark_selected(Home, Store, Profile, Lookups, Account, Lasting) ->
                                         end) =:= Key
                                     of
                                         true ->
-                                            albedo_accounts:note(Store, Id, Until),
+                                            'albedo@harness@sdk@accounts':note(Store, Id, Until),
                                             {ok, []};
                                         false ->
                                             {error, <<"Account is unavailable or changed">>}
@@ -319,7 +320,7 @@ mark_selected(Home, Store, Profile, Lookups, Account, Lasting) ->
                                             maps:get(<<"endpoint">>, Current, <<>>) =:= Endpoint
                                     of
                                         true ->
-                                            albedo_accounts:note(Store, Id, Until),
+                                            'albedo@harness@sdk@accounts':note(Store, Id, Until),
                                             {ok, []};
                                         false ->
                                             {error, <<"Account is unavailable or changed">>}

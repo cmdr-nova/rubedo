@@ -47,14 +47,14 @@ const extensions = "src/albedo/harness/extensions/"
 pub const reviewed = [
   Allowed(
     sdk
-    <> "albedo_accounts.erl",
+    <> "accounts.gleam",
     "albedo_registry:register",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
     sdk
-    <> "albedo_accounts.erl",
+    <> "accounts.gleam",
     "albedo_registry:lookup",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",

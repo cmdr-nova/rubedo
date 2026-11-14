@@ -73,7 +73,7 @@ stored_candidates(Home, Store, Profile, Endpoint, Lookups) ->
                                 <<"endpoint">> => Endpoint,
                                 <<"label">> => Profile,
                                 <<"_albedo_account_id">> => Id,
-                                <<"limitedUntil">> => albedo_accounts:noted(Store, Id)
+                                <<"limitedUntil">> => 'albedo@harness@sdk@accounts':noted(Store, Id)
                             }}
                         ]};
                     {ok, _} ->
@@ -103,9 +103,7 @@ stored_public_id(Account) ->
         Id when is_binary(Id) -> Id;
         _ -> <<>>
     end.
-stored_until(Account, Meter) -> albedo_accounts:until_of(stored_value(Account), meter(Meter)).
-meter(none) -> undefined;
-meter({some, Name}) -> Name.
+stored_until(Account, Meter) -> 'albedo@harness@sdk@accounts':until_of(stored_value(Account), Meter).
 
 stored_bound(Home, Profile, Stored) ->
     credential_result(
@@ -117,7 +115,7 @@ stored_bound(Home, Profile, Stored) ->
 
 stored_order(Scope, Pairs, Session, Identity, Meter) ->
     Indexed = [{stored_value(S), {S, V}} || {S, V} <- Pairs],
-    Ordered = albedo_accounts:order(
+    Ordered = 'albedo@harness@sdk@accounts':arrange(
         Scope,
         [Raw || {Raw, _} <- Indexed],
         Session,
@@ -125,7 +123,8 @@ stored_order(Scope, Pairs, Session, Identity, Meter) ->
             {_, {_, Value}} = lists:keyfind(Raw, 1, Indexed),
             Identity(Value)
         end,
-        meter(Meter)
+        fun(Raw) -> Raw end,
+        Meter
     ),
     [
         begin
@@ -311,12 +310,12 @@ stored_mark({inline, Home, Store, Profile, Original}, Until, _) ->
 stored_mark({stored, Home, Store, Original}, Until, Meter) ->
     credential_result(
         case
-            albedo_accounts:mark_exact(
+            'albedo@harness@sdk@accounts':mark_exact(
                 creds_path(Home),
                 Store,
                 fun(Current) -> same_material(Original, Current) end,
                 Until,
-                meter(Meter)
+                Meter
             )
         of
             {ok, _} -> {ok, nil};
@@ -327,7 +326,7 @@ stored_mark({stored, Home, Store, Original}, Until, Meter) ->
 note_exact(Store, Original, Current, Until) ->
     case Current =:= maps:get(<<"apiKey">>, Original, undefined) of
         true ->
-            albedo_accounts:note(Store, maps:get(<<"_albedo_account_id">>, Original), Until),
+            'albedo@harness@sdk@accounts':note(Store, maps:get(<<"_albedo_account_id">>, Original), Until),
             {ok, nil};
         false ->
             {error, <<"Account is unavailable or changed">>}

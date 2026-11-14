@@ -4,6 +4,7 @@
 //// `albedo_auth_accounts` owns account storage and public descriptors.
 
 import albedo/clock
+import albedo/harness/sdk/accounts
 import albedo/harness/sdk/device_flow
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import gleam/bit_array
@@ -247,12 +248,14 @@ pub fn limit_detail(credential: Dynamic, now_ms: Int) -> String {
 
 /// Whether a stored credential map is inside a recorded rate limit at
 /// `now_ms`, by its legacy `limitedUntil` or any per-meter mark.
-@external(erlang, "albedo_accounts", "limited")
-fn limited(credential: Dynamic, now_ms: Int) -> Bool
+fn limited(credential: Dynamic, now_ms: Int) -> Bool {
+  accounts.limited(credential, now_ms)
+}
 
 /// A limit's end as /login shows it: `HH:MM` today, else with the date.
-@external(erlang, "albedo_accounts", "local_time")
-pub fn local_time(ms: Int) -> String
+pub fn local_time(ms: Int) -> String {
+  accounts.local_time(ms)
+}
 
 /// Change a saved account's label by public ID under the settings lock.
 /// Environment accounts cannot be renamed. Return the public account as JSON

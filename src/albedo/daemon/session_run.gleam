@@ -14,6 +14,7 @@ import albedo/harness/compaction
 import albedo/harness/loop
 import albedo/harness/repetition
 import albedo/harness/runtime
+import albedo/harness/sdk/accounts
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/store
@@ -377,11 +378,13 @@ type CallSlot
 @external(erlang, "erlang", "make_ref")
 fn call_slot() -> CallSlot
 
-@external(erlang, "albedo_accounts", "served")
-fn save_call(slot: CallSlot, call: ServedCall) -> Nil
+fn save_call(slot: CallSlot, call: ServedCall) -> Nil {
+  accounts.served(slot, call)
+}
 
-@external(erlang, "albedo_accounts", "last_served")
-fn read_call(slot: CallSlot, fallback: ServedCall) -> ServedCall
+fn read_call(slot: CallSlot, fallback: ServedCall) -> ServedCall {
+  accounts.last_served(slot, fallback)
+}
 
 /// Runs the stream in a linked helper and returns its account and error metadata.
 /// Subjects and monitors are created by the worker that receives them.

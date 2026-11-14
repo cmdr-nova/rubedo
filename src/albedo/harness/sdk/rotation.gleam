@@ -5,9 +5,10 @@
 //// repeats nothing the model or the user saw.
 ////
 //// A provider supplies a `Pool`: how to find the session's account, how to
-//// record a limit against one, and how to stream on one. `albedo_accounts`
+//// record a limit against one, and how to stream on one. `sdk/accounts`
 //// holds the ordering and limit bookkeeping those usually share.
 
+import albedo/harness/sdk/accounts
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/openai_api/types
@@ -295,8 +296,10 @@ type Slot
 @external(erlang, "erlang", "make_ref")
 fn new_slot() -> Slot
 
-@external(erlang, "albedo_accounts", "served")
-fn served(slot: Slot, account: account) -> Nil
+fn served(slot: Slot, account: account) -> Nil {
+  accounts.served(slot, account)
+}
 
-@external(erlang, "albedo_accounts", "last_served")
-fn last_served(slot: Slot, first: account) -> account
+fn last_served(slot: Slot, first: account) -> account {
+  accounts.last_served(slot, first)
+}

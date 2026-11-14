@@ -1,5 +1,6 @@
 //// Credential data recovery and its startup notification.
 
+import albedo/harness/sdk/accounts
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/text_scalars
@@ -273,8 +274,9 @@ pub fn order(
 
 /// Remember an identity for subsequent ordering in this calling process,
 /// scoped by provider store and session. This does not edit saved selection.
-@external(erlang, "albedo_key_accounts", "remember")
-pub fn remember(scope: String, session: String, identity: String) -> Nil
+pub fn remember(scope: String, session: String, identity: String) -> Nil {
+  accounts.remember(scope, session, identity)
+}
 
 /// Whether this snapshot carries the saved `selected: true` flag.
 pub fn selected(account: Stored(a)) -> Bool {

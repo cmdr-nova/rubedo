@@ -12,6 +12,7 @@
 
 import albedo/clock
 import albedo/harness/sdk/http
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -314,7 +315,13 @@ fn request(
 /// `url` without trailing slashes.
 fn trim(url: String) -> String {
   case string.ends_with(url, "/") {
-    True -> trim(string.drop_end(url, 1))
+    True -> {
+      let bytes = <<url:utf8>>
+      let assert Ok(prefix) =
+        bit_array.slice(bytes, 0, bit_array.byte_size(bytes) - 1)
+      let assert Ok(prefix) = bit_array.to_string(prefix)
+      trim(prefix)
+    }
     False -> url
   }
 }
