@@ -6,6 +6,7 @@ import albedo/daemon/migrations/image_store
 import albedo/harness/runtime
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/image
+import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/store
@@ -35,9 +36,6 @@ fn old_fingerprint(source: String, text: String, data: String) -> String
 
 @external(erlang, "albedo_compaction", "fingerprint")
 fn fingerprint(value: a) -> String
-
-@external(erlang, "albedo_sdk_image", "legacy_fingerprint")
-fn legacy_fingerprint(value: a) -> Result(String, Nil)
 
 fn test_image() -> types.Image {
   let assert Ok(value) = image.validate("image/png", png, 2, 3, 45)
@@ -256,7 +254,7 @@ pub fn fingerprints_ignore_where_a_payload_lives_test() -> Nil {
 
   fingerprint(#("source", stored))
   |> should.equal(fingerprint(#("source", inline)))
-  legacy_fingerprint(#("source", stored))
+  image_codec.legacy_fingerprint(#("source", stored))
   |> should.equal(Ok(old_fingerprint("source", "look", png)))
   cleanup(path)
 }

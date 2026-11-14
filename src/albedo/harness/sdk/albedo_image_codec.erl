@@ -58,7 +58,8 @@ stored(Hash, Size, Read) -> {stored_data, Hash, Size, fun() -> Read(Hash) end}.
 hash(Data) -> binary:encode_hex(crypto:hash(sha256, Data), lowercase).
 
 %% A decoded row's images with their readers attached; packed refs that fail
-%% the shape check make the row invalid.
+%% the shape check make the row invalid. load/2 answers a Gleam result, for
+%% image_codec.load_all.
 attach({user_image, Text, Images}, Read) ->
     case results([load(Image, Read) || Image <- Images]) of
         {ok, Loaded} -> {ok, {user_image, Text, Loaded}};
@@ -92,10 +93,10 @@ load({image, Mime, Data, W, H, Bytes}, _) when
 ->
     case 'albedo@harness@sdk@image':valid_payload(Mime, Data, W, H, Bytes) of
         true -> {ok, {image, Mime, {inline_data, Data}, W, H, Bytes}};
-        false -> error
+        false -> {error, nil}
     end;
 load(_, _) ->
-    error.
+    {error, nil}.
 
 %% The row form of an input: readers dropped, inline payloads in the legacy
 %% bare-binary shape so rows that were never externalized read as before.

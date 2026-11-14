@@ -4,6 +4,8 @@
 
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
+import gleam/list
+import gleam/result
 
 /// Pack an image into the historical foreign row format without storing it.
 /// Use `load_all` to validate packed values read back from storage.
@@ -13,15 +15,31 @@ pub fn pack(image: types.Image) -> Dynamic
 /// Validate and decode every packed image, failing the whole list on malformed
 /// data. Stored payloads retain lazy readers that call `read` with the blob key
 /// when consumed; decoding does not read those payloads.
-@external(erlang, "albedo_sdk_image", "load_all")
 pub fn load_all(
   images: List(Dynamic),
   read: fn(String) -> Result(String, Nil),
-) -> Result(List(types.Image), Nil)
+) -> Result(List(types.Image), Nil) {
+  list.try_map(images, load(_, read))
+}
 
 /// Historical compaction fingerprint, reading stored payloads when necessary.
-@external(erlang, "albedo_sdk_image", "legacy_fingerprint")
-pub fn legacy_fingerprint(value: a) -> Result(String, Nil)
+pub fn legacy_fingerprint(value: a) -> Result(String, Nil) {
+  legacy(value) |> result.map(term_hash)
+}
+
+@external(erlang, "albedo_image_codec", "load")
+fn load(
+  image: Dynamic,
+  read: fn(String) -> Result(String, Nil),
+) -> Result(types.Image, Nil)
+
+/// The term with every stored payload read back inline, as rows held images
+/// before payloads moved to the image table.
+@external(erlang, "albedo_image_codec", "legacy")
+fn legacy(value: a) -> Result(Dynamic, Nil)
+
+@external(erlang, "albedo_compaction", "term_hash")
+fn term_hash(term: Dynamic) -> String
 
 /// Append the historical unavailable-image notice to the supplied text.
 pub fn elision_marker(text: String) -> String {

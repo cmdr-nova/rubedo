@@ -64,7 +64,7 @@ unpack_fit(Bytes, Read) ->
         {1, {image_fit, {user, Note}, Source, Image}} when is_binary(Note), is_binary(Source) ->
             case albedo_image_codec:load(Image, Read) of
                 {ok, Loaded} -> {ok, {image_fit, Note, Source, Loaded}};
-                error -> {error, nil}
+                {error, nil} -> {error, nil}
             end;
         _ ->
             {error, nil}

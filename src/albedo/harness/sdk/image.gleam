@@ -1,5 +1,7 @@
 import albedo/openai_api/types
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/int
 import gleam/result
 import gleam/string
@@ -216,8 +218,13 @@ fn png_ends(chunks: BitArray) -> Bool {
   }
 }
 
-@external(erlang, "albedo_sdk_image", "jpeg_ends")
-fn jpeg_ends(bytes: BitArray) -> Bool
+/// JPEG entropy data stuffs 0xFF, so it cannot forge this end marker.
+fn jpeg_ends(bytes: BitArray) -> Bool {
+  binary_match(bytes, <<0xFF, 0xD9>>) != atom.to_dynamic(atom.create("nomatch"))
+}
+
+@external(erlang, "binary", "match")
+fn binary_match(subject: BitArray, pattern: BitArray) -> Dynamic
 
 fn jpeg(bytes: BitArray) -> Result(#(String, Int, Int, BitArray), Nil) {
   case bytes {

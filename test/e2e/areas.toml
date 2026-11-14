@@ -556,12 +556,6 @@
   "kernel_state_test.py",
   "compaction_test.py",
 ]
-"src/albedo/harness/sdk/albedo_sdk_image.erl" = [
-  "imagegen_test.py",
-  "image_limits_test.py",
-  "kernel_state_test.py",
-  "compaction_test.py",
-]
 "src/albedo/harness/sdk/images.gleam" = [
   "imagegen_test.py",
   "image_limits_test.py",
@@ -720,7 +714,6 @@
 ]
 "src/albedo/harness/sdk/term.gleam" = ["model_catalogs_test.py"]
 "src/albedo/harness/sdk/text.gleam" = ["antigravity_test.py"]
-"src/albedo/harness/sdk/albedo_sdk_text.erl" = ["antigravity_test.py"]
 "src/albedo/harness/sdk/bytes.gleam" = ["bedrock_effort_catalog_test.py"]
 "src/albedo/harness/location.gleam" = [
   "links_test.py",
