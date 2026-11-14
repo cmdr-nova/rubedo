@@ -159,6 +159,30 @@ fn insert_at(
   )
 }
 
+/// Put `submission`, a person's edited message, in place of the one waiting
+/// under its id; False when that one was read or dropped meanwhile.
+pub fn replace(
+  db: store.Store,
+  session: String,
+  submission: Submission,
+) -> Result(Bool, String) {
+  use <- bool.guard(
+    !turn.bounded(submission),
+    Error("prompt or activation exceeds its bounded size"),
+  )
+  use id <- result.try(option.to_result(
+    submission.submission_id,
+    "the input has no inbox id",
+  ))
+  store.query(db, mail.replace_in(
+    _,
+    session,
+    id,
+    submission.display,
+    turn.encode(submission),
+  ))
+}
+
 /// `session`'s waiting rows as the queue's rules see them, leaving out
 /// `taken`, the rows its running turn holds. A closed session's letters and
 /// job notices are left out: it reads none of them.

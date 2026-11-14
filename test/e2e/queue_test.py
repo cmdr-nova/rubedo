@@ -4,10 +4,11 @@ reorder and drop it before the session takes it."""
 import base64
 import json
 import threading
+import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, operation_id, text
+from harness import Albedo, Provider, operation_id, python, text, wait_until
 from image_limits_test import png
 
 
@@ -44,6 +45,22 @@ class QueueTests(unittest.TestCase):
             f"/extensions/mail/sessions/{session}/queue{path}", body, method=method
         ) as response:
             return json.load(response)
+
+    def input_action(self, session, input_id, action, body=None, method="POST"):
+        with self.app.api(
+            f"/sessions/{session}/inputs/{input_id}/{action}", body, method=method
+        ) as response:
+            raw = response.read()
+            return json.loads(raw) if raw else None
+
+    def phase(self, session):
+        with self.app.api(f"/sessions/{session}?tail=0") as response:
+            return json.load(response)["status"]["phase"]
+
+    def said(self):
+        return [
+            json.dumps(record["request"]["input"]) for record in self.provider.requests
+        ]
 
     def test_waiting_inputs_are_listed_reordered_and_dropped(self):
         session = self.app.session()
@@ -140,6 +157,78 @@ class QueueTests(unittest.TestCase):
             # What a request repeats from history keeps its order.
             self.assertEqual(present, sorted(present))
         self.assertEqual(seen, list(range(70)))
+
+    def test_a_held_message_waits_for_its_edit_and_keeps_its_place(self):
+        def script(request):
+            if len(self.provider.requests) == 1:
+                self.started.set()
+                self.gate.wait(40)
+                return python("print('one more step')")
+            return text("done")
+
+        self.provider.script = script
+        session = self.app.session()
+        self.app.prompt(session, "hold the turn").close()
+        self.assertTrue(self.started.wait(10))
+        typo = self.put_input(
+            session, {"kind": "message", "text": "use the wrnog branch"}
+        )
+        behind = self.put_input(session, {"kind": "message", "text": "then push it"})
+        held = self.input_action(session, typo, "hold", {})
+        self.assertGreater(held["lease_ms"], 0)
+
+        # The next step and the end of the turn go without the held message,
+        # and without what waits behind it.
+        self.gate.set()
+        wait_until(
+            lambda: len(self.provider.requests) >= 2 and self.phase(session) == "idle",
+            20,
+            "the turn did not end",
+        )
+        time.sleep(0.5)
+        self.assertEqual(len(self.provider.requests), 2)
+        self.assertFalse(
+            any("wrnog" in said or "then push it" in said for said in self.said())
+        )
+        self.assertEqual(
+            [item["id"] for item in self.queue(session)["items"]], [typo, behind]
+        )
+
+        edited = self.input_action(
+            session, typo, "edit", {"kind": "message", "text": "use the right branch"}
+        )
+        self.assertEqual(edited["input"]["id"], typo)
+        self.app.idle(session)
+        said = self.said()
+        self.assertFalse(any("wrnog" in request for request in said))
+        later = next(request for request in said if "use the right branch" in request)
+        self.assertLess(
+            later.index("use the right branch"), later.index("then push it")
+        )
+        with self.app.api(f"/sessions/{session}/inputs/{typo}") as response:
+            self.assertEqual(json.load(response)["delivery"], "committed")
+
+        with self.assertRaises(urllib.error.HTTPError) as read:
+            self.input_action(
+                session, typo, "edit", {"kind": "message", "text": "too late"}
+            )
+        self.assertEqual(read.exception.code, 409)
+        self.assertEqual(json.load(read.exception)["code"], "input_not_waiting")
+
+    def test_a_released_hold_reads_the_message_as_it_was(self):
+        session = self.app.session()
+        self.app.prompt(session, "hold the turn").close()
+        self.assertTrue(self.started.wait(10))
+        waiting = self.put_input(session, {"kind": "message", "text": "as it was"})
+        self.input_action(session, waiting, "hold", {})
+        self.gate.set()
+        wait_until(lambda: self.phase(session) == "idle", 20, "the turn did not end")
+        time.sleep(0.5)
+        self.assertFalse(any("as it was" in said for said in self.said()))
+
+        self.assertIsNone(self.input_action(session, waiting, "hold", method="DELETE"))
+        self.app.idle(session)
+        self.assertTrue(any("as it was" in said for said in self.said()))
 
 
 if __name__ == "__main__":

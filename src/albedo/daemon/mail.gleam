@@ -747,6 +747,33 @@ pub fn drop_in(
   |> result.map(list.flatten)
 }
 
+/// Put a person's edited message in place of the one still waiting for
+/// `recipient` under `id`, in the caller's transaction; False when it was read
+/// or dropped meanwhile.
+pub fn replace_in(
+  connection: sqlight.Connection,
+  recipient: String,
+  id: String,
+  display: String,
+  payload: BitArray,
+) -> Result(Bool, String) {
+  store.rows(
+    connection,
+    "UPDATE mail SET body=?,display=?,payload=? WHERE id=? AND recipient=? AND kind='chat' AND "
+      <> waits
+      <> " RETURNING id",
+    [
+      sqlight.text(display),
+      sqlight.text(display),
+      sqlight.blob(payload),
+      sqlight.text(id),
+      sqlight.text(recipient),
+    ],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.map(fn(rows) { rows != [] })
+}
+
 /// Number `recipient`'s waiting rows in the order of `ids`, in the caller's
 /// transaction; waiting rows it leaves out keep their order after them.
 pub fn arrange_in(

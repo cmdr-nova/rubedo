@@ -43,6 +43,7 @@ import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import gleam/bit_array
+import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http.{Get, Patch}
@@ -802,6 +803,7 @@ pub fn input(
             input,
             id,
             input_id,
+            input_id,
           ))
           case input, token {
             // The lease is checked again inside the session actor, at the
@@ -840,6 +842,9 @@ pub fn input(
   http_api.answer(outcome)
 }
 
+/// The submission `input` makes. Pasted text and attached files are saved
+/// under `files_key`: the input's id, or a fresh key for an edit, so an edit
+/// never rewrites a file the version already read points to.
 fn prepare_input(
   config: Config,
   host: runtime.Runtime,
@@ -847,6 +852,7 @@ fn prepare_input(
   input: http_api.Input,
   session_id: String,
   input_id: String,
+  files_key: String,
 ) -> Result(turn.Submission, String) {
   let client = case input {
     http_api.MessageInput(client_id: client, ..)
@@ -890,7 +896,7 @@ fn prepare_input(
         pasted,
         config.home,
         session_id,
-        input_id,
+        files_key,
       ))
       use expanded <- result.try(expand_skill_mentions(
         worker,
@@ -902,7 +908,7 @@ fn prepare_input(
         checked,
         config.home,
         session_id,
-        input_id,
+        files_key,
       ))
       Ok(turn.Submission(
         text,
@@ -1197,6 +1203,106 @@ pub fn cancel(
     ))
   }
   http_api.answer(outcome)
+}
+
+/// `POST /sessions/{id}/inputs/{input_id}/hold`: hold a person's waiting
+/// message while they edit it, or renew the hold. Nothing queued from it on is
+/// read until the edit is saved or released, or the lease runs out unrenewed.
+pub fn hold(
+  registry: Subject(Message),
+  id: String,
+  input_id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.empty_body(req))
+    use worker <- result.try(waiting_input(registry, id, input_id, req))
+    use _ <- result.try(
+      session.hold_input(worker, input_id) |> result.map_error(http_api.failure),
+    )
+    Ok(http_api.reply(
+      200,
+      json.object([#("lease_ms", json.int(session.hold_ms))]),
+    ))
+  }
+  http_api.answer(outcome)
+}
+
+/// `DELETE /sessions/{id}/inputs/{input_id}/hold`: the message is read as it
+/// is, in its place in the queue.
+pub fn release(
+  registry: Subject(Message),
+  id: String,
+  input_id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use worker <- result.try(waiting_input(registry, id, input_id, req))
+    use _ <- result.try(
+      session.release_input(worker, input_id)
+      |> result.map_error(http_api.failure),
+    )
+    Ok(response.new(204) |> response.set_body(mist.Bytes(bytes_tree.new())))
+  }
+  http_api.answer(outcome)
+}
+
+/// `POST /sessions/{id}/inputs/{input_id}/edit`: a message body put in place
+/// of the person's message still waiting under `input_id`, which keeps its id
+/// and its place in the queue and is no longer held.
+pub fn edit(
+  config: Config,
+  registry: Subject(Message),
+  id: String,
+  input_id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use input <- result.try(http_api.input(req))
+    use _ <- result.try(case input {
+      http_api.MessageInput(..) -> Ok(Nil)
+      _ -> Error(http_api.failure("input_not_editable"))
+    })
+    use worker <- result.try(waiting_input(registry, id, input_id, req))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(http_api.failure),
+    )
+    use submission <- result.try(
+      prepare_input(
+        config,
+        host,
+        worker,
+        input,
+        id,
+        input_id,
+        input_id <> "-" <> mail.new_id(),
+      )
+      |> result.map_error(http_api.failure),
+    )
+    use _ <- result.try(
+      session.edit_input(worker, submission)
+      |> result.map_error(http_api.failure),
+    )
+    use edited <- result.try(input_outcome(runtime.ledger(host), id, input_id))
+    Ok(http_api.reply(200, json.object([#("input", http_wire.input(edited))])))
+  }
+  http_api.answer(outcome)
+}
+
+/// The session holding `input_id`, an input it accepted; whether the input
+/// still waits is the session's to say.
+fn waiting_input(
+  registry: Subject(Message),
+  id: String,
+  input_id: String,
+  req: request.Request(BitArray),
+) -> Result(session.Session, http_api.Failure) {
+  use _ <- result.try(http_api.json_parameters(req, []))
+  use host <- result.try(
+    registry.host(registry) |> result.map_error(http_api.failure),
+  )
+  use _ <- result.try(input_outcome(runtime.ledger(host), id, input_id))
+  registry.lookup(registry, id) |> result.map_error(http_api.failure)
 }
 
 pub fn interrupt(

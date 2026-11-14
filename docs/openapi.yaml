@@ -2818,6 +2818,152 @@ paths:
             schema:
               $ref: '#/components/schemas/EmptyRequest'
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+  /sessions/{session_id}/inputs/{input_id}/hold:
+    post:
+      operationId: holdInput
+      summary: Hold a waiting message while it is edited
+      tags:
+        - sessions
+      responses:
+        '200':
+          description: Held until the lease runs out, unless asked again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InputHold'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Holds a person's typed message that still waits in the session's queue,
+        or renews the hold. Neither it nor anything queued after it is read
+        until the edit is saved, the hold is released, or lease_ms pass without
+        another hold. 409 input_not_waiting once the session read the message or
+        it was cancelled; 409 input_not_editable for any other input.
+      parameters:
+        - name: input_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyRequest'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+    delete:
+      operationId: releaseInput
+      summary: Let a held message be read as it is
+      tags:
+        - sessions
+      responses:
+        '204':
+          description: Released; the message keeps its place in the queue.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description: Idempotent. A message that was never held is unaffected.
+      parameters:
+        - name: input_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+  /sessions/{session_id}/inputs/{input_id}/edit:
+    post:
+      operationId: editInput
+      summary: Put an edited message in place of a waiting one
+      tags:
+        - sessions
+      responses:
+        '200':
+          description: The message as it now waits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InputEdit'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Replaces a person's typed message that still waits, keeping its id and
+        its place in the queue, and releases any hold on it. 409
+        input_not_waiting once the session read it or it was cancelled.
+      parameters:
+        - name: input_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInputRequest'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
   /sessions/{session_id}/interrupt:
     post:
       operationId: interruptSession
@@ -12117,6 +12263,22 @@ components:
           type: string
           maxLength: 512
       required: [kind, command_id, arguments]
+      additionalProperties: false
+    InputHold:
+      type: object
+      properties:
+        lease_ms:
+          type: integer
+          minimum: 1
+          description: How long the hold lasts unless the message is held again.
+      required: [lease_ms]
+      additionalProperties: false
+    InputEdit:
+      type: object
+      properties:
+        input:
+          $ref: '#/components/schemas/Input'
+      required: [input]
       additionalProperties: false
     InputRequest:
       oneOf:

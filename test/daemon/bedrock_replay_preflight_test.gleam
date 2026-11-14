@@ -24,6 +24,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import gleam/dict
 import gleam/erlang/process
 import gleam/json
 import gleam/list
@@ -196,6 +197,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     blocked_until: 0,
     blocking: None,
     holding_failure: False,
+    held: dict.new(),
     generation: "fixture",
     tool_progress: tool_progress.new(),
     progress_timer_token: 0,

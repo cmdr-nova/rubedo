@@ -469,7 +469,9 @@ fn routed(
   req: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
   let limit = case req.method, request.path_segments(req) {
-    Put, ["sessions", _, "inputs", _] -> http_api.input_body_limit
+    Put, ["sessions", _, "inputs", _]
+    | Post, ["sessions", _, "inputs", _, "edit"]
+    -> http_api.input_body_limit
     Put, ["transfers", _, "import"] -> http_transfers.manifest_limit
     Put, ["transfers", _, "import", "segments", _] -> http_transfers.chunk_limit
     _, _ -> http_api.ordinary_body_limit
@@ -789,6 +791,12 @@ fn daemon_route(
       http_sessions.input_read(registry, id, input_id, req)
     Post, ["sessions", id, "inputs", input_id, "cancel"] ->
       http_sessions.cancel(registry, id, input_id, req)
+    Post, ["sessions", id, "inputs", input_id, "hold"] ->
+      http_sessions.hold(registry, id, input_id, req)
+    Delete, ["sessions", id, "inputs", input_id, "hold"] ->
+      http_sessions.release(registry, id, input_id, req)
+    Post, ["sessions", id, "inputs", input_id, "edit"] ->
+      http_sessions.edit(config, registry, id, input_id, req)
     Post, ["sessions", id, "interrupt"] ->
       http_sessions.interrupt(registry, id, req)
     Put, ["sessions", id, "acp-attachment"] ->
@@ -1045,6 +1053,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["sessions", _, "shell-commands", _, "output"] -> Some("GET")
     ["sessions", _, "shell-commands", _, "stop"] -> Some("POST")
     ["sessions", _, "inputs", _] -> Some("GET, PUT")
+    ["sessions", _, "inputs", _, "hold"] -> Some("POST, DELETE")
     ["sessions", _, "visits", _] -> Some("PUT")
     ["sessions", _, "history"]
     | ["sessions", _, "history", _]
@@ -1059,6 +1068,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["hosts", _, "probe"]
     | ["sessions", _, "interrupt"]
     | ["sessions", _, "inputs", _, "cancel"]
+    | ["sessions", _, "inputs", _, "edit"]
     | ["sessions", _, "reload"]
     | ["sessions", _, "kernel", "upgrade"]
     | ["sessions", _, "kernel", "restart"]

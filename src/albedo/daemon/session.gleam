@@ -66,6 +66,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/ssh
 import albedo/openai_api/types
 import gleam/bool
+import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -279,6 +280,13 @@ pub type Message {
   Abort(String)
   DropQueued(List(String), Subject(Result(List(String), String)))
   ArrangeQueue(List(String), Subject(Result(Nil, String)))
+  /// Hold a person's waiting message while they edit it, or renew the hold.
+  HoldInput(String, Subject(Result(Nil, String)))
+  /// The hold on this input reached this deadline without a renewal.
+  HoldLapsed(String, Int)
+  ReleaseInput(String, Subject(Nil))
+  /// Put an edited message in place of the waiting one under its id.
+  EditInput(Submission, Subject(Result(Nil, String)))
   CancelInput(
     String,
     Option(acp.Digest),
@@ -667,6 +675,7 @@ pub fn start(
         blocked_until: 0,
         blocking: None,
         holding_failure: False,
+        held: dict.new(),
         generation: generation,
         tool_progress: tool_progress_state.new(),
         progress_timer_token: 0,
@@ -746,6 +755,36 @@ pub fn arrange_queue(
   ids: List(String),
 ) -> Result(Nil, String) {
   actor_call.try_call(session, 15_000, ArrangeQueue(ids, _))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
+}
+
+/// Hold `input_id`, a person's message still waiting, while they edit it:
+/// neither it nor what waits behind it is read until the edit is saved, the
+/// hold is released, or `hold_ms` pass without asking again.
+pub fn hold_input(session: Session, input_id: String) -> Result(Nil, String) {
+  actor_call.try_call(session, 15_000, HoldInput(input_id, _))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
+}
+
+/// Let a held input be read again as it is.
+pub fn release_input(
+  session: Session,
+  input_id: String,
+) -> Result(Nil, String) {
+  actor_call.try_call(session, 15_000, ReleaseInput(input_id, _))
+  |> result.replace_error("the session did not answer")
+}
+
+/// Put `submission` in place of the person's message still waiting under its
+/// id, and release any hold on it. Errors with `input_not_waiting` once the
+/// session read it or it was cancelled.
+pub fn edit_input(
+  session: Session,
+  submission: Submission,
+) -> Result(Nil, String) {
+  actor_call.try_call(session, 15_000, EditInput(submission, _))
   |> result.replace_error("the session did not answer")
   |> result.flatten
 }
@@ -1720,6 +1759,9 @@ fn handle(
     | ReadCommands(..)
     | Interrupt(..)
     | CancelInput(..)
+    | HoldInput(..)
+    | ReleaseInput(..)
+    | EditInput(..)
     | Read(..)
     | ReadContext(..)
     | ChangeModel(..)
@@ -2023,6 +2065,21 @@ fn handle(
     ArrangeQueue(ids, reply) -> {
       let #(state, arranged) = arrange_queue_in(state, ids)
       answer(state, reply, arranged)
+    }
+    HoldInput(id, reply) -> {
+      let #(state, held) = hold_input_in(state, id)
+      answer(state, reply, held)
+    }
+    HoldLapsed(id, deadline) ->
+      case dict.get(state.held, id) {
+        Ok(held) if held == deadline ->
+          actor.continue(release_input_in(state, id))
+        _ -> actor.continue(state)
+      }
+    ReleaseInput(id, reply) -> answer(release_input_in(state, id), reply, Nil)
+    EditInput(submission, reply) -> {
+      let #(state, edited) = edit_input_in(state, submission)
+      answer(state, reply, edited)
     }
     ReadCommands(reply) -> {
       let host = state.host
@@ -6225,6 +6282,9 @@ fn queued(state: State) -> Result(List(turn.Queued), String) {
     turn.letters(state.active_submissions),
     family_closed(state) == Ok(True),
   )
+  |> result.map(
+    list.take_while(_, fn(row) { !dict.has_key(state.held, row.id) }),
+  )
 }
 
 /// Someone stored or withdrew a row in this session's inbox: clients read the
@@ -6324,6 +6384,74 @@ fn drop_queued_in(
         |> session_state.announce,
       Ok(dropped),
     )
+  }
+}
+
+/// How long a hold on a person's waiting message lasts unless they ask again.
+pub const hold_ms = 30_000
+
+fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, String)) {
+  case waiting_message(state, id) {
+    Error(reason) -> #(state, Error(reason))
+    Ok(Nil) -> {
+      let deadline = clock.monotonic_ms() + hold_ms
+      let _ = clock.send_after(state.self, hold_ms, HoldLapsed(id, deadline))
+      #(
+        session_state.State(
+          ..state,
+          held: dict.insert(state.held, id, deadline),
+        )
+          |> session_state.queue_changed,
+        Ok(Nil),
+      )
+    }
+  }
+}
+
+fn release_input_in(state: State, id: String) -> State {
+  session_state.State(..state, held: dict.delete(state.held, id))
+  |> inbox_changed
+}
+
+fn edit_input_in(
+  state: State,
+  submission: Submission,
+) -> #(State, Result(Nil, String)) {
+  let id = option.unwrap(submission.submission_id, "")
+  let edited = {
+    use _ <- result.try(waiting_message(state, id))
+    use replaced <- result.try(inbox.replace(
+      runtime.ledger(state.host),
+      state.info.id,
+      submission,
+    ))
+    case replaced {
+      True -> Ok(Nil)
+      False -> Error("input_not_waiting")
+    }
+  }
+  case edited {
+    // A hold the edit could not use stays until it is released or lapses.
+    Error(reason)
+      if reason != "input_not_waiting" && reason != "input_not_editable"
+    -> #(state, edited)
+    _ -> #(release_input_in(state, id), edited)
+  }
+}
+
+/// Whether `id` is a person's typed message still waiting in this session's
+/// inbox, one its running turn has not taken.
+fn waiting_message(state: State, id: String) -> Result(Nil, String) {
+  use rows <- result.try(inbox.waiting(
+    runtime.ledger(state.host),
+    state.info.id,
+    turn.letters(state.active_submissions),
+    False,
+  ))
+  case list.find(rows, fn(row) { row.id == id }) {
+    Ok(turn.Queued(kind: mail_value.Input(mail_value.Typed), ..)) -> Ok(Nil)
+    Ok(_) -> Error("input_not_editable")
+    Error(_) -> Error("input_not_waiting")
   }
 }
 

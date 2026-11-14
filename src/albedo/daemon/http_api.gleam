@@ -1133,6 +1133,14 @@ pub fn failure(code: String) -> Failure {
     "file attachments require a local workspace" ->
       Failure(400, "attachment_workspace_unsupported", code)
     "message is empty" -> Failure(400, "message_empty", code)
+    "input_not_waiting" ->
+      Failure(
+        409,
+        code,
+        "the session already read this input, or it was cancelled",
+      )
+    "input_not_editable" ->
+      Failure(409, code, "only a person's typed message can be held or edited")
     "configuration_changed" | "family_changed" ->
       Failure(412, code, "observed configuration or family changed")
     "daemon is shutting down" ->

@@ -1700,6 +1700,18 @@ type InputDecision struct {
 	Kind  string `json:"kind"`
 }
 
+// InputEdit defines model for InputEdit.
+type InputEdit struct {
+	// Input Examples: {"acceptance_order":1,"accepted_at":"2026-10-02T14:00:00Z","admission":"accepted","blocking_reason":null,"client_id":"draft-1","delivery":"pending","http_status":202,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":null,"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null}
+	Input Input `json:"input"`
+}
+
+// InputHold defines model for InputHold.
+type InputHold struct {
+	// LeaseMs How long the hold lasts unless the message is held again.
+	LeaseMs int64 `json:"lease_ms"`
+}
+
 // InputRequest defines model for InputRequest.
 type InputRequest = json.RawMessage
 
@@ -5223,6 +5235,12 @@ type PutInputJSONRequestBody = InputRequest
 // CancelInputJSONRequestBody defines body for CancelInput for application/json ContentType.
 type CancelInputJSONRequestBody = EmptyRequest
 
+// EditInputJSONRequestBody defines body for EditInput for application/json ContentType.
+type EditInputJSONRequestBody = MessageInputRequest
+
+// HoldInputJSONRequestBody defines body for HoldInput for application/json ContentType.
+type HoldInputJSONRequestBody = EmptyRequest
+
 // InterruptSessionJSONRequestBody defines body for InterruptSession for application/json ContentType.
 type InterruptSessionJSONRequestBody = InterruptRequest
 
@@ -6506,6 +6524,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/cancel (the `CancelInput` operationId).
 	CancelInput(ctx context.Context, sessionID ID, inputID ID, params *CancelInputParams, body CancelInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditInputWithBody Put an edited message in place of a waiting one
+	//
+	// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/edit (the `EditInput` operationId).
+	EditInputWithBody(ctx context.Context, sessionID ID, inputID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditInput Put an edited message in place of a waiting one
+	//
+	// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/edit (the `EditInput` operationId).
+	EditInput(ctx context.Context, sessionID ID, inputID ID, body EditInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseInput Let a held message be read as it is
+	//
+	// Idempotent. A message that was never held is unaffected.
+	//
+	// Corresponds with DELETE /sessions/{session_id}/inputs/{input_id}/hold (the `ReleaseInput` operationId).
+	ReleaseInput(ctx context.Context, sessionID ID, inputID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HoldInputWithBody Hold a waiting message while it is edited
+	//
+	// Holds a person's typed message that still waits in the session's queue, or renews the hold. Neither it nor anything queued after it is read until the edit is saved, the hold is released, or lease_ms pass without another hold. 409 input_not_waiting once the session read the message or it was cancelled; 409 input_not_editable for any other input.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/hold (the `HoldInput` operationId).
+	HoldInputWithBody(ctx context.Context, sessionID ID, inputID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HoldInput Hold a waiting message while it is edited
+	//
+	// Holds a person's typed message that still waits in the session's queue, or renews the hold. Neither it nor anything queued after it is read until the edit is saved, the hold is released, or lease_ms pass without another hold. 409 input_not_waiting once the session read the message or it was cancelled; 409 input_not_editable for any other input.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/hold (the `HoldInput` operationId).
+	HoldInput(ctx context.Context, sessionID ID, inputID ID, body HoldInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// InterruptSessionWithBody Interrupt a captured run and waiting prefix
 	//
@@ -9520,6 +9581,99 @@ func (c *Client) CancelInputWithBody(ctx context.Context, sessionID ID, inputID 
 // Corresponds with POST /sessions/{session_id}/inputs/{input_id}/cancel (the `CancelInput` operationId).
 func (c *Client) CancelInput(ctx context.Context, sessionID ID, inputID ID, params *CancelInputParams, body CancelInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCancelInputRequest(c.Server, sessionID, inputID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditInputWithBody Put an edited message in place of a waiting one
+//
+// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/edit (the `EditInput` operationId).
+func (c *Client) EditInputWithBody(ctx context.Context, sessionID ID, inputID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditInputRequestWithBody(c.Server, sessionID, inputID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditInput Put an edited message in place of a waiting one
+//
+// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/edit (the `EditInput` operationId).
+func (c *Client) EditInput(ctx context.Context, sessionID ID, inputID ID, body EditInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditInputRequest(c.Server, sessionID, inputID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseInput Let a held message be read as it is
+//
+// Idempotent. A message that was never held is unaffected.
+//
+// Corresponds with DELETE /sessions/{session_id}/inputs/{input_id}/hold (the `ReleaseInput` operationId).
+func (c *Client) ReleaseInput(ctx context.Context, sessionID ID, inputID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseInputRequest(c.Server, sessionID, inputID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HoldInputWithBody Hold a waiting message while it is edited
+//
+// Holds a person's typed message that still waits in the session's queue, or renews the hold. Neither it nor anything queued after it is read until the edit is saved, the hold is released, or lease_ms pass without another hold. 409 input_not_waiting once the session read the message or it was cancelled; 409 input_not_editable for any other input.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/hold (the `HoldInput` operationId).
+func (c *Client) HoldInputWithBody(ctx context.Context, sessionID ID, inputID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHoldInputRequestWithBody(c.Server, sessionID, inputID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HoldInput Hold a waiting message while it is edited
+//
+// Holds a person's typed message that still waits in the session's queue, or renews the hold. Neither it nor anything queued after it is read until the edit is saved, the hold is released, or lease_ms pass without another hold. 409 input_not_waiting once the session read the message or it was cancelled; 409 input_not_editable for any other input.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sessions/{session_id}/inputs/{input_id}/hold (the `HoldInput` operationId).
+func (c *Client) HoldInput(ctx context.Context, sessionID ID, inputID ID, body HoldInputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHoldInputRequest(c.Server, sessionID, inputID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16503,6 +16657,155 @@ func NewCancelInputRequestWithBody(server string, sessionID ID, inputID ID, para
 		}
 
 	}
+
+	return req, nil
+}
+
+// NewEditInputRequest calls the generic EditInput builder with application/json body
+func NewEditInputRequest(server string, sessionID ID, inputID ID, body EditInputJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEditInputRequestWithBody(server, sessionID, inputID, "application/json", bodyReader)
+}
+
+// NewEditInputRequestWithBody constructs an http.Request for the EditInput method, with any body, and a specified content type
+func NewEditInputRequestWithBody(server string, sessionID ID, inputID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "input_id", inputID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/inputs/%s/edit", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewReleaseInputRequest constructs an http.Request for the ReleaseInput method
+func NewReleaseInputRequest(server string, sessionID ID, inputID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "input_id", inputID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/inputs/%s/hold", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewHoldInputRequest calls the generic HoldInput builder with application/json body
+func NewHoldInputRequest(server string, sessionID ID, inputID ID, body HoldInputJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewHoldInputRequestWithBody(server, sessionID, inputID, "application/json", bodyReader)
+}
+
+// NewHoldInputRequestWithBody constructs an http.Request for the HoldInput method, with any body, and a specified content type
+func NewHoldInputRequestWithBody(server string, sessionID ID, inputID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "input_id", inputID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/inputs/%s/hold", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
