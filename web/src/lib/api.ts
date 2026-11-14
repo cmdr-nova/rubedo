@@ -787,7 +787,7 @@ export function knownHosts(): Promise<components['schemas']['Host'][]> {
 /** A provider profile: an account and endpoint, with the model and effort a new session starts on. */
 export type Profile = Pick<
   components['schemas']['ProviderProfile'],
-  'extension' | 'model' | 'effort'
+  'extension' | 'endpoint' | 'model' | 'effort'
 > & { id: string };
 
 export async function profiles(): Promise<{

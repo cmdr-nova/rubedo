@@ -12,6 +12,7 @@
   } from './format';
   import EffortBar from './EffortBar.svelte';
   import SearchCard from './SearchCard.svelte';
+  import ProviderIcon, { iconFor } from './settings/ProviderIcon.svelte';
 
   // Unified provider + model selector with TUI-style fuzzy search across
   // provider names and model ids, character match highlights, ranking within
@@ -289,6 +290,12 @@
   {:else}
     {#each groups as group (group.profile.id)}
       <div class="group-head">
+        <ProviderIcon
+          name={iconFor(group.profile)}
+          label={group.profile.id}
+          size={14}
+          bare
+        />
         <span>{group.profile.id}</span>
         <span class="count">{group.items.length}</span>
       </div>

@@ -85,11 +85,12 @@
     name,
     label,
     size = 20,
-  }: { name: string; label: string; size?: number } = $props();
+    bare = false,
+  }: { name: string; label: string; size?: number; bare?: boolean } = $props();
   const svg = $derived(icons.get(name));
 </script>
 
-<span class="icon" style:--size={`${size}px`} aria-hidden="true">
+<span class="icon" class:bare style:--size={`${size}px`} aria-hidden="true">
   {#if svg}<span class="mark" use:mark={svg}></span>{:else}<span class="initial"
       >{label.trim().charAt(0).toUpperCase()}</span
     >{/if}
@@ -105,6 +106,13 @@
     border-radius: 8px;
     background: var(--field);
     color: var(--text);
+  }
+  .icon.bare {
+    width: var(--size);
+    height: var(--size);
+    border-radius: 0;
+    background: none;
+    color: inherit;
   }
   .mark {
     display: contents;

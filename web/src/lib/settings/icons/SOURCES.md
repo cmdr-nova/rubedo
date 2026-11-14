@@ -1,8 +1,9 @@
 # Provider icons
 
-Monochrome brand marks for the login settings page (`ProviderIcon.svelte`),
-drawn in `currentColor`. Each file is the upstream SVG with its `<title>`,
-`width`/`height` and `style` attributes removed; path data is unchanged.
+Monochrome brand marks for provider settings and model selection
+(`ProviderIcon.svelte`), drawn in `currentColor`. Each file is the upstream SVG
+with its `<title>`, `width`/`height` and `style` attributes removed; path data
+is unchanged.
 
 | file            | upstream                                                                        |
 | --------------- | ------------------------------------------------------------------------------- |

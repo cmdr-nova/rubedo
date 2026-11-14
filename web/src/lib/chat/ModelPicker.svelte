@@ -7,6 +7,7 @@
   import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
+  import ProviderIcon, { iconFor } from '../settings/ProviderIcon.svelte';
   import {
     acquireModelChoice,
     type ModelChoiceBinding,
@@ -88,6 +89,7 @@
     profile: string;
     byModel: Map<string, Model>;
     profileEffort: string | null;
+    icon: string;
     revision: string;
   } | null>(null);
 
@@ -103,12 +105,13 @@
     Promise.all([models(prof), profiles()])
       .then(([list, found]) => {
         if (controller.signal.aborted) return;
+        const provider = found.profiles.find((p) => p.id === prof);
         modelEfforts = {
+          icon: provider ? iconFor(provider) : '',
           profile: prof,
           revision,
           byModel: new Map(list.map((m) => [m.id, m])),
-          profileEffort:
-            found.profiles.find((p) => p.id === prof)?.effort ?? null,
+          profileEffort: provider?.effort ?? null,
         };
       })
       .catch(() => {});
@@ -263,6 +266,17 @@
   }
 </script>
 
+{#snippet providerMark()}
+  {#if modelEfforts?.profile === shownProfile && modelEfforts.icon}
+    <ProviderIcon
+      name={modelEfforts.icon}
+      label={shownProfile ?? ''}
+      size={14}
+      bare
+    />
+  {/if}
+{/snippet}
+
 {#snippet fastIndicator()}
   {#if session.fast}
     <span class="fast-indicator" title="Fast mode on" aria-hidden="true">
@@ -393,6 +407,7 @@
           onclick={show}
         >
           <span class="mp-left">
+            {@render providerMark()}
             <span class="mp-name">{modelLabel}</span>
             {@render fastIndicator()}
             {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator"
@@ -443,6 +458,7 @@
       aria-label={label}
       onclick={show}
     >
+      {@render providerMark()}
       <span class="name">{modelLabel}</span>
       {@render fastIndicator()}
       {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator"
