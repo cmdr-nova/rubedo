@@ -81,11 +81,43 @@ retry an interrupted, cancelled, or uncertain call, and do not change drivers as
 a fallback. Re-running the Python expression creates a new call identity and can
 submit another request. The admission map is not durable idempotency.
 
-[`albedo_imagegen_calls`](../src/albedo/harness/extensions/imagegen/albedo_imagegen_calls.erl)
-owns bounded admission and cancellable workers. The kernel's existing
+[`imagegen/calls`](../src/albedo/harness/extensions/imagegen/calls.gleam) owns
+bounded admission and cancellable workers. The kernel's existing
 [host-call ledger](kernel.md#session-layer) owns replay decisions across
 reattachment. A worker ending locally cannot undo an already submitted upstream
 generation.
+
+The extension's `StartupPlugin` starts one admission for the daemon's store and
+returns the `OwnedManagedPlugin` whose `imagegen` routes close over that opaque
+`calls.Admission`. Nothing finds the admission by name. Closing the store stops
+it. Each prepared composition takes a `calls.Lease` on its session, which the
+runtime adopts and closes with the composition.
+
+`imagegen.begin` admits a call ID for the calling session and parks a
+coordinator for it. The admission holds at most eight calls for one session and
+512 in total across the daemon. A begin for a session that no lease holds is
+refused. A parked coordinator gives up its slot after one minute.
+`imagegen.generate` claims the parked coordinator once as an opaque `calls.Call`
+and runs the driver in that coordinator's linked worker. A missing, repeated,
+cancelled, or expired begin is refused, and the call must not be replayed. The
+caller, the coordinator, or the admission ending stops the worker and reports an
+uncertain outcome. A request has 600 seconds before the coordinator reports the
+deadline.
+
+A call belongs to its session, not to the composition that admitted it. An
+extension reload that keeps image generation prepares the replacement
+composition, and its lease, before it closes the previous one. A running call
+therefore survives the reload, including one awaited by a backgrounded cell.
+Cancellation through the replacement composition's routes reaches it.
+
+When a session's last lease ends, the admission stops that session's calls with
+the uncertain "admission owner ended" outcome. Closing that lease returns once
+their coordinators have stopped, waiting at most five seconds for each. Removing
+image generation from a session and deleting the session both end its last
+lease. Removing image generation also changes the kernel's Python modules, so
+that reload is refused while a cell is running and otherwise replaces the
+kernel. Stopping the daemon closes the store, which stops the admission, and
+every coordinator then stops its worker with the same outcome.
 
 Successful cancellation waits for the coordinator and request worker to stop
 before releasing their slot. It does not establish whether the upstream service

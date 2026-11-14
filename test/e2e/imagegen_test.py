@@ -643,6 +643,102 @@ with patch.object(imagegen, '_host', observed_host), patch.object(hook_module, '
         finally:
             self.service.release.set()
 
+    def background(self, prompt):
+        """Start a blocked generation in a cell that detaches, and return the
+        file its outcome is written to and the backgrounded cell's ID."""
+        self.app.restart(
+            prepare=lambda app: app.env.update(ALBEDO_CELL_BACKGROUND_SECONDS="0.5")
+        )
+        self.service.block = True
+        self.addCleanup(self.service.release.set)
+        outcome = self.app.workspace / "image-outcome.json"
+        self.code = f"""import pathlib
+try:
+    r = await imagegen.generate({prompt!r})
+    outcome = {{'path': str(r.path)}}
+except Exception as error:
+    outcome = {{'error': str(error)}}
+pathlib.Path({str(outcome)!r}).write_text(json.dumps(outcome))
+"""
+        self.pending_cell = True
+        self.app.prompt(self.session, "run image cell").close()
+        self.assertTrue(
+            self.service.started.wait(15), "image request never reached fixture"
+        )
+        self.app.idle(self.session)
+        tool = [
+            item
+            for item in self.app.history(self.session)["items"]
+            if item["kind"] == "tool_result"
+        ][-1]
+        result = next(
+            json.loads(part["value"])
+            for part in tool["content"]
+            if part["kind"] == "json" and part["field"] == "result"
+        )
+        self.assertEqual(result["status"], "backgrounded", result)
+        return outcome, result["cell_id"]
+
+    def outcome(self, path):
+        deadline = time.monotonic() + 30
+        while not path.exists():
+            if time.monotonic() > deadline:
+                self.fail("background image cell never recorded an outcome")
+            time.sleep(0.1)
+        return json.loads(path.read_text())
+
+    def test_running_generation_survives_a_reload_that_keeps_imagegen(self):
+        outcome, _ = self.background("survive reload")
+        self.reload()
+        self.assert_running(outcome)
+        self.service.release.set()
+        result = self.outcome(outcome)
+        self.assertIn("path", result, result)
+        self.assertTrue(Path(result["path"]).is_file())
+        self.assertEqual(len(self.service.requests), 1)
+
+    def test_cancelling_after_a_reload_reaches_the_running_generation(self):
+        outcome, cell_id = self.background("cancel after reload")
+        self.reload()
+        self.assert_running(outcome)
+        self.cell(f"print(await cells.cancel({cell_id!r}))")
+        # The fixture holds the request until released: a dropped socket can
+        # only come from the new routes' cancellation reaching the call.
+        self.assertTrue(
+            self.service.disconnected.wait(10),
+            "cancellation after reload left the upstream socket open",
+        )
+        self.assertEqual(len(self.service.requests), 1)
+        self.assertFalse(list(self.app.workspace.glob("output/imagegen/*.png")))
+
+    def assert_running(self, outcome):
+        """The generation still runs: a turn after the reload finishes while
+        the fixture holds its request, and the request's socket stays open."""
+        self.cell("print('after reload')")
+        if outcome.exists():
+            self.fail(f"reload ended the running generation: {outcome.read_text()}")
+        self.assertFalse(self.service.disconnected.is_set())
+
+    def test_disabling_imagegen_stops_a_generation_outliving_its_cell(self):
+        self.service.block = True
+        self.addCleanup(self.service.release.set)
+        # The task outlives its cell, so no running cell holds the kernel and
+        # the reload may replace it.
+        self.cell(
+            "image_task = asyncio.ensure_future(imagegen.generate('stop on disable'))"
+        )
+        self.assertTrue(
+            self.service.started.wait(15), "image request never reached fixture"
+        )
+        self.select_extensions({"imagegen": False})
+        self.reload()
+        self.assertTrue(
+            self.service.disconnected.wait(10),
+            "disabling imagegen left the upstream socket open",
+        )
+        self.assertEqual(len(self.service.requests), 1)
+        self.assertFalse(list(self.app.workspace.glob("output/imagegen/generated-*")))
+
     def test_cancel_while_awaiting_begin_removes_admission_and_temporary_file(self):
         output, _ = self.cell("""from unittest.mock import patch
 original_host = imagegen._host

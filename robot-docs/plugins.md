@@ -166,7 +166,9 @@ selection again after startup, so a returned tool, command, route, or Python
 module that clashes quarantines its extension. Declarations that need no started
 resource stay in the static plugin list. The
 [Discord extension](discord.md#bot-process) returns its routes, service, and
-transfer adapter this way.
+transfer adapter this way. The
+[image generation extension](imagegen.md#cancellation-and-recovery) returns the
+prepared contribution whose routes reach its call admission.
 
 ## Provider account and profile contributions
 

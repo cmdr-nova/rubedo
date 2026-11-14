@@ -1,6 +1,7 @@
 //// Shared image generation tools. Providers supply only the authenticated
 //// generation request; references, admission and publication stay shared.
 
+import albedo/harness/extensions/imagegen/calls
 import albedo/harness/sdk/digest
 
 import albedo/harness/sdk/extension
@@ -45,18 +46,54 @@ pub fn extension() -> extension.Extension {
     "Image generation and reference editing through an enabled provider driver",
     ["python"],
     [
-      extension.ToolPlugin(instructions, [], ["imagegen"], [
-        #("imagegen", handle),
-      ]),
+      extension.ToolPlugin(instructions, [], ["imagegen"], []),
+      extension.StartupPlugin(start),
     ],
     extension.no_initialise,
   )
+}
+
+/// One admission serves the daemon's store. Each prepared composition leases
+/// its session, so a call outlives a reload that keeps image generation, and
+/// the routes of any composition reach it. The session's last lease ending
+/// stops its calls.
+fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
+  use started <- result.try(
+    calls.start(store.owner(host.ledger))
+    |> result.replace_error("image generation admission did not start"),
+  )
+  let calls.Started(admission:, stop:) = started
+  use _ <- result.map(
+    store.stop_before_close(host.ledger, stop)
+    |> result.map_error(fn(reason) {
+      stop()
+      "image generation admission shutdown registration failed: " <> reason
+    }),
+  )
+  [
+    extension.StartedOwnedManaged(fn(preparation: extension.Preparation) {
+      use lease <- result.map(
+        calls.lease(admission, preparation.owner, preparation.session)
+        |> result.replace_error(
+          "image generation admission lease did not start",
+        ),
+      )
+      let managed =
+        extension.Managed(..extension.empty(), routes: [
+          #("imagegen", fn(context, method, args) {
+            handle(admission, context, method, args)
+          }),
+        ])
+      Some(extension.owned(managed, lease.adopt, lease.close))
+    }),
+  ]
 }
 
 const instructions =
   "await imagegen.providers() lists the active image generation drivers (name, label). await imagegen.references(after=0, limit=50) lists this session's uploaded/tool images, returning images (reference, seq, index, mime_type, width, height), next_after and has_more. Pages scan at most limit transcript rows, not images; continue even when images is empty and has_more is true. await imagegen.generate(prompt, references=None, transparent_background=False, output=None, provider=None) generates one image using the named driver, or the sole active driver when omitted. Multiple drivers require an explicit provider; none is ever tried as a fallback. References are up to five local PNG/JPEG/WebP paths or explicit transcript:<seq>:<index> references from this session. Returns path, mime_type, width, height, bytes, request_id, generation_id. Files are saved without overwriting existing paths, by default under output/imagegen/generated-<uuid>.png. Outputs are PNG up to 5 MiB; local input files are at most 5 MiB combined. Transcript references support up to five images of at most 5 MiB each. ImagegenError reports host/provider errors; local validation and saving raise normal Python exceptions. Preview separately with show_image(result.path), subject to the active model's image edge limit. Generation may consume quota or incur provider charges. Never automatically retry an uncertain, interrupted or cancelled generation: it may have completed upstream. Codex uses the ChatGPT subscription and never falls back to a paid API."
 
 fn handle(
+  admission: calls.Admission(json.Json),
   context: host.Context,
   method: String,
   args: Dynamic,
@@ -97,7 +134,7 @@ fn handle(
         decode.field("call_id", decode.string, decode.success),
         "call_id required",
       ))
-      use _ <- result.try(begin_call(context.session, call_id))
+      use _ <- result.try(calls.begin(admission, context.session, call_id))
       Ok(json.null())
     }
     "imagegen.cancel" -> {
@@ -106,7 +143,7 @@ fn handle(
         decode.field("call_id", decode.string, decode.success),
         "call_id required",
       ))
-      cancel(context.session, call_id)
+      calls.cancel(admission, context.session, call_id)
       Ok(json.null())
     }
     "imagegen.generate" -> {
@@ -115,9 +152,12 @@ fn handle(
         generate_decoder(),
         "invalid image generation arguments",
       ))
-      with_call(context.session, request.call_id, fn() {
-        generate(context, request)
-      })
+      use call <- result.try(calls.claim(
+        admission,
+        context.session,
+        request.call_id,
+      ))
+      calls.run(call, fn() { generate(context, request) })
     }
     _ -> Error("unknown host operation")
   }
@@ -311,7 +351,7 @@ fn generate(
     Error("at most five references are allowed"),
   )
   use <- bool.guard(
-    !valid_id(request.call_id),
+    !calls.valid_id(request.call_id),
     Error(
       "call_id must contain only ASCII letters, digits, hyphen or underscore (1..128 bytes)",
     ),
@@ -389,19 +429,3 @@ fn selected(
       )
   }
 }
-
-@external(erlang, "albedo_imagegen_calls", "begin_call")
-fn begin_call(session: String, call_id: String) -> Result(Nil, String)
-
-@external(erlang, "albedo_imagegen_calls", "with_call")
-fn with_call(
-  session: String,
-  call_id: String,
-  run: fn() -> Result(json.Json, String),
-) -> Result(json.Json, String)
-
-@external(erlang, "albedo_imagegen_calls", "cancel")
-fn cancel(session: String, call_id: String) -> Nil
-
-@external(erlang, "albedo_imagegen_calls", "valid_id")
-fn valid_id(id: String) -> Bool
