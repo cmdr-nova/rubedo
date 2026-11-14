@@ -40,7 +40,6 @@ import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
@@ -1123,6 +1122,13 @@ fn create_peer(
       selected_model,
     )
   use effort <- result.try(agent_effort(efforts, requested_effort))
+  use _ <- result.try(session_provider.validate_effort(
+    state.host,
+    state.config.home,
+    provider.name,
+    selected_model,
+    effort,
+  ))
   let info =
     session_info.Info(
       id: ids.random_hex(16),
@@ -1193,6 +1199,13 @@ fn create_child(
       selected_model,
     )
   use effort <- result.try(agent_effort(efforts, requested_effort))
+  use _ <- result.try(session_provider.validate_effort(
+    state.host,
+    state.config.home,
+    provider.name,
+    selected_model,
+    effort,
+  ))
   let info =
     session_info.Info(
       id: ids.random_hex(16),
@@ -1291,9 +1304,13 @@ fn agent_effort(
   requested: Option(String),
 ) -> Result(Option(String), String) {
   case requested {
-    None -> Ok(extension.default_effort(efforts))
+    None -> Ok(Some("inherit"))
     Some(effort) ->
-      case list.contains(efforts, effort) {
+      case
+        effort == "inherit"
+        || effort == "default"
+        || list.contains(efforts, effort)
+      {
         True -> Ok(Some(effort))
         False ->
           case efforts {
@@ -1861,15 +1878,24 @@ fn selected_effort(
     )
   case supplied {
     None -> {
-      use profile <- result.try(configuration.named(state.config.home, provider))
-      case profile.effort {
-        Some(level) ->
-          case list.contains(efforts, level) {
-            True -> Ok(Some(level))
-            False -> Error("saved profile effort is unsupported by this model")
-          }
-        _ -> Ok(extension.default_effort(efforts))
-      }
+      use _ <- result.try(session_provider.validate_effort(
+        state.host,
+        state.config.home,
+        provider,
+        model,
+        Some("inherit"),
+      ))
+      Ok(Some("inherit"))
+    }
+    Some("inherit") | Some("default") -> {
+      use _ <- result.try(session_provider.validate_effort(
+        state.host,
+        state.config.home,
+        provider,
+        model,
+        supplied,
+      ))
+      Ok(supplied)
     }
     Some(value) ->
       case list.contains(efforts, value) {

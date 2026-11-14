@@ -18,7 +18,7 @@ The typed
 decodes provider and model metadata and trims fetched catalogs to the fields
 lookup uses. The
 [native cache](../src/albedo/harness/extensions/models/albedo_models.erl) owns
-file revisions, isolated parsing, the persisted version-2 index, and publication
+file revisions, isolated parsing, the persisted version-3 index, and publication
 of the provider and model maps together. Legacy untrimmed files are rewritten on
 first parse while preserving their modification time. The catalog is external
 data, not a guarantee of a provider's current offerings.
@@ -37,6 +37,69 @@ When a model is missing, the
 infer low, medium, and high reasoning efforts from certain model names. That
 fallback does not supply catalog limits. A failed lookup otherwise returns no
 metadata.
+
+## Display names
+
+[`ModelInfo`](../src/albedo/harness/sdk/extension.gleam) carries an optional
+`display_name` separately from the request's model ID. The
+[model resource](../src/albedo/daemon/http_resources.gleam) returns it as
+`label`, falling back to the ID for absent or blank names. Names are
+presentation only; clients send the original ID when selecting or invoking a
+model.
+
+The Codex and Claude catalogs retain upstream `display_name`, and Antigravity
+retains its discovered name. The models.dev projection keeps each model's `name`
+through trimming and index reloads. Unattributed lookup uses a name only when
+the reported nonempty names agree. Older caches without names still work.
+
+## Reasoning defaults
+
+[`ModelInfo`](../src/albedo/harness/sdk/extension.gleam) stores supported
+reasoning levels and the optional `default_effort` separately. An ordered list
+of supported levels does not establish a provider default. The
+[model resource](../src/albedo/daemon/http_resources.gleam) exposes both facts
+to clients. A null default means that Albedo does not know the level.
+
+The [Codex catalog](../src/albedo/harness/extensions/codex/catalog.gleam)
+retains the backend's `default_reasoning_level` as `default_effort` in its
+cache. It accepts that default only when it is a supported requestable level.
+Old caches without the field remain readable. Other catalogs can leave the
+default unknown rather than guess from the model name or effort order.
+
+The [runtime resolver](../src/albedo/harness/runtime.gleam) converts saved
+reasoning choices before constructing the provider context:
+
+- `inherit` follows the profile's explicit effort when configured. Otherwise it
+  follows the model default.
+- `default` follows the model default even when the profile specifies a level.
+- A supported level such as `high` is an explicit override.
+
+Antigravity requires an Albedo-selected fallback tier; its catalog reports that
+tier with `default_effort_source` set to `albedo`. Provider-advertised defaults
+use `provider`. Conflicting Codex account defaults are left unknown.
+
+A known model default becomes the request's effort. An unknown default omits the
+effort control so the provider decides. The reserved choices do not reach
+provider request encoders. Catalog reads remain local and do not send inference
+requests. Clients must preserve the choice across model switches rather than
+replace it with their own preferred level.
+
+New sessions save `inherit` when effort is omitted or null. Existing saved
+levels remain explicit overrides. Existing null choices retain their legacy
+omission behavior. Codex's legacy null choice still sends `medium`, matching its
+earlier encoder. See
+[session settings](settings.md#session-configuration-and-catalog) for the
+persistence and validation owners.
+
+The clients annotate the actual default level in their reasoning menus. They
+show a provider-default entry only when its level is unknown. They display the
+effective level separately from its source: the profile, the model default, or
+an Albedo fallback. When a profile overrides effort, a separate advanced action
+switches between that profile and the model default. Normal model and reasoning
+selections affect only the current session. Saving profile defaults requires a
+separate explicit action. Do not expose `inherit` and `default` as competing
+effort levels. See the [terminal controls](tui.md#reasoning-controls) and
+[web controls](web.md#reasoning-controls).
 
 ## Model lists
 

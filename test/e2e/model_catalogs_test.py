@@ -365,6 +365,7 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         self.catalog_mtime = 1_700_000_000
         catalog["openai"]["name"] = "OpenAI"
         catalog["openai"]["models"]["shared-model"]["cost"] = {"input": 10}
+        catalog["openai"]["models"]["shared-model"]["name"] = "Shared Model"
 
         def prepare(app):
             (app.home / "models.json").write_text(json.dumps(catalog))
@@ -387,6 +388,7 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         gateway = "https://gateway.example/v1"
         [shared] = self.listed("openai", gateway)
         self.assertEqual(shared["default_context_tokens"], 200000)
+        self.assertEqual(shared["label"], "Shared Model")
         # Neither provider's output limit is the gateway's: the smaller would
         # cut its answers short, so the limit stays unknown.
         self.assertIsNone(shared["max_output_tokens"])
@@ -421,6 +423,7 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         self.assertEqual(shared["max_output_tokens"], 16000)
         self.assertEqual(shared["input_modalities"], ["image", "text"])
         self.assertEqual(qualified["default_context_tokens"], 32000)
+        self.assertEqual(qualified["label"], qualified["id"])
         # ChatGPT has no matching API host in models.dev; it uses OpenAI identity.
         [subscription] = self.listed("openai", "https://chatgpt.com/backend-api")
         self.assertEqual(subscription["default_context_tokens"], 400000)
@@ -508,6 +511,7 @@ class CodexCachedCatalogTests(unittest.TestCase):
                         {
                             "slug": "codex-fixture",
                             "name": "Codex fixture",
+                            "default_effort": "high",
                             "context": 200000,
                             "maxContext": 400000,
                             "input": ["text", "image"],
@@ -538,6 +542,9 @@ class CodexCachedCatalogTests(unittest.TestCase):
             facts = listed()
             self.assertEqual([item["id"] for item in facts], expected)
             model = facts[1]
+            self.assertEqual(model["default_effort"], "high")
+            self.assertEqual(model["label"], "Codex fixture")
+            self.assertIsNone(facts[0]["default_effort"])
             self.assertEqual(model["default_context_tokens"], 200000)
             self.assertEqual(model["max_context_tokens"], 400000)
             self.assertEqual(model["input_modalities"], ["text", "image"])
@@ -547,3 +554,19 @@ class CodexCachedCatalogTests(unittest.TestCase):
             app.restart()
             self.assertEqual([item["id"] for item in listed()], expected)
             self.assertEqual(listed(), facts)
+            # A merged account catalog cannot attribute one account's default
+            # to a request served by another account.
+            changed_cache = json.loads((app.home / "codex-models.json").read_text())
+            changed_cache["accounts"]["account-b"]["models"].append(
+                {
+                    "slug": "codex-fixture",
+                    "efforts": ["low", "high"],
+                    "default_effort": "low",
+                }
+            )
+            (app.home / "codex-models.json").write_text(json.dumps(changed_cache))
+            app.restart()
+            conflicting = next(
+                item for item in listed() if item["id"] == "codex-fixture"
+            )
+            self.assertIsNone(conflicting["default_effort"])

@@ -124,6 +124,7 @@ fn fake_provider() -> extension.Extension {
               cache_marks: fn(_) { [] },
               images: types.any_images,
               output: extension.NoCeiling,
+              resolved_effort: None,
             )),
           )
         },
@@ -276,7 +277,7 @@ pub fn incompatible_queue_leaves_configuration_and_notes_unchanged_test() -> Nil
   })
 }
 
-pub fn manual_and_direct_apply_refuse_before_defaults_or_note_commit_test() -> Nil {
+pub fn manual_and_direct_apply_refuse_before_configuration_or_note_commit_test() -> Nil {
   use home <- with_home
   use state <- fixture(home)
   let state =
@@ -290,7 +291,7 @@ pub fn manual_and_direct_apply_refuse_before_defaults_or_note_commit_test() -> N
   let settings = settings_bytes(home)
   list.each(
     [
-      session_configure.SelectModel(target, None, None, True),
+      session_configure.SelectModel(target, None, None),
       session_configure.SwitchModel(
         target,
         "converse",

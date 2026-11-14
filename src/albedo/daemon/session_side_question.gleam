@@ -87,7 +87,7 @@ fn generate(
     host,
     prepared,
     info.model,
-    info.effort,
+    upstream.resolved_effort,
     pin,
     upstream,
     list.reverse(inputs),

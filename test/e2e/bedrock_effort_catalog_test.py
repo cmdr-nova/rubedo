@@ -164,7 +164,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
     def test_session_defaults_validation_and_model_changes_match_catalog(self):
         identity = self.session("converse", KNOWN)
         route = f"/sessions/{identity}?view=configuration"
-        self.assertEqual(self.read(route)["effort"], "medium")
+        self.assertEqual(self.read(route)["effort"], "inherit")
         for effort in ("low", "high", "max"):
             self.change(identity, {"effort": effort})
             self.assertEqual(self.read(route)["effort"], effort)
@@ -173,20 +173,26 @@ class BedrockEffortCatalogTests(unittest.TestCase):
             self.change(identity, {"effort": "invented"})
         self.assertEqual(invalid.exception.code, 400)
         self.assertEqual(self.read(route), before)
-        self.change(identity, {"model": UNKNOWN})
-        self.assertIsNone(self.read(route)["effort"])
+        with self.assertRaises(urllib.error.HTTPError) as unsupported_switch:
+            self.change(identity, {"model": UNKNOWN})
+        self.assertEqual(unsupported_switch.exception.code, 400)
+        self.assertEqual(self.read(route), before)
+        self.change(identity, {"model": UNKNOWN, "effort": "default"})
+        self.assertEqual(self.read(route)["effort"], "default")
         with self.assertRaises(urllib.error.HTTPError) as unsupported:
             self.change(identity, {"effort": "high"})
         self.assertEqual(unsupported.exception.code, 400)
         self.change(identity, {"model": KNOWN})
-        self.assertEqual(self.read(route)["effort"], "medium")
+        self.assertEqual(self.read(route)["effort"], "default")
         opaque = self.session("converse", OPAQUE)
-        self.assertIsNone(self.read(f"/sessions/{opaque}?view=configuration")["effort"])
+        self.assertEqual(
+            self.read(f"/sessions/{opaque}?view=configuration")["effort"], "inherit"
+        )
         for profile in ("messages", "legacy", "other"):
             legacy = self.session(profile, KNOWN)
             self.assertEqual(
                 self.read(f"/sessions/{legacy}?view=configuration")["effort"],
-                "high",
+                "inherit",
             )
         self.assertFalse(self.calls.exists(), "local selection must not authenticate")
 

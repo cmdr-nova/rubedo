@@ -50,7 +50,7 @@ fn response(status: Int, body: String) -> Result(catalog.Response, Nil) {
 }
 
 const upstream =
-  "{\"models\":[{\"slug\":\"reasoner\",\"display_name\":\"Reasoner\",\"context_window\":200000,\"max_context_window\":400000,\"input_modalities\":[\"text\",false,\"image\"],\"supported_reasoning_levels\":[{\"effort\":\"high\"},{\"effort\":4},{\"effort\":\"low\"}],\"priority\":7},{\"slug\":\"\"},{\"slug\":false},{\"slug\":\"reasoner\",\"display_name\":\"\",\"context_window\":-4,\"max_context_window\":\"wrong\",\"input_modalities\":{},\"visibility\":null,\"priority\":\"wrong\"}]}"
+  "{\"models\":[{\"slug\":\"reasoner\",\"display_name\":\"Reasoner\",\"context_window\":200000,\"max_context_window\":400000,\"input_modalities\":[\"text\",false,\"image\"],\"default_reasoning_level\":\"high\",\"supported_reasoning_levels\":[{\"effort\":\"high\"},{\"effort\":4},{\"effort\":\"low\"}],\"priority\":7},{\"slug\":\"\"},{\"slug\":false},{\"slug\":\"reasoner\",\"display_name\":\"\",\"context_window\":-4,\"max_context_window\":\"wrong\",\"input_modalities\":{},\"visibility\":null,\"priority\":\"wrong\"}]}"
 
 pub fn upstream_rows_keep_valid_duplicates_and_independent_facts_test() -> Bool {
   let assert Ok(rows) =
@@ -63,6 +63,8 @@ pub fn upstream_rows_keep_valid_duplicates_and_independent_facts_test() -> Bool 
   let assert Some(400_000) = first.max_context
   let assert ["text", "image"] = first.input
   let assert ["high", "low"] = first.efforts
+  let assert Some("high") = first.default_effort
+  let assert None = duplicate.default_effort
   let assert 7 = first.priority
   let assert "reasoner" = duplicate.name
   let assert None = duplicate.context

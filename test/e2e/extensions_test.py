@@ -541,7 +541,9 @@ class ExtensionTests(unittest.TestCase):
             ("switched-model", self.app.profile),
         )
         selected = self.change({"model": "o3-mini"}, session)["session"]
-        self.assertEqual((selected["model"], selected["effort"]), ("o3-mini", "medium"))
+        self.assertEqual(
+            (selected["model"], selected["effort"]), ("o3-mini", "inherit")
+        )
         with self.assertRaises(urllib.error.HTTPError):
             self.change({"effort": "bogus"}, session)
         selected = self.change({"effort": "high"}, session)["session"]

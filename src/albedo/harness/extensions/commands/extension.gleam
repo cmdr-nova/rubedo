@@ -102,11 +102,11 @@ fn accounts() -> Command {
 fn effort() -> Command {
   Command(
     "/effort",
-    "Show this session's reasoning effort, or switch it to an available level (user only).",
+    "Show reasoning effort and its source, or choose inherit, default, or an available level (user only).",
     [
       Argument(
         "level",
-        "reasoning effort level; omit to show the current setting",
+        "reasoning effort level, inherit for the profile choice, or default for the model default; omit to show the current setting",
         False,
         ["low", "medium", "high"],
       ),
@@ -137,7 +137,7 @@ fn fast() -> Command {
 fn model() -> Command {
   Command(
     "/model",
-    "Show this session's provider and model, or switch it and make the selection the default for new sessions. Switching is a user action and needs an idle session.",
+    "Show this session's provider and model, or switch only this session. Profile defaults are saved separately. Switching is a user action and needs an idle session.",
     [
       Argument(
         "model",
@@ -153,7 +153,7 @@ fn model() -> Command {
       ),
       Argument(
         "effort",
-        "reasoning effort for the new model; omit to keep the current level when the model supports it",
+        "reasoning effort for the new model: inherit, default, or a supported level; omit to preserve the current choice",
         False,
         [],
       ),

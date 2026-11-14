@@ -7,7 +7,6 @@ import albedo/daemon/session_configuration
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/extension/selection
-import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
@@ -95,18 +94,13 @@ pub fn model_efforts(
   provider: String,
   model: String,
 ) -> List(String) {
-  case profile_effort_override(home, provider, model) {
-    option.Some(efforts) -> efforts
-    option.None -> {
-      let endpoint = profile_endpoint(home, provider)
-      runtime.model_efforts(
-        host,
-        profile_extension(home, provider),
-        model,
-        endpoint,
-      )
-    }
-  }
+  runtime.profile_efforts(
+    host,
+    home,
+    provider,
+    profile_extension(home, provider),
+    model,
+  )
 }
 
 /// The extension a saved profile uses; profiles predating the field are openai.
@@ -127,27 +121,7 @@ pub fn profile_effort_override(
   provider: String,
   model: String,
 ) -> option.Option(List(String)) {
-  case profile_extension(home, provider) {
-    "bedrock" -> {
-      let api =
-        configuration.settings(
-          home,
-          provider,
-          decode.optional_field(
-            "api",
-            "messages",
-            decode.string,
-            decode.success,
-          ),
-        )
-      case api, configuration.named(home, provider) {
-        Ok("converse"), Ok(_) -> option.Some(reasoning.efforts(model))
-        Ok("messages"), Ok(_) -> option.None
-        _, _ -> option.Some([])
-      }
-    }
-    _ -> option.None
-  }
+  runtime.profile_effort_override(home, provider, model)
 }
 
 /// Read only provider/account/model capability; this never prepares a kernel or sends inference.
@@ -236,29 +210,74 @@ pub fn read_effort(
 ) -> Result(json.Json, String) {
   let efforts =
     model_efforts(state.host, state.home, state.info.provider, state.info.model)
-  case efforts {
-    [] ->
-      Error(
-        "model " <> state.info.model <> " does not support reasoning effort",
+  let current = state.info.effort
+  use effective <- result.try(runtime.resolve_effort(
+    state.host,
+    state.home,
+    state.info.provider,
+    profile_extension(state.home, state.info.provider),
+    state.info.model,
+    current,
+  ))
+  use default <- result.try(runtime.resolve_effort(
+    state.host,
+    state.home,
+    state.info.provider,
+    profile_extension(state.home, state.info.provider),
+    state.info.model,
+    option.Some("default"),
+  ))
+  let configured =
+    configuration.named(state.home, state.info.provider)
+    |> result.map(fn(p) { p.effort })
+    |> result.unwrap(option.None)
+  let source = case current, configured {
+    option.Some("inherit"), option.Some(level)
+      if level != "default" && level != "inherit"
+    -> "profile"
+    option.Some("inherit"), _ | option.Some("default"), _ -> {
+      let endpoint = profile_endpoint(state.home, state.info.provider)
+      runtime.global(state.host)
+      |> result.unwrap([])
+      |> extension.provider_model_info(
+        profile_extension(state.home, state.info.provider),
+        state.info.model,
+        endpoint,
       )
-    _ -> {
-      let current = state.info.effort
-      let available = string.join(efforts, ", ")
-      let message = case current {
-        option.Some(level) ->
-          "reasoning effort is " <> level <> " (available: " <> available <> ")"
-        option.None ->
-          "reasoning effort is not set (available: " <> available <> ")"
-      }
-      Ok(
-        json.object([
-          #("effort", json.nullable(current, json.string)),
-          #("available", json.array(efforts, json.string)),
-          #("message", json.string(message)),
-        ]),
-      )
+      |> option.map(fn(info) { info.default_effort_source })
+      |> option.unwrap("provider")
     }
+    option.None, _ -> "legacy"
+    _, _ -> "session"
   }
+  let available = string.join(efforts, ", ")
+  let choice = case current {
+    option.Some("inherit") -> "automatic"
+    option.Some("default") -> "model default"
+    option.Some(level) -> level
+    option.None -> "unset (legacy)"
+  }
+  let message =
+    "reasoning effort is "
+    <> choice
+    <> ": "
+    <> option.unwrap(effective, "provider decides")
+    <> " (source: "
+    <> source
+    <> "; available: "
+    <> available
+    <> ")"
+  Ok(
+    json.object([
+      #("effort", json.nullable(current, json.string)),
+      #("available", json.array(efforts, json.string)),
+      #("default_effort", json.nullable(default, json.string)),
+      #("effective_effort", json.nullable(effective, json.string)),
+      #("request_effort", json.nullable(effective, json.string)),
+      #("source", json.string(source)),
+      #("message", json.string(message)),
+    ]),
+  )
 }
 
 pub fn read_compact_at(
@@ -329,19 +348,29 @@ pub fn read_compact_at(
   )
 }
 
-/// Keep a supported current level, then a supported profile default, then the
-/// model default. Explicitly requested levels are validated by the caller.
-pub fn resolve_effort(
-  efforts: List(String),
-  current: option.Option(String),
-  configured: option.Option(String),
-) -> option.Option(String) {
-  case
-    [current, configured]
-    |> list.filter_map(option.to_result(_, Nil))
-    |> list.find(list.contains(efforts, _))
-  {
-    Ok(level) -> option.Some(level)
-    Error(_) -> extension.default_effort(efforts)
+/// Validate intent using the same resolution used at the provider boundary.
+pub fn validate_effort(
+  host: runtime.Runtime,
+  home: String,
+  provider: String,
+  model: String,
+  choice: option.Option(String),
+) -> Result(Nil, String) {
+  use resolved <- result.try(runtime.resolve_effort(
+    host,
+    home,
+    provider,
+    profile_extension(home, provider),
+    model,
+    choice,
+  ))
+  case choice, resolved {
+    option.Some("inherit"), _ | option.Some("default"), _ -> Ok(Nil)
+    _, option.None -> Ok(Nil)
+    _, option.Some(level) ->
+      case list.contains(model_efforts(host, home, provider, model), level) {
+        True -> Ok(Nil)
+        False -> Error("unsupported reasoning effort: " <> level)
+      }
   }
 }

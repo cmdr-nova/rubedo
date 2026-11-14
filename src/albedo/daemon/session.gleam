@@ -304,12 +304,11 @@ pub type Message {
   )
   ApplyWorkspace(Subject(Result(Bool, String)))
   Interrupt(Subject(Bool))
-  /// A model switch; the last flag also makes it the default for new sessions.
+  /// A model switch for this session. Profile defaults are saved separately.
   ChangeModel(
     String,
     Option(String),
     Option(String),
-    Bool,
     Subject(Result(ModelSelection, String)),
   )
   ReadEffort(Subject(Result(json.Json, String)))
@@ -2197,11 +2196,11 @@ fn handle(
         }
       }
     }
-    ChangeModel(model, provider_name, effort, remember, reply) -> {
+    ChangeModel(model, provider_name, effort, reply) -> {
       let #(state, outcome) =
         session_configure.change(
           stirred(state),
-          session_configure.SelectModel(model, provider_name, effort, remember),
+          session_configure.SelectModel(model, provider_name, effort),
         )
       answer(
         state,
@@ -3621,7 +3620,7 @@ fn command_op(
     command.ModelGet ->
       Ok(selection_json(actor.call(session, 5000, ReadSelection)))
     command.ModelSelect(model, provider, effort) ->
-      actor.call(session, 5000, ChangeModel(model, provider, effort, True, _))
+      actor.call(session, 5000, ChangeModel(model, provider, effort, _))
       |> result.map(selection_json)
     command.EffortGet -> actor.call(session, 5000, ReadEffort)
     command.EffortSelect(level) ->

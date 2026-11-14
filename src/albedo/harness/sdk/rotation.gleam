@@ -202,6 +202,7 @@ pub fn upstream(
     fn(_) { [] },
     images,
     extension.NoCeiling,
+    None,
   )
 }
 

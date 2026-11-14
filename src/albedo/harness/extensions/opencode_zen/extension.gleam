@@ -81,6 +81,7 @@ fn upstream(client: wire.Client) -> extension.Upstream {
     fn(_) { [] },
     types.any_images,
     extension.NoCeiling,
+    None,
   )
 }
 

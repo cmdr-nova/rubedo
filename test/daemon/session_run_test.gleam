@@ -358,6 +358,7 @@ fn idle_provider(started: Subject(process.Pid)) -> extension.Upstream {
     cache_marks: fn(_) { [] },
     images: types.any_images,
     output: extension.NoCeiling,
+    resolved_effort: None,
   )
 }
 

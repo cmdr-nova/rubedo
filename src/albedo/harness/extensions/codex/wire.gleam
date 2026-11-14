@@ -192,10 +192,13 @@ fn responses_fields(
     #("text", json.object(text)),
     #(
       "reasoning",
-      json.object([
-        #("effort", json.string(option.unwrap(options.effort, "medium"))),
-        #("summary", json.string("auto")),
-      ]),
+      json.object(case options.effort {
+        Some(effort) -> [
+          #("effort", json.string(effort)),
+          #("summary", json.string("auto")),
+        ]
+        None -> [#("summary", json.string("auto"))]
+      }),
     ),
     #("prompt_cache_key", json.string(session)),
     ..fields

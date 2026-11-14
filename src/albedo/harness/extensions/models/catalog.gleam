@@ -16,8 +16,8 @@ import gleam/string
 // These tuples are the persisted index ABI. Decode untrusted scalar metadata
 // before returning an answer; do not copy or re-encode the whole catalog.
 pub type IndexedModel =
-  // Id, context limit, output limit, input modalities, reasoning efforts.
-  #(String, Dynamic, Dynamic, List(String), List(String))
+  // Id, context limit, output limit, input modalities, reasoning efforts, display name.
+  #(String, Dynamic, Dynamic, List(String), List(String), String)
 
 pub type Provider =
   // Host, API URL, environment variables, sorted model ids.
@@ -87,6 +87,7 @@ fn attributed(
   Ok(
     extension.ModelInfo(
       ..extension.blank_model(model.0, entry.0),
+      display_name: nonempty(model.5),
       context_tokens: positive_limit(model.1),
       max_output_tokens: positive_limit(model.2),
       input_modalities: model.3,
@@ -116,6 +117,16 @@ fn unattributed(
       Ok(
         extension.ModelInfo(
           ..extension.blank_model(first.0, ""),
+          display_name: case
+            models
+            |> list.filter_map(fn(model) {
+              nonempty(model.5) |> option.to_result(Nil)
+            })
+            |> list.unique
+          {
+            [name] -> Some(name)
+            _ -> None
+          },
           context_tokens: smallest(list.map(models, fn(model) { model.1 })),
           // The smallest window is the safe one to compact by, but another
           // provider's smaller output limit would cut this one's answers short.
@@ -224,7 +235,7 @@ pub fn compact(body: BitArray) -> Result(String, Nil) {
   }
 }
 
-/// Build the version-2 index without normalizing its raw API and limit values.
+/// Build the version-3 index without normalizing its raw API and limit values.
 pub fn prepare(decoded: Dynamic) -> Result(Prepared, String) {
   use providers <- result.try(
     object(decoded)
@@ -304,7 +315,7 @@ fn project_provider(
 
 fn project_model(raw: Dynamic) -> Result(IndexedModel, Nil) {
   case object(raw) {
-    Error(_) -> Ok(#("", term.json_null(), term.json_null(), [], []))
+    Error(_) -> Ok(#("", term.json_null(), term.json_null(), [], [], ""))
     Ok(fields) -> {
       let limits = field_object(fields, "limit")
       let inputs = field_object(fields, "modalities")
@@ -315,6 +326,7 @@ fn project_model(raw: Dynamic) -> Result(IndexedModel, Nil) {
         raw_field(limits, "output"),
         strings(raw_field(inputs, "input")),
         efforts,
+        text_field(fields, "name"),
       ))
     }
   }
@@ -422,7 +434,10 @@ fn trim_model(model: Dict(String, Dynamic)) -> json.Json {
         _ -> Ok(#(container.0, json.object(fields)))
       }
     })
-  json.object(list.append(retained(model, ["id", "reasoning_options"]), nested))
+  json.object(list.append(
+    retained(model, ["id", "name", "reasoning_options"]),
+    nested,
+  ))
 }
 
 fn retained(
@@ -448,3 +463,10 @@ pub fn env_for_host(
 
 @external(erlang, "albedo_models", "host")
 fn host(value: Dynamic) -> String
+
+fn nonempty(name: String) -> Option(String) {
+  case string.trim(name) {
+    "" -> None
+    value -> Some(value)
+  }
+}

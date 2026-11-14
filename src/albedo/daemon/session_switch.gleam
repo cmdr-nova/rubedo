@@ -143,7 +143,7 @@ fn apply(
             Ok(
               loop.Selection(
                 saved.model,
-                saved.effort,
+                upstream.resolved_effort,
                 saved.provider_profile,
                 upstream,
                 [types.User(text), ..inputs],

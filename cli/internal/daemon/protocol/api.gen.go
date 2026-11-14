@@ -580,8 +580,10 @@ type CheckpointPage struct {
 
 // ChildSessionIntent defines model for ChildSessionIntent.
 type ChildSessionIntent struct {
-	Address string  `json:"address"`
-	Effort  *string `json:"effort" nullable:"true"`
+	Address string `json:"address"`
+
+	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
+	Effort *string `json:"effort" nullable:"true"`
 
 	// InitialInputID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
 	InitialInputID UUIDv7 `json:"initial_input_id"`
@@ -596,8 +598,10 @@ type ChildSessionIntent struct {
 
 // ChildSessionRequest defines model for ChildSessionRequest.
 type ChildSessionRequest struct {
-	Address string  `json:"address"`
-	Effort  *string `json:"effort,omitempty" nullable:"true"`
+	Address string `json:"address"`
+
+	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
+	Effort *string `json:"effort,omitempty" nullable:"true"`
 
 	// InitialInputID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
 	InitialInputID UUIDv7 `json:"initial_input_id"`
@@ -2136,7 +2140,11 @@ type Model struct {
 		Detail *string `json:"detail,omitempty"`
 		Status string  `json:"status"`
 	} `json:"cyber_access,omitempty"`
-	DefaultContextTokens   *Counter `json:"default_context_tokens" nullable:"true"`
+	DefaultContextTokens *Counter `json:"default_context_tokens" nullable:"true"`
+
+	// DefaultEffort Known reasoning default or adapter fallback, null when unknown.
+	DefaultEffort          *string  `json:"default_effort,omitempty" nullable:"true"`
+	DefaultEffortSource    *string  `json:"default_effort_source,omitempty"`
 	EffectiveContextTokens *Counter `json:"effective_context_tokens" nullable:"true"`
 	Efforts                []struct {
 		ID    string `json:"id"`
@@ -2144,9 +2152,11 @@ type Model struct {
 	} `json:"efforts"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID               ID         `json:"id"`
-	ImageEdge        *int64     `json:"image_edge" nullable:"true"`
-	InputModalities  []string   `json:"input_modalities"`
+	ID              ID       `json:"id"`
+	ImageEdge       *int64   `json:"image_edge" nullable:"true"`
+	InputModalities []string `json:"input_modalities"`
+
+	// Label Human-facing catalog name, or the model ID when unavailable.
 	Label            string     `json:"label"`
 	MaxContextTokens *Counter   `json:"max_context_tokens" nullable:"true"`
 	MaxOutputTokens  *Counter   `json:"max_output_tokens" nullable:"true"`
@@ -2267,7 +2277,9 @@ type NewSessionIntent struct {
 	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
 
 	// CyberAccess Explicit Blue at creation; null or omission selects standard.
-	CyberAccess     *string `json:"cyber_access,omitempty" nullable:"true"`
+	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
+
+	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
 	Effort          *string `json:"effort" nullable:"true"`
 	Kind            string  `json:"kind"`
 	Model           *ID     `json:"model" nullable:"true"`
@@ -2284,7 +2296,9 @@ type NewSessionRequest struct {
 	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
 
 	// CyberAccess Explicit Blue at creation; null or omission selects standard.
-	CyberAccess     *string `json:"cyber_access,omitempty" nullable:"true"`
+	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
+
+	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
 	Effort          *string `json:"effort,omitempty" nullable:"true"`
 	Kind            string  `json:"kind"`
 	Model           *ID     `json:"model,omitempty" nullable:"true"`
@@ -2475,7 +2489,9 @@ type ProviderProfile struct {
 	AccountIDs []ID `json:"account_ids" nullable:"true"`
 
 	// API Bedrock API mode. Null or omission means messages; replay protocol is unchanged.
-	API      *string `json:"api,omitempty" nullable:"true"`
+	API *string `json:"api,omitempty" nullable:"true"`
+
+	// Effort Profile reasoning override. A supported level overrides the model default for inheriting sessions. Null, inherit, or default leaves the model default in control.
 	Effort   *string `json:"effort" nullable:"true"`
 	Endpoint *string `json:"endpoint" nullable:"true"`
 
@@ -2499,8 +2515,10 @@ type ProviderProfilePatch struct {
 	AccountIDs []ID `json:"account_ids,omitempty" nullable:"true"`
 
 	// API Bedrock API mode. Omission preserves an existing value; new and legacy profiles without a value use messages; converse selects streaming Converse.
-	API      *string `json:"api,omitempty"`
-	APIKey   *string `json:"api_key,omitempty" nullable:"true"`
+	API    *string `json:"api,omitempty"`
+	APIKey *string `json:"api_key,omitempty" nullable:"true"`
+
+	// Effort Profile reasoning override. A supported level overrides the model default for inheriting sessions. Null, inherit, or default leaves the model default in control.
 	Effort   *string `json:"effort,omitempty" nullable:"true"`
 	Endpoint *string `json:"endpoint,omitempty" nullable:"true"`
 
@@ -2528,15 +2546,17 @@ type ProviderRequestRecord struct {
 	CacheWrite5MTokens TokenObservation `json:"cache_write_5m_tokens"`
 	CachedTokens       TokenObservation `json:"cached_tokens"`
 	CompletionTokens   TokenObservation `json:"completion_tokens"`
-	Effort             *string          `json:"effort" nullable:"true"`
-	EndedAt            *Timestamp       `json:"ended_at" nullable:"true"`
-	Failure            *SafeReason      `json:"failure" nullable:"true"`
-	FirstByteMs        *Counter         `json:"first_byte_ms" nullable:"true"`
-	HeadHash           string           `json:"head_hash"`
-	HTTPStatus         *int64           `json:"http_status" nullable:"true"`
-	InputChain         *string          `json:"input_chain" nullable:"true"`
-	InputCount         Counter          `json:"input_count"`
-	Kind               string           `json:"kind"`
+
+	// Effort Resolved reasoning level sent with this provider attempt. Null means no explicit level was supplied. Saved choices such as inherit and default are resolved before recording.
+	Effort      *string     `json:"effort" nullable:"true"`
+	EndedAt     *Timestamp  `json:"ended_at" nullable:"true"`
+	Failure     *SafeReason `json:"failure" nullable:"true"`
+	FirstByteMs *Counter    `json:"first_byte_ms" nullable:"true"`
+	HeadHash    string      `json:"head_hash"`
+	HTTPStatus  *int64      `json:"http_status" nullable:"true"`
+	InputChain  *string     `json:"input_chain" nullable:"true"`
+	InputCount  Counter     `json:"input_count"`
+	Kind        string      `json:"kind"`
 
 	// Model Opaque identity. Never infer a resource type or route from its contents.
 	Model          ID               `json:"model"`
@@ -3130,7 +3150,9 @@ type Session struct {
 	Cursor          *Cursor        `json:"cursor" nullable:"true"`
 	CyberAccess     *string        `json:"cyber_access,omitempty" nullable:"true"`
 	Depth           int64          `json:"depth"`
-	Effort          *string        `json:"effort" nullable:"true"`
+
+	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior.
+	Effort *string `json:"effort" nullable:"true"`
 
 	// FamilyRevision Opaque identity. Never infer a resource type or route from its contents.
 	FamilyRevision ID       `json:"family_revision"`
@@ -3227,7 +3249,9 @@ type SessionConfiguration struct {
 
 	// CyberAccess Explicit session-scoped Codex Blue intent; null sends ordinary requests.
 	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
-	Effort      *string `json:"effort" nullable:"true"`
+
+	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior.
+	Effort *string `json:"effort" nullable:"true"`
 
 	// Fast Provider fast-mode setting; defaults off and may affect billing.
 	Fast bool `json:"fast"`
@@ -3424,7 +3448,9 @@ type SessionPatch struct {
 
 	// CyberAccess Select Blue for this session; null explicitly clears it.
 	CyberAccess *string `json:"cyber_access,omitempty" nullable:"true"`
-	Effort      *string `json:"effort,omitempty" nullable:"true"`
+
+	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null restores legacy unset behavior. Omission preserves the current choice.
+	Effort *string `json:"effort,omitempty" nullable:"true"`
 
 	// Fast Enable provider fast mode; enabling requires a supported capability and may affect billing.
 	Fast *bool `json:"fast,omitempty"`
@@ -3551,8 +3577,10 @@ type SessionSummary struct {
 	Cursor          *Cursor        `json:"cursor" nullable:"true"`
 	CyberAccess     *string        `json:"cyber_access,omitempty" nullable:"true"`
 	Depth           int64          `json:"depth"`
-	Effort          *string        `json:"effort" nullable:"true"`
-	Fast            bool           `json:"fast"`
+
+	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior.
+	Effort *string `json:"effort" nullable:"true"`
+	Fast   bool    `json:"fast"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID ID `json:"id"`

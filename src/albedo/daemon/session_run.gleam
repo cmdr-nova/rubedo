@@ -550,7 +550,7 @@ pub fn start(
   let worker =
     loop.Loop(
       state.info.model,
-      state.info.effort,
+      client.resolved_effort,
       state.host,
       prepared,
       acquire_fn(owner, run_id, messages),

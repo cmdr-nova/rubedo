@@ -343,10 +343,13 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   let matches_raw = list.any(all, fn(m) { m.id == id || m.id == ren })
   use <- bool.guard(!matches_base && !matches_raw, None)
   let efforts = available_efforts(home, base_id)
-  let variant = resolve_variant(home, id, extension.default_effort(efforts))
+  let variant = resolve_variant(home, id, None)
   let info =
     extension.ModelInfo(
       ..extension.blank_model(base_id, "antigravity"),
+      display_name: list.find(all, fn(model) { split_id(model.id).0 == base_id })
+        |> result.map(fn(model) { model.name })
+        |> option.from_result,
       context_tokens: Some(variant.context_tokens),
       max_output_tokens: Some(variant.max_output_tokens),
       input_modalities: case variant.images {
@@ -356,6 +359,8 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
       endpoint: Some(endpoint),
       source: "antigravity model discovery cached in " <> home,
       efforts: efforts,
+      default_effort: Some(option.unwrap(variant_effort(variant), "high")),
+      default_effort_source: "albedo",
     )
   Some(models.complete_model(info, at))
 }

@@ -7,6 +7,7 @@ import albedo/harness/compaction
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
+import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
 import albedo/harness/extensions/python/link
@@ -2093,9 +2094,12 @@ pub fn fast_mode(
   protocol: types.Protocol,
   effort: Option(String),
 ) -> extension.FastMode {
-  case enabled_for(runtime, session) {
-    Error(error) -> extension.FastUnknown(error)
-    Ok(selected) ->
+  case
+    resolve_effort(runtime, home, profile, provider, model, effort),
+    enabled_for(runtime, session)
+  {
+    Error(error), _ | _, Error(error) -> extension.FastUnknown(error)
+    Ok(effort), Ok(selected) ->
       extension.fast_mode(
         selected,
         extension.ModelContext(
@@ -2167,6 +2171,136 @@ pub fn cyber_access(
   )
 }
 
+pub fn profile_efforts(
+  runtime: Runtime,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+) -> List(String) {
+  case profile_effort_override(home, profile, model) {
+    Some(efforts) -> efforts
+    None -> {
+      let endpoint =
+        configuration.settings(home, profile, {
+          use url <- decode.optional_field("baseUrl", "", decode.string)
+          decode.success(url)
+        })
+        |> result.unwrap("")
+        |> extension.clean_endpoint
+      model_efforts(runtime, provider, model, endpoint)
+    }
+  }
+}
+
+fn profile_extension(home: String, profile: String) -> String {
+  configuration.settings(
+    home,
+    profile,
+    decode.optional_field("extension", "openai", decode.string, decode.success),
+  )
+  |> result.unwrap("openai")
+}
+
+pub fn profile_effort_override(
+  home: String,
+  provider: String,
+  model: String,
+) -> option.Option(List(String)) {
+  case profile_extension(home, provider) {
+    "bedrock" -> {
+      let api =
+        configuration.settings(
+          home,
+          provider,
+          decode.optional_field(
+            "api",
+            "messages",
+            decode.string,
+            decode.success,
+          ),
+        )
+      case api, configuration.named(home, provider) {
+        Ok("converse"), Ok(_) -> Some(reasoning.efforts(model))
+        Ok("messages"), Ok(_) -> None
+        _, _ -> Some([])
+      }
+    }
+    _ -> None
+  }
+}
+
+/// Resolve saved reasoning intent at the provider boundary. Null retains legacy
+/// omission; reserved choices never reach a provider encoder.
+pub fn resolve_effort(
+  runtime: Runtime,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  choice: Option(String),
+) -> Result(Option(String), String) {
+  use configured <- result.try(case profile {
+    "" -> Ok(None)
+    _ -> configuration.named(home, profile) |> result.map(fn(p) { p.effort })
+  })
+  use _ <- result.try(case choice, configured {
+    Some("inherit"), Some(level) if level != "default" && level != "inherit" ->
+      case
+        list.contains(
+          profile_efforts(runtime, home, profile, provider, model),
+          level,
+        )
+      {
+        True -> Ok(Nil)
+        False -> Error("saved profile effort is unsupported by this model")
+      }
+    _, _ -> Ok(Nil)
+  })
+  let choice = case choice {
+    Some("inherit") ->
+      case configured {
+        Some("inherit") | None -> Some("default")
+        value -> value
+      }
+    value -> value
+  }
+  case choice {
+    Some("default") -> {
+      let endpoint = case profile {
+        "" -> None
+        _ ->
+          configuration.settings(home, profile, {
+            use url <- decode.optional_field("baseUrl", "", decode.string)
+            decode.success(url)
+          })
+          |> result.unwrap("")
+          |> extension.clean_endpoint
+      }
+      let info =
+        global(runtime)
+        |> result.unwrap([])
+        |> extension.provider_model_info(provider, model, endpoint)
+      let default =
+        option.then(info, fn(info) {
+          option.then(info.default_effort, fn(level) {
+            case
+              info.default_effort_source == "albedo"
+              || list.contains(info.efforts, level)
+            {
+              True -> Some(level)
+              False -> None
+            }
+          })
+        })
+      Ok(default)
+    }
+    // Codex historically encoded null as medium. Keep old saved sessions stable.
+    None if provider == "codex" -> Ok(Some("medium"))
+    value -> Ok(value)
+  }
+}
+
 pub fn upstream(
   runtime: Runtime,
   session: String,
@@ -2185,6 +2319,14 @@ pub fn upstream(
       configuration.named(home, profile)
       |> result.map(fn(profile) { profile.image_edge })
   })
+  use effort <- result.try(resolve_effort(
+    runtime,
+    home,
+    profile,
+    provider,
+    model,
+    effort,
+  ))
   use selected <- result.try(enabled_for(runtime, session))
   let context =
     extension.ModelContext(
@@ -2215,6 +2357,7 @@ pub fn upstream(
     Some(_) -> Error("unsupported cyber_access")
   })
   use upstream <- result.map(extension.upstream(selected, context))
+  let upstream = extension.Upstream(..upstream, resolved_effort: effort)
   let info =
     extension.model_info(
       selected,

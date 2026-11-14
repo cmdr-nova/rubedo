@@ -945,7 +945,34 @@ fn model_json(
   json.object([
     #("cyber_access", cyber),
     #("id", json.string(model.id)),
-    #("label", json.string(model.id)),
+    #(
+      "label",
+      json.string(
+        option.then(model.info, fn(info) { info.display_name })
+        |> option.map(string.trim)
+        |> option.then(fn(name) {
+          case name {
+            "" -> None
+            _ -> Some(name)
+          }
+        })
+        |> option.unwrap(model.id),
+      ),
+    ),
+    #(
+      "default_effort_source",
+      json.string(
+        option.map(model.info, fn(info) { info.default_effort_source })
+        |> option.unwrap("provider"),
+      ),
+    ),
+    #(
+      "default_effort",
+      json.nullable(
+        option.then(model.info, fn(info) { info.default_effort }),
+        json.string,
+      ),
+    ),
     #(
       "efforts",
       json.array(model.efforts, fn(effort) {

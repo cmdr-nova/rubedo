@@ -68,6 +68,13 @@ command and HTTP paths use these owners. Settings groups that change composition
 are `extensions`, `mcp`, and `capabilities`, as defined by
 [`settings.composes`](../src/albedo/daemon/settings.gleam).
 
+The saved session effort records intent: `inherit`, `default`, or an explicit
+level. A model change preserves that choice. An unsupported explicit level is
+rejected before the new configuration is saved. Do not infer whether a saved
+level was selected by the user or an older client. See
+[reasoning defaults](models.md#reasoning-defaults) for profile precedence,
+provider resolution, and legacy null behavior.
+
 ## Persistence and recovery
 
 [`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) uses
@@ -92,3 +99,4 @@ merges native files under a different procedure.
 - [Plugins](plugins.md)
 - [Extensions](extensions.md)
 - [Commands](commands.md)
+- [Models](models.md): catalog metadata and reasoning defaults.

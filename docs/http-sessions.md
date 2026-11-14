@@ -161,21 +161,23 @@ maps accept true, false, or null to clear the override and inherit the global
 default. A patch enabling one compaction strategy clears competing earlier true
 overrides to inheritance. Enabling multiple strategies in the same patch returns
 `400 selection_conflict`, and explicit false or null choices keep their meaning.
-When model or profile changes without an explicit effort, keep a supported
-current effort, then try the profile default and model default. An explicit null
-clears effort. An explicit unsupported level fails validation. Selection has
-`extensions`, `skills`, `instructions`, and `mcp` maps keyed by their catalog
-IDs. MCP entries enable or disable installed server definitions. Their IDs are
-stable definition names. Definitions and secrets belong to shared settings.
-Skill and instruction choices additionally include the write-only
-`catalog_revision` from the discovery read. A stale catalog returns
-`409 catalog_changed`. The session owner prepares a valid candidate before
-committing the patch. Editable session data and preferences commit together
-through the store owner. The result contains the captured session and the
-workspace-move result, `move`. The session's `configuration_resource` carries
-the saved configuration and validator. For ordinary configuration edits, `move`
-is null. PATCHes set explicit values. They never toggle or increment
-preferences.
+When model or profile changes without an explicit effort, preserve the saved
+choice. `inherit` follows the profile override or model default; `default`
+bypasses the profile override. New sessions use `inherit` when effort is omitted
+or null. In a session PATCH, an explicit null restores legacy unset behavior.
+Explicit levels and inherited profile overrides unsupported by the selected
+model fail validation without changing saved state. Selection has `extensions`,
+`skills`, `instructions`, and `mcp` maps keyed by their catalog IDs. MCP entries
+enable or disable installed server definitions. Their IDs are stable definition
+names. Definitions and secrets belong to shared settings. Skill and instruction
+choices additionally include the write-only `catalog_revision` from the
+discovery read. A stale catalog returns `409 catalog_changed`. The session owner
+prepares a valid candidate before committing the patch. Editable session data
+and preferences commit together through the store owner. The result contains the
+captured session and the workspace-move result, `move`. The session's
+`configuration_resource` carries the saved configuration and validator. For
+ordinary configuration edits, `move` is null. PATCHes set explicit values. They
+never toggle or increment preferences.
 
 For example, a session selection patch clears one override and disables a skill:
 
@@ -212,8 +214,9 @@ older choice. New descendants inherit the parent's desired workspace at their
 admission.
 
 Model selection does not implicitly change the default for new sessions. The
-TUI's model picker explicitly updates the shared default when appropriate. A
-later default or cap failure leaves a confirmed session model change visible.
+TUI's model picker saves profile defaults only through Ctrl+S and its
+confirmation. It leaves the starting profile unchanged. A later default or cap
+failure leaves a confirmed session model change visible.
 
 `PUT /sessions/{session_id}/visits/{visit_id}` accepts an empty object and
 counts one deliberate attachment. Repeating the UUIDv7 returns the same count

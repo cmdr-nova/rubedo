@@ -1,6 +1,7 @@
 """Command mutations share conditional edits' checks, persistence, and context reset."""
 
 import json
+from harness import wait_until
 import threading
 import unittest
 
@@ -87,12 +88,13 @@ class SessionConfigureTest(unittest.TestCase):
     def context(self):
         return self.read(f"/sessions/{self.session}/context")
 
-    def test_commands_save_defaults_resolve_effort_and_reset_prepared_context(self):
+    def test_commands_change_only_session_and_reset_prepared_context(self):
         self.turn()
         self.assertEqual(self.context()["state"], "ready")
+        defaults_before = self.defaults()
         cursor = self.app.stream_page(self.session)
         selected = self.model("second")["ok"]
-        self.assertEqual((selected["model"], selected["effort"]), ("second", "high"))
+        self.assertEqual((selected["model"], selected["effort"]), ("second", "inherit"))
         self.assertEqual(self.context()["state"], "pending")
         changes = self.app.stream_page(self.session, cursor)["events"]
         invalidated = {
@@ -100,7 +102,8 @@ class SessionConfigureTest(unittest.TestCase):
         }
         self.assertTrue({"session", "context"}.issubset(invalidated), changes)
         new = self.read(f"/sessions/{self.app.session()}")
-        self.assertEqual(new["model"], "second")
+        self.assertEqual(new["model"], "first")
+        self.assertEqual(self.defaults(), defaults_before)
 
         self.turn()
         defaults = self.defaults()
@@ -122,8 +125,13 @@ class SessionConfigureTest(unittest.TestCase):
         self.assertEqual(self.configuration(), before)
         self.assertEqual(self.defaults(), defaults)
         self.invoke("effort", "high")
-        self.assertEqual(self.model("third")["ok"]["effort"], "medium")
-        self.assertEqual(self.configuration()["effort"], "medium")
+        before = self.configuration()
+        self.assertIn("unsupported reasoning effort", self.model("third")["error"])
+        self.assertEqual(self.configuration(), before)
+        self.assertEqual(
+            self.model("third", effort="default")["ok"]["effort"], "default"
+        )
+        self.assertEqual(self.configuration()["effort"], "default")
 
         # HTTP edits share mutation validation, but never remember defaults.
         route = f"/sessions/{self.session}?view=configuration"
@@ -142,6 +150,89 @@ class SessionConfigureTest(unittest.TestCase):
         self.turn()
         self.assertEqual(
             self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
+        )
+
+    def test_default_intent_reaches_provider_and_bypasses_profile_override(self):
+        # A profile override applies to inheritance, but never to an explicit
+        # request for the model's own default. Unknown defaults omit the wire
+        # control instead of guessing from the catalog's effort order.
+        self.assertEqual(self.configuration()["effort"], "inherit")
+        self.turn()
+        self.assertEqual(
+            self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
+        )
+        self.app.patch_session(self.session, {"effort": "default"})
+        self.assertEqual(self.configuration()["effort"], "default")
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
+        )
+        self.app.patch_session(self.session, {"effort": "low"})
+        self.turn()
+        self.assertEqual(
+            self.provider.requests[-1]["request"]["reasoning"]["effort"], "low"
+        )
+        self.app.patch_session(self.session, {"effort": "inherit"})
+        self.turn()
+        self.assertEqual(
+            self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
+        )
+
+    def test_profile_edit_cannot_send_unsupported_inherited_effort(self):
+        self.app.patch_session(self.session, {"effort": "default", "model": "third"})
+        # Start with a valid inherited profile, then change it under the session.
+        path = self.app.home / "config.json"
+        config = json.loads(path.read_text())
+        config["providers"]["fixture"]["effort"] = "low"
+        path.write_text(json.dumps(config))
+        self.app.patch_session(self.session, {"effort": "inherit"})
+        self.turn()
+        before = len(self.provider.requests)
+        config["providers"]["fixture"]["effort"] = "high"
+        path.write_text(json.dumps(config))
+        self.app.prompt(self.session, "reject unsupported inherited effort").close()
+
+        def blocked():
+            snapshot = self.read(f"/sessions/{self.session}")
+            return snapshot["status"]["blocking_reason"]
+
+        wait_until(blocked, 5, "unsupported profile effort did not block input")
+        self.assertIn("unsupported", blocked()["detail"])
+        self.assertEqual(len(self.provider.requests), before)
+        self.assertEqual(self.configuration()["effort"], "inherit")
+
+    def test_legacy_null_effort_keeps_omission_after_restart(self):
+        self.app.patch_session(self.session, {"effort": None})
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
+        )
+        self.app.restart()
+        self.assertIsNone(self.configuration()["effort"])
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
+        )
+
+    def test_unsupported_inherited_profile_override_leaves_model_unchanged(self):
+        before = self.configuration()
+        rejected = self.model("third")
+        self.assertIn("unsupported", rejected["error"])
+        self.assertEqual(self.configuration(), before)
+
+    def test_model_default_intent_survives_model_switch_and_restart(self):
+        self.app.patch_session(self.session, {"effort": "default"})
+        selected = self.model("third")["ok"]
+        self.assertEqual((selected["model"], selected["effort"]), ("third", "default"))
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
+        )
+        self.app.restart()
+        self.assertEqual(self.configuration()["effort"], "default")
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
         )
 
     def test_commands_reject_even_unchanged_values_during_a_turn(self):
@@ -173,7 +264,7 @@ class SessionConfigureTest(unittest.TestCase):
                 etag = response.headers["ETag"]
             with self.app.api(
                 route,
-                {"model": "first", "effort": "high"},
+                {"model": "first", "effort": before["effort"]},
                 method="PATCH",
                 headers={"If-Match": etag},
             ) as response:

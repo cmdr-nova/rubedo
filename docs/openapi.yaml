@@ -8585,6 +8585,10 @@ components:
         model:
           $ref: '#/components/schemas/ID'
         effort:
+          description:
+            Profile reasoning override. A supported level overrides the model
+            default for inheriting sessions. Null, inherit, or default leaves
+            the model default in control.
           anyOf:
             - type: string
               maxLength: 100
@@ -8663,6 +8667,10 @@ components:
         model:
           $ref: '#/components/schemas/ID'
         effort:
+          description:
+            Profile reasoning override. A supported level overrides the model
+            default for inheriting sessions. Null, inherit, or default leaves
+            the model default in control.
           anyOf:
             - type: string
               maxLength: 100
@@ -10318,6 +10326,11 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Saved reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null retains legacy unset
+            behavior.
           anyOf:
             - type: string
               maxLength: 100
@@ -10608,6 +10621,11 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Saved reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null retains legacy unset
+            behavior.
           anyOf:
             - type: string
               maxLength: 100
@@ -10704,6 +10722,11 @@ components:
         model:
           $ref: '#/components/schemas/ID'
         effort:
+          description:
+            Saved reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null restores legacy unset
+            behavior. Omission preserves the current choice.
           anyOf:
             - type: string
               maxLength: 100
@@ -10780,6 +10803,10 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Initial reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null or omission uses inherit.
           anyOf:
             - type: string
               maxLength: 100
@@ -10824,6 +10851,10 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Initial reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null or omission uses inherit.
           anyOf:
             - type: string
               maxLength: 100
@@ -10902,6 +10933,10 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Initial reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null or omission uses inherit.
           anyOf:
             - type: string
               maxLength: 100
@@ -10934,6 +10969,10 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Initial reasoning choice. inherit follows the profile override or
+            model default; default bypasses the profile override. Other strings
+            select an explicit supported level. Null or omission uses inherit.
           anyOf:
             - type: string
               maxLength: 100
@@ -13456,6 +13495,10 @@ components:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
         effort:
+          description:
+            Resolved reasoning level sent with this provider attempt. Null means
+            no explicit level was supplied. Saved choices such as inherit and
+            default are resolved before recording.
           anyOf:
             - type: string
               maxLength: 256
@@ -14543,6 +14586,8 @@ components:
           $ref: '#/components/schemas/ID'
         label:
           type: string
+          description:
+            Human-facing catalog name, or the model ID when unavailable.
           maxLength: 256
         efforts:
           type: array
@@ -14558,6 +14603,16 @@ components:
             required: [id, label]
             additionalProperties: false
           maxItems: 100
+        default_effort_source:
+          type: string
+          enum: [provider, albedo]
+        default_effort:
+          description:
+            Known reasoning default or adapter fallback, null when unknown.
+          anyOf:
+            - type: string
+              maxLength: 100
+            - type: 'null'
         default_context_tokens:
           anyOf:
             - $ref: '#/components/schemas/Counter'

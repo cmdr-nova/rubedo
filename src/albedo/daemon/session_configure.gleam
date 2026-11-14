@@ -29,7 +29,6 @@ pub type Request {
     model: String,
     provider: option.Option(String),
     effort: option.Option(String),
-    remember: Bool,
   )
   SwitchModel(model: String, provider: String, note: String, timestamp: Int)
   SelectEffort(level: String)
@@ -112,7 +111,7 @@ pub fn change(
     use #(state, observed_provider, candidate) <- result.try(case validate {
       False -> Ok(#(state, None, candidate))
       True ->
-        validate_model(state, candidate, patch.effort == None, request)
+        validate_model(state, candidate, request)
         |> result.map(fn(value) { #(value.0, Some(value.1), value.2) })
     })
     use observed_provider <- result.try(
@@ -209,15 +208,7 @@ pub fn change(
             }
           })
           use choices <- result.try(resolve_choices(state, candidate, patch))
-          use _ <- result.try(case request {
-            SelectModel(_, _, _, True) ->
-              configuration.select_default(
-                state.home,
-                candidate.provider_profile,
-                candidate.model,
-              )
-            _ -> Ok(Nil)
-          })
+
           store.query(ledger, config.commit_in(
             _,
             config.Edit(
@@ -341,7 +332,6 @@ pub fn validate_switch(
       provider_profile: provider,
       cyber_access: None,
     ),
-    True,
     SwitchModel(model, provider, "", 0),
   )
 }
@@ -380,7 +370,7 @@ fn request_patch(
           cyber_access: Some(None),
         ),
       ))
-    SelectModel(model, provider, effort, _) -> {
+    SelectModel(model, provider, effort) -> {
       use _ <- result.try(
         case
           busy
@@ -492,7 +482,6 @@ fn normalize_strategies(
 fn validate_model(
   state: session_state.State(message),
   candidate: config.Configuration,
-  inherit_effort: Bool,
   request: Request,
 ) -> Result(
   #(session_state.State(message), configuration.Provider, config.Configuration),
@@ -509,20 +498,9 @@ fn validate_model(
       candidate.provider_profile,
       candidate.model,
     )
-  let candidate = case inherit_effort {
-    False -> candidate
-    True ->
-      config.Configuration(
-        ..candidate,
-        effort: session_provider.resolve_effort(
-          efforts,
-          candidate.effort,
-          provider.effort,
-        ),
-      )
-  }
   use _ <- result.try(case candidate.effort {
     None -> Ok(Nil)
+    Some("inherit") | Some("default") -> Ok(Nil)
     Some(level) ->
       case list.contains(efforts, level) {
         True -> Ok(Nil)
@@ -544,6 +522,17 @@ fn validate_model(
           })
       }
   })
+  use _ <- result.try(case candidate.effort {
+    Some("inherit") | Some("default") ->
+      session_provider.validate_effort(
+        state.host,
+        state.home,
+        candidate.provider_profile,
+        candidate.model,
+        candidate.effort,
+      )
+    _ -> Ok(Nil)
+  })
   use state <- result.try(session_history.ensure_history(state))
   use inputs <- result.try(
     session_history.projected_for(
@@ -559,7 +548,7 @@ fn validate_model(
     }),
   )
   // Validate the latest projection at queue and apply time, before configuration,
-  // defaults, or a switch note can be saved. Other adapters keep their policy.
+  // or a switch note can be saved. Other adapters keep their policy.
   use _ <- result.try(case provider.extension, provider.api {
     "bedrock", Some("converse") ->
       converse_wire.validate_replay(candidate.model, inputs)

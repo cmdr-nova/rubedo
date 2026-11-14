@@ -79,6 +79,7 @@ fn resolve(
       fn(_) { [] },
       types.any_images,
       extension.NoCeiling,
+      None,
     ))
   })
 }

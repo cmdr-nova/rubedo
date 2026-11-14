@@ -312,6 +312,7 @@ fn listed_info(home: String, model: catalog.Model) -> extension.ModelInfo {
   let info =
     extension.ModelInfo(
       ..extension.blank_model(model.id, "claude"),
+      display_name: model.display_name,
       context_tokens: model.context,
       max_output_tokens: model.output,
       input_modalities: case model.images {

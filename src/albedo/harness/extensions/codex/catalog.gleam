@@ -34,6 +34,7 @@ pub type Model {
     max_context: Option(Int),
     input: List(String),
     efforts: List(String),
+    default_effort: Option(String),
     service_tiers: Option(List(#(String, String))),
     cyber_programs: Option(List(String)),
     visible: Bool,
@@ -158,6 +159,18 @@ pub fn lookup(
   model: String,
 ) -> Option(extension.ModelInfo) {
   use cached <- option.then(cache(home) |> option.from_result)
+  let matches =
+    cached.accounts
+    |> dict.values
+    |> list.filter_map(fn(models) {
+      list.find(models, fn(item) { item.slug == model })
+    })
+  let defaults =
+    list.map(matches, fn(item) { item.default_effort }) |> list.unique
+  let default = case defaults {
+    [value] -> value
+    _ -> None
+  }
   use found <- option.then(
     cached.accounts
     |> dict.values
@@ -168,6 +181,7 @@ pub fn lookup(
   Some(
     extension.ModelInfo(
       ..extension.blank_model(found.slug, "codex"),
+      display_name: Some(found.name),
       context_tokens: found.context,
       max_context_tokens: case found.context, found.max_context {
         Some(context), Some(max) if max > context -> Some(max)
@@ -182,6 +196,7 @@ pub fn lookup(
           version -> " (client " <> version <> ")"
         },
       efforts: found.efforts,
+      default_effort: default,
     ),
   )
 }
@@ -527,6 +542,11 @@ fn model_decoder() -> decode.Decoder(Model) {
     [],
     decode.list(decode.string),
   )
+  use default_effort <- decode.optional_field(
+    "default_effort",
+    None,
+    decode.optional(decode.string),
+  )
   use service_tiers <- decode.optional_field(
     "service_tiers",
     None,
@@ -548,6 +568,7 @@ fn model_decoder() -> decode.Decoder(Model) {
     max_context,
     input,
     usable_efforts(efforts),
+    validated_default(default_effort, usable_efforts(efforts)),
     service_tiers,
     cyber_programs,
     visible,
@@ -855,6 +876,15 @@ pub fn normalize(rows: List(Dynamic)) -> List(Model) {
           positive(value(fields, "max_context_window", decode.int, 0)),
           input,
           usable_efforts(efforts),
+          validated_default(
+            value(
+              fields,
+              "default_reasoning_level",
+              decode.optional(decode.string),
+              None,
+            ),
+            usable_efforts(efforts),
+          ),
           service_tiers,
           cyber_programs,
           case dict.get(fields, "visibility") {
@@ -883,6 +913,7 @@ fn encode_model(model: Model) -> json.Json {
     #("maxContext", json.nullable(model.max_context, json.int)),
     #("input", json.array(model.input, json.string)),
     #("efforts", json.array(model.efforts, json.string)),
+    #("default_effort", json.nullable(model.default_effort, json.string)),
     #("visible", json.bool(model.visible)),
     #("priority", json.int(model.priority)),
   ]
@@ -928,6 +959,18 @@ fn validate_metadata(
       Ok(raw) ->
         decode.run(raw, check.2)
         |> result.replace_error("Codex model list could not be refreshed")
+    }
+  })
+}
+
+fn validated_default(
+  default: Option(String),
+  efforts: List(String),
+) -> Option(String) {
+  option.then(default, fn(level) {
+    case list.contains(efforts, level) {
+      True -> Some(level)
+      False -> None
     }
   })
 }

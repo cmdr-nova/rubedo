@@ -263,13 +263,33 @@ pub type ModelInfo {
     environment: List(String),
     source: String,
     efforts: List(String),
+    /// Known default or adapter fallback, identified by default_effort_source.
+    default_effort: Option(String),
+    /// Whether the default is advertised or an adapter fallback.
+    default_effort_source: String,
+    /// Human-facing catalog name; model remains the request identity.
+    display_name: Option(String),
   )
 }
 
 /// A ModelInfo with only identity filled in: the base a catalog constructor
 /// record-updates per model rather than passing dummy values for every field.
 pub fn blank_model(model: String, provider: String) -> ModelInfo {
-  ModelInfo(model, provider, None, None, None, [], None, [], "", [])
+  ModelInfo(
+    model,
+    provider,
+    None,
+    None,
+    None,
+    [],
+    None,
+    [],
+    "",
+    [],
+    None,
+    "provider",
+    None,
+  )
 }
 
 /// Picks the default reasoning effort: "medium" when supported, otherwise the
@@ -354,6 +374,8 @@ pub type Upstream {
     /// ceiling, or `FallbackCeiling` without one, and fills it into every
     /// request.
     output: OutputCeiling,
+    /// Actual session effort, filled by runtime binding after resolving intent.
+    resolved_effort: Option(String),
   )
 }
 

@@ -2579,6 +2579,7 @@ export interface components {
             /** @enum {string} */
             protocol: "responses" | "chat_completions";
             model: components["schemas"]["ID"];
+            /** @description Profile reasoning override. A supported level overrides the model default for inheriting sessions. Null, inherit, or default leaves the model default in control. */
             effort: string | null;
             image_edge: number | null;
             account_id: components["schemas"]["ID"] | null;
@@ -2600,6 +2601,7 @@ export interface components {
             /** @enum {string} */
             protocol?: "responses" | "chat_completions";
             model?: components["schemas"]["ID"];
+            /** @description Profile reasoning override. A supported level overrides the model default for inheriting sessions. Null, inherit, or default leaves the model default in control. */
             effort?: string | null;
             image_edge?: number | null;
             account_id?: components["schemas"]["ID"] | null;
@@ -3226,6 +3228,7 @@ export interface components {
             activity_at: components["schemas"]["Timestamp"] | null;
             provider_profile: components["schemas"]["ID"] | null;
             model: components["schemas"]["ID"] | null;
+            /** @description Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior. */
             effort: string | null;
             fast: boolean;
             /** @enum {string|null} */
@@ -3398,6 +3401,7 @@ export interface components {
             workspace: components["schemas"]["Workspace"];
             provider_profile: components["schemas"]["ID"] | null;
             model: components["schemas"]["ID"] | null;
+            /** @description Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior. */
             effort: string | null;
             /** @description Provider fast-mode setting; defaults off and may affect billing. */
             fast: boolean;
@@ -3439,6 +3443,7 @@ export interface components {
             name?: string | null;
             provider_profile?: components["schemas"]["ID"];
             model?: components["schemas"]["ID"];
+            /** @description Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null restores legacy unset behavior. Omission preserves the current choice. */
             effort?: string | null;
             /** @description Enable provider fast mode; enabling requires a supported capability and may affect billing. */
             fast?: boolean;
@@ -3477,6 +3482,7 @@ export interface components {
             name?: string | null;
             provider_profile?: components["schemas"]["ID"] | null;
             model?: components["schemas"]["ID"] | null;
+            /** @description Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit. */
             effort?: string | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
@@ -3493,6 +3499,7 @@ export interface components {
             name: string | null;
             provider_profile: components["schemas"]["ID"] | null;
             model: components["schemas"]["ID"] | null;
+            /** @description Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit. */
             effort: string | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
@@ -3525,6 +3532,7 @@ export interface components {
             initial_input_id: components["schemas"]["UUIDv7"];
             task: string;
             model?: components["schemas"]["ID"] | null;
+            /** @description Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit. */
             effort?: string | null;
         };
         ChildSessionIntent: {
@@ -3536,6 +3544,7 @@ export interface components {
             initial_input_id: components["schemas"]["UUIDv7"];
             task: string;
             model: components["schemas"]["ID"] | null;
+            /** @description Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit. */
             effort: string | null;
         };
         SessionCreationRequest: components["schemas"]["NewSessionRequest"] | components["schemas"]["ForkSessionRequest"] | components["schemas"]["SideQuestionSessionRequest"] | components["schemas"]["ChildSessionRequest"] | components["schemas"]["ACPSessionRequest"];
@@ -4525,6 +4534,7 @@ export interface components {
             kind: "turn" | "summarizer" | "background" | "title" | "side";
             provider_profile: components["schemas"]["ID"];
             account_id: components["schemas"]["ID"] | null;
+            /** @description Resolved reasoning level sent with this provider attempt. Null means no explicit level was supplied. Saved choices such as inherit and default are resolved before recording. */
             effort: string | null;
             /** @enum {string} */
             outcome: "completed" | "failed";
@@ -4871,11 +4881,16 @@ export interface components {
                 detail?: string;
             };
             id: components["schemas"]["ID"];
+            /** @description Human-facing catalog name, or the model ID when unavailable. */
             label: string;
             efforts: {
                 id: string;
                 label: string;
             }[];
+            /** @enum {string} */
+            default_effort_source?: "provider" | "albedo";
+            /** @description Known reasoning default or adapter fallback, null when unknown. */
+            default_effort?: string | null;
             default_context_tokens: components["schemas"]["Counter"] | null;
             effective_context_tokens: components["schemas"]["Counter"] | null;
             max_context_tokens: components["schemas"]["Counter"] | null;

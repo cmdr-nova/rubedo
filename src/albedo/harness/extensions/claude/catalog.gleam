@@ -25,6 +25,7 @@ pub type Model {
     output: Option(Int),
     images: Bool,
     efforts: List(String),
+    display_name: Option(String),
   )
 }
 
@@ -73,6 +74,8 @@ pub fn normalize(rows: List(Dynamic)) -> List(Model) {
           positive(row, "max_tokens"),
           supported(row, ["capabilities", "image_input", "supported"]),
           efforts(row),
+          decode.run(row, decode.at(["display_name"], decode.string))
+            |> option.from_result,
         ))
     }
   })
@@ -89,6 +92,7 @@ pub fn save(home: String, models: List(Model)) -> Result(Nil, String) {
 fn encode_model(model: Model) -> json.Json {
   json.object([
     #("id", json.string(model.id)),
+    #("display_name", json.nullable(model.display_name, json.string)),
     #("context", json.nullable(model.context, json.int)),
     #("output", json.nullable(model.output, json.int)),
     #("images", json.bool(model.images)),
@@ -166,7 +170,12 @@ fn model_decoder() -> decode.Decoder(Model) {
     [],
     decode.list(decode.string),
   )
-  decode.success(Model(id, context, output, images, efforts))
+  use display_name <- decode.optional_field(
+    "display_name",
+    None,
+    decode.optional(decode.string),
+  )
+  decode.success(Model(id, context, output, images, efforts, display_name))
 }
 
 fn read_cache(home: String) -> Result(BitArray, Nil) {

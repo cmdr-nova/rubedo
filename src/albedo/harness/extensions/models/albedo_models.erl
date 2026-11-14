@@ -130,7 +130,7 @@ from_index(Catalog, Revision) ->
     case file:read_file(index_path(Catalog)) of
         {ok, Bytes} ->
             try binary_to_term(Bytes, [safe]) of
-                {2, Revision, #{index := I, providers := P} = CatalogData} when
+                {3, Revision, #{index := I, providers := P} = CatalogData} when
                     is_map(I), is_map(P)
                 ->
                     persistent_term:put({?MODULE, Catalog}, {Revision, CatalogData}),
@@ -169,7 +169,7 @@ parse(Catalog, Revision) ->
 save_index(Catalog, Revision, CatalogData) ->
     _ = albedo_credentials:write(
         index_path(Catalog),
-        term_to_binary({2, Revision, CatalogData}, [{compressed, 1}])
+        term_to_binary({3, Revision, CatalogData}, [{compressed, 1}])
     ),
     ok.
 

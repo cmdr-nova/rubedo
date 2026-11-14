@@ -169,6 +169,7 @@ fn resolve(
         _ -> types.anthropic_images
       },
       extension.NoCeiling,
+      None,
     ))
   })
 }

@@ -115,7 +115,7 @@ fn rebuild(
               state.host,
               kernel,
               state.info.model,
-              state.info.effort,
+              upstream.resolved_effort,
               state.pin,
               upstream,
               list.reverse(inputs),

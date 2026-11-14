@@ -200,6 +200,7 @@ fn fill_info(
 ) -> extension.ModelInfo {
   extension.ModelInfo(
     ..base,
+    display_name: option.or(base.display_name, found.display_name),
     provider: case base.provider {
       "" -> found.provider
       p -> p
