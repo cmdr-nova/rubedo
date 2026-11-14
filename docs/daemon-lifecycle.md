@@ -185,6 +185,12 @@ startup use that bootstrap. Deliberate `ALBEDO_HOME`, `ALBEDO_TOKEN`,
 follow the defaults and take precedence. The local launcher filters provider
 overrides so saved daemon configuration remains the source of provider settings.
 
+The bootstrap also starts the daemon at a lower CPU priority, raising its
+niceness by `ALBEDO_DAEMON_NICE` (default 5; 0 turns it off), so a busy turn
+yields to games and other foreground work. It exports `ALBEDO_DAEMON_NICE=0` to
+the daemon, so kernels, jobs, and any daemon they launch inherit the lowered
+priority without lowering it again. `run()` jobs add their own niceness on top.
+
 Cancellation ends discovery, lock acquisition, startup waits, shutdown waits,
 and the restart prompt. It does not kill a detached daemon that has already
 started. A client disconnect cannot stop a daemon shared by other clients.

@@ -7,6 +7,12 @@
 # Keep ten dirty-I/O threads: SQLite waits/fsync and file reads share this pool.
 # Two blocked calls must not stall unrelated storage or health requests.
 set -eu
+# The daemon runs ALBEDO_DAEMON_NICE (default 5) steps nicer, so a busy turn
+# yields the CPU to games and other foreground work. Its descendants inherit
+# that niceness and read 0, so a daemon launched from one adds nothing more.
+niceness=${ALBEDO_DAEMON_NICE:-5}
+ALBEDO_DAEMON_NICE=0
+export ALBEDO_DAEMON_NICE
 # Application startup can log before Gleam main runs. Keep diagnostics off the
 # helpers' JSON stdout, including when a shipment starts dependencies first.
 vm_defaults='+P 65536 +Q 16384 +S 2:2 +SDcpu 2:2 +SDio 10 +sbwt none +sbwtdcpu none +sbwtdio none +MBsbct 16 +MHsbct 32 +MBlmbcs 256 +MHlmbcs 256 +MBsmbcs 32 +MHsmbcs 32 +MBas aobf +MHas aobf +MBacul 50 +MHacul 50 +MBacful 50 +MHacful 50 +MMmcs 0 -kernel logger [{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}]'
@@ -16,11 +22,11 @@ if [ "$#" -eq 0 ] || [ "$1" = storage ]; then
     source_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
     cd "$source_root"
     if [ "$#" -eq 0 ]; then
-        exec gleam run
+        exec nice -n "$niceness" gleam run
     fi
     # The helper must replace this process, so cancellation kills its VM rather
     # than a `gleam run` parent that could leave SQLite work behind.
     gleam build </dev/null >&2
-    exec erl -pa "$source_root"/build/dev/erlang/*/ebin -eval 'albedo@@main:run(albedo)' -noshell -extra "$@"
+    exec nice -n "$niceness" erl -pa "$source_root"/build/dev/erlang/*/ebin -eval 'albedo@@main:run(albedo)' -noshell -extra "$@"
 fi
-exec "$@"
+exec nice -n "$niceness" "$@"
