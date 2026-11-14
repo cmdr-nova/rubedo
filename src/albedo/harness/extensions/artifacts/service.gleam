@@ -7,6 +7,8 @@ import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
+import albedo/harness/sdk/memo
+import albedo/harness/sdk/priv
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool
@@ -25,8 +27,26 @@ import gleam/string
 import gleam/uri
 import mist
 
-@external(erlang, "albedo_artifacts", "bridge")
-fn bridge() -> Result(String, String)
+/// The page bridge (priv/artifacts/bridge.js), read once per daemon.
+fn bridge() -> Result(String, String) {
+  let cache =
+    memo.new("albedo/harness/extensions/artifacts/bridge", decode.string)
+  case memo.get(cache, "bridge") {
+    Ok(source) -> Ok(source)
+    Error(Nil) -> {
+      use bytes <- result.try(priv.read(["artifacts", "bridge.js"]))
+      use source <- result.try(
+        bit_array.to_string(bytes)
+        |> result.replace_error("priv/artifacts/bridge.js is not UTF-8"),
+      )
+      memo.put_for(cache, "bridge", source, for: daemon_lifetime_ms)
+      Ok(source)
+    }
+  }
+}
+
+/// Longer than any daemon runs, so the bridge read stays for its lifetime.
+const daemon_lifetime_ms = 3_153_600_000_000
 
 /// What each operation may send: a page's whole storage, one failure, or
 /// nothing much.

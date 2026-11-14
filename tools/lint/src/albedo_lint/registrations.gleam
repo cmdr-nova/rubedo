@@ -173,20 +173,6 @@ pub const reviewed = [
   ),
   Allowed(
     extensions
-    <> "artifacts/albedo_artifacts.erl",
-    "persistent_term:get",
-    Cache,
-    "the page bridge script, read once",
-  ),
-  Allowed(
-    extensions
-    <> "artifacts/albedo_artifacts.erl",
-    "persistent_term:put",
-    Cache,
-    "the page bridge script, read once",
-  ),
-  Allowed(
-    extensions
     <> "models/albedo_models.erl",
     "persistent_term:get",
     Cache,

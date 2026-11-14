@@ -187,6 +187,9 @@ The SDK also provides these helpers.
   JSON for new persisted data.
 - [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warnings for the daemon's
   log. Never include secrets or tokens.
+- [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
+  shipped in albedo's priv directory, as `albedo_priv:dir` pinned it at boot. A
+  failed read names the path and the file error.
 - [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
   helpers with bounded stdout and timeouts.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
