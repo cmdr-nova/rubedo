@@ -20,6 +20,8 @@
     'harness@extension_cache_test',
     'harness@github_copilot_sign_in_test',
     'harness@opencode_go_sign_in_test',
+    %% Counts the VM's atoms, which other suites may create meanwhile.
+    'harness@oauth_test',
     %% Changes the VM-wide clock scale, which other suites must not observe.
     albedo_transport_once_test,
     albedo_transport_dual_stack_test

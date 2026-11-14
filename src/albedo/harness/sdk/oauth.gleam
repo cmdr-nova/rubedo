@@ -1,13 +1,16 @@
 //// Browser OAuth sign-ins that the daemon runs for every client. An extension
-//// describes its provider; `albedo_oauth` owns the callback listener, the
-//// race with a pasted code, and sign-in commits. `albedo_auth_accounts` owns
-//// account storage and public descriptors.
+//// describes its provider here. The sign-in service in `oauth_flows` owns the
+//// callback listener, the race with a pasted code, and sign-in commits.
+//// `albedo_auth_accounts` owns account storage and public descriptors.
 
+import albedo/clock
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/process.{type Pid, type Selector}
 import gleam/int
 import gleam/json
 import gleam/list
@@ -234,9 +237,18 @@ pub fn json_encode(fields: List(#(String, json.Json))) -> String {
   |> json.to_string
 }
 
-/// One sign-in attempt: the redirect it uses, its state nonce, and the PKCE pair.
+/// One sign-in attempt: the redirect it uses, its state nonce, and the PKCE
+/// pair. `exchange` receives it with `issuer` set to the `iss` the
+/// authorization response carried (RFC 9207), for an exchange that checks
+/// it. `authorize` always sees `None`.
 pub type Grant {
-  Grant(redirect: String, state: String, verifier: String, challenge: String)
+  Grant(
+    redirect: String,
+    state: String,
+    verifier: String,
+    challenge: String,
+    issuer: Option(String),
+  )
 }
 
 pub type Account {
@@ -269,49 +281,6 @@ fn limited(credential: Dynamic, now_ms: Int) -> Bool
 /// A limit's end as /login shows it: `HH:MM` today, else with the date.
 @external(erlang, "albedo_accounts", "local_time")
 pub fn local_time(ms: Int) -> String
-
-/// Durable identified login operations. The owner stores only a keyed digest
-/// of the submitted intent and safe flow metadata, never submitted values.
-/// `keep` stores the credential when the login's resolver supplies one.
-@external(erlang, "albedo_oauth", "start_identified")
-pub fn start_identified(
-  home: String,
-  id: String,
-  provider: String,
-  login: Option(Login),
-  keep: Option(Keep),
-  intent: String,
-) -> Result(#(Bool, String), #(Int, String, String))
-
-/// Read an identified sign-in as serialized JSON using the current login
-/// declarations. Errors are `#(HTTP status, code, message)`.
-@external(erlang, "albedo_oauth", "get_identified")
-pub fn get_identified(
-  home: String,
-  id: String,
-  logins: List(Login),
-) -> Result(String, #(Int, String, String))
-
-/// Submit a pasted code or callback URL to sign-in `id`. `match` is the
-/// flow ETag precondition. Return the accepted flow's current JSON, or
-/// `#(HTTP status, code, message)` for stale input or another failure.
-@external(erlang, "albedo_oauth", "input_identified")
-pub fn input_identified(
-  home: String,
-  id: String,
-  match: String,
-  text: String,
-  logins: List(Login),
-) -> Result(String, #(Int, String, String))
-
-/// Cancel an identified sign-in and return its serialized representation.
-/// Errors are `#(HTTP status, code, message)`.
-@external(erlang, "albedo_oauth", "cancel_identified")
-pub fn cancel_identified(
-  home: String,
-  id: String,
-  logins: List(Login),
-) -> Result(String, #(Int, String, String))
 
 /// Change a saved account's label by public ID under the settings lock.
 /// Environment accounts cannot be renamed. Return the public account as JSON
@@ -374,11 +343,6 @@ pub fn remove_account(
 @external(erlang, "albedo_auth_accounts", "accounts")
 pub fn accounts(home: String, login: Login) -> List(Account)
 
-/// The `iss` the authorization response carried (RFC 9207), for an
-/// `exchange` that checks it.
-@external(erlang, "albedo_oauth", "callback_issuer")
-pub fn callback_issuer() -> Option(String)
-
 /// Append a question mark and URL-encoded query fields to `base`.
 /// Pass a base URL without an existing query string.
 pub fn authorize_url(base: String, query: List(#(String, String))) -> String {
@@ -387,7 +351,41 @@ pub fn authorize_url(base: String, query: List(#(String, String))) -> String {
 
 /// Wait in a `Device` completion worker until the interval elapses or one
 /// submitted input arrives. The input is consumed only as a wake signal.
-/// Uses the shared test timer scale. Cancellation remains owned by OAuth,
-/// which terminates the worker, including during this wait or HTTP calls.
-@external(erlang, "albedo_oauth", "wait_for_input")
-pub fn wait_for_input(milliseconds: Int) -> Nil
+/// Uses the shared test timer scale. Cancellation remains owned by the
+/// sign-in service in `oauth_flows`, which terminates the worker, including
+/// during this wait or HTTP calls.
+pub fn wait_for_input(milliseconds: Int) -> Nil {
+  process.new_selector()
+  |> select_input(fn(_) { Nil })
+  |> process.selector_receive(clock.delay_ms(milliseconds))
+  |> result.unwrap(Nil)
+}
+
+/// Deliver submitted input to a sign-in's flow process. It goes to the
+/// process rather than to a subject, so a `Device` completion worker running
+/// there wakes on input without being handed anything.
+@internal
+pub fn send_input(flow: Pid, text: String) -> Nil {
+  send(flow, #(input_tag(), text))
+  Nil
+}
+
+/// Receive input that `send_input` delivered to the calling process.
+@internal
+pub fn select_input(
+  selector: Selector(a),
+  mapping: fn(String) -> a,
+) -> Selector(a) {
+  process.select_record(selector, input_tag(), 1, fn(message) {
+    decode.run(message, decode.at([1], decode.string))
+    |> result.unwrap("")
+    |> mapping
+  })
+}
+
+fn input_tag() -> atom.Atom {
+  atom.create("input")
+}
+
+@external(erlang, "erlang", "send")
+fn send(to: Pid, message: #(atom.Atom, String)) -> #(atom.Atom, String)

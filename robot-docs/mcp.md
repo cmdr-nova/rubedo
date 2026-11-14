@@ -31,7 +31,9 @@ still works.
 
 An HTTP server's OAuth sign-in comes from `sign_in.resolve`. Its `keep` callback
 writes the credential into the server's `creds.json` entry and keeps the
-registration of an earlier sign-in. See [sign-in](auth.md#sign-in).
+registration of an earlier sign-in. Its exchange checks the `issuer` on the
+`oauth.Grant` it receives against the authorization server's issuer. See
+[sign-in](auth.md#sign-in).
 
 ## Tools and lifecycle
 

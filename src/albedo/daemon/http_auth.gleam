@@ -12,6 +12,7 @@ import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/oauth
+import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/settings as extension_settings
 import albedo/text_scalars
 import gleam/bit_array
@@ -349,7 +350,15 @@ pub fn login(
           },
         )
         use created <- result.try(
-          oauth.start_identified(config.home, id, provider, login, keep, intent)
+          oauth_flows.start_identified(
+            config.oauth,
+            config.home,
+            id,
+            provider,
+            login,
+            keep,
+            intent,
+          )
           |> result.map_error(http_api.native_failure),
         )
         let response =
@@ -369,7 +378,7 @@ pub fn login(
       }
       Get -> {
         use value <- result.try(
-          oauth.get_identified(config.home, id, logins)
+          oauth_flows.get_identified(config.oauth, config.home, id, logins)
           |> result.map_error(http_api.native_failure),
         )
         Ok(
@@ -396,7 +405,8 @@ pub fn login(
           },
         )
         use value <- result.try(
-          oauth.input_identified(
+          oauth_flows.input_identified(
+            config.oauth,
             config.home,
             id,
             request.get_header(req, "if-match") |> result.unwrap(""),
@@ -413,7 +423,7 @@ pub fn login(
       _ -> {
         use _ <- result.try(sdk_http_api.empty_body(req))
         use _ <- result.try(
-          oauth.cancel_identified(config.home, id, logins)
+          oauth_flows.cancel_identified(config.oauth, config.home, id, logins)
           |> result.map_error(http_api.native_failure),
         )
         Ok(

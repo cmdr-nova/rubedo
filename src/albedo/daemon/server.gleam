@@ -36,6 +36,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
 import albedo/startup
@@ -901,6 +902,9 @@ fn daemon_route(
 pub fn main() -> Nil {
   startup.finished("main entry", clock.monotonic_ms())
   let assert Ok(#(home, token)) = startup.measure("defaults", defaults)
+  // Provider sign-ins, linked to the daemon like its runtime. The owner
+  // guards every request, and a lost owner would strand live listeners.
+  let assert Ok(oauth) = oauth_flows.start()
   let config =
     Config(
       home,
@@ -912,6 +916,7 @@ pub fn main() -> Nil {
       setting("ALBEDO_STATE_EXPIRY_SECONDS", 1_209_600, 1, 31_536_000),
       setting("ALBEDO_IMAGE_RETENTION_SECONDS", 2_592_000, 1, 31_536_000),
       setting("ALBEDO_SCHEDULE_TICK_MS", 15_000, 50, 60_000),
+      oauth,
     )
   // Pressure is known from the first kernel, not from the first sweep.
   set_kernel_budget(config.budget_kb)

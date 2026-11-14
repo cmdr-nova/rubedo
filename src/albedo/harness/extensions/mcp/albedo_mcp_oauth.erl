@@ -5,7 +5,7 @@
 %% OpenID Connect discovery, in the spec's order), a configured client or
 %% Dynamic Client Registration (RFC 7591), the authorization code flow with
 %% PKCE S256 and the resource parameter (RFC 8707), refresh, and step-up on
-%% insufficient_scope. albedo_oauth runs the browser half: its loopback
+%% insufficient_scope. The sign-in service (oauth_flows) runs the browser half: its loopback
 %% listener, state check and paste race.
 %%
 %% Each server's sign-in lives in creds.json under mcp.<server>.oauth, never
@@ -469,7 +469,7 @@ configured_client(Home, Name) ->
 %% authorization server has no client for this redirect yet.
 authorize(
     #{metadata := Metadata, resource := Resource, scope := Scope} = Plan,
-    {grant, Redirect, State, _, Challenge}
+    {grant, Redirect, State, _, Challenge, _}
 ) ->
     try
         {Id, _, _} = registered(Plan, Redirect),
@@ -576,7 +576,7 @@ registered(
 %% (RFC 9207 section 2.4), and one the server promised must be there.
 exchange(
     #{metadata := Metadata, issuer := Issuer, resource := Resource, scope := Scope} = Plan,
-    {grant, Redirect, _, Verifier, _},
+    {grant, Redirect, _, Verifier, _, _},
     Code,
     Iss
 ) ->
@@ -706,7 +706,7 @@ account(Name, Credential) ->
     {account, <<"mcp:", Name/binary>>, Label, <<"MCP server ", Name/binary>>, false}.
 
 %% Creds with this server's signed-in credential in place, keeping the
-%% registration an earlier sign-in made; albedo_oauth calls it under the lock.
+%% registration an earlier sign-in made; the sign-in service calls it under the lock.
 signed_in(Creds, Name, Credential) ->
     Servers = albedo_settings_store:object(<<"mcp">>, Creds),
     Secrets = maps:get(Name, Servers, #{}),

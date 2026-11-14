@@ -1,0 +1,269 @@
+//// The loopback listener for a sign-in's browser callback.
+////
+//// The flow that calls `listen` owns the listening socket, and a process
+//// linked to the flow accepts connections. Each connection is served by its
+//// own process linked to that loop. A connection's page is written and the
+//// connection closed before its query reaches the flow, so a callback that
+//// ends the flow cannot cut its page off. `close` closes only the listening
+//// socket; connections already accepted finish. A killed or crashed flow
+//// takes the loop and its connections with it.
+
+import albedo/clock
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/process.{type Pid, type Subject}
+import gleam/int
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
+import gleam/uri
+
+/// How long one connection may take to send its request.
+const request_ms = 10_000
+
+/// A loopback callback listener. The calling flow owns the listening
+/// socket, so the socket closes when the flow ends or is killed.
+pub opaque type Listener {
+  Listener(socket: Socket, port: Int)
+}
+
+/// Serve `path` on 127.0.0.1, sending each callback's query to `callbacks`
+/// after its response is written. A busy port moves to an ephemeral one
+/// unless `fixed`; any other bind failure is reported.
+pub fn listen(
+  port: Int,
+  fixed: Bool,
+  path: String,
+  callbacks: Subject(Dict(String, String)),
+) -> Result(Listener, String) {
+  let options = [
+    Binary,
+    Active(False),
+    Ip(#(127, 0, 0, 1)),
+    Reuseaddr(True),
+    Packet(HttpBin),
+    SendTimeout(request_ms),
+  ]
+  let bound = case tcp_listen(port, options) {
+    Error(reason) ->
+      case !fixed && reason == atom.to_dynamic(atom.create("eaddrinuse")) {
+        True -> tcp_listen(0, options)
+        False -> Error(reason)
+      }
+    listening -> listening
+  }
+  use socket <- result.try(result.map_error(bound, describe))
+  case sockname(socket) {
+    Error(reason) -> {
+      tcp_close(socket)
+      Error(describe(reason))
+    }
+    Ok(#(_, bound)) -> {
+      // Linked, so it dies with the flow. Closing the socket ends it normally.
+      process.spawn(fn() { accept(socket, path, callbacks) })
+      Ok(Listener(socket, bound))
+    }
+  }
+}
+
+/// The port the listener is bound to.
+pub fn port(listener: Listener) -> Int {
+  listener.port
+}
+
+/// Close the listening socket and so stop accepting. Connections already
+/// accepted still finish their responses.
+pub fn close(listener: Listener) -> Nil {
+  tcp_close(listener.socket)
+  Nil
+}
+
+fn describe(reason: Dynamic) -> String {
+  case decode.run(reason, atom.decoder()) {
+    Ok(reason) -> atom.to_string(reason)
+    Error(_) -> string.inspect(reason)
+  }
+}
+
+/// Hand each connection to a linked process of its own until the listening
+/// socket closes. A killed flow kills this loop and its connections.
+fn accept(
+  socket: Socket,
+  path: String,
+  callbacks: Subject(Dict(String, String)),
+) -> Nil {
+  case tcp_accept(socket) {
+    Error(_) -> Nil
+    Ok(connection) -> {
+      let handler = process.spawn(fn() { respond(connection, path, callbacks) })
+      case tcp_controlling_process(connection, handler) == ok() {
+        True -> Nil
+        False -> {
+          tcp_close(connection)
+          Nil
+        }
+      }
+      accept(socket, path, callbacks)
+    }
+  }
+}
+
+/// Answer one request. A callback reaches the flow only after its page is
+/// written and the connection closed, so the flow cannot cut the page off.
+fn respond(
+  connection: Socket,
+  path: String,
+  callbacks: Subject(Dict(String, String)),
+) -> Nil {
+  let deadline = clock.monotonic_ms() + request_ms
+  let #(status, text, query) = case read_target(connection, deadline) {
+    Error(Nil) -> #(400, "Bad request.", None)
+    Ok(target) -> {
+      let #(requested, query) = case string.split_once(target, "?") {
+        Ok(#(requested, query)) -> #(requested, query)
+        Error(Nil) -> #(target, "")
+      }
+      case requested == path {
+        False -> #(404, "Not found.", None)
+        True -> {
+          let query = parse_query(query)
+          #(
+            200,
+            case dict.has_key(query, "code") {
+              True ->
+                "Authentication completed. You can close this window and return to albedo."
+              False -> "Authentication failed. Return to albedo for details."
+            },
+            Some(query),
+          )
+        }
+      }
+    }
+  }
+  tcp_send(connection, page(status, text))
+  tcp_close(connection)
+  case query {
+    Some(query) -> process.send(callbacks, query)
+    None -> Nil
+  }
+}
+
+/// The target of a `GET` request in origin form, its headers skipped.
+fn read_target(connection: Socket, deadline: Int) -> Result(String, Nil) {
+  let request = {
+    use kind <- decode.field(0, atom.decoder())
+    use method <- decode.field(1, decode.dynamic)
+    use form <- decode.subfield([2, 0], atom.decoder())
+    use target <- decode.subfield([2, 1], decode.string)
+    decode.success(#(kind, method, form, target))
+  }
+  use packet <- result.try(
+    tcp_recv(connection, 0, remaining(deadline)) |> result.replace_error(Nil),
+  )
+  use #(kind, method, form, target) <- result.try(
+    decode.run(packet, request) |> result.replace_error(Nil),
+  )
+  case
+    kind == atom.create("http_request")
+    && method == atom.to_dynamic(atom.create("GET"))
+    && form == atom.create("abs_path")
+  {
+    True -> {
+      skip_headers(connection, deadline)
+      Ok(target)
+    }
+    False -> Error(Nil)
+  }
+}
+
+/// Read up to the end of the headers, or until reading fails.
+fn skip_headers(connection: Socket, deadline: Int) -> Nil {
+  case tcp_recv(connection, 0, remaining(deadline)) {
+    Ok(packet) ->
+      case packet == atom.to_dynamic(atom.create("http_eoh")) {
+        True -> Nil
+        False -> skip_headers(connection, deadline)
+      }
+    Error(_) -> Nil
+  }
+}
+
+fn remaining(deadline: Int) -> Int {
+  int.max(deadline - clock.monotonic_ms(), 0)
+}
+
+fn page(status: Int, text: String) -> String {
+  let body =
+    "<!doctype html><meta charset=utf-8><title>albedo</title><p>"
+    <> text
+    <> "</p>"
+  let reason = case status {
+    200 -> "OK"
+    404 -> "Not Found"
+    _ -> "Bad Request"
+  }
+  "HTTP/1.1 "
+  <> int.to_string(status)
+  <> " "
+  <> reason
+  <> "\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: "
+  <> int.to_string(string.byte_size(body))
+  <> "\r\nconnection: close\r\n\r\n"
+  <> body
+}
+
+/// The `gen_tcp` socket options the listener uses, as OTP spells them.
+/// Accepted connections inherit them.
+type SocketOption {
+  Binary
+  Active(Bool)
+  Ip(#(Int, Int, Int, Int))
+  Reuseaddr(Bool)
+  Packet(PacketType)
+  SendTimeout(Int)
+}
+
+type PacketType {
+  HttpBin
+}
+
+type Socket
+
+@external(erlang, "gen_tcp", "listen")
+fn tcp_listen(port: Int, options: List(SocketOption)) -> Result(Socket, Dynamic)
+
+@external(erlang, "inet", "sockname")
+fn sockname(socket: Socket) -> Result(#(Dynamic, Int), Dynamic)
+
+@external(erlang, "gen_tcp", "accept")
+fn tcp_accept(socket: Socket) -> Result(Socket, Dynamic)
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
+
+// These return `ok` or `{error, Reason}`, so callers compare with `ok()`
+// or ignore the result.
+@external(erlang, "gen_tcp", "controlling_process")
+fn tcp_controlling_process(socket: Socket, pid: Pid) -> Dynamic
+
+@external(erlang, "gen_tcp", "recv")
+fn tcp_recv(
+  socket: Socket,
+  length: Int,
+  timeout: Int,
+) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "gen_tcp", "send")
+fn tcp_send(socket: Socket, data: String) -> Dynamic
+
+@external(erlang, "gen_tcp", "close")
+fn tcp_close(socket: Socket) -> Dynamic
+
+/// The fields of a query, the last of repeated names kept. A malformed
+/// query has none.
+pub fn parse_query(query: String) -> Dict(String, String) {
+  uri.parse_query(query) |> result.unwrap([]) |> dict.from_list
+}

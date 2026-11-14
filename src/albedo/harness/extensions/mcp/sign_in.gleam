@@ -1,7 +1,7 @@
 //// Sign-ins for HTTP MCP servers that ask for OAuth. The daemon's sign-in
-//// flow (`oauth`) runs the browser half; `albedo_mcp_oauth` discovers the
-//// server's authorization server, registers albedo with it, and trades the
-//// code for tokens it keeps in creds.json.
+//// service (`oauth_flows`) runs the browser half; `albedo_mcp_oauth`
+//// discovers the server's authorization server, registers albedo with it,
+//// and trades the code for tokens it keeps in creds.json.
 
 import albedo/harness/sdk/oauth
 import gleam/dict.{type Dict}
@@ -55,7 +55,7 @@ fn login(home: String, name: String) -> Result(oauth.Login, String) {
     oauth.Callback("127.0.0.1", callback_port, "/callback", False),
     fn(grant) { native_authorize(plan, grant) },
     fn(grant, code, _progress) {
-      native_exchange(plan, grant, code, oauth.callback_issuer())
+      native_exchange(plan, grant, code, grant.issuer)
     },
     fn(credential) { native_account(name, credential) },
     None,

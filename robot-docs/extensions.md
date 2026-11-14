@@ -141,6 +141,13 @@ The existing SDK modules are:
 - [`sdk/oauth`](../src/albedo/harness/sdk/oauth.gleam): OAuth sign-in and token
   helpers. Build `DeviceFlow` inside `oauth.device`'s start callback so runtime
   environment overrides are read after sealed declarations load.
+- [`sdk/oauth_flows`](../src/albedo/harness/sdk/oauth_flows.gleam): The sign-in
+  service that runs `oauth.Login` declarations. The daemon starts it and passes
+  the opaque `Service` handle to its HTTP handlers. Extensions do not call it.
+  See [sign-in](auth.md#sign-in).
+- [`sdk/oauth_listener`](../src/albedo/harness/sdk/oauth_listener.gleam): The
+  loopback listener that serves a sign-in flow's browser callback. Only
+  `oauth_flows` uses it. See [sign-in](auth.md#sign-in).
 - [`sdk/google_oauth`](../src/albedo/harness/sdk/google_oauth.gleam): Shared
   Google token renewal.
 - [`sdk/model_lists`](../src/albedo/harness/sdk/model_lists.gleam): Provider

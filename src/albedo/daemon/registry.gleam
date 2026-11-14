@@ -4,6 +4,7 @@ import albedo/harness/sdk/family as families
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
@@ -76,6 +77,9 @@ pub type Config {
     image_retention_seconds: Int,
     /// How often schedules fire and letters left undelivered are retried.
     tick_ms: Int,
+    /// The provider sign-in service the daemon starts. HTTP handlers
+    /// reach sign-ins only through it.
+    oauth: oauth_flows.Service,
   )
 }
 

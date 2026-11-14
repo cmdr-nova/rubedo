@@ -154,9 +154,16 @@ cancellation() ->
                 end,
                 none},
         Id = albedo_oauth_test_support:identity(),
+        {ok, Flows} = 'albedo@harness@sdk@oauth_flows':start(),
         try
-            {ok, _} = albedo_oauth:start_identified(
-                Home, Id, <<"mistral">>, {some, Login}, none, <<"{}">>
+            {ok, _} = 'albedo@harness@sdk@oauth_flows':start_identified(
+                Flows,
+                Home,
+                Id,
+                <<"mistral">>,
+                {some, Login},
+                none,
+                <<"{}">>
             ),
             Worker =
                 receive
@@ -164,7 +171,9 @@ cancellation() ->
                 after 5000 -> error(no_poll_wait)
                 end,
             Monitor = monitor(process, Worker),
-            {ok, Cancelled} = albedo_oauth:cancel_identified(Home, Id, [Login]),
+            {ok, Cancelled} = 'albedo@harness@sdk@oauth_flows':cancel_identified(
+                Flows, Home, Id, [Login]
+            ),
             #{<<"state">> := <<"cancelled">>} = json:decode(Cancelled),
             receive
                 {'DOWN', Monitor, process, Worker, _} -> ok

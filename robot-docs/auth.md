@@ -222,9 +222,45 @@ gain snapshot replacement protection.
 ## Sign-in
 
 [`oauth.gleam`](../src/albedo/harness/sdk/oauth.gleam) defines the sign-in
-interface. Provider extensions own their token exchanges and account projection.
-Native capabilities retain browser/device admission, cryptography, file caches,
-and process-owned resources.
+declarations: `Login`, `Callback`, `DeviceFlow`, `Grant`, and `Keep`. Provider
+extensions own their token exchanges and account projection.
+
+[`oauth_flows.gleam`](../src/albedo/harness/sdk/oauth_flows.gleam) runs
+sign-ins. Its `Service` is an opaque handle to one owner process. The daemon
+starts it in [`server.main`](../src/albedo/daemon/server.gleam), linked to the
+daemon, and passes it in `registry.Config.oauth`.
+[`http_auth`](../src/albedo/daemon/http_auth.gleam) is its only caller. It calls
+`start_identified`, `get_identified`, `input_identified`, and
+`cancel_identified` with that handle. Nothing finds the owner by name. Pass the
+handle to any new caller instead of starting a second service, which would not
+see the first one's live flows. Extensions never receive it. They declare a
+`Login`, and the service runs that declaration's callbacks inside the flow
+process.
+
+The owner serializes admission, input, cancellation, and completion. It keeps
+durable records in `oauth-logins.json` under the settings lock. A record holds a
+keyed digest of the submitted intent and safe flow metadata, never submitted
+values. At most eight sign-ins are active at once. A flow waits five minutes for
+the browser or a pasted code, and a finished record stays readable for fifteen
+minutes. Each flow process owns the listening socket of its loopback callback
+listener,
+[`oauth_listener.gleam`](../src/albedo/harness/sdk/oauth_listener.gleam), a
+small HTTP/1.1 server over `gen_tcp`. A process linked to the flow accepts
+connections, and each connection is answered by its own process linked to that
+loop. A connection writes its whole page and closes before its query reaches the
+flow, so a callback that ends the flow cannot cut off the browser's page. The
+flow closes the listening socket before the code exchange. That stops accepting
+but lets accepted connections finish. A killed or crashed flow takes the accept
+loop and its connections with it. Do not give the listener process names or
+other per-start atoms; sign-ins can repeat without bound. A busy preferred port
+moves to an ephemeral one unless the `Callback` is `fixed`. Other bind failures
+fail the sign-in. The flow asks the owner to commit the credential and its
+completed record in one settings group. A restart keeps the records. A live
+sign-in from before the restart reads as failed with `daemon_restarted`.
+
+`exchange` receives the `Grant` with `issuer` set to the `iss` that the
+authorization response carried (RFC 9207), from either the browser callback or a
+pasted callback URL. `authorize` sees `None`.
 
 Mistral's
 [sign-in policy](../src/albedo/harness/extensions/mistral/sign_in.gleam) uses
@@ -241,17 +277,17 @@ duration. Missing, malformed, or past values use ten minutes. Expiry is checked
 before each wait, preserving a poll already admitted before the deadline. The
 deadline duration and waits use the same test timer scale.
 `oauth.wait_for_input` consumes one input wake in the completion worker. The
-existing [OAuth owner](../src/albedo/harness/sdk/albedo_oauth.erl) terminates
-that worker on cancellation, including during waits and HTTP calls. Keep
-provider polling policy in the extension rather than adding another lifecycle
-owner.
+sign-in service delivers input to the flow process itself, so the worker needs
+no handle to wait. The service terminates that worker on cancellation, including
+during waits and HTTP calls. Keep provider polling policy in the extension
+rather than adding another lifecycle owner.
 
 A `LoginResolverPlugin` names sign-ins at request time and supplies `keep`.
 [`http_auth`](../src/albedo/daemon/http_auth.gleam) resolves these through the
 installed extensions, enabled or not, and passes `keep` to
-`oauth.start_identified`. The OAuth owner then calls `keep` under the settings
-lock instead of storing a provider account. The sign-in's public id is its
-login's `store` key. Keep `keep` pure. MCP resource-bound OAuth and cloud
+`oauth_flows.start_identified`. The sign-in service then calls `keep` under the
+settings lock instead of storing a provider account. The sign-in's public id is
+its login's `store` key. Keep `keep` pure. MCP resource-bound OAuth and cloud
 signing/process authentication retain their separate owners. Ordinary credential
 snapshots do not replace their contracts.
 

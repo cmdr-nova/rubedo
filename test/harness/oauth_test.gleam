@@ -2,6 +2,7 @@
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
+import albedo/harness/sdk/oauth_flows
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -67,10 +68,15 @@ fn query(url: String) -> List(#(String, String)) {
   pairs
 }
 
-fn start(home: String, login: oauth.Login) -> #(String, String) {
+fn start(
+  flows: oauth_flows.Service,
+  home: String,
+  login: oauth.Login,
+) -> #(String, String) {
   let id = identity()
   let assert Ok(#(True, flow)) =
-    oauth.start_identified(
+    oauth_flows.start_identified(
+      flows,
       home,
       id,
       "fake",
@@ -101,16 +107,17 @@ fn failure(flow: String) -> #(String, String) {
 }
 
 fn settle(
+  flows: oauth_flows.Service,
   home: String,
   id: String,
   login: oauth.Login,
   attempts: Int,
 ) -> String {
-  let assert Ok(flow) = oauth.get_identified(home, id, [login])
+  let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
   case field(flow, "state"), attempts {
     "waiting", n | "exchanging", n if n > 0 -> {
       process.sleep(20)
-      settle(home, id, login, n - 1)
+      settle(flows, home, id, login, n - 1)
     }
     _, _ -> flow
   }
@@ -118,23 +125,25 @@ fn settle(
 
 pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
   let #(root, _, home) = fixture()
+  let flows = service()
   let login = ephemeral()
-  let #(id, flow) = start(home, login)
+  let #(id, flow) = start(flows, home, login)
   let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")
   let assert Ok(_) =
-    oauth.input_identified(
+    oauth_flows.input_identified(
+      flows,
       home,
       id,
       http_api.etag(flow),
       "http://127.0.0.1:9/cb?code=cy&state=" <> state,
       [login],
     )
-  let complete = settle(home, id, login, 100)
+  let complete = settle(flows, home, id, login, 100)
   assert field(complete, "state") == "complete"
   let assert [account] = oauth.accounts(home, login)
   assert account.label == "cy@example.com"
   // Terminal outcome remains durable after the flow process has stopped.
-  let assert Ok(retained) = oauth.get_identified(home, id, [login])
+  let assert Ok(retained) = oauth_flows.get_identified(flows, home, id, [login])
   assert retained == complete
   let assert Ok(snapshot) =
     oauth.auth_snapshot(home, [login], key_environment.empty())
@@ -155,13 +164,21 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
 
 pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
   let #(root, _, home) = fixture()
+  let flows = service()
   let login = ephemeral()
-  let #(id, flow) = start(home, login)
+  let #(id, flow) = start(flows, home, login)
   let assert Ok(_) =
-    oauth.input_identified(home, id, http_api.etag(flow), "cy#not-this-state", [
-      login,
-    ])
-  let failed = settle(home, id, login, 100)
+    oauth_flows.input_identified(
+      flows,
+      home,
+      id,
+      http_api.etag(flow),
+      "cy#not-this-state",
+      [
+        login,
+      ],
+    )
+  let failed = settle(flows, home, id, login, 100)
   assert field(failed, "state") == "failed"
   assert failure(failed)
     == #("sign_in_failed", "Provider authorization failed.")
@@ -209,10 +226,12 @@ fn device_login() -> oauth.Login {
 
 pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
   let #(root, _, home) = fixture()
+  let flows = service()
   let login = device_login()
   let id = identity()
   let assert Ok(#(True, flow)) =
-    oauth.start_identified(
+    oauth_flows.start_identified(
+      flows,
       home,
       id,
       "fake-device",
@@ -222,7 +241,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
     )
   assert field(flow, "url") == "https://auth.example/device?user_code=ABCD-1234"
   assert string.contains(field(flow, "instructions"), "ABCD-1234")
-  let complete = settle(home, id, login, 100)
+  let complete = settle(flows, home, id, login, 100)
   assert field(complete, "state") == "complete"
   let assert [account] = oauth.accounts(home, login)
   assert account.label == "device@example.com"
@@ -233,19 +252,97 @@ pub fn a_busy_fixed_port_fails_instead_of_moving_test() -> Nil {
   let taken = occupy(0)
   let port = taken.1
   let #(root, _, home) = fixture()
+  let flows = service()
   let fixed = fake(oauth.Callback("127.0.0.1", port, "/cb", True))
-  let #(_, failed) = start(home, fixed)
+  let #(_, failed) = start(flows, home, fixed)
   assert field(failed, "state") == "failed"
   assert string.contains(failure(failed).1, "callback listener")
   let login = fake(oauth.Callback("127.0.0.1", port, "/cb", False))
-  let #(id, flow) = start(home, login)
+  let #(id, flow) = start(flows, home, login)
   let assert Ok(redirect) =
     list.key_find(query(field(flow, "url")), "redirect_uri")
   assert !string.contains(redirect, ":" <> int_to_string(port) <> "/")
-  let assert Ok(cancelled) = oauth.cancel_identified(home, id, [login])
+  let assert Ok(cancelled) =
+    oauth_flows.cancel_identified(flows, home, id, [login])
   assert field(cancelled, "state") == "cancelled"
   release(taken)
   cleanup(root)
+}
+
+pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let flows = service()
+  let login = ephemeral()
+  let #(id, flow) = start(flows, home, login)
+  let pairs = query(field(flow, "url"))
+  let assert Ok(redirect) = list.key_find(pairs, "redirect_uri")
+  let assert Ok(state) = list.key_find(pairs, "state")
+  let base = case string.split_once(redirect, "/cb") {
+    Ok(#(base, _)) -> base
+    Error(Nil) -> panic as "redirect has no callback path"
+  }
+  assert fetch(base <> "/elsewhere") == #(404, page("Not found."))
+  // The callback ends the flow, which closes its listener; the browser
+  // still gets the whole page.
+  assert fetch(redirect <> "?code=cb&state=" <> state)
+    == #(
+      200,
+      page(
+        "Authentication completed. You can close this window and return to albedo.",
+      ),
+    )
+  let complete = settle(flows, home, id, login, 100)
+  assert field(complete, "state") == "complete"
+  let assert [account] = oauth.accounts(home, login)
+  assert account.label == "cb@example.com"
+  // The listener closed with the flow.
+  assert fetch(redirect).0 == 0
+  cleanup(root)
+}
+
+pub fn starting_and_cancelling_sign_ins_creates_no_atoms_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let flows = service()
+  let login = ephemeral()
+  // Load every module a cycle uses before counting.
+  cycle(flows, home, login)
+  let before = atom_count()
+  list.each(list.repeat(Nil, 50), fn(_) { cycle(flows, home, login) })
+  assert atom_count() == before
+  cleanup(root)
+}
+
+fn cycle(flows: oauth_flows.Service, home: String, login: oauth.Login) -> Nil {
+  let #(id, _) = start(flows, home, login)
+  let assert Ok(cancelled) =
+    oauth_flows.cancel_identified(flows, home, id, [login])
+  assert field(cancelled, "state") == "cancelled"
+}
+
+fn page(text: String) -> String {
+  "<!doctype html><meta charset=utf-8><title>albedo</title><p>"
+  <> text
+  <> "</p>"
+}
+
+type SystemInfo {
+  AtomCount
+}
+
+fn atom_count() -> Int {
+  system_info(AtomCount)
+}
+
+@external(erlang, "erlang", "system_info")
+fn system_info(item: SystemInfo) -> Int
+
+@external(erlang, "albedo_oauth_test_support", "fetch")
+fn fetch(url: String) -> #(Int, String)
+
+/// A sign-in service of its own for one test.
+fn service() -> oauth_flows.Service {
+  let assert Ok(service) = oauth_flows.start()
+  service
 }
 
 @external(erlang, "albedo_oauth_test_support", "identity")

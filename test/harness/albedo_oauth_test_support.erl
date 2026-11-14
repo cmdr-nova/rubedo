@@ -1,13 +1,14 @@
 -module(albedo_oauth_test_support).
--export([get/1, occupy/1, release/1, identity/0]).
+-export([fetch/1, occupy/1, release/1, identity/0]).
 
-get(Url) ->
+%% The status and body of a GET, or status 0 when no full response arrived.
+fetch(Url) ->
     _ = application:ensure_all_started(inets),
     case
         httpc:request(get, {binary_to_list(Url), []}, [{timeout, 5000}], [{body_format, binary}])
     of
-        {ok, {{_, Status, _}, _, _}} -> Status;
-        _ -> 0
+        {ok, {{_, Status, _}, _, Body}} -> {Status, Body};
+        _ -> {0, <<>>}
     end.
 
 occupy(Port) ->
