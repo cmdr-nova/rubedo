@@ -977,6 +977,7 @@ export type Login = components['schemas']['Login'];
 export type Auth = components['schemas']['Auth'];
 export type Account = components['schemas']['Account'];
 export type LoginProvider = components['schemas']['LoginProvider'];
+export type LoginTerms = components['schemas']['LoginTerms'];
 
 export function readAuth(signal?: AbortSignal): Promise<Auth> {
   return get('/auth', signal);

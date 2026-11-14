@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -69,7 +70,7 @@ func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 			result.Capabilities.Global["mcp"][name] = preference
 		}
 	}
-	result.UI = UIPreferences{DismissedNotices: wire.UI.DismissedNotices, WebAllow: wire.UI.WebAllow, ProxyAllow: wire.UI.ProxyAllow, Thinking: wire.UI.Thinking, Tools: wire.UI.Tools, ETag: wire.GroupResources.UI.ETag}
+	result.UI = uiPreferences(wire.UI, wire.GroupResources.UI.ETag)
 	for _, etag := range result.ETags {
 		if etag == "" {
 			return Settings{}, fieldError("settings group validator")
@@ -315,6 +316,40 @@ func PatchUI(ctx context.Context, conn *Connection, patch UIPreferencesPatch) (U
 	var change protocol.UISettingsChange
 	err := patchSettingsGroup(ctx, conn, "ui", patch.ETag, patch, &change)
 	return UIPreferences{Thinking: change.Resource.Value.Thinking, Tools: change.Resource.Value.Tools, ETag: change.Resource.ETag}, err
+}
+
+// DismissNotice adds id to the shared dismissed notices and returns the ui
+// preferences the daemon saved. A list another client changed first is read
+// again, so neither dismissal is lost.
+func DismissNotice(ctx context.Context, conn *Connection, id string) (UIPreferences, error) {
+	for attempt := 0; ; attempt++ {
+		var wire protocol.UISettings
+		var etag string
+		err := executeRead(ctx, conn, operation{Name: "read ui settings", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+			return protocol.NewGetSettingsRequest(base, &protocol.GetSettingsParams{Group: new("ui")})
+		}, Validator: &etag, Policy: readRecovery}, func(data []byte) error {
+			return decodeRequired(data, &wire)
+		})
+		if err != nil {
+			return UIPreferences{}, err
+		}
+		if slices.Contains(wire.DismissedNotices, id) {
+			return uiPreferences(wire, etag), nil
+		}
+		var change protocol.UISettingsChange
+		err = patchSettingsGroup(ctx, conn, "ui", etag, map[string]any{"dismissed_notices": append(slices.Clip(wire.DismissedNotices), id)}, &change)
+		if apiErr, stale := errors.AsType[*APIError](err); stale && apiErr.StatusCode == http.StatusPreconditionFailed && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return UIPreferences{}, err
+		}
+		return uiPreferences(change.Resource.Value, change.Resource.ETag), nil
+	}
+}
+
+func uiPreferences(wire protocol.UISettings, etag string) UIPreferences {
+	return UIPreferences{DismissedNotices: wire.DismissedNotices, WebAllow: wire.WebAllow, ProxyAllow: wire.ProxyAllow, Thinking: wire.Thinking, Tools: wire.Tools, ETag: etag}
 }
 
 // PatchSessionUI pins or archives one session. Session lists carry no ETag,

@@ -79,8 +79,18 @@ func (m *LoginModel) SetSize(width, height int) {
 
 // View is the login step in the list frame: a list for a choice, the
 // question's input in the search line for a text step, and the step's text
-// above it. Errors and progress sit in the footer.
+// above it. Errors and progress sit in the footer. A terms warning sits over
+// all of it.
 func (m LoginModel) View() string {
+	screen := m.screen()
+	if m.terms != nil {
+		width, height := cmp.Or(m.Width, 80), cmp.Or(m.Height, 24)
+		return overlay(screen, m.terms.view(width, height), width, height)
+	}
+	return screen
+}
+
+func (m LoginModel) screen() string {
 	width := cmp.Or(m.Width, 80)
 	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/login")
 	right := m.Name

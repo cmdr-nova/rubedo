@@ -1966,6 +1966,9 @@ type LoginProvider struct {
 	ID    ID     `json:"id"`
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
+
+	// Terms The provider's warning that using this sign-in outside its own apps breaks its terms. Clients show it before starting the sign-in, and once before the first message on a profile that uses the sign-in rather than an API key. Dismissing that once adds `id` to the ui group's `dismissed_notices`.
+	Terms *LoginTerms `json:"terms" nullable:"true"`
 }
 
 // LoginRequest Flow defaults to the provider preferred flow. Form names, types and required values are checked against that provider declaration. Values are write-only.
@@ -1975,6 +1978,16 @@ type LoginRequest struct {
 	// Provider Opaque identity. Never infer a resource type or route from its contents.
 	Provider ID                         `json:"provider"`
 	Values   map[string]json.RawMessage `json:"values"`
+}
+
+// LoginTerms defines model for LoginTerms.
+type LoginTerms struct {
+	About    string `json:"about"`
+	Headline string `json:"headline"`
+
+	// ID Opaque identity. Never infer a resource type or route from its contents.
+	ID         ID       `json:"id"`
+	Paragraphs []string `json:"paragraphs"`
 }
 
 // MCPAuth A server's OAuth sign-in. none until the server asks for one; needs_sign_in when it asked and albedo has no usable token, signed_in, or signed_out after the user signed out. Start a sign-in with PUT /auth/logins/{login_id} and provider mcp:<server>. Tokens and client secrets never appear.

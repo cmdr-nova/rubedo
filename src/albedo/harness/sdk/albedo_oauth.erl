@@ -19,7 +19,7 @@
 -define(ISSUER, albedo_oauth_issuer).
 
 %% Login is the Gleam oauth.Login record:
-%% {login, Provider, Label, Detail, Kind, Store, {callback, Host, Port, Path, Fixed}, Authorize, Exchange, Account}
+%% {login, Provider, Label, Detail, Kind, Store, {callback, Host, Port, Path, Fixed}, Authorize, Exchange, Account, Terms}
 start_identified(Home, Id, Provider, Login, Intent) ->
     http_call({create_identified, Home, Id, Provider, Login, Intent}).
 get_identified(Home, Id, Logins) -> http_call({get_identified, Home, Id, Logins}).
@@ -237,7 +237,7 @@ settle_fn(Owner, Id) ->
             Owner ! {Id, update, Status}
     end.
 
-run_flow(Owner, Id, {login, _, _, _, _, Store, {device, Start}, _, _, Account}, Save) ->
+run_flow(Owner, Id, {login, _, _, _, _, Store, {device, Start}, _, _, Account, _}, Save) ->
     watch_owner(Owner),
     Settle = settle_fn(Owner, Id),
     try Start() of
@@ -276,7 +276,7 @@ run_flow(
     Owner,
     Id,
     {login, Provider, _, _, _, Store, {callback, Host, Port, Path, Fixed}, Authorize, Exchange,
-        Account},
+        Account, _},
     Save
 ) ->
     watch_owner(Owner),

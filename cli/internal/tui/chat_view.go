@@ -434,6 +434,9 @@ func (m *ChatModel) View() string {
 		m.frame.rows = append(m.frame.rows[:0], rows...)
 		m.frame.content = stripPrivateMarks(strings.Join(rows, "\n"))
 	}
+	if m.terms != nil {
+		return overlay(m.frame.content, m.terms.view(m.Width, m.Height), m.Width, m.Height)
+	}
 	if m.btw.open {
 		return overlay(m.frame.content, m.btwPanelView(m.Width, m.Height), m.Width, m.Height)
 	}

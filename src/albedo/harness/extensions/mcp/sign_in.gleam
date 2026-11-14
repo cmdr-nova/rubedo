@@ -43,6 +43,7 @@ fn login(home: String, name: String) -> Result(oauth.Login, String) {
       native_exchange(plan, grant, code, oauth.callback_issuer())
     },
     fn(credential) { native_account(name, credential) },
+    None,
   )
 }
 

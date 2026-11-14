@@ -12,10 +12,13 @@
     type Directory,
     type Model,
     type Profile,
+    type LoginTerms,
     type RecentWorkspace,
     type Session,
   } from './api';
   import { boards } from './boards.svelte';
+  import TermsDialog from './TermsDialog.svelte';
+  import { terms } from './terms.svelte';
   import { effortTone } from './context';
   import EffortBar from './EffortBar.svelte';
   import {
@@ -573,8 +576,25 @@
     else onclose();
   }
 
-  async function start() {
+  // A first message on a profile whose sign-in breaks its provider's terms
+  // waits behind the warning; edit goes back to the message.
+  let warning = $state<LoginTerms | null>(null);
+  void terms.refresh();
+
+  function startWarned() {
+    const seen = warning;
+    warning = null;
+    if (seen) void terms.dismiss(seen.id);
+    void start(true);
+  }
+
+  async function start(warned = false) {
     if (!folder || !picked || starting) return;
+    const owed = text.trim() && !warned ? terms.owed(picked.profile) : null;
+    if (owed) {
+      warning = owed;
+      return;
+    }
     starting = true;
     choiceLocked = true;
     problem = '';
@@ -698,7 +718,7 @@
         {/if}
         {#if step >= 2}
           <span class="bit fixed end">
-            ,<button type="button" class="start" onclick={start}
+            ,<button type="button" class="start" onclick={() => start()}
               ><span class="u">start!</span><kbd>↵</kbd></button
             >
           </span>
@@ -1006,6 +1026,18 @@
     {/if}
   </div>
 </dialog>
+
+{#if warning}
+  <TermsDialog
+    terms={warning}
+    title="first message"
+    back="edit"
+    proceed="send"
+    once
+    onback={() => (warning = null)}
+    onproceed={startWarned}
+  />
+{/if}
 
 <style>
   dialog {

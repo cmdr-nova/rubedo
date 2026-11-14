@@ -104,6 +104,16 @@ pub fn login(endpoints: Endpoints) -> oauth.Login {
       native_exchange(code, grant.redirect, progress, endpoints)
     },
     account,
+    Some(
+      oauth.Terms(
+        "Antigravity - Google account",
+        "Google treats this sign-in as a terms violation",
+        [
+          "albedo signs in through Antigravity's own OAuth client, so Google sees Antigravity rather than albedo. Google's terms forbid using that sign-in from a third-party harness.",
+          "There are documented Antigravity bans for this. Documented bans removed Antigravity access and not the whole Google account.",
+        ],
+      ),
+    ),
   )
 }
 

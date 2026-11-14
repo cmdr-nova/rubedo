@@ -5081,6 +5081,14 @@ export interface components {
             kind: "model" | "service";
             flows: ("browser" | "manual" | "device" | "form")[];
             fields: components["schemas"]["FormField"][];
+            /** @description The provider's warning that using this sign-in outside its own apps breaks its terms. Clients show it before starting the sign-in, and once before the first message on a profile that uses the sign-in rather than an API key. Dismissing that once adds `id` to the ui group's `dismissed_notices`. */
+            terms: components["schemas"]["LoginTerms"] | null;
+        };
+        LoginTerms: {
+            id: components["schemas"]["ID"];
+            about: string;
+            headline: string;
+            paragraphs: string[];
         };
         Auth: {
             providers: components["schemas"]["LoginProvider"][];

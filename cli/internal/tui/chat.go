@@ -113,7 +113,12 @@ type ChatModel struct {
 	btw                btwState
 	artifactConn       *daemon.Connection
 	openBrowser        func(string)
-	History            *BoundedHistory
+	// termsFor is the terms warning a message on a profile still owes, if
+	// any; terms holds termsHeld back until it is answered.
+	termsFor  func(profile string) *daemon.Terms
+	terms     *termsBox
+	termsHeld string
+	History   *BoundedHistory
 
 	// Selection coordinates use frameLines, the whole transcript as last
 	// drawn, so a selection can extend beyond the viewport.

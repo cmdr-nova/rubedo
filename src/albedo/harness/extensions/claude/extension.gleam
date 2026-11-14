@@ -87,6 +87,16 @@ fn login() -> oauth.Login {
       })
     },
     account,
+    Some(
+      oauth.Terms(
+        "Claude - Pro or Max subscription",
+        "Anthropic treats this sign-in as a terms violation",
+        [
+          "albedo signs in through Claude Code's OAuth client and sends its requests as Claude Code. Anthropic's terms keep Pro and Max subscriptions to Claude Code and Anthropic's own apps.",
+          "We haven't found any documented bans for this. A Console API key is allowed and avoids the question.",
+        ],
+      ),
+    ),
   )
 }
 

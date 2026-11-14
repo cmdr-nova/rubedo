@@ -13,7 +13,7 @@
     signed_in/6
 ]).
 
-accounts(Home, {login, _, _, _, _, Store, _, _, _, Account}) ->
+accounts(Home, {login, _, _, _, _, Store, _, _, _, Account, _}) ->
     case albedo_credentials:accounts(albedo_credentials:creds_path(Home)) of
         {ok, Data} -> [Account(V) || V <- albedo_credentials:values(Data, Store)];
         _ -> []
@@ -250,7 +250,8 @@ auth_snapshot(Home, Logins) ->
                             {device, _} -> [<<"browser">>];
                             _ -> [<<"browser">>, <<"manual">>]
                         end,
-                    <<"fields">> => []
+                    <<"fields">> => [],
+                    <<"terms">> => terms(element(2, Login), element(11, Login))
                 }
              || Login <- Logins
             ],
@@ -268,6 +269,16 @@ auth_snapshot(Home, Logins) ->
         _:_ ->
             {error, {503, <<"auth_unavailable">>, <<"Provider account storage is unavailable.">>}}
     end.
+
+terms(_, none) ->
+    null;
+terms(Provider, {some, {terms, About, Headline, Paragraphs}}) ->
+    #{
+        <<"id">> => <<"terms:", Provider/binary>>,
+        <<"about">> => About,
+        <<"headline">> => Headline,
+        <<"paragraphs">> => Paragraphs
+    }.
 
 %% The /auth descriptors plus each account's Google project and per-meter
 %% limits, for the model's /accounts; no secret value leaves this module.

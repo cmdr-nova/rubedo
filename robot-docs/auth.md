@@ -184,6 +184,26 @@ owner.
 MCP resource-bound OAuth and cloud signing/process authentication retain their
 separate owners. Ordinary credential snapshots do not replace their contracts.
 
+### Terms warnings
+
+A provider whose terms forbid its sign-in outside its own apps sets `terms` on
+its `oauth.Login`: Claude, whose subscription sign-in passes as Claude Code, and
+Antigravity. `GET /auth` lists it on the sign-in with the notice id
+`terms:<provider>`; other sign-ins carry `null`. The copy lives in the provider
+extension, not in the clients.
+
+Clients show the warning before every sign-in to such a provider, with back and
+sign in anyway. They show it again before the first message on a profile that
+uses the sign-in, meaning a profile of that extension without an API key, and
+then never again: sending records the id in the ui group's `dismissed_notices`,
+which every client reads. Editing the message instead puts it back in the
+composer and records nothing. The terminal holds the message in
+[`terms.go`](../cli/internal/tui/terms.go) and
+[`app_terms.go`](../cli/internal/tui/app_terms.go); the web client in
+[`terms.svelte.ts`](../web/src/lib/terms.svelte.ts) and
+[`TermsDialog.svelte`](../web/src/lib/TermsDialog.svelte). Messages that agents,
+schedules or other non-human callers send are never held.
+
 ## Service and catalog reads
 
 [`credentials.gleam`](../src/albedo/harness/sdk/credentials.gleam) supplies

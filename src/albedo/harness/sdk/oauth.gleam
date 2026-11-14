@@ -38,7 +38,16 @@ pub type Login {
       Result(Dict(String, Dynamic), String),
     /// Names a stored credential. Equal ids are the same account.
     account: fn(Dynamic) -> Account,
+    /// What clients show before this sign-in and before the first message on
+    /// it, when the provider forbids its use outside its own apps.
+    terms: Option(Terms),
   )
+}
+
+/// A provider's terms warning. `about` names the account it concerns, and
+/// clients record its dismissal under the notice id `terms:<provider>`.
+pub type Terms {
+  Terms(about: String, headline: String, paragraphs: List(String))
 }
 
 /// The loopback redirect, or a provider-polled device authorization flow.

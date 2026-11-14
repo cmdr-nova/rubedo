@@ -7,7 +7,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -52,6 +52,7 @@ fn fake(callback: oauth.Callback) -> oauth.Login {
         |> result.unwrap(False)
       oauth.Account(email, email, "fake account", selected)
     },
+    None,
   )
 }
 
@@ -199,6 +200,7 @@ fn device_login() -> oauth.Login {
         |> result.unwrap("")
       oauth.Account(email, email, "fake device account", False)
     },
+    None,
   )
 }
 

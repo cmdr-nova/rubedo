@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
+  import TermsDialog from '../TermsDialog.svelte';
   import { providerLabel } from './providers';
   import { SignInFlow } from './sign-in-flow.svelte';
 
   // One daemon sign-in, start to finish: open the provider's page, poll the
   // login every second, and take a pasted code or callback address when the
   // provider allows it (a browser on another machine). Cancelling, retrying,
-  // or leaving the page cancels the login so its listener closes.
+  // or leaving the page cancels the login so its listener closes. A provider
+  // whose terms forbid this sign-in outside its own apps says so first.
   let {
     provider,
     ondone,
@@ -23,11 +25,18 @@
     (accounts) => ondone(accounts),
   );
   let code = $state('');
+  let warned = $state(false);
+  const warning = $derived(warned ? null : provider.terms);
 
   onMount(() => {
-    signIn.start();
+    if (!warning) signIn.start();
     return () => signIn.stop();
   });
+
+  function signInAnyway() {
+    warned = true;
+    signIn.start();
+  }
 
   function paste() {
     if (!code.trim()) return;
@@ -42,53 +51,62 @@
   }
 </script>
 
-<div
-  class="signin"
-  role="group"
-  aria-label={`Signing in to ${providerLabel(provider.id)}`}
->
-  {#if signIn.problem}
-    <p class="bad" role="alert">{signIn.problem}</p>
-    <div class="actions">
-      <button onclick={() => signIn.start()}>Try again</button><button
-        onclick={cancel}>Cancel</button
-      >
-    </div>
-  {:else}
-    <p role="status">{signIn.progress}</p>
-    <div class="actions">
-      {#if signIn.url}<a
-          class="button"
-          href={signIn.url}
-          target="_blank"
-          rel="noopener noreferrer">Open the sign-in page</a
-        >{/if}
-      <button onclick={cancel}>Cancel</button>
-    </div>
-    {#if signIn.id && provider.flows.includes('manual')}
-      <form
-        class="inline"
-        onsubmit={(event) => {
-          event.preventDefault();
-          paste();
-        }}
-      >
-        <label class="grow"
-          ><span
-            >Signing in on another machine? Paste the code or the address the
-            page ended on</span
-          ><input
-            bind:value={code}
-            placeholder="code, or the full address"
-            spellcheck="false"
-            autocomplete="off"
-          /></label
+{#if warning}
+  <TermsDialog
+    terms={warning}
+    title="/login"
+    back="back"
+    proceed="sign in anyway"
+    onback={oncancel}
+    onproceed={signInAnyway}
+  />
+{:else}<div
+    class="signin"
+    role="group"
+    aria-label={`Signing in to ${providerLabel(provider.id)}`}
+  >
+    {#if signIn.problem}
+      <p class="bad" role="alert">{signIn.problem}</p>
+      <div class="actions">
+        <button onclick={() => signIn.start()}>Try again</button><button
+          onclick={cancel}>Cancel</button
         >
-        <button type="submit" disabled={!code.trim()}>Send</button>
-      </form>
+      </div>
+    {:else}
+      <p role="status">{signIn.progress}</p>
+      <div class="actions">
+        {#if signIn.url}<a
+            class="button"
+            href={signIn.url}
+            target="_blank"
+            rel="noopener noreferrer">Open the sign-in page</a
+          >{/if}
+        <button onclick={cancel}>Cancel</button>
+      </div>
+      {#if signIn.id && provider.flows.includes('manual')}
+        <form
+          class="inline"
+          onsubmit={(event) => {
+            event.preventDefault();
+            paste();
+          }}
+        >
+          <label class="grow"
+            ><span
+              >Signing in on another machine? Paste the code or the address the
+              page ended on</span
+            ><input
+              bind:value={code}
+              placeholder="code, or the full address"
+              spellcheck="false"
+              autocomplete="off"
+            /></label
+          >
+          <button type="submit" disabled={!code.trim()}>Send</button>
+        </form>
+      {/if}
     {/if}
-  {/if}
-</div>
+  </div>{/if}
 
 <style>
   .signin {

@@ -146,11 +146,13 @@ cancellation() ->
         end,
         Login =
             {login, <<"mistral">>, <<"Mistral">>, <<>>, model, <<"mistral">>, {device, Start},
-                fun(_) -> {error, <<"unused">>} end, fun(_, _, _) -> {error, <<"unused">>} end, fun(
+                fun(_) -> {error, <<"unused">>} end, fun(_, _, _) -> {error, <<"unused">>} end,
+                fun(
                     _
                 ) ->
                     {account, <<"key">>, <<"key">>, <<>>, false}
-                end},
+                end,
+                none},
         Id = albedo_oauth_test_support:identity(),
         try
             {ok, _} = albedo_oauth:start_identified(

@@ -61,6 +61,7 @@ pub fn login() -> oauth.Login {
     fn(_) { Ok("") },
     fn(_, _, _) { Error("Mistral uses browser sign-in") },
     account,
+    None,
   )
 }
 

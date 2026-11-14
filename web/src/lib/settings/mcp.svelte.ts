@@ -565,6 +565,7 @@ const mcpProvider = (name: string): LoginProvider => ({
   kind: 'service',
   flows: ['browser', 'manual'],
   fields: [],
+  terms: null,
 });
 
 const message = (error: unknown) =>

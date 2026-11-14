@@ -71,8 +71,10 @@
     submitShellCommand,
     uuidv7,
     type HistoryEntry,
+    type LoginTerms,
     type Session,
   } from '../api';
+  import { terms } from '../terms.svelte';
   import type { Usage } from '../context';
   import { watchFamily } from '../agents';
   import { sessions } from '../sessions.svelte';
@@ -130,6 +132,7 @@
   const agentsView = lazy(() => import('../views/AgentsView.svelte'));
   const extensionsView = lazy(() => import('../views/ExtensionsView.svelte'));
   const cdDialog = lazy(() => import('./CdDialog.svelte'));
+  const termsDialog = lazy(() => import('../TermsDialog.svelte'));
   import type { Panel } from './panel';
 
   // On the canvas a chat is a window, whose reviews, artifacts and notes open
@@ -721,9 +724,45 @@
     if (sends.length) draftOf(id).restore(sends);
   }
 
+  // The first message on a profile whose sign-in breaks its provider's terms
+  // waits behind the warning: send goes on and records it seen for every
+  // client, edit puts the message back in the composer.
+  type Held = {
+    terms: LoginTerms;
+    text: string;
+    images: Attached[];
+    files: AttachedFile[];
+  };
+  let held = $state<Held | null>(null);
+  $effect(() => {
+    void sessionId;
+    void terms.refresh();
+  });
+
   function send(text: string, images: Attached[], files: AttachedFile[]) {
     if (transcript.editing)
       return void transcript.saveEdit(text, images, files);
+    const owed = terms.owed(session?.provider_profile);
+    if (owed) held = { terms: owed, text, images, files };
+    else deliver(text, images, files);
+  }
+
+  function sendHeld() {
+    if (!held) return;
+    const { terms: seen, text, images, files } = held;
+    held = null;
+    deliver(text, images, files);
+    void terms.dismiss(seen.id);
+  }
+
+  function editHeld() {
+    if (!held) return;
+    const { text, images, files } = held;
+    held = null;
+    draftOf(sessionId).restore([{ text, images, files }]);
+  }
+
+  function deliver(text: string, images: Attached[], files: AttachedFile[]) {
     pinned = true;
     const board = boards.board;
     if (!board || !going.length)
@@ -1739,6 +1778,18 @@
       {question}
       onclose={closeQuestion}
       onno={answerNo}
+    />{/await}
+{/if}
+
+{#if held}
+  {#await termsDialog() then TermsDialog}<TermsDialog
+      terms={held.terms}
+      title="first message"
+      back="edit"
+      proceed="send"
+      once
+      onback={editHeld}
+      onproceed={sendHeld}
     />{/await}
 {/if}
 

@@ -17,6 +17,9 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 	var cmds []tea.Cmd
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		if m.terms != nil {
+			return m.termsKey(msg), true
+		}
 		// The side question panel owns keys while open, before the turn
 		// interrupt or composer input.
 		if m.btw.open {
@@ -411,7 +414,36 @@ func (m *ChatModel) submitInput(input string, cmds *[]tea.Cmd) {
 		m.handleSubmittedCommand(input, cmds)
 		return
 	}
+	if input != "." && m.termsFor != nil {
+		if terms := m.termsFor(m.Provider); terms != nil {
+			m.terms, m.termsHeld = messageTerms(*terms), input
+			return
+		}
+	}
+	m.submitPrompt(input, cmds)
+}
 
+// termsKey answers the terms box: enter sends the held message and records
+// the warning as seen, esc puts the message back in the composer.
+func (m *ChatModel) termsKey(msg tea.KeyPressMsg) tea.Cmd {
+	proceed, closed := m.terms.key(msg)
+	if !closed {
+		return nil
+	}
+	id, held := m.terms.terms.ID, m.termsHeld
+	m.terms, m.termsHeld = nil, ""
+	if !proceed {
+		m.TextArea.SetValue(held)
+		m.syncLayout()
+		return nil
+	}
+	cmds := []tea.Cmd{func() tea.Msg { return termsSeenMsg{ID: id} }}
+	m.submitPrompt(held, &cmds)
+	return tea.Batch(cmds...)
+}
+
+// submitPrompt sends input as a message, or queues it behind the turn.
+func (m *ChatModel) submitPrompt(input string, cmds *[]tea.Cmd) {
 	if m.pendingSendCount() >= MaxPendingUsers {
 		m.AddError("Too many messages are waiting. Wait for the current reply to finish before sending another message.")
 		m.refreshViewportContent()
