@@ -31,15 +31,16 @@ diagnostics. The review profile is a standalone TOML file copied into a scratch
 project, with `src` and `test` linked to the checkout. It does not inherit root
 profile settings.
 
-The five rules are `albedo_extension_daemon_import`,
+The six rules are `albedo_extension_daemon_import`,
 `albedo_extension_harness_import`, `albedo_extension_external`,
-`albedo_extension_cross_import`, and `albedo_core_extension_import`. The first
-four check direct daemon imports, host harness imports, non-owned Erlang
-bindings, and imports across extensions respectively. The fifth checks imports
-of extension modules, and bindings to extension-owned Erlang modules, from core
-and SDK modules. The
+`albedo_extension_cross_import`, `albedo_core_extension_import`, and
+`albedo_sdk_daemon_import`. The first four check daemon imports, host harness
+imports, non-owned Erlang bindings, and imports across extensions respectively.
+The fifth checks imports of extension modules, and bindings to extension-owned
+Erlang modules, from core and SDK modules. The sixth checks daemon imports and
+bindings to daemon Erlang modules from SDK modules. The
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns the
-allow-lists and replacement guidance. All five are errors in the default and
+allow-lists and replacement guidance. All six are errors in the default and
 review profiles. Cross-extension imports are permitted only through the explicit
 public feature modules listed in that contract.
 
@@ -48,9 +49,10 @@ baseline. Fix a new finding with a plugin contract or a core module instead of
 an exemption.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
-ownership of Erlang modules alongside Gleam source paths and table ownership.
-Rule tests parse source fixtures and run the real visitors without a daemon. Run
-them with `nix develop -c tools/lint/test.sh`.
+ownership of Erlang modules, the Erlang modules that live in the daemon, Gleam
+source paths, and table ownership. Rule tests parse source fixtures and run the
+real visitors without a daemon. Run them with
+`nix develop -c tools/lint/test.sh`.
 
 The boundary index retains every path with identical source text. A copied test
 file cannot hide an extension violation. When multiple extensions share the same

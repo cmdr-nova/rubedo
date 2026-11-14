@@ -9,6 +9,7 @@ import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_harness_import
+import albedo_lint/rules/sdk_daemon_import
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/text_scalars
 import argv
@@ -24,6 +25,7 @@ pub fn main() -> Nil {
     extension_external.rule(index),
     extension_cross_import.rule(index),
     core_extension_import.rule(index),
+    sdk_daemon_import.rule(index),
 
     table_ownership.rule(index),
   ])

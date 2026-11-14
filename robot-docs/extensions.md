@@ -58,11 +58,13 @@ Use `albedo/harness/sdk/*` for shared extension helpers and contracts, and
 import modules within your own extension for feature behavior. Standard library
 and other declared dependency imports remain available.
 
-The allowed direct daemon imports are `albedo/daemon/store` and
-`albedo/daemon/http_api`. The allowed harness domain imports are `location`,
-`ssh`, `worktree`, `compaction`, `cache_ttl`, `capabilities`, `project_files`,
-`instruction_files`, `context_limits`, `links`, and `extension/selection`, each
-under `albedo/harness/`. Any extension may also import the core kernel modules
+Extensions import nothing from `albedo/daemon/`. Storage is
+[`sdk/store`](../src/albedo/harness/sdk/store.gleam) and the HTTP contract is
+[`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
+domain imports are `location`, `ssh`, `worktree`, `compaction`, `cache_ttl`,
+`capabilities`, `project_files`, `instruction_files`, `context_limits`, `links`,
+and `extension/selection`, each under `albedo/harness/`. Any extension may also
+import the core kernel modules
 [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam), which owns live and
 saved job reads and fallback rules, and
 [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam), which
@@ -180,10 +182,10 @@ The SDK also provides these helpers.
   reading state and publish after commit. Handles belong to their creating
   process; callers must bound concurrent subscriptions.
 
-Five lint rules enforce extension boundaries in the commit and review profiles:
+Six lint rules enforce the layer boundaries in the commit and review profiles:
 
-- `albedo_extension_daemon_import` flags daemon imports outside `store` and
-  `http_api`. Use SDK helpers or supplied callbacks instead.
+- `albedo_extension_daemon_import` flags any `albedo/daemon/` import from an
+  extension. Use SDK helpers or supplied callbacks instead.
 - `albedo_extension_harness_import` flags harness imports outside the SDK,
   extension directories, and the domain allow-list above. Use an SDK contract.
 - `albedo_extension_external` flags `@external(erlang, M, _)` unless `M` has an
@@ -198,18 +200,24 @@ Five lint rules enforce extension boundaries in the commit and review profiles:
   including the SDK. It also flags an `@external(erlang, M, _)` binding in those
   modules when `M` is an Erlang module owned by an extension. The registry
   [`extensions.gleam`](../src/albedo/harness/extensions.gleam) is exempt.
+- `albedo_sdk_daemon_import` flags an `albedo/daemon/` import from an SDK
+  module, and an `@external(erlang, M, _)` binding there when `M` has its `.erl`
+  file under `src/albedo/daemon`. Move what the SDK needs into the SDK, so the
+  daemon imports it, or have the host supply the behavior through a context
+  callback.
 
 The first four rules check imports from extensions. The fifth checks the other
-direction. Core and SDK modules must not import extension modules. Reach a new
-core need through a plugin contract in the active composition, or move the
-shared code into a core module. The extension registry is the only exception.
+direction. The sixth keeps the SDK independent of the daemon, so the layers run
+extensions, then the SDK, then the daemon. Core and SDK modules must not import
+extension modules. Reach a new core need through a plugin contract in the active
+composition, or move the shared code into a core module. The extension registry
+is the only exception.
 
-The rule reads Gleam source only. Core Erlang modules must not call extension
-natives either. No lint rule checks that, so check it in review.
-
-SDK and extension Erlang natives must not call daemon-owned Erlang modules,
-other than `albedo_store`. Process-wide native infrastructure lives outside the
-daemon so every layer can use it.
+These rules read Gleam source only. Core Erlang modules must not call extension
+natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
+modules. No lint rule checks Erlang calls, so check them in review. Process-wide
+native infrastructure, such as `albedo_registry`, `albedo_priv`, and
+`albedo_process`, lives in `src/albedo/` so every layer can use it.
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
 [`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv

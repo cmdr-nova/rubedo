@@ -41,6 +41,7 @@ albedo_extension_harness_import = "error"
 albedo_extension_external = "error"
 albedo_extension_cross_import = "error"
 albedo_core_extension_import = "error"
+albedo_sdk_daemon_import = "error"
 
 missing_type_annotation = "error"
 missing_labels = "error"

@@ -16,18 +16,12 @@ pub fn rule(index: Index) -> rule.Rule {
           rule.new(name: "albedo_extension_daemon_import")
           |> rule.with_simple_import_visitor(visitor: fn(definition) {
             let imported = definition.definition.module
-            case
-              string.starts_with(imported, "albedo/daemon/")
-              && !list.contains(
-                ["albedo/daemon/store", "albedo/daemon/http_api"],
-                imported,
-              )
-            {
+            case string.starts_with(imported, "albedo/daemon/") {
               False -> []
               True -> [
                 rule.error(
                   message: imported <> " crosses the extension import boundary",
-                  details: "Use albedo/harness/sdk helpers or supplied host/session callbacks; only daemon/store and daemon/http_api are allowed directly.",
+                  details: "Use albedo/harness/sdk helpers or supplied host/session callbacks; extensions import nothing from the daemon.",
                   location: definition.definition.location,
                 ),
               ]

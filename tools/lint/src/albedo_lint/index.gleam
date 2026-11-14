@@ -18,6 +18,8 @@ pub type Index {
     table_owners: Dict(String, String),
     /// Erlang module names to their owning extension.
     native_owners: Dict(String, String),
+    /// Erlang modules whose source lives under `src/albedo/daemon`.
+    daemon_natives: List(String),
   )
 }
 
@@ -44,6 +46,7 @@ pub fn build(root: String) -> Index {
     }),
     table_owners: owned_tables(files),
     native_owners: owned_natives(prefix),
+    daemon_natives: daemon_natives(prefix),
   )
 }
 
@@ -132,6 +135,21 @@ fn owned_natives(prefix: String) -> Dict(String, String) {
         Ok(#(string.drop_end(name, 4), extension))
       })
       |> dict.from_list
+  }
+}
+
+fn daemon_natives(prefix: String) -> List(String) {
+  case simplifile.get_files(prefix <> "src/albedo/daemon") {
+    Error(_) -> []
+    Ok(files) ->
+      files
+      |> list.filter(string.ends_with(_, ".erl"))
+      |> list.map(fn(file) {
+        string.split(file, "/")
+        |> list.last
+        |> result.unwrap("")
+        |> string.drop_end(4)
+      })
   }
 }
 
