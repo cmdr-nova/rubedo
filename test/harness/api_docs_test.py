@@ -57,6 +57,7 @@ def namespace() -> dict[str, object]:
         "show_image": kernel.show_image,
         "display": kernel.display,
         "parallel": kernel.parallel,
+        "no_reply": kernel.no_reply,
     }
     for name in [
         "run",

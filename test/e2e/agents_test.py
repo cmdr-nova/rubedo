@@ -1881,3 +1881,49 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         forwarded = wait_for(lambda: self.asked('kind="unreviewed"') or None)[0]
         self.assertIn("root final words: " + body, forwarded)
         self.assertEqual(len(self.asked("You owe a reply to")), 1)
+
+    def test_a_letter_that_needs_no_answer_ends_the_turn_quietly(self):
+        sender = self.app.session()
+        recipient = self.app.session()
+        quiet = "nothing to answer " + operation_id()
+        quieted = "QUIETED " + operation_id()
+        answer = self.provider.script
+
+        def dispatch(request):
+            last = request["messages"][-1]
+            if last.get("role") == "tool" and quieted in str(last.get("content")):
+                return text("")
+            user = latest_user(request)
+            if last.get("role") == "user" and quiet in user:
+                return python(f"await no_reply('just news')\nprint({quieted!r})")
+            if last.get("role") == "user" and "You owe a reply to" in user:
+                return text("")
+            return answer(request)
+
+        def heard():
+            return [
+                record
+                for record in self.provider.requests
+                if any(
+                    item.get("role") == "user" and quiet in str(item.get("content"))
+                    for item in record["request"].get("messages", [])
+                )
+            ]
+
+        self.send(recipient, "old words")
+        self.app.idle(recipient)
+        self.provider.script = dispatch
+        try:
+            self.execute(sender, f"await mail.submit({recipient!r}, {quiet!r})")
+            self.app.idle(recipient)
+            # The letter, then the no_reply call's result: no nudge for an answer.
+            self.assertEqual(len(heard()), 2)
+            self.execute(sender, f"await mail.request({recipient!r}, {quiet!r})")
+            self.app.idle(recipient)
+            forwarded = wait_for(lambda: self.asked('kind="unreviewed"') or None)[0]
+        finally:
+            self.provider.script = answer
+        self.assertFalse(self.asked("ended with no reply"))
+        # A quiet turn owing a reply answers with its own words, not old ones.
+        self.assertIn("(finished without writing anything)", forwarded)
+        self.assertNotIn("answered: old words", forwarded)

@@ -1644,12 +1644,13 @@ fn open_input(open: Open, input: types.Input) -> Open {
   }
 }
 
-/// The newest assistant text a person was shown.
+/// The newest assistant text `run_id` wrote, or None when that turn wrote none.
 pub fn last_assistant_text(
   ledger: store.Store,
   session: String,
+  run_id: String,
 ) -> Result(Option(String), String) {
-  scan_items(ledger, session, True, None, fn(_, input) {
+  scan_items(ledger, session, True, Some(run_id), None, fn(_, input) {
     case events.visible_assistant_text(input) {
       Some(text) -> Stop(Some(text))
       None -> Continue(None)
@@ -1665,7 +1666,7 @@ pub type Held {
 pub fn held(ledger: store.Store, session: String) -> Result(Held, String) {
   use boundary <- result.try(snapshot(ledger, session))
   use <- bool.guard(boundary.upper == 0, Ok(Held(False, False)))
-  scan_items(ledger, session, False, False, fn(_, input) {
+  scan_items(ledger, session, False, None, False, fn(_, input) {
     case input {
       types.ToolOutput(..) -> Stop(True)
       _ -> Continue(False)
@@ -1678,13 +1679,15 @@ pub fn held(ledger: store.Store, session: String) -> Result(Held, String) {
 const scan_page_rows = 64
 
 /// Folds the session's provider items and tool results, the rows of class
-/// `other`, oldest or newest first. Each page is decoded on its reader and
-/// only `acc` comes back, so the caller never holds the transcript. Images are
-/// not read; rows that do not decode are skipped.
+/// `other`, oldest or newest first. With a `turn`, the fold stops at the first
+/// row another turn wrote. Each page is decoded on its reader and only `acc`
+/// comes back, so the caller never holds the transcript. Images are not read;
+/// rows that do not decode are skipped.
 fn scan_items(
   ledger: store.Store,
   session: String,
   newest_first: Bool,
+  turn: Option(String),
   acc: a,
   step: fn(a, types.Input) -> FoldStep(a),
 ) -> Result(a, String) {
@@ -1692,13 +1695,14 @@ fn scan_items(
     True -> 9_223_372_036_854_775_807
     False -> -1
   }
-  scan_pages(ledger, session, newest_first, position, acc, step)
+  scan_pages(ledger, session, newest_first, turn, position, acc, step)
 }
 
 fn scan_pages(
   ledger: store.Store,
   session: String,
   newest_first: Bool,
+  turn: Option(String),
   position: Int,
   acc: a,
   step: fn(a, types.Input) -> FoldStep(a),
@@ -1712,7 +1716,7 @@ fn scan_pages(
       use rows <- result.map(
         store.rows(
           db,
-          "SELECT seq,payload FROM transcript WHERE session=? AND "
+          "SELECT seq,payload,turn_id FROM transcript WHERE session=? AND "
             <> bound
             <> " AND (row_class IS NULL OR row_class='other') ORDER BY seq "
             <> order
@@ -1725,12 +1729,13 @@ fn scan_pages(
           {
             use seq <- decode.field(0, decode.int)
             use payload <- decode.field(1, decode.bit_array)
-            decode.success(#(seq, payload))
+            use row_turn <- decode.field(2, decode.optional(decode.string))
+            decode.success(#(seq, payload, row_turn))
           },
         ),
       )
       #(
-        scan_rows(rows, acc, step),
+        scan_rows(rows, turn, acc, step),
         list.last(rows),
         list.length(rows) == scan_page_rows,
       )
@@ -1738,25 +1743,28 @@ fn scan_pages(
   case page {
     Error(error) -> Error(error)
     Ok(#(Stop(acc), _, _)) -> Ok(acc)
-    Ok(#(Continue(acc), Ok(#(last, _)), True)) ->
-      scan_pages(ledger, session, newest_first, last, acc, step)
+    Ok(#(Continue(acc), Ok(#(last, _, _)), True)) ->
+      scan_pages(ledger, session, newest_first, turn, last, acc, step)
     Ok(#(Continue(acc), _, _)) -> Ok(acc)
   }
 }
 
 fn scan_rows(
-  rows: List(#(Int, BitArray)),
+  rows: List(#(Int, BitArray, Option(String))),
+  turn: Option(String),
   acc: a,
   step: fn(a, types.Input) -> FoldStep(a),
 ) -> FoldStep(a) {
   case rows {
     [] -> Continue(acc)
-    [#(_, payload), ..rest] ->
+    [#(_, _, Some(row_turn)), ..] if turn != None && turn != Some(row_turn) ->
+      Stop(acc)
+    [#(_, payload, _), ..rest] ->
       case unpack(payload, unread) {
-        Error(_) -> scan_rows(rest, acc, step)
+        Error(_) -> scan_rows(rest, turn, acc, step)
         Ok(input) ->
           case step(acc, input) {
-            Continue(acc) -> scan_rows(rest, acc, step)
+            Continue(acc) -> scan_rows(rest, turn, acc, step)
             stop -> stop
           }
       }

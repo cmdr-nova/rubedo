@@ -4356,10 +4356,12 @@ fn failed_queued(state: State, error: String) -> State {
   |> session_submission.refresh_ids(waiting)
 }
 
-/// A session that ends still owing replies sends each requester its last words,
-/// marked unreviewed. Letters already queued here mean it is not done yet.
+/// A session that ends still owing replies sends each requester the last words
+/// of the turn that ended, marked unreviewed. Letters already queued here mean
+/// it is not done yet.
 fn answer_parent(
   state: State,
+  run_id: String,
   outcome: Result(Nil, String),
 ) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
@@ -4370,7 +4372,7 @@ fn answer_parent(
   case owed {
     [] -> #(state, None)
     requesters -> {
-      let #(state, words) = last_words(state)
+      let #(state, words) = last_words(state, run_id)
       let body = case outcome, words {
         Ok(_), Some(text) -> text
         Ok(_), None -> "(finished without writing anything)"
@@ -4415,11 +4417,15 @@ fn answered(
   })
 }
 
-/// The newest assistant text in this session's transcript.
-fn last_words(state: State) -> #(State, Option(String)) {
+/// The newest assistant text `run_id` wrote.
+fn last_words(state: State, run_id: String) -> #(State, Option(String)) {
   #(
     state,
-    conversation.last_assistant_text(runtime.ledger(state.host), state.info.id)
+    conversation.last_assistant_text(
+      runtime.ledger(state.host),
+      state.info.id,
+      run_id,
+    )
       |> result.unwrap(None),
   )
 }
@@ -4879,7 +4885,7 @@ fn finish_turn(
       // Its requesters' answers are posted before the session reads idle, so
       // whoever waits on it sees them once it does.
       let #(state, answers) = case run.work, run.cancelled, persisted {
-        turn.Turn(..), False, Ok(_) -> answer_parent(state, outcome)
+        turn.Turn(..), False, Ok(_) -> answer_parent(state, run.id, outcome)
         _, _, _ -> #(state, None)
       }
       case answers {

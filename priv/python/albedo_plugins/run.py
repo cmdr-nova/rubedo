@@ -1079,7 +1079,7 @@ def _name(job: dict[str, object]) -> str:
 
 def notice(facts: list[dict[str, object]]) -> dict[str, object]:
     """The wake turn's display text, model text, and the facts behind both."""
-    advice = " if nothing else is needed, reply briefly and stay idle.</system-note>"
+    advice = f" {albedo_notices.IDLE}</system-note>"
     if len(facts) == 1:
         [job] = facts
         reading = (

@@ -2212,7 +2212,7 @@ announce(Host, Cells, Tries) ->
             <<"<system-note>background python cells finished: ">>,
             Listed,
             <<". output.read(id) reads the output and await cells.info(id) reads the status; ",
-                "if nothing else is needed, reply briefly and stay idle.</system-note>">>
+                "if nothing else is needed, reply briefly, or await no_reply() and end the turn with no text.</system-note>">>
         ])
     },
     case

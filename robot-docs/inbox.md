@@ -174,6 +174,29 @@ session finds unattached when it loads.
 [`shell_commands.gleam`](../src/albedo/daemon/shell_commands.gleam) keeps the
 command's output and its attachment and delivery state.
 
+## Ending a turn without a reply
+
+A letter, a notice or an event often needs no answer. `no_reply(reason="")`, a
+core kernel name in [`albedo_cells.py`](../priv/python/albedo_cells.py), lets
+the model end such a turn with no text. It calls `cells.no_reply`
+([`python/rpc.gleam`](../src/albedo/harness/extensions/python/rpc.gleam)), which
+raises the running turn's quiet slot (`turn.quiet`, through
+`command.QuietTurn`). A step that then comes back with no text ends the turn as
+it is: the loop does not ask the model again for an answer, and the turn does
+not end with the "ended without a reply" error. The optional `reason` stays in
+the cell and is sent nowhere. Without a running turn the call fails with "no
+turn is running".
+
+- The quiet slot belongs to the run that raised it, so the next turn starts
+  without it.
+- It does not excuse a request. The agents extension still reminds a turn that
+  owes a requester a reply, and a turn that ends owing one sends each requester
+  its last words. Those are read from the rows of the run that ended
+  (`conversation.last_assistant_text`), so a quiet turn sends "(finished without
+  writing anything)" rather than an earlier turn's text.
+- Job and cell notices end with `albedo_notices.IDLE`, which offers `no_reply()`
+  as a way to stay idle.
+
 ## Managing the queue
 
 The mail extension serves the queue in

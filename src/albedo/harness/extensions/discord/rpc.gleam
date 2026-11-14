@@ -10,7 +10,6 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/refs
 import albedo/harness/extensions/discord/service
-import albedo/harness/sdk/command
 import albedo/harness/sdk/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -86,10 +85,6 @@ fn dispatch(
 ) -> Result(json.Json, Error) {
   use bot <- result.try(stored(ledger.for_session(db, session)))
   case method {
-    // A message that needs no answer: the turn may end without a reply.
-    "discord.no_reply" ->
-      command.context(session).state(command.QuietTurn)
-      |> result.map_error(Refused("no_turn", _))
     "discord.send" -> {
       use #(channel, content, reply_to, files) <- result.try(
         parse(args, {

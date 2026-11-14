@@ -626,6 +626,13 @@ async def _awaited(item: Awaitable[object]) -> object:
     return await item
 
 
+async def no_reply(reason: str = "") -> None:
+    """End this turn without a reply, for a letter, notice or message that needs
+    none: finish with no text and albedo will not ask you for an answer.
+    `reason` is yours alone; it is not sent anywhere."""
+    await host("cells.no_reply", {})
+
+
 NATIVE = Capture("native", "native")
 NATIVE_LOCK = threading.RLock()
 NATIVE_FD = -1
@@ -2200,7 +2207,7 @@ async def announce_cells() -> None:
             "<system-note>background python cells finished: "
             + listed
             + ". output.read(id) reads the output and await cells.info(id) reads "
-            "the status; if nothing else is needed, reply briefly and stay idle.</system-note>"
+            f"the status; {albedo_notices.IDLE}</system-note>"
         )
         posted: str | None = albedo_notices.key()
         while True:
@@ -2910,6 +2917,7 @@ def main():
         show_image=show_image,
         display=display,
         parallel=parallel,
+        no_reply=no_reply,
     )
     try:
         LOOP.run_until_complete(albedo_api.load_plugins(modules, api, NAMESPACE))

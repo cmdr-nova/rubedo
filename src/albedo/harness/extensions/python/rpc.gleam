@@ -1,6 +1,7 @@
 import albedo/daemon/store
 import albedo/harness/extensions/python/cells as journal
 import albedo/harness/extensions/python/kernel as python
+import albedo/harness/sdk/command
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import gleam/dynamic
@@ -61,6 +62,8 @@ pub fn handle(
               |> result.map(json.array(_, summary_json))
           }
         }
+        // A turn that needs no answer may end without one.
+        "cells.no_reply" -> command.context(session).state(command.QuietTurn)
         "cells.read"
         | "cells.trace"
         | "cells.draft"

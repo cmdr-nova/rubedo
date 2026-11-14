@@ -1459,7 +1459,7 @@ class FallbackJob(JobOutput):
             f"<system-note>a background command finished on {self._connection.host}"
             f" (ssh command mode, {outcome}, {seconds}): {command}."
             f" read its output with .tail() or output.read({self.id!r});"
-            " if nothing else is needed, reply briefly and stay idle.</system-note>"
+            f" {albedo_notices.IDLE}</system-note>"
         )
         return {
             "display": display,

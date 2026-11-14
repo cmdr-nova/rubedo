@@ -96,7 +96,7 @@ class DiscordTests(unittest.TestCase):
                 return text("", reasoning="nothing to add")
             return text("tool done")
         if NO_REPLY in seen:
-            return python(f"await discord.no_reply('just banter')\nprint({QUIETED!r})")
+            return python(f"await no_reply('just banter')\nprint({QUIETED!r})")
         if HOLD in seen:
             return python(
                 "import asyncio, pathlib\n"
