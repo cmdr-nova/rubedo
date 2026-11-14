@@ -43,6 +43,10 @@ prose.
 
 ## Use the project tools
 
+Write code in Gleam. Keep Erlang only as a thin binding for what Gleam cannot
+express, and move what Gleam can express when you change an Erlang module. See
+[Change Albedo](robot-docs/contributing.md#write-gleam-and-keep-values-typed).
+
 Do not add dependencies unless asked. Use `gleam add` or `gleam add --dev` for
 Gleam packages. Do not edit the generated `manifest.toml` by hand.
 

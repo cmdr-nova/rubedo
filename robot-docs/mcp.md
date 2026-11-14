@@ -76,7 +76,7 @@ filtering, advertised identifiers, operation schemas, summaries, and context and
 Python definition rendering. Operations and summaries stay typed inside the
 runtime. Schemas retain the server's native JSON-compatible values without a
 JSON text round trip. Keep feature policy here and follow the
-[shared contribution rules](contributing.md#keep-typed-and-native-responsibilities-separate).
+[shared contribution rules](contributing.md#write-gleam-and-keep-values-typed).
 
 Tool and resource list failures fail discovery. Resource templates and prompt
 lists are optional and become empty on failure. Discovery preserves server order

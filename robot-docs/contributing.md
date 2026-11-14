@@ -22,13 +22,18 @@ rather than a captured installation registry. See [commands](commands.md) and
 Add an actor when ordering, concurrency, or resource lifetime requires one. A
 plugin declaration alone does not require a process.
 
-## Keep typed and native responsibilities separate
+## Write Gleam and keep values typed
 
-Keep process state, ports, monitors, external-term handling, and native binary
-operations in their Erlang owners. Reuse Gleam functions for validation and text
-projection. Keep typed values through internal operations and encode JSON at the
-wire boundary. Do not encode an observation to JSON and parse it again to add
-fields. See [`command.StateOp`](../src/albedo/harness/sdk/command.gleam).
+Write new code in Gleam, including process state, monitoring, actors,
+validation, and binary operations. Use `gleam_erlang`, `gleam_otp`, and the SDK
+helpers. Keep Erlang only for what Gleam cannot express, such as catching
+exceptions, opening ports, or an OTP call with no Gleam library, and keep that
+Erlang a thin binding with its reason in a comment. Keep policy and
+orchestration in Gleam. When a change touches an Erlang module, move what Gleam
+can express in the same change. Keep typed values through internal operations
+and encode JSON at the wire boundary. Do not encode an observation to JSON and
+parse it again to add fields. See
+[`command.StateOp`](../src/albedo/harness/sdk/command.gleam).
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../src/albedo/daemon/active_output.gleam). Its
