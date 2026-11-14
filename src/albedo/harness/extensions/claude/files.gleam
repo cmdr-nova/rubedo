@@ -8,6 +8,7 @@ import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/ids
+import albedo/harness/sdk/memo
 import albedo/harness/sdk/protect
 import albedo/openai_api/types
 import gleam/bit_array
@@ -36,7 +37,20 @@ pub opaque type Snapshot {
   Snapshot(entries: Dict(String, Entry))
 }
 
-type Generation
+/// A rejection generation: a VM-unique integer that never goes to disk.
+type Generation =
+  Int
+
+/// Longer than any daemon runs, so a generation is kept for its lifetime.
+const daemon_lifetime_ms = 3_153_600_000_000
+
+fn generations() -> memo.Memo(Generation) {
+  memo.new("albedo/harness/extensions/claude/files.generations", decode.int)
+}
+
+fn generation_key(home: String, account: String) -> String {
+  json.array([home, account], json.string) |> json.to_string
+}
 
 /// Upload missing images without holding the cache mutation lock. A busy
 /// home-wide upload slot falls back inline after 50 ms instead of queueing
@@ -187,11 +201,25 @@ pub fn reject(home: String, account: String, body: String) -> Nil {
   }
 }
 
-@external(erlang, "albedo_claude_files", "generation")
-fn generation(home: String, account: String) -> Generation
+/// Called under the cache file mutex. A fresh generation fences old upload
+/// tickets, and so does a lost one, because it is never recreated.
+fn generation(home: String, account: String) -> Generation {
+  case memo.get(generations(), generation_key(home, account)) {
+    Ok(generation) -> generation
+    Error(Nil) -> invalidate(home, account)
+  }
+}
 
-@external(erlang, "albedo_claude_files", "invalidate")
-fn invalidate(home: String, account: String) -> Generation
+fn invalidate(home: String, account: String) -> Generation {
+  let generation = ids.unique_int()
+  memo.put_for(
+    generations(),
+    generation_key(home, account),
+    generation,
+    for: daemon_lifetime_ms,
+  )
+  generation
+}
 
 fn identity(data: types.ImageData) -> String {
   case data {

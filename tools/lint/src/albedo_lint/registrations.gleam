@@ -159,20 +159,6 @@ pub const reviewed = [
   ),
   Allowed(
     extensions
-    <> "claude/albedo_claude_files.erl",
-    "albedo_registry:lookup",
-    Cache,
-    "upload cache generation references",
-  ),
-  Allowed(
-    extensions
-    <> "claude/albedo_claude_files.erl",
-    "albedo_registry:register",
-    Cache,
-    "upload cache generation references",
-  ),
-  Allowed(
-    extensions
     <> "models/albedo_models.erl",
     "persistent_term:get",
     Cache,
