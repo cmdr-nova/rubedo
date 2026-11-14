@@ -5,11 +5,12 @@
     cold_ownership/0,
     connector_attempts/0,
     gate_link/7,
-    gate_discover/1,
+    gate_discover/4,
     gate_transfer/2
 ]).
 -define(CLIENT, 'albedo@harness@extensions@mcp@client').
 -define(CONNECTOR, 'albedo@harness@extensions@mcp@connector').
+-define(CATALOGUE, 'albedo@harness@extensions@mcp@catalogue').
 -define(NATIVE, albedo_mcp_ownership_copy).
 
 %% Cached preparation must return without opening a transport. Connector
@@ -263,7 +264,7 @@ connector_attempts() ->
 
 patch({attribute, L, module, _}) ->
     {attribute, L, module, ?NATIVE};
-patch({call, L, {remote, R, {atom, A, albedo_mcp_catalogue}, {atom, B, discover}}, Args}) ->
+patch({call, L, {remote, R, {atom, A, ?CATALOGUE}, {atom, B, discover_guarded}}, Args}) ->
     {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gate_discover}}, patch(Args)};
 patch({call, L, {remote, R, {atom, A, ?CLIENT}, {atom, B, transfer}}, Args}) ->
     {call, L, {remote, R, {atom, A, ?MODULE}, {atom, B, gate_transfer}}, patch(Args)};
@@ -274,17 +275,17 @@ patch(List) when is_list(List) -> [patch(Item) || Item <- List];
 patch(Value) ->
     Value.
 
-gate_discover(Server) ->
+gate_discover(Name, Client, Timeout, Config) ->
     case get(mcp_discovery_controller) of
         undefined ->
             ok;
         Controller ->
-            Controller ! {discovery_gate, self(), maps:get(pid, Server)},
+            Controller ! {discovery_gate, self(), ?CLIENT:pid(Client)},
             receive
                 continue -> ok
             end
     end,
-    albedo_mcp_catalogue:discover(Server).
+    ?CATALOGUE:discover_guarded(Name, Client, Timeout, Config).
 
 interrupted_discovery(Owner) ->
     Controller = self(),

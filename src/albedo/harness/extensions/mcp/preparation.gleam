@@ -1,8 +1,11 @@
 //// MCP preparation sequencing. Clients and connectors remain native resource
 //// authorities; a prepared bundle is published only after composition adoption.
 
+import albedo/harness/capabilities
 import albedo/harness/extensions/mcp/catalogue
+import albedo/harness/extensions/mcp/servers
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -14,7 +17,8 @@ pub type Connector
 
 pub type Owners
 
-pub type Preferences
+pub type Preferences =
+  capabilities.Preferences
 
 pub type Catalogue =
   #(List(catalogue.Operation), catalogue.Summary)
@@ -53,8 +57,8 @@ pub fn join(
   connect: fn(String, Dynamic, Dynamic, Owners) ->
     Result(#(Server, Catalogue), Failure),
 ) -> Result(Joined, Failure) {
-  let fingerprint = fingerprint(config, secrets)
-  case saved(cache.0(name, fingerprint)) {
+  let fingerprint = servers.fingerprint(config, secrets)
+  case catalogue.saved(cache.0(name, fingerprint)) {
     Some(catalogue) ->
       Ok(#(
         name,
@@ -254,12 +258,6 @@ fn link_loop(
   }
 }
 
-@external(erlang, "albedo_mcp", "fingerprint")
-fn fingerprint(config: Dynamic, secrets: Dynamic) -> String
-
-@external(erlang, "albedo_mcp", "preparation_saved")
-fn saved(value: Option(BitArray)) -> Option(Catalogue)
-
 @external(erlang, "albedo_mcp", "preparation_save")
 fn save_cold(
   server: Server,
@@ -277,12 +275,30 @@ fn configured_join(
   owners: Owners,
 ) -> Result(Joined, Failure)
 
-@external(erlang, "albedo_mcp", "preparation_selected")
+/// Whether a configured server joins this session: enabled in its settings
+/// and not turned off among the session's capability choices.
 fn selected(
   name: String,
   config: Dynamic,
   preferences: Preferences,
-) -> Result(Bool, String)
+) -> Result(Bool, String) {
+  case decode.run(config, decode.dict(decode.dynamic, decode.dynamic)) {
+    Error(_) -> Error("MCP configuration is invalid")
+    Ok(_) -> {
+      let enabled =
+        decode.run(config, decode.at(["enabled"], decode.dynamic))
+        |> result.unwrap(dynamic.bool(True))
+        |> decode.run(decode.bool)
+      case enabled, capabilities.enabled(preferences, "mcp", name) {
+        Ok(True), Ok(True) -> Ok(True)
+        Ok(False), _ -> Ok(False)
+        _, Ok(False) -> Ok(False)
+        _, Error(reason) -> Error(reason)
+        Error(_), Ok(True) -> Error("MCP configuration is invalid")
+      }
+    }
+  }
+}
 
 @external(erlang, "albedo_mcp", "close_joined")
 fn close_joined(joined: List(Joined)) -> Nil

@@ -22,6 +22,13 @@ The daemon's `mcp` settings group saves definitions in `extensions.json` and
 secrets in `creds.json`. It reaches the configured extension's checks through
 its `McpServersPlugin`, described in
 [plugins](plugins.md#mcp-settings-and-editor-probes).
+[`servers.gleam`](../src/albedo/harness/extensions/mcp/servers.gleam) owns
+`validate_settings`, server names, the URL rule, and the client transport.
+Validation never resolves environment references. A transport resolves them when
+it is built.
+[`secrets.gleam`](../src/albedo/harness/extensions/mcp/secrets.gleam) reads a
+server's `creds.json` entry. It refuses a `creds.json` that is not a regular
+file, is larger than 1 MiB, or grants group or other permissions.
 [`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl) calls
 `validate` for each changed server and `check` when `validate_connection` is
 true. It calls `signed_out` when a patch sets `oauth` to null. These checks run
@@ -34,6 +41,11 @@ writes the credential into the server's `creds.json` entry and keeps the
 registration of an earlier sign-in. Its exchange checks the `issuer` on the
 `oauth.Grant` it receives against the authorization server's issuer. See
 [sign-in](auth.md#sign-in).
+[`oauth.gleam`](../src/albedo/harness/extensions/mcp/oauth.gleam) owns
+discovery, client registration, the token exchange, and the token a request
+sends. Refreshes of one server are single-flight within the daemon. Record
+updates hold the settings lock through
+[`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam).
 
 ## Tools and lifecycle
 
@@ -51,6 +63,9 @@ interrupted call may have had effects, so inspect those effects before retrying.
 A server-reported error appears in `isError`. A host failure raises `McpError`.
 See [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam) and
 [mcp.py](../priv/python/albedo_plugins/mcp.py).
+[`dispatch.gleam`](../src/albedo/harness/extensions/mcp/dispatch.gleam) builds
+each call's request and refuses a result larger than 4 MiB. The native call
+worker in `albedo_mcp.erl` owns its deadline.
 
 ## Catalogue policy and cache
 
@@ -72,12 +87,19 @@ validates `x-mcp-header` annotations and converts call arguments to header
 values. HTTP discovery warns and excludes a tool with invalid annotations. Stdio
 discovery retains that tool without mirrored headers.
 
-[`albedo_mcp_catalogue.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_catalogue.erl)
-reads and writes the existing version 2 external-term cache, converting its
-native maps at that boundary. Keep that saved shape compatible with existing
-catalogues. Native monitor, adoption, and cleanup mechanisms remain in
+`catalogue.encode` and `catalogue.saved` write and read the existing version 2
+external-term cache through
+[`sdk/term_codec`](../src/albedo/harness/sdk/term_codec.gleam). The cache holds
+atom-keyed maps, not Gleam records. Keep that saved shape compatible with
+existing catalogues. `servers.fingerprint` keys each saved catalogue, so keep
+its term encoding stable as well. Native monitor, adoption, and cleanup
+mechanisms remain in
 [`albedo_mcp.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp.erl) and
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam).
+[`albedo_mcp_stdio.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_stdio.erl)
+owns the stdio port and the OS lookups a transport needs: daemon variables,
+executables, and the launcher path. A stdio server's port unsets every daemon
+variable except a short safe list, then sets the server's own.
 
 ## Preparation and connection ownership
 

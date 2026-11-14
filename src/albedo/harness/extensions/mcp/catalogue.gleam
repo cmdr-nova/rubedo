@@ -1,14 +1,20 @@
-//// MCP catalogue policy. Native code owns connections and the versioned
-//// external-term cache; operations remain typed between those boundaries.
+//// MCP catalogue policy and the versioned external-term cache. Native code
+//// owns connections; operations remain typed inside the runtime.
 
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/param_headers
 import albedo/harness/sdk/digest
+import albedo/harness/sdk/log
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/term_codec
+import albedo/openai_api/types
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -474,17 +480,266 @@ pub fn valid(operations: List(Operation)) -> Bool {
   && list.length(list.unique(names)) == list.length(names)
 }
 
-@external(erlang, "albedo_mcp_catalogue", "bounded")
-fn bounded(value: String, limit: Int) -> String
+/// The longest prefix of `value` that is at most `limit` bytes and ends on a
+/// character boundary.
+fn bounded(value: String, limit: Int) -> String {
+  case string.byte_size(value) <= limit {
+    True -> value
+    False -> byte_prefix(bit_array.from_string(value), limit)
+  }
+}
 
-@external(erlang, "albedo_mcp_catalogue", "encoded_size")
-fn encoded_size(value: Dynamic) -> Int
+fn byte_prefix(bytes: BitArray, limit: Int) -> String {
+  case bit_array.slice(bytes, 0, limit) |> result.try(bit_array.to_string) {
+    Ok(prefix) -> prefix
+    Error(Nil) -> byte_prefix(bytes, limit - 1)
+  }
+}
 
-@external(erlang, "albedo_mcp_catalogue", "encode_json")
-fn encode_json(value: Dynamic) -> String
+fn encoded_size(value: Dynamic) -> Int {
+  encode_json(value) |> string.byte_size
+}
 
-@external(erlang, "albedo_mcp_catalogue", "flatten_whitespace")
-fn flatten_whitespace(value: String) -> String
+fn encode_json(value: Dynamic) -> String {
+  types.encode_value(value) |> json.to_string
+}
 
-@external(erlang, "albedo_mcp_catalogue", "invalid_annotation")
-fn invalid_annotation(server: String, tool: String) -> Nil
+/// Each run of ASCII whitespace as one space.
+fn flatten_whitespace(value: String) -> String {
+  value
+  |> string.to_utf_codepoints
+  |> list.fold(#([], False), fn(state, codepoint) {
+    let #(output, spaced) = state
+    case string.utf_codepoint_to_int(codepoint) {
+      9 | 10 | 11 | 12 | 13 | 32 if spaced -> state
+      9 | 10 | 11 | 12 | 13 | 32 -> #([space(), ..output], True)
+      _ -> #([codepoint, ..output], False)
+    }
+  })
+  |> fn(state) { list.reverse(state.0) }
+  |> string.from_utf_codepoints
+}
+
+fn space() -> UtfCodepoint {
+  let assert [space] = string.to_utf_codepoints(" ")
+  space
+}
+
+fn invalid_annotation(server: String, tool: String) -> Nil {
+  log.warning(
+    "MCP server "
+    <> server
+    <> ": tool "
+    <> tool
+    <> " has an invalid x-mcp-header and is left out",
+  )
+}
+
+/// Discovery for the native connection lifecycle, which instruments this
+/// entrypoint. A crash on a malformed server value fails discovery.
+pub fn discover_guarded(
+  name: String,
+  connection: client.Client,
+  timeout: Int,
+  config: Dynamic,
+) -> Result(#(List(Operation), Summary), Nil) {
+  protect.attempt(fn() { discover(name, connection, timeout, config) })
+  |> result.replace_error(Nil)
+  |> result.flatten
+}
+
+// Saved catalogues use the version 2 external-term cache: atom-keyed maps,
+// not Gleam records, so old and new daemons read the same rows.
+
+/// A catalogue as saved in `mcp_catalogues`.
+pub fn encode(catalogue: #(List(Operation), Summary)) -> BitArray {
+  let #(operations, summary) = catalogue
+  term_codec.encode(#(
+    2,
+    list.map(operations, saved_operation),
+    saved_summary(summary),
+  ))
+}
+
+/// The catalogue a saved row holds, or None when it is not one this daemon
+/// can read.
+pub fn saved(value: Option(BitArray)) -> Option(#(List(Operation), Summary)) {
+  case value {
+    None -> None
+    Some(encoded) ->
+      case term_codec.decode_safe(encoded) {
+        Error(Nil) -> None
+        Ok(term) -> decode.run(term, saved_decoder()) |> option.from_result
+      }
+  }
+}
+
+fn key(name: String) -> Dynamic {
+  atom.to_dynamic(atom.create(name))
+}
+
+fn saved_operation(operation: Operation) -> Dynamic {
+  let fields = [
+    #(key("advertised"), dynamic.string(operation.advertised)),
+    #(key("server"), dynamic.string(operation.server)),
+    #(key("kind"), key(kind_name(operation.kind))),
+    #(key("raw"), dynamic.string(operation.raw)),
+    #(key("timeout"), dynamic.int(operation.timeout)),
+    #(key("description"), dynamic.string(operation.description)),
+    #(key("schema"), operation.schema),
+  ]
+  case operation.headers {
+    [] -> dynamic.properties(fields)
+    headers ->
+      dynamic.properties([
+        #(
+          key("headers"),
+          dynamic.list(
+            list.map(headers, fn(header) {
+              dynamic.array([
+                dynamic.list(list.map(header.0, dynamic.string)),
+                dynamic.string(header.1),
+              ])
+            }),
+          ),
+        ),
+        ..fields
+      ])
+  }
+}
+
+fn saved_summary(summary: Summary) -> Dynamic {
+  dynamic.properties([
+    #(key("description"), dynamic.string(summary.description)),
+    #(key("resources"), saved_items(summary.resources, "uri")),
+    #(
+      key("resource_templates"),
+      saved_items(summary.resource_templates, "uriTemplate"),
+    ),
+    #(key("prompts"), saved_items(summary.prompts, "name")),
+  ])
+}
+
+fn saved_items(items: List(SummaryItem), name: String) -> Dynamic {
+  dynamic.list(
+    list.map(items, fn(item) {
+      object([
+        #(name, dynamic.string(item.identifier)),
+        #("description", dynamic.string(item.description)),
+      ])
+    }),
+  )
+}
+
+fn saved_decoder() -> decode.Decoder(#(List(Operation), Summary)) {
+  use <- tuple(3)
+  use version <- decode.field(0, decode.int)
+  use operations <- decode.field(1, decode.list(saved_operation_decoder()))
+  use summary <- decode.field(2, saved_summary_decoder())
+  case version {
+    2 -> decode.success(#(operations, summary))
+    _ -> decode.failure(#(operations, summary), "version 2 catalogue")
+  }
+}
+
+/// `next` for an Erlang tuple of exactly `size` elements.
+fn tuple(size: Int, next: fn() -> decode.Decoder(a)) -> decode.Decoder(a) {
+  use value <- decode.then(decode.dynamic)
+  let sized =
+    dynamic.classify(value) == "Array"
+    && result.is_ok(decode.run(value, decode.at([size - 1], decode.dynamic)))
+    && result.is_error(decode.run(value, decode.at([size], decode.dynamic)))
+  case sized {
+    True -> next()
+    False -> decode.then(decode.failure(Nil, "tuple"), fn(_) { next() })
+  }
+}
+
+fn saved_operation_decoder() -> decode.Decoder(Operation) {
+  use advertised <- decode.field(key("advertised"), decode.string)
+  use server <- decode.field(key("server"), decode.string)
+  use kind <- decode.field(key("kind"), kind_decoder())
+  use raw <- decode.field(key("raw"), decode.string)
+  use timeout <- decode.field(key("timeout"), decode.int)
+  use description <- decode.field(key("description"), decode.string)
+  use schema <- decode.field(key("schema"), decode.dynamic)
+  use headers <- decode.optional_field(
+    key("headers"),
+    [],
+    decode.list({
+      use <- tuple(2)
+      use path <- decode.field(0, decode.list(decode.string))
+      use name <- decode.field(1, decode.string)
+      decode.success(#(path, name))
+    }),
+  )
+  case is_object(schema) {
+    True ->
+      decode.success(Operation(
+        advertised,
+        server,
+        kind,
+        raw,
+        timeout,
+        description,
+        schema,
+        headers,
+      ))
+    False ->
+      decode.failure(
+        Operation(
+          advertised,
+          server,
+          kind,
+          raw,
+          timeout,
+          description,
+          schema,
+          headers,
+        ),
+        "object schema",
+      )
+  }
+}
+
+fn kind_decoder() -> decode.Decoder(Kind) {
+  use kind <- decode.then(atom.decoder())
+  case atom.to_string(kind) {
+    "tool" -> decode.success(Tool)
+    "resource" -> decode.success(Resource)
+    "prompt" -> decode.success(Prompt)
+    _ -> decode.failure(Tool, "operation kind")
+  }
+}
+
+fn saved_summary_decoder() -> decode.Decoder(Summary) {
+  use _ <- decode.then(decode.dict(decode.dynamic, decode.dynamic))
+  use description <- decode.optional_field(
+    key("description"),
+    "",
+    decode.string,
+  )
+  use resources <- decode.optional_field(
+    key("resources"),
+    [],
+    decode.list(saved_item_decoder("uri")),
+  )
+  use templates <- decode.optional_field(
+    key("resource_templates"),
+    [],
+    decode.list(saved_item_decoder("uriTemplate")),
+  )
+  use prompts <- decode.optional_field(
+    key("prompts"),
+    [],
+    decode.list(saved_item_decoder("name")),
+  )
+  decode.success(Summary(description, resources, templates, prompts))
+}
+
+fn saved_item_decoder(name: String) -> decode.Decoder(SummaryItem) {
+  use _ <- decode.then(decode.dict(decode.dynamic, decode.dynamic))
+  use identifier <- decode.optional_field(name, "", decode.string)
+  use description <- decode.optional_field("description", "", decode.string)
+  decode.success(SummaryItem(identifier, description))
+}

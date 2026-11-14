@@ -1,5 +1,6 @@
 //// Session-owned MCP clients and dynamically discovered capabilities.
 
+import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
 import albedo/harness/sdk/editor_mcp
@@ -175,7 +176,7 @@ pub fn configured_extension() -> extension.Extension {
       extension.McpServersPlugin(extension.McpServers(
         configured_names,
         fn(name, definition, secret) {
-          native_validate_settings(name, Some(definition), secret)
+          servers.validate_settings(name, Some(definition), secret)
         },
         native_check_candidate,
         sign_in.signed_out,
@@ -223,13 +224,6 @@ fn configured_names() -> Result(List(String), String) {
   settings.load_section(config_section())
   |> result.map(fn(config) { dict.keys(config.servers) })
 }
-
-@external(erlang, "albedo_mcp", "validate_settings")
-fn native_validate_settings(
-  name: String,
-  definition: Option(Dynamic),
-  secret: Dynamic,
-) -> Result(Nil, String)
 
 @external(erlang, "albedo_mcp", "check_candidate")
 fn native_check_candidate(

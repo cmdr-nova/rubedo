@@ -1,8 +1,10 @@
 // MCP URL validation blocks embedded credentials and unsupported schemes even on trusted networks.
+import albedo/harness/extensions/mcp/servers
 import gleeunit/should
 
-@external(erlang, "albedo_mcp", "url_allowed")
-fn allowed(url: String) -> Bool
+fn allowed(url: String) -> Bool {
+  servers.url_allowed(url)
+}
 
 pub fn mcp_http_trusted_network_test() -> Nil {
   allowed("http://100.64.0.19:8787/mcp") |> should.be_true

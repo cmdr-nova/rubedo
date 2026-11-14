@@ -1,4 +1,5 @@
 // Private regular-file validation guards symlink and permissions attacks on MCP credentials.
+import albedo/harness/extensions/mcp/secrets
 import gleam/dynamic
 import gleeunit/should
 
@@ -17,8 +18,9 @@ fn link(base: String, source: String, path: String) -> Nil
 @external(erlang, "albedo_skills_test_support", "cleanup")
 fn cleanup(root: String) -> Nil
 
-@external(erlang, "albedo_mcp_credentials", "server_at")
-fn secret(home: String, name: String) -> Result(dynamic.Dynamic, String)
+fn secret(home: String, name: String) -> Result(dynamic.Dynamic, String) {
+  secrets.server_at(home, name)
+}
 
 pub fn credentials_require_private_regular_file_test() -> Nil {
   let #(root, _, home) = fixture()

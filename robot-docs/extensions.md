@@ -174,6 +174,19 @@ The SDK also provides these helpers.
   range reads close descriptors on every outcome. `with_lock` serializes a
   complete cache update within this daemon; it is separate from credential
   transactions and does not coordinate other OS processes.
+- [`sdk/file_status`](../src/albedo/harness/sdk/file_status.gleam): The kind,
+  size, and permission bits of a path without following a final symbolic link,
+  for checks that a secret file is private before reading it.
+- [`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam):
+  Whole settings documents such as `creds.json`, read and committed as a group
+  through the settings store. Hold `with_lock` across a read and the commit that
+  depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
+- [`sdk/term_codec`](../src/albedo/harness/sdk/term_codec.gleam): The Erlang
+  external term format for caches and fingerprints that earlier daemons wrote.
+  `decode_safe` refuses bytes that would create unknown atoms or functions. Use
+  JSON for new persisted data.
+- [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warnings for the daemon's
+  log. Never include secrets or tokens.
 - [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
   helpers with bounded stdout and timeouts.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper

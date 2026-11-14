@@ -14,36 +14,28 @@
     closer/1,
     call/3,
     close/1,
-    adopt/1,
-    url_allowed/1,
-    validate_settings/3
+    adopt/1
 ]).
 
 -export([
-    fingerprint/2,
-    preparation_saved/1,
     preparation_connect/4,
     preparation_save/5,
     preparation_join/5,
     preparation_configured_join/4,
-    preparation_selected/3,
     close_joined/1
 ]).
 -define(PREPARATION, 'albedo@harness@extensions@mcp@preparation').
 
 -define(CATALOGUE, 'albedo@harness@extensions@mcp@catalogue').
--define(PARAM_HEADERS, 'albedo@harness@extensions@mcp@param_headers').
+-define(DISPATCH, 'albedo@harness@extensions@mcp@dispatch').
 
 -define(CONNECTOR, 'albedo@harness@extensions@mcp@connector').
 
 -define(CLIENT, 'albedo@harness@extensions@mcp@client').
+-define(SERVERS, 'albedo@harness@extensions@mcp@servers').
 
--define(DEFAULT_STARTUP_MS, 20000).
--define(DEFAULT_CALL_MS, 60000).
 -define(CLOSE_MS, 2500).
--define(DEFAULT_RETRY_MS, 30000).
 -define(WATCHER, 'albedo@harness@extensions@mcp@watcher').
--define(SAFE_ENV, ["HOME", "PATH", "TMPDIR", "TEMP", "TMP", "SystemRoot", "WINDIR"]).
 
 %% `Lookup(Name, Fingerprint)` answers a server's last saved catalogue and
 %% `Save(Name, Fingerprint, Catalogue)` replaces it. A server with a saved
@@ -51,11 +43,7 @@
 %% without connects here, since nothing else can say what it offers.
 prepare(ConfigJson, Ledger, Session, Lookup, Save, Preparer, Runtime) ->
     try
-        Config = json:decode(ConfigJson),
-        Servers = maps:get(<<"servers">>, Config, #{}),
-        true = is_map(Servers),
-        Retry = positive_ms(maps:get(<<"retryMs">>, Config, ?DEFAULT_RETRY_MS)),
-        Candidates = lists:sort(maps:to_list(Servers)),
+        {ok, {Candidates, Retry}} = ?SERVERS:configured_candidates(ConfigJson),
         Selection =
             case Candidates of
                 [] -> none;
@@ -78,15 +66,13 @@ prepare(ConfigJson, Ledger, Session, Lookup, Save, Preparer, Runtime) ->
 %% `mcp` binding reaches them through the editor-mcp extension's routes.
 prepare_overlay(ServersJson, Workspace, Lookup, Save, Preparer, Runtime) ->
     try
-        Servers = json:decode(ServersJson),
-        true = is_list(Servers),
-        Candidates = [overlay_candidate(Server, Workspace) || Server <- Servers],
+        {ok, Candidates} = ?SERVERS:overlay_candidates(ServersJson, Workspace),
         case join_overlay(Candidates, [], {Lookup, Save}, {Preparer, Runtime}) of
             {ok, Joined} ->
                 finish(
                     Joined,
                     [],
-                    ?DEFAULT_RETRY_MS,
+                    ?SERVERS:default_retry(),
                     <<"The editor's MCP servers">>,
                     {Preparer, Runtime}
                 );
@@ -97,43 +83,17 @@ prepare_overlay(ServersJson, Workspace, Lookup, Save, Preparer, Runtime) ->
         _:_ -> {error, <<"editor MCP servers are invalid">>}
     end.
 
-overlay_candidate(
-    #{
-        <<"name">> := Name,
-        <<"command">> := Command,
-        <<"args">> := Args,
-        <<"env">> := Env
-    },
-    Workspace
-) when
-    is_binary(Name), is_binary(Command), is_list(Args), is_list(Env)
-->
-    Literal = maps:from_list([
-        {N, V}
-     || #{<<"name">> := N, <<"value">> := V} <- Env,
-        is_binary(N),
-        is_binary(V)
-    ]),
-    Config = #{
-        <<"type">> => <<"stdio">>,
-        <<"command">> => Command,
-        <<"args">> => Args,
-        <<"cwd">> => Workspace
-    },
-    {Name, Config, #{<<"env">> => Literal}}.
-
 %% Probe with no saved catalogue or global writes. A rejected candidate owns
 %% no cache entries, and every connection closes before returning its values.
 probe_overlay(ServersJson, Workspace) ->
     try
-        Candidates = [overlay_candidate(Server, Workspace) || Server <- json:decode(ServersJson)],
+        {ok, Candidates} = ?SERVERS:overlay_candidates(ServersJson, Workspace),
         Cache = {fun(_, _) -> none end, fun(_, _, _) -> nil end},
         case join_overlay(Candidates, [], Cache, self()) of
             {ok, Joined} ->
                 try
                     {ok, [
-                        {Name, fingerprint(Config, Secrets),
-                            albedo_mcp_catalogue:encode_catalogue(Catalogue)}
+                        {Name, ?SERVERS:fingerprint(Config, Secrets), ?CATALOGUE:encode(Catalogue)}
                      || {Name, Config, Secrets, Catalogue, _} <- Joined
                     ]}
                 after
@@ -163,23 +123,6 @@ open_servers(Candidates, Preferences, Retry, Cache, Owners) ->
             Error
     end.
 
-preparation_selected(Name, Config, Preferences) ->
-    try
-        case
-            {
-                maps:get(<<"enabled">>, Config, true),
-                'albedo@harness@capabilities':enabled(Preferences, <<"mcp">>, Name)
-            }
-        of
-            {true, {ok, true}} -> {ok, true};
-            {false, _} -> {ok, false};
-            {_, {ok, false}} -> {ok, false};
-            {_, {error, Reason}} -> {error, Reason}
-        end
-    catch
-        _:_ -> {error, <<"MCP configuration is invalid">>}
-    end.
-
 preparation_configured_join(Name, Config, Cache, Owners) ->
     try
         typed_join(join(Name, Config, Cache, Owners))
@@ -190,11 +133,11 @@ preparation_configured_join(Name, Config, Cache, Owners) ->
 %% A joined server is its catalogue and how its connector starts: from the
 %% client this preparation connected, or by dialling to check a saved one.
 join(Name, Config, {Lookup, Save}, Owners) when is_binary(Name), is_map(Config) ->
-    case valid_name(Name) of
+    case ?SERVERS:valid_name(Name) of
         false ->
             {error, <<"MCP server name is invalid">>};
         true ->
-            case albedo_mcp_credentials:server(Name) of
+            case 'albedo@harness@extensions@mcp@secrets':server(Name) of
                 {ok, Secrets} ->
                     join_with_secrets(Name, Config, Secrets, {Lookup, Save}, Owners);
                 Error ->
@@ -219,12 +162,6 @@ preparation_join(Name, Config, Secrets, Cache, Owners) ->
         _:_ -> {error, {invalid, <<"MCP configuration is invalid">>}}
     end.
 
-preparation_saved(Value) ->
-    case albedo_mcp_catalogue:saved(Value) of
-        {ok, Catalogue} -> {some, Catalogue};
-        none -> none
-    end.
-
 preparation_connect(Name, Config, Secrets, Owners) ->
     case connect(Name, Config, Secrets, Owners) of
         {ok, Server, Catalogue} -> {ok, {Server, Catalogue}};
@@ -237,7 +174,7 @@ typed_join({needs_sign_in, _, Reason}) -> {error, {needs_sign_in, Reason}};
 typed_join({error, Reason}) -> {error, {invalid, Reason}}.
 
 preparation_save(Server, Name, Fingerprint, Catalogue, Save) ->
-    try Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)) of
+    try Save(Name, Fingerprint, ?CATALOGUE:encode(Catalogue)) of
         _ -> {ok, nil}
     catch
         _:_ ->
@@ -291,11 +228,11 @@ finish_links(Joined, Watcher, Owners, Servers) ->
     end.
 
 open_server(Name, Config) when is_binary(Name), is_map(Config) ->
-    case valid_name(Name) of
+    case ?SERVERS:valid_name(Name) of
         false ->
             {error, <<"MCP server name is invalid">>};
         true ->
-            case albedo_mcp_credentials:server(Name) of
+            case 'albedo@harness@extensions@mcp@secrets':server(Name) of
                 {ok, Secrets} -> open_server_with_secrets(Name, Config, Secrets);
                 Error -> Error
             end
@@ -308,9 +245,8 @@ open_server_with_secrets(Name, Config, Secrets) ->
 
 open_server_with_secrets(Name, Config, Secrets, Owner) ->
     try
-        Startup = positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS)),
-        Call = positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
-        Transport = transport(Name, Config, Secrets),
+        {ok, {Startup, Call}} = ?SERVERS:timeouts(Config),
+        {ok, Transport} = ?SERVERS:transport(Name, Config, Secrets),
         Started =
             case Owner of
                 {Preparer, Runtime} -> ?CLIENT:start_owned(Transport, Startup, Preparer, Runtime);
@@ -338,7 +274,7 @@ open_server_with_secrets(Name, Config, Secrets, Owner) ->
 connect(Name, Config, Secrets, Owner) ->
     case open_server_with_secrets(Name, Config, Secrets, Owner) of
         {ok, Server} ->
-            case albedo_mcp_catalogue:discover(Server) of
+            case discover(Server) of
                 {ok, Ops, Summary} ->
                     {ok, Server, {Ops, Summary}};
                 {error, _} ->
@@ -349,180 +285,12 @@ connect(Name, Config, Secrets, Owner) ->
             Unavailable
     end.
 
-%% Names one server's configuration and credentials, so a saved catalogue
-%% is only trusted for the setup that produced it.
-%% A sign-in's tokens change on every refresh, so they are left out, and so is
-%% the `tools` class, which changes how a catalogue is shown, not what it is.
-fingerprint(Config, Secrets) ->
-    Stable = maps:remove(<<"oauth">>, Secrets),
-    Server = maps:remove(<<"tools">>, Config),
-    binary:encode_hex(
-        crypto:hash(sha256, term_to_binary({Server, Stable}, [deterministic])), lowercase
-    ).
-
-%% The client's transport: an https server is reached through the provider
-%% transport, verified against albedo_trust's roots. An HTTP server without
-%% an authorization header of its own may sign in with OAuth.
-transport(Name, #{<<"type">> := <<"http">>, <<"url">> := Url} = Config, Secrets) when
-    is_binary(Url), byte_size(Url) > 0
-->
-    case url_allowed(Url) of
-        true -> ok;
-        false -> erlang:error(unsafe_url)
-    end,
-    Headers = http_headers(Config, Secrets),
-    Auth =
-        case
-            lists:keymember(<<"authorization">>, 1, [{string:lowercase(K), V} || {K, V} <- Headers])
-        of
-            true -> none;
-            false -> {some, oauth(Name, Url)}
-        end,
-    {http, Url, Headers, Auth};
-transport(_, #{<<"type">> := <<"stdio">>, <<"command">> := Command} = Config, Secrets) when
-    is_binary(Command), byte_size(Command) > 0
-->
-    Args = string_list(maps:get(<<"args">>, Config, [])),
-    Cwd = optional_binary(maps:get(<<"cwd">>, Config, null)),
-    {stdio, executable(<<"python3">>), [launcher(), Cwd, executable(Command) | Args],
-        scoped_env(maps:get(<<"env">>, Config, #{}), maps:get(<<"env">>, Secrets, #{}))};
-transport(_, _, _) ->
-    erlang:error(invalid_transport).
-
-%% The client.Auth for one server's OAuth sign-in in this daemon's home.
-oauth(Name, Url) ->
-    Home = albedo_extension_settings:home(),
-    {auth, fun(Refused) -> albedo_mcp_oauth:access(Home, Name, Url, Refused) end, fun(
-        Status, Challenge
-    ) ->
-        albedo_mcp_oauth:challenged(Home, Name, Url, Status, Challenge)
-    end}.
-
-url_allowed(Url) ->
-    try
-        Parsed = uri_string:parse(Url),
-        Scheme = maps:get(scheme, Parsed, undefined),
-        Host = maps:get(host, Parsed, <<>>),
-        (Scheme =:= <<"https">> orelse Scheme =:= <<"http">>) andalso
-            is_binary(Host) andalso Host =/= <<>> andalso
-            maps:get(userinfo, Parsed, undefined) =:= undefined andalso
-            maps:get(fragment, Parsed, undefined) =:= undefined
-    catch
-        _:_ -> false
-    end.
-
-http_headers(Config, Secrets) ->
-    Raw = maps:get(<<"headers">>, Config, #{}),
-    true = is_map(Raw),
-    Resolved = maps:fold(
-        fun(Name, Ref, Acc) ->
-            set_header(Name, env_reference(Ref), Acc)
-        end,
-        [],
-        Raw
-    ),
-    Saved = maps:get(<<"headers">>, Secrets, #{}),
-    true = is_map(Saved),
-    SavedHeaders = maps:fold(fun set_header/3, Resolved, Saved),
-    case
-        {
-            maps:get(<<"bearerTokenEnvVar">>, Config, null),
-            maps:get(<<"bearerToken">>, Secrets, null)
-        }
-    of
-        {null, null} ->
-            SavedHeaders;
-        {Name, null} when is_binary(Name) -> with_bearer(required_env(Name), SavedHeaders);
-        {null, Token} when is_binary(Token), byte_size(Token) > 0 ->
-            with_bearer(Token, SavedHeaders);
-        _ ->
-            erlang:error(invalid_auth)
-    end.
-
-with_bearer(Token, Headers) ->
-    set_header(<<"authorization">>, <<"Bearer ", Token/binary>>, Headers).
-
-set_header(Name, Value, Headers) when is_binary(Name), is_binary(Value) ->
-    true = valid_header(Name),
-    false = contains_newline(Value),
-    [{Name, Value} | lists:keydelete(Name, 1, Headers)].
-
-valid_header(Name) ->
-    re:run(Name, <<"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$">>, [{capture, none}]) =:= match.
-contains_newline(Value) ->
-    binary:match(Value, [<<"\n">>, <<"\n">>]) =/= nomatch.
-
-scoped_env(Raw, Secrets) when is_map(Raw), is_map(Secrets) ->
-    Added = maps:fold(
-        fun(Target, Ref, Acc) when is_binary(Target) ->
-            [{binary_to_list(Target), binary_to_list(env_reference(Ref))} | Acc]
-        end,
-        [],
-        Raw
-    ),
-    Saved = maps:fold(
-        fun(Target, Value, Acc) when
-            is_binary(Target), is_binary(Value)
-        ->
-            true = valid_env_name(Target),
-            [{binary_to_list(Target), binary_to_list(Value)} | Acc]
-        end,
-        [],
-        Secrets
-    ),
-    %% A port applies its env list in order, and a later {Name, false} unsets a
-    %% name an earlier entry set. A server given the daemon's own variable name
-    %% is the normal case, and that name is in the removal list: removals go
-    %% first, and never name a variable this server was given.
-    Given = [Name || {Name, _} <- Added ++ Saved],
-    Removed = [
-        {Name, false}
-     || Entry <- os:env(),
-        Name <- [env_name(Entry)],
-        not lists:member(Name, ?SAFE_ENV),
-        not lists:member(Name, Given)
-    ],
-    Removed ++ Added ++ Saved;
-scoped_env(_, _) ->
-    erlang:error(invalid_env).
-
-valid_env_name(Name) ->
-    re:run(Name, <<"^[A-Za-z_][A-Za-z_0-9]*$">>, [{capture, none}]) =:= match.
-
-env_name({Name, _}) when is_list(Name) -> Name;
-env_name(Entry) when is_list(Entry) -> hd(string:split(Entry, "=", leading)).
-
-env_reference(#{<<"env">> := Name} = Ref) when map_size(Ref) =:= 1, is_binary(Name) ->
-    required_env(Name);
-env_reference(Value) when is_binary(Value) -> Value;
-env_reference(_) ->
-    erlang:error(invalid_env_reference).
-
-required_env(Name) ->
-    case os:getenv(binary_to_list(Name)) of
-        false -> erlang:error(missing_environment);
-        Value -> unicode:characters_to_binary(Value)
-    end.
-
-launcher() ->
-    case albedo_priv:dir() of
-        {error, _} -> erlang:error(no_priv_dir);
-        Dir -> unicode:characters_to_binary(filename:join([Dir, "python", "mcp_stdio.py"]))
-    end.
-
-executable(Command) ->
-    Value = binary_to_list(Command),
-    case filename:pathtype(Value) of
-        absolute ->
-            case filelib:is_regular(Value) of
-                true -> Command;
-                false -> erlang:error(no_executable)
-            end;
-        _ ->
-            case os:find_executable(Value) of
-                false -> erlang:error(no_executable);
-                Path -> unicode:characters_to_binary(Path)
-            end
+%% Discovery through the catalogue's lifecycle entrypoint, which the
+%% ownership tests instrument.
+discover(#{name := Name, client := Client, call_timeout := Timeout, config := Config}) ->
+    case ?CATALOGUE:discover_guarded(Name, Client, Timeout, Config) of
+        {ok, {Operations, Summary}} -> {ok, Operations, Summary};
+        {error, nil} -> {error, discovery_failed}
     end.
 
 definitions(#{operations := Operations}) ->
@@ -554,31 +322,24 @@ call(#{servers := Servers, operations := Operations}, Advertised, ArgumentsJson)
             {ok, Server} ->
                 case timed_dispatch(Operation, Server, Arguments) of
                     {ok, Value} ->
-                        encode_result(Value);
+                        ?DISPATCH:encode_result(Value);
                     {error, timeout} ->
                         {error,
                             <<"MCP request timed out; outcome unknown. Inspect effects before any retry.">>};
                     {error, {unauthorized, Reason}} ->
-                        {error, needs_sign_in(maps:get(name, Link), Reason)};
+                        {error, ?DISPATCH:needs_sign_in(maps:get(name, Link), Reason)};
                     {error, _} ->
                         {error,
                             <<"MCP request failed; outcome unknown. Inspect effects before any retry.">>}
                 end;
             {needs_sign_in, Reason} ->
-                {error, needs_sign_in(maps:get(name, Link), Reason)};
+                {error, ?DISPATCH:needs_sign_in(maps:get(name, Link), Reason)};
             unavailable ->
-                {error, unavailable(maps:get(name, Link))}
+                {error, ?DISPATCH:unavailable(maps:get(name, Link))}
         end
     catch
         error:not_found -> {error, <<"MCP tool is unavailable">>};
         _:_ -> {error, <<"MCP request failed before dispatch">>}
-    end.
-
-encode_result(Value) ->
-    Encoded = iolist_to_binary(json:encode(Value)),
-    case byte_size(Encoded) =< 4194304 of
-        true -> {ok, Encoded};
-        false -> {error, <<"MCP result exceeded the safe output limit">>}
     end.
 
 timed_dispatch({operation, _, _, _, _, Timeout, _, _, _} = Operation, Server, Arguments) ->
@@ -586,7 +347,7 @@ timed_dispatch({operation, _, _, _, _, Timeout, _, _, _} = Operation, Server, Ar
     {Worker, Monitor} = spawn_monitor(fun() ->
         Result =
             try
-                dispatch(Operation, Server, Arguments)
+                ?DISPATCH:dispatch(Operation, maps:get(client, Server), Arguments)
             catch
                 _:_ -> {error, transport_lost}
             end,
@@ -607,30 +368,6 @@ timed_dispatch({operation, _, _, _, _, Timeout, _, _, _} = Operation, Server, Ar
         close_client(Server),
         {error, timeout}
     end.
-
-dispatch(
-    {operation, _, _, tool, Raw, Timeout, _, _, ParamHeaders}, #{client := Client}, Arguments
-) ->
-    Params = iolist_to_binary(json:encode(#{<<"name">> => Raw, <<"arguments">> => Arguments})),
-    Headers = ?PARAM_HEADERS:values(ParamHeaders, Arguments),
-    ?CLIENT:request_with(Client, <<"tools/call">>, Params, Headers, Timeout);
-dispatch({operation, _, _, resource, _, Timeout, _, _, _}, Server, #{<<"uri">> := Uri}) when
-    is_binary(Uri)
-->
-    request(Server, <<"resources/read">>, #{<<"uri">> => Uri}, Timeout);
-dispatch({operation, _, _, prompt, _, Timeout, _, _, _}, Server, #{<<"name">> := Name} = Args) when
-    is_binary(Name)
-->
-    PromptArgs = maps:get(<<"arguments">>, Args, #{}),
-    true = is_map(PromptArgs),
-    request(
-        Server, <<"prompts/get">>, #{<<"name">> => Name, <<"arguments">> => PromptArgs}, Timeout
-    );
-dispatch(_, _, _) ->
-    {error, invalid_arguments}.
-
-request(#{client := Client}, Method, Params, Timeout) ->
-    ?CLIENT:request(Client, Method, iolist_to_binary(json:encode(Params)), Timeout).
 
 find(Key, Name, Items) ->
     case lists:search(fun(Item) -> maps:get(Key, Item) =:= Name end, Items) of
@@ -740,9 +477,8 @@ stop_owned(_) -> ok.
 %% changed is discovered again; either saves and reports a catalogue that
 %% changed so the watcher can refresh the session.
 link(Name, Config, Secrets, Catalogue, Start, Watcher, Owners) ->
-    Wait =
-        positive_ms(maps:get(<<"startupTimeoutMs">>, Config, ?DEFAULT_STARTUP_MS)) +
-            positive_ms(maps:get(<<"callTimeoutMs">>, Config, ?DEFAULT_CALL_MS)),
+    {ok, {Startup, Call}} = ?SERVERS:timeouts(Config),
+    Wait = Startup + Call,
     Connector = start_owned(
         Owners,
         fun() ->
@@ -830,11 +566,11 @@ start_refresh(
     {Pid, Monitor} = spawn_opt(
         fun() ->
             Found =
-                case albedo_mcp_catalogue:discover(Server) of
+                case discover(Server) of
                     {ok, Ops, Summary} when {Ops, Summary} =:= Expected -> none;
                     {ok, Ops, Summary} ->
                         Save(
-                            Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue({Ops, Summary})
+                            Name, Fingerprint, ?CATALOGUE:encode({Ops, Summary})
                         ),
                         Watcher ! {changed, Name},
                         {Ops, Summary};
@@ -877,7 +613,7 @@ dialled(Name, Config, Secrets, {check, Expected, Fingerprint, Save}, Watcher, Ow
         {ok, Server, Expected} ->
             {ok, Server, Expected};
         {ok, Server, Catalogue} ->
-            try Save(Name, Fingerprint, albedo_mcp_catalogue:encode_catalogue(Catalogue)) of
+            try Save(Name, Fingerprint, ?CATALOGUE:encode(Catalogue)) of
                 _ ->
                     Watcher ! {changed, Name},
                     {ok, Server, Catalogue}
@@ -1081,29 +817,6 @@ close_client(#{client := Client, pid := Pid}) ->
     erlang:demonitor(Monitor, [flush]),
     ok.
 
-valid_name(Name) ->
-    byte_size(Name) > 0 andalso byte_size(Name) =< 64 andalso
-        re:run(Name, <<"^[A-Za-z0-9][A-Za-z0-9_-]*$">>, [{capture, none}]) =:= match.
-
-positive_ms(Value) when is_integer(Value), Value > 0, Value =< 3600000 -> Value;
-positive_ms(_) -> erlang:error(invalid_timeout).
-
-string_list(Value) when is_list(Value) ->
-    true = lists:all(fun is_binary/1, Value),
-    Value;
-string_list(_) ->
-    erlang:error(invalid_args).
-optional_binary(null) -> <<>>;
-optional_binary(Value) when is_binary(Value) -> Value;
-optional_binary(_) -> erlang:error(invalid_value).
-
-unavailable(Name) -> <<"MCP server '", Name/binary, "' is unavailable">>.
-
-%% A request the server refused before running it, for want of a sign-in.
-needs_sign_in(Name, Reason) ->
-    <<"MCP server '", Name/binary, "' needs the user to sign in: ", Reason/binary,
-        ". The request did not run; ask the user to sign in from the MCP settings.">>.
-
 %% The servers that were configured and enabled but could not be reached.
 offline(#{offline := Offline}) -> Offline.
 
@@ -1132,7 +845,7 @@ check_candidate(Name, Config, Secrets) ->
                 {needs_sign_in, _, _} ->
                     {ok, nil};
                 _ ->
-                    {error, unavailable(Name)}
+                    {error, ?DISPATCH:unavailable(Name)}
             end
     end.
 
@@ -1200,101 +913,3 @@ maybe_probe(Offline, Policy) ->
     end.
 
 now_ms() -> erlang:monotonic_time(millisecond).
-
-%% Validate persisted transport references and secret patches without resolving
-%% environment variables or starting a client.
-validate_settings(Name, Server, Secret) ->
-    try
-        true = valid_name(Name),
-        case Server of
-            none ->
-                ok;
-            {some, Config} when is_map(Config) ->
-                true = is_boolean(maps:get(<<"enabled">>, Config, true)),
-                lists:foreach(
-                    fun(Field) -> _ = positive_ms(maps:get(Field, Config, ?DEFAULT_CALL_MS)) end,
-                    [<<"startupTimeoutMs">>, <<"callTimeoutMs">>]
-                ),
-                lists:foreach(
-                    fun(Field) ->
-                        case maps:get(Field, Config, []) of
-                            null when Field =:= <<"enabledTools">> -> ok;
-                            Values -> _ = string_list(Values)
-                        end
-                    end,
-                    [<<"args">>, <<"enabledTools">>, <<"disabledTools">>]
-                ),
-                case maps:get(<<"type">>, Config) of
-                    <<"http">> ->
-                        true = url_allowed(maps:get(<<"url">>, Config));
-                    <<"stdio">> ->
-                        Command = maps:get(<<"command">>, Config),
-                        true = is_binary(Command) andalso byte_size(Command) > 0
-                end,
-                lists:foreach(
-                    fun(Field) ->
-                        maps:foreach(
-                            fun(Target, Ref) ->
-                                true =
-                                    case Field of
-                                        <<"headers">> -> valid_header(Target);
-                                        _ -> valid_env_name(Target)
-                                    end,
-                                case Ref of
-                                    #{<<"env">> := EnvName} when map_size(Ref) =:= 1 ->
-                                        true = valid_env_name(EnvName);
-                                    Text when is_binary(Text) ->
-                                        case Field of
-                                            <<"headers">> -> false = contains_newline(Text);
-                                            _ -> ok
-                                        end;
-                                    _ ->
-                                        erlang:error(invalid_source)
-                                end
-                            end,
-                            maps:get(Field, Config, #{})
-                        )
-                    end,
-                    [<<"headers">>, <<"env">>]
-                ),
-                case maps:get(<<"bearerTokenEnvVar">>, Config, null) of
-                    null -> ok;
-                    RefName -> true = valid_env_name(RefName)
-                end
-        end,
-        true = is_map(Secret),
-        maps:foreach(
-            fun
-                (<<"bearerToken">>, null) ->
-                    ok;
-                (<<"oauth">>, Record) ->
-                    true = is_map(Record);
-                (<<"oauthClient">>, #{<<"clientId">> := Id}) ->
-                    true = is_binary(Id);
-                (<<"bearerToken">>, Token) when is_binary(Token) -> false = contains_newline(Token);
-                (Field, null) when Field =:= <<"headers">>; Field =:= <<"env">> -> ok;
-                (Field, Changes) when Field =:= <<"headers">>; Field =:= <<"env">> ->
-                    maps:foreach(
-                        fun(K, V) ->
-                            true =
-                                case Field of
-                                    <<"headers">> -> valid_header(K);
-                                    _ -> valid_env_name(K)
-                                end,
-                            true = V =:= null orelse is_binary(V),
-                            case {Field, V} of
-                                {<<"headers">>, Text} when is_binary(Text) ->
-                                    false = contains_newline(Text);
-                                _ ->
-                                    ok
-                            end
-                        end,
-                        Changes
-                    )
-            end,
-            Secret
-        ),
-        {ok, nil}
-    catch
-        _:_ -> {error, <<"invalid MCP name, transport references, or credentials">>}
-    end.
