@@ -22,6 +22,9 @@ pub type Item {
     /// What people see of it, cut to a bounded preview.
     text: String,
     text_truncated: Bool,
+    /// A person's typed message that `text` holds whole, with nothing an edit
+    /// from the queue would lose: no images, files, pasted text or skills.
+    editable: Bool,
     images: List(Image),
     files: List(File),
     created_at: Int,
@@ -57,6 +60,7 @@ pub fn item_json(item: Item) -> json.Json {
     #("delivery", json.string(item.delivery)),
     #("text", json.string(item.text)),
     #("text_truncated", json.bool(item.text_truncated)),
+    #("editable", json.bool(item.editable)),
     #(
       "images",
       json.array(item.images, fn(image) {

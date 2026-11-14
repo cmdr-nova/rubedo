@@ -229,8 +229,11 @@ edit, Escape lets the message go as it was, and sending the composer empty drops
 it. The terminal client keeps this in
 [`chat_queue_edit.go`](../cli/internal/tui/chat_queue_edit.go). The web client
 keeps it in [`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts), and
-its queue panel adds edit to your own rows, whose × takes the message back into
-the composer instead of dropping its text.
+its queue panel shows a pencil on your waiting messages (clicking the text edits
+too), and their × takes the message back into the composer instead of dropping
+its text. Besides the messages it sent itself, it edits any item the queue marks
+`editable`: a typed message whose text the queue holds whole, with no images,
+files, pasted text or skills an edit from the queue would lose.
 
 ## Limits
 

@@ -91,6 +91,9 @@ class QueueTests(unittest.TestCase):
         )
         self.assertEqual([len(item["images"]) for item in queue["items"]], [0, 1, 0])
         self.assertEqual(
+            [item["editable"] for item in queue["items"]], [True, False, True]
+        )
+        self.assertEqual(
             [row["id"] for row in queue["page"]["rows"]], [first, image, last]
         )
         self.assertEqual(

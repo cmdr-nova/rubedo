@@ -2797,7 +2797,10 @@ type QueueItem struct {
 	CreatedAt Timestamp `json:"created_at"`
 
 	// Delivery `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, `next_turn` joins a running turn at its next step or rides with the next turn without starting one, and `attach` joins a running turn at its next step or is written into a resting session's transcript without a turn.
-	Delivery string      `json:"delivery"`
+	Delivery string `json:"delivery"`
+
+	// Editable A person's typed message whose text is all of it, with no images, files, pasted text or skills, so an edit from the queue loses nothing.
+	Editable bool        `json:"editable"`
 	Files    []QueueFile `json:"files"`
 	From     string      `json:"from"`
 

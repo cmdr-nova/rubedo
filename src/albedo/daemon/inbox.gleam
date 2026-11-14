@@ -235,6 +235,10 @@ fn item(row: mail.Waiting) -> queue.Item {
     delivery: mail_value.delivery_name(row.delivery),
     text: text,
     text_truncated: text != submission.display,
+    editable: row.letter.kind == mail_value.Input(mail_value.Typed)
+      && text == submission.text
+      && submission.images == []
+      && submission.files == [],
     images: list.map(submission.images, fn(image) {
       let #(mime_type, width, height, bytes) = types.image_meta(image)
       queue.Image(mime_type, width, height, bytes)

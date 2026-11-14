@@ -11085,6 +11085,12 @@ components:
           maxLength: 2000
         text_truncated:
           type: boolean
+        editable:
+          type: boolean
+          description:
+            A person's typed message whose text is all of it, with no images,
+            files, pasted text or skills, so an edit from the queue loses
+            nothing.
         images:
           type: array
           items:
@@ -11114,6 +11120,7 @@ components:
           delivery,
           text,
           text_truncated,
+          editable,
           images,
           files,
           created_at,

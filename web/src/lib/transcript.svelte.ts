@@ -1039,15 +1039,31 @@ export class Transcript {
       this.pending = this.pending.filter((send) => !dropped.includes(send.id));
   }
 
-  /** Whether a message this client sent is still waiting in the queue, so it can be edited or cancelled. */
+  /**
+   * Whether a person's waiting message can be edited or taken back here: one
+   * this client sent, or one the queue holds whole (sent elsewhere, or before
+   * a reload).
+   */
   own(id: string): boolean {
-    return waitingSend(
-      this.pending.find((send) => send.id === id),
-      this.queue,
+    return (
+      waitingSend(
+        this.pending.find((send) => send.id === id),
+        this.queue,
+      ) || !!this.queue.find((item) => item.id === id)?.editable
     );
   }
 
-  /** The newest of this client's waiting messages, which the up arrow edits. */
+  /** What an edit of `id` starts from: this client's copy, or the queue's. */
+  #copyOf(
+    id: string,
+  ): { text: string; images: Attached[]; files: AttachedFile[] } | null {
+    const send = this.pending.find((candidate) => candidate.id === id);
+    if (send) return send;
+    const item = this.queue.find((candidate) => candidate.id === id);
+    return item?.editable ? { text: item.text, images: [], files: [] } : null;
+  }
+
+  /** The newest of your waiting messages, which the up arrow edits. */
   latestOwn(): string | null {
     return this.queue.findLast((item) => this.own(item.id))?.id ?? null;
   }
@@ -1060,7 +1076,7 @@ export class Transcript {
     const draft = draftOf(this.sessionId);
     if (this.editing)
       return this.#say(draft, 'finish the edit in progress first');
-    const send = this.pending.find((candidate) => candidate.id === id);
+    const send = this.#copyOf(id);
     if (!send || !this.own(id))
       return this.#say(draft, "that message isn't waiting any more");
     try {
@@ -1136,12 +1152,13 @@ export class Transcript {
     const draft = draftOf(this.sessionId);
     if (this.editing)
       return this.#say(draft, 'finish the edit in progress first');
-    if (!this.own(id)) return;
+    const copy = this.#copyOf(id);
+    if (!copy || !this.own(id)) return;
     try {
       const queue = await dropQueued(this.sessionId, id);
-      const sends = this.take([id]);
+      this.take([id]);
       this.applyQueue(queue);
-      draft.restore(sends);
+      draft.restore([copy]);
     } catch (error) {
       if (isNotWaiting(error)) {
         void this.refreshQueue();

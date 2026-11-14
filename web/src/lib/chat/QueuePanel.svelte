@@ -109,9 +109,15 @@
             ondragend={() => (dragging = null)}
           >
             <span class="from">{item.from || item.source}</span>
-            <span class="preview" title={item.text}
-              >{preview(item)}{#if item.text_truncated}…{/if}</span
-            >
+            {#if transcript.own(item.id)}<button
+                class="preview own"
+                title={item.text}
+                disabled={busy !== null || transcript.editing !== null}
+                onclick={() => transcript.beginEdit(item.id)}
+                >{preview(item)}{#if item.text_truncated}…{/if}</button
+              >{:else}<span class="preview" title={item.text}
+                >{preview(item)}{#if item.text_truncated}…{/if}</span
+              >{/if}
             {#if item.images.length || item.files.length}<span
                 class="attached"
                 title={attached(item)}>{attached(item)}</span
@@ -122,13 +128,25 @@
                 : delivery(item)}</span
             >
             <span class="actions">
-              {#if transcript.own(item.id)}
-                <button
-                  class="quiet"
+              {#if transcript.own(item.id)}<button
+                  aria-label="edit"
+                  title="edit"
                   disabled={busy !== null || transcript.editing !== null}
-                  onclick={() => transcript.beginEdit(item.id)}>edit</button
-                >
-              {/if}
+                  onclick={() => transcript.beginEdit(item.id)}
+                  ><svg
+                    viewBox="0 0 16 16"
+                    width="12"
+                    height="12"
+                    aria-hidden="true"
+                    ><path
+                      d="M10.6 3.4a1.5 1.5 0 0 1 2.1 2.1l-6.9 6.9-2.8.7.7-2.8z"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      fill="none"
+                      stroke-linejoin="round"
+                    /></svg
+                  ></button
+                >{/if}
               <button
                 class:first={index === 0}
                 aria-label="move to the front"
@@ -232,10 +250,6 @@
   .drop:hover:not(:disabled) {
     color: var(--danger);
   }
-  .quiet {
-    padding: 0 5px;
-    font-size: calc(11px * var(--canvas-scale));
-  }
   li.editing {
     background: var(--hover);
   }
@@ -281,6 +295,20 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .preview.own {
+    display: block;
+    padding: 0;
+    color: inherit;
+    text-align: left;
+    cursor: text;
+  }
+  .preview.own:hover:not(:disabled) {
+    background: transparent;
+  }
+  .preview.own:disabled {
+    opacity: 1;
+    cursor: default;
   }
   .attached,
   .delivery {

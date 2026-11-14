@@ -3599,6 +3599,8 @@ export interface components {
             delivery: "steer" | "wait" | "alone" | "next_turn" | "attach";
             text: string;
             text_truncated: boolean;
+            /** @description A person's typed message whose text is all of it, with no images, files, pasted text or skills, so an edit from the queue loses nothing. */
+            editable: boolean;
             images: components["schemas"]["QueueImage"][];
             files: components["schemas"]["QueueFile"][];
             created_at: components["schemas"]["Timestamp"];
