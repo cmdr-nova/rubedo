@@ -69,7 +69,7 @@ albedo@harness@extensions@python@place
 albedo@harness@kernel@result_view
 albedo@harness@extensions@schedule@extension
 albedo@harness@extensions@schedule@service
-albedo@harness@extensions@skills@catalog
+albedo@harness@skills@catalog
 albedo@harness@extensions@skills@extension
 albedo@harness@extensions@skills@service
 albedo@harness@extensions@vertex@extension

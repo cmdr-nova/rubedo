@@ -2,9 +2,9 @@
 
 import albedo/daemon/store
 import albedo/harness/capabilities
-import albedo/harness/extensions/skills/catalog as skills
 import albedo/harness/instruction_files
 import albedo/harness/sdk/extension
+import albedo/harness/skills/catalog as skills
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

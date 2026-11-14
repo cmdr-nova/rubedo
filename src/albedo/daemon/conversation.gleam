@@ -14,7 +14,6 @@ import albedo/daemon/tool_results
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/cache_fade
-import albedo/harness/extensions/skills/catalog as skills
 import albedo/harness/kernel/cell_storage
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/letter as mail_value
@@ -27,6 +26,7 @@ import albedo/harness/sdk/session_info.{
 import albedo/harness/sdk/transcript.{
   Continue, ImageBefore, ImageFound, Snapshot, SourceStats, Stop,
 }
+import albedo/harness/skills/catalog as skills
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import albedo/text_scalars

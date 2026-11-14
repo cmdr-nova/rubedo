@@ -21,6 +21,9 @@ const allowed = [
   "albedo/harness/kernel/resources",
 ]
 
+// Core-owned domains whose submodules are all available to extensions.
+const allowed_prefixes = ["albedo/harness/skills/"]
+
 // Kernel modules only the named extension may import. The python extension
 // drives cells through them. Link, launch, recovery, termination, and storage
 // modules stay private to core.
@@ -45,6 +48,7 @@ pub fn rule(index: Index) -> rule.Rule {
               && !string.starts_with(imported, "albedo/harness/sdk/")
               && !string.starts_with(imported, "albedo/harness/extensions/")
               && !list.contains(allowed, imported)
+              && !list.any(allowed_prefixes, string.starts_with(imported, _))
               && !list.contains(owned, #(extension, imported))
             {
               False -> []

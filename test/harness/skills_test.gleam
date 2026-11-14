@@ -1,8 +1,8 @@
 //// Skill metadata cannot forge model context. Direct parser cases cover YAML
 //// term ambiguity and exact byte/scalar limits without repeated daemon setup.
 
-import albedo/harness/extensions/skills/catalog
-import albedo/harness/extensions/skills/frontmatter
+import albedo/harness/skills/catalog
+import albedo/harness/skills/frontmatter
 import gleam/string
 import gleeunit/should
 

@@ -33,14 +33,14 @@ import albedo/daemon/turn
 import albedo/daemon/uploads
 import albedo/daemon/usage
 import albedo/harness/cache_ttl
-import albedo/harness/extensions/skills/catalog as skills
-import albedo/harness/extensions/skills/mentions
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/command
 import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/skills/catalog as skills
+import albedo/harness/skills/mentions
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/bytes_tree

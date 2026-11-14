@@ -2,13 +2,12 @@
 
 import albedo/daemon/http_api
 import albedo/harness/extension/shelves
-import albedo/harness/extensions/skills/catalog as skills
-import albedo/harness/extensions/skills/extension as skills_extension
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/skills/catalog as skills
 import gleam/dict
 import gleam/json
 import gleam/list
@@ -261,7 +260,7 @@ pub fn native_commands(
         "skills",
         skills.command_name(candidate.title),
         candidate.description,
-        skills_extension.command_arguments(),
+        command.skill_arguments(),
         True,
         skill_name: Some(candidate.title),
       )

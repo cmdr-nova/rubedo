@@ -364,7 +364,7 @@ valid_selected_skill(
                             {error, <<"SKILL.md exceeds 1048576 bytes">>};
                         {ok, #file_info{type = regular}} ->
                             case
-                                'albedo@harness@extensions@skills@frontmatter':read(
+                                'albedo@harness@skills@frontmatter':read(
                                     unicode:characters_to_binary(Canonical), SelectedName
                                 )
                             of
@@ -543,7 +543,7 @@ parse_skill(Skill0, Entry) ->
                     {error, "SKILL.md exceeds 1048576 bytes"};
                 {ok, #file_info{type = regular}} ->
                     case
-                        'albedo@harness@extensions@skills@frontmatter':read(
+                        'albedo@harness@skills@frontmatter':read(
                             unicode:characters_to_binary(SkillFile),
                             unicode:characters_to_binary(Entry)
                         )

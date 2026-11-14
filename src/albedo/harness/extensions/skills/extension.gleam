@@ -8,7 +8,6 @@
 
 import albedo/daemon/store
 import albedo/harness/capabilities
-import albedo/harness/extensions/skills/catalog
 import albedo/harness/extensions/skills/loads
 import albedo/harness/extensions/skills/rpc
 import albedo/harness/extensions/skills/service
@@ -17,6 +16,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/settings
+import albedo/harness/skills/catalog
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
@@ -120,10 +120,6 @@ fn record(ledger: store.Store, session: String, load: catalog.Load) -> Nil {
 const instructions =
   "Agent Skills are task guidelines and domain conventions, listed with their descriptions in <available_skills>. When one matches the task, read it before implementing: await skills.read(name, resource=\"SKILL.md\", offset=0, limit=16384) returns one bounded page as a record (page.content, page.next_offset, page.truncated; page[\"content\"] works too), and await commands.<method>() activates it, returning its instructions as data without submitting a turn. await skills.resources(name) returns a record whose .resources lists bundled resource names. Failures raise SkillsError. Reading or activating a skill never runs its scripts, imports its modules, fetches links, or grants tools; allowed-tools metadata is descriptive only. A user may run a skill's slash command, which submits the activation as one user turn."
 
-pub fn command_arguments() -> List(command.Argument) {
-  [command.Argument("arguments", "arguments for the skill", False, [])]
-}
-
 /// One cataloged skill as a session command: both callers resolve the same
 /// activation, and only the delivery differs.
 fn skill_command(
@@ -138,7 +134,7 @@ fn skill_command(
   command.Command(
     entry.command,
     entry.description,
-    command_arguments(),
+    command.skill_arguments(),
     True,
     True,
     False,

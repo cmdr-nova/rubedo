@@ -4,7 +4,7 @@
 
 import albedo/clock
 import albedo/daemon/store
-import albedo/harness/extensions/skills/catalog
+import albedo/harness/skills/catalog
 import gleam/dynamic/decode
 import gleam/json
 import sqlight

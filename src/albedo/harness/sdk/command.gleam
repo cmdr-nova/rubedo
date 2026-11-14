@@ -7,11 +7,11 @@
 //// inside that actor must never run a command: its state calls would deadlock
 //// against the actor it is running in.
 
-import albedo/harness/extensions/skills/catalog as skills_catalog
 import albedo/harness/kernel
 import albedo/harness/sdk/host
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/queue
+import albedo/harness/skills/catalog as skills_catalog
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -33,6 +33,12 @@ pub type Argument {
     required: Bool,
     choices: List(String),
   )
+}
+
+/// The single trailing argument of every skill command. The skills extension
+/// and the daemon's input catalog both declare skill commands with it.
+pub fn skill_arguments() -> List(Argument) {
+  [Argument("arguments", "arguments for the skill", False, [])]
 }
 
 /// Who invoked the command. Only a user invocation may submit a turn.

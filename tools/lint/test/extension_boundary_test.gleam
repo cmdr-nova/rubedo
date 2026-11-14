@@ -64,8 +64,15 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/kernel/jobs\nimport albedo/harness/kernel/resources",
+    "import albedo/harness/kernel/jobs\nimport albedo/harness/kernel/resources\nimport albedo/harness/skills/catalog",
     0,
+  )
+  check(
+    root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/kernels\nimport albedo/harness/skills\nimport albedo/harness/skillset/catalog",
+    3,
   )
   check(
     root,

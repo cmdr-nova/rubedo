@@ -7,11 +7,11 @@ import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
-import albedo/harness/extensions/skills/catalog as skills
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
+import albedo/harness/skills/catalog as skills
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/dynamic/decode

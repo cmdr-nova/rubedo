@@ -5,6 +5,7 @@
 "src/albedo/harness/sdk/albedo_sdk_subscriptions.erl" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
+"src/albedo/harness/skills/**" = ["skills_test.py"]
 
 "src/albedo/harness/sdk/image_codec.gleam" = [
   "imagegen_test.py",
