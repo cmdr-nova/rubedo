@@ -103,7 +103,7 @@ failed_write(Home) ->
     ok = file:make_dir(Destination),
     Marker = filename:join(Destination, <<"existing">>),
     ok = file:write_file(Marker, <<"preserved">>),
-    {error, nil} = albedo_sdk_file:home_write(Home, <<"cache">>, <<"replacement">>),
+    {error, nil} = 'albedo@harness@sdk@file':home_write(Home, <<"cache">>, <<"replacement">>),
     {ok, <<"preserved">>} = file:read_file(Marker),
     {ok, ["cache"]} = file:list_dir(Home),
     nil.

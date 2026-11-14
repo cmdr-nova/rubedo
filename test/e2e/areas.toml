@@ -33,17 +33,6 @@
   "imagegen_test.py",
   "kernel_state_test.py",
 ]
-"src/albedo/harness/sdk/albedo_sdk_file.erl" = [
-  "skills_test.py",
-  "model_catalogs_test.py",
-  "bedrock_effort_catalog_test.py",
-  "provider_protocols_test.py",
-  "antigravity_test.py",
-  "memory_test.py",
-  "hooks_test.py",
-  "imagegen_test.py",
-  "kernel_state_test.py",
-]
 
 # ACP adapter: before the daemon and harness rules below, which would shadow it.
 "cli/internal/acp/**" = ["acp_test.py", "acp_daemon_test.py"]
