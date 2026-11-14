@@ -148,6 +148,9 @@ class KeyEndpointTests(unittest.TestCase):
                         identities.append(identity)
                     self.assertEqual(identities[0], identities[1])
 
+    def test_anthropic_gateway_profiles_keep_their_own_endpoint_and_key(self):
+        self.assert_own_endpoint(*self.start("anthropic-api", "claude-fixture"))
+
     def test_opencode_go_profiles_keep_their_own_endpoint_and_key(self):
         self.assert_own_endpoint(*self.start("opencode-go", "qwen-fixture"))
 

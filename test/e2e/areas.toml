@@ -251,7 +251,10 @@
   "web_search_test.py",
   "key_endpoints_test.py",
 ]
-"src/albedo/harness/extensions/anthropic_api/**" = ["anthropic_api_test.py"]
+"src/albedo/harness/extensions/anthropic_api/**" = [
+  "anthropic_api_test.py",
+  "key_endpoints_test.py",
+]
 "src/albedo/harness/extensions/mistral/**" = [
   "mistral_test.py",
   "key_endpoints_test.py",
