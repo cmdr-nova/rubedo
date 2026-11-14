@@ -12,14 +12,16 @@ contract is in [`openapi.yaml`](../docs/openapi.yaml) and
 duplicate checks, pending input, and operation outcomes. `check_in` returns an
 existing matching receipt before checking a new ID. A different fingerprint,
 kind, or target returns `operation_conflict`. `admit_pending_then` submits a
-transaction to the store writer. `admit_pending_in` records both the receipt and
-pending payload in that transaction.
+transaction to the store writer. `admit_pending_in` records the receipt and
+stores the input in the session's [inbox](inbox.md) in that transaction. The
+inbox row carries the whole submission and shares the receipt's id. A pending
+input is a waiting inbox row with a pending receipt.
 
 [`conversation.gleam`](../src/albedo/daemon/conversation.gleam) commits
 identified session creation and its receipt together. `create_child_identified`
-also commits family membership, the initial task letter, and identified pending
-input in the same transaction. The task letter is marked `IdentifiedInput` so it
-has an identified input delivery owner. The transaction fails if any part fails.
+also commits family membership and the initial task in the same transaction. The
+task is one inbox row: a letter from the parent that carries the child's first
+input under its receipt's id. The transaction fails if any part fails.
 
 ## Recovery
 
@@ -47,4 +49,5 @@ provider delivery. `mark_delivered_in` records that state separately. See also
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Session attachment](sessions.md)
+- [Inbox](inbox.md)
 - [Provider requests](provider-requests.md)

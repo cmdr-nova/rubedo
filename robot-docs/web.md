@@ -100,6 +100,13 @@ bytes can expire while the history remains. See
 [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 [uploaded-file rules](contributing.md#handle-uploaded-files).
 
+[`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) sits above the
+composer while anything waits in the session's [inbox](inbox.md). It lists what
+waits, in the order the session will read it, and drops, reorders, or clears it
+through the queue routes. `Transcript.queue` holds that list and reads it again
+when the stream says the queue changed. A send the inbox holds leaves the
+transcript's pending rows and shows only in the queue until it is committed.
+
 [`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) also renders images
 from tool results, including `show_image`, using their history image references.
 These previews remain visible when tool details collapse. Selecting a preview

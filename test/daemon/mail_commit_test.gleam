@@ -98,8 +98,8 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
     decode.field(0, decode.int, decode.success),
   )
   |> should.equal(Ok([0]))
-  // Closed recipients must be excluded before the dispatcher's limit.
-  mail.pending(ledger, 1) |> should.equal(Ok([open_letter]))
+  // Closed recipients are left out of the dispatcher's work.
+  mail.recipients(ledger) |> should.equal(Ok([open_letter.recipient]))
 
   // The closed family flag does not prohibit manual chat with no letters.
   conversation.commit(

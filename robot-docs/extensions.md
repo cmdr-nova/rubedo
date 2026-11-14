@@ -209,9 +209,10 @@ service changes; `host.Context.progress` is bound to its session.
 `host.Context.read_shell_output` reads only that session's captured user-command
 output. Background services without a request context use
 [`sdk/notifications.invalidate`](../src/albedo/harness/sdk/notifications.gleam)
-after commit. [`sdk/wake`](../src/albedo/harness/sdk/wake.gleam) submits
-completed tool notices through session admission. Its `Busy` outcome is
-retryable and `Unavailable` is terminal.
+after commit. [`sdk/wake`](../src/albedo/harness/sdk/wake.gleam) stores
+completed tool notices in the session's [inbox](inbox.md) and answers their ids;
+`wake.withdraw` takes back one whose result was read first. `Unavailable` is
+terminal.
 [`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
 supplies the daemon intake listener's port and delivery addresses.
 

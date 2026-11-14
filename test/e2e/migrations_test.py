@@ -8,9 +8,11 @@ import base64
 import hashlib
 import json
 import sqlite3
+import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, exclusive, operation_id, python, text
+from image_limits_test import png
 
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAA0AAAAD"
@@ -52,6 +54,67 @@ def legacy_cell(cell_id):
 # exclusive: seeds legacy global schema and restarts the daemon
 @exclusive
 class MigrationsTest(unittest.TestCase):
+    def test_waiting_inputs_move_from_their_old_table_into_the_inbox(self):
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            database = app.home / "albedo.sqlite"
+            session = app.session()
+            with sqlite3.connect(database) as db:
+                db.execute(
+                    "CREATE TRIGGER hold_inputs BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                )
+            input_id = operation_id()
+            intent = {
+                "kind": "message",
+                "text": "waited in the old table",
+                "images": [
+                    {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(png(2, 2)).decode(),
+                    }
+                ],
+            }
+            receipt = f"/sessions/{session}/inputs/{input_id}"
+            with app.api(receipt, intent, method="PUT") as response:
+                self.assertEqual(json.load(response)["delivery"], "pending")
+
+            def legacy_layout(_app):
+                # An older daemon kept a waiting input in `pending_inputs`.
+                with sqlite3.connect(database) as db:
+                    db.execute("DROP TRIGGER hold_inputs")
+                    db.execute(
+                        "INSERT INTO pending_inputs(operation_id,session,payload,accepted_at)"
+                        " SELECT id,recipient,payload,created_at FROM mail WHERE id=?",
+                        (input_id,),
+                    )
+                    db.execute("DELETE FROM mail WHERE id=?", (input_id,))
+
+            app.restart(crash=True, prepare=legacy_layout)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                with app.api(receipt) as response:
+                    if json.load(response)["delivery"] == "committed":
+                        break
+                time.sleep(0.05)
+            else:
+                self.fail("the moved input was never committed")
+            app.idle(session)
+            with sqlite3.connect(database) as db:
+                self.assertEqual(
+                    db.execute("SELECT count(*) FROM pending_inputs").fetchone()[0], 0
+                )
+                self.assertEqual(
+                    db.execute(
+                        "SELECT kind,delivered_at IS NOT NULL,payload IS NULL FROM mail WHERE id=?",
+                        (input_id,),
+                    ).fetchone(),
+                    ("chat", 1, 1),
+                )
+            said = json.dumps(provider.requests[-1]["request"]["input"])
+            self.assertIn("waited in the old table", said)
+            self.assertIn("input_image", said)
+
     def test_session_prompts_leave_the_session_row_and_survive_restarts(self):
         provider = Provider(lambda _request: text("done"))
         self.addCleanup(provider.close)

@@ -1,6 +1,7 @@
 //// An old CHECK constraint must not reject new letter kinds or lose delivered
-//// mail and its indexes during the table copy. Current writes cannot create
-//// this legacy schema; seed it directly and run the storage owner's upgrade.
+//// mail, the remote senders that cascade from it, or its indexes during the
+//// table copy. Current writes cannot create this legacy schema; seed it
+//// directly and run the storage owner's upgrade.
 
 import albedo/daemon/mail
 import albedo/daemon/store
@@ -26,8 +27,15 @@ CREATE TABLE mail (
  last_error TEXT
 );
 CREATE INDEX mail_pending ON mail(created_at) WHERE delivered_at IS NULL;
+CREATE TABLE mail_remote (
+ letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
+ sender TEXT NOT NULL,
+ peer TEXT NOT NULL,
+ host TEXT NOT NULL
+) WITHOUT ROWID;
 INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,delivered_at)
 VALUES('old-letter','recipient','hook','webhook','old body',1,2);
+INSERT INTO mail_remote VALUES('old-letter','far-session','peer','vassago');
 "
 
 pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
@@ -56,17 +64,24 @@ pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
       [],
       decode.field(0, decode.string, decode.success),
     )
-  list.each(["mail_pending", "mail_conversation", "mail_outgoing"], fn(name) {
+  list.each(["mail_waiting", "mail_conversation", "mail_outgoing"], fn(name) {
     list.contains(indexes, name) |> should.be_true
   })
   store.read(
     db,
-    "SELECT name FROM sqlite_master WHERE name='mail_old_kinds'",
+    "SELECT name FROM sqlite_master WHERE name IN ('mail_new','mail_remote_kept')",
     [],
     decode.field(0, decode.string, decode.success),
   )
   |> should.equal(Ok([]))
-  list.each(["event_turn", "request"], fn(kind) {
+  store.read(
+    db,
+    "SELECT r.sender FROM mail_remote r JOIN mail m ON m.id=r.letter",
+    [],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> should.equal(Ok(["far-session"]))
+  list.each(["event_turn", "request", "event_next", "chat"], fn(kind) {
     store.write(
       db,
       "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at)
@@ -75,5 +90,12 @@ pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
     )
     |> should.equal(Ok(Nil))
   })
+  // The remote table still names `mail`, so a new remote letter can be kept.
+  store.write(
+    db,
+    "INSERT INTO mail_remote VALUES('chat','far','peer','vassago')",
+    [],
+  )
+  |> should.equal(Ok(Nil))
   store.close(db)
 }

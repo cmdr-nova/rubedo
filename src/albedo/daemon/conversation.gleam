@@ -396,16 +396,26 @@ pub fn create_child_identified(
             limits,
           ))
           use _ <- result.try(record_creation_in(db, child.info.id, creation))
-          use inserted <- result.try(mail.insert(
+          operations.admit_pending_in(
             db,
-            child.task,
-            mail_value.IdentifiedInput,
-          ))
-          use _ <- result.try(case inserted {
-            True -> Ok(Nil)
-            False -> Error("child task inbox is full")
-          })
-          operations.admit_pending_in(db, child.input, child.payload, 202, "{}")
+            child.input,
+            fn(db) {
+              case
+                mail.insert_carrying(
+                  db,
+                  child.task,
+                  mail.display(child.task),
+                  child.payload,
+                )
+              {
+                Ok(True) -> Ok(Nil)
+                Ok(False) -> Error("child task inbox is full")
+                Error(error) -> Error(error)
+              }
+            },
+            202,
+            "{}",
+          )
           |> result.replace(Nil)
         },
       )
@@ -552,7 +562,6 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(shell_commands.initialise_in(db))
         use _ <- result.try(operations.initialise(db))
         use _ <- result.try(operations.abandon_unfinished(db))
-        use _ <- result.try(operations.cancel_acp_pending_in(db))
         // An editor's interrupted turn is not continued after a restart: the
         // editor sends a new prompt once it resumes.
         use _ <- result.try(
@@ -577,6 +586,8 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
       })
     }),
   )
+  // A session's waiting inputs are its inbox rows.
+  use _ <- result.try(mail.initialise(store))
   index_saved_entries(store)
 }
 

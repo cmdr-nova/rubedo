@@ -10,6 +10,7 @@ import albedo/harness/sdk/session_info
 
 import albedo/clock
 import albedo/daemon/conversation
+import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/store
 import albedo/harness/sdk/protect
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
@@ -1306,6 +1307,9 @@ fn install(
     }),
   )
   transact(ledger, id, "installing", fn(db, current) {
+    // A daemon from before the inbox held every input sent its waiting
+    // inputs in their old table.
+    use _ <- result.try(pending_inputs_inbox.move_in(db))
     use _ <- result.try(store.run(
       db,
       // The transcript insert trigger counted every imported row on top of

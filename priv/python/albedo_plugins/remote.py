@@ -38,7 +38,7 @@ from albedo_values import InvalidValue, decode
 import albedo_shell
 import albedo_ssh
 from albedo_plugins import hook
-from albedo_plugins.run import NOTICE_RETRY, notice
+from albedo_plugins.run import NOTICE_RETRY, notice, notices
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up
 HANDSHAKE_TIMEOUT = 60  # seconds for the remote kernel to say ready
@@ -840,10 +840,10 @@ class RemoteConnection:
                 await self._wake({"jobs": facts})
                 return
             except Exception as error:
-                # A busy session refuses rather than queueing, as it does for a
-                # local job's wake, so this retries until the run ends.
-                if getattr(error, "code", "") not in ("busy", "unknown"):
-                    return  # the daemon is gone, or the session is shutting down
+                # The host route may not be up yet; anything else means the
+                # daemon is gone, or the session is shutting down.
+                if getattr(error, "code", "") != "unknown":
+                    return
                 await asyncio.sleep(NOTICE_RETRY)
 
     # --- calls ---
@@ -1415,20 +1415,25 @@ class FallbackJob(JobOutput):
             self._announcer = loop.create_task(self._announce())
 
     async def _announce(self) -> None:
-        """Wake the session for this command, retrying while it runs."""
-        while self._unreported:
+        """Store this command's notice in the session's inbox, withdrawn
+        (`notices`) once its result is read."""
+        call = host_call
+        while self._unreported and call is not None:
             try:
-                await host_call("jobs.completed", self._notice())
-                return
+                stored = await call("jobs.completed", self._notice())
             except HostErrorType as error:
-                if getattr(error, "code", "") not in ("busy", "unknown"):
-                    self.capture.write(
-                        f"\n[completion notice not delivered: {error}]\n"
-                    )
-                    return
+                if getattr(error, "code", "") == "unknown":
+                    await asyncio.sleep(NOTICE_RETRY)
+                    continue
+                self.capture.write(f"\n[completion notice not delivered: {error}]\n")
+                return
             except Exception:
                 return  # the kernel is going away; the result stays on the handle
-            await asyncio.sleep(NOTICE_RETRY)
+            notices.watch(call, stored, lambda: not self._unreported)
+            return
+
+    def _satisfied(self) -> None:
+        notices.poke()
 
     def _notice(self) -> dict[str, object]:
         """The wake turn's display text, model text, and the facts behind both."""
@@ -1471,6 +1476,7 @@ class FallbackJob(JobOutput):
         try:
             await asyncio.shield(self._task)
             self._awaited = True
+            notices.poke()
         finally:
             self._waiters -= 1
             if self._task.done():

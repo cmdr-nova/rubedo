@@ -40,10 +40,18 @@ pub fn handle(
           }
           use #(display, text) <- result.try(parse(args, decoder))
           case wake.deliver(session, "cell", display, text) {
-            wake.Delivered -> Ok(json.string("delivered"))
-            wake.Busy -> Error("session is busy")
+            wake.Queued(id) -> Ok(json.string(id))
             wake.Unavailable(reason) -> Error(reason)
           }
+        }
+        "cells.withdraw" -> {
+          use ids <- result.try(parse(args, ids_decoder()))
+          wake.withdraw(session, ids) |> result.replace(json.null())
+        }
+        "cells.waiting" -> {
+          use ids <- result.try(parse(args, ids_decoder()))
+          wake.waiting(store, session, ids)
+          |> result.map(json.array(_, json.string))
         }
         "cells.list" -> {
           let limit =
@@ -70,7 +78,6 @@ pub fn handle(
     },
     fn(message) {
       case message {
-        "session is busy" -> #("busy", message)
         _ if message == journal.already_finished -> #("finished", message)
         _ -> #("cell", message)
       }
@@ -201,4 +208,8 @@ fn to_json(cell: journal.Cell) -> json.Json {
     #("status", json.string(status(cell))),
     #("duration", json.nullable(duration(cell), json.float)),
   ])
+}
+
+fn ids_decoder() -> decode.Decoder(List(String)) {
+  decode.field("ids", decode.list(decode.string), decode.success)
 }

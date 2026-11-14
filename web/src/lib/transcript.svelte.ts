@@ -3,6 +3,7 @@ import {
   readContentBatch,
   readEntryContent,
   readHistory,
+  readQueue,
   readRequests,
   sendContinue,
   sendMessage,
@@ -11,6 +12,8 @@ import {
   type ContentPart,
   type HistoryEntry,
   type Phase,
+  type QueueCollection,
+  type QueueItem,
   type SideQuestion,
   type SkillLoad,
   type ShellCommand,
@@ -537,6 +540,11 @@ export class Transcript {
   live = $state.raw<Live[]>([]);
   progress = $state.raw<Progress[]>([]);
   shellCommands = $state.raw<ShellCommand[]>([]);
+  /** What waits in the session's inbox, in the order it will be read. */
+  queue = $state.raw<QueueItem[]>([]);
+  queueTotal = $state(0);
+  queueError = $state<string | null>(null);
+  #queueRead = 0;
   #stop: (() => void) | null = null;
   #settle: ReturnType<typeof setTimeout> | undefined;
   /** Live output ids history has committed, kept until a read that began after their commit succeeds. */
@@ -792,8 +800,13 @@ export class Transcript {
           this.sideQuestions?.applyReset(snapshot.side_question ?? null);
           void this.#refreshShells();
           this.#commit(null);
+          void this.refreshQueue();
           break;
         }
+        case 'invalidate':
+          if (data.kind === 'extension' && data.url?.endsWith('/queue'))
+            void this.refreshQueue();
+          break;
         case 'status':
           this.phase = data.phase ?? null;
           this.compaction = data.compaction ?? null;
@@ -969,6 +982,28 @@ export class Transcript {
 
   discard(id: string) {
     this.pending = this.pending.filter((send) => send.id !== id);
+  }
+
+  /** Reads the queue again; a read that a later one overtook changes nothing. */
+  async refreshQueue() {
+    const read = ++this.#queueRead;
+    try {
+      const queue = await readQueue(this.sessionId);
+      if (read === this.#queueRead) this.applyQueue(queue);
+    } catch (error) {
+      if (read === this.#queueRead)
+        this.queueError = String((error as Error).message ?? error);
+    }
+  }
+
+  /** The queue an edit answered with; a send it no longer holds was dropped. */
+  applyQueue(queue: QueueCollection, dropped: string[] = []) {
+    ++this.#queueRead;
+    this.queue = queue.items;
+    this.queueTotal = queue.total;
+    this.queueError = null;
+    if (dropped.length)
+      this.pending = this.pending.filter((send) => !dropped.includes(send.id));
   }
 
   /** Removes the sends the daemon cancelled and returns them in the order they were sent. */
@@ -1317,8 +1352,11 @@ export class Transcript {
     for (const command of this.shellCommands)
       if (!durable.has(command.id))
         blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
+    // A send the inbox holds shows in the queue until the session reads it.
+    const waiting = new Set(this.queue.map((item) => item.id));
     for (const send of this.pending) {
       if (send.continuation && !send.error) continue;
+      if (!send.error && waiting.has(send.id)) continue;
       const images = send.images.map((image) => ({ src: image.preview }));
       blocks.push({
         kind: 'user',

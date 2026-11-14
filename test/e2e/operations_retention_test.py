@@ -97,8 +97,7 @@ class OperationRetentionTests(InputScenario):
         def age_pending(_):
             with self.database() as database:
                 payload = database.execute(
-                    "SELECT payload FROM pending_inputs WHERE operation_id=?",
-                    (input_id,),
+                    "SELECT payload FROM mail WHERE id=?", (input_id,)
                 ).fetchone()[0]
                 payload = payload.replace(input_id.encode(), aged_id.encode())
                 response = database.execute(
@@ -110,7 +109,7 @@ class OperationRetentionTests(InputScenario):
                     (aged_id, old_time, response, input_id),
                 )
                 database.execute(
-                    "UPDATE pending_inputs SET operation_id=?,payload=?,accepted_at=? WHERE operation_id=?",
+                    "UPDATE mail SET id=?,payload=?,created_at=? WHERE id=?",
                     (aged_id, payload, old_time, input_id),
                 )
 
@@ -229,7 +228,10 @@ class OperationRetentionTests(InputScenario):
                 database.execute("SELECT count(*) FROM sessions").fetchone()[0], 0
             )
             self.assertEqual(
-                database.execute("SELECT count(*) FROM pending_inputs").fetchone()[0], 0
+                database.execute(
+                    "SELECT count(*) FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL"
+                ).fetchone()[0],
+                0,
             )
 
     @exclusive

@@ -1182,6 +1182,7 @@ pub fn failure(code: String) -> Failure {
     "no compaction strategy is enabled"
     | "no conversation history to compact" ->
       Failure(409, "compaction_unavailable", code)
+    "queue_full" -> Failure(429, code, "the session's inbox is full")
     _ -> {
       let rejection = creation.failure(code)
       Failure(rejection.status, rejection.code, rejection.detail)

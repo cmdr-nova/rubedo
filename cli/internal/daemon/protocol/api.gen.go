@@ -2422,7 +2422,7 @@ type Preview struct {
 	Truncated       bool    `json:"truncated"`
 }
 
-// Problem Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem struct {
 	Code     string          `json:"code"`
 	Decision json.RawMessage `json:"decision,omitempty"`
@@ -2753,6 +2753,59 @@ type QuarantineDiagnostic struct {
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID     ID         `json:"id"`
 	Reason SafeReason `json:"reason"`
+}
+
+// QueueCollection Examples: {"items":[],"limit":1000,"page":{"actions":[],"empty_state":"nothing is waiting","glance":null,"rows":[],"summary":"0 inputs waiting","title":"queue"},"total":0}
+type QueueCollection struct {
+	Items []QueueItem    `json:"items"`
+	Limit Counter        `json:"limit"`
+	Page  PageDescriptor `json:"page"`
+	Total Counter        `json:"total"`
+}
+
+// QueueFile defines model for QueueFile.
+type QueueFile struct {
+	Bytes Counter `json:"bytes"`
+	Name  string  `json:"name"`
+}
+
+// QueueImage defines model for QueueImage.
+type QueueImage struct {
+	Bytes    Counter `json:"bytes"`
+	Height   Counter `json:"height"`
+	MimeType string  `json:"mime_type"`
+	Width    Counter `json:"width"`
+}
+
+// QueueItem One input waiting in a session's inbox.
+type QueueItem struct {
+	Attempts Counter `json:"attempts"`
+
+	// CreatedAt UTC RFC 3339.
+	CreatedAt Timestamp `json:"created_at"`
+
+	// Delivery `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, and `next_turn` rides with the next turn without starting one.
+	Delivery string      `json:"delivery"`
+	Files    []QueueFile `json:"files"`
+	From     string      `json:"from"`
+
+	// ID Opaque identity. Never infer a resource type or route from its contents.
+	ID              ID           `json:"id"`
+	Images          []QueueImage `json:"images"`
+	Kind            string       `json:"kind"`
+	LastError       *string      `json:"last_error" nullable:"true"`
+	Position        Counter      `json:"position"`
+	SenderSessionID *ID          `json:"sender_session_id" nullable:"true"`
+
+	// Source Who submitted it, as the transcript names the source.
+	Source        string `json:"source"`
+	Text          string `json:"text"`
+	TextTruncated bool   `json:"text_truncated"`
+}
+
+// QueueOrder defines model for QueueOrder.
+type QueueOrder struct {
+	Ids []ID `json:"ids"`
 }
 
 // QuotaObservation defines model for QuotaObservation.
@@ -4437,52 +4490,52 @@ type Limit = int64
 // Next Opaque continuation, tied to the query and representation; never authority.
 type Next = PageToken
 
-// Problem400 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem400 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem400 = Problem
 
-// Problem401 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem401 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem401 = Problem
 
-// Problem403 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem403 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem403 = Problem
 
-// Problem404 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem404 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem404 = Problem
 
-// Problem405 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem405 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem405 = Problem
 
-// Problem406 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem406 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem406 = Problem
 
-// Problem409 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem409 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem409 = Problem
 
-// Problem410 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem410 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem410 = Problem
 
-// Problem412 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem412 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem412 = Problem
 
-// Problem413 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem413 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem413 = Problem
 
-// Problem415 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem415 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem415 = Problem
 
-// Problem422 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem422 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem422 = Problem
 
-// Problem428 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem428 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem428 = Problem
 
-// Problem429 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem429 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem429 = Problem
 
-// Problem503 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem503 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem503 = Problem
 
-// Problem507 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"This session already has 32 waiting inputs.","status":429,"title":"Queue full","type":"about:blank"}
+// Problem507 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem507 = Problem
 
 // AnswerLoginParams defines parameters for AnswerLogin.
@@ -4540,6 +4593,15 @@ type MergeLinkGroupsParams struct {
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
 	IfMatch IfMatch `json:"If-Match"`
 }
+
+// ClearQueueJSONBody defines parameters for ClearQueue.
+type ClearQueueJSONBody = map[string]interface{}
+
+// DropQueuedJSONBody defines parameters for DropQueued.
+type DropQueuedJSONBody = map[string]interface{}
+
+// MoveQueuedFirstJSONBody defines parameters for MoveQueuedFirst.
+type MoveQueuedFirstJSONBody = map[string]interface{}
 
 // ListPaperclipsParams defines parameters for ListPaperclips.
 type ListPaperclipsParams struct {
@@ -5073,6 +5135,18 @@ type PutDiscordDMJSONRequestBody = DiscordAllow
 
 // MergeLinkGroupsJSONRequestBody defines body for MergeLinkGroups for application/json ContentType.
 type MergeLinkGroupsJSONRequestBody = LinkMerge
+
+// ClearQueueJSONRequestBody defines body for ClearQueue for application/json ContentType.
+type ClearQueueJSONRequestBody = ClearQueueJSONBody
+
+// ArrangeQueueJSONRequestBody defines body for ArrangeQueue for application/json ContentType.
+type ArrangeQueueJSONRequestBody = QueueOrder
+
+// DropQueuedJSONRequestBody defines body for DropQueued for application/json ContentType.
+type DropQueuedJSONRequestBody = DropQueuedJSONBody
+
+// MoveQueuedFirstJSONRequestBody defines body for MoveQueuedFirst for application/json ContentType.
+type MoveQueuedFirstJSONRequestBody = MoveQueuedFirstJSONBody
 
 // CreatePaperclipsJSONRequestBody defines body for CreatePaperclips for application/json ContentType.
 type CreatePaperclipsJSONRequestBody = PaperclipCreate
@@ -5624,6 +5698,81 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /extensions/links/groups (the `MergeLinkGroups` operationId).
 	MergeLinkGroups(ctx context.Context, params *MergeLinkGroupsParams, body MergeLinkGroupsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ClearQueueWithBody Drop everything waiting in the session's inbox
+	//
+	// A person's waiting input is cancelled, as cancelling the input would. What the running turn already took stays with it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue (the `ClearQueue` operationId).
+	ClearQueueWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ClearQueue Drop everything waiting in the session's inbox
+	//
+	// A person's waiting input is cancelled, as cancelling the input would. What the running turn already took stays with it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue (the `ClearQueue` operationId).
+	ClearQueue(ctx context.Context, sessionID ID, body ClearQueueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadQueue Read what waits in the session's inbox and the queue page
+	//
+	// Every input the session has not read yet, in the order it will read them, the first 200 shown. Reading never loads the session's kernel.
+	//
+	// Corresponds with GET /extensions/mail/sessions/{session_id}/queue (the `ReadQueue` operationId).
+	ReadQueue(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ArrangeQueueWithBody Put waiting inputs first, in the order given
+	//
+	// The listed inputs move to the front in this order; the rest keep their order after them. Ids that no longer wait are skipped.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /extensions/mail/sessions/{session_id}/queue/order (the `ArrangeQueue` operationId).
+	ArrangeQueueWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ArrangeQueue Put waiting inputs first, in the order given
+	//
+	// The listed inputs move to the front in this order; the rest keep their order after them. Ids that no longer wait are skipped.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /extensions/mail/sessions/{session_id}/queue/order (the `ArrangeQueue` operationId).
+	ArrangeQueue(ctx context.Context, sessionID ID, body ArrangeQueueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DropQueuedWithBody Take one input out of the session's queue
+	//
+	// A person's input is cancelled, as cancelling the input would. Fails with 404 `queue_item_not_found` when nothing with that id waits, including an input the running turn already took.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue/{item_id} (the `DropQueued` operationId).
+	DropQueuedWithBody(ctx context.Context, sessionID ID, itemID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DropQueued Take one input out of the session's queue
+	//
+	// A person's input is cancelled, as cancelling the input would. Fails with 404 `queue_item_not_found` when nothing with that id waits, including an input the running turn already took.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue/{item_id} (the `DropQueued` operationId).
+	DropQueued(ctx context.Context, sessionID ID, itemID ID, body DropQueuedJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MoveQueuedFirstWithBody Move one waiting input to the front of the queue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/mail/sessions/{session_id}/queue/{item_id}/first (the `MoveQueuedFirst` operationId).
+	MoveQueuedFirstWithBody(ctx context.Context, sessionID ID, itemID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MoveQueuedFirst Move one waiting input to the front of the queue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/mail/sessions/{session_id}/queue/{item_id}/first (the `MoveQueuedFirst` operationId).
+	MoveQueuedFirst(ctx context.Context, sessionID ID, itemID ID, body MoveQueuedFirstJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPaperclips List paperclips resources
 	//
@@ -7563,6 +7712,171 @@ func (c *Client) MergeLinkGroupsWithBody(ctx context.Context, params *MergeLinkG
 // Corresponds with POST /extensions/links/groups (the `MergeLinkGroups` operationId).
 func (c *Client) MergeLinkGroups(ctx context.Context, params *MergeLinkGroupsParams, body MergeLinkGroupsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewMergeLinkGroupsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClearQueueWithBody Drop everything waiting in the session's inbox
+//
+// A person's waiting input is cancelled, as cancelling the input would. What the running turn already took stays with it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue (the `ClearQueue` operationId).
+func (c *Client) ClearQueueWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClearQueueRequestWithBody(c.Server, sessionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClearQueue Drop everything waiting in the session's inbox
+//
+// A person's waiting input is cancelled, as cancelling the input would. What the running turn already took stays with it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue (the `ClearQueue` operationId).
+func (c *Client) ClearQueue(ctx context.Context, sessionID ID, body ClearQueueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClearQueueRequest(c.Server, sessionID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadQueue Read what waits in the session's inbox and the queue page
+//
+// Every input the session has not read yet, in the order it will read them, the first 200 shown. Reading never loads the session's kernel.
+//
+// Corresponds with GET /extensions/mail/sessions/{session_id}/queue (the `ReadQueue` operationId).
+func (c *Client) ReadQueue(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadQueueRequest(c.Server, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ArrangeQueueWithBody Put waiting inputs first, in the order given
+//
+// The listed inputs move to the front in this order; the rest keep their order after them. Ids that no longer wait are skipped.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /extensions/mail/sessions/{session_id}/queue/order (the `ArrangeQueue` operationId).
+func (c *Client) ArrangeQueueWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewArrangeQueueRequestWithBody(c.Server, sessionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ArrangeQueue Put waiting inputs first, in the order given
+//
+// The listed inputs move to the front in this order; the rest keep their order after them. Ids that no longer wait are skipped.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /extensions/mail/sessions/{session_id}/queue/order (the `ArrangeQueue` operationId).
+func (c *Client) ArrangeQueue(ctx context.Context, sessionID ID, body ArrangeQueueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewArrangeQueueRequest(c.Server, sessionID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DropQueuedWithBody Take one input out of the session's queue
+//
+// A person's input is cancelled, as cancelling the input would. Fails with 404 `queue_item_not_found` when nothing with that id waits, including an input the running turn already took.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue/{item_id} (the `DropQueued` operationId).
+func (c *Client) DropQueuedWithBody(ctx context.Context, sessionID ID, itemID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDropQueuedRequestWithBody(c.Server, sessionID, itemID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DropQueued Take one input out of the session's queue
+//
+// A person's input is cancelled, as cancelling the input would. Fails with 404 `queue_item_not_found` when nothing with that id waits, including an input the running turn already took.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with DELETE /extensions/mail/sessions/{session_id}/queue/{item_id} (the `DropQueued` operationId).
+func (c *Client) DropQueued(ctx context.Context, sessionID ID, itemID ID, body DropQueuedJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDropQueuedRequest(c.Server, sessionID, itemID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MoveQueuedFirstWithBody Move one waiting input to the front of the queue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/mail/sessions/{session_id}/queue/{item_id}/first (the `MoveQueuedFirst` operationId).
+func (c *Client) MoveQueuedFirstWithBody(ctx context.Context, sessionID ID, itemID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMoveQueuedFirstRequestWithBody(c.Server, sessionID, itemID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MoveQueuedFirst Move one waiting input to the front of the queue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/mail/sessions/{session_id}/queue/{item_id}/first (the `MoveQueuedFirst` operationId).
+func (c *Client) MoveQueuedFirst(ctx context.Context, sessionID ID, itemID ID, body MoveQueuedFirstJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMoveQueuedFirstRequest(c.Server, sessionID, itemID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11714,6 +12028,242 @@ func NewMergeLinkGroupsRequestWithBody(server string, params *MergeLinkGroupsPar
 		req.Header.Set("If-Match", headerParam0)
 
 	}
+
+	return req, nil
+}
+
+// NewClearQueueRequest calls the generic ClearQueue builder with application/json body
+func NewClearQueueRequest(server string, sessionID ID, body ClearQueueJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewClearQueueRequestWithBody(server, sessionID, "application/json", bodyReader)
+}
+
+// NewClearQueueRequestWithBody constructs an http.Request for the ClearQueue method, with any body, and a specified content type
+func NewClearQueueRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/mail/sessions/%s/queue", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewReadQueueRequest constructs an http.Request for the ReadQueue method
+func NewReadQueueRequest(server string, sessionID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/mail/sessions/%s/queue", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewArrangeQueueRequest calls the generic ArrangeQueue builder with application/json body
+func NewArrangeQueueRequest(server string, sessionID ID, body ArrangeQueueJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewArrangeQueueRequestWithBody(server, sessionID, "application/json", bodyReader)
+}
+
+// NewArrangeQueueRequestWithBody constructs an http.Request for the ArrangeQueue method, with any body, and a specified content type
+func NewArrangeQueueRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/mail/sessions/%s/queue/order", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDropQueuedRequest calls the generic DropQueued builder with application/json body
+func NewDropQueuedRequest(server string, sessionID ID, itemID ID, body DropQueuedJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDropQueuedRequestWithBody(server, sessionID, itemID, "application/json", bodyReader)
+}
+
+// NewDropQueuedRequestWithBody constructs an http.Request for the DropQueued method, with any body, and a specified content type
+func NewDropQueuedRequestWithBody(server string, sessionID ID, itemID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "item_id", itemID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/mail/sessions/%s/queue/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewMoveQueuedFirstRequest calls the generic MoveQueuedFirst builder with application/json body
+func NewMoveQueuedFirstRequest(server string, sessionID ID, itemID ID, body MoveQueuedFirstJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMoveQueuedFirstRequestWithBody(server, sessionID, itemID, "application/json", bodyReader)
+}
+
+// NewMoveQueuedFirstRequestWithBody constructs an http.Request for the MoveQueuedFirst method, with any body, and a specified content type
+func NewMoveQueuedFirstRequestWithBody(server string, sessionID ID, itemID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "item_id", itemID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/mail/sessions/%s/queue/%s/first", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

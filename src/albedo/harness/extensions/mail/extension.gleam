@@ -2,12 +2,18 @@
 //// derives the sender from the calling session, so python never names one.
 
 import albedo/daemon/store
+import albedo/harness/extensions/mail/queue
+import albedo/harness/sdk/client_api
+import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/queue as sdk_queue
+import albedo/harness/sdk/service
 import gleam/dynamic/decode
 import gleam/json
+import gleam/option.{None}
 import gleam/result
 
 pub fn extension() -> extension.Extension {
@@ -16,6 +22,11 @@ pub fn extension() -> extension.Extension {
     "Letters between sessions: to your parent, your children and siblings by name, or any session by id.",
     ["python"],
     [
+      extension.ClientPlugin([
+        client_api.Command("/queue", client_api.Read, [], queue.operation()),
+      ]),
+      extension.ServicePlugin(service.json(1024 * 64, queue.dispatch)),
+      extension.CommandPlugin([queue_command()]),
       extension.ToolPlugin(
         "await mail.submit(to, body) sends a letter; await mail.request(to, body) sends a request that stays open until the recipient sends any letter back; await mail.open() returns {owed, awaiting}. `to` is \"parent\", the name of a child or sibling, an agent handle, or any session id; names outside your family do not resolve, so use the id. It returns a receipt (id, to, name, status, forwarding): \"delivered\" was accepted by an idle recipient (its kernel may still be booting), \"queued\" waits behind its running turn or, with forwarding saying where (\"queued for vassago, unreachable since …\"), for a session on another daemon, \"pending\" is stored and arrives once that session is running. A letter another daemon does not take within a day comes back to you as not delivered. There is no mail.read: letters to you arrive in your conversation as <mail> blocks. Bodies over 1 MiB fail; write big results to a file and send the path.",
         [],
@@ -28,6 +39,27 @@ pub fn extension() -> extension.Extension {
       ),
     ],
     mail.initialise,
+  )
+}
+
+/// `/queue`: what waits in the session's inbox, in the order it will be read.
+fn queue_command() -> command.Command {
+  command.Command(
+    "/queue",
+    "Show what waits in this session's inbox: drop, reorder or clear it.",
+    [],
+    False,
+    False,
+    True,
+    None,
+    fn(ctx, _caller, _args) {
+      ctx.state(
+        command.QueueRead(queue.shown, fn(items, _) {
+          json.array(items, sdk_queue.item_json)
+        }),
+      )
+      |> result.map(command.Data)
+    },
   )
 }
 

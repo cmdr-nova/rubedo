@@ -11,6 +11,7 @@ import albedo_capture
 from albedo_capture import Capture, CELL_PREVIEW, PREVIEW
 import albedo_link
 import albedo_memory
+import albedo_notices
 import albedo_spill
 from albedo_protocol import parse_incoming
 import albedo_proc
@@ -96,6 +97,8 @@ BACKGROUND_RESULTS: dict[str, dict[str, object]] = {}
 # done frame, after backgrounding it if it still runs (`claim_reply`).
 CLAIMS: dict[str, Callable[[], dict[str, object]]] = {}
 READ_CELLS: set[str] = set()
+CELL_NOTICES = albedo_notices.Notices("cells")
+NOTICED: set[str] = set()  # cells a stored notice names whose result is unread
 CELL_ANNOUNCER: asyncio.Task[None] | None = None
 interrupt_capture: Capture | None = None
 ARCHIVES: collections.OrderedDict[str, Capture] = collections.OrderedDict()
@@ -2164,6 +2167,9 @@ def cell_read(id: str) -> None:
     if id in BACKGROUND_RESULTS or (task is not None and task.done()):
         READ_CELLS.add(id)
     BACKGROUND_RESULTS.pop(id, None)
+    if id in NOTICED:
+        NOTICED.discard(id)
+        CELL_NOTICES.poke()
 
 
 def first_line(code: str) -> str:
@@ -2197,17 +2203,27 @@ async def announce_cells() -> None:
             "the status; if nothing else is needed, reply briefly and stay idle.</system-note>"
         )
         try:
-            await host("cells.completed", {"display": display, "text": text})
+            stored = await host("cells.completed", {"display": display, "text": text})
         except Exception as error:
-            if getattr(error, "code", "") in ("busy", "unknown"):
+            if getattr(error, "code", "") == "unknown":
                 await asyncio.sleep(2)
                 continue
             for id in batch:
                 capture = ARCHIVES.get(id)
                 if capture is not None:
                     capture.write(f"\n[completion notice not delivered: {error}]\n")
+            stored = None
+        # A cell read while the notice was being stored left these already.
+        unread = [id for id in batch if id in BACKGROUND_RESULTS]
         for id in batch:
             BACKGROUND_RESULTS.pop(id, None)
+        if stored is not None:
+            NOTICED.update(unread)
+            CELL_NOTICES.watch(
+                host, stored, lambda batch=list(batch): not NOTICED.intersection(batch)
+            )
+            if len(unread) < len(batch):
+                CELL_NOTICES.poke()
 
 
 async def stop_threads() -> bool:
@@ -2329,6 +2345,8 @@ async def execute_cell(
             capture.write(
                 f"\n[file-change trace not delivered: {fault_description(error)}]\n"
             )
+        # A notice this cell made old news is withdrawn before its result goes.
+        await albedo_notices.settle()
         result = {
             "type": "done",
             "id": capture.id,

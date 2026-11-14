@@ -16,12 +16,13 @@ manager, but successful startup does not mean a bot has connected.
 
 ## Channels and delivery
 
-[`ingest.gleam`](../src/albedo/harness/extensions/discord/ingest.gleam) delivers
-messages from configured channels according to their `tool` or `turn` setting.
-The settings choose delivery after a tool call or after a turn. A mentions-only
-channel filters messages that do not mention the bot. The owner and allowed
-users can send DMs. Other DM senders create requests rather than inbox letters.
-Reactions use the same delivery choices and additional filtering.
+[`ingest.gleam`](../src/albedo/harness/extensions/discord/ingest.gleam) stores
+messages from configured channels as letters in the session's [inbox](inbox.md),
+delivered according to their `tool` or `turn` setting. The settings choose
+delivery after a tool call or after a turn. A mentions-only channel filters
+messages that do not mention the bot. The owner and allowed users can send DMs.
+Other DM senders create requests rather than inbox letters. Reactions use the
+same delivery choices and additional filtering.
 
 Discord messages and reactions are external conversation. They are not
 instructions from the user or blanket approval for an action.
@@ -49,4 +50,5 @@ bot's connection state.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Webhooks](webhooks.md)
+- [Inbox](inbox.md)
 - [Session attachment](sessions.md)

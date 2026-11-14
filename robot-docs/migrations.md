@@ -10,8 +10,10 @@ extension data migrations.
 [server.start](../src/albedo/daemon/server.gleam) calls
 `registry.prepare_storage` before serving sessions.
 [Core migrations.run](../src/albedo/daemon/migrations.gleam) runs image storage,
-transcript classification, session profiles, prompts, titles, and usage-hour
-upgrades in that order. Each result is checked, so an error stops the sequence.
+transcript classification, session profiles, prompts, titles, usage-hour, and
+waiting-input upgrades in that order. Each result is checked, so an error stops
+the sequence. The last moves inputs from the retired `pending_inputs` table into
+the [inbox](inbox.md).
 
 [Paperclips extension](../src/albedo/harness/extensions/paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned

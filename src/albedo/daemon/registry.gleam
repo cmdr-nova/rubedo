@@ -17,6 +17,7 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/history
+import albedo/daemon/inbox
 import albedo/daemon/mail
 import albedo/daemon/maintenance
 import albedo/daemon/migrations
@@ -45,6 +46,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import albedo/transfer
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -538,6 +540,11 @@ pub fn prepare_storage(
       migrations.run(runtime.ledger(host), backup)
     }),
   )
+  use _ <- result.try(
+    store.query(runtime.ledger(host), fn(db) {
+      store.transaction(db, fn() { operations.cancel_acp_pending_in(db) })
+    }),
+  )
   use upgraded <- result.try(
     startup.measure("extension data migrations", fn() {
       runtime.migrate(host, backup)
@@ -627,13 +634,12 @@ pub fn start(
       Open -> conversation.list(ledger)
       _ -> Ok([])
     })
-    use pending_sessions <- result.try(operations.pending_sessions(ledger))
+    use waiting <- result.try(mail.recipients(ledger))
     let sessions =
       list.map(saved, fn(info) {
         let worker = case
           session.live(info.id),
-          conversation.resumable(info.stage)
-          || list.contains(pending_sessions, info.id)
+          conversation.resumable(info.stage) || list.contains(waiting, info.id)
         {
           // Still running from before a registry restart: adopt it.
           Some(worker), _ -> {
@@ -866,50 +872,77 @@ fn dispatch_schedules(
   }
 }
 
-/// Hand undelivered letters to their recipients: after a restart, for a
-/// recipient whose actor was not running, or for one whose queue was full.
+/// Make sure each session with a waiting row that starts a turn holds it. A
+/// session not running is loaded, and reads its inbox as it starts; a running
+/// one is offered the rows it does not hold, which covers a hand-off that did
+/// not land. Each recipient is served in turn, so one long queue holds up no
+/// other.
 fn dispatch_mail(host: runtime.Runtime, registry: Subject(Message)) -> Nil {
   let db = runtime.ledger(host)
-  case mail.pending(db, 50) {
+  case mail.recipients(db) {
     Error(error) -> io.println_error("mail inbox query failed: " <> error)
-    Ok(letters) ->
-      list.each(letters, fn(letter) {
-        let outcome =
-          lookup(registry, letter.recipient)
-          |> result.try(fn(worker) {
-            case session.submit_mail(worker, letter) {
-              // Settled here: its sender written back to, or its hook or
-              // bot disarmed by its owner and the session told once.
-              Error(session.Moved(detail)) -> {
-                moves.refuse_letter(
-                  db,
-                  core_transfer.adapters(host),
-                  letter,
-                  detail,
-                )
-                Ok(False)
-              }
-              // A full queue drains when its turn ends, and a session that
-              // did not answer still holds the letter or gets it again
-              // (redelivery is deduplicated); neither is worth recording.
-              Error(session.Busy) | Error(session.Unanswered) -> Error("")
-              Error(other) -> Error(session.submission_error(other))
-              Ok(queued) -> Ok(queued)
-            }
-          })
-        case outcome {
-          Error("") | Ok(_) -> Nil
-          // Refused by a closing registry: it goes out after the restart.
-          Error(reason) if reason == closed -> Nil
-          Error(reason) -> {
-            case mail.record_failure(db, letter.id, reason) {
-              Ok(_) -> Nil
-              Error(error) ->
-                io.println_error("mail failure could not be saved: " <> error)
-            }
-          }
+    Ok(recipients) -> list.each(recipients, dispatch_to(host, registry, _))
+  }
+}
+
+fn dispatch_to(
+  host: runtime.Runtime,
+  registry: Subject(Message),
+  recipient: String,
+) -> Nil {
+  let db = runtime.ledger(host)
+  let outcome = {
+    use worker <- result.try(lookup(registry, recipient))
+    use held <- result.try(
+      session.held(worker) |> result.replace_error("session did not answer"),
+    )
+    use waiting <- result.try(mail.queued_except(db, recipient, held))
+    list.try_each(waiting, fn(row) {
+      case session.submit_stored(worker, inbox.submission(row)) {
+        // Settled here: its sender written back to, or its hook or bot
+        // disarmed by its owner and the session told once. An input that
+        // carries more than its text cannot follow as a letter.
+        Error(session.Moved(detail)) if row.payload == None -> {
+          moves.refuse_letter(
+            db,
+            core_transfer.adapters(host),
+            row.letter,
+            detail,
+          )
+          Ok(Nil)
         }
-      })
+        Error(session.Moved(detail)) -> {
+          record(db, row.letter.id, detail)
+          store.query(db, mail.drop_in(_, recipient, [row.letter.id]))
+          |> result.replace(Nil)
+        }
+        // A session that did not answer still holds the row or gets it again
+        // (redelivery is deduplicated); that is not worth recording.
+        Error(session.Busy) | Error(session.Unanswered) -> Ok(Nil)
+        Error(other) -> {
+          record(db, row.letter.id, session.submission_error(other))
+          Ok(Nil)
+        }
+        Ok(_) -> Ok(Nil)
+      }
+    })
+  }
+  case outcome {
+    Ok(_) -> Nil
+    // Refused by a closing registry: it goes out after the restart.
+    Error(reason) if reason == closed -> Nil
+    Error(reason) ->
+      io.println_error(
+        "inbox of " <> recipient <> " not handed over: " <> reason,
+      )
+  }
+}
+
+fn record(db: store.Store, id: String, reason: String) -> Nil {
+  case mail.record_failure(db, id, reason) {
+    Ok(_) -> Nil
+    Error(error) ->
+      io.println_error("mail failure could not be saved: " <> error)
   }
 }
 
@@ -931,30 +964,72 @@ fn dispatch_schedule(
     // A heartbeat skips a busy session.
     False, Ok(_) if skipped -> advance(db, job)
     False, Ok(worker) ->
-      case
-        session.submit(
-          worker,
-          "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt,
-          "schedule",
-          [],
-        )
-      {
-        Error(session.Moved(_)) ->
+      case moves.moved(db, job.session) {
+        Ok(Some(_)) ->
           moves.refuse(
             db,
             core_transfer.adapters(host),
             transfer.Arrival(transfer.schedule, id, job.session),
           )
-        Ok(_) -> {
-          moves.ran_schedule(db, job.session, job.id, job.next_at)
-          advance(db, job)
-        }
-        // An unanswered submit is still in the session's queue: advancing
-        // keeps the next tick from sending it twice.
-        Error(session.Unanswered) -> advance(db, job)
-        Error(_) -> Nil
+        Ok(None) ->
+          case store_occurrence(db, job, id) {
+            Ok(Some(prompt)) -> {
+              moves.ran_schedule(db, job.session, job.id, job.next_at)
+              let _ = session.submit_stored(worker, prompt)
+              Nil
+            }
+            Ok(None) -> Nil
+            // A full inbox or a failed write: the next tick tries again.
+            Error(error) ->
+              io.println_error("schedule occurrence not queued: " <> error)
+          }
+        Error(error) ->
+          io.println_error("schedule move check failed: " <> error)
       }
   }
+}
+
+/// The occurrence's prompt, stored in its session's inbox in the transaction
+/// that advances it, so it is queued exactly once; None when another tick
+/// already advanced it.
+fn store_occurrence(
+  db: store.Store,
+  job: schedule.Job,
+  id: String,
+) -> Result(Option(turn.Submission), String) {
+  let text = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
+  let prompt =
+    turn.Submission(
+      text,
+      text,
+      "schedule",
+      turn.Chat,
+      [],
+      Some(mail.new_id()),
+      None,
+      None,
+      [],
+    )
+  store.query(db, fn(connection) {
+    store.transaction(connection, fn() {
+      use advanced <- result.try(schedule.advance_in(
+        connection,
+        job,
+        clock.system_seconds(),
+      ))
+      use <- bool.guard(!advanced, Ok(None))
+      use stored <- result.try(inbox.insert(
+        connection,
+        job.session,
+        "schedule",
+        prompt,
+      ))
+      case stored {
+        True -> Ok(Some(prompt))
+        False -> Error("recipient's inbox is full")
+      }
+    })
+  })
 }
 
 fn advance(db: store.Store, job: schedule.Job) -> Nil {

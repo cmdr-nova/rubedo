@@ -60,12 +60,13 @@ fn command() -> command.Command {
   )
 }
 
-/// The kernel's wake route: a finished background job reports itself here, and
-/// the submit closure its session registered turns the notice into an ordinary
-/// user turn, so the model never polls for completion. The reply's code is the
-/// kernel's retry signal: "busy" retries, anything else gives up.
+/// The kernel's wake route: a finished background job reports itself here,
+/// and its session stores the notice in its inbox, where it waits for a
+/// running turn to end, so the model never polls for completion. The reply is
+/// the notice's inbox id; the kernel withdraws the notice if the result is
+/// read first, and asks which of its notices still wait.
 fn route(
-  _store: store.Store,
+  store: store.Store,
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -75,14 +76,33 @@ fn route(
       case rpc.args(args, notice_decoder(), Nil) {
         Ok(#(display, text)) ->
           case wake.deliver(session, "job", display, text) {
-            wake.Delivered -> Ok(json.string("delivered"))
-            wake.Busy -> Error(#("busy", "session is busy"))
+            wake.Queued(id) -> Ok(json.string(id))
             wake.Unavailable(reason) -> Error(#("unavailable", reason))
           }
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
+    "jobs.withdraw" ->
+      case rpc.args(args, ids_decoder(), Nil) {
+        Ok(ids) ->
+          wake.withdraw(session, ids)
+          |> result.replace(json.null())
+          |> result.map_error(fn(reason) { #("unavailable", reason) })
+        Error(_) -> Error(#("invalid", "invalid notice ids"))
+      }
+    "jobs.waiting" ->
+      case rpc.args(args, ids_decoder(), Nil) {
+        Ok(ids) ->
+          wake.waiting(store, session, ids)
+          |> result.map(json.array(_, json.string))
+          |> result.map_error(fn(reason) { #("unavailable", reason) })
+        Error(_) -> Error(#("invalid", "invalid notice ids"))
+      }
     _ -> Error(#("invalid", "unknown jobs operation"))
   }
+}
+
+fn ids_decoder() -> decode.Decoder(List(String)) {
+  decode.field("ids", decode.list(decode.string), decode.success)
 }
 
 fn notice_decoder() -> decode.Decoder(#(String, String)) {

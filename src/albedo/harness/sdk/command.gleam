@@ -11,6 +11,7 @@ import albedo/harness/extensions/python/kernel
 import albedo/harness/extensions/skills/catalog as skills_catalog
 import albedo/harness/sdk/host
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/queue
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -75,6 +76,15 @@ pub type StateOp {
   /// session's queue and reaches the model at its next step or next turn.
   /// `origin` labels it in the transcript.
   Note(origin: String, display: String, text: String)
+  /// Project the first `limit` inputs waiting in the session's inbox, in the
+  /// order they will be read, and how many wait in all, outside the actor;
+  /// the callback is pure.
+  QueueRead(limit: Int, project: fn(List(queue.Item), Int) -> json.Json)
+  /// Take waiting rows out of the queue for good, answering the ones taken;
+  /// a producer withdraws a notice that is no longer news this way.
+  QueueDrop(ids: List(String))
+  /// Put waiting rows first in the queue, in this order.
+  QueueArrange(ids: List(String))
   /// Whether the session's kernel is stale and what keeps it.
   KernelReport
   /// Swap a stale kernel now, ending its live jobs as a restart would.

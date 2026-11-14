@@ -1,5 +1,6 @@
-//// Durable admissions. Pending inputs and their receipts share a transaction;
-//// receipts deliberately have no session foreign key and survive deletion.
+//// Durable admissions. A waiting input is an inbox row (`mail`) whose id is
+//// also its receipt's; the two share a transaction. Receipts deliberately
+//// have no session foreign key and survive deletion.
 
 import albedo/daemon/store
 import albedo/daemon/usage
@@ -393,7 +394,7 @@ pub fn admit_in(
 pub fn admit_pending_then(
   ledger: store.Store,
   request: Request,
-  payload: BitArray,
+  queue: fn(sqlight.Connection) -> Result(Nil, String),
   http_status: Int,
   response: String,
   delivered: fn(Result(Receipt, String)) -> Nil,
@@ -402,17 +403,19 @@ pub fn admit_pending_then(
     ledger,
     fn(db) {
       store.transaction(db, fn() {
-        admit_pending_in(db, request, payload, http_status, response)
+        admit_pending_in(db, request, queue, http_status, response)
       })
     },
     delivered,
   )
 }
 
+/// `queue` stores the input in the session's inbox under the request's id
+/// (`mail.insert_carrying`), after its acceptance order is taken.
 pub fn admit_pending_in(
   db: sqlight.Connection,
   request: Request,
-  payload: BitArray,
+  queue: fn(sqlight.Connection) -> Result(Nil, String),
   http_status: Int,
   response: String,
 ) -> Result(Receipt, String) {
@@ -440,16 +443,7 @@ pub fn admit_pending_in(
         [sqlight.text(request.target), sqlight.text(request.id)],
       ),
     )
-    store.run(
-      db,
-      "INSERT INTO pending_inputs(operation_id,session,payload,accepted_at) VALUES(?,?,?,?)",
-      [
-        sqlight.text(request.id),
-        sqlight.text(request.target),
-        sqlight.blob(payload),
-        sqlight.int(usage.now()),
-      ],
-    )
+    queue(db)
   })
 }
 
@@ -563,7 +557,9 @@ pub fn pending_in(
 ) -> Result(List(Pending), String) {
   store.rows(
     db,
-    "SELECT p.operation_id,p.session,p.payload,p.accepted_at,o.acceptance_order,o.kind,o.blocking_reason,o.client_id FROM pending_inputs p JOIN operations o ON o.id=p.operation_id WHERE p.session=? ORDER BY o.acceptance_order",
+    "SELECT m.id,m.recipient,m.payload,m.created_at,o.acceptance_order,o.kind,o.blocking_reason,o.client_id FROM mail m JOIN operations o ON o.id=m.id WHERE m.recipient=? AND "
+      <> waiting
+      <> " AND m.payload IS NOT NULL AND o.delivery='pending' ORDER BY m.position,m.created_at",
     [sqlight.text(session)],
     {
       use id <- decode.field(0, decode.string)
@@ -585,15 +581,6 @@ pub fn pending_in(
         client_id,
       ))
     },
-  )
-}
-
-pub fn pending_sessions(ledger: store.Store) -> Result(List(String), String) {
-  store.read(
-    ledger,
-    "SELECT session FROM pending_inputs WHERE session NOT IN (SELECT id FROM sessions WHERE stage='importing') GROUP BY session ORDER BY MIN(seq)",
-    [],
-    decode.field(0, decode.string, decode.success),
   )
 }
 
@@ -663,7 +650,7 @@ fn commit_operation(
 ) -> Result(Nil, String) {
   use accepted_at <- result.try(store.one(
     db,
-    "SELECT accepted_at FROM pending_inputs WHERE operation_id=? AND session=?",
+    "SELECT created_at FROM mail WHERE id=? AND recipient=?",
     [sqlight.text(id), sqlight.text(session)],
     decode.field(0, decode.int, decode.success),
     "pending operation missing",
@@ -698,21 +685,14 @@ fn commit_operation(
         ],
       )
   })
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE operations SET delivery='committed',terminal_at=NULL,committed_seq=?,turn_id=?,blocking_reason=NULL WHERE id=? AND delivery='pending'",
-      [
-        sqlight.int(seq),
-        sqlight.nullable(sqlight.text, turn_id),
-        sqlight.text(id),
-      ],
-    ),
-  )
   store.run(
     db,
-    "DELETE FROM pending_inputs WHERE operation_id=? AND session=?",
-    [sqlight.text(id), sqlight.text(session)],
+    "UPDATE operations SET delivery='committed',terminal_at=NULL,committed_seq=?,turn_id=?,blocking_reason=NULL WHERE id=? AND delivery='pending'",
+    [
+      sqlight.int(seq),
+      sqlight.nullable(sqlight.text, turn_id),
+      sqlight.text(id),
+    ],
   )
 }
 
@@ -807,22 +787,21 @@ pub fn turn_inputs(
   })
 }
 
+/// An inbox row still waiting for its session (`mail.waiting`).
+const waiting = "m.delivered_at IS NULL AND m.dropped_at IS NULL"
+
 /// At startup, before anything consumes input: an editor prompt that never
 /// started is cancelled rather than run with nobody watching. This is the one
 /// exception to waiting inputs surviving a restart.
 pub fn cancel_acp_pending_in(db: sqlight.Connection) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE kind='acp_prompt' AND id IN (SELECT operation_id FROM pending_inputs)",
-      [sqlight.int(usage.now())],
-    ),
-  )
-  store.run(
+  use ids <- result.try(store.rows(
     db,
-    "DELETE FROM pending_inputs WHERE operation_id IN (SELECT id FROM operations WHERE kind='acp_prompt' AND delivery='cancelled')",
+    "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id WHERE o.kind='acp_prompt' AND "
+      <> waiting,
     [],
-  )
+    decode.field(0, decode.string, decode.success),
+  ))
+  cancel_rows_in(db, ids)
 }
 
 pub fn cancel(ledger: store.Store, session: String) -> Result(Nil, String) {
@@ -839,20 +818,8 @@ pub fn cancel_inputs(
 ) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      list.try_each(ids, fn(id) {
-        use _ <- result.try(
-          store.run(
-            db,
-            "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE id IN (SELECT operation_id FROM pending_inputs WHERE session=? AND operation_id=?)",
-            [sqlight.int(usage.now()), sqlight.text(session), sqlight.text(id)],
-          ),
-        )
-        store.run(
-          db,
-          "DELETE FROM pending_inputs WHERE session=? AND operation_id=?",
-          [sqlight.text(session), sqlight.text(id)],
-        )
-      })
+      use waiting <- result.try(identified_in(db, session))
+      cancel_rows_in(db, list.filter(ids, list.contains(waiting, _)))
     })
   })
 }
@@ -867,33 +834,13 @@ pub fn cancel_through(
     store.transaction(db, fn() {
       use ids <- result.try(store.rows(
         db,
-        "SELECT p.operation_id FROM pending_inputs p JOIN operations o ON o.id=p.operation_id WHERE p.session=? AND o.acceptance_order<=? ORDER BY o.acceptance_order",
+        "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id WHERE m.recipient=? AND "
+          <> waiting
+          <> " AND o.delivery='pending' AND o.acceptance_order<=? ORDER BY o.acceptance_order",
         [sqlight.text(session), sqlight.int(through_order)],
         decode.field(0, decode.string, decode.success),
       ))
-      use _ <- result.try(
-        store.run(
-          db,
-          "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE id IN (SELECT operation_id FROM pending_inputs WHERE session=?) AND acceptance_order<=?",
-          [
-            sqlight.int(usage.now()),
-            sqlight.text(session),
-            sqlight.int(through_order),
-          ],
-        ),
-      )
-      use _ <- result.try(
-        store.run(
-          db,
-          "DELETE FROM pending_inputs WHERE session=? AND operation_id IN (SELECT id FROM operations WHERE target=? AND delivery='cancelled' AND acceptance_order<=?)",
-          [
-            sqlight.text(session),
-            sqlight.text(session),
-            sqlight.int(through_order),
-          ],
-        ),
-      )
-      Ok(ids)
+      cancel_rows_in(db, ids) |> result.replace(ids)
     })
   })
 }
@@ -917,34 +864,60 @@ pub fn cancel_deletion_in(
   db: sqlight.Connection,
   claim: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE id IN (SELECT p.operation_id FROM pending_inputs p JOIN sessions s ON s.id=p.session WHERE s.deletion_id=?)",
-      [sqlight.int(usage.now()), sqlight.text(claim)],
-    ),
-  )
-  store.run(
+  use ids <- result.try(store.rows(
     db,
-    "DELETE FROM pending_inputs WHERE session IN (SELECT id FROM sessions WHERE deletion_id=?)",
+    "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id JOIN sessions s ON s.id=m.recipient WHERE s.deletion_id=? AND o.delivery='pending' AND "
+      <> waiting,
     [sqlight.text(claim)],
-  )
+    decode.field(0, decode.string, decode.success),
+  ))
+  cancel_rows_in(db, ids)
 }
 
+/// Cancel every input of a person's still waiting for `session`; letters and
+/// notices in its inbox keep waiting.
 pub fn cancel_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
+  use ids <- result.try(identified_in(db, session))
+  cancel_rows_in(db, ids)
+}
+
+/// The waiting inbox rows of `session` that have a pending receipt.
+fn identified_in(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(List(String), String) {
+  store.rows(
+    db,
+    "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id WHERE m.recipient=? AND o.delivery='pending' AND "
+      <> waiting,
+    [sqlight.text(session)],
+    decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// A cancelled input leaves the inbox the way `mail.drop_in` drops a row.
+fn cancel_rows_in(
+  db: sqlight.Connection,
+  ids: List(String),
+) -> Result(Nil, String) {
+  let now = usage.now()
+  list.try_each(ids, fn(id) {
+    use _ <- result.try(
+      store.run(
+        db,
+        "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE id=? AND delivery='pending'",
+        [sqlight.int(now), sqlight.text(id)],
+      ),
+    )
     store.run(
       db,
-      "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE id IN (SELECT operation_id FROM pending_inputs WHERE session=?)",
-      [sqlight.int(usage.now()), sqlight.text(session)],
-    ),
-  )
-  store.run(db, "DELETE FROM pending_inputs WHERE session=?", [
-    sqlight.text(session),
-  ])
+      "UPDATE mail SET dropped_at=?,payload=NULL WHERE id=? AND delivered_at IS NULL AND dropped_at IS NULL",
+      [sqlight.int(now), sqlight.text(id)],
+    )
+  })
 }
 
 /// Each call removes at most 128 terminal receipts; pending work never ages out.

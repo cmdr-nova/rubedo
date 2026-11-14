@@ -46,12 +46,20 @@ class IntegrationTest(IntegrationScenario):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
         self.assertIn(
-            "schedule occurrence could not be advanced",
+            "schedule occurrence not queued",
             (app.home / "daemon.log").read_text(),
         )
         with sqlite3.connect(app.home / "albedo.sqlite") as db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM schedules").fetchone()[0], 1
+            )
+            # The prompt is stored with its advance, so a failed advance
+            # queued nothing.
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM mail WHERE recipient=?", (session,)
+                ).fetchone()[0],
+                0,
             )
             db.execute("DROP TRIGGER reject_advance")
         while True:

@@ -204,6 +204,16 @@ pub fn delete(
 
 /// Advance only the occurrence actually delivered. Downtime skips missed intervals.
 pub fn advance(db: store.Store, job: Job, time: Int) -> Result(Nil, String) {
+  store.query(db, advance_in(_, job, time)) |> result.replace(Nil)
+}
+
+/// `advance` in the caller's transaction: False when another caller already
+/// advanced or changed this occurrence.
+pub fn advance_in(
+  connection: sqlight.Connection,
+  job: Job,
+  time: Int,
+) -> Result(Bool, String) {
   let key = [
     sqlight.int(job.id),
     sqlight.int(job.next_at),
@@ -223,7 +233,13 @@ pub fn advance(db: store.Store, job: Job, time: Int) -> Result(Nil, String) {
       )
     }
   }
-  store.write(db, sql, args)
+  store.rows(
+    connection,
+    sql <> " RETURNING id",
+    args,
+    decode.field(0, decode.int, decode.success),
+  )
+  |> result.map(fn(rows) { rows != [] })
 }
 
 pub fn to_json(job: Job) -> json.Json {

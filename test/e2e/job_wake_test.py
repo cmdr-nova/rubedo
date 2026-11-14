@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import time
 import unittest
 import urllib.error
@@ -38,10 +39,17 @@ class JobWakeCase(unittest.TestCase):
 
     def setUp(self):
         self.job_gate = None
+        self.holding = threading.Event()
+        self.hold = threading.Event()
+        self.addCleanup(self.hold.set)
 
         def script(request):
             last = request["messages"][-1]
             user = latest_user(request)
+            if last.get("role") == "user" and "read the job while busy" in user:
+                self.holding.set()
+                self.hold.wait(30)
+                return python("[job.tail() for job in jobs.values()]")
             if last.get("role") == "user" and "start a slow job" in user:
                 seconds = IDLE_SECONDS * 2.5 if "detached" in user else 1.2
                 program = (
@@ -163,6 +171,35 @@ class JobWakeTests(JobWakeCase):
             )
         time.sleep(2.5)
         self.assertEqual(len(self.users()), 3)
+
+    def test_a_notice_read_before_the_turn_ends_is_withdrawn(self):
+        session = self.start_blocked_job()
+        self.app.prompt(session, "read the job while busy").close()
+        self.assertTrue(self.holding.wait(10))
+        wait_for(lambda: release_fifo(self.job_gate))
+        waiting = wait_for(
+            lambda: [
+                item for item in self.queue(session)["items"] if item["source"] == "job"
+            ]
+        )
+        self.assertEqual(
+            [(item["kind"], item["from"], item["delivery"]) for item in waiting],
+            [("event_turn", "job", "wait")],
+        )
+        self.hold.set()
+        self.app.idle(session)
+        self.assertEqual(self.queue(session)["items"], [])
+        # A withdrawn notice starts no turn of its own afterwards.
+        time.sleep(2.5)
+        self.assertFalse(
+            any("background job finished" in user for user in self.users()),
+            self.users(),
+        )
+
+    def queue(self, session):
+        return json.loads(
+            self.app.api(f"/extensions/mail/sessions/{session}/queue").read()
+        )
 
     def start_blocked_job(self, prompt="start a slow job"):
         session = self.app.session()

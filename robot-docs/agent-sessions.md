@@ -104,4 +104,5 @@ reconcile cleanup, including recorded kernels with no session worker. See
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Session attachment](sessions.md)
+- [Inbox](inbox.md)
 - [Worktrees](worktrees.md)

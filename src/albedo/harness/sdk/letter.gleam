@@ -21,9 +21,22 @@ pub type Kind {
   /// reaches a running turn after the current tool call or waits for the turn
   /// to end.
   Event(delivery: Delivery)
+  /// A person's input, stored whole with its attachments: the inbox row's id
+  /// is also its operation receipt's.
+  Input(form: InputForm)
 }
 
-/// When an event reaches a running session. Resting sessions accept either.
+pub type InputForm {
+  /// A typed message, or a skill or command activation.
+  Typed
+  /// A request to continue the unfinished task.
+  Continued
+  /// An editor prompt through ACP, which takes a turn of its own.
+  Editor
+}
+
+/// When an event reaches a session. A resting session starts a turn for the
+/// first two; one that only rides along waits for something else to start it.
 pub type Delivery {
   /// Steers the running turn after its current tool call, like a letter
   /// between agents.
@@ -31,11 +44,8 @@ pub type Delivery {
   /// Waits for the running turn to end, then starts the next one together
   /// with whatever else waited.
   AfterTurn
-}
-
-pub type DeliveryOwner {
-  Inbox
-  IdentifiedInput
+  /// Rides with the next turn, whatever starts it, and never starts one.
+  WithNextTurn
 }
 
 pub type Letter {
@@ -75,6 +85,10 @@ pub fn kind_name(kind: Kind) -> String {
     Webhook -> "webhook"
     Event(AfterTool) -> "event_tool"
     Event(AfterTurn) -> "event_turn"
+    Event(WithNextTurn) -> "event_next"
+    Input(Typed) -> "chat"
+    Input(Continued) -> "continue"
+    Input(Editor) -> "acp"
   }
 }
 
@@ -89,6 +103,10 @@ pub fn parse_kind(name: String) -> Result(Kind, Nil) {
     "webhook" -> Ok(Webhook)
     "event_tool" -> Ok(Event(AfterTool))
     "event_turn" -> Ok(Event(AfterTurn))
+    "event_next" -> Ok(Event(WithNextTurn))
+    "chat" -> Ok(Input(Typed))
+    "continue" -> Ok(Input(Continued))
+    "acp" -> Ok(Input(Editor))
     _ -> Error(Nil)
   }
 }

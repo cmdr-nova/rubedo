@@ -7,6 +7,7 @@
     activity/2,
     quiet/2,
     decode_submission/1,
+    submission_row/1,
     new_generation/0,
     wake_run/1,
     open_run/2
@@ -69,6 +70,18 @@ decode_submission(Payload) ->
         Current ->
             Current
     end.
+
+%% A saved submission's display text and the inbox kind it is stored as.
+submission_row(Payload) ->
+    Submission = decode_submission(Payload),
+    Kind =
+        case element(5, Submission) of
+            acp -> <<"acp">>;
+            continue -> <<"continue">>;
+            {mail, _, task} -> <<"task">>;
+            _ -> <<"chat">>
+        end,
+    {element(2, Submission), Kind}.
 
 new_generation() ->
     base64:encode(crypto:strong_rand_bytes(16), #{mode => urlsafe, padding => false}).

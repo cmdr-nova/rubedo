@@ -570,11 +570,7 @@ fn admit_here(
       let inserted =
         store.query(db, fn(connection) {
           store.transaction(connection, fn() {
-            use inserted <- result.try(mail.insert(
-              connection,
-              stored,
-              mail_value.Inbox,
-            ))
+            use inserted <- result.try(mail.insert(connection, stored))
             case inserted, local {
               True, False ->
                 store.run(

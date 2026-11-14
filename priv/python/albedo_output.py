@@ -104,7 +104,21 @@ class JobOutput:
     capture: OutputCapture
     duration: float | None
     exit_code: int | None
-    _read: bool
+    _read_flag: bool = False
+
+    @property
+    def _read(self) -> bool:
+        """The finished result was read; no wake is owed."""
+        return self._read_flag
+
+    @_read.setter
+    def _read(self, value: bool) -> None:
+        self._read_flag = value
+        if value:
+            self._satisfied()
+
+    def _satisfied(self) -> None:
+        """The result reached someone: an owner withdraws its stored notice."""
 
     def tail(self, n: int = 4000, *, lines: int | None = None) -> Text:
         """The last n characters or lines, within the 64 KiB preview window."""

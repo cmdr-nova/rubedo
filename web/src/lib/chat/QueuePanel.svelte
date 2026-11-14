@@ -1,0 +1,293 @@
+<script lang="ts">
+  import {
+    arrangeQueue,
+    clearQueue,
+    dropQueued,
+    moveQueuedFirst,
+    type QueueCollection,
+    type QueueItem,
+  } from '../api';
+  import type { Transcript } from '../transcript.svelte';
+  let { sessionId, transcript }: { sessionId: string; transcript: Transcript } =
+    $props();
+  const items = $derived(transcript.queue);
+  const total = $derived(transcript.queueTotal);
+  let failed = $state('');
+  const error = $derived(failed || transcript.queueError || '');
+  let dragging = $state<string | null>(null);
+  let busy = $state<string | null>(null);
+  async function act(
+    id: string,
+    action: () => Promise<QueueCollection>,
+    dropped: string[] = [],
+  ) {
+    busy = id;
+    try {
+      transcript.applyQueue(await action(), dropped);
+      failed = '';
+    } catch (cause) {
+      failed = (cause as Error).message;
+      void transcript.refreshQueue();
+    } finally {
+      busy = null;
+    }
+  }
+  function delivery(item: QueueItem) {
+    return {
+      steer: 'next step',
+      wait: 'after this turn',
+      alone: 'own turn',
+      next_turn: 'with next turn',
+    }[item.delivery];
+  }
+  function attached(item: QueueItem) {
+    const images = item.images.length;
+    return [
+      ...(images ? [`${images} image${images === 1 ? '' : 's'}`] : []),
+      ...item.files.map((file) => file.name),
+    ].join(', ');
+  }
+  function preview(item: QueueItem) {
+    const text = item.text.trim().replace(/\s+/g, ' ');
+    return (
+      text ||
+      (item.images.length || item.files.length ? 'attachments' : 'empty input')
+    );
+  }
+  async function clear() {
+    if (!confirm(`clear ${total} waiting ${total === 1 ? 'item' : 'items'}?`))
+      return;
+    const ids = items.map((item) => item.id);
+    await act('all', () => clearQueue(sessionId), ids);
+  }
+  async function reorder(target: string) {
+    if (!dragging || dragging === target) return;
+    const ids = items.map((item) => item.id);
+    const from = ids.indexOf(dragging),
+      to = ids.indexOf(target);
+    ids.splice(from, 1);
+    ids.splice(to, 0, dragging);
+    await act('order', () => arrangeQueue(sessionId, ids));
+    dragging = null;
+  }
+</script>
+
+{#if items.length || error}
+  <section class="queue" aria-label="waiting inputs">
+    <header>
+      <span class="title">waiting <span class="count">{total}</span></span>
+      {#if total > 1}<button
+          class="clear"
+          disabled={busy !== null}
+          onclick={clear}>clear all</button
+        >{/if}
+    </header>
+    {#if error}<p class="error">couldn't update the queue · {error}</p>{/if}
+    {#if items.length}
+      <ol>
+        {#each items as item, index (item.id)}
+          <li
+            draggable="true"
+            class:dragging={dragging === item.id}
+            class:busy={busy === item.id}
+            ondragstart={() => (dragging = item.id)}
+            ondragover={(event) => event.preventDefault()}
+            ondrop={() => reorder(item.id)}
+            ondragend={() => (dragging = null)}
+          >
+            <span class="from">{item.from || item.source}</span>
+            <span class="preview" title={item.text}
+              >{preview(item)}{#if item.text_truncated}…{/if}</span
+            >
+            {#if item.images.length || item.files.length}<span
+                class="attached"
+                title={attached(item)}>{attached(item)}</span
+              >{/if}
+            <span class="delivery">{delivery(item)}</span>
+            <span class="actions">
+              <button
+                class:first={index === 0}
+                aria-label="move to the front"
+                title="move to the front"
+                disabled={busy !== null || index === 0}
+                onclick={() =>
+                  act(item.id, () => moveQueuedFirst(sessionId, item.id))}
+                ><svg
+                  viewBox="0 0 16 16"
+                  width="12"
+                  height="12"
+                  aria-hidden="true"
+                  ><path
+                    d="M8 13V3.5M4 7l4-4 4 4"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    fill="none"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  /></svg
+                ></button
+              ><button
+                class="drop"
+                aria-label="drop"
+                title="drop"
+                disabled={busy !== null}
+                onclick={() =>
+                  act(item.id, () => dropQueued(sessionId, item.id), [item.id])}
+                ><svg
+                  viewBox="0 0 16 16"
+                  width="11"
+                  height="11"
+                  aria-hidden="true"
+                  ><path
+                    d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  /></svg
+                ></button
+              >
+            </span>
+            {#if item.last_error}<span class="failure"
+                >couldn't deliver: {item.last_error}</span
+              >{/if}
+          </li>
+        {/each}
+      </ol>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .queue {
+    flex: none;
+    margin: 0 10px 6px;
+    padding: 6px 4px 4px;
+    color: var(--text);
+    border-top: 1px solid var(--border);
+    font-size: calc(12px * var(--canvas-scale));
+  }
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0 6px 3px;
+    color: var(--muted);
+  }
+  .count {
+    margin-left: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    display: inline-grid;
+    place-items: center;
+    padding: 3px 5px;
+    color: var(--muted);
+    font: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--hover);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: wait;
+  }
+  .clear:hover:not(:disabled),
+  .drop:hover:not(:disabled) {
+    color: var(--danger);
+  }
+  ol {
+    display: grid;
+    max-height: min(30vh, 220px);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+    padding: 3px 4px 3px 6px;
+    border-radius: 6px;
+    cursor: grab;
+  }
+  li:hover {
+    background: var(--hover);
+  }
+  li.dragging,
+  li.busy {
+    opacity: 0.45;
+  }
+  .from {
+    flex: none;
+    max-width: 30%;
+    overflow: hidden;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .preview {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .attached,
+  .delivery {
+    flex: none;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .attached {
+    max-width: 25%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .actions {
+    display: flex;
+    flex: none;
+  }
+  .first {
+    visibility: hidden;
+  }
+  .failure,
+  .error {
+    color: var(--danger);
+  }
+  .failure {
+    flex-basis: 100%;
+    padding-left: 2px;
+  }
+  .error {
+    margin: 0 6px 4px;
+  }
+  @media (hover: hover) {
+    .actions {
+      opacity: 0;
+    }
+    li:hover .actions,
+    li:focus-within .actions {
+      opacity: 1;
+    }
+  }
+  @media (max-width: 600px) {
+    .queue {
+      margin: 0 8px 4px;
+      font-size: 13px;
+    }
+    .delivery {
+      display: none;
+    }
+    button {
+      padding: 6px 7px;
+    }
+  }
+</style>

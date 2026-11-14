@@ -1478,3 +1478,45 @@ export async function getLimits(signal?: AbortSignal): Promise<Quota[]> {
   const server = await get<components['schemas']['Server']>('/server', signal);
   return server.quota ?? [];
 }
+
+export type QueueItem = components['schemas']['QueueItem'];
+export type QueueCollection = components['schemas']['QueueCollection'];
+export function readQueue(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<QueueCollection> {
+  return get(`/extensions/mail/sessions/${sessionId}/queue`, signal);
+}
+export function dropQueued(
+  sessionId: string,
+  itemId: string,
+): Promise<QueueCollection> {
+  return request(
+    'DELETE',
+    `/extensions/mail/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
+    { body: {} },
+  );
+}
+export function moveQueuedFirst(
+  sessionId: string,
+  itemId: string,
+): Promise<QueueCollection> {
+  return request(
+    'POST',
+    `/extensions/mail/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}/first`,
+    { body: {} },
+  );
+}
+export function arrangeQueue(
+  sessionId: string,
+  ids: string[],
+): Promise<QueueCollection> {
+  return request('PUT', `/extensions/mail/sessions/${sessionId}/queue/order`, {
+    body: { ids },
+  });
+}
+export function clearQueue(sessionId: string): Promise<QueueCollection> {
+  return request('DELETE', `/extensions/mail/sessions/${sessionId}/queue`, {
+    body: {},
+  });
+}

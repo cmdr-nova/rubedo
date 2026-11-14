@@ -28,6 +28,7 @@ and the [repository agent instructions](../AGENTS.md).
 - [Runtime](runtime.md): startup, preparation, tool calls, and kernel ownership.
 - [Sessions](sessions.md): input, live output, cancellation, and history.
 - [Operations](operations.md): durable admission, receipts, and recovery.
+- [Inbox](inbox.md): every input a session will read, in order, and the queue.
 - [Agents](agent-sessions.md): child sessions, mail, and verification.
 - [Workspaces](workspaces.md): locations, linked workspaces, and session moves.
 - [Worktrees](worktrees.md): checkout providers and session attachments.

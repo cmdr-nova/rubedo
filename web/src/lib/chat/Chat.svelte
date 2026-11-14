@@ -91,6 +91,7 @@
   import { face, formatElapsed } from '../moods';
   import { Transcript, type Displayed, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
+  import QueuePanel from './QueuePanel.svelte';
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
   import WorkSteps from './WorkSteps.svelte';
@@ -1673,6 +1674,7 @@
       </section>
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
+    <QueuePanel {sessionId} {transcript} />
     <Composer
       remote={!!session?.location?.host}
       tools={full ? tools : chips}

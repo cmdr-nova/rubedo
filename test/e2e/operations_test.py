@@ -13,6 +13,8 @@ import urllib.error
 from harness import Albedo, Provider, exclusive, operation_id, python, text
 from image_limits_test import png
 
+INBOX_LIMIT = 1000  # rows one session's inbox holds waiting (`mail.pending_limit`)
+
 
 class InputScenario(unittest.TestCase):
     def setUp(self):
@@ -31,6 +33,34 @@ class InputScenario(unittest.TestCase):
     def receipt(self, session, input_id):
         with self.app.api(f"/sessions/{session}/inputs/{input_id}") as response:
             return json.load(response)
+
+    def fill_inbox(self, session):
+        """Fill `session`'s inbox to its limit with notes the daemon never
+        offers (they only ride with a turn), so the next input finds it full.
+        Returns their ids for `empty_inbox`."""
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
+            database,
+        ):
+            waiting = database.execute(
+                "SELECT count(*) FROM mail WHERE recipient=? AND delivered_at IS NULL AND dropped_at IS NULL",
+                (session,),
+            ).fetchone()[0]
+            ids = [
+                f"filler-{session}-{index}" for index in range(INBOX_LIMIT - waiting)
+            ]
+            database.executemany(
+                "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,position) VALUES(?,?,'test','event_next','filler',0,0)",
+                [(id, session) for id in ids],
+            )
+        return ids
+
+    def empty_inbox(self, ids):
+        with (
+            closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
+            database,
+        ):
+            database.executemany("DELETE FROM mail WHERE id=?", [(id,) for id in ids])
 
     def committed(self, session, input_id):
         deadline = time.monotonic() + 30
@@ -373,12 +403,13 @@ class WaitingOperationsTests(InputScenario):
         self.assertTrue(self.started.wait(10))
         inputs = [
             (operation_id(), {"kind": "message", "text": f"waiting {index}"})
-            for index in range(32)
+            for index in range(3)
         ]
         results = [
             self.put_input(session, input_id, intent) for input_id, intent in inputs
         ]
         self.assertTrue(all(result["delivery"] == "pending" for result in results))
+        fillers = self.fill_inbox(session)
         self.assertEqual(
             self.put_input(session, *inputs[0])["acceptance_order"],
             results[0]["acceptance_order"],
@@ -388,6 +419,7 @@ class WaitingOperationsTests(InputScenario):
                 session, operation_id(), {"kind": "message", "text": "queue overflow"}
             )
         self.assertEqual(full.exception.code, 429)
+        self.empty_inbox(fillers)
         with self.app.api(f"/sessions/{session}?tail=0") as response:
             snapshot = json.load(response)
         self.app.api(
@@ -477,7 +509,7 @@ class BlockedOperationsTests(InputScenario):
         session = self.app.session()
         inputs = [
             (operation_id(), {"kind": "message", "text": f"blocked {index}"})
-            for index in range(32)
+            for index in range(3)
         ]
         with (
             closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
@@ -504,19 +536,23 @@ class BlockedOperationsTests(InputScenario):
         )
         rejected_id = operation_id()
         rejected = {"kind": "message", "text": "blocked overflow"}
+        fillers = self.fill_inbox(session)
         with self.assertRaises(urllib.error.HTTPError) as failure:
             self.put_input(session, rejected_id, rejected)
         self.assertEqual(failure.exception.code, 429)
         rejection = json.load(failure.exception)
         self.assertEqual(self.receipt(session, rejected_id)["admission"], "rejected")
+        self.empty_inbox(fillers)
         self.app.restart(crash=True)
         self.assertEqual(
             self.put_input(session, *inputs[-1])["acceptance_order"],
             accepted[-1]["acceptance_order"],
         )
+        fillers = self.fill_inbox(session)
         with self.assertRaises(urllib.error.HTTPError) as restored_full:
             self.put_input(session, operation_id(), {"kind": "continue"})
         self.assertEqual(restored_full.exception.code, 429)
+        self.empty_inbox(fillers)
         with (
             closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as database,
             database,

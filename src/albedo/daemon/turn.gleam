@@ -20,15 +20,15 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
-/// Who submitted a turn. Chat messages wait in the queue while a run is
-/// active; a job wake that finds the session busy is refused so the kernel
-/// retries it; a note always waits, and never starts a turn on its own.
+/// Who submitted a turn. Every source but a shell receipt is stored in the
+/// session's inbox first (`inbox`) and marked delivered when its input
+/// commits. Chat messages steer a running turn; a job wake waits for it to
+/// end; a note always waits, and never starts a turn on its own.
 pub type Source {
   Chat
   JobWake
-  /// A letter from the durable inbox, marked delivered when its input commits.
-  /// Letters between agents steer a running turn; webhooks and events
-  /// delivered after the turn wait in the queue until it ends.
+  /// A letter: letters between agents steer a running turn; webhooks and
+  /// events delivered after the turn wait in the queue until it ends.
   Mail(id: String, kind: mail_value.Kind)
   /// Something an extension tells the agent, such as a user's work ledger
   /// change. `origin` labels it in the transcript.
@@ -226,8 +226,9 @@ pub type Rejection {
   Oversized
 }
 
-/// The most inputs waiting in one session's queue.
-const queue_limit = 32
+/// The most inputs waiting in one session's queue: everything in it is stored
+/// in its inbox, which holds this many (`mail.pending_limit`).
+const queue_limit = 1000
 
 pub fn source_name(source: Source) -> String {
   case source {
@@ -248,18 +249,37 @@ type SourceRule {
   SteersOnly
   /// Starts a turn, or queues behind a running one without steering it.
   WaitsForTurn
-  RefusedWhenBusy
 }
 
 fn source_rule(source: Source) -> SourceRule {
   case source {
-    JobWake -> RefusedWhenBusy
-    Mail(_, mail_value.Webhook)
+    JobWake
+    | Mail(_, mail_value.Webhook)
     | Mail(_, mail_value.Event(mail_value.AfterTurn))
     | Acp -> WaitsForTurn
-    Note(_) | Shell(_) -> SteersOnly
+    Note(_) | Shell(_) | Mail(_, mail_value.Event(mail_value.WithNextTurn)) ->
+      SteersOnly
     _ -> StartsTurn
   }
+}
+
+/// How a queued submission reaches the session, as the queue names it:
+/// `steer` joins a running turn at its next step, `wait` waits for the turn
+/// to end, `alone` takes a turn of its own, and `next_turn` never starts one.
+pub fn delivery_name(submission: Submission) -> String {
+  case source_rule(submission.source), submission.source {
+    WaitsForTurn, Acp -> "alone"
+    WaitsForTurn, _ -> "wait"
+    SteersOnly, _ -> "next_turn"
+    StartsTurn, _ -> "steer"
+  }
+}
+
+/// Whether a stored submission only rides with the next turn: a stop that
+/// clears the queue keeps it, since nothing offers it again until a session
+/// loads.
+pub fn rides_along(submission: Submission) -> Bool {
+  source_rule(submission.source) == SteersOnly && letters([submission]) != []
 }
 
 /// Whether a queued submission joins the running turn at its next tool
@@ -299,7 +319,6 @@ pub fn admit(
     False, _, _, _ -> Reject(Oversized)
     True, False, _, _ -> Reject(Busy)
     True, True, SteersOnly, _ -> Queue
-    True, True, RefusedWhenBusy, Running(_) -> Reject(Busy)
     True, True, StartsTurn, Running(_) | True, True, WaitsForTurn, Running(_) ->
       Queue
     True, True, _, _ -> Start
@@ -308,7 +327,7 @@ pub fn admit(
 
 /// Text or images within the prompt size limits. An activation whose display
 /// differs from its text may send a larger body.
-fn bounded(submission: Submission) -> Bool {
+pub fn bounded(submission: Submission) -> Bool {
   let maximum = case submission.display == submission.text {
     True -> 1_048_576
     False -> 2_200_000
@@ -318,26 +337,25 @@ fn bounded(submission: Submission) -> Bool {
   && string.byte_size(submission.display) <= 1_048_576
 }
 
-/// Whether a finished run should start another for this queue: notes alone
-/// wait for the user's next message. A job wake never queues behind a run
-/// (it is refused so the kernel retries it), so one waiting here was parked
-/// while the kernel was unavailable, and it must start its turn when the
-/// kernel arrives or its completion is lost until the user speaks.
+/// Whether a finished run should start another for this queue: what only
+/// rides along waits for something else to start one.
 pub fn starts_turn(queued: List(Submission)) -> Bool {
   list.any(queued, fn(submission) {
-    case submission.source {
-      Chat | Continue | Mail(..) | JobWake | Acp -> True
-      Note(_) | Shell(_) -> False
-    }
+    source_rule(submission.source) != SteersOnly
   })
 }
 
-/// The letters these submissions deliver, for the commit that writes them.
+/// The inbox rows these submissions deliver, for the commit that writes
+/// them. A person's input is stored under its operation id; one saved before
+/// it carried its own id has only that.
 pub fn letters(submissions: List(Submission)) -> List(String) {
   list.filter_map(submissions, fn(submission) {
     case submission.source {
       Mail(id, _) -> Ok(id)
-      _ -> Error(Nil)
+      Shell(_) -> Error(Nil)
+      _ ->
+        option.or(submission.submission_id, submission.operation_id)
+        |> option.to_result(Nil)
     }
   })
 }

@@ -20,6 +20,7 @@ import albedo/harness/extension/selection
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/admission
+import albedo/harness/sdk/queue
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/erlang/process.{type Subject}
@@ -138,6 +139,8 @@ pub type State(message) {
     /// published only when they differ.
     announced_kernel: Option(view.KernelFacts),
     announced_glances: Option(List(selection.Glance)),
+    /// The inbox rows the queue held when clients were last told, in order.
+    announced_queue: List(String),
     /// The actor's own messages: ask for the next sidebar read, and report a
     /// kernel the port owner saw change.
     glances_due: message,
@@ -354,7 +357,21 @@ fn scalar_chunks(
 /// A status transition is observed at the same owner boundary as the event
 /// that caused it. Repeated deltas do not allocate repeated status events.
 pub fn announce(state: State(message)) -> State(message) {
-  announce_status(flush_output(state))
+  announce_status(flush_output(state)) |> announce_queue
+}
+
+/// A client showing the queue reads it again (`queue.url`) when what waits
+/// in it, or its order, changed.
+fn announce_queue(state: State(message)) -> State(message) {
+  let held = turn.letters(state.steering)
+  case held == state.announced_queue {
+    True -> state
+    False ->
+      publish(
+        State(..state, announced_queue: held),
+        view.Invalidate("extension", queue.url(state.info.id)),
+      )
+  }
 }
 
 fn announce_status(state: State(message)) -> State(message) {

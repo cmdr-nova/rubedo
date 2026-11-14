@@ -10,12 +10,12 @@ parents stay with it: ssh's ControlPersist master daemonizes out of the job
 but leaves its ProxyCommand in the group, and ending that ends the master.
 
 A job that finishes with its result unread wakes the session: the kernel tells
-the host, the host submits a user turn naming the job, and the model never has
-to poll or await. Reading the result (tail, poll, await, output.read) or
-stopping the job withdraws the wake; an await cut short by an interrupt or a
-deadline read nothing, so it leaves the wake owed. A busy session is retried
-until it goes idle, so a notice can never overtake the read that satisfies it. Jobs
-still owed when the retry lands share one notice, and so one turn.
+the host, the host stores a notice naming the job in the session's inbox, and
+the model never has to poll or await. The notice waits there for a running
+turn to end. Reading the result (tail, poll, await, output.read) or stopping
+the job withdraws it (`albedo_notices`); an await cut short by an interrupt or
+a deadline read nothing, so it leaves the wake owed. Jobs that finish together
+share one notice, and notices waiting together start one turn.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from albedo_api import (
 )
 import albedo_capture
 import albedo_direnv
+import albedo_notices
 import albedo_proc
 import albedo_shell
 from albedo_plugins import hook
@@ -62,8 +63,9 @@ preview_limit: int  # internal file searches use the kernel preview budget
 jobs: dict[str, Job] = {}  # every handle the session can address
 active: dict[str, Job] = {}  # unfinished work: the bounded resource
 retained: OrderedDict[str, Job] = OrderedDict()  # finished handles, completion order
-owed: dict[str, Job] = {}  # finished with results unread, in completion order
+owed: dict[str, Job] = {}  # finished with results unread, not yet announced
 announcer: asyncio.Task[None] | None = None
+notices = albedo_notices.Notices("jobs")
 send: Send
 host: Host | None = None
 watch_output: Callable[[str, Callable[[], None]], None] | None = None
@@ -79,7 +81,7 @@ SHUTDOWN_KILL = 1.0
 NICENESS = 10
 # macOS runs utility-QoS work below the interface, so a busy swarm yields.
 TASKPOLICY = shutil.which("taskpolicy") if sys.platform == "darwin" else None
-NOTICE_RETRY = 2.0  # seconds between wake attempts while the session runs
+NOTICE_RETRY = 2.0  # seconds before announcing again to a host not ready yet
 NOTICE_COMMAND_CAP = 200  # command characters a wake notice carries
 
 
@@ -538,6 +540,7 @@ class Job(JobOutput):
         try:
             await asyncio.shield(self.task)
             self._awaited = True
+            notices.poke()
         except (KeyboardInterrupt, asyncio.CancelledError):
             if self.traced and not self.task.done():
                 print(
@@ -608,6 +611,8 @@ class Job(JobOutput):
             if scanned < self.capture.seen:
                 continue
             if finished:
+                # The caller learns the job ended, with its last lines: read.
+                self._read = True
                 raise JobFailed(self, self._plain_tail(), waiting=pattern)
             if loop.time() >= deadline:
                 raise TimeoutError(
@@ -638,6 +643,9 @@ class Job(JobOutput):
         """Queue the finished job's wake unless its result reached someone."""
         if host is not None and self._unreported:
             owe(self)
+
+    def _satisfied(self) -> None:
+        notices.poke()
 
     def _facts(self) -> dict[str, object]:
         """What a wake notice says about this job."""
@@ -1012,13 +1020,13 @@ def owe(job: Job) -> None:
 
 
 async def _announce() -> None:
-    """Wake the session for every owed result, retrying while it runs.
+    """Store a notice for every owed result in the session's inbox.
 
-    A busy session answers with a refusal rather than queueing, so the notice
-    retries until the run ends, naming whatever is still owed then; a read or
-    await in the meantime retires that job, which is also the creating-cell
-    barrier: a cell that will await its own job suppresses the wake before any
-    turn can start.
+    Jobs owed together share one notice, which waits there for a running turn
+    to end; `notices` withdraws it once every job it names was read. A read or
+    await before it is stored retires that job, which is also the
+    creating-cell barrier: a cell that will await its own job suppresses the
+    wake before any turn can start.
     """
     while True:
         for job in [job for job in owed.values() if not job._unreported]:
@@ -1028,15 +1036,23 @@ async def _announce() -> None:
             return
         batch = list(owed.values())
         try:
-            await notify("jobs.completed", notice([job._facts() for job in batch]))
+            stored = await notify(
+                "jobs.completed", notice([job._facts() for job in batch])
+            )
         except Exception as error:
-            if getattr(error, "code", "") in ("busy", "unknown"):
+            if getattr(error, "code", "") == "unknown":
                 await asyncio.sleep(NOTICE_RETRY)
                 continue
             for job in batch:
                 job.capture.write(f"\n[completion notice not delivered: {error}]\n")
+            stored = None
         for job in batch:
             owed.pop(job.id, None)
+        notices.watch(
+            notify,
+            stored,
+            lambda batch=batch: not any(job._unreported for job in batch),
+        )
 
 
 # A job on a remote.connect() host lives in that kernel's `jobs`, not the

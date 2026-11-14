@@ -21,6 +21,7 @@ import albedo/daemon/family
 import albedo/daemon/history
 import albedo/daemon/http_history
 import albedo/daemon/images
+import albedo/daemon/inbox
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/operations
@@ -283,6 +284,9 @@ pub type Message {
   InterruptCaptured(Option(String), Int, Subject(Result(Interruption, String)))
   Abort(String)
   Submit(Submission, Subject(Result(Bool, SubmissionError)))
+  ReadHeld(Subject(List(String)))
+  DropQueued(List(String), Subject(Result(List(String), String)))
+  ArrangeQueue(List(String), Subject(Result(Nil, String)))
   CancelInput(
     String,
     Option(acp.Digest),
@@ -600,9 +604,14 @@ pub fn start(
       session_info.Idle -> turn.Resting
       _ -> turn.Interrupted
     }
-    use pending <- result.try(operations.pending(runtime.ledger(host), info.id))
+    // Everything waiting in its inbox, in queue order: a row that arrives
+    // meanwhile is handed over again and recognised as held. A closed agent
+    // leaves the letters it was sent there, as the dispatcher does.
+    use waiting <- result.try(mail.queued(runtime.ledger(host), info.id))
+    let closed = family.closed(runtime.ledger(host), info.id) == Ok(True)
     let steering =
-      list.map(pending, fn(row) { session_submission.decode(row.payload) })
+      list.map(waiting, inbox.submission)
+      |> list.filter(fn(submission) { !closed || !is_letter(submission) })
     case steering {
       [] -> Nil
       _ -> process.send(self, StartQueued)
@@ -667,6 +676,7 @@ pub fn start(
         announced_status: None,
         announced_kernel: None,
         announced_glances: None,
+        announced_queue: [],
         glances_due: GlancesDue,
         kernel_changed: KernelJobs,
         glance_timer: None,
@@ -680,24 +690,30 @@ pub fn start(
         moved: moved,
       )
     // Background jobs and cells wake through their kernel host routes; the
-    // registered closure lands a completion notice as an ordinary submit, so
-    // the wake reuses the whole turn pipeline and busy answers itself. Its own
-    // input id keeps the one-line display beside the model's longer notice.
+    // registered closure stores a completion notice in the inbox and hands it
+    // over like any input, so it waits for a running turn to end. Its own
+    // id keeps the one-line display beside the model's longer notice.
     wakes_register(info.id, fn(origin, display, text) {
-      wake(
-        self,
+      let id = mail.new_id()
+      let notice =
         Submission(
           display,
           text,
           origin,
           turn.JobWake,
           [],
-          Some(mail.new_id()),
+          Some(id),
           None,
           None,
           [],
-        ),
-      )
+        )
+      case inbox.post(runtime.ledger(host), info.id, origin, notice) {
+        Error(reason) -> wake.Unavailable(reason)
+        Ok(notice) -> {
+          hand_over(self, notice)
+          wake.Queued(id)
+        }
+      }
     })
     commands_register(info.id, fn(op) {
       command_op(self, host, home, info.id, op)
@@ -736,39 +752,52 @@ pub fn start(
   })
 }
 
-/// A stored letter, admitted like any submission. Its receipt commits with the
-/// transcript input it becomes; a letter already queued or committed is
-/// accepted again without a second copy.
+/// A stored letter, admitted like any submission (`submit_stored`).
 pub fn submit_mail(
   session: Session,
   letter: mail_value.Letter,
 ) -> Result(Bool, SubmissionError) {
-  call_submit(
-    session,
-    Submission(
-      mail.display(letter),
-      mail.text(letter),
-      letter.id,
-      turn.Mail(letter.id, letter.kind),
-      [],
-      None,
-      None,
-      None,
-      [],
-    ),
-  )
+  submit_stored(session, inbox.letter_submission(letter))
 }
 
-pub fn submit(
+/// The submission of a row already in this session's inbox, admitted like any
+/// other. It is marked delivered in the commit that writes it into the
+/// transcript; one already queued or committed is accepted again without a
+/// second copy.
+pub fn submit_stored(
   session: Session,
-  text: String,
-  client_id: String,
-  images: List(types.Image),
+  submission: Submission,
 ) -> Result(Bool, SubmissionError) {
-  call_submit(
-    session,
-    Submission(text, text, client_id, turn.Chat, images, None, None, None, []),
-  )
+  call_submit(session, submission)
+}
+
+/// The inbox rows this session holds, queued or in its running turn.
+pub fn held(session: Session) -> Result(List(String), Nil) {
+  actor_call.try_call(session, 5000, ReadHeld)
+  |> result.replace_error(Nil)
+}
+
+/// Take these rows out of the session's queue for good and return the ones
+/// it took. A person's input is cancelled, as `cancel_input` would; a row the
+/// running turn already took is left alone.
+pub fn drop_queued(
+  session: Session,
+  ids: List(String),
+) -> Result(List(String), String) {
+  actor_call.try_call(session, 15_000, DropQueued(ids, _))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
+}
+
+/// Put these waiting rows first in the session's queue, in this order; the
+/// rest keep their order after them.
+pub fn arrange_queue(
+  session: Session,
+  ids: List(String),
+) -> Result(Nil, String) {
+  actor_call.try_call(session, 15_000, ArrangeQueue(ids, _))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
 }
 
 pub fn cancel_input(
@@ -2070,10 +2099,10 @@ fn handle(
         }
         _ -> actor.continue(state)
       }
-    // The dispatcher retries letters it cannot see were admitted; one already
+    // The dispatcher retries rows it cannot see were admitted; one already
     // queued or committed here is accepted again without a second copy.
-    Submit(Submission(source: turn.Mail(id, _), ..) as submission, reply) ->
-      // A letter in a turn whose commit is still queued is held too.
+    Submit(Submission(submission_id: Some(id), ..) as submission, reply) ->
+      // A row in a turn whose commit is still queued is held too.
       case
         turn.holds_letter(
           list.append(state.steering, state.active_submissions),
@@ -2086,6 +2115,20 @@ fn handle(
         False, True -> admit(state, submission, reply)
       }
     Submit(submission, reply) -> admit(state, submission, reply)
+    ReadHeld(reply) ->
+      answer(
+        state,
+        reply,
+        turn.letters(list.append(state.steering, state.active_submissions)),
+      )
+    DropQueued(ids, reply) -> {
+      let #(state, dropped) = drop_queued_in(state, ids)
+      answer(state, reply, dropped)
+    }
+    ArrangeQueue(ids, reply) -> {
+      let #(state, arranged) = arrange_queue_in(state, ids)
+      answer(state, reply, arranged)
+    }
     ReadCommands(reply) -> {
       let host = state.host
       let id = state.info.id
@@ -3643,25 +3686,52 @@ fn command_op(
     command.Submit(display, text, client) ->
       submitted(
         session,
-        Submission(display, text, client, turn.Chat, [], None, None, None, []),
+        host,
+        id,
+        "command",
+        Submission(
+          display,
+          text,
+          client,
+          turn.Chat,
+          [],
+          Some(mail.new_id()),
+          None,
+          None,
+          [],
+        ),
         "submitted",
       )
     command.Note(origin, display, text) ->
       submitted(
         session,
+        host,
+        id,
+        origin,
         Submission(
           display,
           text,
           "",
           turn.Note(origin),
           [],
-          None,
+          Some(mail.new_id()),
           None,
           None,
           [],
         ),
         "queued",
       )
+    command.QueueRead(limit, project) ->
+      inbox.items(runtime.ledger(host), id, limit)
+      |> result.map(fn(read) { project(read.0, read.1) })
+    command.QueueDrop(ids) ->
+      drop_queued(session, ids)
+      |> result.map(fn(dropped) {
+        json.object([#("dropped", json.array(dropped, json.string))])
+      })
+    command.QueueArrange(ids) ->
+      arrange_queue(session, ids)
+      |> result.replace(json.object([#("arranged", json.bool(True))]))
     command.KernelReport ->
       capture(session)
       |> result.map(fn(captured) {
@@ -3709,16 +3779,24 @@ fn command_op(
   }
 }
 
-/// One command-routed submission: admitted like any other, reported as
-/// `{"<key>": true}` when it lands.
+/// One command-routed submission: stored in the inbox and handed over like
+/// any other, reported as `{"<key>": true}` once it is stored.
 fn submitted(
   session: Session,
+  host: runtime.Runtime,
+  id: String,
+  sender_name: String,
   submission: Submission,
   key: String,
 ) -> Result(json.Json, String) {
-  actor.call(session, 10_000, Submit(submission, _))
-  |> result.map_error(submission_error)
-  |> result.replace(json.object([#(key, json.bool(True))]))
+  use stored <- result.try(inbox.post(
+    runtime.ledger(host),
+    id,
+    sender_name,
+    submission,
+  ))
+  hand_over(session, stored)
+  Ok(json.object([#(key, json.bool(True))]))
 }
 
 /// `{"reloaded": [catalog, ..], "failed": {catalog: error, ..}}`.
@@ -4446,12 +4524,14 @@ fn family_closed(state: State) -> Result(Bool, String) {
 /// Whether a queued submission is one a closed agent must not start: a
 /// durable agent letter, or a background job's wake.
 fn waiting_mail(submissions: List(Submission)) -> Bool {
-  list.any(submissions, fn(submission) {
-    case submission.source {
-      turn.Mail(..) | turn.JobWake -> True
-      _ -> False
-    }
-  })
+  list.any(submissions, is_letter)
+}
+
+fn is_letter(submission: Submission) -> Bool {
+  case submission.source {
+    turn.Mail(..) | turn.JobWake -> True
+    _ -> False
+  }
 }
 
 /// Drop queued work after close, before a parked kernel can start it.
@@ -5716,22 +5796,12 @@ fn start_in_workspace(state: State) -> State {
   }
 }
 
-/// Deliver one job wake as an ordinary submission. Runs in the kernel's route
-/// process, so it waits with its own deadline instead of `actor.call`, whose
-/// timeout would crash the route: an owner too occupied to answer is busy and
-/// the kernel retries; only a stopped owner is unavailable.
-fn wake(session: Session, submission: Submission) -> wake.Outcome {
-  case owner_alive(session) {
-    False -> wake.Unavailable("session stopped")
-    True -> {
-      let reply = process.new_subject()
-      process.send(session, Submit(submission, reply))
-      case process.receive(reply, 10_000) {
-        Ok(Ok(_)) -> wake.Delivered
-        Ok(Error(Busy)) | Error(Nil) -> wake.Busy
-        Ok(Error(error)) -> wake.Unavailable(submission_error(error))
-      }
-    }
+/// Offer a stored row to its session. A row it did not take stays in the
+/// inbox, and the dispatcher offers it again.
+fn hand_over(session: Session, submission: Submission) -> Nil {
+  case call_submit(session, submission) {
+    Ok(_) -> Nil
+    Error(_) -> mail.waiting()
   }
 }
 
@@ -6111,7 +6181,7 @@ pub fn continuation(client: String, operation_id: String) -> Submission {
     client,
     turn.Continue,
     [],
-    None,
+    Some(operation_id),
     Some(operation_id),
     None,
     [],
@@ -6159,7 +6229,7 @@ fn admit_operation(
               Some(operations.Rejection(
                 429,
                 "queue_full",
-                "the session input queue is full",
+                "the session's inbox is full",
               ))
             _ ->
               Some(operations.Rejection(
@@ -6187,10 +6257,17 @@ fn admit_operation(
         }
         None -> {
           let self = state.self
+          let session = state.info.id
           operations.admit_pending_then(
             db,
             operation,
-            session_submission.encode(submission),
+            fn(db) {
+              case inbox.insert(db, session, "you", submission) {
+                Ok(True) -> Ok(Nil)
+                Ok(False) -> Error("queue_full")
+                Error(error) -> Error(error)
+              }
+            },
             202,
             "",
             fn(result) {
@@ -6280,9 +6357,14 @@ fn interrupt_waiting(
 }
 
 /// Cancels the running turn, or the one waiting for the kernel, and drops
-/// what was queued behind it; the Bool says whether there was any.
+/// what was queued behind it; the Bool says whether there was any. Stored
+/// rows other than a person's inputs still wait in the inbox, and the
+/// dispatcher offers them again; what only rides along stays queued.
 fn stop_waiting(state: State) -> #(State, Bool) {
-  let waiting = state.steering != [] || waiting_turn(state)
+  let waiting =
+    list.any(state.steering, fn(s) { !turn.rides_along(s) })
+    || waiting_turn(state)
+  let kept = list.filter(state.steering, turn.rides_along)
   case interruptible_run(state), waiting {
     None, True -> {
       let state =
@@ -6291,7 +6373,7 @@ fn stop_waiting(state: State) -> #(State, Bool) {
       #(
         session_state.State(
           ..state,
-          steering: [],
+          steering: kept,
           // A finishing run still reports its inputs when its end lands.
           active_submissions: case state.finishing {
             True -> state.active_submissions
@@ -6320,7 +6402,7 @@ fn stop_waiting(state: State) -> #(State, Bool) {
       #(
         session_state.State(
           ..clear_tool_progress(refuse_acquires(state)),
-          steering: [],
+          steering: kept,
           blocked_until: 0,
           activity: cancel_turn(state),
         )
@@ -6504,6 +6586,72 @@ fn forget_recomputed_context(state: State) -> State {
   case state.kernel {
     None -> session_state.State(..state, context: session_state.unprepared())
     Some(_) -> state
+  }
+}
+
+/// Rows waiting in the inbox that this session never took are dropped there
+/// too; those its running turn took are not. A dropped row with a receipt is
+/// cancelled, and its clients hear so.
+fn drop_queued_in(
+  state: State,
+  ids: List(String),
+) -> #(State, Result(List(String), String)) {
+  let ledger = runtime.ledger(state.host)
+  let taken = turn.letters(state.active_submissions)
+  let dropped = {
+    use waiting <- result.try(mail.still_waiting(
+      ledger,
+      state.info.id,
+      list.filter(ids, fn(id) { !list.contains(taken, id) }),
+    ))
+    use _ <- result.try(operations.cancel_inputs(ledger, state.info.id, waiting))
+    use _ <- result.map(
+      store.query(ledger, mail.drop_in(_, state.info.id, waiting)),
+    )
+    waiting
+  }
+  case dropped {
+    Error(error) -> #(state, Error(error))
+    Ok(dropped) -> #(
+      session_state.State(
+        ..state,
+        steering: list.filter(state.steering, fn(submission) {
+          !list.any(turn.letters([submission]), list.contains(dropped, _))
+        }),
+      )
+        |> session_submission.refresh_ids(dropped)
+        |> withdraw_empty_queue_boot
+        |> session_state.announce,
+      Ok(dropped),
+    )
+  }
+}
+
+fn arrange_queue_in(
+  state: State,
+  ids: List(String),
+) -> #(State, Result(Nil, String)) {
+  let first =
+    list.filter_map(ids, fn(id) {
+      list.find(state.steering, fn(submission) {
+        turn.letters([submission]) == [id]
+      })
+    })
+  let steering =
+    list.append(
+      first,
+      list.filter(state.steering, fn(submission) {
+        !list.contains(first, submission)
+      }),
+    )
+  let ledger = runtime.ledger(state.host)
+  case store.query(ledger, mail.arrange_in(_, state.info.id, ids)) {
+    Error(error) -> #(state, Error(error))
+    Ok(_) -> #(
+      session_state.State(..state, steering: steering)
+        |> session_state.announce,
+      Ok(Nil),
+    )
   }
 }
 

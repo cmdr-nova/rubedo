@@ -2049,6 +2049,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/mail/sessions/{session_id}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what waits in the session's inbox and the queue page
+         * @description Every input the session has not read yet, in the order it will read them, the first 200 shown. Reading never loads the session's kernel.
+         */
+        get: operations["readQueue"];
+        put?: never;
+        post?: never;
+        /**
+         * Drop everything waiting in the session's inbox
+         * @description A person's waiting input is cancelled, as cancelling the input would. What the running turn already took stays with it.
+         */
+        delete: operations["clearQueue"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/mail/sessions/{session_id}/queue/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put waiting inputs first, in the order given
+         * @description The listed inputs move to the front in this order; the rest keep their order after them. Ids that no longer wait are skipped.
+         */
+        put: operations["arrangeQueue"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/mail/sessions/{session_id}/queue/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take one input out of the session's queue
+         * @description A person's input is cancelled, as cancelling the input would. Fails with 404 `queue_item_not_found` when nothing with that id waits, including an input the running turn already took.
+         */
+        delete: operations["dropQueued"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/mail/sessions/{session_id}/queue/{item_id}/first": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move one waiting input to the front of the queue */
+        post: operations["moveQueuedFirst"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2266,7 +2347,7 @@ export interface components {
          *       "type": "about:blank",
          *       "title": "Queue full",
          *       "status": 429,
-         *       "detail": "This session already has 32 waiting inputs.",
+         *       "detail": "the session's inbox is full",
          *       "code": "queue_full",
          *       "decision": {
          *         "kind": "input",
@@ -2280,7 +2361,7 @@ export interface components {
          *             "type": "about:blank",
          *             "title": "Queue full",
          *             "status": 429,
-         *             "detail": "This session already has 32 waiting inputs.",
+         *             "detail": "the session's inbox is full",
          *             "code": "queue_full"
          *           },
          *           "accepted_at": null,
@@ -3436,6 +3517,63 @@ export interface components {
             availability: {
                 [key: string]: boolean;
             };
+        };
+        /**
+         * @example {
+         *       "items": [],
+         *       "total": 0,
+         *       "limit": 1000,
+         *       "page": {
+         *         "title": "queue",
+         *         "empty_state": "nothing is waiting",
+         *         "rows": [],
+         *         "glance": null,
+         *         "actions": [],
+         *         "summary": "0 inputs waiting"
+         *       }
+         *     }
+         */
+        QueueCollection: {
+            items: components["schemas"]["QueueItem"][];
+            total: components["schemas"]["Counter"];
+            limit: components["schemas"]["Counter"];
+            page: components["schemas"]["PageDescriptor"];
+        };
+        /** @description One input waiting in a session's inbox. */
+        QueueItem: {
+            id: components["schemas"]["ID"];
+            /** @enum {string} */
+            kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event_tool" | "event_turn" | "event_next" | "chat" | "continue" | "acp";
+            /** @description Who submitted it, as the transcript names the source. */
+            source: string;
+            from: string;
+            sender_session_id: components["schemas"]["ID"] | null;
+            /**
+             * @description `steer` joins a running turn at its next step, `wait` waits for the turn to end, `alone` takes a turn of its own, and `next_turn` rides with the next turn without starting one.
+             * @enum {string}
+             */
+            delivery: "steer" | "wait" | "alone" | "next_turn";
+            text: string;
+            text_truncated: boolean;
+            images: components["schemas"]["QueueImage"][];
+            files: components["schemas"]["QueueFile"][];
+            created_at: components["schemas"]["Timestamp"];
+            position: components["schemas"]["Counter"];
+            attempts: components["schemas"]["Counter"];
+            last_error: string | null;
+        };
+        QueueImage: {
+            mime_type: string;
+            width: components["schemas"]["Counter"];
+            height: components["schemas"]["Counter"];
+            bytes: components["schemas"]["Counter"];
+        };
+        QueueFile: {
+            name: string;
+            bytes: components["schemas"]["Counter"];
+        };
+        QueueOrder: {
+            ids: components["schemas"]["ID"][];
         };
         /**
          * @example {
@@ -11218,6 +11356,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobStop"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    readQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueCollection"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    clearQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The queue after the drop. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueCollection"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    arrangeQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueueOrder"];
+            };
+        };
+        responses: {
+            /** @description The queue in its new order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueCollection"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    dropQueued: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                item_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The queue after the drop. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueCollection"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    moveQueuedFirst: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                item_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The queue in its new order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueCollection"];
                 };
             };
             400: components["responses"]["Problem400"];

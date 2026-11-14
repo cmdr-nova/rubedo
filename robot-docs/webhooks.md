@@ -18,8 +18,8 @@ defaults the header to `x-albedo-signature` and the prefix to `sha256=`. The
 
 [`accept`](../src/albedo/harness/extensions/webhooks/ledger.gleam) checks the
 signature and rejects bodies over 64 KiB. The ledger stores an accepted delivery
-and its inbox letter together. The letter contains a bounded preview.
-`webhooks.delivery(id)` reads the stored payload for the session. The
+and its [inbox](inbox.md) letter together. The letter contains a bounded
+preview. `webhooks.delivery(id)` reads the stored payload for the session. The
 [service](../src/albedo/harness/extensions/webhooks/service.gleam) returns a
 delivery ID for an accepted request and reports invalid signatures as an error.
 Delivery can fail, including when the inbox cannot accept the letter.
@@ -41,4 +41,5 @@ enforces the session and permission checks.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Discord](discord.md)
+- [Inbox](inbox.md)
 - [Durable operation admission](operations.md)

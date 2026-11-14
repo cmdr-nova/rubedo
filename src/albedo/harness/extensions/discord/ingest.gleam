@@ -515,7 +515,7 @@ fn store_event_letter(
           body,
           clock.system_ms(),
         )
-      use stored <- result.try(mail.insert(connection, letter, mail_value.Inbox))
+      use stored <- result.try(mail.insert(connection, letter))
       case stored {
         True -> Ok(Some(letter))
         False -> Ok(None)

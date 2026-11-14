@@ -2661,7 +2661,7 @@ paths:
                     type: about:blank
                     title: Queue full
                     status: 429
-                    detail: This session already has 32 waiting inputs.
+                    detail: the session's inbox is full
                     code: queue_full
                     decision:
                       kind: input
@@ -2675,7 +2675,7 @@ paths:
                           type: about:blank
                           title: Queue full
                           status: 429
-                          detail: This session already has 32 waiting inputs.
+                          detail: the session's inbox is full
                           code: queue_full
                         accepted_at: null
                         acceptance_order: null
@@ -7122,6 +7122,217 @@ paths:
             schema:
               type: object
               additionalProperties: false
+  /extensions/mail/sessions/{session_id}/queue:
+    get:
+      operationId: readQueue
+      summary: Read what waits in the session's inbox and the queue page
+      description:
+        Every input the session has not read yet, in the order it will read
+        them, the first 200 shown. Reading never loads the session's kernel.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: The queue.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCollection'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    delete:
+      operationId: clearQueue
+      summary: Drop everything waiting in the session's inbox
+      description:
+        A person's waiting input is cancelled, as cancelling the input would.
+        What the running turn already took stays with it.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: The queue after the drop.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCollection'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+  /extensions/mail/sessions/{session_id}/queue/order:
+    put:
+      operationId: arrangeQueue
+      summary: Put waiting inputs first, in the order given
+      description:
+        The listed inputs move to the front in this order; the rest keep their
+        order after them. Ids that no longer wait are skipped.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: The queue in its new order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCollection'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueOrder'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+  /extensions/mail/sessions/{session_id}/queue/{item_id}:
+    delete:
+      operationId: dropQueued
+      summary: Take one input out of the session's queue
+      description:
+        A person's input is cancelled, as cancelling the input would. Fails with
+        404 `queue_item_not_found` when nothing with that id waits, including an
+        input the running turn already took.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: The queue after the drop.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCollection'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+  /extensions/mail/sessions/{session_id}/queue/{item_id}/first:
+    post:
+      operationId: moveQueuedFirst
+      summary: Move one waiting input to the front of the queue
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: The queue in its new order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueCollection'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
 components:
   securitySchemes:
     DaemonBearer:
@@ -7809,7 +8020,7 @@ components:
         - type: about:blank
           title: Queue full
           status: 429
-          detail: This session already has 32 waiting inputs.
+          detail: the session's inbox is full
           code: queue_full
           decision:
             kind: input
@@ -7823,7 +8034,7 @@ components:
                 type: about:blank
                 title: Queue full
                 status: 429
-                detail: This session already has 32 waiting inputs.
+                detail: the session's inbox is full
                 code: queue_full
               accepted_at: null
               acceptance_order: null
@@ -10651,6 +10862,150 @@ components:
           quarantine,
           availability,
         ]
+      additionalProperties: false
+    QueueCollection:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueItem'
+          maxItems: 200
+        total:
+          $ref: '#/components/schemas/Counter'
+        limit:
+          $ref: '#/components/schemas/Counter'
+        page:
+          $ref: '#/components/schemas/PageDescriptor'
+      required: [items, total, limit, page]
+      additionalProperties: false
+      examples:
+        - items: []
+          total: 0
+          limit: 1000
+          page:
+            title: queue
+            empty_state: nothing is waiting
+            rows: []
+            glance: null
+            actions: []
+            summary: 0 inputs waiting
+    QueueItem:
+      type: object
+      description: One input waiting in a session's inbox.
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        kind:
+          type: string
+          enum:
+            [
+              task,
+              request,
+              message,
+              result,
+              unreviewed,
+              webhook,
+              event_tool,
+              event_turn,
+              event_next,
+              chat,
+              continue,
+              acp,
+            ]
+        source:
+          type: string
+          maxLength: 256
+          description: Who submitted it, as the transcript names the source.
+        from:
+          type: string
+          maxLength: 4096
+        sender_session_id:
+          anyOf:
+            - $ref: '#/components/schemas/ID'
+            - type: 'null'
+        delivery:
+          type: string
+          enum: [steer, wait, alone, next_turn]
+          description:
+            '`steer` joins a running turn at its next step, `wait` waits for the
+            turn to end, `alone` takes a turn of its own, and `next_turn` rides
+            with the next turn without starting one.'
+        text:
+          type: string
+          maxLength: 2000
+        text_truncated:
+          type: boolean
+        images:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueImage'
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueFile'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        position:
+          $ref: '#/components/schemas/Counter'
+        attempts:
+          $ref: '#/components/schemas/Counter'
+        last_error:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: 'null'
+      required:
+        [
+          id,
+          kind,
+          source,
+          from,
+          sender_session_id,
+          delivery,
+          text,
+          text_truncated,
+          images,
+          files,
+          created_at,
+          position,
+          attempts,
+          last_error,
+        ]
+      additionalProperties: false
+    QueueImage:
+      type: object
+      properties:
+        mime_type:
+          type: string
+          maxLength: 256
+        width:
+          $ref: '#/components/schemas/Counter'
+        height:
+          $ref: '#/components/schemas/Counter'
+        bytes:
+          $ref: '#/components/schemas/Counter'
+      required: [mime_type, width, height, bytes]
+      additionalProperties: false
+    QueueFile:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 4096
+        bytes:
+          $ref: '#/components/schemas/Counter'
+      required: [name, bytes]
+      additionalProperties: false
+    QueueOrder:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/ID'
+          maxItems: 1000
+      required: [ids]
       additionalProperties: false
     JobCollection:
       type: object

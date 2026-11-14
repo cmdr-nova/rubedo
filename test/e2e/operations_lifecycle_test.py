@@ -70,7 +70,7 @@ class OperationLifecycleTests(InputScenario):
         intent = {"kind": "message", "text": "durable input"}
         with self.database() as database:
             database.execute(
-                "CREATE TRIGGER fail_admission BEFORE INSERT ON pending_inputs BEGIN SELECT RAISE(ABORT,'fixture'); END"
+                "CREATE TRIGGER fail_admission BEFORE INSERT ON mail WHEN NEW.kind='chat' BEGIN SELECT RAISE(ABORT,'fixture'); END"
             )
         with self.assertRaises(urllib.error.HTTPError):
             self.put_input(session, input_id, intent)
@@ -123,7 +123,7 @@ class OperationLifecycleTests(InputScenario):
         with self.database() as database:
             self.assertEqual(
                 database.execute(
-                    "SELECT count(*) FROM pending_inputs WHERE operation_id=?",
+                    "SELECT count(*) FROM mail WHERE id=? AND delivered_at IS NULL AND dropped_at IS NULL",
                     (input_id,),
                 ).fetchone()[0],
                 1,
@@ -200,7 +200,7 @@ class OperationLifecycleTests(InputScenario):
                         ("transcript", "payload"),
                         ("submission_events", "payload"),
                         ("continuation_markers", "payload"),
-                        ("pending_inputs", "payload"),
+                        ("mail", "payload"),
                         ("operations", "response"),
                     )
                 )
@@ -334,7 +334,7 @@ class OperationLifecycleTests(InputScenario):
         with self.database() as database:
             self.assertEqual(
                 database.execute(
-                    "SELECT count(*) FROM pending_inputs WHERE operation_id=?",
+                    "SELECT count(*) FROM mail WHERE id=? AND delivered_at IS NULL AND dropped_at IS NULL",
                     (input_id,),
                 ).fetchone()[0],
                 0,

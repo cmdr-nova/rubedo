@@ -161,7 +161,7 @@ fn move_inbox(connection: sqlight.Connection) -> Result(Nil, String) {
     delivery_decoder(),
   ))
   list.try_each(waiting, fn(delivery) {
-    mail.insert(connection, letter(delivery), mail_value.Inbox)
+    mail.insert(connection, letter(delivery))
     |> result.replace(Nil)
   })
 }
@@ -291,7 +291,7 @@ pub fn last_failure(
   store.snapshot(db, fn(connection) {
     query(
       connection,
-      "SELECT m.last_error FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.session=? AND d.hook=? AND m.delivered_at IS NULL AND m.last_error IS NOT NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 1",
+      "SELECT m.last_error FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.session=? AND d.hook=? AND m.delivered_at IS NULL AND m.dropped_at IS NULL AND m.last_error IS NOT NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 1",
       [sqlight.text(session), sqlight.text(id)],
       decode.field(0, decode.string, decode.success),
     )
@@ -307,7 +307,7 @@ pub fn pending_count(
   store.snapshot(db, fn(connection) {
     query(
       connection,
-      "SELECT count(*) FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.session=? AND d.hook=? AND m.delivered_at IS NULL",
+      "SELECT count(*) FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.session=? AND d.hook=? AND m.delivered_at IS NULL AND m.dropped_at IS NULL",
       [sqlight.text(session), sqlight.text(id)],
       decode.field(0, decode.int, decode.success),
     )
@@ -618,7 +618,7 @@ pub fn list_page(
       _,
       "SELECT "
         <> columns
-        <> ",(SELECT count(*) FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.hook=webhook_hooks.id AND m.delivered_at IS NULL),(SELECT m.last_error FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.hook=webhook_hooks.id AND m.delivered_at IS NULL AND m.last_error IS NOT NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 1)"
+        <> ",(SELECT count(*) FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.hook=webhook_hooks.id AND m.delivered_at IS NULL AND m.dropped_at IS NULL),(SELECT m.last_error FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.hook=webhook_hooks.id AND m.delivered_at IS NULL AND m.dropped_at IS NULL AND m.last_error IS NOT NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 1)"
         <> " FROM webhook_hooks WHERE (? IS NULL OR session=?) AND id>? ORDER BY id LIMIT ?",
       [
         sqlight.nullable(sqlight.text, session),
@@ -1073,7 +1073,7 @@ fn enqueue(
     case inserted {
       [] -> Ok([])
       _ ->
-        case mail.insert(connection, letter(delivery), mail_value.Inbox) {
+        case mail.insert(connection, letter(delivery)) {
           Ok(True) -> Ok(inserted)
           Ok(False) -> Error(Overloaded)
           Error(message) -> Error(Storage(message))

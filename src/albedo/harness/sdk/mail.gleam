@@ -8,6 +8,9 @@ import albedo/harness/sdk/letter
 import gleam/json
 import sqlight
 
+/// Rows one recipient's inbox holds waiting.
+pub const pending_limit = mail.pending_limit
+
 /// Create or upgrade the daemon-owned mail tables during installation.
 /// Database errors propagate.
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
@@ -21,9 +24,8 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
 pub fn insert(
   connection: sqlight.Connection,
   letter: letter.Letter,
-  owner: letter.DeliveryOwner,
 ) -> Result(Bool, String) {
-  mail.insert(connection, letter, owner)
+  mail.insert(connection, letter)
 }
 
 /// List senders whose delivered requests this recipient has not answered.

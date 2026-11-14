@@ -204,6 +204,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     announced_status: None,
     announced_kernel: None,
     announced_glances: None,
+    announced_queue: [],
     glances_due: Nil,
     kernel_changed: Nil,
     glance_timer: None,
@@ -335,7 +336,12 @@ pub fn queued_empty_history_revalidates_native_output_at_apply_time_test() -> Ni
   selection |> should.equal(None)
   saved(unloaded) |> should.equal(before)
   history(unloaded) |> should.equal(rows)
-  let assert Ok(letters) = mail.pending(runtime.ledger(state.host), 10)
+  let assert Ok(recipients) = mail.recipients(runtime.ledger(state.host))
+  let letters =
+    list.flat_map(recipients, fn(recipient) {
+      let assert Ok(rows) = mail.queued(runtime.ledger(state.host), recipient)
+      list.map(rows, fn(row) { row.letter })
+    })
   list.length(letters) |> should.equal(2)
   list.each(letters, fn(letter) {
     string.contains(letter.body, refused) |> should.be_true

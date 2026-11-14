@@ -317,11 +317,15 @@ recorded. Acceptance means safe storage. Commitment means transcript
 consumption. Neither means that the assistant answered or a tool effect ran
 exactly once.
 
-There are at most 32 waiting inputs per session. A duplicate consumes no slot.
-Consumption commits transcript rows, images, input delivery state, turn
-membership, and pending removal in one store transaction. Failure leaves the
-input pending. Preparation failure exposes a safe blocking reason. It cannot
-install a successful delivery state. Waiting accepted inputs survive restart.
+A waiting input is a row in the session's inbox, beside letters, events, and
+completion notices. The inbox holds at most 1000 waiting rows per session; an
+input that finds it full is rejected with `429 queue_full`. A duplicate consumes
+no slot. Consumption commits transcript rows, images, input delivery state, turn
+membership, and the inbox row's delivery in one store transaction. Failure
+leaves the input pending. Preparation failure exposes a safe blocking reason. It
+cannot install a successful delivery state. Waiting accepted inputs survive
+restart. People see, reorder, and drop what waits through the queue page; see
+[the inbox](../robot-docs/inbox.md).
 
 Known pending identities and inputs belonging to an unfinished turn never
 expire. An input becomes terminal only when delivery and its associated turn are
