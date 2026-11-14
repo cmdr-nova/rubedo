@@ -89,6 +89,12 @@ before returning. Cleanup can finish after that deadline while workers are being
 stopped. This budget does not replace the separate send, first-event, or
 response-body budgets.
 
+Every provider connection is marked DSCP CS1 (bulk) after it connects, `tos` on
+IPv4 and `tclass` on IPv6, so routers that queue by DSCP and Wi-Fi's background
+access category send games and calls ahead of large request uploads. A platform
+that refuses the option leaves the connection unmarked. See `mark_bulk` in the
+[native adapter](../src/albedo/openai_api/albedo_connect.erl).
+
 Keep socket ownership and process cleanup in the
 [native adapter](../src/albedo/openai_api/albedo_connect.erl), and connection
 selection policy in the coordinator. Attempts must not send HTTP requests. Only

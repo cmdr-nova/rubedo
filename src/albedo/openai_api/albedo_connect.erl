@@ -226,16 +226,32 @@ dial({endpoint, Transport, Host, Port}, Family, Options, TlsOptions, Deadline) -
             {error, timeout};
         Timeout ->
             case gen_tcp:connect(Address, Port, [NativeFamily | Options], Timeout) of
-                {ok, Tcp} when Transport =:= tcp -> {ok, {tcp, Tcp}};
                 {ok, Tcp} ->
-                    case upgrade(Tcp, Address, TlsOptions, Deadline) of
-                        {error, Reason} -> {error, {tls_failure, Reason}};
-                        Success -> Success
+                    mark_bulk(Tcp, NativeFamily),
+                    case Transport of
+                        tcp ->
+                            {ok, {tcp, Tcp}};
+                        tls ->
+                            case upgrade(Tcp, Address, TlsOptions, Deadline) of
+                                {error, Reason} -> {error, {tls_failure, Reason}};
+                                Success -> Success
+                            end
                     end;
                 {error, _} = Error ->
                     Error
             end
     end.
+
+%% Marks the connection DSCP CS1 (bulk), so routers that queue by DSCP and
+%% Wi-Fi's background access category send games and calls ahead of a
+%% multi-megabyte request upload. A platform that refuses the option leaves the
+%% connection unmarked.
+mark_bulk(Tcp, inet) ->
+    _ = inet:setopts(Tcp, [{tos, 32}]),
+    ok;
+mark_bulk(Tcp, inet6) ->
+    _ = inet:setopts(Tcp, [{tclass, 32}]),
+    ok.
 
 upgrade(Tcp, Address, TlsOptions, Deadline) ->
     Options =
