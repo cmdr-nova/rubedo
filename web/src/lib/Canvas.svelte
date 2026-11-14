@@ -639,7 +639,7 @@
         targetNode && dropped(event, targetNode.id)}
     >
       {#if prefs.dots}
-        <Dots gap={36} size={3} />
+        <Dots gap={36} size={1} />
       {/if}
       {#if canvas.map}
         <MiniMap

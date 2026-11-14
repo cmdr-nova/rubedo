@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import { models, profiles, type Model, type Profile } from './api';
   import { shortCount } from './context';
-  import { nextModelEffort } from './modelEffort';
   import {
     compareRank,
     matchFields,
@@ -16,7 +15,7 @@
 
   // Unified provider + model selector with TUI-style fuzzy search across
   // provider names and model ids, character match highlights, ranking within
-  // and across profile groups, and an effort segmented bar in the footer.
+  // and across profile groups, and an optional reasoning control in the footer.
   let {
     profile = $bindable(),
     model = $bindable(),
@@ -29,6 +28,7 @@
     autofocus = false,
     onpick,
     oneffort,
+    showReasoning = true,
   }: {
     profile: string | null;
     model: string | null;
@@ -48,8 +48,9 @@
       effort: string | null,
       cyberAccess: string | null,
     ) => void;
-    /** Called when an effort pill in the footer is clicked. */
+    /** Called when reasoning changes from the footer. */
     oneffort?: (effort: string) => void;
+    showReasoning?: boolean;
   } = $props();
 
   let all = $state<Profile[]>([]);
@@ -87,7 +88,7 @@
           if (def) {
             profile = def.id;
             model ??= def.model ?? loaded[def.id]?.[0]?.id ?? null;
-            effort ??= def.effort;
+            effort ??= 'inherit';
           }
         } else if (!model && loaded[profile]?.[0]) {
           model = loaded[profile][0].id;
@@ -138,15 +139,21 @@
     words: string[],
     pId: string,
     mId: string,
+    label: string,
     blue: boolean,
   ): { rank: MatchRank; hits: number[] } | null {
-    const res = matchFields(words, blue ? `${mId} Daybreak Blue` : mId, pId);
+    const res = matchFields(
+      words,
+      blue ? `${label} Daybreak Blue` : label,
+      mId,
+      pId,
+    );
     if (!res) return null;
     const whole = words.join('');
     if (whole && whole === searchKey(pId + mId)) {
       res.rank[0] = 1;
     }
-    return { ...res, hits: res.hits.filter((index) => index < mId.length) };
+    return { ...res, hits: res.hits.filter((index) => index < label.length) };
   }
 
   const groups = $derived.by(() => {
@@ -181,6 +188,7 @@
             words,
             p.id,
             m.id,
+            m.label || m.id,
             blue || m.cyber_access?.status === 'unknown',
           );
           if (matched)
@@ -228,25 +236,11 @@
   );
   const efforts = $derived(activeModelRecord?.efforts ?? []);
 
-  function nextEffortFor(pId: string, m: Model): string | null {
-    // Synthetic default/current rows have no metadata, unlike catalog rows
-    // whose empty effort list explicitly means no supported effort.
-    const known = byProfile[pId]?.find((item) => item.id === m.id);
-    return nextModelEffort(
-      known ? known.efforts.map((e) => e.id) : null,
-      effort,
-      all.find((p) => p.id === pId)?.effort ?? null,
-      pId === profile,
-    );
-  }
-
   function selectRow(pId: string, m: Model, blue: boolean) {
-    const nextEff = nextEffortFor(pId, m);
     profile = pId;
     model = m.id;
-    effort = nextEff;
     cyberAccess = blue ? 'daybreak_blue' : null;
-    onpick?.(pId, m.id, nextEff, cyberAccess);
+    onpick?.(pId, m.id, effort, cyberAccess);
   }
 
   function selectEffort(nextEff: string) {
@@ -285,7 +279,7 @@
   ariaLabel="models"
   {autofocus}
   onkeydown={keydown}
-  foot={!loading && efforts.length ? effortFoot : undefined}
+  foot={showReasoning && !loading && model ? effortFoot : undefined}
 >
   {#if loading}
     <div class="loading" role="status">
@@ -321,18 +315,19 @@
           class:selected={isSelected}
           class:highlighted={item.flatIndex === highlighted &&
             (keyed || query.trim().length > 0)}
+          title={item.model.id}
           aria-selected={isSelected}
           onpointerenter={() => (highlighted = item.flatIndex)}
           onclick={() => selectRow(item.profile, item.model, item.blue)}
         >
           <span class="name">
             <span class="id">
-              {#each splitSegments(item.model.id, item.hits) as seg}
+              {#each splitSegments(item.model.label || item.model.id, item.hits) as seg}
                 {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
               {/each}
             </span>
-            <span class="tag" class:blue={item.blue}
-              >{item.blue ? 'Daybreak Blue' : 'Standard'}</span
+            <span class="tag" class:blue={item.blue} hidden={!item.blue}
+              >{item.blue ? 'Daybreak Blue' : ''}</span
             >
             {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
               <span class="tag unknown">Blue unknown</span>
@@ -346,9 +341,7 @@
           {/if}
           {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
             <span class="availability"
-              >Blue access could not be verified: {item.model.cyber_access
-                .detail ?? 'Catalog metadata is unavailable'}. Standard remains
-              available.</span
+              >Blue access unverified · standard available</span
             >
           {/if}
         </button>
@@ -364,6 +357,10 @@
   <EffortBar
     efforts={efforts.map((o) => o.id)}
     value={effort}
+    defaultEffort={activeModelRecord?.default_effort}
+    defaultEffortSource={activeModelRecord?.default_effort_source}
+    profileEffort={all.find((item) => item.id === profile)?.effort}
+    profileName={profile}
     onpick={selectEffort}
   />
 {/snippet}
@@ -401,7 +398,7 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 6px 10px;
+    padding: 9px 10px;
     color: var(--text);
     font: inherit;
     text-align: left;
@@ -432,8 +429,8 @@
     align-items: center;
     gap: 7px;
     min-width: 0;
-    font-family: var(--mono);
-    font-size: calc(12px * var(--ui-scale));
+    font-family: var(--sans);
+    font-size: calc(13px * var(--ui-scale));
   }
   .row.selected .id {
     font-weight: 600;
@@ -448,6 +445,9 @@
     color: var(--accent);
     font-weight: 650;
     background: none;
+  }
+  .tag[hidden] {
+    display: none;
   }
   .tag {
     flex: none;
@@ -472,8 +472,8 @@
     background: color-mix(in oklab, var(--accent) 14%, transparent);
   }
   .tag.current {
-    color: var(--added);
-    background: color-mix(in oklab, var(--added) 16%, transparent);
+    color: var(--muted);
+    background: none;
   }
   .ctx {
     flex: none;

@@ -98,3 +98,56 @@ export function keepFocus(): () => void {
         before.focus({ preventScroll: true });
     });
 }
+
+/** A word's menu escapes clipping windows but stays attached to that word.
+ * On a phone its CSS supplies the bottom-sheet position instead. */
+export const floating =
+  (anchor: HTMLElement | undefined): Attachment<HTMLElement> =>
+  (pop) => {
+    pop.showPopover();
+    const update = () => {
+      if (!anchor || !pop.isConnected) return;
+      if (matchMedia('(max-width: 760px)').matches) {
+        pop.style.left = pop.style.top = '';
+        return;
+      }
+      const button = anchor.getBoundingClientRect();
+      const menu = pop.getBoundingClientRect();
+      const scale = menu.width / pop.offsetWidth || 1;
+      const left = Math.max(
+        8,
+        Math.min(button.right - menu.width, innerWidth - menu.width - 8),
+      );
+      const above = button.top - menu.height - 4;
+      pop.style.left = `${left / scale}px`;
+      pop.style.top = `${Math.max(8, above >= 8 ? above : button.bottom + 4) / scale}px`;
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(pop);
+    // Canvas pan changes transforms without firing native scroll events.
+    // Track the anchor only while this menu is mounted in the top layer.
+    let frame: number;
+    let previousBounds = '';
+    const followAnchor = () => {
+      const bounds = anchor?.getBoundingClientRect();
+      const key = bounds
+        ? `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`
+        : '';
+      if (key !== previousBounds) {
+        previousBounds = key;
+        update();
+      }
+      frame = requestAnimationFrame(followAnchor);
+    };
+    frame = requestAnimationFrame(followAnchor);
+    queueMicrotask(update);
+    window.addEventListener('resize', update);
+    // A board may pan or zoom while the menu is open.
+    window.addEventListener('scroll', update, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+    };
+  };

@@ -9,7 +9,7 @@
     type ProviderSettings,
     type ProviderSettingsPatch,
   } from '../api';
-  import { nextModelEffort } from '../modelEffort';
+  import { effortChoices, effortName, profileOverride } from '../modelEffort';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import {
@@ -140,18 +140,7 @@
       ?.efforts.map((effort) => effort.id) ?? null;
 
   async function chooseModel(name: string, model: string) {
-    const entry = catalogs[name]?.find((item) => item.id === model);
-    // "default" stays default; an explicit effort moves to the nearest the new model has.
-    const was = profile(name).effort;
-    const effort =
-      entry && was !== null
-        ? nextModelEffort(
-            entry.efforts.map((item) => item.id),
-            was,
-            was,
-            false,
-          )
-        : was;
+    const effort = profile(name).effort;
     await save({ profiles: { [name]: { model, effort } } });
   }
 
@@ -319,6 +308,12 @@
   const keyEndpoint = $derived(
     setups.map(profile).find((p) => p.endpoint)?.endpoint ?? '',
   );
+  function modelDefaultFor(profile: string, model: string): string | null {
+    return (
+      catalogs[profile]?.find((item) => item.id === model)?.default_effort ??
+      null
+    );
+  }
 </script>
 
 <section class="card" class:open aria-label={`Provider ${label}`}>
@@ -458,24 +453,32 @@
                 />{/if}
             </label>
             <label
-              ><span>Effort</span>
+              ><span>Reasoning</span>
               <select
-                value={p.effort ?? ''}
-                disabled={choices !== null && !choices.length}
+                value={profileOverride(p.effort) ??
+                  modelDefaultFor(name, p.model) ??
+                  'inherit'}
                 onchange={(event) =>
                   save({
                     profiles: {
-                      [name]: { effort: event.currentTarget.value || null },
+                      [name]: {
+                        effort:
+                          event.currentTarget.value === 'inherit' ||
+                          event.currentTarget.value ===
+                            modelDefaultFor(name, p.model)
+                            ? null
+                            : event.currentTarget.value,
+                      },
                     },
                   })}
               >
-                <option value="">default</option>
-                {#if p.effort && !(choices ?? []).includes(p.effort)}<option
-                    value={p.effort}>{p.effort}</option
-                  >{/if}
-                {#each choices ?? [] as choice (choice)}<option value={choice}
-                    >{choice}</option
-                  >{/each}
+                {#each effortChoices(choices ?? [], profileOverride(p.effort) ?? 'default', modelDefaultFor(name, p.model)) as level (level)}
+                  <option value={level}
+                    >{level === 'inherit'
+                      ? 'Provider default (level not reported)'
+                      : `${effortName(level)}${level === modelDefaultFor(name, p.model) ? ' · Default' : ''}`}</option
+                  >
+                {/each}
               </select>
             </label>
           </div>

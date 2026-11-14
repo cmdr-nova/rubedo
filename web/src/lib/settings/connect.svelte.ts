@@ -147,10 +147,5 @@ export class ConnectFlow {
 
   chooseModel(id: string) {
     this.pick.model = id;
-    const efforts =
-      this.list
-        ?.find((model) => model.id === id)
-        ?.efforts.map((effort) => effort.id) ?? [];
-    this.pick.effort = efforts.includes('high') ? 'high' : '';
   }
 }

@@ -301,7 +301,7 @@
     cursor: grabbing;
   }
   .selected h2 {
-    color: var(--text);
+    color: var(--accent);
   }
   h2 {
     flex: 1 1 80px;

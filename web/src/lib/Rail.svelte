@@ -491,9 +491,6 @@
   /* Every other row a step down from the rail, as the phone's list steps
      from its ground, starting again in each section. Hover lays a step over
      a row's own tone, so it never reads as a stripe. */
-  .rows > .row:nth-child(odd) {
-    background-color: var(--rail-stripe);
-  }
   .row:hover {
     background-image: linear-gradient(var(--selected), var(--selected));
   }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { effortChoices, effortName } from '../modelEffort';
   import type {
     LoginProvider,
     ProviderSettings,
@@ -109,6 +110,10 @@
     flow.busy = false;
     if (ok) onclose();
   }
+  const modelDefault = $derived(
+    flow.list?.find((model) => model.id === flow.pick.model)?.default_effort ??
+      null,
+  );
 </script>
 
 <section class="connect" aria-label="Connect a provider">
@@ -242,13 +247,23 @@
             />{/if}
         </label>
         <label
-          ><span>Effort</span>
-          <select bind:value={flow.pick.effort} disabled={!efforts.length}
-            ><option value="">default</option
-            >{#each efforts as effort (effort)}<option value={effort}
-                >{effort}</option
-              >{/each}</select
+          ><span>Reasoning</span>
+          <select
+            value={flow.pick.effort || modelDefault || 'inherit'}
+            onchange={(event) => {
+              const level = event.currentTarget.value;
+              flow.pick.effort =
+                level === 'inherit' || level === modelDefault ? '' : level;
+            }}
           >
+            {#each effortChoices(efforts, flow.pick.effort || 'default', modelDefault) as level (level)}
+              <option value={level}
+                >{level === 'inherit'
+                  ? 'Provider default (level not reported)'
+                  : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}</option
+              >
+            {/each}
+          </select>
         </label>
       </div>
       <label

@@ -2,6 +2,21 @@
 // daemon with its token by `albedo web` (or by Vite in development).
 
 import type { components } from './api.gen';
+type SettingsRevisionObserver = (group: string, etag: string) => void;
+const settingsRevisionObservers = new Set<SettingsRevisionObserver>();
+
+export function observeSettingsRevisions(
+  observer: SettingsRevisionObserver,
+): () => void {
+  settingsRevisionObservers.add(observer);
+  return () => {
+    settingsRevisionObservers.delete(observer);
+  };
+}
+
+function reportSettingsRevision(group: string, etag: string): void {
+  for (const observer of settingsRevisionObservers) observer(group, etag);
+}
 
 export type Phase = components['schemas']['SessionStatus']['phase'];
 export type CompactionProgress = components['schemas']['CompactionProgress'];
@@ -1441,10 +1456,10 @@ export async function readSettingsGroup<T>(
     { signal, headers: { accept: 'application/json' } },
   );
   if (!response.ok) throw await failure(response);
-  return {
-    etag: response.headers.get('etag') ?? '',
-    value: await response.json(),
-  };
+  const value = await response.json();
+  const etag = response.headers.get('etag') ?? '';
+  reportSettingsRevision(group, etag);
+  return { etag, value };
 }
 
 /**
@@ -1470,6 +1485,7 @@ export async function patchSettingsGroup<T>(
   const warnings = (change.application?.warnings ?? []).map(
     (warning) => warning.detail || warning.code,
   );
+  reportSettingsRevision(group, change.resource.etag);
   return {
     etag: change.resource.etag,
     value: change.resource.value,

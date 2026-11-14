@@ -38,24 +38,9 @@
   });
 </script>
 
-<!-- A chat's chips sit in its title bar, or under its composer when bars are compact. -->
+<!-- Model and context live by Send. View openers stay in the title bar unless bars are compact. -->
 {#snippet chips(under: boolean)}
-  {#if session && docked('model')}
-    <span class="chip-slot nodrag" data-chip="model">
-      <ModelPicker {session} down={!under} />
-    </span>
-  {/if}
-  {#if session && docked('context')}
-    <span class="chip-slot nodrag" data-chip="context">
-      <ContextChip
-        {session}
-        usage={reading?.usage ?? null}
-        entries={reading?.entries ?? []}
-        down={!under}
-      />
-    </span>
-  {/if}
-  {#if docked('artifacts')}
+  {#if under === prefs.compactBars && docked('artifacts')}
     <span class="chip-slot nodrag" data-chip="artifacts">
       <ArtifactsButton
         sessionId={data.sessionId}
@@ -71,12 +56,12 @@
       />
     </span>
   {/if}
-  {#if docked('skills')}
+  {#if under === prefs.compactBars && docked('skills')}
     <span class="chip-slot nodrag" data-chip="skills">
       <SkillsButton sessionId={data.sessionId} busy={working} up={under} />
     </span>
   {/if}
-  {#if docked('agents')}
+  {#if under === prefs.compactBars && docked('agents')}
     <span class="chip-slot nodrag" data-chip="agents">
       <AgentsButton
         sessionId={data.sessionId}
@@ -91,7 +76,7 @@
       />
     </span>
   {/if}
-  {#if docked('jobs')}
+  {#if under === prefs.compactBars && docked('jobs')}
     <span class="chip-slot nodrag" data-chip="jobs">
       <JobsButton
         sessionId={data.sessionId}
@@ -100,7 +85,7 @@
       />
     </span>
   {/if}
-  {#if session}
+  {#if under === prefs.compactBars && session}
     <button
       class="terminal nodrag"
       aria-label="Open a terminal in {place(session.workspace)}"
@@ -123,6 +108,21 @@
         /></svg
       >
     </button>
+  {/if}
+  {#if under && session && docked('context')}
+    <span class="chip-slot nodrag" data-chip="context">
+      <ContextChip
+        {session}
+        usage={reading?.usage ?? null}
+        entries={reading?.entries ?? []}
+        down={!under}
+      />
+    </span>
+  {/if}
+  {#if under && session && docked('model')}
+    <span class="chip-slot nodrag" data-chip="model">
+      <ModelPicker {session} down={!under} />
+    </span>
   {/if}
 {/snippet}
 {#snippet bar()}{@render chips(false)}{/snippet}
@@ -154,7 +154,7 @@
       sessionId={data.sessionId}
       {session}
       windowId={id}
-      chips={prefs.compactBars ? below : undefined}
+      chips={below}
       onusage={(next, items) =>
         sessions.recordReading(data.sessionId, next, items)}
     />

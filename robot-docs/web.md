@@ -121,6 +121,28 @@ for that session. These choices do not change global defaults. Changes made
 during a turn queue until the session is idle, then save and reload its
 extensions before any queued compaction.
 
+## Reasoning controls
+
+[`ModelPicker.svelte`](../web/src/lib/chat/ModelPicker.svelte) places the model
+and reasoning words beside the composer in canvas windows, focused chats, and
+phone chats. The title bar keeps view openers. Undocked controls use the same
+selection and save lane.
+
+[`EffortBar.svelte`](../web/src/lib/EffortBar.svelte) opens a level menu
+directly above its button. The menu escapes a canvas window's clipping and
+accounts for chat zoom. Phone controls open a bottom sheet. The actual default
+level carries its source annotation. Choosing that row returns to following the
+default. Unknown defaults stay unknown. Arrow keys move focus, Enter selects,
+and Escape closes without saving. Model details contain the profile-bypass
+action. Changes affect this session; profile defaults remain in Settings →
+Providers.
+
+During session creation, selecting a model advances to the task. Its reasoning
+word opens the same menu. The model lists and composer prefer catalog display
+names, with the API ID as a fallback. IDs remain searchable and appear in model
+row tooltips. [Models](models.md#reasoning-defaults) owns persisted choices and
+provider resolution.
+
 ## Settings
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.

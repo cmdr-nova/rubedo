@@ -1125,15 +1125,6 @@
         </button>
       {/if}
       <h1>{session?.name || 'untitled session'}</h1>
-      {#if session}
-        <ModelPicker {session} down />
-        <ContextChip
-          {session}
-          usage={transcript.usage}
-          entries={transcript.entries}
-          down
-        />
-      {/if}
       <MenuButton label="session menu" bind:open={sessionMenu}>
         {#snippet icon()}<svg
             viewBox="0 0 16 16"
@@ -1726,7 +1717,7 @@
     <QueuePanel {sessionId} {transcript} />
     <Composer
       remote={!!session?.location?.host}
-      tools={full ? tools : chips}
+      tools={full ? tools : inline ? runLine : chips}
       draft={draftOf(sessionId)}
       onsend={send}
       editing={!!transcript.editing}
@@ -1793,15 +1784,18 @@
     />{/await}
 {/if}
 
-{#snippet tools()}
+{#snippet runLine()}
   {#if session}
-    <ModelPicker {session} />
     <ContextChip
       {session}
       usage={transcript.usage}
       entries={transcript.entries}
     />
+    <ModelPicker {session} />
   {/if}
+{/snippet}
+
+{#snippet tools()}
   <ArtifactsButton
     {sessionId}
     busy={running}
@@ -1832,6 +1826,7 @@
       /></svg
     >
   </button>
+  {@render runLine()}
 {/snippet}
 
 <style>

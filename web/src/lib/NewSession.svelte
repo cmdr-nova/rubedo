@@ -30,7 +30,11 @@
     upQuery,
   } from './folderQuery';
   import { homePath, rank } from './format';
-  import { nextModelEffort } from './modelEffort';
+  import {
+    effortChoices,
+    effectiveEffort,
+    choiceForLevel,
+  } from './modelEffort';
   import { dismissal, fitted, keepFocus } from './popover';
   import { sessions } from './sessions.svelte';
 
@@ -53,7 +57,10 @@
     key: string;
     profile: string;
     model: string;
+    label: string;
     efforts: string[] | null;
+    defaultEffort: string | null;
+    defaultEffortSource: string | null;
     cyberAccess: null | 'daybreak_blue';
     blueReason: string | null;
   };
@@ -92,7 +99,7 @@
   let filter = $state('');
   let highlighted = $state<string | null>(null);
   let picked = $state<ModelRow | null>(null);
-  let effort = $state<string | null>(null);
+  let effort = $state<string | null>('inherit');
 
   let text = $state('');
   let starting = $state(false);
@@ -391,7 +398,10 @@
       key: `${profile}/${model}${blue ? ':daybreak_blue' : ''}`,
       profile,
       model,
+      label: entry?.label || model,
       efforts: entry ? entry.efforts.map((e) => e.id) : null,
+      defaultEffort: entry?.default_effort ?? null,
+      defaultEffortSource: entry?.default_effort_source ?? null,
       cyberAccess: blue ? 'daybreak_blue' : null,
       blueReason:
         !blue && entry?.cyber_access?.status === 'unknown'
@@ -452,6 +462,7 @@
   const modelRows = $derived(
     filter.trim()
       ? rank(everyModel, filter, (row) => [
+          row.label,
           row.model,
           row.cyberAccess
             ? 'Daybreak Blue'
@@ -481,36 +492,33 @@
     picked ?? everyModel.find((row) => row.key === defaultKey) ?? modelRows[0],
   );
 
-  function effortOf(row: ModelRow | undefined): string | null {
-    if (!row) return null;
-    const preset = profileOf(row.profile)?.effort ?? null;
-    return nextModelEffort(row.efforts, effort ?? preset, preset, true);
-  }
-  const shownEffort = $derived(effortOf(lockedModel));
+  const shownEffort = $derived(lockedModel ? effort : null);
 
   function lockModel(row: ModelRow | undefined) {
     if (!row || choiceLocked) return;
-    if (!row.efforts?.length || picked?.key === row.key) {
-      picked = row;
-      effort = effortOf(row);
-      step = 2;
-      return;
-    }
     picked = row;
     highlighted = row.key;
-    effort = effortOf(row);
+    step = 2;
   }
 
   function pickEffort(next: string) {
     if (!lockedModel || choiceLocked) return;
     picked = lockedModel;
     effort = next;
-    step = 2;
   }
 
   function modelKey(event: KeyboardEvent) {
     const move = moveOf(event);
-    const efforts = lockedModel?.efforts ?? [];
+    const profileEffort = lockedModel
+      ? profileOf(lockedModel.profile)?.effort
+      : null;
+    const modelDefault = lockedModel?.defaultEffort;
+    const efforts = effortChoices(
+      lockedModel?.efforts ?? [],
+      shownEffort,
+      modelDefault,
+      profileEffort,
+    );
     if (move) {
       event.preventDefault();
       if (modelRows.length) {
@@ -524,11 +532,18 @@
       efforts.length
     ) {
       event.preventDefault();
-      const at = efforts.indexOf(shownEffort ?? '');
+      const at = efforts.indexOf(
+        effectiveEffort(shownEffort, modelDefault, profileEffort) ?? 'inherit',
+      );
       const next =
         (at < 0 ? efforts.length - 1 : at) +
         (event.key === 'ArrowRight' ? 1 : -1);
-      effort = efforts[Math.max(0, Math.min(efforts.length - 1, next))];
+      effort = choiceForLevel(
+        efforts[Math.max(0, Math.min(efforts.length - 1, next))],
+        shownEffort,
+        modelDefault,
+        profileEffort,
+      );
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       lockModel(current);
@@ -537,7 +552,7 @@
 
   // the trail and the face
 
-  const pickedEffort = $derived(picked ? effortOf(picked) : null);
+  const pickedEffort = $derived(picked ? effort : null);
 
   const FACES: Record<string, string> = {
     none: '(－ω－) zz',
@@ -705,12 +720,22 @@
                 onclick={() => goto(1)}
               >
                 <span class="u"
-                  >{picked.model}{picked.cyberAccess
+                  >{picked.label}{picked.cyberAccess
                     ? ' · Daybreak Blue'
                     : ''}</span
-                >{#if pickedEffort}<span class="u fixed">:{pickedEffort}</span
-                  >{/if}
+                >
               </button>
+              <span inert={choiceLocked}>
+                <EffortBar
+                  efforts={picked.efforts ?? []}
+                  value={pickedEffort}
+                  defaultEffort={picked.defaultEffort}
+                  defaultEffortSource={picked.defaultEffortSource}
+                  profileEffort={profileOf(picked.profile)?.effort}
+                  profileName={picked.profile}
+                  onpick={pickEffort}
+                />
+              </span>
             {:else}
               <span class="now">using …</span>
             {/if}
@@ -974,14 +999,19 @@
               class:hi={i === mhi}
               class:selected={picked?.key === row.key}
               class:reason={!!row.blueReason}
-              title={row.cyberAccess
-                ? 'Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades.'
-                : (row.blueReason ?? undefined)}
+              title={[
+                row.model,
+                row.cyberAccess
+                  ? 'Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades.'
+                  : row.blueReason,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               onpointermove={() => (highlighted = row.key)}
               onclick={() => lockModel(row)}
             >
               <span class="name"
-                >{row.model}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
+                >{row.label}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
               >
               <span class="note">{row.profile}</span>
               {#if row.blueReason}<span class="availability"
@@ -994,17 +1024,19 @@
           {/each}
         {/if}
       </div>
-      <div class="effort" class:bare={!lockedModel?.efforts?.length}>
-        {#if lockedModel?.efforts?.length}
+      <div class="effort" class:bare={!lockedModel}>
+        {#if lockedModel}
           <EffortBar
-            efforts={lockedModel.efforts}
+            efforts={lockedModel.efforts ?? []}
             value={shownEffort}
+            defaultEffort={lockedModel.defaultEffort}
+            defaultEffortSource={lockedModel.defaultEffortSource}
+            profileEffort={profileOf(lockedModel.profile)?.effort}
+            profileName={lockedModel.profile}
             onpick={pickEffort}
           />
         {:else}
-          <span class="none"
-            >{lockedModel?.efforts ? 'no effort levels' : ' '}</span
-          >
+          <span class="none">Choose a model</span>
         {/if}
       </div>
     {:else}
@@ -1146,9 +1178,6 @@
         color-mix(in oklab, currentColor 28%, transparent)
       )
       0 100% / 100% 1.5px no-repeat;
-  }
-  .u.fixed {
-    overflow: visible;
   }
   .trail button:hover .u {
     background-image: linear-gradient(

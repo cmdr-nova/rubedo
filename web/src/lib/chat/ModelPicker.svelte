@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { models, type Session } from '../api';
-  import { effortTone } from '../context';
+  import { models, profiles, type Model, type Session } from '../api';
+  import { effortName, effectiveEffort, profileOverride } from '../modelEffort';
+  import { settingsRevisions } from '../settings/revisions.svelte';
   import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
@@ -11,8 +12,8 @@
   } from './model-choice-state.svelte';
   import { dismissal, fit, fitted, keepFocus } from '../popover';
 
-  // The session's model and reasoning effort in one pill; it opens a filterable
-  // palette of all providers and models to switch the session's model or effort.
+  // The composer's model and reasoning words share one session-bound save lane.
+  // Each opens its own picker.
   // When picked while the session is busy, the choice is queued for the next
   // turn and applied as soon as the turn finishes.
   let {
@@ -78,61 +79,85 @@
       untrack(() => current.observe(working));
   });
 
-  // Read the active profile's model catalog so the effort strip has the exact
-  // number of effort capsules that this model actually supports.
+  // Read the active profile's catalog for its names, levels, and defaults.
   let modelEfforts = $state<{
     profile: string;
-    byModel: Map<string, string[]>;
+    byModel: Map<string, Model>;
+    profileEffort: string | null;
+    revision: string;
   } | null>(null);
 
   $effect(() => {
     const prof = shownProfile;
-    if (!prof || modelEfforts?.profile === prof) return;
+    const revision = settingsRevisions.providers ?? '';
+    if (
+      !prof ||
+      (modelEfforts?.profile === prof && modelEfforts.revision === revision)
+    )
+      return;
     const controller = new AbortController();
-    models(prof)
-      .then((list) => {
+    Promise.all([models(prof), profiles()])
+      .then(([list, found]) => {
         if (controller.signal.aborted) return;
         modelEfforts = {
           profile: prof,
-          byModel: new Map(list.map((m) => [m.id, m.efforts.map((e) => e.id)])),
+          revision,
+          byModel: new Map(list.map((m) => [m.id, m])),
+          profileEffort:
+            found.profiles.find((p) => p.id === prof)?.effort ?? null,
         };
       })
       .catch(() => {});
     return () => controller.abort();
   });
 
+  const modelLabel = $derived(
+    (shownModel && modelEfforts?.profile === shownProfile
+      ? modelEfforts.byModel.get(shownModel)?.label
+      : null) ||
+      shownModel ||
+      'model',
+  );
+
   const knownEfforts = $derived(
     (shownModel && modelEfforts?.profile === shownProfile
-      ? modelEfforts.byModel.get(shownModel)
+      ? modelEfforts.byModel.get(shownModel)?.efforts.map((e) => e.id)
       : undefined) ?? [],
   );
 
-  const tier = $derived.by(() => {
-    const tone = effortTone(shownEffort);
-    if (!tone) return null;
-    const known = knownEfforts.length ? knownEfforts : undefined;
-    // Like TUI's effortSteps: 'none' and 'off' fill 0 capsules; positive tiers fill 1..steps.length.
-    const steps = known
-      ? known.filter((id) => id !== 'none' && id !== 'off')
-      : null;
-    if (steps && steps.length > 0) {
-      const idx = shownEffort ? steps.indexOf(shownEffort) : -1;
-      const n =
-        tone === 'none' ? 0 : idx >= 0 ? idx + 1 : Math.min(steps.length, 2);
-      return { n, total: steps.length, tone };
-    }
-    const fallbackN =
-      tone === 'none' ? 0 : tone === 'low' ? 1 : tone === 'medium' ? 2 : 3;
-    const fallbackTotal = tone === 'xhigh' ? 4 : 3;
-    return { n: tone === 'xhigh' ? 4 : fallbackN, total: fallbackTotal, tone };
-  });
+  const defaultEffort = $derived(
+    shownModel && modelEfforts?.profile === shownProfile
+      ? (modelEfforts.byModel.get(shownModel)?.default_effort ?? null)
+      : null,
+  );
+  const profileEffort = $derived(
+    modelEfforts?.profile === shownProfile ? modelEfforts.profileEffort : null,
+  );
+  const effectiveLevel = $derived(
+    effectiveEffort(shownEffort, defaultEffort, profileEffort),
+  );
+  const effortSource = $derived(
+    shownEffort === 'inherit' && profileOverride(profileEffort)
+      ? `from ${shownProfile} profile`
+      : shownEffort === 'inherit' || shownEffort === 'default'
+        ? 'model default'
+        : 'session override',
+  );
+  const effortLevelLabel = $derived(
+    effectiveLevel ? effortName(effectiveLevel) : 'Provider default',
+  );
+  const effortLabel = $derived(
+    shownEffort === null
+      ? 'Previous setting'
+      : `${effortLevelLabel} · ${effortSource}`,
+  );
 
   const label = $derived(
     [
       shownModel ?? 'model',
       session.fast ? 'Fast mode on' : null,
       shownCyber === 'daybreak_blue' ? 'Daybreak Blue selected' : null,
-      shownEffort ? `effort: ${shownEffort}` : null,
+      effortLabel,
       queued
         ? problem
           ? 'model choice not saved'
@@ -246,9 +271,35 @@
         currentProfile={shownProfile}
         currentModel={shownModel}
         autofocus
+        showReasoning={false}
         onpick={(p, m, e, c) => save(p, m, e, c, true)}
         oneffort={(e) => save(profile, model, e, cyberAccess, false)}
       />
+      {#if profileOverride(profileEffort)}
+        <details class="session-details">
+          <summary>session details</summary>
+          <p>
+            {shownProfile}'s reasoning default is {effortName(
+              profileOverride(profileEffort)!,
+            )}
+          </p>
+          <button
+            type="button"
+            onclick={() =>
+              save(
+                shownProfile,
+                shownModel,
+                shownEffort === 'default' ? 'inherit' : 'default',
+                shownCyber,
+                true,
+              )}
+          >
+            {shownEffort === 'default'
+              ? 'follow profile default'
+              : 'use model default for this session'}
+          </button>
+        </details>
+      {/if}
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       {#if queued && !queue?.inflight}
         <p class="pending">
@@ -280,7 +331,7 @@
           onclick={show}
         >
           <span class="mp-left">
-            <span class="mp-name">{shownModel ?? 'model'}</span>
+            <span class="mp-name">{modelLabel}</span>
             {@render fastIndicator()}
             {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator"
                 >Blue</span
@@ -293,10 +344,17 @@
         </button>
         {@render choicePane()}
       </div>
-      {#if knownEfforts.length > 0}
+      {#if shownModel}
         <EffortBar
           efforts={knownEfforts}
           value={shownEffort}
+          {defaultEffort}
+          defaultEffortSource={shownModel &&
+          modelEfforts?.profile === shownProfile
+            ? modelEfforts.byModel.get(shownModel)?.default_effort_source
+            : null}
+          {profileEffort}
+          profileName={shownProfile}
           onpick={(opt) =>
             save(shownProfile, shownModel, opt, shownCyber, false)}
         />
@@ -317,34 +375,32 @@
     <button
       type="button"
       class="model-chip"
-      class:has-effort={tier !== null}
       aria-haspopup="true"
       aria-expanded={open}
       aria-label={label}
       onclick={show}
     >
-      <span class="name">{shownModel ?? 'model'}</span>
+      <span class="name">{modelLabel}</span>
       {@render fastIndicator()}
       {#if shownCyber === 'daybreak_blue'}<span class="blue-indicator"
           >Blue</span
         >{/if}
       {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
-      {#if tier && tier.total > 0}
-        <span
-          class="effort-capsules"
-          style:--steps={tier.total}
-          aria-hidden="true"
-        >
-          {#each Array.from({ length: tier.total }, (_, i) => i + 1) as step (step)}
-            <span
-              class={step <= tier.n
-                ? `lit step-${Math.min(4, Math.ceil((step / tier.total) * 4))}`
-                : ''}
-            ></span>
-          {/each}
-        </span>
-      {/if}
     </button>
+    <EffortBar
+      efforts={knownEfforts}
+      value={shownEffort}
+      {defaultEffort}
+      defaultEffortSource={shownModel && modelEfforts?.profile === shownProfile
+        ? modelEfforts.byModel.get(shownModel)?.default_effort_source
+        : null}
+      {profileEffort}
+      profileName={shownProfile}
+      onpick={(opt) => save(shownProfile, shownModel, opt, shownCyber, false)}
+    />
+    {#if queued}<span class="queue-state" role="status"
+        >{problem ? 'not saved' : 'next turn'}</span
+      >{/if}
     {#if !open && (problem || session.fast || shownCyber === 'daybreak_blue')}
       <div class="tip" class:down bind:this={tipEl} role="tooltip">
         {#if session.fast}<div>Fast mode on</div>{/if}
@@ -362,7 +418,15 @@
   .picker {
     position: relative;
     display: inline-flex;
+    align-items: center;
     min-width: 0;
+  }
+
+  .queue-state {
+    margin-left: 6px;
+    color: var(--muted);
+    font-size: 10px;
+    white-space: nowrap;
   }
   .picker.hovered {
     z-index: 15;
@@ -381,13 +445,13 @@
     overflow: hidden;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(12px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
-    background: var(--well);
+    background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: 6px;
     cursor: pointer;
     transition:
       background-color 120ms ease,
@@ -403,10 +467,6 @@
     flex: none;
     align-self: center;
     color: var(--accent);
-  }
-  .model-chip.has-effort {
-    height: 28px;
-    padding-bottom: 4px;
   }
   .inline-controls {
     display: flex;
@@ -471,55 +531,6 @@
     color: var(--danger);
     font-weight: 700;
   }
-  /* Individually rounded capsules along the bottom edge of the chip, one per effort step the model supports. */
-  .effort-capsules {
-    position: absolute;
-    right: 8px;
-    bottom: 2px;
-    left: 8px;
-    display: grid;
-    grid-template-columns: repeat(var(--steps, 3), 1fr);
-    align-items: end;
-    gap: 4px;
-    height: 4px;
-    pointer-events: none;
-  }
-  .effort-capsules span {
-    height: 3px;
-    background: color-mix(in oklab, var(--text) 12%, transparent);
-    border-radius: 999px;
-  }
-  .effort-capsules span.lit.step-1 {
-    height: 2px;
-    background: oklch(from var(--accent) 0.44 calc(c * 0.6) calc(h - 14));
-  }
-  .effort-capsules span.lit.step-2 {
-    height: 2.6px;
-    background: oklch(from var(--accent) 0.61 calc(c * 1.05) h);
-  }
-  .effort-capsules span.lit.step-3 {
-    height: 3.3px;
-    background: oklch(from var(--accent) 0.78 calc(c * 1.45) calc(h + 14));
-  }
-  .effort-capsules span.lit.step-4 {
-    height: 4px;
-    background: oklch(from var(--accent) 0.93 calc(c * 1.7) calc(h + 26));
-    box-shadow: 0 0 6px
-      oklch(from var(--accent) 0.86 calc(c * 1.6) calc(h + 22));
-  }
-  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-1 {
-    background: oklch(from var(--accent) 0.76 calc(c * 0.55) calc(h - 10));
-  }
-  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-2 {
-    background: oklch(from var(--accent) 0.64 calc(c * 0.95) h);
-  }
-  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-3 {
-    background: oklch(from var(--accent) 0.52 calc(c * 1.3) calc(h + 12));
-  }
-  :global(:root[data-albedo-theme='light']) .effort-capsules span.lit.step-4 {
-    background: oklch(from var(--accent) 0.42 calc(c * 1.6) calc(h + 22));
-    box-shadow: none;
-  }
   .tip {
     position: absolute;
     bottom: calc(100% + 5px);
@@ -565,7 +576,7 @@
     bottom: auto;
   }
   .picker:hover .tip,
-  .model-chip:focus-visible + .tip {
+  .model-chip:focus-visible ~ .tip {
     visibility: visible;
     opacity: 1;
   }
@@ -584,7 +595,7 @@
     bottom: calc(100% + 8px);
     left: 0;
     z-index: 20;
-    width: min(356px, calc(100vw - 24px));
+    width: min(400px, calc(100vw - 24px));
     background: var(--surface);
     border-radius: 14px;
     box-shadow: var(--shadow-lg);
@@ -592,6 +603,26 @@
   .pane.down {
     top: calc(100% + 6px);
     bottom: auto;
+  }
+  .session-details {
+    padding: 10px 16px;
+    border-top: 1px solid color-mix(in oklab, var(--text) 8%, transparent);
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .session-details summary {
+    cursor: pointer;
+  }
+  .session-details p {
+    margin: 8px 0;
+  }
+  .session-details button {
+    padding: 4px 0;
+    color: var(--accent);
+    font: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
   }
   .pending {
     margin: 0;
@@ -612,5 +643,18 @@
     padding: 0 12px 10px;
     color: var(--danger);
     font-size: calc(11.5px * var(--ui-scale));
+  }
+  @media (max-width: 760px) {
+    .model-chip {
+      min-height: 44px;
+    }
+    .pane,
+    .pane.down {
+      position: fixed;
+      inset: auto 12px 12px;
+      width: auto;
+      max-height: 70dvh;
+      border-radius: 18px;
+    }
   }
 </style>

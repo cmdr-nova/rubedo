@@ -931,10 +931,6 @@
         /></svg
       >
     </button>
-    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}
-        ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
-        ></span
-      >{/if}
     {#if onpopout}
       <button
         type="button"
@@ -964,6 +960,10 @@
         >
       </button>
     {/if}
+    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}
+        ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
+        ></span
+      >{/if}
     {#if busy && onstop}
       <button
         type="button"
@@ -1410,7 +1410,10 @@
      under it, the chips after the picture and send at the far end. */
   .composer.stacked {
     padding: 10px 8px 8px 14px;
-    border-radius: 20px;
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--text) 12%, transparent);
   }
   .stacked .editor {
     min-height: 26px;
@@ -1429,9 +1432,10 @@
     display: flex;
     flex: 1;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
     min-width: 0;
-    opacity: 0.6;
+    opacity: 1;
     transition: opacity 260ms ease;
   }
   .composer:hover .tools,

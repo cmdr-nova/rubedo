@@ -54,7 +54,7 @@
     },
     {
       id: 'providers',
-      label: 'login',
+      label: 'providers',
       detail: 'Who answers, with which account and model',
       scope: 'shared daemon',
     },
