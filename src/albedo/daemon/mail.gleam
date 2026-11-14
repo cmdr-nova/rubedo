@@ -19,6 +19,7 @@ import albedo/daemon/child_failure
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
 import albedo/harness/sdk/family
+import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter.{
@@ -1110,22 +1111,24 @@ pub fn forwarding_text(
   |> result.map(fn(rows) {
     case rows {
       [#(host, "push", Some(since), _), ..] ->
-        Some("queued for " <> host <> ", unreachable since " <> stamp(since))
+        Some(
+          "queued for "
+          <> host
+          <> ", unreachable since "
+          <> http_api.timestamp(since),
+        )
       [#(host, "pull", _, Some(since)), ..] ->
         Some(
           "queued for "
           <> host
           <> " to collect, last collected "
-          <> stamp(since),
+          <> http_api.timestamp(since),
         )
       [#(host, _, _, _), ..] -> Some("queued for " <> host)
       [] -> None
     }
   })
 }
-
-@external(erlang, "albedo_sdk_http_api", "timestamp")
-fn stamp(milliseconds: Int) -> String
 
 /// Open requests this session owes and requests it sent without a reply.
 pub fn open_json(

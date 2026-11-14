@@ -120,7 +120,7 @@ accepts_zstd(Header) ->
     try
         true = byte_size(Header) =< 8192,
         Codings = [
-            albedo_sdk_http_api:media_range(Part)
+            coding(Part)
          || Part0 <- binary:split(Header, <<",">>, [global]),
             Part <- [string:trim(Part0)],
             Part =/= <<>>
@@ -137,6 +137,10 @@ accepts_zstd(Header) ->
     catch
         _:_ -> false
     end.
+
+coding(Part) ->
+    {ok, Coding} = 'albedo@harness@sdk@http_api':media_range(Part),
+    Coding.
 
 zstd_compress(Data) -> zstd:compress(Data, zstd_params()).
 

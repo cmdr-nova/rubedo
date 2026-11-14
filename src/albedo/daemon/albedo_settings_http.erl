@@ -178,7 +178,7 @@ validator(Name, Value, Revisions) ->
 group_etag(Name, Value, Revisions) ->
     Counter = maps:get(Name, Revisions, 0),
     true = is_integer(Counter) andalso Counter >= 0,
-    albedo_sdk_http_api:etag(
+    'albedo@harness@sdk@http_api':etag(
         encode(#{<<"value">> => observed(Name, Value), <<"revision">> => Counter})
     ).
 

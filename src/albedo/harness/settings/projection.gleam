@@ -2,6 +2,7 @@
 //// Values not validated by the original reader remain raw until encoding.
 
 import albedo/harness/cache_ttl
+import albedo/harness/sdk/http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/settings/declared
 import albedo/openai_api/types
@@ -429,7 +430,7 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
         state,
         decode.run(record, decode.at(["expires"], decode.int))
       {
-        "signed_in", Ok(ms) -> dynamic.string(native_timestamp(ms))
+        "signed_in", Ok(ms) -> dynamic.string(http_api.timestamp(ms))
         _, _ -> null()
       }
       object([
@@ -447,9 +448,6 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
     }
   }
 }
-
-@external(erlang, "albedo_sdk_http_api", "timestamp")
-fn native_timestamp(ms: Int) -> String
 
 fn source_view(
   definition: Dict(String, Dynamic),

@@ -3,13 +3,19 @@
 //// paging tokens. The daemon's HTTP adapter and extension services share
 //// these definitions so both follow the same wire conventions.
 
+import albedo/clock
+import albedo/harness/sdk/protect
 import albedo/harness/ssh
 import albedo/text_scalars
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
+import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/charlist.{type Charlist}
 import gleam/http.{Patch}
 import gleam/http/request
 import gleam/http/response
@@ -153,23 +159,88 @@ pub fn reason(code: String, detail: String) -> json.Json {
 @external(erlang, "albedo_sdk_http_api", "parse")
 fn strict_json(bytes: BitArray) -> Result(Dynamic, String)
 
-@external(erlang, "albedo_sdk_http_api", "encode")
-pub fn encode_dynamic(value: Dynamic) -> String
+/// A native term as JSON text, encoded by OTP's `json` module.
+pub fn encode_dynamic(value: Dynamic) -> String {
+  iolist_to_binary(otp_json_encode(value))
+}
 
-@external(erlang, "albedo_sdk_http_api", "encode")
-pub fn dynamic_json(value: Dynamic) -> json.Json
+/// A native term as JSON, encoded by OTP's `json` module.
+pub fn dynamic_json(value: Dynamic) -> json.Json {
+  binary_json(iolist_to_binary(otp_json_encode(value)))
+}
 
-@external(erlang, "albedo_sdk_http_api", "timestamp")
-pub fn timestamp(milliseconds: Int) -> String
+/// RFC 3339 UTC text with millisecond precision. Negative times clamp to the
+/// epoch.
+pub fn timestamp(milliseconds: Int) -> String {
+  system_time_to_rfc3339(int.max(0, milliseconds), [
+    Unit(Millisecond),
+    Offset(charlist.from_string("Z")),
+  ])
+  |> charlist.to_string
+}
 
 /// The strong validator for an encoded representation: its quoted SHA-256.
-@external(erlang, "albedo_sdk_http_api", "etag")
-pub fn etag(encoded: String) -> String
+pub fn etag(encoded: String) -> String {
+  let hash =
+    crypto.hash(crypto.Sha256, bit_array.from_string(encoded))
+    |> bit_array.base16_encode
+    |> string.lowercase
+  "\"" <> hash <> "\""
+}
 
 /// Accept a client-chosen UUIDv7 resource identity within the clock window.
 /// Errors are `operation_invalid`, `operation_future`, or `operation_expired`.
-@external(erlang, "albedo_sdk_http_api", "validate_id")
-pub fn validate_id(id: String, now: Int) -> Result(Nil, String)
+pub fn validate_id(id: String, now: Int) -> Result(Nil, String) {
+  case uuid_v7_timestamp(bit_array.from_string(id)) {
+    Error(Nil) -> Error("operation_invalid")
+    Ok(timestamp) if timestamp > now + 300_000 -> Error("operation_future")
+    Ok(timestamp) if timestamp < now - 604_800_000 -> Error("operation_expired")
+    Ok(_) -> Ok(Nil)
+  }
+}
+
+/// The 48-bit millisecond timestamp of a lowercase UUIDv7. Like the `$` of
+/// the regular expression this replaced, one final newline is allowed.
+fn uuid_v7_timestamp(id: BitArray) -> Result(Int, Nil) {
+  case id {
+    <<
+      first:bytes-size(8),
+      "-":utf8,
+      second:bytes-size(4),
+      "-7":utf8,
+      third:bytes-size(3),
+      "-":utf8,
+      variant,
+      fourth:bytes-size(3),
+      "-":utf8,
+      fifth:bytes-size(12),
+      end:bytes,
+    >>
+      if variant == 0x38 || variant == 0x39 || variant == 0x61 || variant == 0x62
+    ->
+      case
+        { end == <<>> || end == <<"\n":utf8>> }
+        && list.all([first, second, third, fourth, fifth], lower_hex)
+      {
+        True ->
+          bit_array.append(first, second)
+          |> bit_array.to_string
+          |> result.try(int.base_parse(_, 16))
+        False -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+fn lower_hex(bytes: BitArray) -> Bool {
+  case bytes {
+    <<>> -> True
+    <<byte, rest:bytes>> ->
+      { { byte >= 0x30 && byte <= 0x39 } || { byte >= 0x61 && byte <= 0x66 } }
+      && lower_hex(rest)
+    _ -> False
+  }
+}
 
 pub fn resource(url: String, etag: String, value: json.Json) -> json.Json {
   json.object([
@@ -213,22 +284,118 @@ pub fn notification(status: Notification) -> json.Json {
   ])
 }
 
-@external(erlang, "albedo_sdk_http_api", "page_token")
-pub fn page_token(secret: String, binding: String, state: String) -> String
+/// A continuation token carrying only bounded projection state,
+/// authenticated against its resource and query by `binding`. It expires
+/// after 15 minutes. No storage identifiers are accepted as cursors.
+pub fn page_token(secret: String, binding: String, state: String) -> String {
+  let payload =
+    json.object([
+      #("binding", json.string(binding)),
+      #("expires", json.int(clock.system_ms() + 900_000)),
+      #("state", json.string(state)),
+    ])
+    |> json.to_string
+  let encoded =
+    bit_array.base64_url_encode(bit_array.from_string(payload), False)
+  let mac = token_mac(secret, encoded)
+  encoded <> "." <> bit_array.base64_url_encode(mac, False)
+}
 
-@external(erlang, "albedo_sdk_http_api", "page_state")
+/// The state a `page_token` for `binding` carries, or
+/// `continuation_expired` or `invalid_continuation`.
 pub fn page_state(
   secret: String,
   binding: String,
   token: String,
-) -> Result(String, String)
+) -> Result(String, String) {
+  let rejected = "invalid_continuation"
+  use #(encoded, signature) <- result.try(
+    case string.byte_size(token) <= 16_384 {
+      True ->
+        case split_global(token, ".") {
+          [encoded, signature] -> Ok(#(encoded, signature))
+          _ -> Error(rejected)
+        }
+      False -> Error(rejected)
+    },
+  )
+  use mac <- result.try(
+    base64_url_decode(signature) |> result.replace_error(rejected),
+  )
+  use <- bool.guard(
+    !crypto.secure_compare(token_mac(secret, encoded), mac),
+    Error(rejected),
+  )
+  use payload <- result.try(
+    base64_url_decode(encoded)
+    |> result.try(fn(bytes) { strict_json(bytes) |> result.replace_error(Nil) })
+    |> result.replace_error(rejected),
+  )
+  let continuation = {
+    use bound <- decode.field("binding", decode.string)
+    use state <- decode.field("state", decode.string)
+    use expires <- decode.field("expires", decode.int)
+    decode.success(#(bound, state, expires))
+  }
+  case decode.run(payload, continuation) {
+    Ok(#(bound, state, expires)) if bound == binding ->
+      case expires > clock.system_ms() {
+        True -> Ok(state)
+        False -> Error("continuation_expired")
+      }
+    _ -> Error(rejected)
+  }
+}
 
-@external(erlang, "albedo_sdk_http_api", "content_slice")
+fn token_mac(secret: String, encoded: String) -> BitArray {
+  crypto.hmac(
+    bit_array.from_string(encoded),
+    crypto.Sha256,
+    bit_array.from_string(secret),
+  )
+}
+
+/// Unpadded URL-safe base64, decoded as strictly as OTP's `base64` module
+/// does. That module raises on invalid input.
+fn base64_url_decode(text: String) -> Result(BitArray, Nil) {
+  let options =
+    dict.from_list([
+      #(atom.create("mode"), atom.to_dynamic(atom.create("urlsafe"))),
+      #(atom.create("padding"), dynamic.bool(False)),
+    ])
+  protect.attempt(fn() { otp_base64_decode(text, options) })
+  |> result.replace_error(Nil)
+}
+
+/// At most `limit` bytes of `text` from byte `offset`, ending on a UTF-8
+/// boundary: the slice, where it ends, and whether that is the end of
+/// `text`. Only bytes are inspected, so `text` may be any binary.
 pub fn content_slice(
   text: String,
   offset: Int,
   limit: Int,
-) -> Result(#(String, Int, Bool), String)
+) -> Result(#(String, Int, Bool), String) {
+  let size = string.byte_size(text)
+  case offset >= 0 && offset <= size {
+    False -> Error("invalid content offset")
+    True -> {
+      let end = utf8_end(text, int.min(size, offset + limit), size)
+      Ok(#(binary_part(text, offset, end - offset), end, end == size))
+    }
+  }
+}
+
+fn utf8_end(text: String, end: Int, size: Int) -> Int {
+  case end == size, end == 0 {
+    True, _ -> end
+    False, True -> 0
+    False, False ->
+      case int.bitwise_and(byte_at(text, end), 0xC0) == 0x80 {
+        True -> utf8_end(text, end - 1, size)
+        False -> end
+      }
+  }
+}
 
 pub fn content_preview(text: String, limit: Int) -> String {
   content_slice(text, 0, limit)
@@ -475,8 +642,170 @@ pub fn require_creation(req: request.Request(a)) -> Result(Nil, Failure) {
   }
 }
 
-@external(erlang, "albedo_sdk_http_api", "accept")
-fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String)
+/// Rank supported representations while respecting a specific q=0
+/// exclusion over a less specific wildcard. JSON wins a tie so `*/*` never
+/// starts a stream.
+fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String) {
+  let ranges = case string.byte_size(header) <= 8192 {
+    True ->
+      split_global(header, ",")
+      |> list.try_map(fn(part) { media_range(string.trim(part)) })
+    False -> Error(Nil)
+  }
+  case ranges {
+    Error(Nil) -> Error("Invalid Accept header")
+    Ok(ranges) -> {
+      let json_quality =
+        media_quality("application", "application/json", ranges)
+      let events_quality = case live {
+        True -> media_quality("text", "text/event-stream", ranges)
+        False -> 0
+      }
+      case json_quality, events_quality {
+        0, 0 -> Error("Unsupported response media type")
+        _, _ -> Ok(events_quality > json_quality)
+      }
+    }
+  }
+}
+
+/// One element of an Accept-style header: its lowercase media type or
+/// coding and its quality in thousandths. The daemon reads Accept-Encoding
+/// with it too.
+pub fn media_range(range: String) -> Result(#(String, Int), Nil) {
+  let #(kind, parameters) = case split_global(string.lowercase(range), ";") {
+    [kind, ..parameters] -> #(kind, parameters)
+    [] -> #("", [])
+  }
+  let media = string.trim(kind)
+  let qualities =
+    list.filter_map(parameters, fn(parameter) {
+      case split_once(string.trim(parameter), "=") {
+        ["q", value] -> Ok(string.trim(value))
+        _ -> Error(Nil)
+      }
+    })
+  case string.byte_size(media) > 0, qualities {
+    False, _ -> Error(Nil)
+    True, [] -> Ok(#(media, 1000))
+    True, [value] -> quality(value) |> result.map(fn(q) { #(media, q) })
+    True, _ -> Error(Nil)
+  }
+}
+
+fn quality(value: String) -> Result(Int, Nil) {
+  case value {
+    "1" -> Ok(1000)
+    "0" -> Ok(0)
+    "1." <> rest ->
+      case string.byte_size(rest) <= 3 && all_bytes(rest, fn(c) { c == 0x30 }) {
+        True -> Ok(1000)
+        False -> Error(Nil)
+      }
+    "0." <> rest -> {
+      let size = string.byte_size(rest)
+      case
+        size > 0
+        && size <= 3
+        && all_bytes(rest, fn(c) { c >= 0x30 && c <= 0x39 })
+      {
+        True -> int.parse(rest <> string.repeat("0", 3 - size))
+        False -> Error(Nil)
+      }
+    }
+    _ -> Error(Nil)
+  }
+}
+
+fn all_bytes(text: String, accept: fn(Int) -> Bool) -> Bool {
+  all_bytes_loop(bit_array.from_string(text), accept)
+}
+
+fn all_bytes_loop(bytes: BitArray, accept: fn(Int) -> Bool) -> Bool {
+  case bytes {
+    <<byte, rest:bytes>> -> accept(byte) && all_bytes_loop(rest, accept)
+    _ -> True
+  }
+}
+
+/// The quality of the most specific range matching `media`: the exact type,
+/// then `kind/*`, then `*/*`. Zero when none matches.
+fn media_quality(
+  kind: String,
+  media: String,
+  ranges: List(#(String, Int)),
+) -> Int {
+  let wildcard = kind <> "/*"
+  let matches =
+    list.filter_map(ranges, fn(range) {
+      let #(name, quality) = range
+      case name == media, name == wildcard, name == "*/*" {
+        True, _, _ -> Ok(#(2, quality))
+        _, True, _ -> Ok(#(1, quality))
+        _, _, True -> Ok(#(0, quality))
+        _, _, _ -> Error(Nil)
+      }
+    })
+  let specificity =
+    list.fold(matches, -1, fn(best, found) { int.max(best, found.0) })
+  list.fold(matches, 0, fn(best, found) {
+    case found.0 == specificity {
+      True -> int.max(best, found.1)
+      False -> best
+    }
+  })
+}
+
+type Rfc3339Option {
+  Unit(TimeUnit)
+  Offset(Charlist)
+}
+
+type TimeUnit {
+  Millisecond
+}
+
+type SplitOption {
+  Global
+}
+
+fn split_global(text: String, separator: String) -> List(String) {
+  binary_split(text, separator, [Global])
+}
+
+@external(erlang, "json", "encode")
+fn otp_json_encode(value: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "iolist_to_binary")
+fn iolist_to_binary(data: Dynamic) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn binary_json(encoded: String) -> json.Json
+
+@external(erlang, "calendar", "system_time_to_rfc3339")
+fn system_time_to_rfc3339(time: Int, options: List(Rfc3339Option)) -> Charlist
+
+@external(erlang, "base64", "decode")
+fn otp_base64_decode(
+  text: String,
+  options: dict.Dict(atom.Atom, Dynamic),
+) -> BitArray
+
+@external(erlang, "binary", "split")
+fn binary_split(
+  text: String,
+  separator: String,
+  options: List(SplitOption),
+) -> List(String)
+
+@external(erlang, "binary", "split")
+fn split_once(text: String, separator: String) -> List(String)
+
+@external(erlang, "binary", "part")
+fn binary_part(text: String, start: Int, length: Int) -> String
+
+@external(erlang, "binary", "at")
+fn byte_at(text: String, position: Int) -> Int
 
 pub fn accepts_json(req: request.Request(a)) -> Result(Nil, Failure) {
   negotiate(req, False) |> result.replace(Nil)
