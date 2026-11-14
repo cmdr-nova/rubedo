@@ -35,6 +35,7 @@ import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
 import albedo/daemon/session_control
 import albedo/daemon/session_provider
 import albedo/daemon/settings
+import albedo/daemon/stalls
 import albedo/daemon/transfers
 import albedo/daemon/webhook_intake
 import albedo/harness/runtime
@@ -996,8 +997,9 @@ pub fn claim_home(home: String) -> Result(Nil, sqlight.Error) {
   }
 }
 
-@external(erlang, "albedo_stalls", "start")
-fn watch_stalls() -> process.Pid
+fn watch_stalls() -> process.Pid {
+  stalls.start(stalls.defaults())
+}
 
 fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
   let methods = case path {

@@ -9,14 +9,13 @@ names_the_process_with_a_large_heap_test() ->
     %% Only the fixture's heap passes this bound; long schedules and
     %% collections and busy ports are off, and the budget is unbounded, so
     %% other tests' events on a loaded machine cannot crowd the fixture out.
-    Monitor = albedo_stalls:start(#{
-        name => undefined,
+    Monitor = start(#{
         large_heap => 3000000,
         long_gc => 3600000,
         long_schedule => 3600000,
         busy_port => false,
         max_lines => 1000000,
-        report => fun(Line) -> Parent ! {stall, lists:flatten(Line)} end
+        report => fun(Line) -> Parent ! {stall, unicode:characters_to_list(Line)}, nil end
     }),
     try
         spawn(fun() ->
@@ -38,11 +37,10 @@ a_burst_is_limited_to_the_window_budget_test() ->
     Previous = erlang:system_monitor(),
     Parent = self(),
     Ref = make_ref(),
-    Monitor = albedo_stalls:start(#{
-        name => undefined,
+    Monitor = start(#{
         large_heap => 10000,
         window_ms => 1000,
-        report => fun(Line) -> Parent ! {Ref, lists:flatten(Line)} end
+        report => fun(Line) -> Parent ! {Ref, unicode:characters_to_list(Line)}, nil end
     }),
     try
         [
@@ -78,6 +76,17 @@ until_left_out(Ref, N) ->
                 _ -> N
             end
     end.
+
+%% An unregistered monitor: the stalls defaults with these fields replaced.
+start(Overrides) ->
+    {options, LongGc, LongSchedule, LargeHeap, BusyPort, MaxLines, WindowMs, Report, _} =
+        'albedo@daemon@stalls':defaults(),
+    Get = fun(Key, Default) -> maps:get(Key, Overrides, Default) end,
+    'albedo@daemon@stalls':start(
+        {options, Get(long_gc, LongGc), Get(long_schedule, LongSchedule),
+            Get(large_heap, LargeHeap), Get(busy_port, BusyPort), Get(max_lines, MaxLines),
+            Get(window_ms, WindowMs), Get(report, Report), none}
+    ).
 
 restore(undefined) -> erlang:system_monitor(undefined);
 restore({Pid, Options}) -> erlang:system_monitor(Pid, Options).

@@ -30,6 +30,7 @@ albedo@daemon@session_configuration
 albedo@daemon@session_control
 albedo@daemon@session_preferences
 albedo@daemon@session_workspace
+albedo@daemon@stalls
 albedo@harness@sdk@store
 albedo@harness@sdk@store@checkpoint
 albedo@harness@sdk@store@readers
@@ -116,7 +117,6 @@ albedo_sdk_http_api
 albedo_settings_http
 albedo_settings_lock
 albedo_settings_store
-albedo_stalls
 albedo_standby
 albedo@daemon@standby
 application

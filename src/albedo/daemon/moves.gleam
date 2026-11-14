@@ -1939,5 +1939,18 @@ pub fn hook_gone(
   }
 }
 
-@external(erlang, "albedo_moves", "claim")
-fn claim(id: String) -> Bool
+/// True for the first live process to claim a move. It holds the claim until
+/// it exits.
+fn claim(id: String) -> Bool {
+  register_name(AlbedoMove(id), process.self())
+  == atom.to_dynamic(atom.create("yes"))
+}
+
+/// A move's global claim, `{albedo_move, Id}`.
+type MoveClaim {
+  AlbedoMove(id: String)
+}
+
+/// `global` has no Gleam library. This answers `yes` or `no`.
+@external(erlang, "global", "register_name")
+fn register_name(name: MoveClaim, pid: process.Pid) -> dynamic.Dynamic

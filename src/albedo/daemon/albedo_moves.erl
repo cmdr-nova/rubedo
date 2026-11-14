@@ -1,11 +1,12 @@
-%% The process half of albedo/daemon/moves: the ssh port a move's driver talks
-%% to the target daemon through, and the claim that keeps one driver per move.
+%% The ssh port a move's driver talks to the target daemon through. This stays
+%% Erlang because Gleam has no port library: it opens the port and receives
+%% its {Port, _} messages.
 %%
 %% The port runs albedo_transfer_relay.py on the target over ssh. Every frame
 %% on it is 4-byte length-prefixed ({packet, 4}): the relay's hello first, then
 %% two frames per call each way (a JSON header, then the raw body).
 -module(albedo_moves).
--export([open/4, call/4, close/1, claim/1]).
+-export([open/4, call/4, close/1]).
 
 %% Starts the relay (Argv ends with the target) and waits for its hello.
 open(Argv, Command, AuthSock, TimeoutMs) ->
@@ -83,10 +84,6 @@ close(Port) ->
     after 0 -> ok
     end,
     nil.
-
-%% True for the first live process to claim a move; it holds it until it exits.
-claim(Id) ->
-    global:register_name({albedo_move, Id}, self()) =:= yes.
 
 deadline(TimeoutMs) -> erlang:monotonic_time(millisecond) + TimeoutMs.
 
