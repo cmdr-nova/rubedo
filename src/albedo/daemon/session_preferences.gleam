@@ -177,7 +177,8 @@ pub fn migrate(
                       })
                       |> result.map(fn(candidate) { candidate.id })
                       |> result.unwrap(
-                        "unresolved-" <> fingerprint(kind <> ":" <> key),
+                        "unresolved-"
+                        <> session_catalog.fingerprint(kind <> ":" <> key),
                       )
                     #(
                       session,
@@ -301,6 +302,3 @@ fn migrate_files(
   }
   Ok(Nil)
 }
-
-@external(erlang, "albedo_runtime_catalog", "fingerprint")
-fn fingerprint(value: String) -> String

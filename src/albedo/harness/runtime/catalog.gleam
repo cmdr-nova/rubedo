@@ -6,11 +6,18 @@ import albedo/harness/capability_catalog
 import albedo/harness/extension/selection
 import albedo/harness/instruction_files
 import albedo/harness/project_files
+import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
+import albedo/harness/sdk/term_codec
 import albedo/harness/settings/composition
 import albedo/harness/skills/catalog as skills
+import gleam/bit_array
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -76,7 +83,7 @@ pub fn inputs(
 ) -> Result(Inputs, String) {
   use choices <- result.try(saved_choices(inventory, id))
   use saved <- result.try(native_saved(home))
-  use sources <- result.try(native_inputs(
+  use sources <- result.try(walk_sources(
     home,
     project_files.observed(choices.0) |> option.unwrap(""),
     instruction_files.home(),
@@ -135,16 +142,80 @@ fn saved_choices(
   })
 }
 
-@external(erlang, "albedo_runtime_catalog", "inputs")
-fn native_inputs(
+const saved_files = [
+  "extensions.json",
+  "capabilities.json",
+  "creds.json",
+  "settings-revisions.json",
+]
+
+/// The saved settings documents, read under the settings lock. The outer
+/// error is a document that could not be read. The inner one is the lock's
+/// own answer, such as a busy store, which keys the saved state like any
+/// other value.
+fn saved_documents(
+  home: String,
+) -> Result(Result(List(#(String, Dict(String, Dynamic))), String), String) {
+  protect.attempt(fn() {
+    settings_store.with_lock(home, fn() {
+      Ok(
+        list.map(saved_files, fn(name) {
+          #(name, settings_store.read(home, name))
+        }),
+      )
+    })
+  })
+  |> result.replace_error(unavailable)
+}
+
+const unavailable = "composition inputs are unavailable"
+
+/// The saved settings alone, without walking skill or instruction files.
+fn native_saved(home: String) -> Result(String, String) {
+  saved_documents(home) |> result.map(term_fingerprint)
+}
+
+/// The private owner key of a session's inputs: exact relevant inputs, never
+/// an age or mtime. Secret contents take part in the key but never in a
+/// public wire revision. The second key is the basis that loaded plugins
+/// depend on. The e2e observation probe counts calls to this function.
+fn walk_sources(
   home: String,
   workspace: String,
   sources_home: String,
   builtin: String,
-) -> Result(#(String, String), String)
+) -> Result(#(String, String), String) {
+  use saved <- result.try(saved_documents(home))
+  use saved <- result.try(saved |> result.replace_error(unavailable))
+  protect.attempt(fn() {
+    let files = #(
+      skills_inputs(workspace, sources_home, builtin),
+      instruction_files.inputs(workspace, sources_home),
+    )
+    let section = fn(file, key) {
+      list.key_find(saved, file)
+      |> result.try(dict.get(_, key))
+      |> result.unwrap(settings_store.to_dynamic(dict.new()))
+    }
+    // Effective extension names are captured separately by preparation.
+    // Provider credentials and unrelated defaults are not loaded plugins.
+    let basis = #(
+      files,
+      section("extensions.json", "mcp"),
+      section("capabilities.json", "global"),
+      section("creds.json", "mcp"),
+    )
+    #(term_fingerprint(#(saved, files)), term_fingerprint(basis))
+  })
+  |> result.replace_error(unavailable)
+}
 
-@external(erlang, "albedo_runtime_catalog", "saved")
-fn native_saved(home: String) -> Result(String, String)
+fn term_fingerprint(term: a) -> String {
+  term_codec.encode_deterministic(term) |> digest.sha256 |> digest.hex
+}
+
+@external(erlang, "albedo_skills", "inputs")
+fn skills_inputs(workspace: String, home: String, builtin: String) -> Dynamic
 
 pub fn inspect(
   home: String,
@@ -309,5 +380,7 @@ pub fn composition_revision(
   )
 }
 
-@external(erlang, "albedo_runtime_catalog", "fingerprint")
-fn fingerprint(value: String) -> String
+/// The lowercase hex SHA-256 of `value`.
+pub fn fingerprint(value: String) -> String {
+  bit_array.from_string(value) |> digest.sha256 |> digest.hex
+}

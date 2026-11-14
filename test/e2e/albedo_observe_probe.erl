@@ -5,7 +5,7 @@
 
 count(Walks, Links) ->
     receive
-        {trace, _, call, {albedo_runtime_catalog, inputs, _}} -> count(Walks + 1, Links);
+        {trace, _, call, {'albedo@harness@runtime@catalog', walk_sources, _}} -> count(Walks + 1, Links);
         {trace, _, call, {file, read_link_info, _}} -> count(Walks, Links + 1);
         {report, From} -> From ! {counted, Walks, Links}
     end.
@@ -13,9 +13,10 @@ count(Walks, Links) ->
 trace_start() ->
     Tracer = spawn(fun() -> count(0, 0) end),
     register(albedo_observe_tracer, Tracer),
-    {module, albedo_runtime_catalog} = code:ensure_loaded(albedo_runtime_catalog),
-    1 = erlang:trace_pattern({albedo_runtime_catalog, inputs, 4}, true, [local]),
-    1 = erlang:trace_pattern({file, read_link_info, 1}, true, [local]),
+    {module, Catalog} = code:ensure_loaded('albedo@harness@runtime@catalog'),
+    1 = erlang:trace_pattern({Catalog, walk_sources, 4}, true, [local]),
+    %% Lookups with and without options both count.
+    2 = erlang:trace_pattern({file, read_link_info, '_'}, true, [local]),
     erlang:trace(all, true, [call, {tracer, Tracer}]),
     json:encode(#{started => true}).
 
