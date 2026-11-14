@@ -2,7 +2,6 @@
 # An unmapped daemon change uses the smoke set in test/e2e/e2e_select.py.
 [areas]
 "src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
-"src/albedo/harness/sdk/albedo_sdk_subscriptions.erl" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
 "src/albedo/harness/skills/**" = ["skills_test.py"]
@@ -201,12 +200,7 @@
   "github_copilot_test.py",
   "bedrock_effort_catalog_test.py",
 ]
-"src/albedo/harness/sdk/albedo_sdk_memo.erl" = [
-  "github_copilot_test.py",
-  "bedrock_effort_catalog_test.py",
-]
 "src/albedo/harness/sdk/once.gleam" = ["model_catalogs_test.py"]
-"src/albedo/harness/sdk/albedo_sdk_once.erl" = ["model_catalogs_test.py"]
 "src/albedo/harness/extensions/github_copilot/**" = ["github_copilot_test.py"]
 "src/albedo/harness/sdk/digest.gleam" = [
   "webhooks_test.py",

@@ -1,19 +1,23 @@
 %% Owner death and timeout/wake ordering cannot be forced reliably over HTTP.
 %% These tests synchronize notifier processes rather than relying on sleeps.
+%% A subscription is the Gleam record
+%% {subscription, Owner, Notifier, Monitor, Wakes, Id}, and a wake arrives on
+%% the Wakes subject as {Tag, nil}.
 -module(albedo_sdk_subscriptions_test).
 -include_lib("eunit/include/eunit.hrl").
+-define(SUBSCRIPTIONS, 'albedo@harness@sdk@subscriptions').
 
 owner_death_test() ->
     Parent = self(),
     {Owner, OwnerMonitor} = spawn_monitor(fun() ->
-        Subscription = albedo_sdk_subscriptions:subscribe(<<"artifacts-test">>, <<"death">>),
+        Subscription = ?SUBSCRIPTIONS:subscribe(<<"artifacts-test">>, <<"death">>),
         Parent ! {subscription, Subscription},
         receive
             stop -> ok
         end
     end),
     receive
-        {subscription, {Owner, Notifier, _, _, Id}} ->
+        {subscription, {subscription, Owner, Notifier, _, _, Id}} ->
             NotifierMonitor = monitor(process, Notifier),
             exit(Owner, kill),
             receive
@@ -29,30 +33,30 @@ owner_death_test() ->
     end.
 
 multiple_waiters_and_namespace_test() ->
-    First = albedo_sdk_subscriptions:subscribe(<<"artifacts-test">>, <<"shared">>),
-    Second = albedo_sdk_subscriptions:subscribe(<<"artifacts-test">>, <<"shared">>),
-    Other = albedo_sdk_subscriptions:subscribe(<<"other-test">>, <<"shared">>),
+    First = ?SUBSCRIPTIONS:subscribe(<<"artifacts-test">>, <<"shared">>),
+    Second = ?SUBSCRIPTIONS:subscribe(<<"artifacts-test">>, <<"shared">>),
+    Other = ?SUBSCRIPTIONS:subscribe(<<"other-test">>, <<"shared">>),
     try
-        nil = albedo_sdk_subscriptions:publish(<<"artifacts-test">>, <<"shared">>),
+        nil = ?SUBSCRIPTIONS:publish(<<"artifacts-test">>, <<"shared">>),
         [
             begin
-                {_, _, _, Ref, Id} = Subscription,
+                {subscription, _, _, _, {subject, _, Ref}, Id} = Subscription,
                 receive
-                    {albedo_sdk_subscriptions, Ref} -> ok
+                    {Ref, nil} -> ok
                 after 1000 -> error(missed_wake)
                 end,
                 ?assertEqual(undefined, albedo_registry:lookup(albedo_sdk_subscriptions, Id))
             end
          || Subscription <- [First, Second]
         ],
-        {_, _, _, OtherRef, OtherId} = Other,
+        {subscription, _, _, _, {subject, _, OtherRef}, OtherId} = Other,
         ?assertMatch({ok, _}, albedo_registry:lookup(albedo_sdk_subscriptions, OtherId)),
         receive
-            {albedo_sdk_subscriptions, OtherRef} -> error(namespace_leak)
+            {OtherRef, nil} -> error(namespace_leak)
         after 0 -> ok
         end
     after
-        [albedo_sdk_subscriptions:close(Subscription) || Subscription <- [First, Second, Other]]
+        [?SUBSCRIPTIONS:close(Subscription) || Subscription <- [First, Second, Other]]
     end.
 
 timeout_with_queued_wake_test() -> timeout_race(wake_first).
@@ -60,8 +64,8 @@ timeout_before_late_publish_test() -> timeout_race(close_first).
 
 timeout_race(Order) ->
     Subscription =
-        {_, Notifier, _, Ref, Id} =
-        albedo_sdk_subscriptions:subscribe(<<"artifacts-test">>, <<"race">>),
+        {subscription, _, Notifier, _, {subject, _, Ref}, Id} =
+        ?SUBSCRIPTIONS:subscribe(<<"artifacts-test">>, <<"race">>),
     Owner = self(),
     %% Resume only after close is sent, forcing wait's timeout branch while
     %% the notifier has a wake queued, or forcing a late publisher after close.
@@ -72,7 +76,7 @@ timeout_race(Order) ->
             {trace, Owner, send, close, Notifier} ->
                 case Order of
                     close_first ->
-                        albedo_sdk_subscriptions:publish(<<"artifacts-test">>, <<"race">>),
+                        ?SUBSCRIPTIONS:publish(<<"artifacts-test">>, <<"race">>),
                         %% Also force the message from a publisher that took
                         %% the registry entry before close but sent afterward.
                         Notifier ! wake;
@@ -92,17 +96,17 @@ timeout_race(Order) ->
     erlang:trace(Owner, true, [send, {tracer, Tracer}]),
     try
         case Order of
-            wake_first -> albedo_sdk_subscriptions:publish(<<"artifacts-test">>, <<"race">>);
+            wake_first -> ?SUBSCRIPTIONS:publish(<<"artifacts-test">>, <<"race">>);
             close_first -> ok
         end,
-        nil = albedo_sdk_subscriptions:wait(Subscription, 0),
+        nil = ?SUBSCRIPTIONS:wait(Subscription, 0),
         ?assertNot(is_process_alive(Notifier)),
         ?assertEqual(undefined, albedo_registry:lookup(albedo_sdk_subscriptions, Id)),
         receive
-            {albedo_sdk_subscriptions, Ref} -> error(stale_wake)
+            {Ref, nil} -> error(stale_wake)
         after 0 -> ok
         end,
-        nil = albedo_sdk_subscriptions:close(Subscription),
+        nil = ?SUBSCRIPTIONS:close(Subscription),
         receive
             {'DOWN', TracerMonitor, process, Tracer, normal} -> ok
         after 1000 -> error(tracer_failed)
@@ -114,5 +118,5 @@ timeout_race(Order) ->
         catch
             error:badarg -> ok
         end,
-        albedo_sdk_subscriptions:close(Subscription)
+        ?SUBSCRIPTIONS:close(Subscription)
     end.

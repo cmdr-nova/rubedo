@@ -21,8 +21,11 @@
 //// leave one of the values; there is no read-modify-write operation.
 
 import albedo/clock
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/otp/actor
 import gleam/result
 
 /// A namespace of expiring values of one type.
@@ -87,14 +90,180 @@ fn live(deadline: Deadline) -> Bool {
   }
 }
 
-@external(erlang, "albedo_sdk_memo", "put")
-fn native_put(namespace: String, key: String, entry: #(value, Deadline)) -> Nil
-
-@external(erlang, "albedo_sdk_memo", "get")
-fn native_get(
+fn native_put(
   namespace: String,
   key: String,
-) -> Result(#(Dynamic, Deadline), Nil)
+  entry: #(value, Deadline),
+) -> Nil {
+  let #(value, deadline) = entry
+  process.call(owner(), call_timeout_ms, Put(
+    namespace,
+    key,
+    #(to_dynamic(value), deadline),
+    _,
+  ))
+}
 
-@external(erlang, "albedo_sdk_memo", "remove")
-fn native_remove(namespace: String, key: String) -> Nil
+fn native_get(namespace: String, key: String) -> Result(Entry, Nil) {
+  process.call(owner(), call_timeout_ms, Get(namespace, key, _))
+}
+
+fn native_remove(namespace: String, key: String) -> Nil {
+  process.call(owner(), call_timeout_ms, Remove(namespace, key, _))
+}
+
+// One owner serializes cache mutation, capacity eviction, and expiry
+// sweeping. The first call starts it under the name `albedo_sdk_memo`.
+
+const capacity = 1024
+
+const sweep_ms = 1000
+
+/// The wait `gen_server:call` used before this owner was a Gleam actor.
+const call_timeout_ms = 5000
+
+type Entry =
+  #(Dynamic, Deadline)
+
+type Message {
+  Put(namespace: String, key: String, entry: Entry, reply: Subject(Nil))
+  Get(namespace: String, key: String, reply: Subject(Result(Entry, Nil)))
+  Remove(namespace: String, key: String, reply: Subject(Nil))
+  Sweep
+}
+
+/// Each entry carries the write order that capacity eviction compares.
+type State {
+  State(namespaces: Dict(String, Dict(String, #(Int, Entry))), writes: Int)
+}
+
+fn owner() -> Subject(Message) {
+  let name = owner_name()
+  case process.named(name) {
+    Ok(_) -> Nil
+    Error(Nil) -> start_owner(name)
+  }
+  process.named_subject(name)
+}
+
+/// Starts the owner from a short-lived process, so the owner is not linked
+/// to whichever caller happened to need it first. A concurrent start that
+/// loses the name race exits normally.
+fn start_owner(name: process.Name(Message)) -> Nil {
+  let done = process.new_subject()
+  let starter =
+    process.spawn_unlinked(fn() {
+      let _ =
+        actor.new_with_initialiser(call_timeout_ms, fn(self) {
+          process.send_after(self, sweep_ms, Sweep)
+          actor.initialised(State(dict.new(), 0)) |> Ok
+        })
+        |> actor.named(name)
+        |> actor.on_message(handle)
+        |> actor.start
+      process.send(done, Nil)
+    })
+  let monitor = process.monitor(starter)
+  process.new_selector()
+  |> process.select(done)
+  |> process.select_specific_monitor(monitor, fn(_) { Nil })
+  |> process.selector_receive_forever
+  process.demonitor_process(monitor)
+}
+
+fn handle(state: State, message: Message) -> actor.Next(State, Message) {
+  case message {
+    Put(namespace, key, entry, reply) -> {
+      let entries =
+        dict.get(state.namespaces, namespace)
+        |> result.unwrap(dict.new())
+        |> sweep
+        |> dict.delete(key)
+      let entries = case dict.size(entries) >= capacity {
+        True -> evict_oldest(entries)
+        False -> entries
+      }
+      let entries = dict.insert(entries, key, #(state.writes, entry))
+      process.send(reply, Nil)
+      actor.continue(State(
+        dict.insert(state.namespaces, namespace, entries),
+        state.writes + 1,
+      ))
+    }
+    Get(namespace, key, reply) -> {
+      let found = case dict.get(state.namespaces, namespace) {
+        Ok(entries) ->
+          case dict.get(entries, key) {
+            Ok(#(_, entry)) ->
+              case live(entry.1) {
+                True -> Ok(entry)
+                False -> Error(Nil)
+              }
+            Error(Nil) -> Error(Nil)
+          }
+        Error(Nil) -> Error(Nil)
+      }
+      process.send(reply, found)
+      actor.continue(state)
+    }
+    Remove(namespace, key, reply) -> {
+      let entries =
+        dict.get(state.namespaces, namespace)
+        |> result.unwrap(dict.new())
+        |> dict.delete(key)
+      process.send(reply, Nil)
+      actor.continue(
+        State(
+          ..state,
+          namespaces: dict.insert(state.namespaces, namespace, entries),
+        ),
+      )
+    }
+    Sweep -> {
+      let namespaces =
+        dict.fold(state.namespaces, dict.new(), fn(kept, namespace, entries) {
+          let entries = sweep(entries)
+          case dict.is_empty(entries) {
+            True -> kept
+            False -> dict.insert(kept, namespace, entries)
+          }
+        })
+      process.send_after(process.named_subject(owner_name()), sweep_ms, Sweep)
+      actor.continue(State(..state, namespaces:))
+    }
+  }
+}
+
+fn sweep(entries: Dict(String, #(Int, Entry))) -> Dict(String, #(Int, Entry)) {
+  dict.filter(entries, fn(_, ordered) {
+    let #(_, #(_, deadline)) = ordered
+    live(deadline)
+  })
+}
+
+fn evict_oldest(
+  entries: Dict(String, #(Int, Entry)),
+) -> Dict(String, #(Int, Entry)) {
+  let oldest =
+    dict.fold(entries, Error(Nil), fn(oldest, key, ordered) {
+      case oldest {
+        Ok(#(order, _)) if order < ordered.0 -> oldest
+        _ -> Ok(#(ordered.0, key))
+      }
+    })
+  case oldest {
+    Ok(#(_, key)) -> dict.delete(entries, key)
+    Error(Nil) -> entries
+  }
+}
+
+/// The fixed name `albedo_sdk_memo`, so every caller finds one owner.
+fn owner_name() -> process.Name(Message) {
+  binary_to_atom("albedo_sdk_memo")
+}
+
+@external(erlang, "erlang", "binary_to_atom")
+fn binary_to_atom(name: String) -> process.Name(Message)
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic

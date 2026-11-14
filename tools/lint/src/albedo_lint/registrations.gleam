@@ -75,31 +75,45 @@ pub const reviewed = [
   ),
   Allowed(
     sdk
-    <> "albedo_sdk_once.erl",
+    <> "once.gleam",
     "albedo_registry:claim",
     SingleFlight,
     "sdk/once claims a key for one worker",
   ),
   Allowed(
     sdk
-    <> "albedo_sdk_once.erl",
+    <> "once.gleam",
     "albedo_registry:lookup",
     SingleFlight,
     "sdk/once checks whether the claiming worker is alive",
   ),
   Allowed(
     sdk
-    <> "albedo_sdk_once.erl",
+    <> "once.gleam",
     "albedo_registry:release",
     SingleFlight,
     "sdk/once retires a finished worker's claim",
   ),
   Allowed(
     sdk
-    <> "albedo_sdk_memo.erl",
-    "gen_server:start",
+    <> "memo.gleam",
+    "gleam/otp/actor.named",
     Cache,
-    "sdk/memo's entry owner, started under its module name on first use",
+    "sdk/memo's entry owner, started under the name albedo_sdk_memo on first use",
+  ),
+  Allowed(
+    sdk
+    <> "memo.gleam",
+    "gleam/erlang/process.named",
+    Cache,
+    "sdk/memo checks whether its entry owner has started",
+  ),
+  Allowed(
+    sdk
+    <> "memo.gleam",
+    "gleam/erlang/process.named_subject",
+    Cache,
+    "sdk/memo calls its entry owner by name",
   ),
   Allowed(
     sdk
@@ -124,14 +138,14 @@ pub const reviewed = [
   ),
   Allowed(
     sdk
-    <> "albedo_sdk_subscriptions.erl",
+    <> "subscriptions.gleam",
     "albedo_registry:register",
     Subscriptions,
     "sdk/subscriptions notifier for one subscriber",
   ),
   Allowed(
     sdk
-    <> "albedo_sdk_subscriptions.erl",
+    <> "subscriptions.gleam",
     "albedo_registry:forget",
     Subscriptions,
     "sdk/subscriptions close and owner-death cleanup",

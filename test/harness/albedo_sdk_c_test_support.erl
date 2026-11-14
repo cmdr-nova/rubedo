@@ -58,10 +58,15 @@ unreadable_cache(Home) ->
     Path = unicode:characters_to_binary(Target),
     nil.
 
+%% sdk/memo's owner is a Gleam actor named albedo_sdk_memo. Its messages
+%% arrive as {Name, Message}, and its state is {state, Namespaces, Writes}.
 memo_swept(Namespace) ->
-    albedo_sdk_memo ! sweep,
-    State = sys:get_state(albedo_sdk_memo),
-    not maps:is_key(Namespace, State).
+    albedo_sdk_memo ! {albedo_sdk_memo, sweep},
+    not maps:is_key(Namespace, memo_namespaces()).
+
+memo_namespaces() ->
+    {state, Namespaces, _} = sys:get_state(albedo_sdk_memo),
+    Namespaces.
 
 webhook_headers() ->
     [
@@ -85,7 +90,7 @@ memo_reclaimed(Namespace) ->
     await_reclaimed(Namespace, erlang:monotonic_time(millisecond) + 5000).
 
 await_reclaimed(Namespace, Deadline) ->
-    case maps:is_key(Namespace, sys:get_state(albedo_sdk_memo)) of
+    case maps:is_key(Namespace, memo_namespaces()) of
         false ->
             true;
         true ->
