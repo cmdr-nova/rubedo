@@ -237,7 +237,11 @@
 
   function pullStart(event: TouchEvent) {
     const target = event.target as Element;
-    if (!target.closest('.composer')) return;
+    if (
+      !target.closest('.composer') ||
+      target.closest('dialog, [role="dialog"], [role="menu"], [popover]')
+    )
+      return;
     const field = target.closest('textarea, .editor');
     if (field && field.scrollTop + field.clientHeight < field.scrollHeight - 1)
       return;

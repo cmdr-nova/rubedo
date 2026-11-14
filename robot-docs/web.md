@@ -126,7 +126,10 @@ extensions before any queued compaction.
 [`ModelPicker.svelte`](../web/src/lib/chat/ModelPicker.svelte) places the model
 and reasoning words beside the composer in canvas windows, focused chats, and
 phone chats. The title bar keeps view openers. Undocked controls use the same
-selection and save lane.
+selection and save lane. On phones the model picker opens a native modal sheet
+that follows the visual viewport above the keyboard. Opening the sheet focuses
+its close button; search opens the keyboard only when tapped. Dialog and menu
+touches do not start the phone composer's session-drawer gesture.
 
 [`EffortBar.svelte`](../web/src/lib/EffortBar.svelte) opens a level menu
 directly above its button. The menu escapes a canvas window's clipping and

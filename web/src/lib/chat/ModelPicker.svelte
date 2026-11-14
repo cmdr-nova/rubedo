@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { models, profiles, type Model, type Session } from '../api';
   import { effortName, effectiveEffort, profileOverride } from '../modelEffort';
   import { settingsRevisions } from '../settings/revisions.svelte';
@@ -27,7 +28,10 @@
     /** In the undocked model window's body: renders the model selector and effort bar directly. */
     inline?: boolean;
   } = $props();
+  const narrow = new MediaQuery('(max-width: 760px)');
   let open = $state(false);
+  let sheet = $state<HTMLDialogElement>();
+  let modelButton = $state<HTMLButtonElement>();
   let profile = $state<string | null>(null);
   let model = $state<string | null>(null);
   let effort = $state<string | null>(null);
@@ -177,6 +181,9 @@
       shownCyber,
     ];
     popupScope = {};
+    // Blur the composer before opening a phone sheet. Native dialog focus then
+    // returns to this button rather than reopening the keyboard on dismissal.
+    if (narrow.current) modelButton?.focus({ preventScroll: true });
     open = !open;
   }
 
@@ -191,11 +198,35 @@
   });
 
   $effect(() => {
-    if (!open) return;
+    if (!open || narrow.current) return;
     return dismissal(
       (target) => !!pane?.contains(target) || !!target.closest('.model-chip'),
       () => (open = false),
     );
+  });
+
+  $effect(() => {
+    const dialog = sheet;
+    if (!open || !narrow.current || !dialog) return;
+    dialog.showModal();
+    // Safari's keyboard resizes and pans the visual viewport, not the layout
+    // viewport used by fixed elements and dvh.
+    const viewport = window.visualViewport;
+    const fitSheet = () => {
+      dialog.style.setProperty(
+        '--sheet-height',
+        `${viewport?.height ?? innerHeight}px`,
+      );
+      dialog.style.setProperty('--sheet-top', `${viewport?.offsetTop ?? 0}px`);
+    };
+    fitSheet();
+    viewport?.addEventListener('resize', fitSheet);
+    viewport?.addEventListener('scroll', fitSheet);
+    return () => {
+      viewport?.removeEventListener('resize', fitSheet);
+      viewport?.removeEventListener('scroll', fitSheet);
+      dialog.close();
+    };
   });
 
   function save(
@@ -251,65 +282,95 @@
   {/if}
 {/snippet}
 
+{#snippet choiceContent()}
+  <ModelChoice
+    bind:profile
+    bind:model
+    bind:effort
+    bind:cyberAccess
+    sessionId={session.id}
+    currentCyberAccess={shownCyber}
+    currentProfile={shownProfile}
+    currentModel={shownModel}
+    autofocus={!narrow.current}
+    showReasoning={false}
+    onpick={(p, m, e, c) => save(p, m, e, c, true)}
+    oneffort={(e) => save(profile, model, e, cyberAccess, false)}
+  />
+  {#if profileOverride(profileEffort)}
+    <details class="session-details">
+      <summary>session details</summary>
+      <p>
+        {shownProfile}'s reasoning default is {effortName(
+          profileOverride(profileEffort)!,
+        )}
+      </p>
+      <button
+        type="button"
+        onclick={() =>
+          save(
+            shownProfile,
+            shownModel,
+            shownEffort === 'default' ? 'inherit' : 'default',
+            shownCyber,
+            true,
+          )}
+      >
+        {shownEffort === 'default'
+          ? 'follow profile default'
+          : 'use model default for this session'}
+      </button>
+    </details>
+  {/if}
+  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  {#if queued && !queue?.inflight}
+    <p class="pending">
+      {problem
+        ? 'Model choice not saved.'
+        : 'Model choice queued for the next idle turn.'}
+      <button type="button" onclick={retry}>Retry</button>
+    </p>
+  {/if}
+{/snippet}
+
 {#snippet choicePane()}
   {#if open}
-    <div
-      class="pane nowheel holds-wheel"
-      class:down
-      bind:this={pane}
-      {@attach fitted(!down)}
-      role="dialog"
-      aria-label="model for this session"
-    >
-      <ModelChoice
-        bind:profile
-        bind:model
-        bind:effort
-        bind:cyberAccess
-        sessionId={session.id}
-        currentCyberAccess={shownCyber}
-        currentProfile={shownProfile}
-        currentModel={shownModel}
-        autofocus
-        showReasoning={false}
-        onpick={(p, m, e, c) => save(p, m, e, c, true)}
-        oneffort={(e) => save(profile, model, e, cyberAccess, false)}
-      />
-      {#if profileOverride(profileEffort)}
-        <details class="session-details">
-          <summary>session details</summary>
-          <p>
-            {shownProfile}'s reasoning default is {effortName(
-              profileOverride(profileEffort)!,
-            )}
-          </p>
+    {#if narrow.current}
+      <dialog
+        class="model-sheet nowheel holds-wheel"
+        bind:this={sheet}
+        aria-label="model for this session"
+        onclose={() => (open = false)}
+        oncancel={(event) => {
+          event.preventDefault();
+          open = false;
+        }}
+        onclick={(event) => {
+          if (event.target === event.currentTarget) open = false;
+        }}
+      >
+        <header>
+          <h2>model</h2>
           <button
             type="button"
-            onclick={() =>
-              save(
-                shownProfile,
-                shownModel,
-                shownEffort === 'default' ? 'inherit' : 'default',
-                shownCyber,
-                true,
-              )}
+            aria-label="close model selector"
+            onclick={() => (open = false)}>×</button
           >
-            {shownEffort === 'default'
-              ? 'follow profile default'
-              : 'use model default for this session'}
-          </button>
-        </details>
-      {/if}
-      {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-      {#if queued && !queue?.inflight}
-        <p class="pending">
-          {problem
-            ? 'Model choice not saved.'
-            : 'Model choice queued for the next idle turn.'}
-          <button type="button" onclick={retry}>Retry</button>
-        </p>
-      {/if}
-    </div>
+        </header>
+        <div class="sheet-content">{@render choiceContent()}</div>
+      </dialog>
+    {:else}
+      <div
+        class="pane nowheel holds-wheel"
+        class:down
+        bind:this={pane}
+        {@attach fitted(!down)}
+        role="dialog"
+        aria-label="model for this session"
+      >
+        {@render choiceContent()}
+      </div>
+    {/if}
   {/if}
 {/snippet}
 
@@ -325,6 +386,7 @@
         <button
           type="button"
           class="model-pick-row model-chip"
+          bind:this={modelButton}
           aria-haspopup="true"
           aria-expanded={open}
           aria-label={label}
@@ -375,6 +437,7 @@
     <button
       type="button"
       class="model-chip"
+      bind:this={modelButton}
       aria-haspopup="true"
       aria-expanded={open}
       aria-label={label}
@@ -644,17 +707,73 @@
     color: var(--danger);
     font-size: calc(11.5px * var(--ui-scale));
   }
+  .model-sheet {
+    --canvas-scale: var(--ui-scale);
+    position: fixed;
+    inset: auto 0;
+    top: calc(var(--sheet-top, 0px) + var(--sheet-height, 100dvh));
+    translate: 0 -100%;
+    width: 100%;
+    max-width: none;
+    height: min(640px, calc(var(--sheet-height, 100dvh) - 12px));
+    max-height: none;
+    margin: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
+    overflow: hidden;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: 18px 18px 0 0;
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    zoom: 1;
+  }
+  .model-sheet[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  .model-sheet::backdrop {
+    background: var(--scrim);
+  }
+  .model-sheet header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px 0 18px;
+  }
+  .model-sheet h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .model-sheet header button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    color: var(--text);
+    background: none;
+    font: inherit;
+    font-size: 24px;
+    cursor: pointer;
+  }
+  .sheet-content {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sheet-content :global(.search-card) {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
   @media (max-width: 760px) {
     .model-chip {
       min-height: 44px;
-    }
-    .pane,
-    .pane.down {
-      position: fixed;
-      inset: auto 12px 12px;
-      width: auto;
-      max-height: 70dvh;
-      border-radius: 18px;
     }
   }
 </style>
