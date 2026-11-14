@@ -114,11 +114,14 @@ pub fn kernel_observer(
 ) -> fn() -> Result(KernelObservation, String) {
   case state.kernel {
     None -> {
-      let #(host, id, cwd, booting) = #(
+      // A remote session waits on its host before it boots, and the host's
+      // first visit copies the kernel over then: that wait shows its stage too.
+      let #(host, id, cwd, booting, waiting) = #(
         state.host,
         state.info.id,
         state.info.cwd,
         state.booting != None,
+        state.workspace_probe != None,
       )
       fn() {
         use loaded <- result.try(runtime.observe_loaded(
@@ -126,7 +129,7 @@ pub fn kernel_observer(
           id,
           waiting: runtime_state.observe_call_ms,
         ))
-        Ok(loaded_observation(loaded, cwd, booting))
+        Ok(loaded_observation(loaded, cwd, booting, waiting))
       }
     }
     Some(kernel) -> {
@@ -140,6 +143,7 @@ fn loaded_observation(
   loaded: runtime_state.LoadedObservation,
   cwd: String,
   booting: Bool,
+  waiting: Bool,
 ) -> KernelObservation {
   let phase = case booting {
     True -> "booting"
@@ -150,7 +154,7 @@ fn loaded_observation(
       |> option.or(loaded.recorded_kernel_id),
     option.then(loaded.kernel, fn(observed) { observed.build }),
     phase,
-    preparation_stage(cwd, phase == "booting"),
+    preparation_stage(cwd, waiting || phase == "booting"),
     option.then(loaded.kernel, fn(observed) { observed.stale }),
     case loaded.kernel, phase {
       Some(observed), _ -> Some(observed.live_job_count)
