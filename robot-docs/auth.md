@@ -228,6 +228,15 @@ handling still applies. Request marks use captured credential snapshots. Quota
 healing remains identity-based in its existing native transaction and does not
 gain snapshot replacement protection.
 
+A 403 whose details carry the reason `TOS_VIOLATION` means Google suspended the
+account.
+[`errors.suspension`](../src/albedo/harness/extensions/antigravity/errors.gleam)
+reads Google's message and an `https` appeal link, the extension shows both
+once, and `accounts.suspend` records a `suspended` object on the saved
+credential. Selection, discovery, quota reads, and limit advice skip suspended
+accounts; the failed request is not retried. A fresh `/login` of the account
+replaces the credential and clears the mark. Quota healing must not clear it.
+
 ## Sign-in
 
 [`oauth.gleam`](../src/albedo/harness/sdk/oauth.gleam) defines the sign-in

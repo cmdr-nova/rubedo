@@ -335,9 +335,12 @@ class AntigravityTests(unittest.TestCase):
                 (0,),
             )
 
-    def session_name(self, app: Albedo, session: str) -> str:
+    def state(self, app: Albedo, session: str) -> dict[str, Any]:
         with app.api(f"/sessions/{session}?tail=0") as response:
-            return json.load(response)["name"]
+            return json.load(response)
+
+    def session_name(self, app: Albedo, session: str) -> str:
+        return self.state(app, session)["name"]
 
     def test_cross_effort_signature_refusal_resends_once_portably(self) -> None:
         app, provider = self.start(
@@ -446,6 +449,41 @@ class AntigravityTests(unittest.TestCase):
         self.assertNotIn("limitedUntil", account)
         self.assertEqual(account["extension_metadata"], {"keep": True})
         self.assertEqual(account["access"], offline.TOKEN)
+
+    def test_suspension_is_explained_once_and_the_account_is_not_used_again(
+        self,
+    ) -> None:
+        app, provider = self.start([offline.suspension_response()])
+        session = app.session(name="suspended account")
+        app.prompt(session, "first").close()
+        shown = json.dumps(app.idle(session))
+        self.assertEqual(len(provider.requests), 1)
+        self.assertIn("This service has been disabled in this account", shown)
+        self.assertIn("https://forms.gle/hGzM9MEUv2azZsrb9", shown)
+        account = self.saved_account(app)
+        self.assertEqual(account["suspended"]["reason"], "TOS_VIOLATION")
+        self.assertEqual(
+            account["suspended"]["appealUrl"], "https://forms.gle/hGzM9MEUv2azZsrb9"
+        )
+        self.assertEqual(account["extension_metadata"], {"keep": True})
+        # The session can no longer reach a model, so the next input waits
+        # blocked, without a second request to Google.
+        app.prompt(session, "second").close()
+        wait_until(
+            lambda: (
+                "no other Google account can take over"
+                in json.dumps(self.state(app, session)["status"]["blocking_reason"])
+            ),
+            10,
+            "the suspension did not block the next input",
+        )
+        self.assertEqual(len(provider.requests), 1)
+        with app.api("/auth") as response:
+            listed = json.load(response)["accounts"]
+        self.assertEqual(
+            [row["detail"] for row in listed if row["provider"] == "antigravity"],
+            ["suspended by Google"],
+        )
 
     def retry_without_marks(self, failure: Reply) -> None:
         app, provider = self.start([failure, text("recovered")])

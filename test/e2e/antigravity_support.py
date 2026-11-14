@@ -180,3 +180,31 @@ def limit_response(details: object) -> Reply:
             "error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": details}
         },
     )
+
+
+# Google's suspension body as reported in oh-my-pi issue 18341
+# (https://github.com/can1357/oh-my-pi/issues/18341), whitespace aside.
+SUSPENSION = {
+    "error": {
+        "code": 403,
+        "message": "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+        "status": "PERMISSION_DENIED",
+        "details": [
+            {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "TOS_VIOLATION",
+                "domain": "cloudcode-pa.googleapis.com",
+                "metadata": {
+                    "uiMessage": "true",
+                    "appeal_url": "https://forms.gle/hGzM9MEUv2azZsrb9",
+                    "appeal_url_link_text": "Submit Appeal",
+                },
+            }
+        ],
+    }
+}
+
+
+def suspension_response() -> Reply:
+    """Google refusing a suspended account, rather than SSE events."""
+    return Reply("error", status=403, error_body=SUSPENSION)

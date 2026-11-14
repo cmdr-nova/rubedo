@@ -2,6 +2,7 @@
 //// limit cannot be attributed to a replacement credential with the same email.
 
 import albedo/clock
+import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity as client
 import albedo/harness/sdk/credentials
@@ -28,6 +29,8 @@ pub type Account {
     email: String,
     meters: Dict(String, Int),
     global: Int,
+    /// Google suspended the account; it is never selected again.
+    suspended: Bool,
   )
 }
 
@@ -56,6 +59,13 @@ const scope = "antigravity"
 const signed_out =
   "Antigravity is not authenticated; run /login and add a Google account"
 
+/// Saved accounts Google has not suspended.
+fn usable(
+  accounts: List(credentials.Stored(Account)),
+) -> List(credentials.Stored(Account)) {
+  list.filter(accounts, fn(account) { !credentials.value(account).suspended })
+}
+
 pub fn decoder() -> decode.Decoder(Account) {
   use kind <- decode.field("type", decode.string)
   use tokens <- decode.then(google_oauth.decoder())
@@ -82,13 +92,18 @@ pub fn decoder() -> decode.Decoder(Account) {
     0,
     decode.one_of(decode.int, [decode.success(0)]),
   )
+  use suspended <- decode.optional_field(
+    "suspended",
+    False,
+    decode.one_of(decode.dict(decode.string, decode.dynamic), [
+      decode.success(dict.new()),
+    ])
+      |> decode.map(fn(record) { !dict.is_empty(record) }),
+  )
+  let account = Account(tokens, project, email, meters, global, suspended)
   case kind {
-    "oauth" -> decode.success(Account(tokens, project, email, meters, global))
-    _ ->
-      decode.failure(
-        Account(tokens, project, email, meters, global),
-        "Google OAuth account",
-      )
+    "oauth" -> decode.success(account)
+    _ -> decode.failure(account, "Google OAuth account")
   }
 }
 
@@ -143,12 +158,31 @@ pub fn all(home: String) -> Result(List(credentials.Stored(Account)), String) {
   credentials.accounts(home, store, decoder())
 }
 
+/// The profile's accounts that are not suspended. When every one of them is,
+/// the error says so rather than asking for a sign-in.
 fn candidates(
   home: String,
   profile: String,
 ) -> Result(List(credentials.Stored(Account)), String) {
   use accounts <- result.try(all(home) |> result.replace_error(signed_out))
-  credentials.bound(home, profile, accounts)
+  use bound <- result.try(credentials.bound(home, profile, accounts))
+  case bound, usable(bound) {
+    [account, ..], [] -> Error(suspended_out(credentials.value(account)))
+    _, usable -> Ok(usable)
+  }
+}
+
+fn suspended_out(account: Account) -> String {
+  "Google suspended Antigravity for "
+  <> label(account.email, "this Google account")
+  <> ", and no other Google account can take over. Sign in again with /login after Google restores it, add another account, or use another provider"
+}
+
+fn label(email: String, fallback: String) -> String {
+  case email {
+    "" -> fallback
+    email -> email
+  }
 }
 
 pub fn select(
@@ -188,7 +222,7 @@ fn first_usable(
 /// Discovery renews accounts without selecting or remembering one.
 pub fn discovery(home: String) -> Result(Account, String) {
   use values <- result.try(all(home))
-  discover_first(values)
+  discover_first(usable(values))
 }
 
 fn discover_first(
@@ -207,6 +241,7 @@ fn discover_first(
 pub fn quota(home: String) -> List(#(String, json.Json)) {
   all(home)
   |> result.unwrap([])
+  |> usable
   |> list.filter(fn(account) {
     credentials.value(account).tokens.access != ""
     && identity(credentials.value(account)) != ""
@@ -259,6 +294,48 @@ pub fn expire(account: credentials.Stored(Account)) -> Nil {
   Nil
 }
 
+/// Records Google's suspension on the saved account, so no session selects it
+/// again. Returns the Google account the profile moves to, or "" for none, and
+/// Error when the mark could not be saved.
+pub fn suspend(
+  home: String,
+  profile: String,
+  account: credentials.Stored(Account),
+  suspension: errors.Suspension,
+) -> Result(String, Nil) {
+  use _ <- result.map(
+    credentials.renew(
+      account,
+      decoder(),
+      identity,
+      fn(_) {
+        json.object([
+          #(
+            "suspended",
+            json.object([
+              #("reason", json.string("TOS_VIOLATION")),
+              #("at", json.int(clock.system_ms())),
+              #("appealUrl", json.string(suspension.appeal)),
+            ]),
+          ),
+        ])
+      },
+      fn(current) { Ok(Account(..current, suspended: True)) },
+    )
+    |> result.replace_error(Nil),
+  )
+  let used = identity(credentials.value(account))
+  let values = all(home) |> result.unwrap([]) |> usable
+  credentials.bound(home, profile, values)
+  |> result.unwrap([])
+  |> credentials.order(scope, _, "", identity, None)
+  |> list.find(fn(value) { identity(credentials.value(value)) != used })
+  |> result.map(fn(value) {
+    label(credentials.value(value).email, "another Google account")
+  })
+  |> result.unwrap("")
+}
+
 pub fn mark(
   home: String,
   profile: String,
@@ -272,7 +349,7 @@ pub fn mark(
   )
   use _ <- result.try(credentials.mark(account, limit.until, limit.meter))
   let now = clock.system_ms()
-  let values = all(home) |> result.unwrap([])
+  let values = all(home) |> result.unwrap([]) |> usable
   let pool = credentials.bound(home, profile, values) |> result.unwrap([])
   let used = identity(credentials.value(account))
   let next =
@@ -281,13 +358,10 @@ pub fn mark(
       identity(credentials.value(value)) != used
       && credentials.until(value, limit.meter) <= now
     })
-  let label = case next {
+  let next_label = case next {
     [] -> ""
     [value, ..] ->
-      case credentials.value(value).email {
-        "" -> "another Google account"
-        email -> email
-      }
+      label(credentials.value(value).email, "another Google account")
   }
   let minutes = int.max(1, { limit.until - now + 59_999 } / 60_000)
   let duration = case minutes < 60 {
@@ -305,7 +379,7 @@ pub fn mark(
   Ok(Limited(
     credentials.value(account).email,
     until,
-    label,
+    next_label,
     limit.lasting,
     option.unwrap(limit.meter, ""),
     case next {

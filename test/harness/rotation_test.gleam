@@ -12,6 +12,7 @@ import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/auth_accounts
+import albedo/harness/sdk/credentials
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/opencode_gateway as gateway
@@ -790,6 +791,72 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
     )
   msg_ex.url
   |> should.equal("https://opencode.ai/inference/go/v1/messages")
+}
+
+/// Google's body for a suspended account, from oh-my-pi issue 18341.
+const suspension =
+  "{\"error\":{\"code\":403,\"message\":\"This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"TOS_VIOLATION\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"uiMessage\":\"true\",\"appeal_url\":\"https://forms.gle/hGzM9MEUv2azZsrb9\",\"appeal_url_link_text\":\"Submit Appeal\"}}]}}"
+
+/// A suspended account leaves selection, discovery, quota reads and the
+/// limit advice; once every account is suspended, selection fails without a
+/// request.
+pub fn antigravity_suspended_account_is_never_selected_again_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ = write(home, "creds.json", google_accounts)
+  let assert Ok([one, _]) = antigravity_accounts.all(home)
+  let connection = fn(snapshot, token, email) {
+    antigravity.Connection(snapshot, antigravity.Access(token, "p", email))
+  }
+  let assert Some(message) =
+    antigravity.explain(
+      home,
+      "",
+      connection(one, "a1", "one@example.com"),
+      types.HttpError(403, suspension),
+    )
+  message
+  |> should.equal(
+    "Google suspended Antigravity for one@example.com for a Terms of Service violation. albedo will not use it until you sign in again with /login after Google restores it; the next turn will use two@example.com. Google says: This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product. Appeal form: https://forms.gle/hGzM9MEUv2azZsrb9",
+  )
+  let assert Ok(chosen) =
+    antigravity_accounts.select(home, "after-suspension", "", None)
+  credentials.value(chosen).email |> should.equal("two@example.com")
+  let assert Ok(discovered) = antigravity_accounts.discovery(home)
+  discovered.email |> should.equal("two@example.com")
+  antigravity_accounts.quota(home)
+  |> list.map(fn(entry) { entry.0 })
+  |> should.equal(["two@example.com"])
+  let assert [listed_one, listed_two] =
+    auth_accounts.accounts(home, antigravity.login(google()))
+  listed_one.detail |> should.equal("suspended by Google")
+  listed_two.detail |> should.equal("")
+
+  // A 429 on the last account offers no suspended sibling.
+  let assert Some(limit) =
+    antigravity.explain(
+      home,
+      "",
+      connection(chosen, "a2", "two@example.com"),
+      types.HttpError(429, quota),
+    )
+  string.contains(limit, "one@example.com") |> should.be_false
+
+  let assert Ok([_, two]) = antigravity_accounts.all(home)
+  let assert Some(last) =
+    antigravity.explain(
+      home,
+      "",
+      connection(two, "a2", "two@example.com"),
+      types.HttpError(403, suspension),
+    )
+  string.contains(last, "albedo will not use it until you sign in again")
+  |> should.be_true
+  string.contains(last, "next turn") |> should.be_false
+  let assert Error(refused) =
+    antigravity_accounts.select(home, "after-suspension", "", None)
+  string.contains(refused, "no other Google account can take over")
+  |> should.be_true
+  cleanup(root)
 }
 
 fn google() -> antigravity.Endpoints {

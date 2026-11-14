@@ -399,21 +399,68 @@ fn explain_fallback(
             <> rotation.error_message(body),
           )
       }
-    types.HttpError(status, body) ->
-      Some(case errors.verification_url(body) {
-        Ok(url) if url != "" ->
-          "Google requires account verification for "
-          <> account
-          <> ". Visit "
-          <> url
-          <> ", then send your message again"
-        _ ->
-          "Cloud Code Assist API error ("
-          <> int.to_string(status)
-          <> "): "
-          <> rotation.error_message(body)
-      })
+    types.HttpError(403, body) ->
+      case errors.suspension(body) {
+        Ok(suspension) ->
+          Some(suspended(
+            account,
+            suspension,
+            accounts.suspend(home, profile, access.account, suspension),
+          ))
+        Error(_) -> Some(http_error(account, 403, body))
+      }
+    types.HttpError(status, body) -> Some(http_error(account, status, body))
     _ -> None
+  }
+}
+
+/// Google's own words and appeal link, shown once: the account is marked, so
+/// later turns go to the `next` account or fail without reaching Google.
+fn suspended(
+  account: String,
+  suspension: errors.Suspension,
+  next: Result(String, Nil),
+) -> String {
+  let after = case next {
+    Error(_) ->
+      " albedo could not record the suspension, so it may try this account again."
+    Ok("") ->
+      " albedo will not use it until you sign in again with /login after Google restores it."
+    Ok(next) ->
+      " albedo will not use it until you sign in again with /login after Google restores it; the next turn will use "
+      <> next
+      <> "."
+  }
+  let said = case suspension.message {
+    "" -> ""
+    message -> " Google says: " <> message
+  }
+  let appeal = case suspension.appeal {
+    "" -> ""
+    url -> " Appeal form: " <> url
+  }
+  // Google's words and the link come last: a short view keeps the end.
+  "Google suspended Antigravity for "
+  <> account
+  <> " for a Terms of Service violation."
+  <> after
+  <> said
+  <> appeal
+}
+
+fn http_error(account: String, status: Int, body: String) -> String {
+  case errors.verification_url(body) {
+    Ok(url) if url != "" ->
+      "Google requires account verification for "
+      <> account
+      <> ". Visit "
+      <> url
+      <> ", then send your message again"
+    _ ->
+      "Cloud Code Assist API error ("
+      <> int.to_string(status)
+      <> "): "
+      <> rotation.error_message(body)
   }
 }
 
@@ -549,9 +596,20 @@ fn account(credential: Dynamic) -> oauth.Account {
   }
 }
 
-/// Each meter still limited, by meter name; or, for a credential without
-/// per-meter marks, its legacy `limitedUntil`.
+/// "suspended by Google" for a suspended account; else each meter still
+/// limited, by meter name, or, for a credential without per-meter marks, its
+/// legacy `limitedUntil`.
 fn limit_detail(credential: Dynamic, now: Int) -> String {
+  let suspended =
+    decode.at(["suspended"], decode.dict(decode.string, decode.dynamic))
+    |> decode.map(fn(record) { !dict.is_empty(record) })
+  case decode.run(credential, suspended) {
+    Ok(True) -> "suspended by Google"
+    _ -> meter_detail(credential, now)
+  }
+}
+
+fn meter_detail(credential: Dynamic, now: Int) -> String {
   let meters =
     decode.run(
       credential,

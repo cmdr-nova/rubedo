@@ -2,8 +2,10 @@
 // uses an authenticated fixed endpoint that the loopback E2E provider cannot reach.
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
+import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/wire
+import albedo/harness/sdk/auth_accounts
 import albedo/openai_api
 import albedo/openai_api/stream as provider_stream
 import albedo/openai_api/types
@@ -88,6 +90,45 @@ fn at(
 ) -> a {
   let assert Ok(found) = decode.run(value, decode.at(path, decoder))
   found
+}
+
+/// The suspended mark has no other way out, so a fresh /login of the same
+/// Google account must replace the saved credential without it.
+pub fn signing_in_again_clears_a_suspension_test() -> Nil {
+  let assert Ok(creds) =
+    json.parse(
+      "{\"accounts\":{\"google-antigravity\":[{\"type\":\"oauth\",\"access\":\"old\",\"refresh\":\"old-refresh\",\"expires\":1,\"projectId\":\"p\",\"email\":\"Ana@example.com\",\"_albedo_account_id\":\"acct-1\",\"suspended\":{\"reason\":\"TOS_VIOLATION\",\"at\":1,\"appealUrl\":\"\"}}]}}",
+      decode.dynamic,
+    )
+  let assert Ok(fresh) =
+    json.parse(
+      "{\"type\":\"oauth\",\"access\":\"new\",\"refresh\":\"new-refresh\",\"expires\":9999999999999,\"projectId\":\"p\",\"email\":\"ana@example.com\"}",
+      decode.dynamic,
+    )
+  let login = antigravity.login(antigravity.Endpoints("", "", ""))
+  let #(id, next) =
+    auth_accounts.signed_in(
+      creds,
+      "google-antigravity",
+      fresh,
+      login.account,
+      "ana@example.com",
+      "antigravity",
+    )
+  let assert "acct-1" = id
+  let assert Ok([saved]) =
+    decode.run(
+      next,
+      decode.at(
+        ["accounts", "google-antigravity"],
+        decode.one_of(decode.list(accounts.decoder()), [
+          decode.map(accounts.decoder(), fn(one) { [one] }),
+        ]),
+      ),
+    )
+  let assert False = saved.suspended
+  let assert "new" = saved.tokens.access
+  Nil
 }
 
 fn schema_json(source: String) -> json.Json {

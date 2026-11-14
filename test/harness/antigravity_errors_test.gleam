@@ -91,3 +91,23 @@ pub fn malformed_and_unrelated_errors_keep_failure_format_test() -> Nil {
 
 @external(erlang, "albedo_antigravity_error_support", "discover")
 fn discover(body: String) -> Result(String, String)
+
+/// Only a `TOS_VIOLATION` detail is a suspension, and only an https appeal link
+/// is shown; the real report's body is driven end to end in antigravity_test.py.
+pub fn suspension_needs_its_reason_and_an_https_appeal_test() -> Nil {
+  let detail = fn(reason, appeal) {
+    json.object([
+      #("reason", json.string(reason)),
+      #("metadata", json.object([#("appeal_url", json.string(appeal))])),
+    ])
+  }
+  errors.suspension(body([detail("TOS_VIOLATION", "javascript:alert(1)")]))
+  |> should.equal(Ok(errors.Suspension("", "")))
+  errors.suspension(
+    body([required(json.string("x")), detail("TOS_VIOLATION", "https://a.b")]),
+  )
+  |> should.equal(Ok(errors.Suspension("", "https://a.b")))
+  errors.suspension(body([detail("PERMISSION_DENIED", "https://a.b")]))
+  |> should.equal(Error(Nil))
+  errors.suspension("TOS_VIOLATION") |> should.equal(Error(Nil))
+}
