@@ -1,4 +1,5 @@
-//// Saved cells and durable kernel outcomes; live kernel transport stays here.
+//// Saved cells and durable kernel outcomes move with a session. Live kernel
+//// links and stages are excluded and stay on this daemon.
 
 import albedo/harness/kernel/journal
 import albedo/transfer.{Excluded, Table}
