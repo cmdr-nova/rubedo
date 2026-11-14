@@ -1017,7 +1017,7 @@ pub fn forwarding_text(
   })
 }
 
-@external(erlang, "albedo_http_api", "timestamp")
+@external(erlang, "albedo_sdk_http_api", "timestamp")
 fn stamp(milliseconds: Int) -> String
 
 /// Open requests this session owes and requests it sent without a reply.

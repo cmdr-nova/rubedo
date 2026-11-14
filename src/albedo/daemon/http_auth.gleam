@@ -9,6 +9,7 @@ import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/settings as extension_settings
 import albedo/text_scalars
@@ -40,7 +41,7 @@ pub fn settings(
       _ ->
         settings.parse_group(group)
         |> result.replace(Nil)
-        |> result.map_error(http_api.invalid)
+        |> result.map_error(sdk_http_api.invalid)
     })
     case req.method {
       Get -> {
@@ -55,7 +56,7 @@ pub fn settings(
           )
           |> result.map_error(http_api.native_failure),
         )
-        let response = http_api.raw(200, observed.value)
+        let response = sdk_http_api.raw(200, observed.value)
         Ok(case observed.etag {
           None -> response
           Some(etag) -> response |> response.set_header("etag", etag)
@@ -81,7 +82,7 @@ pub fn settings(
             "proxy_allow",
           ]
         }
-        use patch <- result.try(http_api.body(req, allowed, decode.dynamic))
+        use patch <- result.try(sdk_http_api.body(req, allowed, decode.dynamic))
         use host <- result.try(
           registry.host(registry) |> result.map_error(http_api.failure),
         )
@@ -113,7 +114,7 @@ pub fn settings(
             config.home,
             group,
             request.get_header(req, "if-match") |> result.unwrap(""),
-            http_api.encode_dynamic(patch),
+            sdk_http_api.encode_dynamic(patch),
             providers,
             logins,
             fn(patch) { resolve_global_capabilities(config.home, host, patch) },
@@ -144,7 +145,7 @@ pub fn settings(
           )
           |> result.map_error(http_api.native_failure),
         )
-        use fields <- result.try(http_api.fields(changed))
+        use fields <- result.try(sdk_http_api.fields(changed))
         let warnings = case group {
           "providers" -> follow_renames(registry, host, patch)
           _ -> []
@@ -164,7 +165,7 @@ pub fn settings(
             }
           })
         let service_revision =
-          http_api.etag(
+          sdk_http_api.etag(
             json.array(service_names, json.string) |> json.to_string,
           )
         let application =
@@ -186,7 +187,7 @@ pub fn settings(
           ])
         let fields = list.filter(fields, fn(field) { field.0 != "validation" })
         bus.invalidate(["/settings", "/sessions"], [], True)
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([#("application", application), ..fields]),
         ))
@@ -249,7 +250,7 @@ pub fn keys(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use submitted <- result.try(
-      http_api.body(req, ["provider", "endpoint", "api_key", "label"], {
+      sdk_http_api.body(req, ["provider", "endpoint", "api_key", "label"], {
         use provider <- decode.field("provider", decode.string)
         use endpoint <- decode.field("endpoint", decode.string)
         use api_key <- decode.field("api_key", decode.string)
@@ -262,7 +263,7 @@ pub fn keys(
       oauth.put_key(config.home, provider, id, endpoint, api_key, label)
       |> result.map_error(http_api.native_failure),
     )
-    Ok(http_api.raw(
+    Ok(sdk_http_api.raw(
       case value.0 {
         True -> 201
         False -> 200
@@ -287,7 +288,7 @@ pub fn auth(
       oauth.auth_snapshot(config.home, logins)
       |> result.map_error(http_api.native_failure),
     )
-    Ok(http_api.raw(200, value))
+    Ok(sdk_http_api.raw(200, value))
   }
   http_api.answer(outcome)
 }
@@ -306,7 +307,7 @@ pub fn login(
     case req.method {
       Put -> {
         use submitted <- result.try(
-          http_api.body(req, ["provider", "flow", "values"], {
+          sdk_http_api.body(req, ["provider", "flow", "values"], {
             use provider <- decode.field("provider", decode.string)
             use flow <- decode.optional_field("flow", "browser", decode.string)
             use values <- decode.field(
@@ -323,7 +324,7 @@ pub fn login(
           {
             True -> Ok(Nil)
             False ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "provider supports browser and manual flows with no form values",
               ))
           },
@@ -346,14 +347,14 @@ pub fn login(
           |> result.map_error(http_api.native_failure),
         )
         let response =
-          http_api.raw(
+          sdk_http_api.raw(
             case created.0 {
               True -> 201
               False -> 200
             },
             created.1,
           )
-          |> response.set_header("etag", http_api.etag(created.1))
+          |> response.set_header("etag", sdk_http_api.etag(created.1))
         Ok(case created.0 {
           True ->
             response |> response.set_header("location", "/auth/logins/" <> id)
@@ -366,12 +367,12 @@ pub fn login(
           |> result.map_error(http_api.native_failure),
         )
         Ok(
-          http_api.raw(200, value)
-          |> response.set_header("etag", http_api.etag(value)),
+          sdk_http_api.raw(200, value)
+          |> response.set_header("etag", sdk_http_api.etag(value)),
         )
       }
       Patch -> {
-        use supplied <- result.try(http_api.body(
+        use supplied <- result.try(sdk_http_api.body(
           req,
           ["response"],
           decode.field("response", decode.string, decode.success),
@@ -383,7 +384,7 @@ pub fn login(
           {
             True -> Ok(Nil)
             False ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "response must contain at most 16384 bytes",
               ))
           },
@@ -399,12 +400,12 @@ pub fn login(
           |> result.map_error(http_api.native_failure),
         )
         Ok(
-          http_api.raw(200, value)
-          |> response.set_header("etag", http_api.etag(value)),
+          sdk_http_api.raw(200, value)
+          |> response.set_header("etag", sdk_http_api.etag(value)),
         )
       }
       _ -> {
-        use _ <- result.try(http_api.empty_body(req))
+        use _ <- result.try(sdk_http_api.empty_body(req))
         use _ <- result.try(
           oauth.cancel_identified(config.home, id, logins)
           |> result.map_error(http_api.native_failure),
@@ -427,7 +428,7 @@ fn resolved_login(
   config: Config,
   registry: Subject(Message),
   provider: String,
-) -> Result(#(Option(oauth.Login), Option(oauth.Keep)), http_api.Failure) {
+) -> Result(#(Option(oauth.Login), Option(oauth.Keep)), sdk_http_api.Failure) {
   use host <- result.try(
     registry.host(registry) |> result.map_error(http_api.failure),
   )
@@ -435,7 +436,7 @@ fn resolved_login(
     None -> Ok(#(None, None))
     Some(Ok(#(login, keep))) -> Ok(#(Some(login), Some(keep)))
     Some(Error(reason)) ->
-      Error(http_api.Failure(409, "sign_in_unavailable", reason))
+      Error(sdk_http_api.Failure(409, "sign_in_unavailable", reason))
   }
 }
 
@@ -447,7 +448,7 @@ pub fn account(
 ) -> response.Response(mist.ResponseData) {
   let outcome = case req.method {
     Patch -> {
-      use submitted <- result.try(http_api.body(
+      use submitted <- result.try(sdk_http_api.body(
         req,
         ["label"],
         decode.field("label", decode.string, decode.success),
@@ -460,11 +461,11 @@ pub fn account(
         oauth.rename_account(config.home, logins, id, submitted)
         |> result.map_error(http_api.native_failure),
       )
-      Ok(http_api.raw(200, value))
+      Ok(sdk_http_api.raw(200, value))
     }
     Delete -> {
       use _ <- result.try(http_api.json_parameters(req, []))
-      use _ <- result.try(http_api.empty_body(req))
+      use _ <- result.try(sdk_http_api.empty_body(req))
       use logins <- result.try(
         registry.logins(registry) |> result.map_error(http_api.failure),
       )
@@ -478,7 +479,7 @@ pub fn account(
         |> response.set_header("cache-control", "no-store"),
       )
     }
-    _ -> Error(http_api.invalid("method not allowed"))
+    _ -> Error(sdk_http_api.invalid("method not allowed"))
   }
   http_api.answer(outcome)
 }

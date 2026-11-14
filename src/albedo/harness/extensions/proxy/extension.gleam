@@ -4,11 +4,11 @@
 
 import albedo/clock
 
-import albedo/daemon/http_api
 import albedo/harness/extensions/proxy/chat
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/env
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/projection

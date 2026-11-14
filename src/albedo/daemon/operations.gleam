@@ -4,6 +4,7 @@
 
 import albedo/daemon/store
 import albedo/daemon/usage
+import albedo/harness/sdk/http_api
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/json
@@ -13,8 +14,10 @@ import gleam/result
 import sqlight
 
 /// Hash the canonical submitted descriptor, preserving retained fingerprints.
-@external(erlang, "albedo_operations", "fingerprint")
-pub fn fingerprint(encoded: String) -> String
+/// It is the same quoted SHA-256 that `http_api.etag` produces.
+pub fn fingerprint(encoded: String) -> String {
+  http_api.etag(encoded)
+}
 
 pub fn scalar_prefix(text: String, limit: Int) -> String {
   text_scalars.take(text, limit)
@@ -946,5 +949,6 @@ pub fn prune(ledger: store.Store) -> Result(Nil, String) {
   })
 }
 
-@external(erlang, "albedo_operations", "validate_id")
-pub fn validate_id(id: String, now: Int) -> Result(Nil, String)
+pub fn validate_id(id: String, now: Int) -> Result(Nil, String) {
+  http_api.validate_id(id, now)
+}

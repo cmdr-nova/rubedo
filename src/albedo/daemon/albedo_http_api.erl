@@ -7,14 +7,6 @@
     zstd_end/1,
     zstd_decompress/2,
     stream_socket/1,
-    content_slice/3,
-    page_token/3,
-    page_state/3,
-    parse/1,
-    accept/2,
-    encode/1,
-    timestamp/1,
-    etag/1,
     instance_id/0,
     read_chunked/2
 ]).
@@ -25,40 +17,6 @@
 %% stream decoder near 200 KiB (down from 1.2 MiB at level 1's 512 KiB) and
 %% costs about 2% more bytes on a real session stream.
 -define(zstd_window_log, 16).
-
-parse(Bytes) ->
-    try
-        Push = fun(Key, Value, Acc) ->
-            case maps:is_key(Key, Acc) of
-                true -> error(duplicate_key);
-                false -> Acc#{Key => Value}
-            end
-        end,
-        {Value, _, Rest} = json:decode(Bytes, nil, #{
-            object_start => fun(_) -> #{} end,
-            object_push => Push,
-            object_finish => fun(Acc, Parent) -> {Acc, Parent} end
-        }),
-        case string:trim(Rest) of
-            <<>> -> {ok, Value};
-            _ -> {error, <<"JSON has trailing content">>}
-        end
-    catch
-        error:duplicate_key -> {error, <<"JSON contains a duplicate key">>};
-        _:_ -> {error, <<"request is not valid JSON">>}
-    end.
-
-encode(Value) -> iolist_to_binary(json:encode(Value)).
-
-timestamp(Milliseconds) ->
-    list_to_binary(
-        calendar:system_time_to_rfc3339(
-            max(0, Milliseconds),
-            [{unit, millisecond}, {offset, "Z"}]
-        )
-    ).
-
-etag(Encoded) -> albedo_operations:fingerprint(Encoded).
 
 %% The listener captures this identity once at daemon startup.
 instance_id() ->
@@ -157,62 +115,12 @@ receive_bytes(Socket, Transport, Amount, Deadline) ->
     true = byte_size(Bytes) > 0,
     Bytes.
 
-%% Continuations carry only bounded projection state, authenticated against
-%% their resource and query. No storage identifiers are accepted as cursors.
-page_token(Secret, Binding, State) ->
-    Payload = iolist_to_binary(
-        json:encode(#{
-            <<"binding">> => Binding,
-            <<"state">> => State,
-            <<"expires">> => erlang:system_time(millisecond) + 900000
-        })
-    ),
-    Encoded = base64:encode(Payload, #{mode => urlsafe, padding => false}),
-    Mac = crypto:mac(hmac, sha256, Secret, Encoded),
-    <<Encoded/binary, ".", (base64:encode(Mac, #{mode => urlsafe, padding => false}))/binary>>.
-
-page_state(Secret, Binding, Token) ->
-    try
-        true = is_binary(Token) andalso byte_size(Token) =< 16384,
-        [Encoded, Signature] = binary:split(Token, <<".">>, [global]),
-        Mac = base64:decode(Signature, #{mode => urlsafe, padding => false}),
-        true = crypto:hash_equals(crypto:mac(hmac, sha256, Secret, Encoded), Mac),
-        {ok, Payload} = parse(base64:decode(Encoded, #{mode => urlsafe, padding => false})),
-        #{<<"binding">> := Binding, <<"state">> := State, <<"expires">> := Expires} = Payload,
-        case Expires > erlang:system_time(millisecond) of
-            true -> {ok, State};
-            false -> {error, <<"continuation_expired">>}
-        end
-    catch
-        _:_ -> {error, <<"invalid_continuation">>}
-    end.
-
-content_slice(Text, Offset, Limit) ->
-    Size = byte_size(Text),
-    case Offset >= 0 andalso Offset =< Size of
-        false ->
-            {error, <<"invalid content offset">>};
-        true ->
-            End = utf8_end(Text, min(Size, Offset + Limit), Size),
-            {ok, {binary:part(Text, Offset, End - Offset), End, End =:= Size}}
-    end.
-
-utf8_end(_, End, End) ->
-    End;
-utf8_end(_, 0, _) ->
-    0;
-utf8_end(Text, End, Size) ->
-    case binary:at(Text, End) band 16#c0 of
-        16#80 -> utf8_end(Text, End - 1, Size);
-        _ -> End
-    end.
-
 %% Whether an Accept-Encoding header admits zstd, by name or wildcard.
 accepts_zstd(Header) ->
     try
         true = byte_size(Header) =< 8192,
         Codings = [
-            media_range(Part)
+            albedo_sdk_http_api:media_range(Part)
          || Part0 <- binary:split(Header, <<",">>, [global]),
             Part <- [string:trim(Part0)],
             Part =/= <<>>
@@ -280,80 +188,4 @@ inflate(Context, Data, Size, Acc, Total) ->
             {ok, iolist_to_binary(lists:reverse(Acc, [Out]))};
         {continue, _} ->
             {error, nil}
-    end.
-
-%% Rank supported representations while respecting a specific q=0 exclusion
-%% over a less-specific wildcard. JSON wins a tie so */* never starts a stream.
-accept(Header, Live) ->
-    try
-        true = byte_size(Header) =< 8192,
-        Ranges = [
-            media_range(string:trim(Part))
-         || Part <- binary:split(Header, <<",">>, [global])
-        ],
-        JSON = media_quality(<<"application/json">>, Ranges),
-        SSE =
-            case Live of
-                true -> media_quality(<<"text/event-stream">>, Ranges);
-                false -> 0
-            end,
-        case {JSON, SSE} of
-            {0, 0} -> {error, <<"Unsupported response media type">>};
-            _ -> {ok, SSE > JSON}
-        end
-    catch
-        _:_ -> {error, <<"Invalid Accept header">>}
-    end.
-
-media_range(Range) ->
-    [Type | Params] = binary:split(string:lowercase(Range), <<";">>, [global]),
-    Media = string:trim(Type),
-    true = byte_size(Media) > 0,
-    Qualities = [
-        string:trim(Value)
-     || Param <- Params,
-        [Key, Value] <- [binary:split(string:trim(Param), <<"=">>)],
-        Key =:= <<"q">>
-    ],
-    Quality =
-        case Qualities of
-            [] -> 1000;
-            [Value] -> quality(Value)
-        end,
-    {Media, Quality}.
-
-quality(<<"1">>) ->
-    1000;
-quality(<<"0">>) ->
-    0;
-quality(<<"1.", Rest/binary>>) ->
-    true = byte_size(Rest) =< 3,
-    true = lists:all(fun(C) -> C =:= $0 end, binary_to_list(Rest)),
-    1000;
-quality(<<"0.", Rest/binary>>) ->
-    true = byte_size(Rest) > 0 andalso byte_size(Rest) =< 3,
-    true = lists:all(fun(C) -> C >= $0 andalso C =< $9 end, binary_to_list(Rest)),
-    binary_to_integer(<<Rest/binary, (binary:copy(<<"0">>, 3 - byte_size(Rest)))/binary>>).
-
-media_quality(Media, Ranges) ->
-    [Type, _] = binary:split(Media, <<"/">>),
-    Wildcard = <<Type/binary, "/*">>,
-    Matches = [
-        {
-            case Range of
-                Media -> 2;
-                Wildcard -> 1;
-                _ -> 0
-            end,
-            Quality
-        }
-     || {Range, Quality} <- Ranges,
-        Range =:= Media orelse Range =:= Wildcard orelse Range =:= <<"*/*">>
-    ],
-    case Matches of
-        [] ->
-            0;
-        _ ->
-            {Specificity, _} = lists:max(Matches),
-            lists:max([Quality || {S, Quality} <- Matches, S =:= Specificity])
     end.

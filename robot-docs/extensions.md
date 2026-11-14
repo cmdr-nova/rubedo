@@ -84,6 +84,9 @@ The existing SDK modules are:
   declarations, contributions, and preparation ownership.
 - [`sdk/service`](../src/albedo/harness/sdk/service.gleam): Buffered JSON
   extension HTTP services.
+- [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam): HTTP failures,
+  problem and JSON replies, strict request decoding, negotiation, validators,
+  and paging tokens shared with the daemon.
 - [`sdk/worker`](../src/albedo/harness/sdk/worker.gleam): Owned worker startup
   and adoption.
 - [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for

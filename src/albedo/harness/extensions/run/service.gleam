@@ -2,11 +2,11 @@
 //// jobs printed: the kernel's job book (finished jobs too) and pages of one
 //// job's output.
 
-import albedo/daemon/http_api as api
 import albedo/harness/kernel/jobs as job_book
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
 import gleam/http.{Get, Post}
 import gleam/http/request
@@ -34,7 +34,8 @@ pub fn operation() -> client_api.Operation {
 
 fn failure(detail: String) -> api.Failure {
   case detail {
-    "session unavailable" -> api.failure("session not found")
+    "session unavailable" ->
+      api.Failure(404, "session_not_found", "session was not found")
     "job not found" -> api.Failure(404, "job_not_found", detail)
     _ ->
       case string.starts_with(detail, output_lost) {

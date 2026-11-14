@@ -14,12 +14,12 @@
 import albedo/clock
 import albedo/daemon/family
 import albedo/daemon/forwarding
-import albedo/daemon/http_api
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/store
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/profiles as configuration
@@ -184,7 +184,7 @@ pub fn moved_field(
           #("host", json.string(record.host)),
           #("workspace", json.string(record.workspace)),
           #("transfer_id", json.string(record.transfer_id)),
-          #("at", json.string(http_api.timestamp(record.at))),
+          #("at", json.string(sdk_http_api.timestamp(record.at))),
         ])
       }),
     ),

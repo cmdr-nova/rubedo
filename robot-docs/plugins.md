@@ -193,6 +193,14 @@ receives the daemon, path segments below the mount, and a buffered
 renders failures as problem responses and rejects negotiation that selects an
 event stream with `406 not_acceptable`.
 
+[`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam) owns the HTTP
+contract that extension services share with the daemon. It defines `Failure`,
+problem and bounded JSON replies, strict body and query decoding, `Accept`
+negotiation, validators, timestamps, and paging tokens. The daemon's
+[HTTP adapter](../src/albedo/daemon/http_api.gleam) imports these definitions
+and keeps session creation, input admission, ACP attachment, and daemon failure
+codes. Extensions import the SDK module, never the daemon adapter.
+
 Route dispatch, query and body decoding, and domain error mapping remain
 extension-owned. Services that stream, serve non-JSON content, or need different
 admission policies use
@@ -200,7 +208,7 @@ admission policies use
 [Expose a JSON service](../docs/extensions.md#expose-a-json-service) for
 registration steps.
 
-[`http_api.resource(url, etag, value)`](../src/albedo/daemon/http_api.gleam)
+[`http_api.resource(url, etag, value)`](../src/albedo/harness/sdk/http_api.gleam)
 encodes resource envelopes. `revision_etag(namespace, id, revision)` formats
 integer-ID validators, and `notification(status)` encodes `NotRequested`,
 `Queued`, or `Failed(detail)`. Callers retain URL and payload selection,

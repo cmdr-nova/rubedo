@@ -100,7 +100,7 @@ owner_loop(Flows) ->
                         Match =/= <<>>, 428, <<"precondition_required">>, <<"If-Match is required">>
                     ),
                     ensure(
-                        Match =:= albedo_http_api:etag(Value),
+                        Match =:= albedo_sdk_http_api:etag(Value),
                         412,
                         <<"precondition_failed">>,
                         <<"login flow changed">>
@@ -553,7 +553,7 @@ records(Home) ->
             Size =< 2097152, Mode band 8#077 =:= 0
         ->
             {ok, Bytes} = file:read_file(Path),
-            {ok, Value} = albedo_http_api:parse(Bytes),
+            {ok, Value} = albedo_sdk_http_api:parse(Bytes),
             true = is_map(Value),
             Value;
         _ ->
@@ -624,7 +624,7 @@ finish(Flow) ->
 
 fresh_identity(Id) ->
     Now = erlang:system_time(millisecond),
-    case albedo_operations:validate_id(Id, Now) of
+    case albedo_sdk_http_api:validate_id(Id, Now) of
         {ok, nil} ->
             ok;
         {error, <<"operation_expired">>} ->
@@ -968,7 +968,7 @@ encode_login(Home, Flow, Logins) ->
     iolist_to_binary(
         json:encode(Value#{
             <<"failure">> => failure_reason(Flow),
-            <<"expires_at">> => albedo_http_api:timestamp(maps:get(<<"expires">>, Flow)),
+            <<"expires_at">> => albedo_sdk_http_api:timestamp(maps:get(<<"expires">>, Flow)),
             <<"accounts">> => [
                 A
              || A <- Accounts,

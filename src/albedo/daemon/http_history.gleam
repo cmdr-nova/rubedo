@@ -1,12 +1,12 @@
 //// Canonical history projection from captured native transcript facts.
 
 import albedo/daemon/conversation
-import albedo/daemon/http_api
 import albedo/daemon/mail
 import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
@@ -408,7 +408,7 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
     #(
       "created_at",
       json.nullable(entry.timestamp, fn(at) {
-        json.string(http_api.timestamp(at))
+        json.string(sdk_http_api.timestamp(at))
       }),
     ),
     #("content", json.array(content, fn(part) { part.0 })),
@@ -495,7 +495,7 @@ fn encode_part(
         True -> None
         False -> {
           let value = json.string(text)
-          case http_api.encoded_size(value) <= budget {
+          case sdk_http_api.encoded_size(value) <= budget {
             True -> Some(value)
             False -> None
           }
@@ -519,7 +519,7 @@ fn encode_part(
       }
     }
     Value(field, value) -> {
-      let bytes = http_api.encoded_size(value)
+      let bytes = sdk_http_api.encoded_size(value)
       case bytes <= budget {
         True -> #(
           json.object([
@@ -539,7 +539,7 @@ fn encode_part(
       }
     }
     Trace(field, value) -> {
-      let bytes = http_api.encoded_size(value)
+      let bytes = sdk_http_api.encoded_size(value)
       case bytes <= budget {
         True -> #(
           json.object([#("kind", json.string("trace")), #("trace", value)]),
@@ -607,7 +607,7 @@ pub fn checkpoint(entry: Entry) -> Option(json.Json) {
         }
       })
       |> result.unwrap("")
-    let title = http_api.scalar_prefix(text, 4096)
+    let title = sdk_http_api.scalar_prefix(text, 4096)
     json.object([
       #("position", json.int(entry.position)),
       #("checkpoint_id", json.string(checkpoint)),
@@ -616,7 +616,7 @@ pub fn checkpoint(entry: Entry) -> Option(json.Json) {
       #(
         "preview",
         json.object([
-          #("text", json.string(http_api.scalar_prefix(text, 256))),
+          #("text", json.string(sdk_http_api.scalar_prefix(text, 256))),
           #("transcript_count", json.int(1)),
           #("truncated", json.bool(text_scalars.length(text) > 256)),
         ]),

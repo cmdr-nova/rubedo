@@ -7,6 +7,7 @@ import albedo/daemon/http_session_stream as stream
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -81,10 +82,10 @@ fn parameter(name: String) -> decode.Decoder(Option(#(String, String))) {
   )
 }
 
-fn parse_command(text: String) -> Result(Command, http_api.Failure) {
+fn parse_command(text: String) -> Result(Command, sdk_http_api.Failure) {
   case string.byte_size(text) <= command_limit {
     True ->
-      http_api.decode_json(
+      sdk_http_api.decode_json(
         bit_array.from_string(text),
         [
           "type",
@@ -97,27 +98,27 @@ fn parse_command(text: String) -> Result(Command, http_api.Failure) {
         ],
         command(),
       )
-    False -> Error(http_api.invalid("event command exceeds 4096 bytes"))
+    False -> Error(sdk_http_api.invalid("event command exceeds 4096 bytes"))
   }
 }
 
 fn command() -> decode.Decoder(Command) {
   use kind <- decode.field("type", decode.string)
   case kind {
-    "ping" -> http_api.object(["type"], decode.success(Ping))
+    "ping" -> sdk_http_api.object(["type"], decode.success(Ping))
     "stop" ->
-      http_api.object(
+      sdk_http_api.object(
         ["type", "key"],
         decode.map(decode.field("key", follow_key(), decode.success), Stop),
       )
     "sessions" ->
-      http_api.object(["type", "key", "scope"], {
+      sdk_http_api.object(["type", "key", "scope"], {
         use key <- decode.field("key", follow_key())
         use scope <- decode.optional_field("scope", "roots", decode.string)
         decode.success(Subscribe(key, CollectionTarget, [#("scope", scope)]))
       })
     "session" ->
-      http_api.object(
+      sdk_http_api.object(
         ["type", "key", "session_id", "tail", "after_generation", "after_seq"],
         {
           use key <- decode.field("key", follow_key())
@@ -159,7 +160,7 @@ pub fn attach(
   req: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
   case registry.host(registry) {
-    Error(reason) -> http_api.fail(http_api.failure(reason))
+    Error(reason) -> sdk_http_api.fail(http_api.failure(reason))
     Ok(host) ->
       mist.websocket(
         req,
@@ -203,7 +204,7 @@ fn send(
   connection: mist.WebsocketConnection,
   frame: String,
 ) -> Result(Nil, Nil) {
-  case string.byte_size(frame) <= http_api.response_limit {
+  case string.byte_size(frame) <= sdk_http_api.response_limit {
     False -> Error(Nil)
     True -> mist.send_text_frame(connection, frame) |> result.replace_error(Nil)
   }
@@ -227,11 +228,11 @@ fn batch(
 fn failure(
   connection: mist.WebsocketConnection,
   key: String,
-  failure: http_api.Failure,
+  failure: sdk_http_api.Failure,
 ) -> Result(Nil, Nil) {
   json.object([
     #("key", json.string(key)),
-    #("failure", http_api.reason(failure.code, failure.detail)),
+    #("failure", sdk_http_api.reason(failure.code, failure.detail)),
   ])
   |> json.to_string
   |> send(connection, _)
@@ -303,13 +304,13 @@ fn open(
   key: String,
   target: Target,
   parameters: List(#(String, String)),
-) -> Result(#(Follow, String), http_api.Failure) {
+) -> Result(#(Follow, String), sdk_http_api.Failure) {
   let subject = state.subject
   let incarnation = state.next
   let notify = fn() { process.send(subject, Wake(key, incarnation)) }
   case target {
     SessionTarget(id) -> {
-      use tail <- result.try(http_api.integer_parameter(
+      use tail <- result.try(sdk_http_api.integer_parameter(
         parameters,
         "tail",
         100,
@@ -347,7 +348,7 @@ fn open(
     CollectionTarget -> {
       use _ <- result.try(case list.key_find(parameters, "scope") {
         Ok("roots") -> Ok(Nil)
-        _ -> Error(http_api.invalid("event collection scope must be roots"))
+        _ -> Error(sdk_http_api.invalid("event collection scope must be roots"))
       })
       use follow <- result.try(collection.open(
         state.config,
@@ -382,7 +383,11 @@ fn subscribe(
   {
     True -> Ok(Nil)
     False ->
-      Error(http_api.Failure(429, "follow_limit", "socket follow limit is 64"))
+      Error(sdk_http_api.Failure(
+        429,
+        "follow_limit",
+        "socket follow limit is 64",
+      ))
   }
   let state = case admission {
     Ok(_) -> drop(state, key)

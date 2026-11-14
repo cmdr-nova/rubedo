@@ -7,6 +7,7 @@ import albedo/daemon/http_api
 import albedo/daemon/http_history
 import albedo/daemon/images
 import albedo/daemon/store
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bytes_tree
@@ -74,7 +75,7 @@ pub fn token(
       #("rows", json.int(cursor.rows)),
     ])
     |> json.to_string
-  json.string(http_api.page_token(
+  json.string(sdk_http_api.page_token(
     secret,
     "/sessions/" <> id <> "/history?" <> view <> ":" <> int.to_string(limit),
     value,
@@ -88,7 +89,7 @@ pub fn project(
   view: String,
   limit: Int,
   cursor: Cursor,
-) -> Result(json.Json, http_api.Failure) {
+) -> Result(json.Json, sdk_http_api.Failure) {
   let direction = case cursor.direction {
     "before" -> conversation.Before(cursor.position)
     _ -> conversation.After(cursor.position)
@@ -285,7 +286,7 @@ pub fn history(
       {
         True -> Ok(Nil)
         False ->
-          Error(http_api.invalid(
+          Error(sdk_http_api.invalid(
             "choose a history view and only one of before, after or next",
           ))
       },
@@ -297,7 +298,7 @@ pub fn history(
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Ok(token) -> {
         use state <- result.try(
-          http_api.page_state(
+          sdk_http_api.page_state(
             secret,
             "/sessions/"
               <> id
@@ -308,14 +309,14 @@ pub fn history(
             token,
           )
           |> result.map_error(fn(_) {
-            http_api.invalid(
+            sdk_http_api.invalid(
               "history continuation does not belong to this view",
             )
           }),
         )
         json.parse(state, history_cursor_decoder())
         |> result.map_error(fn(_) {
-          http_api.invalid("invalid history continuation")
+          sdk_http_api.invalid("invalid history continuation")
         })
       }
       Error(_) -> {
@@ -323,7 +324,7 @@ pub fn history(
           conversation.snapshot(ledger, id)
           |> result.map_error(http_api.failure),
         )
-        use position <- result.try(http_api.integer_parameter(
+        use position <- result.try(sdk_http_api.integer_parameter(
           parameters,
           case list.key_find(parameters, "after") {
             Ok(_) -> "after"
@@ -348,7 +349,7 @@ pub fn history(
       }
     })
     use page <- result.try(project(secret, ledger, id, view, limit, cursor))
-    Ok(http_api.reply(200, page))
+    Ok(sdk_http_api.reply(200, page))
   }
   http_api.answer(outcome)
 }
@@ -364,14 +365,14 @@ pub fn content(
     use parameters <- result.try(http_api.json_parameters(req, ["next"]))
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
-    let revision = http_api.etag(string.inspect(entry_id))
+    let revision = sdk_http_api.etag(string.inspect(entry_id))
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(#(0, 0))
       Ok(token) -> {
         use state <- result.try(
-          http_api.page_state(secret, req.path <> revision, token)
+          sdk_http_api.page_state(secret, req.path <> revision, token)
           |> result.map_error(fn(_) {
-            http_api.invalid(
+            sdk_http_api.invalid(
               "content continuation does not belong to this entry",
             )
           }),
@@ -382,7 +383,7 @@ pub fn content(
           decode.success(#(part, offset))
         })
         |> result.map_error(fn(_) {
-          http_api.invalid("invalid content continuation")
+          sdk_http_api.invalid("invalid content continuation")
         })
       }
     })
@@ -397,7 +398,7 @@ pub fn content(
     use page <- result.try(case list.drop(parts, cursor.0), cursor {
       [], #(0, 0) -> Ok(None)
       [], _ ->
-        Error(http_api.Failure(
+        Error(sdk_http_api.Failure(
           404,
           "content_unknown",
           "entry content was not found",
@@ -406,8 +407,8 @@ pub fn content(
         use #(field, text) <- result.try(stored_text(ledger, id, part))
         use sliced <- result.try(
           text
-          |> result.try(http_api.content_slice(_, cursor.1, 262_144))
-          |> result.replace_error(http_api.Failure(
+          |> result.try(sdk_http_api.content_slice(_, cursor.1, 262_144))
+          |> result.replace_error(sdk_http_api.Failure(
             503,
             "content_unavailable",
             "entry content is unavailable",
@@ -435,7 +436,7 @@ pub fn content(
     let next = case next_state.0 < list.length(parts) {
       False -> json.null()
       True ->
-        json.string(http_api.page_token(
+        json.string(sdk_http_api.page_token(
           secret,
           req.path <> revision,
           json.object([
@@ -445,7 +446,7 @@ pub fn content(
             |> json.to_string,
         ))
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("entry_id", json.string(entry_id)),
@@ -496,21 +497,21 @@ pub fn contents(
     )
     use ids <- result.try(content_entry_ids(parameters))
     // One continuation belongs to one set of entries.
-    let binding = req.path <> http_api.etag(string.join(ids, ","))
+    let binding = req.path <> sdk_http_api.etag(string.join(ids, ","))
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(ContentCursor(0, 0, 0))
       Ok(token) -> {
         use state <- result.try(
-          http_api.page_state(secret, binding, token)
+          sdk_http_api.page_state(secret, binding, token)
           |> result.map_error(fn(_) {
-            http_api.invalid(
+            sdk_http_api.invalid(
               "content continuation does not belong to these entries",
             )
           }),
         )
         json.parse(state, content_cursor_decoder())
         |> result.map_error(fn(_) {
-          http_api.invalid("invalid content continuation")
+          sdk_http_api.invalid("invalid content continuation")
         })
       }
     })
@@ -531,7 +532,7 @@ pub fn contents(
     let token = case next {
       None -> json.null()
       Some(cursor) ->
-        json.string(http_api.page_token(
+        json.string(sdk_http_api.page_token(
           secret,
           binding,
           json.object([
@@ -542,7 +543,7 @@ pub fn contents(
             |> json.to_string,
         ))
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("parts", json.array(parts, fn(part) { part })),
@@ -555,9 +556,9 @@ pub fn contents(
 
 fn content_entry_ids(
   parameters: List(#(String, String)),
-) -> Result(List(String), http_api.Failure) {
+) -> Result(List(String), sdk_http_api.Failure) {
   let invalid =
-    http_api.invalid(
+    sdk_http_api.invalid(
       "entries names the history entries to read, comma separated",
     )
   use raw <- result.try(
@@ -596,7 +597,7 @@ fn content_walk(
   cursor: ContentCursor,
   kept: List(json.Json),
   used: Int,
-) -> Result(#(List(json.Json), Option(ContentCursor)), http_api.Failure) {
+) -> Result(#(List(json.Json), Option(ContentCursor)), sdk_http_api.Failure) {
   case list.drop(entries, cursor.entry) {
     [] -> Ok(#(list.reverse(kept), None))
     [#(entry_id, parts), ..] ->
@@ -614,8 +615,8 @@ fn content_walk(
           use #(field, text) <- result.try(stored_text(ledger, id, part))
           use #(piece, next_offset, complete) <- result.try(
             text
-            |> result.try(http_api.content_slice(_, cursor.offset, 262_144))
-            |> result.replace_error(http_api.Failure(
+            |> result.try(sdk_http_api.content_slice(_, cursor.offset, 262_144))
+            |> result.replace_error(sdk_http_api.Failure(
               503,
               "content_unavailable",
               "entry content is unavailable",
@@ -630,7 +631,7 @@ fn content_walk(
               #("text", json.string(piece)),
               #("complete", json.bool(complete)),
             ])
-          let size = http_api.encoded_size(encoded)
+          let size = sdk_http_api.encoded_size(encoded)
           case used > 0 && used + size > content_batch_bytes {
             True ->
               Ok(#(
@@ -663,13 +664,13 @@ fn stored_text(
   ledger: store.Store,
   id: String,
   part: http_history.Part,
-) -> Result(#(String, Result(String, String)), http_api.Failure) {
+) -> Result(#(String, Result(String, String)), sdk_http_api.Failure) {
   case part {
     http_history.Reference(field, source_id, _) -> {
       use source <- result.try(history_entry(ledger, id, source_id))
       list.find(source.parts, fn(part) { part.field == field })
       |> result.map(fn(part) { #(field, part_text(part)) })
-      |> result.replace_error(http_api.Failure(
+      |> result.replace_error(sdk_http_api.Failure(
         503,
         "content_unavailable",
         "associated tool content is unavailable",
@@ -698,7 +699,7 @@ pub fn image(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use _ <- result.try(http_api.parameters(req, []))
+    use _ <- result.try(sdk_http_api.parameters(req, []))
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
     use image <- result.try(
@@ -708,7 +709,7 @@ pub fn image(
           _ -> Error(Nil)
         }
       })
-      |> result.replace_error(http_api.Failure(
+      |> result.replace_error(sdk_http_api.Failure(
         404,
         "content_unknown",
         "entry image was not found",
@@ -716,7 +717,7 @@ pub fn image(
     )
     use bytes <- result.try(
       images.bytes(ledger, image)
-      |> result.replace_error(http_api.Failure(
+      |> result.replace_error(sdk_http_api.Failure(
         503,
         "content_unavailable",
         "entry image is unavailable",
@@ -736,7 +737,7 @@ fn history_entry(
   ledger: store.Store,
   id: String,
   entry_id: String,
-) -> Result(http_history.Entry, http_api.Failure) {
+) -> Result(http_history.Entry, sdk_http_api.Failure) {
   use snapshot <- result.try(
     conversation.snapshot(ledger, id) |> result.map_error(http_api.failure),
   )
@@ -751,7 +752,11 @@ fn history_entry(
       )
       use marker <- result.try(option.to_result(
         marker,
-        http_api.Failure(404, "entry_unknown", "history entry was not found"),
+        sdk_http_api.Failure(
+          404,
+          "entry_unknown",
+          "history entry was not found",
+        ),
       ))
       Ok(
         http_history.Entry(
@@ -781,7 +786,11 @@ fn history_entry(
         |> list.first
         |> result.try(int.parse)
         |> result.map_error(fn(_) {
-          http_api.Failure(404, "entry_unknown", "history entry was not found")
+          sdk_http_api.Failure(
+            404,
+            "entry_unknown",
+            "history entry was not found",
+          )
         }),
       )
       use source <- result.try(
@@ -794,7 +803,11 @@ fn history_entry(
       http_history.project(source)
       |> list.find(fn(entry) { entry.id == entry_id })
       |> result.map_error(fn(_) {
-        http_api.Failure(404, "entry_unknown", "history entry was not found")
+        sdk_http_api.Failure(
+          404,
+          "entry_unknown",
+          "history entry was not found",
+        )
       })
     }
   }

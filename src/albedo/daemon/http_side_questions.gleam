@@ -9,6 +9,7 @@ import albedo/daemon/session
 import albedo/daemon/side_question
 import albedo/daemon/usage
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -18,7 +19,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import mist
 
-pub fn failure(reason: side_question.Refusal) -> http_api.Failure {
+pub fn failure(reason: side_question.Refusal) -> sdk_http_api.Failure {
   let #(status, code, detail) = case reason {
     side_question.Invalid -> #(
       400,
@@ -66,13 +67,13 @@ pub fn failure(reason: side_question.Refusal) -> http_api.Failure {
       "session did not answer",
     )
   }
-  http_api.Failure(status, code, detail)
+  sdk_http_api.Failure(status, code, detail)
 }
 
 fn envelope(
   exchange: side_question.Exchange,
 ) -> response.Response(mist.ResponseData) {
-  http_api.reply(
+  sdk_http_api.reply(
     200,
     json.object([#("side_question", side_question.encode(exchange))]),
   )
@@ -81,7 +82,7 @@ fn envelope(
 fn loaded(
   registry: Subject(registry.Message),
   id: String,
-) -> Result(session.Session, http_api.Failure) {
+) -> Result(session.Session, sdk_http_api.Failure) {
   use host <- result.try(
     registry.host(registry) |> result.map_error(http_api.failure),
   )
@@ -104,7 +105,7 @@ fn loaded(
 fn loaded_actor(
   registry: Subject(registry.Message),
   id: String,
-) -> Result(option.Option(session.Session), http_api.Failure) {
+) -> Result(option.Option(session.Session), sdk_http_api.Failure) {
   use _ <- result.try(http_acp.guard(registry, id))
   registry.existing(registry, id) |> result.map_error(http_api.failure)
 }
@@ -117,7 +118,7 @@ pub fn put(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use _ <- result.try(http_api.json_parameters(req, []))
-    use question <- result.try(http_api.body(
+    use question <- result.try(sdk_http_api.body(
       req,
       ["question"],
       decode.field("question", decode.string, decode.success),
@@ -136,7 +137,7 @@ pub fn put(
 fn existing_worker(
   registry: Subject(registry.Message),
   id: String,
-) -> Result(session.Session, http_api.Failure) {
+) -> Result(session.Session, sdk_http_api.Failure) {
   use current <- result.try(loaded_actor(registry, id))
   option.to_result(current, failure(side_question.NotFound))
 }
@@ -149,7 +150,7 @@ pub fn patch(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use _ <- result.try(http_api.json_parameters(req, []))
-    use dismissed <- result.try(http_api.body(
+    use dismissed <- result.try(sdk_http_api.body(
       req,
       ["dismissed"],
       decode.field("dismissed", decode.bool, decode.success),
@@ -169,7 +170,7 @@ pub fn cancel(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     use worker <- result.try(existing_worker(registry, id))
     session.cancel_side_question(worker, question_id)
     |> result.map(envelope)

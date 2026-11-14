@@ -12,6 +12,7 @@ import albedo/daemon/session
 import albedo/daemon/session_collection
 import albedo/daemon/usage
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -28,7 +29,7 @@ fn collection_filter(
   config: Config,
   host: runtime.Runtime,
   parameters: List(#(String, String)),
-) -> Result(session_collection.Filter, http_api.Failure) {
+) -> Result(session_collection.Filter, sdk_http_api.Failure) {
   let value = fn(name) { list.key_find(parameters, name) |> option.from_result }
   let parent = value("parent_id")
   let family = value("family_id")
@@ -48,7 +49,7 @@ fn collection_filter(
       || !list.contains(["activity", "frequent"], sort)
     {
       True ->
-        Error(http_api.invalid(
+        Error(sdk_http_api.invalid(
           "choose roots/all, one parent or family filter, and an activity/frequent sort",
         ))
       False -> Ok(Nil)
@@ -61,9 +62,9 @@ fn collection_filter(
         "workspace" -> 4096
         _ -> 16_384
       }
-      case http_api.scalar_prefix(parameter.1, maximum) == parameter.1 {
+      case sdk_http_api.scalar_prefix(parameter.1, maximum) == parameter.1 {
         True -> Ok(Nil)
-        False -> Error(http_api.invalid(parameter.0 <> " is too long"))
+        False -> Error(sdk_http_api.invalid(parameter.0 <> " is too long"))
       }
     }),
   )
@@ -116,7 +117,7 @@ pub fn read(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use parameters <- result.try(
-      http_api.parameters(req, [
+      sdk_http_api.parameters(req, [
         "scope",
         "parent_id",
         "family_id",
@@ -130,7 +131,7 @@ pub fn read(
         "next",
       ]),
     )
-    use watching <- result.try(http_api.wants_events(req))
+    use watching <- result.try(sdk_http_api.wants_events(req))
     use _ <- result.try(
       case
         watching
@@ -139,7 +140,7 @@ pub fn read(
         })
       {
         True ->
-          Error(http_api.invalid(
+          Error(sdk_http_api.invalid(
             "collection watch accepts scope filters without sort or pagination",
           ))
         False -> Ok(Nil)
@@ -185,9 +186,9 @@ pub fn read(
           Error(_) -> Ok(None)
           Ok(token) -> {
             use state <- result.try(
-              http_api.page_state(config.token, binding, token)
+              sdk_http_api.page_state(config.token, binding, token)
               |> result.map_error(fn(_) {
-                http_api.invalid(
+                sdk_http_api.invalid(
                   "session continuation does not belong to this query",
                 )
               }),
@@ -195,7 +196,7 @@ pub fn read(
             json.parse(state, collection_key())
             |> result.map(Some)
             |> result.map_error(fn(_) {
-              http_api.invalid("invalid session continuation")
+              sdk_http_api.invalid("invalid session continuation")
             })
           }
         })
@@ -238,7 +239,7 @@ pub fn read(
         )
         let next =
           json.nullable(page.next, fn(key) {
-            json.string(http_api.page_token(
+            json.string(sdk_http_api.page_token(
               config.token,
               binding,
               json.to_string(
@@ -270,7 +271,7 @@ pub fn read(
             ),
           ]
         }
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([
             #("items", json.array(items, fn(value) { value })),
@@ -293,8 +294,8 @@ type CollectionStream {
   CollectionStream(
     /// None until the first message: opening reads every session in scope,
     /// which can outlast the second mist gives a chunked response to start.
-    follow: Option(Result(Follow, http_api.Failure)),
-    open: fn() -> Result(Follow, http_api.Failure),
+    follow: Option(Result(Follow, sdk_http_api.Failure)),
+    open: fn() -> Result(Follow, sdk_http_api.Failure),
     subject: Subject(StreamMessage),
     writer: http_stream.Writer,
     initial: Bool,
@@ -340,7 +341,7 @@ pub fn open(
   host: runtime.Runtime,
   parameters: List(#(String, String)),
   notify: fn() -> Nil,
-) -> Result(Follow, http_api.Failure) {
+) -> Result(Follow, sdk_http_api.Failure) {
   let subscription = bus.subscribe_filtered(process.self(), notify, [])
   let follow = Follow(config, host, parameters, subscription)
   case refresh(follow) {
@@ -352,7 +353,7 @@ pub fn open(
   }
 }
 
-fn refresh(follow: Follow) -> Result(Nil, http_api.Failure) {
+fn refresh(follow: Follow) -> Result(Nil, sdk_http_api.Failure) {
   let revision = bus.filter_revision(follow.subscription)
   use filter <- result.try(collection_filter(
     follow.config,
@@ -371,7 +372,7 @@ fn refresh(follow: Follow) -> Result(Nil, http_api.Failure) {
 pub fn next(
   follow: Follow,
   initial: Bool,
-) -> Result(Option(String), http_api.Failure) {
+) -> Result(Option(String), sdk_http_api.Failure) {
   let batch = case initial {
     True ->
       Ok(Some(
@@ -413,7 +414,8 @@ pub fn next(
   }
   use batch <- result.try(batch)
   case
-    string.byte_size(option.unwrap(batch, "")) <= http_api.response_limit - 1024
+    string.byte_size(option.unwrap(batch, ""))
+    <= sdk_http_api.response_limit - 1024
   {
     True -> Ok(batch)
     False -> Error(http_api.failure("collection_overflow"))

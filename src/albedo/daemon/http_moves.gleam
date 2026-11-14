@@ -10,6 +10,7 @@ import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/transfer
 import gleam/dict
 import gleam/dynamic/decode
@@ -22,7 +23,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import mist
 
-fn failure(refusal: transfers.Refusal) -> http_api.Failure {
+fn failure(refusal: transfers.Refusal) -> sdk_http_api.Failure {
   let status = case refusal.code {
     "transfer_not_found" | "session_not_found" -> 404
     "transfer_conflict"
@@ -33,18 +34,21 @@ fn failure(refusal: transfers.Refusal) -> http_api.Failure {
     "profile_unavailable" -> 422
     _ -> 500
   }
-  http_api.Failure(status, refusal.code, refusal.detail)
+  sdk_http_api.Failure(status, refusal.code, refusal.detail)
 }
 
 fn host(
   registry: Subject(registry.Message),
-) -> Result(runtime.Runtime, http_api.Failure) {
+) -> Result(runtime.Runtime, sdk_http_api.Failure) {
   registry.host(registry) |> result.map_error(http_api.failure)
 }
 
 /// `GET /transfers/protocol`: the transfer protocol this daemon speaks.
 pub fn protocol() -> response.Response(mist.ResponseData) {
-  http_api.reply(200, json.object([#("protocol", json.int(transfer.protocol))]))
+  sdk_http_api.reply(
+    200,
+    json.object([#("protocol", json.int(transfer.protocol))]),
+  )
 }
 
 /// `GET /transfers/preflight?session_id=&target=`: whether the session could
@@ -56,7 +60,7 @@ pub fn preflight(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use parameters <- result.try(
-      http_api.parameters(req, ["session_id", "target"]),
+      sdk_http_api.parameters(req, ["session_id", "target"]),
     )
     use #(session, target) <- result.try(
       case
@@ -64,7 +68,8 @@ pub fn preflight(
         list.key_find(parameters, "target")
       {
         Ok(session), Ok(target) -> Ok(#(session, target))
-        _, _ -> Error(http_api.invalid("session_id and target are required"))
+        _, _ ->
+          Error(sdk_http_api.invalid("session_id and target are required"))
       },
     )
     use host <- result.try(host(registry))
@@ -72,7 +77,7 @@ pub fn preflight(
       moves.preflight(runtime.ledger(host), config.home, session, target)
       |> result.map_error(failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("available", json.bool(found.available)),
@@ -116,7 +121,7 @@ pub fn start(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use #(id, target, profiles) <- result.try(
-      http_api.body(req, ["transfer_id", "target", "profiles"], {
+      sdk_http_api.body(req, ["transfer_id", "target", "profiles"], {
         use id <- decode.field("transfer_id", decode.string)
         use target <- decode.field("target", decode.string)
         use profiles <- decode.optional_field(
@@ -137,7 +142,7 @@ pub fn start(
       target,
       profiles,
     )
-    |> result.map(fn(move) { http_api.reply(202, moves.encode(move)) })
+    |> result.map(fn(move) { sdk_http_api.reply(202, moves.encode(move)) })
     |> result.map_error(failure)
   })
 }
@@ -150,7 +155,7 @@ pub fn read(
   http_api.answer({
     use host <- result.try(host(registry))
     moves.read(runtime.ledger(host), id)
-    |> result.map(fn(move) { http_api.reply(200, moves.encode(move)) })
+    |> result.map(fn(move) { sdk_http_api.reply(200, moves.encode(move)) })
     |> result.map_error(failure)
   })
 }
@@ -164,7 +169,7 @@ pub fn finish(
   http_api.answer({
     use host <- result.try(host(registry))
     moves.finish(runtime.ledger(host), http_transfers.adapters(host), id)
-    |> result.map(fn(move) { http_api.reply(200, moves.encode(move)) })
+    |> result.map(fn(move) { sdk_http_api.reply(200, moves.encode(move)) })
     |> result.map_error(failure)
   })
 }
@@ -178,7 +183,7 @@ pub fn runs_there(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use wants <- result.try(
-      http_api.body(req, ["sessions"], {
+      sdk_http_api.body(req, ["sessions"], {
         use wants <- decode.field(
           "sessions",
           decode.list(http_transfers.want_decoder()),
@@ -188,7 +193,7 @@ pub fn runs_there(
     )
     use host <- result.try(host(registry))
     let fits = child_models.fits(host, config.home, wants)
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([#("sessions", json.array(fits, fit_json))]),
     ))
@@ -220,7 +225,7 @@ pub fn occurrences(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use occurrences <- result.try(
-      http_api.body(req, ["occurrences"], {
+      sdk_http_api.body(req, ["occurrences"], {
         use occurrences <- decode.field(
           "occurrences",
           decode.list({
@@ -246,7 +251,7 @@ pub fn occurrences(
       occurrences,
     )
     |> result.map(fn(recorded) {
-      http_api.reply(200, json.object([#("recorded", json.int(recorded))]))
+      sdk_http_api.reply(200, json.object([#("recorded", json.int(recorded))]))
     })
     |> result.map_error(failure)
   })

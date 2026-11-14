@@ -5,7 +5,6 @@ import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/folders
-import albedo/daemon/http_api
 import albedo/daemon/http_configuration
 import albedo/daemon/operations
 import albedo/daemon/quota
@@ -19,6 +18,7 @@ import albedo/daemon/tool_progress
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/location
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/vcs
 import albedo/openai_api/types
 import gleam/json
@@ -240,7 +240,7 @@ pub fn summary(
 }
 
 pub fn timestamp(value: Int) -> json.Json {
-  json.string(http_api.timestamp(value))
+  json.string(sdk_http_api.timestamp(value))
 }
 
 /// One encoding for the session resource and the stream: a client reads a
@@ -274,7 +274,7 @@ pub fn request(row: requests.Row) -> json.Json {
     #(
       "failure",
       json.nullable(row.error, fn(detail) {
-        http_api.reason("provider_request_failed", detail)
+        sdk_http_api.reason("provider_request_failed", detail)
       }),
     ),
     #(
@@ -372,7 +372,7 @@ pub fn quota(sample: quota.Sample) -> json.Json {
     #(
       "error",
       json.nullable(sample.error, fn(detail) {
-        http_api.reason("quota_failed", detail)
+        sdk_http_api.reason("quota_failed", detail)
       }),
     ),
     #("observed_at", timestamp(sample.observed_at)),
@@ -457,7 +457,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
           )),
         ),
         #("sections", json.array([], fn(value) { value })),
-        #("reason", http_api.reason("context_pending", reason)),
+        #("reason", sdk_http_api.reason("context_pending", reason)),
       ])
     context_snapshot.Ready(
       id,

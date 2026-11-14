@@ -88,5 +88,5 @@ pub fn item_json(item: Item) -> json.Json {
   ])
 }
 
-@external(erlang, "albedo_http_api", "timestamp")
+@external(erlang, "albedo_sdk_http_api", "timestamp")
 fn stamp(milliseconds: Int) -> String

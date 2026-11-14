@@ -3,10 +3,10 @@
 //// to the front, or clear the queue. The session owns the queue; this only
 //// reads and edits it through its command bridge.
 
-import albedo/daemon/http_api as api
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/queue
 import gleam/bool
@@ -106,7 +106,8 @@ fn not_queued() -> api.Failure {
 
 fn failure(detail: String) -> api.Failure {
   case detail {
-    "session unavailable" -> api.failure("session not found")
+    "session unavailable" ->
+      api.Failure(404, "session_not_found", "session was not found")
     _ -> api.Failure(503, "queue_unavailable", detail)
   }
 }

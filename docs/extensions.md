@@ -331,7 +331,8 @@ Choose a body limit for the service's operations. Implement
 `Result(Response(mist.ResponseData), http_api.Failure)` return value. Keep route
 matching, query and body decoding, and domain error mapping there. Follow the
 [work service](../src/albedo/harness/extensions/work/service.gleam) and reuse
-the decoders in [`http_api`](../src/albedo/daemon/http_api.gleam).
+the decoders in
+[`harness/sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam).
 
 Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for
 negotiation and admission behavior. Use `extension.Service` directly when routes

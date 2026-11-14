@@ -38,6 +38,7 @@ import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/skills/catalog as skills
@@ -61,9 +62,9 @@ import mist
 fn creation_failure(
   ledger: store.Store,
   id: String,
-  failure: http_api.Failure,
+  failure: sdk_http_api.Failure,
   receipt: Option(operations.Receipt),
-) -> Result(response.Response(mist.ResponseData), http_api.Failure) {
+) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
   use record <- result.try(
     conversation.creation(ledger, id) |> result.map_error(http_api.failure),
   )
@@ -103,9 +104,12 @@ fn creation_failure(
       ),
     ])
   Ok(
-    http_api.reply(
+    sdk_http_api.reply(
       failure.status,
-      json.object([#("decision", decision), ..http_api.problem_fields(failure)]),
+      json.object([
+        #("decision", decision),
+        ..sdk_http_api.problem_fields(failure)
+      ]),
     )
     |> response.set_header("content-type", "application/problem+json"),
   )
@@ -119,7 +123,7 @@ fn blue_creation_preflight(
   ledger: store.Store,
   id: String,
   intent: session_creation.Intent,
-) -> Result(Nil, http_api.Failure) {
+) -> Result(Nil, sdk_http_api.Failure) {
   case intent {
     session_creation.NewSession(
       provider_profile: profile,
@@ -181,7 +185,7 @@ pub fn create(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.require_creation(req))
+    use _ <- result.try(sdk_http_api.require_creation(req))
     use submitted <- result.try(http_api.creation(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
@@ -263,7 +267,7 @@ pub fn create(
         ))
         bus.invalidate(["/sessions", "/sessions/" <> id], [id], True)
         Ok(
-          http_api.reply(201, value)
+          sdk_http_api.reply(201, value)
           |> response.set_header("location", "/sessions/" <> id),
         )
       }
@@ -307,14 +311,14 @@ fn acp_creation(
   req: request.Request(BitArray),
 ) -> Result(
   #(session_creation.Intent, Option(#(acp.Digest, acp_attachments.Catalogues))),
-  http_api.Failure,
+  sdk_http_api.Failure,
 ) {
   case submitted {
     session_creation.AcpSession(workspace, servers, _) -> {
       use digest <- result.try(http_api.require_attachment_token(req))
       use identities <- result.try(
         acp.identities(config.home, servers)
-        |> result.map_error(http_api.Failure(503, "daemon_unavailable", _)),
+        |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
       )
       let fresh = case conversation.get(ledger, id) {
         Ok(_) -> None
@@ -348,7 +352,7 @@ fn acp_creation(
 fn missing_session_decision(
   ledger: store.Store,
   id: String,
-) -> Result(response.Response(mist.ResponseData), http_api.Failure) {
+) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
   use creation <- result.try(
     conversation.creation(ledger, id) |> result.map_error(http_api.failure),
   )
@@ -386,9 +390,14 @@ pub fn read(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use parameters <- result.try(
-      http_api.parameters(req, ["view", "tail", "after_generation", "after_seq"]),
+      sdk_http_api.parameters(req, [
+        "view",
+        "tail",
+        "after_generation",
+        "after_seq",
+      ]),
     )
-    use watching <- result.try(http_api.wants_events(req))
+    use watching <- result.try(sdk_http_api.wants_events(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
@@ -396,7 +405,7 @@ pub fn read(
       Ok("configuration") -> {
         use _ <- result.try(case watching || list.length(parameters) != 1 {
           True ->
-            Error(http_api.invalid(
+            Error(sdk_http_api.invalid(
               "configuration view accepts JSON without tail or replay parameters",
             ))
           False -> Ok(Nil)
@@ -407,7 +416,7 @@ pub fn read(
           Error(reason) -> Error(http_api.failure(reason))
           Ok(captured) ->
             Ok(
-              http_api.reply(
+              sdk_http_api.reply(
                 200,
                 http_configuration.encode(captured.configuration),
               )
@@ -421,7 +430,7 @@ pub fn read(
       Ok("status") -> {
         use _ <- result.try(case watching || list.length(parameters) != 1 {
           True ->
-            Error(http_api.invalid(
+            Error(sdk_http_api.invalid(
               "status view accepts JSON without tail or replay parameters",
             ))
           False -> Ok(Nil)
@@ -442,13 +451,16 @@ pub fn read(
                 |> result.map(fn(observed) { observed.glances })
                 |> result.map_error(http_api.failure)
             })
-            Ok(http_api.reply(200, http_session_resource.status(read, glances)))
+            Ok(sdk_http_api.reply(
+              200,
+              http_session_resource.status(read, glances),
+            ))
           }
         }
       }
-      Ok(_) -> Error(http_api.invalid("unknown session view"))
+      Ok(_) -> Error(sdk_http_api.invalid("unknown session view"))
       Error(_) -> {
-        use tail <- result.try(http_api.integer_parameter(
+        use tail <- result.try(sdk_http_api.integer_parameter(
           parameters,
           "tail",
           100,
@@ -480,7 +492,7 @@ pub fn read(
                   captured,
                   tail,
                 ))
-                Ok(http_api.reply(200, value))
+                Ok(sdk_http_api.reply(200, value))
               }
             }
         }
@@ -510,7 +522,7 @@ pub fn catalog(
         )
       {
         True -> Ok(Nil)
-        False -> Error(http_api.invalid("unknown catalog kind"))
+        False -> Error(sdk_http_api.invalid("unknown catalog kind"))
       },
     )
     use host <- result.try(
@@ -553,9 +565,9 @@ pub fn catalog(
       Error(_) -> Ok(#("", 0))
       Ok(token) -> {
         use state <- result.try(
-          http_api.page_state(config.token, binding, token)
+          sdk_http_api.page_state(config.token, binding, token)
           |> result.map_error(fn(_) {
-            http_api.invalid(
+            sdk_http_api.invalid(
               "catalog continuation does not belong to this query",
             )
           }),
@@ -568,7 +580,7 @@ pub fn catalog(
             decode.success(#(section, offset, revision))
           })
           |> result.map_error(fn(_) {
-            http_api.invalid("invalid catalog continuation")
+            sdk_http_api.invalid("invalid catalog continuation")
           }),
         )
         let revision = case cursor.0 {
@@ -582,7 +594,7 @@ pub fn catalog(
           case cursor.1 >= 0 && revision != "" && cursor.2 == revision {
             True -> Ok(Nil)
             False ->
-              Error(http_api.Failure(
+              Error(sdk_http_api.Failure(
                 409,
                 "catalog_changed",
                 "catalog continuation belongs to an earlier observation",
@@ -612,7 +624,7 @@ pub fn catalog(
       case position < total {
         False -> json.null()
         True ->
-          json.string(http_api.page_token(
+          json.string(sdk_http_api.page_token(
             config.token,
             binding,
             json.to_string(
@@ -625,7 +637,7 @@ pub fn catalog(
           ))
       }
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object(
         list.append(
@@ -645,9 +657,9 @@ pub fn catalog(
                     json.array(
                       list.take(discovery.diagnostics, 200),
                       fn(detail) {
-                        http_api.reason(
+                        sdk_http_api.reason(
                           "discovery_diagnostic",
-                          http_api.scalar_prefix(detail, 256),
+                          sdk_http_api.scalar_prefix(detail, 256),
                         )
                       },
                     ),
@@ -665,7 +677,8 @@ pub fn catalog(
             }),
             #("discovery_failure", case observed.discovery {
               Ok(_) -> json.null()
-              Error(reason) -> http_api.reason("discovery_unavailable", reason)
+              Error(reason) ->
+                sdk_http_api.reason("discovery_unavailable", reason)
             }),
             #(
               "loaded",
@@ -759,7 +772,7 @@ pub fn input(
     let request =
       operations.Request(
         input_id,
-        http_api.etag(http_api.input_intent(input) |> json.to_string),
+        sdk_http_api.etag(http_api.input_intent(input) |> json.to_string),
         kind,
         id,
         client,
@@ -784,10 +797,10 @@ pub fn input(
         use _ <- result.try(case moves.moved(ledger, id) {
           Ok(Some(record)) -> {
             let refusal = moves.refusal(record)
-            Error(http_api.Failure(409, refusal.code, refusal.detail))
+            Error(sdk_http_api.Failure(409, refusal.code, refusal.detail))
           }
           Ok(None) -> Ok(Nil)
-          Error(reason) -> Error(http_api.Failure(500, "storage", reason))
+          Error(reason) -> Error(sdk_http_api.Failure(500, "storage", reason))
         })
         use marker <- result.try(
           conversation.acp_marker(ledger, id)
@@ -1036,7 +1049,7 @@ fn input_outcome(
   ledger: store.Store,
   session_id: String,
   id: String,
-) -> Result(operations.InputOutcome, http_api.Failure) {
+) -> Result(operations.InputOutcome, sdk_http_api.Failure) {
   use known <- result.try(
     operations.input_outcome(ledger, id) |> result.map_error(http_api.failure),
   )
@@ -1046,7 +1059,7 @@ fn input_outcome(
       && outcome.receipt.operation.kind != "create"
     -> Ok(outcome)
     Some(_) ->
-      Error(http_api.Failure(
+      Error(sdk_http_api.Failure(
         409,
         "input_conflict",
         "identity belongs to another resource",
@@ -1056,7 +1069,7 @@ fn input_outcome(
         operations.validate_id(id, usage.now())
         |> result.map_error(http_api.failure),
       )
-      Error(http_api.Failure(
+      Error(sdk_http_api.Failure(
         404,
         "input_unknown",
         "input decision is not known",
@@ -1070,10 +1083,11 @@ fn input_decision_response(
 ) -> response.Response(mist.ResponseData) {
   case outcome.receipt.status {
     "accepted" ->
-      http_api.reply(outcome.receipt.http_status, http_wire.input(outcome))
+      sdk_http_api.reply(outcome.receipt.http_status, http_wire.input(outcome))
     _ -> {
-      let fields = http_api.problem_fields(rejection_failure(outcome.receipt))
-      http_api.reply(
+      let fields =
+        sdk_http_api.problem_fields(rejection_failure(outcome.receipt))
+      sdk_http_api.reply(
         outcome.receipt.http_status,
         json.object([
           #(
@@ -1091,11 +1105,12 @@ fn input_decision_response(
   }
 }
 
-fn rejection_failure(receipt: operations.Receipt) -> http_api.Failure {
+fn rejection_failure(receipt: operations.Receipt) -> sdk_http_api.Failure {
   case receipt.rejection {
-    Some(reason) -> http_api.Failure(reason.status, reason.code, reason.detail)
+    Some(reason) ->
+      sdk_http_api.Failure(reason.status, reason.code, reason.detail)
     None ->
-      http_api.Failure(
+      sdk_http_api.Failure(
         receipt.http_status,
         "rejection_unavailable",
         "the retained decision has no recorded rejection detail",
@@ -1115,7 +1130,7 @@ pub fn input_read(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use input <- result.try(input_outcome(runtime.ledger(host), id, input_id))
-    Ok(http_api.reply(200, http_wire.input(input)))
+    Ok(sdk_http_api.reply(200, http_wire.input(input)))
   }
   http_api.answer(outcome)
 }
@@ -1129,7 +1144,7 @@ pub fn visit(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
@@ -1141,7 +1156,7 @@ pub fn visit(
       True -> bus.invalidate(["/sessions", "/sessions/" <> id], [id], True)
       False -> Nil
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("visit_id", json.string(visit.0.visit_id)),
@@ -1161,7 +1176,7 @@ pub fn cancel(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
@@ -1198,7 +1213,7 @@ pub fn cancel(
       session.NotPending -> "not_pending"
     }
     use input <- result.try(input_outcome(runtime.ledger(host), id, input_id))
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("result", json.string(result)),
@@ -1219,12 +1234,12 @@ pub fn hold(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     use worker <- result.try(waiting_input(registry, id, input_id, req))
     use _ <- result.try(
       session.hold_input(worker, input_id) |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([#("lease_ms", json.int(session.hold_ms))]),
     ))
@@ -1288,7 +1303,10 @@ pub fn edit(
       |> result.map_error(http_api.failure),
     )
     use edited <- result.try(input_outcome(runtime.ledger(host), id, input_id))
-    Ok(http_api.reply(200, json.object([#("input", http_wire.input(edited))])))
+    Ok(sdk_http_api.reply(
+      200,
+      json.object([#("input", http_wire.input(edited))]),
+    ))
   }
   http_api.answer(outcome)
 }
@@ -1300,7 +1318,7 @@ fn waiting_input(
   id: String,
   input_id: String,
   req: request.Request(BitArray),
-) -> Result(session.Session, http_api.Failure) {
+) -> Result(session.Session, sdk_http_api.Failure) {
   use _ <- result.try(http_api.json_parameters(req, []))
   use host <- result.try(
     registry.host(registry) |> result.map_error(http_api.failure),
@@ -1329,7 +1347,7 @@ pub fn interrupt(
       )
       |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("run_id", json.nullable(result.run_id, json.string)),
@@ -1380,7 +1398,7 @@ pub fn context(
             })
           {
             True ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "request view does not accept section parameters",
               ))
             False -> Ok(Nil)
@@ -1392,7 +1410,7 @@ pub fn context(
             list.key_find(parameters, "next")
           {
             Ok(_), Ok(_) ->
-              Error(http_api.invalid("choose after or next, not both"))
+              Error(sdk_http_api.invalid("choose after or next, not both"))
             _, _ -> Ok(Nil)
           },
         )
@@ -1404,13 +1422,13 @@ pub fn context(
           |> result.map_error(http_api.failure),
         )
         use limit <- result.try(http_api.limit_parameter(parameters, 50))
-        use after <- result.try(http_api.integer_parameter(
+        use after <- result.try(sdk_http_api.integer_parameter(
           parameters,
           "after",
           0,
           9_007_199_254_740_991,
         ))
-        use since_ms <- result.try(http_api.integer_parameter(
+        use since_ms <- result.try(sdk_http_api.integer_parameter(
           parameters,
           "since_ms",
           0,
@@ -1433,7 +1451,7 @@ pub fn context(
             http_api.continuation(config.token, req, parameters, "", last.id)
           _, _ -> json.null()
         }
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([
             #("items", json.array(shown, http_wire.request)),
@@ -1449,7 +1467,7 @@ pub fn context(
             })
           {
             True ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "prepared context does not accept request pagination",
               ))
             False -> Ok(Nil)
@@ -1470,12 +1488,14 @@ pub fn context(
           {
             "section", Some(_), Ok(_), Ok(_) -> Ok(Nil)
             "section", _, _, _ ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "section view requires snapshot_id, section_id and page",
               ))
             "summary", None, Error(_), Error(_) -> Ok(Nil)
             _, _, _, _ ->
-              Error(http_api.invalid("section parameters require section view"))
+              Error(sdk_http_api.invalid(
+                "section parameters require section view",
+              ))
           },
         )
         use snapshot <- result.try(
@@ -1483,7 +1503,7 @@ pub fn context(
           |> result.map_error(fn(reason) {
             case reason {
               "context_changed" ->
-                http_api.Failure(
+                sdk_http_api.Failure(
                   410,
                   "context_changed",
                   "prepared context changed; refresh the summary",
@@ -1497,10 +1517,10 @@ pub fn context(
             use section <- result.try(
               list.key_find(parameters, "section_id")
               |> result.map_error(fn(_) {
-                http_api.invalid("section_id is required")
+                sdk_http_api.invalid("section_id is required")
               }),
             )
-            use page <- result.try(http_api.integer_parameter(
+            use page <- result.try(sdk_http_api.integer_parameter(
               parameters,
               "page",
               0,
@@ -1509,15 +1529,15 @@ pub fn context(
             use section <- result.try(
               context_snapshot.page(snapshot, section, page)
               |> result.map_error(fn(reason) {
-                http_api.Failure(404, "context_section_unknown", reason)
+                sdk_http_api.Failure(404, "context_section_unknown", reason)
               }),
             )
-            Ok(http_api.reply(200, http_wire.context_page(section)))
+            Ok(sdk_http_api.reply(200, http_wire.context_page(section)))
           }
-          _ -> Ok(http_api.reply(200, http_wire.context(snapshot)))
+          _ -> Ok(sdk_http_api.reply(200, http_wire.context(snapshot)))
         }
       }
-      _ -> Error(http_api.invalid("unknown context view"))
+      _ -> Error(sdk_http_api.invalid("unknown context view"))
     }
   }
   http_api.answer(outcome)
@@ -1550,7 +1570,7 @@ pub fn patch(
     use _ <- result.try(case parameters {
       [#("view", "configuration")] -> Ok(Nil)
       _ ->
-        Error(http_api.invalid(
+        Error(sdk_http_api.invalid(
           "configuration changes require view=configuration",
         ))
     })
@@ -1585,7 +1605,7 @@ pub fn patch(
       conversation.capture(runtime.ledger(host), id)
       |> result.map_error(http_api.failure),
     )
-    use _ <- result.try(http_api.require_match(
+    use _ <- result.try(sdk_http_api.require_match(
       req,
       http_configuration.etag(observed.configuration),
     ))
@@ -1642,7 +1662,7 @@ pub fn patch(
         let warnings = case report.superseded_count {
           0 -> warnings
           _ -> [
-            http_api.reason(
+            sdk_http_api.reason(
               "workspace_superseded",
               int.to_string(report.superseded_count)
                 <> " affected sessions were moved again or deleted",
@@ -1676,7 +1696,7 @@ pub fn patch(
       100,
     ))
     Ok(
-      http_api.reply(
+      sdk_http_api.reply(
         200,
         json.object([
           #("session", value),
@@ -1706,30 +1726,31 @@ pub fn fast_mode(
       Get -> {
         use _ <- result.try(case bit_array.byte_size(req.body) {
           0 -> Ok(Nil)
-          _ -> Error(http_api.invalid("GET fast-mode does not accept a body"))
+          _ ->
+            Error(sdk_http_api.invalid("GET fast-mode does not accept a body"))
         })
         use #(body, configuration) <- result.try(
           session.read_fast_resource(worker)
           |> result.map_error(http_api.failure),
         )
         Ok(
-          http_api.reply(200, body)
+          sdk_http_api.reply(200, body)
           |> response.set_header("etag", http_configuration.etag(configuration)),
         )
       }
       Patch -> {
         use state <- result.try(
-          http_api.body(req, ["state"], {
+          sdk_http_api.body(req, ["state"], {
             use state <- decode.field("state", decode.string)
             decode.success(state)
           })
           |> result.map_error(fn(_) {
-            http_api.invalid("state must be on, off, or toggle")
+            sdk_http_api.invalid("state must be on, off, or toggle")
           }),
         )
         use _ <- result.try(case state {
           "on" | "off" | "toggle" -> Ok(Nil)
-          _ -> Error(http_api.invalid("state must be on, off, or toggle"))
+          _ -> Error(sdk_http_api.invalid("state must be on, off, or toggle"))
         })
         use host <- result.try(
           registry.host(registry) |> result.map_error(http_api.failure),
@@ -1738,7 +1759,7 @@ pub fn fast_mode(
           conversation.capture(runtime.ledger(host), id)
           |> result.map_error(http_api.failure),
         )
-        use _ <- result.try(http_api.require_match(
+        use _ <- result.try(sdk_http_api.require_match(
           req,
           http_configuration.etag(observed.configuration),
         ))
@@ -1786,11 +1807,11 @@ pub fn fast_mode(
           |> result.map_error(http_api.failure),
         )
         Ok(
-          http_api.reply(200, body)
+          sdk_http_api.reply(200, body)
           |> response.set_header("etag", http_configuration.etag(configuration)),
         )
       }
-      _ -> Error(http_api.invalid("fast-mode supports GET and PATCH"))
+      _ -> Error(sdk_http_api.invalid("fast-mode supports GET and PATCH"))
     }
   }
   http_api.answer(outcome)
@@ -1808,12 +1829,12 @@ pub fn delete(
     )
     use _ <- result.try(case list.key_find(parameters, "view") {
       Ok("configuration") -> Ok(Nil)
-      _ -> Error(http_api.invalid("deletion requires view=configuration"))
+      _ -> Error(sdk_http_api.invalid("deletion requires view=configuration"))
     })
     let scope = list.key_find(parameters, "scope") |> result.unwrap("leaf")
     use _ <- result.try(case scope {
       "leaf" | "subtree" -> Ok(Nil)
-      _ -> Error(http_api.invalid("scope must be leaf or subtree"))
+      _ -> Error(sdk_http_api.invalid("scope must be leaf or subtree"))
     })
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
@@ -1822,14 +1843,16 @@ pub fn delete(
       conversation.capture(runtime.ledger(host), id)
       |> result.map_error(http_api.failure),
     )
-    use _ <- result.try(http_api.require_match(
+    use _ <- result.try(sdk_http_api.require_match(
       req,
       http_configuration.etag(observed.configuration),
     ))
     use _ <- result.try(
       case scope, list.key_find(parameters, "family_revision") {
         "subtree", Error(_) ->
-          Error(http_api.invalid("subtree deletion requires family_revision"))
+          Error(sdk_http_api.invalid(
+            "subtree deletion requires family_revision",
+          ))
         _, Ok(revision) ->
           case
             revision
@@ -1856,7 +1879,7 @@ pub fn delete(
       |> result.map_error(http_api.failure),
     )
     list.each(deleted.deleted_ids, acp_attachments.forget)
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #(
@@ -1874,7 +1897,7 @@ pub fn delete(
           json.array(deleted.remaining, fn(item) {
             json.object([
               #("id", json.string(item.0)),
-              #("reason", http_api.reason("deletion_failed", item.1)),
+              #("reason", sdk_http_api.reason("deletion_failed", item.1)),
             ])
           }),
         ),
@@ -1907,7 +1930,7 @@ pub fn context_window(
     use window <- result.try(
       session.read_compact_at(worker) |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(200, window))
+    Ok(sdk_http_api.reply(200, window))
   }
   http_api.answer(outcome)
 }
@@ -1923,20 +1946,20 @@ pub fn rewind(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_acp.guard(registry, id))
     use #(checkpoint, wanted) <- result.try(
-      http_api.body(req, ["checkpoint_id", "summary"], {
+      sdk_http_api.body(req, ["checkpoint_id", "summary"], {
         use checkpoint <- decode.field(
           "checkpoint_id",
-          http_api.bounded_string(512, True),
+          sdk_http_api.bounded_string(512, True),
         )
         use wanted <- decode.optional_field(
           "summary",
           None,
           decode.optional(
-            http_api.object(["instructions"], {
+            sdk_http_api.object(["instructions"], {
               decode.optional_field(
                 "instructions",
                 None,
-                decode.optional(http_api.bounded_string(4096, False)),
+                decode.optional(sdk_http_api.bounded_string(4096, False)),
                 decode.success,
               )
             }),
@@ -1972,7 +1995,7 @@ pub fn rewind(
       |> result.map_error(http_api.failure),
     )
     registry.adopt(registry, rewound.archive_id)
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("archive_session_id", json.string(rewound.archive_id)),
@@ -1986,15 +2009,15 @@ pub fn rewind(
 
 /// A summary that could not be written leaves the session as it was; what the
 /// model said is the reason.
-fn summary_failure(error: String) -> http_api.Failure {
+fn summary_failure(error: String) -> sdk_http_api.Failure {
   case error {
     "session must be idle to rewind" | "checkpoint not found" ->
       http_api.failure(error)
     _ ->
-      http_api.Failure(
+      sdk_http_api.Failure(
         502,
         "rewind_summary_failed",
-        http_api.scalar_prefix(error, 512),
+        sdk_http_api.scalar_prefix(error, 512),
       )
   }
 }
@@ -2007,7 +2030,7 @@ pub fn upgrade(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_acp.guard(registry, id))
-    use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
+    use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
@@ -2022,7 +2045,7 @@ pub fn upgrade(
     use report <- result.try(
       session.upgrade_kernel(worker) |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #(
@@ -2061,7 +2084,7 @@ pub fn upgrade(
               #("id", json.string(id)),
               #(
                 "reason",
-                http_api.reason(
+                sdk_http_api.reason(
                   "kernel_upgrade",
                   "the previous kernel was stopped during upgrade",
                 ),
@@ -2071,14 +2094,14 @@ pub fn upgrade(
         ),
         #(
           "warnings",
-          json.array(list.take(report.warnings, 200), http_api.reason(
+          json.array(list.take(report.warnings, 200), sdk_http_api.reason(
             "kernel_upgrade_warning",
             _,
           )),
         ),
         #(
           "failure",
-          json.nullable(report.failure, http_api.reason(
+          json.nullable(report.failure, sdk_http_api.reason(
             "kernel_upgrade_failed",
             _,
           )),
@@ -2099,7 +2122,7 @@ pub fn restart(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_acp.guard(registry, id))
-    use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
+    use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
@@ -2114,14 +2137,14 @@ pub fn restart(
     use report <- result.try(
       session.restart_kernel(worker, None)
       |> result.map_error(fn(reason) {
-        http_api.Failure(
+        sdk_http_api.Failure(
           503,
           "kernel_restart_failed",
-          http_api.scalar_prefix(reason, 512),
+          sdk_http_api.scalar_prefix(reason, 512),
         )
       }),
     )
-    Ok(http_api.reply(200, session.kernel_restart_json(report)))
+    Ok(sdk_http_api.reply(200, session.kernel_restart_json(report)))
   }
   http_api.answer(outcome)
 }
@@ -2135,11 +2158,11 @@ pub fn compaction(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_acp.guard(registry, id))
     use strategy <- result.try(
-      http_api.body(req, ["strategy"], {
+      sdk_http_api.body(req, ["strategy"], {
         decode.optional_field(
           "strategy",
           None,
-          decode.map(http_api.bounded_string(256, True), Some),
+          decode.map(sdk_http_api.bounded_string(256, True), Some),
           decode.success,
         )
       }),
@@ -2159,7 +2182,7 @@ pub fn compaction(
       session.compact_session(worker, strategy)
       |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("selection_applied", json.bool(compacted.selection_applied)),
@@ -2184,14 +2207,14 @@ pub fn compaction(
               #("evicted_entries", json.int(value.evicted)),
               #(
                 "summary",
-                json.string(http_api.scalar_prefix(value.summary, 32_768)),
+                json.string(sdk_http_api.scalar_prefix(value.summary, 32_768)),
               ),
             ])
           }),
         ),
         #(
           "failure",
-          json.nullable(compacted.failure, http_api.reason(
+          json.nullable(compacted.failure, sdk_http_api.reason(
             "compaction_failed",
             _,
           )),
@@ -2210,7 +2233,7 @@ pub fn reload(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(http_acp.guard(registry, id))
-    use target <- result.try(http_api.body(
+    use target <- result.try(sdk_http_api.body(
       req,
       ["target"],
       decode.optional_field("target", "both", decode.string, decode.success),
@@ -2219,7 +2242,7 @@ pub fn reload(
       case list.contains(["session", "models", "both"], target) {
         True -> Ok(Nil)
         False ->
-          Error(http_api.invalid(
+          Error(sdk_http_api.invalid(
             "reload target must be session, models or both",
           ))
       },
@@ -2280,14 +2303,15 @@ pub fn reload(
             ),
             #(
               "warnings",
-              json.array(list.take(warnings, 100), http_api.reason(
+              json.array(list.take(warnings, 100), sdk_http_api.reason(
                 "reload_warning",
                 _,
               )),
             ),
             #("failure", case changed {
               Ok(_) -> json.null()
-              Error(reason) -> http_api.reason("session_reload_failed", reason)
+              Error(reason) ->
+                sdk_http_api.reason("session_reload_failed", reason)
             }),
           ]),
         )
@@ -2313,12 +2337,12 @@ pub fn reload(
           #("failure", case reloaded {
             Ok(_) -> json.null()
             Error(reason) ->
-              http_api.reason("cache_policy_reload_failed", reason)
+              sdk_http_api.reason("cache_policy_reload_failed", reason)
           }),
         ])
       }
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("session", session_result),
@@ -2341,7 +2365,8 @@ pub fn reload(
               }),
               #("failure", case model.1 {
                 Ok(_) -> json.null()
-                Error(reason) -> http_api.reason("model_reload_failed", reason)
+                Error(reason) ->
+                  sdk_http_api.reason("model_reload_failed", reason)
               }),
             ])
           }),
@@ -2358,7 +2383,7 @@ fn apply_move_members(
   move_id: String,
   after: Option(String),
   warnings: List(json.Json),
-) -> Result(List(json.Json), http_api.Failure) {
+) -> Result(List(json.Json), sdk_http_api.Failure) {
   use members <- result.try(
     session_workspace.pending_members(ledger, move_id, after, 200)
     |> result.map_error(http_api.failure),
@@ -2375,7 +2400,7 @@ fn apply_move_members(
       case applied {
         Error(reason) ->
           list.take(
-            [http_api.reason("workspace_deferred", reason), ..warnings],
+            [sdk_http_api.reason("workspace_deferred", reason), ..warnings],
             100,
           )
         _ -> warnings
@@ -2401,14 +2426,14 @@ pub fn retitle(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
+    use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use worker <- result.try(
       registry.lookup(registry, id) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
       session.generate_title(worker) |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([#("message", json.string("Generating a session name."))]),
     ))
@@ -2423,7 +2448,7 @@ fn resolve_side_creation(
   intent: session_creation.Intent,
 ) -> Result(
   #(session_creation.Intent, Option(session.Session)),
-  http_api.Failure,
+  sdk_http_api.Failure,
 ) {
   case intent {
     session_creation.SideQuestionSession(source, question, name, _) -> {

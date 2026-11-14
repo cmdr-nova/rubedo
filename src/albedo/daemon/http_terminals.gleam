@@ -5,6 +5,7 @@ import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Message}
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -88,11 +89,11 @@ pub fn close_terminal(id: String) -> Nil
 @external(erlang, "albedo_terminals", "stop_all")
 pub fn stop_all() -> Nil
 
-fn valid_id(id: String) -> Result(String, http_api.Failure) {
+fn valid_id(id: String) -> Result(String, sdk_http_api.Failure) {
   let size = string.byte_size(id)
   case size >= 1 && size <= 128 && !string.contains(id, "/") {
     True -> Ok(id)
-    False -> Error(http_api.invalid("terminal id must be 1 to 128 bytes"))
+    False -> Error(sdk_http_api.invalid("terminal id must be 1 to 128 bytes"))
   }
 }
 
@@ -102,13 +103,13 @@ fn int_param(
   default: Int,
   low: Int,
   high: Int,
-) -> Result(Int, http_api.Failure) {
+) -> Result(Int, sdk_http_api.Failure) {
   case list.key_find(parameters, name) {
     Error(_) -> Ok(default)
     Ok(raw) ->
       case int.parse(raw) {
         Ok(value) if value >= low && value <= high -> Ok(value)
-        _ -> Error(http_api.invalid(name <> " is out of range"))
+        _ -> Error(sdk_http_api.invalid(name <> " is out of range"))
       }
   }
 }
@@ -144,7 +145,7 @@ pub fn attach(
   let prepared = {
     use id <- result.try(valid_id(id))
     use parameters <- result.try(
-      http_api.parameters(req, [
+      sdk_http_api.parameters(req, [
         "cwd",
         "session_id",
         "cols",
@@ -164,7 +165,7 @@ pub fn attach(
     Ok(#(id, cwd, shell, cols, rows, restart))
   }
   case prepared {
-    Error(failure) -> http_api.fail(failure)
+    Error(failure) -> sdk_http_api.fail(failure)
     Ok(#(id, cwd, shell, cols, rows, restart)) ->
       mist.websocket(
         live,
@@ -200,9 +201,9 @@ pub fn delete(
   let outcome = {
     use id <- result.try(valid_id(id))
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     close_terminal(id)
-    Ok(http_api.reply(200, json.object([#("closed", json.string(id))])))
+    Ok(sdk_http_api.reply(200, json.object([#("closed", json.string(id))])))
   }
   http_api.answer(outcome)
 }
@@ -270,20 +271,20 @@ fn parse_signal(name: String) -> Option(Int) {
 fn command_decoder() -> decode.Decoder(Command) {
   use kind <- decode.field("type", decode.string)
   case kind {
-    "ping" -> http_api.object(["type"], decode.success(Ping))
+    "ping" -> sdk_http_api.object(["type"], decode.success(Ping))
     "input" ->
-      http_api.object(["type", "data"], {
+      sdk_http_api.object(["type", "data"], {
         use data <- decode.field("data", decode.string)
         decode.success(Input(data))
       })
     "resize" ->
-      http_api.object(["type", "cols", "rows"], {
+      sdk_http_api.object(["type", "cols", "rows"], {
         use cols <- decode.field("cols", decode.int)
         use rows <- decode.field("rows", decode.int)
         decode.success(Resize(cols, rows))
       })
     "signal" ->
-      http_api.object(["type", "signal"], {
+      sdk_http_api.object(["type", "signal"], {
         use sig_name <- decode.field("signal", decode.string)
         case parse_signal(sig_name) {
           Some(sig) -> decode.success(Signal(sig))
@@ -291,7 +292,7 @@ fn command_decoder() -> decode.Decoder(Command) {
         }
       })
     "restart" ->
-      http_api.object(["type", "cols", "rows"], {
+      sdk_http_api.object(["type", "cols", "rows"], {
         use cols <- decode.optional_field("cols", 80, decode.int)
         use rows <- decode.optional_field("rows", 24, decode.int)
         decode.success(Restart(cols, rows))
@@ -300,15 +301,15 @@ fn command_decoder() -> decode.Decoder(Command) {
   }
 }
 
-fn parse_command(text: String) -> Result(Command, http_api.Failure) {
+fn parse_command(text: String) -> Result(Command, sdk_http_api.Failure) {
   case string.byte_size(text) <= command_limit {
     True ->
-      http_api.decode_json(
+      sdk_http_api.decode_json(
         bit_array.from_string(text),
         ["type", "data", "cols", "rows", "signal"],
         command_decoder(),
       )
-    False -> Error(http_api.invalid("terminal command exceeds 64 KiB"))
+    False -> Error(sdk_http_api.invalid("terminal command exceeds 64 KiB"))
   }
 }
 

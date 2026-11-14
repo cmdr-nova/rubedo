@@ -2,11 +2,11 @@
 //// `albedo web` forwards pages through (robot-docs/artifacts.md).
 
 import albedo/clock
-import albedo/daemon/http_api as api
 import albedo/harness/extensions/artifacts/frame
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as api
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool

@@ -3,6 +3,7 @@
 
 import albedo/daemon/http_api
 import albedo/daemon/session_configuration
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http/request
@@ -29,10 +30,10 @@ fn optional_edit(
 fn selection_patch() -> decode.Decoder(session_configuration.SelectionPatch) {
   let choices =
     decode.optional(decode.dict(
-      http_api.bounded_string(512, True),
+      sdk_http_api.bounded_string(512, True),
       decode.optional(decode.bool),
     ))
-  http_api.object(["extensions", "skills", "instructions", "mcp"], {
+  sdk_http_api.object(["extensions", "skills", "instructions", "mcp"], {
     use extensions <- decode.then(optional_edit("extensions", choices))
     use skills <- decode.then(optional_edit("skills", choices))
     use instructions <- decode.then(optional_edit("instructions", choices))
@@ -48,8 +49,8 @@ fn selection_patch() -> decode.Decoder(session_configuration.SelectionPatch) {
 
 pub fn change(
   req: request.Request(BitArray),
-) -> Result(Change, http_api.Failure) {
-  use raw <- result.try(http_api.body(
+) -> Result(Change, sdk_http_api.Failure) {
+  use raw <- result.try(sdk_http_api.body(
     req,
     [
       "name",
@@ -71,19 +72,19 @@ pub fn change(
     decode.run(raw, decode.field("workspace", decode.dynamic, decode.success))
   let decoder = case move {
     Ok(_) ->
-      http_api.object(["workspace", "family_revision"], {
+      sdk_http_api.object(["workspace", "family_revision"], {
         use workspace <- decode.field(
           "workspace",
-          http_api.bounded_string(4096, True),
+          sdk_http_api.bounded_string(4096, True),
         )
         use family_revision <- decode.field(
           "family_revision",
-          http_api.bounded_string(512, True),
+          sdk_http_api.bounded_string(512, True),
         )
         decode.success(Move(workspace, family_revision))
       })
     Error(_) ->
-      http_api.object(
+      sdk_http_api.object(
         [
           "name",
           "provider_profile",
@@ -99,19 +100,19 @@ pub fn change(
         {
           use name <- decode.then(optional_edit(
             "name",
-            decode.optional(http_api.bounded_string(4096, False)),
+            decode.optional(sdk_http_api.bounded_string(4096, False)),
           ))
           use provider <- decode.then(optional_edit(
             "provider_profile",
-            http_api.bounded_string(512, True),
+            sdk_http_api.bounded_string(512, True),
           ))
           use model <- decode.then(optional_edit(
             "model",
-            http_api.bounded_string(512, True),
+            sdk_http_api.bounded_string(512, True),
           ))
           use effort <- decode.then(optional_edit(
             "effort",
-            decode.optional(http_api.bounded_string(100, False)),
+            decode.optional(sdk_http_api.bounded_string(100, False)),
           ))
           use fast <- decode.then(optional_edit("fast", decode.bool))
           use cyber_access <- decode.then(optional_edit(
@@ -137,12 +138,12 @@ pub fn change(
           use preferences <- decode.optional_field(
             "preferences",
             #(None, None, None),
-            http_api.object(["pinned", "archived", "pin_before"], {
+            sdk_http_api.object(["pinned", "archived", "pin_before"], {
               use pinned <- decode.then(optional_edit("pinned", decode.bool))
               use archived <- decode.then(optional_edit("archived", decode.bool))
               use pin_before <- decode.then(optional_edit(
                 "pin_before",
-                decode.optional(http_api.bounded_string(512, True)),
+                decode.optional(sdk_http_api.bounded_string(512, True)),
               ))
               decode.success(#(pinned, archived, pin_before))
             }),
@@ -154,7 +155,7 @@ pub fn change(
           )
           use catalog_revision <- decode.then(optional_edit(
             "catalog_revision",
-            http_api.bounded_string(512, True),
+            sdk_http_api.bounded_string(512, True),
           ))
           decode.success(
             Edit(session_configuration.Patch(
@@ -177,7 +178,7 @@ pub fn change(
   }
   decode.run(raw, decoder)
   |> result.map_error(fn(_) {
-    http_api.invalid(
+    sdk_http_api.invalid(
       "configuration fields have invalid values or unknown fields",
     )
   })
@@ -225,11 +226,11 @@ pub fn encode(value: session_configuration.Configuration) -> json.Json {
 /// configuration stale, exactly as the automatic title may not. Family reads
 /// and family changes use the session representation's own revision.
 pub fn etag(value: session_configuration.Configuration) -> String {
-  http_api.etag(encode(value) |> json.to_string)
+  sdk_http_api.etag(encode(value) |> json.to_string)
 }
 
 pub fn resource(value: session_configuration.Configuration) -> json.Json {
-  http_api.resource(
+  sdk_http_api.resource(
     "/sessions/" <> value.id <> "?view=configuration",
     etag(value),
     encode(value),

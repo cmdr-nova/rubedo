@@ -1,12 +1,12 @@
 //// Protocol 3 catalog encoding from native discovery facts.
 
-import albedo/daemon/http_api
 import albedo/harness/extension/shelves
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/skills/catalog as skills
 import gleam/dict
 import gleam/json
@@ -72,7 +72,7 @@ pub fn encode(candidate: session_catalog.Candidate) -> json.Json {
     ),
     #(
       "diagnostic",
-      json.nullable(candidate.diagnostic, http_api.reason(
+      json.nullable(candidate.diagnostic, sdk_http_api.reason(
         "candidate_unavailable",
         _,
       )),

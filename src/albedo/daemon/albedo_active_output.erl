@@ -128,7 +128,7 @@ read(Home, Session, ID, Offset, Limit, Cutoff) ->
                     eof -> <<>>;
                     {ok, Data} -> Data
                 end,
-            {ok, Result} = albedo_http_api:content_slice(
+            {ok, Result} = albedo_sdk_http_api:content_slice(
                 Bytes, 0, erlang:min(Limit, byte_size(Bytes))
             ),
             %% content_slice's native tuple is returned inside Gleam Result.

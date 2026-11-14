@@ -7,6 +7,7 @@ import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/types
 import albedo/transfer
@@ -35,7 +36,7 @@ pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
   core_transfer.adapters(host)
 }
 
-fn failure(refusal: transfers.Refusal) -> http_api.Failure {
+fn failure(refusal: transfers.Refusal) -> sdk_http_api.Failure {
   let status = case refusal.code {
     "transfer_not_found" | "session_not_found" | "segment_not_found" -> 404
     "transfer_conflict"
@@ -51,21 +52,21 @@ fn failure(refusal: transfers.Refusal) -> http_api.Failure {
     "invalid_request" | "invalid_manifest" -> 400
     _ -> 500
   }
-  http_api.Failure(status, refusal.code, refusal.detail)
+  sdk_http_api.Failure(status, refusal.code, refusal.detail)
 }
 
 fn answer(
-  outcome: Result(response.Response(mist.ResponseData), http_api.Failure),
+  outcome: Result(response.Response(mist.ResponseData), sdk_http_api.Failure),
 ) -> response.Response(mist.ResponseData) {
   case outcome {
     Ok(reply) -> reply
-    Error(failure) -> http_api.fail(failure)
+    Error(failure) -> sdk_http_api.fail(failure)
   }
 }
 
 fn host(
   registry: Subject(registry.Message),
-) -> Result(runtime.Runtime, http_api.Failure) {
+) -> Result(runtime.Runtime, sdk_http_api.Failure) {
   registry.host(registry) |> result.map_error(http_api.failure)
 }
 
@@ -77,7 +78,7 @@ pub fn export(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use session <- result.try(http_api.body(
+    use session <- result.try(sdk_http_api.body(
       req,
       ["session_id"],
       decode.field("session_id", decode.string, decode.success),
@@ -93,7 +94,7 @@ pub fn export(
       )
       |> result.map_error(failure),
     )
-    Ok(http_api.raw(200, transfers.encode_manifest(manifest)))
+    Ok(sdk_http_api.raw(200, transfers.encode_manifest(manifest)))
   })
 }
 
@@ -105,7 +106,7 @@ pub fn exported(
   answer({
     use host <- result.try(host(registry))
     transfers.exported(runtime.ledger(host), id)
-    |> result.map(http_api.raw(200, _))
+    |> result.map(sdk_http_api.raw(200, _))
     |> result.map_error(failure)
   })
 }
@@ -149,15 +150,15 @@ pub fn stage(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use parameters <- result.try(http_api.parameters(req, ["workspace"]))
+    use parameters <- result.try(sdk_http_api.parameters(req, ["workspace"]))
     use workspace <- result.try(
       list.key_find(parameters, "workspace")
-      |> result.replace_error(http_api.invalid("workspace is required")),
+      |> result.replace_error(sdk_http_api.invalid("workspace is required")),
     )
-    use _ <- result.try(http_api.json_body(req))
+    use _ <- result.try(sdk_http_api.json_body(req))
     use text <- result.try(
       bit_array.to_string(req.body)
-      |> result.replace_error(http_api.invalid("manifest is not UTF-8")),
+      |> result.replace_error(sdk_http_api.invalid("manifest is not UTF-8")),
     )
     use host <- result.try(host(registry))
     transfers.stage(
@@ -219,7 +220,7 @@ pub fn ready(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     use host <- result.try(host(registry))
     transfers.ready(runtime.ledger(host), config.home, id)
     |> result.map(status(config, _))
@@ -242,7 +243,7 @@ pub fn activate(
     use #(wants, mapped) <- result.try(case bit_array.byte_size(req.body) {
       0 -> Ok(#([], []))
       _ ->
-        http_api.body(req, ["sessions", "profiles"], {
+        sdk_http_api.body(req, ["sessions", "profiles"], {
           use wants <- decode.field("sessions", decode.list(want_decoder()))
           use mapped <- decode.optional_field(
             "profiles",
@@ -275,8 +276,8 @@ pub fn activate(
   })
 }
 
-fn unavailable(detail: String) -> Result(a, http_api.Failure) {
-  Error(http_api.Failure(422, "profile_unavailable", detail))
+fn unavailable(detail: String) -> Result(a, sdk_http_api.Failure) {
+  Error(sdk_http_api.Failure(422, "profile_unavailable", detail))
 }
 
 /// One session's (id, profile, model) as a source names it.
@@ -294,7 +295,7 @@ fn runnable(
   home: String,
   wants: List(#(String, String, String)),
   mapped: List(#(String, String)),
-) -> Result(List(#(String, String, String)), http_api.Failure) {
+) -> Result(List(#(String, String, String)), sdk_http_api.Failure) {
   let fits = child_models.fits(host, home, wants)
   case list.find(fits, fn(fit) { !fit.ok }) {
     Ok(fit) if fit.has_profile ->
@@ -351,17 +352,17 @@ pub fn cancel(
 fn position(
   index: String,
   req: request.Request(BitArray),
-) -> Result(#(Int, Int), http_api.Failure) {
-  use parameters <- result.try(http_api.parameters(req, ["offset"]))
+) -> Result(#(Int, Int), sdk_http_api.Failure) {
+  use parameters <- result.try(sdk_http_api.parameters(req, ["offset"]))
   use offset <- result.try(case list.key_find(parameters, "offset") {
     Error(_) -> Ok(0)
     Ok(text) ->
       int.parse(text)
-      |> result.replace_error(http_api.invalid("offset must be an integer"))
+      |> result.replace_error(sdk_http_api.invalid("offset must be an integer"))
   })
   case int.parse(index) {
     Ok(index) if index >= 0 && offset >= 0 -> Ok(#(index, offset))
-    _ -> Error(http_api.invalid("segment and offset must be non-negative"))
+    _ -> Error(sdk_http_api.invalid("segment and offset must be non-negative"))
   }
 }
 
@@ -377,7 +378,7 @@ fn status_with(
   code: Int,
   status: transfers.Status,
 ) -> response.Response(mist.ResponseData) {
-  http_api.reply(
+  sdk_http_api.reply(
     code,
     json.object([
       #("state", json.string(status.state)),

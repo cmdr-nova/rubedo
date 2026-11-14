@@ -448,7 +448,7 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
   }
 }
 
-@external(erlang, "albedo_http_api", "timestamp")
+@external(erlang, "albedo_sdk_http_api", "timestamp")
 fn native_timestamp(ms: Int) -> String
 
 fn source_view(

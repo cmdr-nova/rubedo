@@ -5,6 +5,7 @@ import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/store
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dynamic/decode
 import gleam/http/request
 import gleam/http/response
@@ -36,7 +37,7 @@ pub fn snapshot(
         <> "/active-output/"
         <> uri.percent_encode(content_id)
       let token =
-        http_api.page_token(
+        sdk_http_api.page_token(
           secret,
           path,
           boundary_json(Boundary(generation, output.kind, output.bytes))
@@ -72,19 +73,19 @@ fn captured_boundary(
   secret: String,
   path: String,
   token: String,
-) -> Result(Boundary, http_api.Failure) {
+) -> Result(Boundary, sdk_http_api.Failure) {
   use state <- result.try(
-    http_api.page_state(secret, path, token)
+    sdk_http_api.page_state(secret, path, token)
     |> result.map_error(fn(error) {
       case error {
         "continuation_expired" ->
-          http_api.Failure(
+          sdk_http_api.Failure(
             410,
             "active_output_expired",
             "refresh the session snapshot",
           )
         _ ->
-          http_api.invalid(
+          sdk_http_api.invalid(
             "active output snapshot does not belong to this resource",
           )
       }
@@ -97,7 +98,9 @@ fn captured_boundary(
       use bytes <- decode.field("bytes", decode.int)
       decode.success(Boundary(generation, field, bytes))
     })
-    |> result.replace_error(http_api.invalid("invalid active output snapshot")),
+    |> result.replace_error(sdk_http_api.invalid(
+      "invalid active output snapshot",
+    )),
   )
   case
     boundary.generation != ""
@@ -105,7 +108,7 @@ fn captured_boundary(
     && { boundary.field == "text" || boundary.field == "thinking" }
   {
     True -> Ok(boundary)
-    False -> Error(http_api.invalid("invalid active output snapshot"))
+    False -> Error(sdk_http_api.invalid("invalid active output snapshot"))
   }
 }
 
@@ -122,7 +125,7 @@ pub fn content(
     )
     use token <- result.try(
       list.key_find(parameters, "snapshot")
-      |> result.replace_error(http_api.invalid(
+      |> result.replace_error(sdk_http_api.invalid(
         "active output snapshot is required",
       )),
     )
@@ -133,7 +136,7 @@ pub fn content(
       |> result.map_error(fn(error) {
         case error {
           "session not found" ->
-            http_api.Failure(
+            sdk_http_api.Failure(
               410,
               "active_output_expired",
               "refresh the session snapshot",
@@ -147,19 +150,23 @@ pub fn content(
       Error(_) -> Ok(0)
       Ok(next) -> {
         use state <- result.try(
-          http_api.page_state(config.token, binding, next)
-          |> result.replace_error(http_api.invalid(
+          sdk_http_api.page_state(config.token, binding, next)
+          |> result.replace_error(sdk_http_api.invalid(
             "invalid active output continuation",
           )),
         )
         json.parse(state, decode.int)
-        |> result.replace_error(http_api.invalid("invalid active output offset"))
+        |> result.replace_error(sdk_http_api.invalid(
+          "invalid active output offset",
+        ))
       }
     })
     use _ <- result.try(case offset >= 0 && offset <= boundary.bytes {
       True -> Ok(Nil)
       False ->
-        Error(http_api.invalid("active output offset is outside the snapshot"))
+        Error(sdk_http_api.invalid(
+          "active output offset is outside the snapshot",
+        ))
     })
     use read <- result.try(
       active_output.read(
@@ -173,13 +180,13 @@ pub fn content(
       |> result.map_error(fn(error) {
         case error {
           "active_output_expired" ->
-            http_api.Failure(
+            sdk_http_api.Failure(
               410,
               "active_output_expired",
               "refresh the session snapshot",
             )
           _ ->
-            http_api.Failure(
+            sdk_http_api.Failure(
               503,
               "active_output_unavailable",
               "unfinished output is unavailable",
@@ -191,13 +198,13 @@ pub fn content(
     let next = case page.2 {
       True -> json.null()
       False ->
-        json.string(http_api.page_token(
+        json.string(sdk_http_api.page_token(
           config.token,
           binding,
           json.to_string(json.int(page.1)),
         ))
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #("entry_id", json.string(content_id)),
@@ -226,25 +233,25 @@ pub fn content(
 fn encoded_page(
   read: #(String, Int, Bool),
   offset: Int,
-) -> Result(#(json.Json, Int, Bool), http_api.Failure) {
+) -> Result(#(json.Json, Int, Bool), sdk_http_api.Failure) {
   use _ <- result.try(case read.1 > offset || read.2 {
     True -> Ok(Nil)
     False ->
-      Error(http_api.Failure(
+      Error(sdk_http_api.Failure(
         503,
         "active_output_unavailable",
         "unfinished output read made no progress",
       ))
   })
   let value = json.string(read.0)
-  case http_api.encoded_size(value) <= content_page_bytes {
+  case sdk_http_api.encoded_size(value) <= content_page_bytes {
     True -> Ok(#(value, read.1, read.2))
     False -> {
       // One scalar escapes to at most six ASCII bytes. This fallback bounds
       // escape-heavy pages without shrinking ordinary UTF-8 reads.
       use slice <- result.try(
-        http_api.content_slice(read.0, 0, 43_000)
-        |> result.replace_error(http_api.Failure(
+        sdk_http_api.content_slice(read.0, 0, 43_000)
+        |> result.replace_error(sdk_http_api.Failure(
           503,
           "active_output_unavailable",
           "unfinished output is unavailable",

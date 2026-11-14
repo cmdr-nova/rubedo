@@ -1,9 +1,9 @@
 //// The skills a session loaded, served to clients and drawn as a sidebar.
 
-import albedo/daemon/http_api as api
 import albedo/daemon/store
 import albedo/harness/extensions/skills/loads
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
 import gleam/http.{Get}
 import gleam/http/request

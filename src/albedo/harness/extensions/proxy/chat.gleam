@@ -2,7 +2,7 @@
 //// requests become albedo's request types, and turns and stream events
 //// become completion objects and chunks.
 
-import albedo/daemon/http_api as api
+import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript

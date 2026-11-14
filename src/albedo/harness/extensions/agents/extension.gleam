@@ -4,7 +4,6 @@
 //// is checked here against the calling session, which the daemon supplies;
 //// python never names itself.
 
-import albedo/daemon/http_api
 import albedo/daemon/store
 import albedo/harness/extensions/agents/resources
 import albedo/harness/extensions/agents/service
@@ -15,6 +14,7 @@ import albedo/harness/sdk/follow
 import albedo/harness/sdk/helper
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
+import albedo/harness/sdk/http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/rpc

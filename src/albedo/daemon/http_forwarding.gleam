@@ -8,6 +8,7 @@ import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/session_identity as identity
 import gleam/dict
 import gleam/dynamic/decode
@@ -21,7 +22,7 @@ import mist
 
 fn ledger(
   registry: Subject(registry.Message),
-) -> Result(store.Store, http_api.Failure) {
+) -> Result(store.Store, sdk_http_api.Failure) {
   registry.host(registry)
   |> result.map(runtime.ledger)
   |> result.map_error(http_api.failure)
@@ -35,7 +36,7 @@ pub fn admit(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use #(origin, host, letters) <- result.try(
-      http_api.body(req, ["origin", "host", "letters"], {
+      sdk_http_api.body(req, ["origin", "host", "letters"], {
         use origin <- decode.field("origin", decode.string)
         use host <- decode.field("host", decode.string)
         use letters <- decode.field(
@@ -47,7 +48,7 @@ pub fn admit(
     )
     use db <- result.try(ledger(registry))
     let acks = forwarding.admit(db, origin, host, letters)
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([#("acks", json.array(acks, forwarding.ack_json))]),
     ))
@@ -62,7 +63,7 @@ pub fn collect(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use #(origin, host, acks, wait) <- result.try(
-      http_api.body(req, ["origin", "host", "acks", "wait_ms"], {
+      sdk_http_api.body(req, ["origin", "host", "acks", "wait_ms"], {
         use origin <- decode.field("origin", decode.string)
         use host <- decode.field("host", decode.string)
         use acks <- decode.field("acks", decode.list(forwarding.ack_decoder()))
@@ -73,13 +74,13 @@ pub fn collect(
     use db <- result.try(ledger(registry))
     forwarding.collect(db, origin, host, acks, wait)
     |> result.map(fn(letters) {
-      http_api.reply(
+      sdk_http_api.reply(
         200,
         json.object([#("letters", forwarding.wires_json(letters))]),
       )
     })
     |> result.map_error(fn(reason) {
-      http_api.Failure(503, "storage_failed", reason)
+      sdk_http_api.Failure(503, "storage_failed", reason)
     })
   })
 }
@@ -92,7 +93,7 @@ pub fn family(
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
     use #(origin, host, stubs) <- result.try(
-      http_api.body(req, ["origin", "host", "stubs"], {
+      sdk_http_api.body(req, ["origin", "host", "stubs"], {
         use origin <- decode.field("origin", decode.string)
         use host <- decode.field("host", decode.string)
         use stubs <- decode.field(
@@ -124,11 +125,12 @@ pub fn family(
       })
     case recorded {
       Ok(_) ->
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([#("recorded", json.int(list.length(stubs)))]),
         ))
-      Error(reason) -> Error(http_api.Failure(503, "storage_failed", reason))
+      Error(reason) ->
+        Error(sdk_http_api.Failure(503, "storage_failed", reason))
     }
   })
 }

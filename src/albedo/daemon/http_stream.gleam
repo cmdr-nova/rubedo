@@ -1,8 +1,8 @@
 //// Bounded SSE writes. Stream owners acknowledge a source cursor only after
 //// this module reports that its entire batch reached the socket.
 
-import albedo/daemon/http_api
 import albedo/daemon/http_coding
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/http/request
 import gleam/http/response
@@ -59,10 +59,12 @@ pub fn response(
 @external(erlang, "albedo_http_api", "stream_socket")
 fn bounded_socket(connection: mist.Connection) -> Result(Nil, String)
 
-pub fn configure(connection: mist.Connection) -> Result(Nil, http_api.Failure) {
+pub fn configure(
+  connection: mist.Connection,
+) -> Result(Nil, sdk_http_api.Failure) {
   bounded_socket(connection)
   |> result.map_error(fn(_) {
-    http_api.Failure(
+    sdk_http_api.Failure(
       503,
       "stream_unavailable",
       "stream socket could not be configured",
@@ -71,7 +73,7 @@ pub fn configure(connection: mist.Connection) -> Result(Nil, http_api.Failure) {
 }
 
 pub fn send(writer: Writer, encoded: String) -> Result(Nil, Nil) {
-  case string.byte_size(encoded) <= http_api.response_limit {
+  case string.byte_size(encoded) <= sdk_http_api.response_limit {
     False -> Error(Nil)
     True -> write(writer, "data: " <> encoded <> "\n\n")
   }

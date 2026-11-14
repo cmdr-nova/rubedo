@@ -7,6 +7,7 @@ albedo@daemon@conversation
 albedo@daemon@core_settings
 albedo@daemon@family
 albedo@daemon@http_api
+albedo@harness@sdk@http_api
 albedo@daemon@http_coding
 albedo@daemon@images
 albedo@daemon@listener
@@ -102,6 +103,7 @@ albedo_protect
 albedo_python
 albedo_registry
 albedo_registry_host
+albedo_sdk_http_api
 albedo_session
 albedo_session_preferences
 albedo_settings_http

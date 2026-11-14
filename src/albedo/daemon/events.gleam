@@ -3,7 +3,6 @@
 
 import albedo/text_scalars
 
-import albedo/daemon/http_api
 import albedo/daemon/http_history
 import albedo/daemon/mail
 import albedo/daemon/operations
@@ -15,6 +14,7 @@ import albedo/daemon/usage
 import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/page
 import albedo/harness/sdk/transcript
 import albedo/openai_api/cost
@@ -176,8 +176,8 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "note",
       json.object([
         #("entry_id", json.string(id)),
-        #("origin", json.string(http_api.scalar_prefix(origin, 256))),
-        #("text", json.string(http_api.scalar_prefix(text, 262_144))),
+        #("origin", json.string(sdk_http_api.scalar_prefix(origin, 256))),
+        #("text", json.string(sdk_http_api.scalar_prefix(text, 262_144))),
         #("mail", json.nullable(letter, fn(value) { value })),
       ]),
     )
@@ -186,7 +186,7 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       json.object([
         #("run_id", json.string(run_id)),
         #("attempt", json.int(attempt)),
-        #("reason", http_api.reason("provider_retry", reason)),
+        #("reason", sdk_http_api.reason("provider_retry", reason)),
         #("delay_ms", json.int(delay_ms)),
       ]),
     )
@@ -222,15 +222,15 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
         #("before_tokens", json.null()),
         #("after_tokens", json.null()),
         #("evicted_entries", json.int(evicted)),
-        #("summary", json.string(http_api.scalar_prefix(summary, 32_768))),
+        #("summary", json.string(sdk_http_api.scalar_prefix(summary, 32_768))),
       ]),
     )
     Failure(run_id, code, message) -> #(
       "error",
       json.object([
         #("run_id", json.nullable(run_id, json.string)),
-        #("code", json.string(http_api.scalar_prefix(code, 100))),
-        #("message", json.string(http_api.scalar_prefix(message, 4096))),
+        #("code", json.string(sdk_http_api.scalar_prefix(code, 100))),
+        #("message", json.string(sdk_http_api.scalar_prefix(message, 4096))),
       ]),
     )
     Invalidate(kind, url) -> #(
@@ -284,11 +284,11 @@ fn tool(
     False -> json.null()
   }
   let result = json.string(output)
-  let result_bytes = http_api.encoded_size(result)
+  let result_bytes = sdk_http_api.encoded_size(result)
   let size =
-    http_api.encoded_size(arguments)
+    sdk_http_api.encoded_size(arguments)
     + result_bytes
-    + { option.map(trace, http_api.encoded_size) |> option.unwrap(0) }
+    + { option.map(trace, sdk_http_api.encoded_size) |> option.unwrap(0) }
   // ACP snapshots have their own bounded allowance; a one-line edit should
   // not force clients to fetch the same result again from history.
   let snapshot_bytes = option.map(trace, snapshot_size) |> option.unwrap(0)
@@ -340,7 +340,7 @@ fn tool(
 fn snapshot_size(trace: json.Json) -> Int {
   let text_size =
     decode.map(decode.optional(decode.string), fn(text) {
-      json.nullable(text, json.string) |> http_api.encoded_size
+      json.nullable(text, json.string) |> sdk_http_api.encoded_size
     })
   let change = {
     use old <- decode.optional_field("old_text", 0, text_size)
@@ -361,16 +361,16 @@ pub fn kernel(facts: KernelFacts) -> json.Json {
   let reasons = case facts.stale {
     None -> []
     Some(python.Bundle) -> [
-      http_api.reason("bundle", "kernel bundle differs from the daemon"),
+      sdk_http_api.reason("bundle", "kernel bundle differs from the daemon"),
     ]
     Some(python.Modules) -> [
-      http_api.reason(
+      sdk_http_api.reason(
         "modules",
         "kernel modules differ from the session selection",
       ),
     ]
     Some(python.Protocol) -> [
-      http_api.reason("protocol", "kernel protocol differs from the daemon"),
+      sdk_http_api.reason("protocol", "kernel protocol differs from the daemon"),
     ]
   }
   json.object([
@@ -406,9 +406,9 @@ pub fn glance(value: selection.Glance) -> json.Json {
 fn glance_row(row: page.Row) -> json.Json {
   json.object([
     #("id", json.string(row.id)),
-    #("text", json.string(http_api.scalar_prefix(row.text, 256))),
+    #("text", json.string(sdk_http_api.scalar_prefix(row.text, 256))),
     #("badge", json.string(row.badge)),
-    #("detail", json.string(http_api.scalar_prefix(row.detail, 256))),
+    #("detail", json.string(sdk_http_api.scalar_prefix(row.detail, 256))),
     #("resource", json.null()),
     #(
       "tone",
@@ -429,7 +429,10 @@ pub fn status(value: session_activity.Status) -> json.Json {
     #("interrupt_requested", json.bool(value.interrupt_requested)),
     #(
       "blocking_reason",
-      json.nullable(value.blocking_reason, http_api.reason("inputs_blocked", _)),
+      json.nullable(value.blocking_reason, sdk_http_api.reason(
+        "inputs_blocked",
+        _,
+      )),
     ),
     #(
       "compaction",
@@ -449,7 +452,7 @@ pub fn status(value: session_activity.Status) -> json.Json {
 
 pub fn activity(value: session_activity.Projection) -> json.Json {
   let encoded = activity_value(value)
-  case http_api.encoded_size(encoded) <= 16_384 {
+  case sdk_http_api.encoded_size(encoded) <= 16_384 {
     True -> encoded
     False ->
       case value.lines {
@@ -549,7 +552,7 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
   let admitted = receipt.status == "accepted"
   let problem =
     json.nullable(receipt.rejection, fn(rejection) {
-      http_api.problem(http_api.Failure(
+      sdk_http_api.problem(sdk_http_api.Failure(
         rejection.status,
         rejection.code,
         rejection.detail,
@@ -579,7 +582,10 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
     #("delivery", json.nullable(receipt.delivery, json.string)),
     #(
       "blocking_reason",
-      json.nullable(receipt.blocking_reason, http_api.reason("input_blocked", _)),
+      json.nullable(receipt.blocking_reason, sdk_http_api.reason(
+        "input_blocked",
+        _,
+      )),
     ),
     #("transcript_position", json.nullable(receipt.committed_seq, json.int)),
     #(
@@ -685,7 +691,7 @@ pub fn usage(
 }
 
 fn timestamp(value: Int) -> json.Json {
-  json.string(http_api.timestamp(value))
+  json.string(sdk_http_api.timestamp(value))
 }
 
 /// Advance bounded live activity from native values, without parsing an
@@ -757,7 +763,7 @@ pub fn observe(
     Note(_, "agent", text, None) ->
       session_activity.Projection(
         ..projection,
-        latest_progress: Some(http_api.scalar_prefix(text, 512)),
+        latest_progress: Some(sdk_http_api.scalar_prefix(text, 512)),
       )
     Note(_, _, text, _) -> session_activity.append(projection, "note", text)
     Failure(_, _, text) -> session_activity.append(projection, "error", text)

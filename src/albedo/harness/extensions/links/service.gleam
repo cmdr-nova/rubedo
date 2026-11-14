@@ -1,10 +1,10 @@
-import albedo/daemon/http_api as api
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence
 import albedo/harness/extensions/memory/linked
 import albedo/harness/location
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
 import albedo/harness/ssh
 import gleam/dynamic/decode

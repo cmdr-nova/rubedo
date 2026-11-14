@@ -17,6 +17,7 @@ import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -28,31 +29,33 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import mist
 
-fn owned() -> http_api.Failure {
-  http_api.Failure(
+fn owned() -> sdk_http_api.Failure {
+  sdk_http_api.Failure(
     409,
     "acp_owned",
     "an editor owns this session over ACP; it can be read, stopped, or deleted here",
   )
 }
 
-fn not_acp() -> http_api.Failure {
-  http_api.Failure(
+fn not_acp() -> sdk_http_api.Failure {
+  sdk_http_api.Failure(
     409,
     "not_acp_session",
     "this session was not created over ACP",
   )
 }
 
-fn lost() -> http_api.Failure {
-  http_api.Failure(
+fn lost() -> sdk_http_api.Failure {
+  sdk_http_api.Failure(
     409,
     "attachment_lost",
     "this connection no longer holds the session's attachment",
   )
 }
 
-fn ledger(registry: Subject(Message)) -> Result(store.Store, http_api.Failure) {
+fn ledger(
+  registry: Subject(Message),
+) -> Result(store.Store, sdk_http_api.Failure) {
   registry.host(registry)
   |> result.map(runtime.ledger)
   |> result.map_error(http_api.failure)
@@ -62,7 +65,7 @@ fn ledger(registry: Subject(Message)) -> Result(store.Store, http_api.Failure) {
 pub fn guard(
   registry: Subject(Message),
   id: String,
-) -> Result(Nil, http_api.Failure) {
+) -> Result(Nil, sdk_http_api.Failure) {
   use ledger <- result.try(ledger(registry))
   case conversation.acp_marker(ledger, id) {
     Ok(Some(_)) -> Error(owned())
@@ -78,7 +81,7 @@ pub fn guard_input(
   id: String,
   input: http_api.Input,
   token: Option(acp.Digest),
-) -> Result(Nil, http_api.Failure) {
+) -> Result(Nil, sdk_http_api.Failure) {
   case marker, input, token {
     None, http_api.AcpPromptInput(..), _ -> Error(not_acp())
     None, _, _ -> Ok(Nil)
@@ -115,11 +118,11 @@ fn state(id: String) -> json.Json {
 /// the connection already held. A published overlay stays: it is
 /// consistent on its own, as after a release.
 fn abandon_on_error(
-  outcome: Result(Nil, http_api.Failure),
+  outcome: Result(Nil, sdk_http_api.Failure),
   id: String,
   digest: acp.Digest,
   created: Bool,
-) -> Result(Nil, http_api.Failure) {
+) -> Result(Nil, sdk_http_api.Failure) {
   case outcome, created {
     Error(_), True -> {
       let _ = acp_attachments.release(id, digest)
@@ -138,7 +141,10 @@ fn lease_json(lease: acp_attachments.Lease) -> json.Json {
 
 /// The identities an ACP session requires, or the reason it cannot be
 /// attached.
-fn marked(ledger: store.Store, id: String) -> Result(String, http_api.Failure) {
+fn marked(
+  ledger: store.Store,
+  id: String,
+) -> Result(String, sdk_http_api.Failure) {
   case conversation.acp_marker(ledger, id) {
     Ok(Some(identities)) -> Ok(identities)
     Ok(None) ->
@@ -158,7 +164,7 @@ pub fn install_created(
   digest: acp.Digest,
   servers: List(editor_mcp.McpServer),
   catalogues: acp_attachments.Catalogues,
-) -> Result(Nil, http_api.Failure) {
+) -> Result(Nil, sdk_http_api.Failure) {
   use #(_, generation) <- result.try(take_attachment(ledger, id, digest))
   case servers {
     [] -> Ok(Nil)
@@ -178,18 +184,19 @@ fn take_attachment(
   ledger: store.Store,
   id: String,
   digest: acp.Digest,
-) -> Result(#(acp_attachments.Lease, Int), http_api.Failure) {
+) -> Result(#(acp_attachments.Lease, Int), sdk_http_api.Failure) {
   case acp_attachments.attach(ledger, id, digest) {
     Ok(Ok(attached)) -> Ok(attached)
     Ok(Error(acp_attachments.AttachmentHeld)) -> Error(held())
     Ok(Error(acp_attachments.SessionUnavailable(reason))) ->
       Error(http_api.failure(reason))
-    Error(reason) -> Error(http_api.Failure(503, "daemon_unavailable", reason))
+    Error(reason) ->
+      Error(sdk_http_api.Failure(503, "daemon_unavailable", reason))
   }
 }
 
-fn overlay_failed(detail: String) -> http_api.Failure {
-  http_api.Failure(409, "mcp_overlay_failed", detail)
+fn overlay_failed(detail: String) -> sdk_http_api.Failure {
+  sdk_http_api.Failure(409, "mcp_overlay_failed", detail)
 }
 
 /// Validate a candidate overlay and start every server once. Nothing is
@@ -200,21 +207,21 @@ pub fn validate_and_probe_overlay(
   installed: List(extension.Extension),
   servers: List(editor_mcp.McpServer),
   workspace: String,
-) -> Result(acp_attachments.Catalogues, http_api.Failure) {
+) -> Result(acp_attachments.Catalogues, sdk_http_api.Failure) {
   use configured <- result.try(
     case extension.mcp_servers(installed) {
       Some(configured) -> configured.names()
       None -> Ok([])
     }
-    |> result.map_error(http_api.Failure(503, "daemon_unavailable", _)),
+    |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
   )
   use _ <- result.try(
     acp.validate(servers, configured)
     |> result.map_error(fn(rejection) {
       case rejection {
-        acp.Invalid(detail) -> http_api.invalid(detail)
+        acp.Invalid(detail) -> sdk_http_api.invalid(detail)
         acp.Conflict(detail) ->
-          http_api.Failure(409, "mcp_overlay_conflict", detail)
+          sdk_http_api.Failure(409, "mcp_overlay_conflict", detail)
       }
     }),
   )
@@ -229,8 +236,8 @@ pub fn validate_and_probe_overlay(
   }
 }
 
-fn held() -> http_api.Failure {
-  http_api.Failure(
+fn held() -> sdk_http_api.Failure {
+  sdk_http_api.Failure(
     409,
     "attachment_held",
     "another connection holds this session's attachment",
@@ -262,7 +269,7 @@ pub fn attach(
       {
         Ok(workspace) if workspace == info.cwd -> Ok(Nil)
         _ ->
-          Error(http_api.Failure(
+          Error(sdk_http_api.Failure(
             409,
             "workspace_mismatch",
             "the workspace is not this session's workspace",
@@ -299,7 +306,7 @@ pub fn attach(
               info.cwd,
             )
           _, _ ->
-            Error(http_api.Failure(
+            Error(sdk_http_api.Failure(
               409,
               "session_busy",
               "the MCP servers can change only while no turn runs",
@@ -320,7 +327,7 @@ pub fn attach(
       |> abandon_on_error(id, digest, created),
     )
     use active_turn <- result.try(active_turn(ledger, capture))
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       encode_attachment(capture, [
         #("session_id", json.string(id)),
@@ -367,13 +374,13 @@ fn publish_overlay_and_reload(
   worker: session.Session,
   attachment: #(acp.Digest, Int),
   candidate: Option(acp_session.Candidate),
-) -> Result(Nil, http_api.Failure) {
+) -> Result(Nil, sdk_http_api.Failure) {
   let #(digest, generation) = attachment
   session.publish_acp_overlay(worker, digest, generation, candidate)
   |> result.map_error(fn(failure) {
     case failure {
       acp_session.Busy ->
-        http_api.Failure(
+        sdk_http_api.Failure(
           409,
           "session_busy",
           "the MCP servers can change only while no turn runs",
@@ -382,13 +389,13 @@ fn publish_overlay_and_reload(
         overlay_failed("the attachment changed while the overlay was prepared")
       acp_session.Storage(reason) -> http_api.failure(reason)
       acp_session.Uncertain ->
-        http_api.Failure(
+        sdk_http_api.Failure(
           503,
           "overlay_update_uncertain",
           "overlay publication has not been confirmed",
         )
       acp_session.ReloadFailed(reason) ->
-        http_api.Failure(503, "overlay_installed_reload_failed", reason)
+        sdk_http_api.Failure(503, "overlay_installed_reload_failed", reason)
     }
   })
 }
@@ -397,7 +404,7 @@ fn publish_overlay_and_reload(
 fn active_turn(
   ledger: store.Store,
   capture: session.Capture,
-) -> Result(json.Json, http_api.Failure) {
+) -> Result(json.Json, sdk_http_api.Failure) {
   case capture.status.run_id {
     None -> Ok(json.null())
     Some(run_id) -> {
@@ -431,7 +438,7 @@ pub fn renew(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use digest <- result.try(http_api.require_attachment_token(req))
-    use _ <- result.try(http_api.body(req, [], decode.success(Nil)))
+    use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use ledger <- result.try(ledger(registry))
     use _ <- result.try(marked(ledger, id))
     case acp_attachments.renew(id, digest) {
@@ -443,7 +450,7 @@ pub fn renew(
         )
       Ok(Error(Nil)) -> Error(lost())
       Error(reason) ->
-        Error(http_api.Failure(503, "daemon_unavailable", reason))
+        Error(sdk_http_api.Failure(503, "daemon_unavailable", reason))
     }
   }
   http_api.answer(outcome)
@@ -460,7 +467,7 @@ pub fn release(
     use _ <- result.try(marked(ledger, id))
     use _ <- result.try(
       acp_attachments.release(id, digest)
-      |> result.map_error(http_api.Failure(503, "daemon_unavailable", _)),
+      |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
     )
     Ok(
       response.new(204)

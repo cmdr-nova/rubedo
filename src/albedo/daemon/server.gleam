@@ -32,6 +32,7 @@ import albedo/daemon/webhook_intake
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
 import albedo/startup
@@ -326,7 +327,7 @@ fn route(
         <> ": "
         <> why,
       )
-      http_api.fail(http_api.Failure(
+      sdk_http_api.fail(sdk_http_api.Failure(
         503,
         "daemon_unavailable",
         "daemon request process is unavailable",
@@ -646,7 +647,7 @@ fn ingress_error(
   code: String,
   message: String,
 ) -> response.Response(mist.ResponseData) {
-  http_api.fail(http_api.Failure(status, code, message))
+  sdk_http_api.fail(sdk_http_api.Failure(status, code, message))
   |> response.set_header("connection", "close")
 }
 
@@ -655,7 +656,7 @@ fn relay_error(
   code: String,
   detail: String,
 ) -> response.Response(mist.ResponseData) {
-  http_api.reply(
+  sdk_http_api.reply(
     status,
     json.object([
       #(
@@ -1088,14 +1089,14 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
   }
   case methods {
     Some(methods) ->
-      http_api.fail(http_api.Failure(
+      sdk_http_api.fail(sdk_http_api.Failure(
         405,
         "method_not_allowed",
         "method is not allowed for this resource",
       ))
       |> response.set_header("allow", methods)
     None ->
-      http_api.fail(http_api.Failure(
+      sdk_http_api.fail(sdk_http_api.Failure(
         404,
         "resource_not_found",
         "resource was not found",
@@ -1154,12 +1155,13 @@ fn protocol_server(
       Error(_) if parameters == [] -> Ok(Nil)
       Ok("quota_history") -> Ok(Nil)
       Ok("extensions") if parameters == [#("include", "extensions")] -> Ok(Nil)
-      _ -> Error(http_api.invalid("pagination requires include=quota_history"))
+      _ ->
+        Error(sdk_http_api.invalid("pagination requires include=quota_history"))
     })
     use host <- result.try(
       registry.host(registry)
       |> result.map_error(fn(_) {
-        http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
+        sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
       }),
     )
     use readings <- result.try(
@@ -1178,7 +1180,7 @@ fn protocol_server(
           decode.success,
         ),
       )
-      |> result.replace_error(http_api.Failure(
+      |> result.replace_error(sdk_http_api.Failure(
         503,
         "settings_unavailable",
         "saved notice preferences are unavailable",
@@ -1301,17 +1303,17 @@ fn protocol_server(
               case quota.parse_rfc3339(since_str) {
                 Ok(since_ms) ->
                   Ok(quota.Trail(provider, account, limit_id, Some(since_ms)))
-                Error(_) -> Error(http_api.invalid("invalid quota_since"))
+                Error(_) -> Error(sdk_http_api.invalid("invalid quota_since"))
               }
             Ok(provider), Ok(account), Ok(limit_id), Error(_) ->
               Ok(quota.Trail(provider, account, limit_id, None))
             Error(_), Error(_), Error(_), Error(_) -> Ok(quota.Everything)
             Error(_), Error(_), Error(_), Ok(_) ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "quota_since requires quota_provider, quota_account, and quota_limit",
               ))
             _, _, _, _ ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "quota_provider, quota_account, and quota_limit must all be provided together",
               ))
           },
@@ -1336,7 +1338,7 @@ fn protocol_server(
       _ -> Ok(fields)
     }
     use fields <- result.try(fields)
-    Ok(http_api.reply(200, json.object(fields)))
+    Ok(sdk_http_api.reply(200, json.object(fields)))
   }
   http_api.answer(outcome)
 }
@@ -1349,7 +1351,7 @@ fn protocol_shutdown(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use supplied <- result.try(
-      http_api.body(req, ["instance_id", "timeout_ms", "stop_kernels"], {
+      sdk_http_api.body(req, ["instance_id", "timeout_ms", "stop_kernels"], {
         use instance <- decode.field("instance_id", decode.string)
         use timeout <- decode.optional_field(
           "timeout_ms",
@@ -1364,7 +1366,7 @@ fn protocol_shutdown(
       case supplied.0 == instance_id && supplied.1 > 0 && supplied.1 <= 30_000 {
         True -> Ok(Nil)
         False ->
-          Error(http_api.Failure(
+          Error(sdk_http_api.Failure(
             409,
             "instance_changed",
             "daemon instance or shutdown timeout is invalid",
@@ -1372,7 +1374,7 @@ fn protocol_shutdown(
       },
     )
     let _ = clock.send_after(registry, 100, Shutdown(supplied.2, supplied.1))
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       202,
       json.object([
         #("instance_id", json.string(instance_id)),

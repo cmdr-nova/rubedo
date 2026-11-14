@@ -52,7 +52,7 @@ patch(Home, Group, Match, PatchJSON, Providers, Logins, Resolve, Defaults, Decla
             Prior = group(Group, Groups),
             Revisions = albedo_settings_store:read(Home, <<"settings-revisions.json">>),
             match_group(Group, Match, Prior, Revisions),
-            {ok, Patch} = albedo_http_api:parse(PatchJSON),
+            {ok, Patch} = albedo_sdk_http_api:parse(PatchJSON),
             {Next, Validation} = candidate(
                 Home, Group, Patch, Docs, Resolve, Defaults, Declared, Mcp
             ),
@@ -175,7 +175,7 @@ validator(Name, Value, Revisions) ->
 group_etag(Name, Value, Revisions) ->
     Counter = maps:get(Name, Revisions, 0),
     true = is_integer(Counter) andalso Counter >= 0,
-    albedo_http_api:etag(
+    albedo_sdk_http_api:etag(
         encode(#{<<"value">> => observed(Name, Value), <<"revision">> => Counter})
     ).
 

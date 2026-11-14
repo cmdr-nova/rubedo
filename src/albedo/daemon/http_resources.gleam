@@ -18,6 +18,7 @@ import albedo/harness/extension/selection
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/ssh
 import albedo/openai_api/types
@@ -55,7 +56,7 @@ pub fn hosts(
       Error(_) -> hosts.targets(sessions)
     }
     let revision =
-      http_api.etag(json.to_string(json.array(targets, json.string)))
+      sdk_http_api.etag(json.to_string(json.array(targets, json.string)))
     use offset <- result.try(http_api.page_offset(
       config.token,
       req,
@@ -75,13 +76,13 @@ pub fn hosts(
         )
       False -> json.null()
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #(
           "items",
           json.array(shown, fn(target) {
-            http_api.host(ssh.observe(target, False))
+            sdk_http_api.host(ssh.observe(target, False))
           }),
         ),
         #("next", next),
@@ -114,11 +115,16 @@ pub fn usage_summary(
         "account",
       ]),
     )
-    use days <- result.try(http_api.integer_parameter(parameters, "days", 7, 90))
+    use days <- result.try(sdk_http_api.integer_parameter(
+      parameters,
+      "days",
+      7,
+      90,
+    ))
     use _ <- result.try(case days > 0 {
       True -> Ok(Nil)
       False ->
-        Error(http_api.invalid("query integer is outside its allowed range"))
+        Error(sdk_http_api.invalid("query integer is outside its allowed range"))
     })
     use offset <- result.try(utc_offset(parameters))
     use filter <- result.try(usage_filter(parameters))
@@ -136,10 +142,10 @@ pub fn usage_summary(
       )
       |> result.map_error(http_api.failure),
     )
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
-        #("generated_at", json.string(http_api.timestamp(now))),
+        #("generated_at", json.string(sdk_http_api.timestamp(now))),
         #("utc_offset_minutes", json.int(offset)),
         #("days", json.array(summary.days, http_wire.usage_day)),
         #("lines", json.array(summary.lines, http_wire.usage_line)),
@@ -158,9 +164,9 @@ pub fn usage_summary(
 /// because two providers can label accounts the same way.
 fn usage_filter(
   parameters: List(#(String, String)),
-) -> Result(usage_hours.Filter, http_api.Failure) {
+) -> Result(usage_hours.Filter, sdk_http_api.Failure) {
   case list.key_find(parameters, "provider") {
-    Ok("") -> Error(http_api.invalid("provider must not be empty"))
+    Ok("") -> Error(sdk_http_api.invalid("provider must not be empty"))
     Ok(provider) ->
       Ok(usage_hours.OfProvider(
         provider,
@@ -169,7 +175,7 @@ fn usage_filter(
     Error(_) ->
       case list.key_find(parameters, "account") {
         Ok(_) ->
-          Error(http_api.invalid("account needs the provider it belongs to"))
+          Error(sdk_http_api.invalid("account needs the provider it belongs to"))
         Error(_) -> Ok(usage_hours.AllScopes)
       }
   }
@@ -177,14 +183,14 @@ fn usage_filter(
 
 fn utc_offset(
   parameters: List(#(String, String)),
-) -> Result(Int, http_api.Failure) {
+) -> Result(Int, sdk_http_api.Failure) {
   case list.key_find(parameters, "utc_offset_minutes") {
     Error(_) -> Ok(0)
     Ok(value) ->
       case int.parse(value) {
         Ok(minutes) if minutes >= -720 && minutes <= 840 -> Ok(minutes)
         _ ->
-          Error(http_api.invalid(
+          Error(sdk_http_api.invalid(
             "utc_offset_minutes must be between -720 and 840",
           ))
       }
@@ -199,29 +205,31 @@ pub fn probe(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_api.empty_body(req))
+    use _ <- result.try(sdk_http_api.empty_body(req))
     use target <- result.try(
       uri.percent_decode(target)
-      |> result.replace_error(http_api.invalid("host is not validly encoded")),
+      |> result.replace_error(sdk_http_api.invalid(
+        "host is not validly encoded",
+      )),
     )
     use _ <- result.try(
       location.parse(target <> ":/")
       |> result.replace(Nil)
-      |> result.map_error(http_api.invalid),
+      |> result.map_error(sdk_http_api.invalid),
     )
-    Ok(http_api.reply(202, http_api.host(ssh.observe(target, True))))
+    Ok(sdk_http_api.reply(202, sdk_http_api.host(ssh.observe(target, True))))
   }
   http_api.answer(outcome)
 }
 
-fn folder_failure(failure: folders.Failure) -> http_api.Failure {
+fn folder_failure(failure: folders.Failure) -> sdk_http_api.Failure {
   let detail =
     json.parse(
       json.to_string(failure.1),
       decode.field("error", decode.string, decode.success),
     )
     |> result.unwrap("workspace is unavailable")
-  http_api.Failure(failure.0, "workspace_unavailable", detail)
+  sdk_http_api.Failure(failure.0, "workspace_unavailable", detail)
 }
 
 pub fn workspaces(
@@ -238,7 +246,7 @@ pub fn workspaces(
       Error(_) -> {
         use _ <- result.try(case list.key_find(parameters, "include") {
           Error(_) -> Ok(Nil)
-          _ -> Error(http_api.invalid("include requires location"))
+          _ -> Error(sdk_http_api.invalid("include requires location"))
         })
         use sessions <- result.try(
           registry.list(registry) |> result.map_error(http_api.failure),
@@ -261,7 +269,7 @@ pub fn workspaces(
           })
           |> dict.to_list
           |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-        let revision = http_api.etag(string.inspect(workspaces))
+        let revision = sdk_http_api.etag(string.inspect(workspaces))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -281,7 +289,7 @@ pub fn workspaces(
             )
           False -> json.null()
         }
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([
             #(
@@ -310,7 +318,7 @@ pub fn workspaces(
         use directory <- result.try(
           folders.directory(at, files) |> result.map_error(folder_failure),
         )
-        let revision = http_api.etag(string.inspect(directory))
+        let revision = sdk_http_api.etag(string.inspect(directory))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -344,7 +352,7 @@ pub fn workspaces(
           #(
             "host",
             json.nullable(host, fn(target) {
-              http_api.host(ssh.observe(target, False))
+              sdk_http_api.host(ssh.observe(target, False))
             }),
           ),
           #(
@@ -394,7 +402,7 @@ pub fn workspaces(
               ]
             })
         })
-        Ok(http_api.reply(200, json.object(fields)))
+        Ok(sdk_http_api.reply(200, json.object(fields)))
       }
     }
   }
@@ -405,7 +413,7 @@ pub fn workspaces(
 /// `files`, or both comma-separated.
 fn workspace_include(
   include: Result(String, Nil),
-) -> Result(#(Bool, Bool), http_api.Failure) {
+) -> Result(#(Bool, Bool), sdk_http_api.Failure) {
   case include {
     Error(Nil) -> Ok(#(False, False))
     Ok(include) ->
@@ -414,7 +422,7 @@ fn workspace_include(
         case part {
           "preview" -> Ok(#(True, wanted.1))
           "files" -> Ok(#(wanted.0, True))
-          _ -> Error(http_api.invalid("unknown workspace include"))
+          _ -> Error(sdk_http_api.invalid("unknown workspace include"))
         }
       })
   }
@@ -433,7 +441,8 @@ pub fn changes(
     use base <- result.try(case list.key_find(parameters, "base") {
       Error(Nil) | Ok("uncommitted") -> Ok(changes.Uncommitted)
       Ok("upstream") -> Ok(changes.Upstream)
-      Ok(_) -> Error(http_api.invalid("base must be uncommitted or upstream"))
+      Ok(_) ->
+        Error(sdk_http_api.invalid("base must be uncommitted or upstream"))
     })
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
@@ -445,7 +454,7 @@ pub fn changes(
     use workspace <- result.try(
       location.parse(info.cwd)
       |> result.map_error(fn(why) {
-        http_api.Failure(503, "workspace_unavailable", why)
+        sdk_http_api.Failure(503, "workspace_unavailable", why)
       }),
     )
     use found <- result.try(
@@ -453,14 +462,14 @@ pub fn changes(
     )
     let body = fitted(found)
     let encoded = json.to_string(body)
-    let etag = http_api.etag(encoded)
+    let etag = sdk_http_api.etag(encoded)
     Ok(
       case request.get_header(req, "if-none-match") == Ok(etag) {
         True ->
           response.new(304)
           |> response.set_header("cache-control", "no-store")
           |> response.set_body(mist.Bytes(bytes_tree.new()))
-        False -> http_api.raw(200, encoded)
+        False -> sdk_http_api.raw(200, encoded)
       }
       |> response.set_header("etag", etag),
     )
@@ -472,7 +481,7 @@ pub fn changes(
 /// escaping would carry it past the response limit.
 fn fitted(found: changes.Changes) -> json.Json {
   let body = changes_json(found)
-  let over = http_api.encoded_size(body) - http_api.response_limit
+  let over = sdk_http_api.encoded_size(body) - sdk_http_api.response_limit
   case over > 0 {
     False -> body
     True -> {
@@ -543,13 +552,15 @@ fn changes_json(found: changes.Changes) -> json.Json {
   ])
 }
 
-fn changes_failure(failure: changes.Failure) -> http_api.Failure {
+fn changes_failure(failure: changes.Failure) -> sdk_http_api.Failure {
   case failure {
     changes.NotARepository(detail) ->
-      http_api.Failure(409, "not_a_repository", detail)
-    changes.NoUpstream(detail) -> http_api.Failure(409, "no_upstream", detail)
-    changes.TimedOut(detail) -> http_api.Failure(504, "vcs_timeout", detail)
-    changes.CommandFailed(detail) -> http_api.Failure(502, "vcs_failed", detail)
+      sdk_http_api.Failure(409, "not_a_repository", detail)
+    changes.NoUpstream(detail) ->
+      sdk_http_api.Failure(409, "no_upstream", detail)
+    changes.TimedOut(detail) -> sdk_http_api.Failure(504, "vcs_timeout", detail)
+    changes.CommandFailed(detail) ->
+      sdk_http_api.Failure(502, "vcs_failed", detail)
     changes.Unavailable(failure) -> folder_failure(failure)
   }
 }
@@ -565,7 +576,7 @@ pub fn file(
     use parameters <- result.try(http_api.json_parameters(req, ["path"]))
     use path <- result.try(
       list.key_find(parameters, "path")
-      |> result.replace_error(http_api.invalid("path is required")),
+      |> result.replace_error(sdk_http_api.invalid("path is required")),
     )
     use host <- result.try(
       registry.host(registry) |> result.map_error(http_api.failure),
@@ -577,7 +588,7 @@ pub fn file(
     use workspace <- result.try(
       location.parse(info.cwd)
       |> result.map_error(fn(why) {
-        http_api.Failure(503, "workspace_unavailable", why)
+        sdk_http_api.Failure(503, "workspace_unavailable", why)
       }),
     )
     use file <- result.try(
@@ -591,26 +602,26 @@ pub fn file(
         #("text", json.string(file.text)),
       ])
     // Escaping can carry a file within the read limit past the response one.
-    case http_api.encoded_size(body) > http_api.response_limit {
+    case sdk_http_api.encoded_size(body) > sdk_http_api.response_limit {
       True ->
-        Error(http_api.Failure(
+        Error(sdk_http_api.Failure(
           413,
           "file_too_large",
           file.location <> " is too large to answer as JSON",
         ))
-      False -> Ok(http_api.reply(200, body))
+      False -> Ok(sdk_http_api.reply(200, body))
     }
   }
   http_api.answer(outcome)
 }
 
-fn file_failure(failure: folders.FileFailure) -> http_api.Failure {
+fn file_failure(failure: folders.FileFailure) -> sdk_http_api.Failure {
   case failure {
-    folders.BadPath(detail) -> http_api.invalid(detail)
+    folders.BadPath(detail) -> sdk_http_api.invalid(detail)
     folders.NotAFile(location, why) ->
-      http_api.Failure(404, "file_not_found", location <> " " <> why)
+      sdk_http_api.Failure(404, "file_not_found", location <> " " <> why)
     folders.TooLarge(location, size) ->
-      http_api.Failure(
+      sdk_http_api.Failure(
         413,
         "file_too_large",
         location
@@ -621,7 +632,11 @@ fn file_failure(failure: folders.FileFailure) -> http_api.Failure {
           <> " byte limit",
       )
     folders.NotText(location) ->
-      http_api.Failure(415, "file_not_text", location <> " is not UTF-8 text")
+      sdk_http_api.Failure(
+        415,
+        "file_not_text",
+        location <> " is not UTF-8 text",
+      )
     folders.FileUnavailable(failure) -> folder_failure(failure)
   }
 }
@@ -661,7 +676,7 @@ pub fn models(
             })
           {
             True ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "cache-policy does not accept provider parameters",
               ))
             False -> Ok(Nil)
@@ -669,7 +684,7 @@ pub fn models(
         )
         let table = cache_ttl.table()
         let revision =
-          http_api.etag(json.to_string(cache_ttl.table_json(table)))
+          sdk_http_api.etag(json.to_string(cache_ttl.table_json(table)))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -697,7 +712,7 @@ pub fn models(
             list.key_find(parameters, "host") |> result.unwrap(""),
             list.key_find(parameters, "model") |> result.unwrap(""),
           )
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([
             #("entries", json.array(shown, cache_ttl.entry_json)),
@@ -711,7 +726,7 @@ pub fn models(
                   #(
                     "error",
                     json.nullable(layer.error, fn(detail) {
-                      http_api.reason("cache_policy_layer_failed", detail)
+                      sdk_http_api.reason("cache_policy_layer_failed", detail)
                     }),
                   ),
                 ])
@@ -730,7 +745,7 @@ pub fn models(
             })
           {
             True ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "catalogue does not accept cache selectors",
               ))
             False -> Ok(Nil)
@@ -757,7 +772,7 @@ pub fn models(
             Error(_), Ok(provider), endpoint ->
               Ok(#(provider, option.from_result(endpoint)))
             _, _, _ ->
-              Error(http_api.invalid(
+              Error(sdk_http_api.invalid(
                 "choose exactly one of provider_profile or provider; endpoint requires provider",
               ))
           },
@@ -810,14 +825,14 @@ pub fn models(
           "true", id if id != "" && profile != None ->
             case conversation.get(runtime.ledger(host), id) {
               Ok(_) ->
-                Error(http_api.invalid(
+                Error(sdk_http_api.invalid(
                   "initial preview requires a new session ID",
                 ))
               Error("session not found") -> Ok(Nil)
               Error(reason) -> Error(http_api.failure(reason))
             }
           _, _ ->
-            Error(http_api.invalid(
+            Error(sdk_http_api.invalid(
               "initial=true requires session and provider_profile",
             ))
         })
@@ -860,7 +875,7 @@ pub fn models(
           json.array(blue, fn(pair) {
             model_json(pair.0, provider.0, provider.1, pair.1)
           })
-        let revision = http_api.etag(json.to_string(encoded))
+        let revision = sdk_http_api.etag(json.to_string(encoded))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -880,7 +895,7 @@ pub fn models(
             )
           False -> json.null()
         }
-        Ok(http_api.reply(
+        Ok(sdk_http_api.reply(
           200,
           json.object([
             #(
@@ -893,7 +908,7 @@ pub fn models(
           ]),
         ))
       }
-      _ -> Error(http_api.invalid("unknown model view"))
+      _ -> Error(sdk_http_api.invalid("unknown model view"))
     }
   }
   http_api.answer(outcome)
@@ -1076,7 +1091,7 @@ pub fn storage(
     }
     let shown = list.take(rest, limit)
     let next =
-      http_api.next_page(
+      sdk_http_api.next_page(
         config.token,
         http_api.page_binding(req, base) <> "sessions",
         list.length(rest) > limit,
@@ -1089,7 +1104,7 @@ pub fn storage(
       |> list.append(
         list.map(files.old_backups, fn(file) { #(file, "backup", "old_backup") }),
       )
-    let file_revision = http_api.etag(string.inspect(file_items))
+    let file_revision = sdk_http_api.etag(string.inspect(file_items))
     let file_parameters = case list.key_find(parameters, "files_next") {
       Ok(token) -> [#("next", token), ..base]
       Error(_) -> base
@@ -1115,7 +1130,7 @@ pub fn storage(
         )
       False -> json.null()
     }
-    Ok(http_api.reply(
+    Ok(sdk_http_api.reply(
       200,
       json.object([
         #(

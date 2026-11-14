@@ -6,6 +6,7 @@ import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/session
 import albedo/daemon/store
+import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/protect
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -41,7 +42,7 @@ fn session_batch(
   page: session.Page,
   after: Option(session.Cursor),
   tail: Int,
-) -> Result(String, http_api.Failure) {
+) -> Result(String, sdk_http_api.Failure) {
   let events = page.events
   let fields = [
     #("generation", json.string(page.cursor.generation)),
@@ -83,10 +84,10 @@ fn session_batch(
     }
   }
   use batch <- result.try(result.map(batch, json.to_string))
-  case string.byte_size(batch) <= http_api.response_limit - 1024 {
+  case string.byte_size(batch) <= sdk_http_api.response_limit - 1024 {
     True -> Ok(batch)
     False ->
-      Error(http_api.Failure(
+      Error(sdk_http_api.Failure(
         503,
         "snapshot_too_large",
         "captured session exceeds the response budget",
@@ -101,7 +102,7 @@ pub fn read_batch(
   worker: session.Session,
   after: Option(session.Cursor),
   tail: Int,
-) -> Result(Option(#(session.Page, String)), http_api.Failure) {
+) -> Result(Option(#(session.Page, String)), sdk_http_api.Failure) {
   case protect.attempt(fn() { session.read(worker, after) }) {
     Error(_) -> Ok(None)
     Ok(read) -> {
@@ -136,7 +137,7 @@ pub fn attach(
   tail: Int,
   after: Option(session.Cursor),
   req: request.Request(mist.Connection),
-) -> Result(response.Response(mist.ResponseData), http_api.Failure) {
+) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
   use _ <- result.try(http_stream.configure(req.body))
   use first <- result.try(read_batch(secret, ledger, worker, after, tail))
   use #(page, initial) <- result.try(option.to_result(
@@ -168,7 +169,7 @@ pub fn attach(
 
 pub fn failure_batch(
   cursor: session.Cursor,
-  failure: http_api.Failure,
+  failure: sdk_http_api.Failure,
 ) -> String {
   json.object([
     #("generation", json.string(cursor.generation)),
@@ -179,7 +180,7 @@ pub fn failure_batch(
         [
           json.object([
             #("type", json.string("failure")),
-            #("data", http_api.reason(failure.code, failure.detail)),
+            #("data", sdk_http_api.reason(failure.code, failure.detail)),
           ]),
         ],
         fn(value) { value },
@@ -192,7 +193,7 @@ pub fn failure_batch(
 fn stream_failure(
   writer: http_stream.Writer,
   cursor: session.Cursor,
-  failure: http_api.Failure,
+  failure: sdk_http_api.Failure,
 ) -> mist.ChunkNext(a) {
   let _ = http_stream.send(writer, failure_batch(cursor, failure))
   http_stream.close(writer)
@@ -263,16 +264,16 @@ fn next_batch(state: State, message: StreamMessage) -> mist.ChunkNext(State) {
 pub fn cursor(
   parameters: List(#(String, String)),
   watching: Bool,
-) -> Result(Option(session.Cursor), http_api.Failure) {
+) -> Result(Option(session.Cursor), sdk_http_api.Failure) {
   case
     watching,
     list.key_find(parameters, "after_generation"),
     list.key_find(parameters, "after_seq")
   {
     _, Error(_), Error(_) -> Ok(None)
-    False, _, _ -> Error(http_api.invalid("replay parameters require SSE"))
+    False, _, _ -> Error(sdk_http_api.invalid("replay parameters require SSE"))
     True, Ok(generation), Ok(_) -> {
-      use sequence <- result.try(http_api.integer_parameter(
+      use sequence <- result.try(sdk_http_api.integer_parameter(
         parameters,
         "after_seq",
         0,
@@ -289,13 +290,13 @@ pub fn cursor(
           })
         {
           True -> Ok(Nil)
-          False -> Error(http_api.invalid("invalid replay generation"))
+          False -> Error(sdk_http_api.invalid("invalid replay generation"))
         },
       )
       Ok(Some(session.Cursor(generation, sequence)))
     }
     True, Error(_), Ok(_) -> {
-      use _ <- result.try(http_api.integer_parameter(
+      use _ <- result.try(sdk_http_api.integer_parameter(
         parameters,
         "after_seq",
         0,
@@ -303,6 +304,7 @@ pub fn cursor(
       ))
       Ok(None)
     }
-    _, _, _ -> Error(http_api.invalid("after_generation requires after_seq"))
+    _, _, _ ->
+      Error(sdk_http_api.invalid("after_generation requires after_seq"))
   }
 }

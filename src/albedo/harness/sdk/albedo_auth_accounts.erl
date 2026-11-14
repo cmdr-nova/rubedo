@@ -319,7 +319,7 @@ overview(Account, Credential) ->
                 _ -> null
             end,
         <<"limited_meters">> => maps:from_list([
-            {Meter, albedo_http_api:timestamp(Until)}
+            {Meter, albedo_sdk_http_api:timestamp(Until)}
          || {Meter, Until} <- maps:to_list(Meters), is_integer(Until), Until > 0
         ])
     }.
@@ -423,7 +423,7 @@ env_key_projection(Home, Profiles) ->
 
 limited_until(Credential) ->
     case maps:get(<<"limitedUntil">>, Credential, null) of
-        Until when is_integer(Until), Until > 0 -> albedo_http_api:timestamp(Until);
+        Until when is_integer(Until), Until > 0 -> albedo_sdk_http_api:timestamp(Until);
         _ -> null
     end.
 

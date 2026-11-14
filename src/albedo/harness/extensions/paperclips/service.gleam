@@ -1,9 +1,9 @@
-import albedo/daemon/http_api as api
 import albedo/harness/extensions/paperclips/ledger
 import albedo/harness/extensions/paperclips/notifications
 import albedo/harness/extensions/paperclips/presentation
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/http_api as api
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}

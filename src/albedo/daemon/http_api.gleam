@@ -1,5 +1,7 @@
 //// Protocol 3 HTTP admission and wire values. Domain owners decide effects;
-//// this module validates client syntax and encodes bounded HTTP responses.
+//// this module validates client syntax for session creation, input, ACP
+//// attachment, and paging. The shared failure, reply, and request decoding
+//// contract lives in `albedo/harness/sdk/http_api`.
 
 import albedo/daemon/acp
 import albedo/daemon/operations
@@ -8,14 +10,9 @@ import albedo/daemon/uploads
 import albedo/harness/context_limits
 import albedo/harness/location
 import albedo/harness/sdk/editor_mcp
-import albedo/harness/ssh
-import albedo/text_scalars
-import gleam/bit_array
-import gleam/bytes_tree
-import gleam/dict
+import albedo/harness/sdk/http_api as sdk_http_api
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/http.{Patch}
 import gleam/http/request
 import gleam/http/response
 import gleam/int
@@ -24,55 +21,8 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import gleam/string_tree
 import gleam/uri
 import mist
-
-/// Canonical cached host facts, shared by core and extension resources.
-pub fn host(observation: ssh.Observation) -> json.Json {
-  json.object([
-    #("target", json.string(observation.target)),
-    #("state", json.string(observation.state)),
-    #("step", json.nullable(observation.step, json.string)),
-    #("detail", json.nullable(observation.detail, reason(observation.state, _))),
-    #("observed_at", json.null()),
-    #(
-      "os",
-      json.nullable(
-        option.map(observation.host, fn(host) { host.os }),
-        json.string,
-      ),
-    ),
-    #(
-      "architecture",
-      json.nullable(
-        option.map(observation.host, fn(host) { host.arch }),
-        json.string,
-      ),
-    ),
-    #(
-      "home",
-      json.nullable(
-        option.map(observation.host, fn(host) { host.home }),
-        json.string,
-      ),
-    ),
-    #("authentication", case observation.control {
-      Some(control) ->
-        json.object([
-          #(
-            "instructions",
-            json.string(
-              "Authenticate this SSH target in a terminal, then start a new probe.",
-            ),
-          ),
-          #("ssh_target", json.string(observation.target)),
-          #("control_path", json.string(control)),
-        ])
-      None -> json.null()
-    }),
-  ])
-}
 
 pub const ordinary_body_limit = 65_536
 
@@ -84,12 +34,6 @@ pub const max_message_images = 10
 
 /// The most pasted texts one message may carry.
 pub const max_message_pastes = 20
-
-pub const response_limit = 1_048_576
-
-pub type Failure {
-  Failure(status: Int, code: String, detail: String)
-}
 
 pub type ImageUpload {
   ImageUpload(mime_type: String, data: String)
@@ -126,197 +70,22 @@ pub type Interrupt {
   Interrupt(run_id: Option(String), through_input_order: Int)
 }
 
-pub fn problem(failure: Failure) -> json.Json {
-  json.object(problem_fields(failure))
-}
-
-/// The problem members, for a decision body that extends them.
-pub fn problem_fields(failure: Failure) -> List(#(String, json.Json)) {
-  [
-    #("type", json.string("about:blank")),
-    #("title", json.string(failure.code)),
-    #("status", json.int(failure.status)),
-    #("detail", json.string(failure.detail)),
-    #("code", json.string(failure.code)),
-  ]
-}
-
-pub fn fail(failure: Failure) -> response.Response(mist.ResponseData) {
-  reply(failure.status, problem(failure))
-  |> response.set_header("content-type", "application/problem+json")
-}
-
-pub fn reply(
-  status: Int,
-  value: json.Json,
-) -> response.Response(mist.ResponseData) {
-  let encoded = json.to_string_tree(value)
-  bounded(
-    status,
-    string_tree.byte_size(encoded),
-    bytes_tree.from_string_tree(encoded),
-  )
-}
-
-pub fn raw(
-  status: Int,
-  encoded: String,
-) -> response.Response(mist.ResponseData) {
-  bounded(status, string.byte_size(encoded), bytes_tree.from_string(encoded))
-}
-
-fn bounded(
-  status: Int,
-  size: Int,
-  body: bytes_tree.BytesTree,
-) -> response.Response(mist.ResponseData) {
-  case size > response_limit {
-    True ->
-      fail(Failure(
-        503,
-        "response_limit",
-        "response exceeds its encoded byte limit",
-      ))
-    False ->
-      response.new(status)
-      |> response.set_header("content-type", "application/json")
-      |> response.set_header("cache-control", "no-store")
-      |> response.set_body(mist.Bytes(body))
-  }
-}
-
-/// The encoded byte length of `value`, counted without flattening it.
-pub fn encoded_size(value: json.Json) -> Int {
-  string_tree.byte_size(json.to_string_tree(value))
-}
-
-pub fn invalid(detail: String) -> Failure {
-  Failure(400, "invalid_request", detail)
-}
-
-pub fn reason(code: String, detail: String) -> json.Json {
-  json.object([
-    #("code", json.string(code)),
-    #("detail", json.string(scalar_prefix(detail, 4096))),
-  ])
-}
-
-@external(erlang, "albedo_http_api", "parse")
-fn strict_json(bytes: BitArray) -> Result(Dynamic, String)
-
-@external(erlang, "albedo_http_api", "encode")
-pub fn encode_dynamic(value: Dynamic) -> String
-
-@external(erlang, "albedo_http_api", "encode")
-pub fn dynamic_json(value: Dynamic) -> json.Json
-
-@external(erlang, "albedo_http_api", "timestamp")
-pub fn timestamp(milliseconds: Int) -> String
-
-pub fn etag(encoded: String) -> String {
-  operations.fingerprint(encoded)
-}
-
-pub fn resource(url: String, etag: String, value: json.Json) -> json.Json {
-  json.object([
-    #("url", json.string(url)),
-    #("etag", json.string(etag)),
-    #("value", value),
-  ])
-}
-
-/// Quoted ID/revision validator for a trusted namespace, without hashing.
-pub fn revision_etag(namespace: String, id: Int, revision: Int) -> String {
-  "\""
-  <> namespace
-  <> "-"
-  <> int.to_string(id)
-  <> "-"
-  <> int.to_string(revision)
-  <> "\""
-}
-
-pub type Notification {
-  NotRequested
-  Queued
-  Failed(detail: String)
-}
-
-pub fn notification(status: Notification) -> json.Json {
-  let #(state, code, detail) = case status {
-    NotRequested -> #("not_requested", json.null(), json.null())
-    Queued -> #("queued", json.null(), json.null())
-    Failed(detail) -> #(
-      "failed",
-      json.string("notification_failed"),
-      json.string(detail),
-    )
-  }
-  json.object([
-    #("state", json.string(state)),
-    #("code", code),
-    #("detail", detail),
-  ])
-}
-
 @external(erlang, "albedo_http_api", "instance_id")
 pub fn instance_id() -> String
-
-@external(erlang, "albedo_http_api", "page_token")
-pub fn page_token(secret: String, binding: String, state: String) -> String
-
-@external(erlang, "albedo_http_api", "page_state")
-pub fn page_state(
-  secret: String,
-  binding: String,
-  token: String,
-) -> Result(String, String)
-
-@external(erlang, "albedo_http_api", "content_slice")
-pub fn content_slice(
-  text: String,
-  offset: Int,
-  limit: Int,
-) -> Result(#(String, Int, Bool), String)
-
-pub fn content_preview(text: String, limit: Int) -> String {
-  content_slice(text, 0, limit)
-  |> result.map(fn(slice) { slice.0 })
-  |> result.unwrap("")
-}
-
-/// Retain each native item alongside the JSON used to measure its size.
-pub fn bounded_items(
-  items: List(item),
-  budget: Int,
-  overhead: Int,
-  encode: fn(item) -> json.Json,
-) -> List(#(item, json.Json)) {
-  bounded_prefix(
-    items,
-    budget,
-    fn(item) {
-      let value = encode(item)
-      Ok(#(value, encoded_size(value) + overhead))
-    },
-    [],
-  )
-  |> result.unwrap([])
-}
 
 /// Catalog entries have an individual limit as well as the page budget.
 pub fn bounded_catalog(
   values: List(json.Json),
   budget: Int,
-) -> Result(List(json.Json), Failure) {
-  bounded_prefix(
+) -> Result(List(json.Json), sdk_http_api.Failure) {
+  sdk_http_api.bounded_prefix(
     values,
     budget,
     fn(value) {
-      let bytes = encoded_size(value)
+      let bytes = sdk_http_api.encoded_size(value)
       case bytes > 65_536 {
         True ->
-          Error(Failure(
+          Error(sdk_http_api.Failure(
             503,
             "catalog_item_unavailable",
             "catalog item exceeds its encoded size limit",
@@ -329,249 +98,11 @@ pub fn bounded_catalog(
   |> result.map(fn(items) { list.map(items, fn(item) { item.1 }) })
 }
 
-fn bounded_prefix(
-  items: List(item),
-  budget: Int,
-  measure: fn(item) -> Result(#(json.Json, Int), Failure),
-  kept: List(#(item, json.Json)),
-) -> Result(List(#(item, json.Json)), Failure) {
-  case items {
-    [] -> Ok(list.reverse(kept))
-    [item, ..rest] -> {
-      use #(encoded, size) <- result.try(measure(item))
-      case size > budget {
-        True -> Ok(list.reverse(kept))
-        False ->
-          bounded_prefix(rest, budget - size, measure, [
-            #(item, encoded),
-            ..kept
-          ])
-      }
-    }
-  }
-}
-
-pub fn next_page(
-  home: String,
-  binding: String,
-  has_more: Bool,
-  last_state: Result(String, Nil),
-) -> json.Json {
-  case has_more, last_state {
-    True, Ok(state) -> json.string(page_token(home, binding, state))
-    _, _ -> json.null()
-  }
-}
-
 @external(erlang, "albedo_http_api", "read_chunked")
 pub fn read_chunked(
   connection: mist.Connection,
   limit: Int,
 ) -> Result(BitArray, mist.ReadError)
-
-pub fn json_value(encoded: String) -> Result(json.Json, Failure) {
-  use value <- result.try(
-    strict_json(bit_array.from_string(encoded))
-    |> result.map_error(invalid),
-  )
-  Ok(dynamic_json(value))
-}
-
-pub fn fields(encoded: String) -> Result(List(#(String, json.Json)), Failure) {
-  use value <- result.try(
-    strict_json(bit_array.from_string(encoded)) |> result.map_error(invalid),
-  )
-  decode.run(value, decode.dict(decode.string, decode.dynamic))
-  |> result.map_error(fn(_) { invalid("expected a JSON object") })
-  |> result.map(fn(fields) {
-    dict.to_list(fields)
-    |> list.map(fn(field) { #(field.0, dynamic_json(field.1)) })
-  })
-}
-
-pub fn object_fields(
-  value: Dynamic,
-  allowed: List(String),
-) -> Result(Nil, Failure) {
-  use fields <- result.try(
-    decode.run(value, decode.dict(decode.string, decode.dynamic))
-    |> result.replace_error(invalid("request must be a JSON object")),
-  )
-  case dict.keys(fields) |> list.all(list.contains(allowed, _)) {
-    True -> Ok(Nil)
-    False -> Error(invalid("request contains an unknown field"))
-  }
-}
-
-pub fn object(
-  allowed: List(String),
-  decoder: decode.Decoder(a),
-) -> decode.Decoder(a) {
-  use raw <- decode.then(decode.dynamic)
-  case object_fields(raw, allowed) {
-    Ok(_) -> decoder
-    Error(_) ->
-      decode.then(decoder, fn(value) {
-        decode.failure(value, "object without unknown fields")
-      })
-  }
-}
-
-pub fn bounded_string(maximum: Int, nonempty: Bool) -> decode.Decoder(String) {
-  use value <- decode.then(decode.string)
-  case
-    scalar_prefix(value, maximum) == value
-    && { !nonempty || string.trim(value) != "" }
-  {
-    True -> decode.success(value)
-    False -> decode.failure(value, "bounded string")
-  }
-}
-
-pub fn body(
-  req: request.Request(BitArray),
-  allowed: List(String),
-  decoder: decode.Decoder(value),
-) -> Result(value, Failure) {
-  use value <- result.try(json_body(req))
-  use _ <- result.try(object_fields(value, allowed))
-  decode.run(value, decoder)
-  |> result.replace_error(invalid("request fields have invalid values"))
-}
-
-/// Read JSON with strict syntax and duplicate-key checks, leaving field policy to the caller.
-pub fn json_body(req: request.Request(BitArray)) -> Result(Dynamic, Failure) {
-  let expected = case req.method {
-    Patch -> "application/merge-patch+json"
-    _ -> "application/json"
-  }
-  use _ <- result.try(case request.get_header(req, "content-type") {
-    Ok(content_type) ->
-      case
-        string.split(content_type, ";")
-        |> list.first
-        |> result.map(fn(value) { string.lowercase(string.trim(value)) })
-      {
-        Ok(media_type) if media_type == expected -> Ok(Nil)
-        _ ->
-          Error(Failure(
-            415,
-            "unsupported_media_type",
-            "unsupported request media type",
-          ))
-      }
-    Error(_) ->
-      Error(Failure(
-        415,
-        "unsupported_media_type",
-        "a JSON content type is required",
-      ))
-  })
-  strict_json(req.body) |> result.map_error(invalid)
-}
-
-/// Decode a request object, rejecting duplicate and unknown fields.
-pub fn decode_json(
-  bytes: BitArray,
-  allowed: List(String),
-  decoder: decode.Decoder(value),
-) -> Result(value, Failure) {
-  use value <- result.try(strict_json(bytes) |> result.map_error(invalid))
-  use _ <- result.try(object_fields(value, allowed))
-  decode.run(value, decoder)
-  |> result.replace_error(invalid("request fields have invalid values"))
-}
-
-pub fn empty_body(req: request.Request(BitArray)) -> Result(Nil, Failure) {
-  case bit_array.byte_size(req.body) {
-    0 -> Ok(Nil)
-    _ -> body(req, [], decode.success(Nil))
-  }
-}
-
-pub fn parameters(
-  req: request.Request(a),
-  allowed: List(String),
-) -> Result(List(#(String, String)), Failure) {
-  use fields <- result.try(
-    uri.parse_query(option.unwrap(req.query, ""))
-    |> result.replace_error(invalid("query is malformed")),
-  )
-  let keys = list.map(fields, fn(field) { field.0 })
-  case
-    list.all(keys, list.contains(allowed, _))
-    && list.length(keys) == dict.size(dict.from_list(fields))
-  {
-    True -> Ok(fields)
-    False -> Error(invalid("query contains an unknown or repeated parameter"))
-  }
-}
-
-pub fn integer_parameter(
-  fields: List(#(String, String)),
-  key: String,
-  default: Int,
-  maximum: Int,
-) -> Result(Int, Failure) {
-  case list.key_find(fields, key) {
-    Error(_) -> Ok(default)
-    Ok(value) ->
-      case int.parse(value) {
-        Ok(number) if number >= 0 && number <= maximum -> Ok(number)
-        _ -> Error(invalid("query integer is outside its allowed range"))
-      }
-  }
-}
-
-pub fn require_match(
-  req: request.Request(a),
-  current: String,
-) -> Result(Nil, Failure) {
-  case request.get_header(req, "if-match") {
-    Error(_) ->
-      Error(Failure(428, "precondition_required", "If-Match is required"))
-    Ok(observed) if observed == current -> Ok(Nil)
-    Ok(_) ->
-      Error(Failure(
-        412,
-        "precondition_failed",
-        "the observed resource has changed",
-      ))
-  }
-}
-
-pub fn require_creation(req: request.Request(a)) -> Result(Nil, Failure) {
-  case request.get_header(req, "if-none-match") {
-    Ok("*") -> Ok(Nil)
-    Error(_) ->
-      Error(Failure(
-        428,
-        "precondition_required",
-        "If-None-Match: * is required",
-      ))
-    Ok(_) -> Error(invalid("creation requires If-None-Match: *"))
-  }
-}
-
-@external(erlang, "albedo_http_api", "accept")
-fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String)
-
-pub fn accepts_json(req: request.Request(a)) -> Result(Nil, Failure) {
-  negotiate(req, False) |> result.replace(Nil)
-}
-
-pub fn wants_events(req: request.Request(a)) -> Result(Bool, Failure) {
-  negotiate(req, True)
-}
-
-fn negotiate(req: request.Request(a), live: Bool) -> Result(Bool, Failure) {
-  case request.get_header(req, "accept") {
-    Error(_) -> Ok(False)
-    Ok(header) ->
-      negotiate_accept(header, live)
-      |> result.map_error(fn(detail) { Failure(406, "not_acceptable", detail) })
-  }
-}
 
 /// A session's compaction window: a positive token count.
 pub fn context_window() -> decode.Decoder(Int) {
@@ -593,16 +124,17 @@ fn nullable_string(
     _ -> #(512, True)
   }
   let value = case key {
-    "client_id" -> decode.map(bounded_string(maximum, nonempty), option.Some)
-    _ -> decode.optional(bounded_string(maximum, nonempty))
+    "client_id" ->
+      decode.map(sdk_http_api.bounded_string(maximum, nonempty), option.Some)
+    _ -> decode.optional(sdk_http_api.bounded_string(maximum, nonempty))
   }
   decode.optional_field(key, None, value, next)
 }
 
 pub fn creation(
   req: request.Request(BitArray),
-) -> Result(creation.Intent, Failure) {
-  use kind <- result.try(body(
+) -> Result(creation.Intent, sdk_http_api.Failure) {
+  use kind <- result.try(sdk_http_api.body(
     req,
     [
       "kind", "workspace", "name", "provider_profile", "model", "effort",
@@ -614,20 +146,26 @@ pub fn creation(
   ))
   case kind {
     "acp" ->
-      body(req, ["kind", "workspace", "mcp_servers"], {
-        use workspace <- decode.field("workspace", bounded_string(4096, True))
+      sdk_http_api.body(req, ["kind", "workspace", "mcp_servers"], {
+        use workspace <- decode.field(
+          "workspace",
+          sdk_http_api.bounded_string(4096, True),
+        )
         use servers <- decode.field("mcp_servers", mcp_servers())
         decode.success(creation.AcpSession(workspace, servers, []))
       })
     "new" ->
-      body(
+      sdk_http_api.body(
         req,
         [
           "kind", "workspace", "name", "provider_profile", "model", "effort",
           "context_window", "cyber_access",
         ],
         {
-          use workspace <- decode.field("workspace", bounded_string(4096, True))
+          use workspace <- decode.field(
+            "workspace",
+            sdk_http_api.bounded_string(4096, True),
+          )
           use name <- nullable_string("name")
           use provider <- nullable_string("provider_profile")
           use model <- nullable_string("model")
@@ -666,38 +204,46 @@ pub fn creation(
         },
       )
     "side_question" ->
-      body(req, ["kind", "source_session_id", "side_question_id", "name"], {
-        use source <- decode.field(
-          "source_session_id",
-          bounded_string(512, True),
-        )
-        use question <- decode.field(
-          "side_question_id",
-          bounded_string(512, True),
-        )
-        use name <- nullable_string("name")
-        decode.success(creation.SideQuestionSession(
-          source,
-          question,
-          name,
-          None,
-        ))
-      })
+      sdk_http_api.body(
+        req,
+        ["kind", "source_session_id", "side_question_id", "name"],
+        {
+          use source <- decode.field(
+            "source_session_id",
+            sdk_http_api.bounded_string(512, True),
+          )
+          use question <- decode.field(
+            "side_question_id",
+            sdk_http_api.bounded_string(512, True),
+          )
+          use name <- nullable_string("name")
+          decode.success(creation.SideQuestionSession(
+            source,
+            question,
+            name,
+            None,
+          ))
+        },
+      )
     "fork" ->
-      body(req, ["kind", "source_session_id", "checkpoint_id", "name"], {
-        use source <- decode.field(
-          "source_session_id",
-          bounded_string(512, True),
-        )
-        use checkpoint <- decode.field(
-          "checkpoint_id",
-          bounded_string(512, True),
-        )
-        use name <- nullable_string("name")
-        decode.success(creation.ForkSession(source, checkpoint, name))
-      })
+      sdk_http_api.body(
+        req,
+        ["kind", "source_session_id", "checkpoint_id", "name"],
+        {
+          use source <- decode.field(
+            "source_session_id",
+            sdk_http_api.bounded_string(512, True),
+          )
+          use checkpoint <- decode.field(
+            "checkpoint_id",
+            sdk_http_api.bounded_string(512, True),
+          )
+          use name <- nullable_string("name")
+          decode.success(creation.ForkSession(source, checkpoint, name))
+        },
+      )
     "child" ->
-      body(
+      sdk_http_api.body(
         req,
         [
           "kind",
@@ -710,12 +256,21 @@ pub fn creation(
           "effort",
         ],
         {
-          use parent <- decode.field("parent_id", bounded_string(512, True))
-          use address <- decode.field("address", bounded_string(512, True))
-          use name <- decode.field("name", bounded_string(4096, False))
+          use parent <- decode.field(
+            "parent_id",
+            sdk_http_api.bounded_string(512, True),
+          )
+          use address <- decode.field(
+            "address",
+            sdk_http_api.bounded_string(512, True),
+          )
+          use name <- decode.field(
+            "name",
+            sdk_http_api.bounded_string(4096, False),
+          )
           use input_id <- decode.field(
             "initial_input_id",
-            bounded_string(512, True),
+            sdk_http_api.bounded_string(512, True),
           )
           use task <- decode.field("task", decode.string)
           use model <- nullable_string("model")
@@ -731,15 +286,18 @@ pub fn creation(
           ))
         },
       )
-    _ -> Error(invalid("unknown session creation kind"))
+    _ -> Error(sdk_http_api.invalid("unknown session creation kind"))
   }
 }
 
 pub fn acp_attach(
   req: request.Request(BitArray),
-) -> Result(AcpAttach, Failure) {
-  body(req, ["workspace", "mcp_servers"], {
-    use workspace <- decode.field("workspace", bounded_string(4096, True))
+) -> Result(AcpAttach, sdk_http_api.Failure) {
+  sdk_http_api.body(req, ["workspace", "mcp_servers"], {
+    use workspace <- decode.field(
+      "workspace",
+      sdk_http_api.bounded_string(4096, True),
+    )
     use servers <- decode.field("mcp_servers", mcp_servers())
     decode.success(AcpAttach(workspace, servers))
   })
@@ -748,42 +306,54 @@ pub fn acp_attach(
 /// The ACP attachment token header, as the digest the daemon keeps.
 pub fn attachment_token(
   req: request.Request(a),
-) -> Result(Option(acp.Digest), Failure) {
+) -> Result(Option(acp.Digest), sdk_http_api.Failure) {
   case request.get_header(req, "albedo-attachment-token") {
     Error(_) -> Ok(None)
     Ok(token) ->
       acp.digest(token)
       |> result.map(Some)
-      |> result.replace_error(invalid("attachment token is malformed"))
+      |> result.replace_error(sdk_http_api.invalid(
+        "attachment token is malformed",
+      ))
   }
 }
 
 pub fn require_attachment_token(
   req: request.Request(a),
-) -> Result(acp.Digest, Failure) {
+) -> Result(acp.Digest, sdk_http_api.Failure) {
   use token <- result.try(attachment_token(req))
   option.to_result(
     token,
-    Failure(400, "attachment_token_required", "an attachment token is required"),
+    sdk_http_api.Failure(
+      400,
+      "attachment_token_required",
+      "an attachment token is required",
+    ),
   )
 }
 
 fn mcp_servers() -> decode.Decoder(List(editor_mcp.McpServer)) {
   use servers <- decode.then(
     decode.list(
-      object(["name", "command", "args", "env"], {
+      sdk_http_api.object(["name", "command", "args", "env"], {
         use name <- decode.field("name", mcp_name())
-        use command <- decode.field("command", bounded_string(4096, True))
+        use command <- decode.field(
+          "command",
+          sdk_http_api.bounded_string(4096, True),
+        )
         use args <- decode.field(
           "args",
-          decode.list(bounded_string(32_768, False)),
+          decode.list(sdk_http_api.bounded_string(32_768, False)),
         )
         use env <- decode.field(
           "env",
           decode.list(
-            object(["name", "value"], {
+            sdk_http_api.object(["name", "value"], {
               use name <- decode.field("name", env_name())
-              use value <- decode.field("value", bounded_string(32_768, False))
+              use value <- decode.field(
+                "value",
+                sdk_http_api.bounded_string(32_768, False),
+              )
               decode.success(editor_mcp.EnvVariable(name, value))
             }),
           ),
@@ -847,7 +417,7 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
     decode.optional_field(
       key,
       None,
-      decode.optional(bounded_string(maximum, False)),
+      decode.optional(sdk_http_api.bounded_string(maximum, False)),
       next,
     )
   }
@@ -859,21 +429,30 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
       use kind <- decode.field("type", decode.string)
       case kind {
         "text" ->
-          object(["type", "text", "annotations", "meta"], {
-            use text <- decode.field("text", bounded_string(1_048_576, False))
+          sdk_http_api.object(["type", "text", "annotations", "meta"], {
+            use text <- decode.field(
+              "text",
+              sdk_http_api.bounded_string(1_048_576, False),
+            )
             use annotations <- optional_dynamic("annotations")
             use meta <- optional_dynamic("meta")
             decode.success(acp.TextBlock(text, annotations, meta))
           })
         "resource_link" ->
-          object(
+          sdk_http_api.object(
             [
               "type", "uri", "name", "title", "description", "mime_type", "size",
               "annotations", "meta",
             ],
             {
-              use uri <- decode.field("uri", bounded_string(8192, True))
-              use name <- decode.field("name", bounded_string(4096, False))
+              use uri <- decode.field(
+                "uri",
+                sdk_http_api.bounded_string(8192, True),
+              )
+              use name <- decode.field(
+                "name",
+                sdk_http_api.bounded_string(4096, False),
+              )
               use title <- optional_text("title", 4096)
               use description <- optional_text("description", 16_384)
               use mime_type <- optional_text("mime_type", 256)
@@ -921,8 +500,10 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
   }
 }
 
-pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
-  use kind <- result.try(body(
+pub fn input(
+  req: request.Request(BitArray),
+) -> Result(Input, sdk_http_api.Failure) {
+  use kind <- result.try(sdk_http_api.body(
     req,
     [
       "kind", "text", "images", "pastes", "files", "client_id", "candidate_id",
@@ -932,46 +513,53 @@ pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
   ))
   case kind {
     "acp_prompt" ->
-      body(req, ["kind", "blocks"], {
+      sdk_http_api.body(req, ["kind", "blocks"], {
         use blocks <- decode.field("blocks", acp_blocks())
         decode.success(AcpPromptInput(blocks))
       })
     "message" ->
-      body(req, ["kind", "text", "images", "pastes", "files", "client_id"], {
-        use text <- decode.field("text", decode.string)
-        use images <- decode.optional_field(
-          "images",
-          [],
-          decode.list(
-            object(["mime_type", "data"], {
-              use mime_type <- decode.field(
-                "mime_type",
-                bounded_string(256, True),
-              )
-              use data <- decode.field("data", decode.string)
-              decode.success(ImageUpload(mime_type, data))
-            }),
-          ),
-        )
-        use pastes <- decode.optional_field(
-          "pastes",
-          [],
-          decode.list(decode.string),
-        )
-        use client_id <- nullable_string("client_id")
-        use files <- decode.optional_field(
-          "files",
-          [],
-          decode.list(
-            object(["name", "data"], {
-              use name <- decode.field("name", bounded_string(255, True))
-              use data <- decode.field("data", decode.string)
-              decode.success(uploads.Upload(name, data))
-            }),
-          ),
-        )
-        decode.success(MessageInput(text, images, pastes, files, client_id))
-      })
+      sdk_http_api.body(
+        req,
+        ["kind", "text", "images", "pastes", "files", "client_id"],
+        {
+          use text <- decode.field("text", decode.string)
+          use images <- decode.optional_field(
+            "images",
+            [],
+            decode.list(
+              sdk_http_api.object(["mime_type", "data"], {
+                use mime_type <- decode.field(
+                  "mime_type",
+                  sdk_http_api.bounded_string(256, True),
+                )
+                use data <- decode.field("data", decode.string)
+                decode.success(ImageUpload(mime_type, data))
+              }),
+            ),
+          )
+          use pastes <- decode.optional_field(
+            "pastes",
+            [],
+            decode.list(decode.string),
+          )
+          use client_id <- nullable_string("client_id")
+          use files <- decode.optional_field(
+            "files",
+            [],
+            decode.list(
+              sdk_http_api.object(["name", "data"], {
+                use name <- decode.field(
+                  "name",
+                  sdk_http_api.bounded_string(255, True),
+                )
+                use data <- decode.field("data", decode.string)
+                decode.success(uploads.Upload(name, data))
+              }),
+            ),
+          )
+          decode.success(MessageInput(text, images, pastes, files, client_id))
+        },
+      )
       |> result.try(fn(input) {
         case input {
           MessageInput(images:, pastes:, files:, ..) ->
@@ -989,22 +577,22 @@ pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
         }
       })
     "continue" ->
-      body(req, ["kind", "client_id"], {
+      sdk_http_api.body(req, ["kind", "client_id"], {
         use client_id <- nullable_string("client_id")
         decode.success(ContinueInput(client_id))
       })
     "skill" ->
-      body(
+      sdk_http_api.body(
         req,
         ["kind", "candidate_id", "catalog_revision", "arguments", "client_id"],
         {
           use candidate <- decode.field(
             "candidate_id",
-            bounded_string(512, True),
+            sdk_http_api.bounded_string(512, True),
           )
           use revision <- decode.field(
             "catalog_revision",
-            bounded_string(512, True),
+            sdk_http_api.bounded_string(512, True),
           )
           use arguments <- decode.field("arguments", decode.string)
           use client_id <- nullable_string("client_id")
@@ -1012,25 +600,32 @@ pub fn input(req: request.Request(BitArray)) -> Result(Input, Failure) {
         },
       )
     "command" ->
-      body(req, ["kind", "command_id", "arguments", "client_id"], {
-        use command_id <- decode.field("command_id", bounded_string(512, True))
+      sdk_http_api.body(req, ["kind", "command_id", "arguments", "client_id"], {
+        use command_id <- decode.field(
+          "command_id",
+          sdk_http_api.bounded_string(512, True),
+        )
         use arguments <- decode.field("arguments", decode.dynamic)
         use client_id <- nullable_string("client_id")
         decode.success(CommandInput(command_id, arguments, client_id))
       })
-    _ -> Error(invalid("unknown input kind"))
+    _ -> Error(sdk_http_api.invalid("unknown input kind"))
   }
 }
 
-fn at_most(limit: Int, what: String) -> Failure {
-  invalid("a message carries at most " <> int.to_string(limit) <> " " <> what)
+fn at_most(limit: Int, what: String) -> sdk_http_api.Failure {
+  sdk_http_api.invalid(
+    "a message carries at most " <> int.to_string(limit) <> " " <> what,
+  )
 }
 
-pub fn interrupt(req: request.Request(BitArray)) -> Result(Interrupt, Failure) {
-  body(req, ["run_id", "through_input_order"], {
+pub fn interrupt(
+  req: request.Request(BitArray),
+) -> Result(Interrupt, sdk_http_api.Failure) {
+  sdk_http_api.body(req, ["run_id", "through_input_order"], {
     use run_id <- decode.field(
       "run_id",
-      decode.optional(bounded_string(512, True)),
+      decode.optional(sdk_http_api.bounded_string(512, True)),
     )
     use through <- decode.field("through_input_order", decode.int)
     decode.success(Interrupt(run_id, through))
@@ -1041,7 +636,8 @@ pub fn interrupt(req: request.Request(BitArray)) -> Result(Interrupt, Failure) {
       && interrupt.through_input_order <= 9_007_199_254_740_991
     {
       True -> Ok(interrupt)
-      False -> Error(invalid("input order is outside its allowed range"))
+      False ->
+        Error(sdk_http_api.invalid("input order is outside its allowed range"))
     }
   })
 }
@@ -1084,83 +680,104 @@ pub fn input_intent(input: Input) -> json.Json {
       json.object([
         #("kind", json.string("command")),
         #("command_id", json.string(command)),
-        #("arguments", dynamic_json(arguments)),
+        #("arguments", sdk_http_api.dynamic_json(arguments)),
       ])
     AcpPromptInput(blocks) ->
       json.object([
         #("kind", json.string("acp_prompt")),
-        #("blocks", acp.encode_blocks(blocks, dynamic_json)),
+        #("blocks", acp.encode_blocks(blocks, sdk_http_api.dynamic_json)),
       ])
   }
 }
 
-pub fn scalar_prefix(text: String, limit: Int) -> String {
-  text_scalars.take(text, limit)
-}
-
-pub fn failure(code: String) -> Failure {
+pub fn failure(code: String) -> sdk_http_api.Failure {
   case code {
     "title_generation_in_progress" ->
-      Failure(409, code, "title generation is already running")
+      sdk_http_api.Failure(409, code, "title generation is already running")
     "active_output_unavailable" ->
-      Failure(503, code, "unfinished output is unavailable")
+      sdk_http_api.Failure(503, code, "unfinished output is unavailable")
     "overlay_reattach_required" ->
-      Failure(
+      sdk_http_api.Failure(
         409,
         code,
         "the editor MCP overlay was lost after a restart; resume from the editor to resupply it",
       )
     "overlay_installed_reload_failed" ->
-      Failure(
+      sdk_http_api.Failure(
         409,
         code,
         "the installed editor MCP overlay requires a reload; resume from the editor to retry",
       )
     "attachment_lost" ->
-      Failure(
+      sdk_http_api.Failure(
         409,
         code,
         "this connection no longer holds the session's attachment",
       )
     "creation_conflict" ->
-      Failure(409, code, "an ACP session with this identity has another intent")
-    "image_invalid" -> Failure(400, code, "image payload is invalid")
+      sdk_http_api.Failure(
+        409,
+        code,
+        "an ACP session with this identity has another intent",
+      )
+    "image_invalid" ->
+      sdk_http_api.Failure(400, code, "image payload is invalid")
     "attached file is not valid base64"
     | "attached file must have a plain filename" ->
-      Failure(400, "attachment_invalid", code)
+      sdk_http_api.Failure(400, "attachment_invalid", code)
     "attached files exceed 20 MiB" ->
-      Failure(413, "attachments_too_large", code)
+      sdk_http_api.Failure(413, "attachments_too_large", code)
     "file attachments require a local workspace" ->
-      Failure(400, "attachment_workspace_unsupported", code)
-    "message is empty" -> Failure(400, "message_empty", code)
+      sdk_http_api.Failure(400, "attachment_workspace_unsupported", code)
+    "message is empty" -> sdk_http_api.Failure(400, "message_empty", code)
     "input_not_waiting" ->
-      Failure(
+      sdk_http_api.Failure(
         409,
         code,
         "the session already read this input, or it was cancelled",
       )
     "input_not_editable" ->
-      Failure(409, code, "only a person's typed message can be held or edited")
+      sdk_http_api.Failure(
+        409,
+        code,
+        "only a person's typed message can be held or edited",
+      )
     "configuration_changed" | "family_changed" ->
-      Failure(412, code, "observed configuration or family changed")
+      sdk_http_api.Failure(
+        412,
+        code,
+        "observed configuration or family changed",
+      )
     "daemon is shutting down" ->
-      Failure(503, "daemon_unavailable", "daemon is unavailable")
+      sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
     "admission_interrupted" ->
-      Failure(
+      sdk_http_api.Failure(
         503,
         "daemon_unavailable",
         "the session stopped before its input was admitted; retry the same input id",
       )
     "session_has_children" ->
-      Failure(409, code, "leaf deletion requires a session without children")
+      sdk_http_api.Failure(
+        409,
+        code,
+        "leaf deletion requires a session without children",
+      )
     "context_changed" ->
-      Failure(410, code, "prepared context changed; read a new snapshot")
+      sdk_http_api.Failure(
+        410,
+        code,
+        "prepared context changed; read a new snapshot",
+      )
     "catalog_changed" ->
-      Failure(409, code, "discovery changed; refresh the catalog")
+      sdk_http_api.Failure(409, code, "discovery changed; refresh the catalog")
     "history changed while the summary was written" ->
-      Failure(409, "history_changed", code)
+      sdk_http_api.Failure(409, "history_changed", code)
     "settings_changed" ->
-      Failure(412, code, "provider settings changed during the edit")
+      sdk_http_api.Failure(
+        412,
+        code,
+        "provider settings changed during the edit",
+      )
     "session_busy"
     | "session must be idle to upgrade the kernel"
     | "session must be idle to change workspace"
@@ -1168,67 +785,89 @@ pub fn failure(code: String) -> Failure {
     | "session must be idle to delete"
     | "session must be idle to rewind"
     | "kernel preparation is already in progress" ->
-      Failure(409, "session_busy", code)
+      sdk_http_api.Failure(409, "session_busy", code)
     "pin_move_unpinned" ->
-      Failure(400, code, "only a pinned session can be moved among the pins")
+      sdk_http_api.Failure(
+        400,
+        code,
+        "only a pinned session can be moved among the pins",
+      )
     "pin_target_invalid" ->
-      Failure(409, code, "the session to move before is not pinned")
+      sdk_http_api.Failure(
+        409,
+        code,
+        "the session to move before is not pinned",
+      )
     "candidate_unavailable" ->
-      Failure(409, code, "selected capability is unavailable")
-    "duplicate candidate preference" -> Failure(400, "candidate_conflict", code)
+      sdk_http_api.Failure(409, code, "selected capability is unavailable")
+    "duplicate candidate preference" ->
+      sdk_http_api.Failure(400, "candidate_conflict", code)
     "selection_conflict" ->
-      Failure(400, code, "choose one compaction strategy in a selection patch")
+      sdk_http_api.Failure(
+        400,
+        code,
+        "choose one compaction strategy in a selection patch",
+      )
     "selection_invalid" ->
-      Failure(
+      sdk_http_api.Failure(
         400,
         code,
         "selected extensions have incompatible capabilities or unmet dependencies",
       )
-    "unsupported reasoning effort" -> Failure(400, "effort_invalid", code)
-    "fast mode unavailable: " <> _ -> Failure(400, "fast_unsupported", code)
-    "cannot verify fast mode: " <> _ -> Failure(400, "fast_unknown", code)
+    "unsupported reasoning effort" ->
+      sdk_http_api.Failure(400, "effort_invalid", code)
+    "fast mode unavailable: " <> _ ->
+      sdk_http_api.Failure(400, "fast_unsupported", code)
+    "cannot verify fast mode: " <> _ ->
+      sdk_http_api.Failure(400, "fast_unknown", code)
     "no compaction strategy is enabled"
     | "no conversation history to compact" ->
-      Failure(409, "compaction_unavailable", code)
-    "queue_full" -> Failure(429, code, "the session's inbox is full")
+      sdk_http_api.Failure(409, "compaction_unavailable", code)
+    "queue_full" ->
+      sdk_http_api.Failure(429, code, "the session's inbox is full")
     _ -> {
       let rejection = creation.failure(code)
-      Failure(rejection.status, rejection.code, rejection.detail)
+      sdk_http_api.Failure(rejection.status, rejection.code, rejection.detail)
     }
   }
 }
 
 pub fn answer(
-  outcome: Result(response.Response(mist.ResponseData), Failure),
+  outcome: Result(response.Response(mist.ResponseData), sdk_http_api.Failure),
 ) -> response.Response(mist.ResponseData) {
   case outcome {
     Ok(response) -> response
-    Error(failure) -> fail(failure)
+    Error(failure) -> sdk_http_api.fail(failure)
   }
 }
 
 pub fn json_parameters(
   req: request.Request(a),
   allowed: List(String),
-) -> Result(List(#(String, String)), Failure) {
-  use _ <- result.try(accepts_json(req))
-  parameters(req, allowed)
+) -> Result(List(#(String, String)), sdk_http_api.Failure) {
+  use _ <- result.try(sdk_http_api.accepts_json(req))
+  sdk_http_api.parameters(req, allowed)
 }
 
 pub fn limit_parameter(
   parameters: List(#(String, String)),
   default: Int,
-) -> Result(Int, Failure) {
-  use limit <- result.try(integer_parameter(parameters, "limit", default, 200))
+) -> Result(Int, sdk_http_api.Failure) {
+  use limit <- result.try(sdk_http_api.integer_parameter(
+    parameters,
+    "limit",
+    default,
+    200,
+  ))
   case limit > 0 {
     True -> Ok(limit)
-    False -> Error(invalid("limit must be between 1 and 200"))
+    False -> Error(sdk_http_api.invalid("limit must be between 1 and 200"))
   }
 }
 
-pub fn workspace_failure(failure: location.Failure) -> Failure {
+pub fn workspace_failure(failure: location.Failure) -> sdk_http_api.Failure {
   let rejection = creation.workspace_failure(failure)
-  Failure(rejection.status, rejection.code, rejection.detail)
+  sdk_http_api.Failure(rejection.status, rejection.code, rejection.detail)
 }
 
 pub fn page_binding(
@@ -1248,17 +887,24 @@ pub fn page_cursor(
   req: request.Request(a),
   parameters: List(#(String, String)),
   binding: String,
-) -> Result(Option(String), Failure) {
+) -> Result(Option(String), sdk_http_api.Failure) {
   case list.key_find(parameters, "next") {
     Error(_) -> Ok(None)
     Ok(token) ->
-      page_state(secret, page_binding(req, parameters) <> binding, token)
+      sdk_http_api.page_state(
+        secret,
+        page_binding(req, parameters) <> binding,
+        token,
+      )
       |> result.map(Some)
       |> result.map_error(fn(code) {
         case code {
-          "continuation_expired" -> Failure(410, code, "continuation expired")
+          "continuation_expired" ->
+            sdk_http_api.Failure(410, code, "continuation expired")
           _ ->
-            invalid("continuation does not belong to this resource and query")
+            sdk_http_api.invalid(
+              "continuation does not belong to this resource and query",
+            )
         }
       })
   }
@@ -1270,13 +916,13 @@ pub fn page_offset(
   parameters: List(#(String, String)),
   binding: String,
   initial: Int,
-) -> Result(Int, Failure) {
+) -> Result(Int, sdk_http_api.Failure) {
   use cursor <- result.try(page_cursor(secret, req, parameters, binding))
   case cursor {
     None -> Ok(initial)
     Some(state) ->
       int.parse(state)
-      |> result.map_error(fn(_) { invalid("invalid continuation") })
+      |> result.map_error(fn(_) { sdk_http_api.invalid("invalid continuation") })
   }
 }
 
@@ -1287,7 +933,7 @@ pub fn continuation(
   binding: String,
   state: Int,
 ) -> json.Json {
-  json.string(page_token(
+  json.string(sdk_http_api.page_token(
     secret,
     page_binding(req, parameters) <> binding,
     int.to_string(state),
@@ -1297,16 +943,16 @@ pub fn continuation(
 pub fn boolean_parameter(
   parameters: List(#(String, String)),
   name: String,
-) -> Result(Option(Bool), Failure) {
+) -> Result(Option(Bool), sdk_http_api.Failure) {
   case list.key_find(parameters, name) {
     Error(_) -> Ok(None)
     Ok("true") -> Ok(Some(True))
     Ok("false") -> Ok(Some(False))
-    Ok(_) -> Error(invalid(name <> " must be true or false"))
+    Ok(_) -> Error(sdk_http_api.invalid(name <> " must be true or false"))
   }
 }
 
 /// Translate native admission failures without changing their HTTP meaning.
-pub fn native_failure(value: #(Int, String, String)) -> Failure {
-  Failure(value.0, value.1, value.2)
+pub fn native_failure(value: #(Int, String, String)) -> sdk_http_api.Failure {
+  sdk_http_api.Failure(value.0, value.1, value.2)
 }
