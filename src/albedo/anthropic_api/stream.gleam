@@ -15,9 +15,16 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+type Signature {
+  NoSignature
+  InitialSignature(value: String)
+  SignatureChunks(chunks: List(String))
+}
+
 type Block {
   Text(index: Int, chunks: List(String))
-  Thinking(index: Int, chunks: List(String), signature: Option(String))
+  Thinking(index: Int, chunks: List(String), signature: Signature)
+  Redacted(index: Int, data: String)
   Tool(index: Int, id: String, name: String, chunks: List(String))
 }
 
@@ -34,6 +41,8 @@ type State {
     cost: cost.Reader,
     /// The name this route sends for a tool.
     wire_name: fn(String) -> String,
+    detail_tag: String,
+    native_replay: Bool,
   )
 }
 
@@ -56,8 +65,41 @@ pub fn reducer_with_names(
   reader: cost.Reader,
   wire_name: fn(String) -> String,
 ) -> Reducer {
+  reducer_with_policy(model, tools, reader, wire_name, blocks_detail, False)
+}
+
+/// A route can isolate its native replay details from other Messages providers.
+pub fn reducer_with_details(
+  model: String,
+  tools: List(types.Tool),
+  reader: cost.Reader,
+  detail_tag: String,
+) -> Reducer {
+  reducer_with_policy(model, tools, reader, fn(name) { name }, detail_tag, True)
+}
+
+fn reducer_with_policy(
+  model: String,
+  tools: List(types.Tool),
+  reader: cost.Reader,
+  wire_name: fn(String) -> String,
+  detail_tag: String,
+  native_replay: Bool,
+) -> Reducer {
   stream.wrap(
-    State(model, tools, None, [], None, None, None, reader, wire_name),
+    State(
+      model,
+      tools,
+      None,
+      [],
+      None,
+      None,
+      None,
+      reader,
+      wire_name,
+      detail_tag,
+      native_replay,
+    ),
     step,
     fn(_) { Error(types.UnexpectedEnd) },
   )
@@ -180,8 +222,20 @@ fn start(
   )
   let block = case kind {
     "text" -> Some(Text(index, [field(value, ["content_block", "text"])]))
-    "thinking" ->
-      Some(Thinking(index, [field(value, ["content_block", "thinking"])], None))
+    "thinking" -> {
+      let initial = field(value, ["content_block", "signature"])
+      let signature = case state.native_replay && initial != "" {
+        True -> InitialSignature(initial)
+        False -> NoSignature
+      }
+      Some(Thinking(
+        index,
+        [field(value, ["content_block", "thinking"])],
+        signature,
+      ))
+    }
+    "redacted_thinking" if state.native_replay ->
+      Some(Redacted(index, field(value, ["content_block", "data"])))
     "tool_use" -> {
       let id = field(value, ["content_block", "id"])
       let name = field(value, ["content_block", "name"])
@@ -219,7 +273,8 @@ fn delta(
     "thinking_delta" -> field(value, ["delta", "thinking"])
     _ -> field(value, ["delta", "text"])
   }
-  let #(blocks, events) = update(state.blocks, index, kind, text)
+  let #(blocks, events) =
+    update(state.blocks, index, kind, text, state.native_replay)
   emit(State(..state, blocks: blocks), events)
 }
 
@@ -246,6 +301,7 @@ fn update(
   index: Int,
   kind: String,
   text: String,
+  native_replay: Bool,
 ) -> #(List(Block), List(types.Event)) {
   case blocks {
     [Text(i, chunks), ..rest] if i == index && kind == "text_delta" -> #(
@@ -257,16 +313,23 @@ fn update(
     -> #([Thinking(i, [text, ..chunks], signature), ..rest], [
       types.ThinkingDelta(text),
     ])
-    [Thinking(i, chunks, _), ..rest]
+    [Thinking(i, chunks, signature), ..rest]
       if i == index && kind == "signature_delta"
-    -> #([Thinking(i, chunks, Some(text)), ..rest], [])
+    -> {
+      // The first delta replaces an initial signature. Later deltas accumulate.
+      let signature = case native_replay, signature {
+        True, SignatureChunks(previous) -> SignatureChunks([text, ..previous])
+        _, _ -> SignatureChunks([text])
+      }
+      #([Thinking(i, chunks, signature), ..rest], [])
+    }
     [Tool(i, id, name, chunks), ..rest]
       if i == index && kind == "input_json_delta"
     -> #([Tool(i, id, name, [text, ..chunks]), ..rest], [
       types.ArgumentsDelta(i, name, text),
     ])
     [head, ..rest] -> {
-      let #(rest, events) = update(rest, index, kind, text)
+      let #(rest, events) = update(rest, index, kind, text, native_replay)
       #([head, ..rest], events)
     }
     [] -> #([], [])
@@ -318,7 +381,7 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       Some(
         json.preprocessed_array([
           json.object([
-            #("type", json.string(blocks_detail)),
+            #("type", json.string(state.detail_tag)),
             #("model", json.string(state.model)),
             #("blocks", json.preprocessed_array(native)),
           ]),
@@ -377,15 +440,29 @@ fn native_block(
           #("text", json.string(flat(chunks))),
         ]),
       )
-    Thinking(_, chunks, Some(signature)) ->
+    Thinking(_, _, NoSignature) -> Error(Nil)
+    Thinking(_, chunks, signature) ->
       Ok(
         json.object([
           #("type", json.string("thinking")),
           #("thinking", json.string(flat(chunks))),
-          #("signature", json.string(signature)),
+          #(
+            "signature",
+            json.string(case signature {
+              InitialSignature(value) -> value
+              SignatureChunks(chunks) -> flat(chunks)
+              NoSignature -> ""
+            }),
+          ),
         ]),
       )
-    Thinking(_, _, None) -> Error(Nil)
+    Redacted(_, data) ->
+      Ok(
+        json.object([
+          #("type", json.string("redacted_thinking")),
+          #("data", json.string(data)),
+        ]),
+      )
     Tool(_, id, name, chunks) ->
       Ok(request.tool_use_block(id, wire_name(name), arguments(chunks)))
   }

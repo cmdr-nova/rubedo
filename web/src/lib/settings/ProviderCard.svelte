@@ -53,7 +53,7 @@
     save: (patch: ProviderSettingsPatch) => Promise<boolean>;
     reloadAuth: () => Promise<void>;
     onproblem: (message: string) => void;
-    onsetup: (account: string) => void;
+    onsetup: (account: string, endpoint?: string | null) => void;
   } = $props();
 
   const label = $derived(providerLabel(extension));
@@ -369,7 +369,9 @@
       {#if !setups.length}
         <div class="actions">
           <p class="muted">Signed in, but nothing uses it yet.</p>
-          {#if own[0]}<button class="primary" onclick={() => onsetup(own[0].id)}
+          {#if own[0]}<button
+              class="primary"
+              onclick={() => onsetup(own[0].id, own[0].endpoint)}
               >Choose a model for it</button
             >{/if}
         </div>
@@ -578,7 +580,7 @@
                       placeholder="the extension's own"
                     /></label
                   >{/if}
-                {#if generic(extension)}<label
+                {#if extension === 'openai'}<label
                     ><span>Protocol</span><select
                       bind:value={advanced[name].protocol}
                       ><option value="chat_completions">Chat Completions</option

@@ -33,7 +33,11 @@
     save: (patch: ProviderSettingsPatch) => Promise<boolean>;
     reloadAuth: () => Promise<void>;
     onclose: () => void;
-    preset?: { extension: string; account: string } | null;
+    preset?: {
+      extension: string;
+      account: string;
+      endpoint?: string | null;
+    } | null;
   } = $props();
 
   const options = $derived(connectOptions(providers));
@@ -48,7 +52,7 @@
       const found =
         options.find((item) => item.login === preset.extension) ??
         options.find((item) => item.extension === preset.extension);
-      if (found) flow.preset(found, preset.account);
+      if (found) flow.preset(found, preset.account, preset.endpoint);
     }
   });
 
@@ -180,7 +184,9 @@
         {:else}
           <label
             ><span
-              >API key{flow.option.optional
+              >{flow.option.extension === 'anthropic-api'
+                ? 'Bearer token'
+                : 'API key'}{flow.option.optional
                 ? " (optional: the daemon host's environment can supply one)"
                 : ''}</span
             ><input

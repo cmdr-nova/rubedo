@@ -10,6 +10,7 @@
 
 -export([
     get_body/4,
+    get_body_no_redirect/4,
     get_response/4,
     post_body/6,
     get/4,
@@ -29,6 +30,9 @@ post(Url, Headers, Type, Body, Timeout, Connect) ->
 
 get_body(Url, Headers, Timeout, Connect) ->
     body_response(get(Url, Headers, Timeout, Connect)).
+
+get_body_no_redirect(Url, Headers, Timeout, Connect) ->
+    body_response(request(get, Url, Headers, none, Timeout, Connect, [{autoredirect, false}])).
 
 get_response(Url, Headers, Timeout, Connect) ->
     case get(Url, Headers, Timeout, Connect) of
@@ -53,6 +57,9 @@ body_response({error, Reason}) ->
     {error, iolist_to_binary(io_lib:format("could not reach endpoint: ~p", [Reason]))}.
 
 request(Method, Url, Headers, Body, Timeout, Connect) ->
+    request(Method, Url, Headers, Body, Timeout, Connect, []).
+
+request(Method, Url, Headers, Body, Timeout, Connect, ExtraOptions) ->
     started(),
     UrlText = unicode:characters_to_list(Url),
     FormattedHeaders = [{to_list(K), to_list(V)} || {K, V} <- Headers],
@@ -61,7 +68,7 @@ request(Method, Url, Headers, Body, Timeout, Connect) ->
             none -> {UrlText, FormattedHeaders};
             {Type, Payload} -> {UrlText, FormattedHeaders, to_list(Type), iolist_to_binary(Payload)}
         end,
-    Options = [{timeout, Timeout}, {connect_timeout, Connect} | transport(UrlText)],
+    Options = [{timeout, Timeout}, {connect_timeout, Connect} | ExtraOptions ++ transport(UrlText)],
     case httpc:request(Method, Request, Options, [{body_format, binary}]) of
         {ok, {{_, Status, _}, ResponseHeaders, ResponseBody}} ->
             {ok, {Status, ResponseHeaders, ResponseBody}};

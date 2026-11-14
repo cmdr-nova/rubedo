@@ -495,7 +495,7 @@ pub fn valid_api_key(key: String) -> Bool {
 
 fn valid_endpoint(endpoint: String, extension: String) -> Bool {
   case endpoint {
-    "" -> extension != "openai"
+    "" -> extension != "openai" && extension != "anthropic-api"
     _ -> {
       // uri.parse lowercases the scheme; saved profiles require its original
       // spelling to be http or https, as the previous validator did.

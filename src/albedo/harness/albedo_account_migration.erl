@@ -122,7 +122,8 @@ identify_accounts(Accounts) ->
             <<"anthropic">>,
             <<"google-antigravity">>,
             <<"opencode-go">>,
-            <<"openai">>
+            <<"openai">>,
+            <<"anthropic-api">>
         ]
     ).
 
@@ -137,7 +138,10 @@ identify(Value) ->
 migrate_key({Name, Profile}, {Profiles, Accounts, Secrets}) when is_map(Profile) ->
     Extension = maps:get(<<"extension">>, Profile, <<"openai">>),
     Key = profile_key(Name, Profile, Secrets),
-    case lists:member(Extension, [<<"openai">>, <<"opencode-go">>]) andalso Key =/= <<>> of
+    Supported = lists:member(Extension, [<<"openai">>, <<"opencode-go">>, <<"anthropic-api">>]),
+    EndpointPresent =
+        Extension =/= <<"anthropic-api">> orelse maps:get(<<"baseUrl">>, Profile, <<>>) =/= <<>>,
+    case Supported andalso EndpointPresent andalso Key =/= <<>> of
         true ->
             {Id, NextAccounts} = save_key(
                 Extension, endpoint(Profile, Extension), Key, Name, #{}, Accounts
@@ -166,6 +170,7 @@ endpoint(Profile, Extension) ->
             case Extension of
                 <<"alibaba">> -> ?ALIBABA_URL;
                 <<"opencode-go">> -> ?OPENCODE_URL;
+                <<"anthropic-api">> -> <<>>;
                 _ -> <<"https://api.openai.com/v1">>
             end
     end.

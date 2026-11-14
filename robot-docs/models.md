@@ -47,6 +47,16 @@ separately from the general catalog and applies success and failure expiry
 periods. Consumers must handle a missing or unavailable list. The
 [proxy](proxy.md) uses profile and catalog information when it lists models.
 
+The custom `anthropic-api` provider keeps its own model-list namespace, separate
+from Claude's catalog and credentials. Model metadata still comes from the
+Anthropic catalog.
+
+The custom `anthropic-api` provider lists models from its configured API root's
+`/models` route. The list contains sorted, unique Claude alias IDs, not model
+limits or thinking capabilities; existing catalog metadata supplies those facts.
+The selected alias remains the request's model ID. See
+[custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
+
 OpenAI-compatible lists share
 [`catalog.ids`](../src/albedo/openai_api/catalog.gleam) for sorted, unique IDs.
 Providers retain eligibility, credential precedence, headers, timeouts, and HTTP

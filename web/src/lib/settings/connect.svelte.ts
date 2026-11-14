@@ -78,9 +78,9 @@ export class ConnectFlow {
   }
 
   /** An account signed in but unused: straight to its model. */
-  preset(option: ConnectOption, account: string) {
-    this.#begin();
-    this.option = option;
+  preset(option: ConnectOption, account: string, endpoint?: string | null) {
+    this.choose(option);
+    this.form.endpoint = endpoint ?? this.form.endpoint;
     this.account = account;
     this.toModel();
   }

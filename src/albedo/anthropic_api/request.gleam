@@ -1,5 +1,6 @@
 //// Portable Anthropic Messages bodies with text, images and tool calls.
-//// Thinking is not replayed. Routes own their URL, authentication and headers.
+//// Portable replay omits thinking. Native replay requires an explicit detail tag.
+//// Routes own their URL, authentication and headers.
 
 import albedo/anthropic_api/schema
 import albedo/openai_api/replay
@@ -8,11 +9,13 @@ import albedo/openai_api/types.{
   ToolOutput, User, UserImage,
 }
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/string_tree.{type StringTree}
 
 type Message {
@@ -34,10 +37,29 @@ pub fn encode_body_cached(
   request: Request,
   ttl_seconds: Int,
 ) -> Result(StringTree, Error) {
-  case request.options.cache {
-    True -> encode_with_marks(request, Some(ttl_seconds))
-    False -> encode_with_marks(request, None)
+  encode_with_marks(request, Some(ttl_seconds))
+}
+
+fn encode_with_marks(
+  request: Request,
+  ttl: Option(Int),
+) -> Result(StringTree, Error) {
+  use fields <- result.map(fields(request, ttl, None))
+  let fields = case request.options.effort {
+    Some(effort) -> [
+      #(
+        "thinking",
+        json.object([
+          #("type", json.string("adaptive")),
+          #("display", json.string("summarized")),
+        ]),
+      ),
+      #("output_config", json.object([#("effort", json.string(effort))])),
+      ..fields
+    ]
+    None -> fields
   }
+  json.to_string_tree(json.object(fields))
 }
 
 /// What `encode_body_cached` marks, in the order the body carries them, as the
@@ -72,10 +94,18 @@ pub fn cache_marks(
   list.flatten([tools, shared, system, tail])
 }
 
-fn encode_with_marks(
+/// Standard Messages fields, before a provider adds its thinking policy.
+/// Cache marks require both an enabled cache and a TTL. Native replay requires
+/// the same model and the supplied detail tag; other replay remains portable.
+pub fn fields(
   request: Request,
   ttl: Option(Int),
-) -> Result(StringTree, Error) {
+  detail_tag: Option(String),
+) -> Result(List(#(String, Json)), Error) {
+  let ttl = case request.options.cache {
+    True -> ttl
+    False -> None
+  }
   use <- bool.guard(
     request.model == "",
     Error(InvalidRequest("invalid Anthropic Messages model")),
@@ -89,10 +119,16 @@ fn encode_with_marks(
       mark_last(request.input, fn(input, last) { #(input, last) }),
       [],
       fn(acc, pair) {
-        add(acc, pair.0, case pair.1 {
-          True -> ttl
-          False -> None
-        })
+        add(
+          acc,
+          pair.0,
+          case pair.1 {
+            True -> ttl
+            False -> None
+          },
+          request.model,
+          detail_tag,
+        )
       },
     ),
   )
@@ -138,27 +174,15 @@ fn encode_with_marks(
     Some(types.NamedTool(name)) -> [tool_choice("tool", Some(name)), ..fields]
     _ -> fields
   }
-  let fields = case request.options.effort {
-    Some(effort) -> [
-      #(
-        "thinking",
-        json.object([
-          #("type", json.string("adaptive")),
-          #("display", json.string("summarized")),
-        ]),
-      ),
-      #("output_config", json.object([#("effort", json.string(effort))])),
-      ..fields
-    ]
-    None -> fields
-  }
-  Ok(json.to_string_tree(json.object(fields)))
+  Ok(fields)
 }
 
 fn add(
   acc: List(Message),
   input: Input,
   mark: Option(Int),
+  model: String,
+  detail_tag: Option(String),
 ) -> Result(List(Message), Error) {
   case input {
     User(text) -> Ok(push(acc, "user", [text_block(text, mark)]))
@@ -186,12 +210,15 @@ fn add(
         Error(InvalidRequest("cannot replay output across protocols")),
       )
       use message <- result.try(
-        types.inspect_item(item, replay.message_decoder(detail_decoder()))
+        types.inspect_item(
+          item,
+          replay.message_decoder(detail_decoder(model, detail_tag)),
+        )
         |> result.replace_error(InvalidRequest(
           "replayed assistant message is not portable",
         )),
       )
-      let blocks =
+      let portable =
         list.append(
           case message.text {
             "" -> []
@@ -201,13 +228,100 @@ fn add(
             tool_use_block(call.id, call.name, call.arguments)
           }),
         )
+      let blocks = case message.details {
+        [native] -> {
+          case native_calls_match(native, message.calls, message.text) {
+            True -> list.map(native, types.encode_value)
+            False -> portable
+          }
+        }
+        _ -> portable
+      }
       Ok(push(acc, "assistant", blocks))
     }
   }
 }
 
-fn detail_decoder() -> decode.Decoder(Option(Nil)) {
-  decode.success(None)
+fn detail_decoder(
+  model: String,
+  detail_tag: Option(String),
+) -> decode.Decoder(Option(List(Dynamic))) {
+  case detail_tag {
+    None -> decode.success(None)
+    Some(tag) -> {
+      use kind <- decode.optional_field("type", "", decode.string)
+      use original_model <- decode.optional_field("model", "", decode.string)
+      case kind == tag && original_model == model {
+        True -> {
+          use blocks <- decode.field("blocks", decode.list(decode.dynamic))
+          decode.success(Some(blocks))
+        }
+        False -> decode.success(None)
+      }
+    }
+  }
+}
+
+// Native text and tool blocks must match portable replay after transcript edits.
+fn native_calls_match(
+  blocks: List(Dynamic),
+  calls: List(types.ToolCall),
+  text: String,
+) -> Bool {
+  let decoder = {
+    use kind <- decode.field("type", decode.string)
+    case kind {
+      "tool_use" -> {
+        use id <- decode.field("id", decode.string)
+        use name <- decode.field("name", decode.string)
+        use input <- decode.field("input", decode.dynamic)
+        decode.success(Some(#(id, name, input)))
+      }
+      "thinking" -> {
+        use _ <- decode.field("thinking", decode.string)
+        use signature <- decode.field("signature", decode.string)
+        case signature != "" {
+          True -> decode.success(None)
+          False -> decode.failure(None, "signed thinking block")
+        }
+      }
+      "redacted_thinking" -> {
+        use data <- decode.field("data", decode.string)
+        case data != "" {
+          True -> decode.success(None)
+          False -> decode.failure(None, "redacted thinking data")
+        }
+      }
+      "text" -> {
+        use _ <- decode.field("text", decode.string)
+        decode.success(None)
+      }
+      _ -> decode.failure(None, "native Anthropic block")
+    }
+  }
+  let native = list.try_map(blocks, fn(block) { decode.run(block, decoder) })
+  let portable =
+    list.try_map(calls, fn(call) {
+      use input <- result.map(json.parse(call.arguments, decode.dynamic))
+      #(call.id, call.name, input)
+    })
+  let native_text =
+    blocks
+    |> list.filter_map(fn(block) {
+      decode.run(block, {
+        use kind <- decode.field("type", decode.string)
+        case kind {
+          "text" -> decode.at(["text"], decode.string)
+          _ -> decode.failure("", "text block")
+        }
+      })
+    })
+    |> string.concat
+  case native, portable {
+    Ok(native), Ok(portable) ->
+      option.values(native) == portable && native_text == text
+    _, _ -> False
+  }
 }
 
 /// Adjacent turns of one role merge: Anthropic rejects back-to-back messages

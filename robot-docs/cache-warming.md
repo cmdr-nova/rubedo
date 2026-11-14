@@ -16,6 +16,11 @@ See
 [`warm/extension.gleam`](../src/albedo/harness/extensions/warm/extension.gleam)
 and the [extension architecture](extensions.md).
 
+Custom `anthropic-api` profiles with an explicit thinking effort are not
+eligible for background warming. The one-token ping cannot retain their thinking
+budget. Ordinary turns still use prompt caching. Gateway profiles without an
+explicit effort retain the normal eligibility rules.
+
 Explicit cache marks supply their shortest TTL. Without marks, the first clock
 tier of a matching `Refresh` or `Fixed` entry supplies it. See the
 [TTL table](cache-ttl.md) for matching and layer precedence.

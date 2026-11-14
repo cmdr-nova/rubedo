@@ -18,6 +18,24 @@ pub fn get(
   get_body(url, headers, timeouts.request_ms, timeouts.connect_ms)
 }
 
+/// GET a buffered response without following redirects. Non-2xx statuses remain
+/// responses. Timeouts are milliseconds; transport failures return error strings.
+pub fn get_no_redirect(
+  url: String,
+  headers: List(#(String, String)),
+  timeouts: Timeouts,
+) -> Result(#(Int, BitArray), String) {
+  get_body_no_redirect(url, headers, timeouts.request_ms, timeouts.connect_ms)
+}
+
+@external(erlang, "albedo_http", "get_body_no_redirect")
+fn get_body_no_redirect(
+  url: String,
+  headers: List(#(String, String)),
+  timeout: Int,
+  connect: Int,
+) -> Result(#(Int, BitArray), String)
+
 /// Serialize and POST JSON with application/json content type.
 /// Return status and buffered bytes even on non-2xx responses. Transport and
 /// timeout failures return errors; callers validate status and decode the body.

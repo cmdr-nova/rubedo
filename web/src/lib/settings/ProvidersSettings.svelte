@@ -29,7 +29,11 @@
   let catalogs = $state<Record<string, Model[] | null | undefined>>({});
   let opened = $state<Record<string, boolean>>({});
   let connecting = $state<{
-    preset: { extension: string; account: string } | null;
+    preset: {
+      extension: string;
+      account: string;
+      endpoint?: string | null;
+    } | null;
   } | null>(null);
   let problem = $state('');
   let notice = $state('');
@@ -229,8 +233,8 @@
           {save}
           {reloadAuth}
           onproblem={(text) => (problem = text)}
-          onsetup={(account) => {
-            connecting = { preset: { extension, account } };
+          onsetup={(account, endpoint) => {
+            connecting = { preset: { extension, account, endpoint } };
           }}
         />
       {:else}

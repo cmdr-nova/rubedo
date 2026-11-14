@@ -92,7 +92,10 @@
   "prompt_test.py",
   "worktrees_test.py",
 ]
-"src/albedo/harness/extensions/warm/**" = ["warm_test.py"]
+"src/albedo/harness/extensions/warm/**" = [
+  "warm_test.py",
+  "anthropic_api_test.py",
+]
 "src/albedo/harness/extensions/python/albedo_python.erl" = [
   "python_test.py",
   "kernel_wedge_test.py",
@@ -248,6 +251,7 @@
   "web_search_test.py",
   "key_endpoints_test.py",
 ]
+"src/albedo/harness/extensions/anthropic_api/**" = ["anthropic_api_test.py"]
 "src/albedo/harness/extensions/mistral/**" = [
   "mistral_test.py",
   "key_endpoints_test.py",
@@ -257,16 +261,19 @@
   "accounts_test.py",
 ]
 "src/albedo/harness/sdk/key_accounts.gleam" = [
+  "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_rotation_test.py",
   "fast_mode_test.py",
   "perplexity_test.py",
 ]
 "src/albedo/harness/sdk/albedo_key_accounts.erl" = [
+  "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_rotation_test.py",
 ]
 "src/albedo/harness/albedo_account_migration.erl" = [
+  "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_migration_test.py",
 ]
@@ -284,6 +291,7 @@
 ]
 "robot-docs/mcp.md" = ["mcp_test.py", "mcp_ownership_test.py", "acp_test.py"]
 "src/albedo/anthropic_api/**" = [
+  "anthropic_api_test.py",
   "github_copilot_test.py",
   "output_ceiling_test.py",
   "provider_protocols_test.py",
@@ -326,6 +334,7 @@
   "prompt_test.py",
 ]
 "src/albedo/harness/sdk/albedo_http.erl" = [
+  "anthropic_api_test.py",
   "antigravity_test.py",
   "integration_test.py",
   "context_test.py",
@@ -353,6 +362,7 @@
   "kernel_swap_wakes_test.py",
 ]
 "src/albedo/harness/sdk/http.gleam" = [
+  "anthropic_api_test.py",
   "mcp_http_test.py",
   "antigravity_test.py",
   "github_copilot_test.py",
@@ -387,6 +397,7 @@
   "bedrock_effort_catalog_test.py",
 ]
 "src/albedo/harness/sdk/profiles.gleam" = [
+  "anthropic_api_test.py",
   "settings_test.py",
   "profile_rename_test.py",
   "provider_protocols_test.py",

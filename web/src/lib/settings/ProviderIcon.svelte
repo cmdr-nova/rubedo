@@ -36,6 +36,7 @@
     'opencode-go': 'opencode',
     'opencode-zen': 'opencode',
     openai: 'compatible',
+    'anthropic-api': 'claude',
   };
   const byOption: Record<string, string> = {
     anthropic: 'claude',

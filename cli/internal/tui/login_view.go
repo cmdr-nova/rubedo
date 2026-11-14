@@ -196,6 +196,9 @@ func (m LoginModel) question() (string, []string) {
 		}
 		return "API base URL", nil
 	case StepAPIKey:
+		if m.Draft.Extension == "anthropic-api" {
+			return "bearer token", []string{"the daemon keeps the token in creds.json, not in config.json"}
+		}
 		return "API key", []string{"the daemon keeps a key in creds.json, not in config.json"}
 	case StepProject:
 		return "Google Cloud project ID", nil

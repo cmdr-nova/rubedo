@@ -441,7 +441,7 @@ func (m *LoginModel) chooseAccount(account daemon.Account) tea.Cmd {
 }
 
 func providerProtocol(provider string) string {
-	if provider == "claude" || provider == "antigravity" || provider == "opencode-go" || provider == "opencode-zen" || provider == "mistral" {
+	if provider == "anthropic-api" || provider == "claude" || provider == "antigravity" || provider == "opencode-go" || provider == "opencode-zen" || provider == "mistral" {
 		return "chat_completions"
 	}
 	return "responses"

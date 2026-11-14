@@ -13,13 +13,16 @@
 //// says whether the cache was still there.
 
 import albedo/clock
+
 import albedo/daemon/store
 import albedo/harness/cache_ttl
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/worker
 import albedo/openai_api/types
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/float
@@ -258,6 +261,18 @@ fn min_cached_tokens() -> Int {
 /// The plan for one call, from the cache-table entry of the provider its
 /// profile resolves to.
 fn plan_for(call: extension.SentCall) -> Option(Plan) {
+  // Tiny pings cannot retain a gateway thinking budget. Ordinary turns still cache.
+  use <- bool.guard(
+    case call.request.options.effort {
+      None -> False
+      Some(_) ->
+        case configuration.named(settings.home(), call.profile) {
+          Ok(profile) -> profile.extension == "anthropic-api"
+          Error(_) -> False
+        }
+    },
+    None,
+  )
   plan(
     call,
     cache_ttl.for_call(call.profile, call.endpoint, call.request.model),

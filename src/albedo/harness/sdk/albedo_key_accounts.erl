@@ -24,6 +24,7 @@
 providers() ->
     [
         <<"openai">>,
+        <<"anthropic-api">>,
         <<"opencode-go">>,
         <<"perplexity">>,
         <<"mistral">>,

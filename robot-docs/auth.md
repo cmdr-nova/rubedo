@@ -20,6 +20,34 @@ migration to fail rather than overwrite it. The module merges saved profile keys
 into configuration on read. A nonempty key still in `config.json` takes
 precedence.
 
+## Custom Anthropic gateways
+
+The
+[`anthropic-api` extension](../src/albedo/harness/extensions/anthropic_api/extension.gleam)
+uses bearer-token key accounts for custom Anthropic Messages gateways. It
+follows the OpenAI-compatible provider's profile selection and rotation rules.
+It does not use Claude Code OAuth, Claude Code identity headers, or the
+Anthropic Files API. The `claude` extension still owns Claude subscriptions and
+direct Console API keys.
+
+The endpoint is the API root that precedes `/messages`. Include `/v1` when the
+gateway requires it. Model discovery uses the same root followed by `/models`,
+as with OpenAI-compatible providers. Store the token as an `anthropic-api` key
+account through the login flow. This provider does not refresh gateway tokens.
+
+Discovery resolves credentials against the configured endpoint and does not
+follow HTTP redirects. The catalog keeps Claude aliases and sends the selected
+alias unchanged. It never sends the gateway token as `x-api-key`.
+
+The provider reuses the Anthropic Messages codecs and shared request transport.
+Its replay preserves signed thinking only for its own matching model details.
+Other provider or model details use portable replay instead. Budgeted thinking
+rejects forced tool choices (`any` or a named tool) before transport; use
+automatic selection or no tools. Adaptive thinking retains its own tool-choice
+behavior. See [cache warming](cache-warming.md) for background eligibility,
+[model lists](models.md#model-lists), and
+[provider requests](provider-requests.md).
+
 ## Accounts
 
 [`albedo_auth_accounts`](../src/albedo/harness/sdk/albedo_auth_accounts.erl)
@@ -36,12 +64,12 @@ endpoint produce `key_exists`. Conflicting identity content produces `conflict`.
 ## Typed key accounts
 
 [`key_accounts.gleam`](../src/albedo/harness/sdk/key_accounts.gleam) selects
-profile-bound key accounts for OpenAI, Perplexity, and Mistral model requests.
-`Profile` supplies the home, credential store, and profile name. `select`
-returns an opaque `Account` snapshot with its identity, original endpoint, key,
-and label. Keep that snapshot beside the request client and pass it to
-`mark_limited` after a limit response. Do not rediscover the attempted account
-by its secret.
+profile-bound key accounts for OpenAI, Anthropic-compatible, Perplexity, and
+Mistral model requests. `Profile` supplies the home, credential store, and
+profile name. `select` returns an opaque `Account` snapshot with its identity,
+original endpoint, key, and label. Keep that snapshot beside the request client
+and pass it to `mark_limited` after a limit response. Do not rediscover the
+attempted account by its secret.
 
 `key_accounts.pool` pairs each account with its client; `upstream` retains that
 account's served label. Providers supply selection, client construction, and

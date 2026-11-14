@@ -59,6 +59,17 @@ func init() {
 			m.askAPIKey()
 			m.Error = "Enter an API key without spaces or control characters."
 		})},
+		shotState{"anthropic-gateway-row", loginShot(func(m *LoginModel) { focusLoginRow(m, "add-anthropic-api") })},
+		shotState{"anthropic-gateway-endpoint", loginShot(func(m *LoginModel) {
+			p, _ := customProviderByID("add-anthropic-api")
+			m.Draft, m.Name = p.draft(), p.DefaultName
+			m.askEndpoint()
+		})},
+		shotState{"anthropic-gateway-token", loginShot(func(m *LoginModel) {
+			p, _ := customProviderByID("add-anthropic-api")
+			m.Draft, m.Name = p.draft(), p.DefaultName
+			m.askAPIKey()
+		}, typedKeys("gateway-secret-token")...)},
 		shotState{"base-url", loginShot(func(m *LoginModel) { m.Name = "work"; m.askEndpoint() })},
 		shotState{"project", loginShot(func(m *LoginModel) {
 			m.Draft.Extension = "vertex"

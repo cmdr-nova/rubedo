@@ -1,4 +1,5 @@
 import albedo/harness/extensions/agents/extension as agents
+import albedo/harness/extensions/anthropic_api/extension as anthropic_api
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/artifacts/extension as artifacts
 import albedo/harness/extensions/bedrock/extension as bedrock
@@ -94,6 +95,7 @@ pub fn declared() -> Config {
       opencode_zen.extension(),
       github_copilot.extension(),
       bedrock.extension(),
+      anthropic_api.extension(),
       claude.extension(),
       vertex.extension(),
       // Ahead of models.dev: its `perplexity-agent` namespace lists a staler
@@ -140,7 +142,7 @@ pub fn declared() -> Config {
       "antigravity", "opencode-go", "opencode-zen", "bedrock", "claude",
       "vertex", "rolling", "snapcompact-memory", "lcm-memory", "notes", "remote",
       "browser", "warm", "exa", "perplexity", "mistral", "github-copilot",
-      "web-search", "editor-mcp",
+      "web-search", "editor-mcp", "anthropic-api",
     ],
   )
 }

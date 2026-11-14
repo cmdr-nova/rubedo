@@ -33,6 +33,7 @@ const labels: Record<string, string> = {
   codex: 'ChatGPT',
   antigravity: 'Gemini',
   openai: 'OpenAI-compatible',
+  'anthropic-api': 'Anthropic-compatible',
   'opencode-go': 'OpenCode Go',
   'opencode-zen': 'OpenCode Zen',
   mistral: 'Mistral',
@@ -52,15 +53,26 @@ const signInProtocol: Record<string, 'responses' | 'chat_completions'> = {
 /** Extensions whose API keys are saved as accounts rather than on the profile. */
 export const keyAccountExtensions = new Set([
   'openai',
+  'anthropic-api',
   'opencode-go',
   'perplexity',
   'mistral',
 ]);
 
 /** Generic extensions always show their setups by name: each is a different service. */
-export const generic = (extension: string) => extension === 'openai';
+export const generic = (extension: string) =>
+  extension === 'openai' || extension === 'anthropic-api';
 
 const keyForms: ConnectOption[] = [
+  {
+    id: 'anthropic-api',
+    label: 'Anthropic-compatible',
+    detail: 'any endpoint, with your own bearer token',
+    extension: 'anthropic-api',
+    name: 'anthropic-api',
+    endpoint: 'https://api.anthropic.com/v1',
+    protocol: 'chat_completions',
+  },
   {
     id: 'anthropic',
     label: 'Anthropic API',

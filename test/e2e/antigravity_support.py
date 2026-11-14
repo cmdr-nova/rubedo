@@ -24,9 +24,10 @@ GUARD = Path(__file__).with_name("albedo_antigravity_offline.erl")
 # No inets entry point in the private build can contact a provider. Retain
 # the production exports so an added front door fails fixture setup.
 HTTP_STUB = """-module(albedo_http).
--export([get_response/4, get_body/4, post_body/6, get/4, post/6, request/6, request_sdk/6, fetch/4, failure/3, locations/2]).
+-export([get_response/4, get_body/4, get_body_no_redirect/4, post_body/6, get/4, post/6, request/6, request_sdk/6, fetch/4, failure/3, locations/2]).
 get_response(_, _, _, _) -> {error, <<"offline fixture">>}.
 get_body(_, _, _, _) -> {error, <<"offline fixture">>}.
+get_body_no_redirect(_, _, _, _) -> {error, <<"offline fixture">>}.
 post_body(_, _, _, _, _, _) -> {error, <<"offline fixture">>}.
 get(U, H, T, C) -> request(get, U, H, none, T, C).
 post(U, H, K, B, T, C) -> request(post, U, H, {K, B}, T, C).
