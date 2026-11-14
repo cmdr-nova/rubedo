@@ -9,6 +9,7 @@ import albedo/daemon/settings
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/oauth
@@ -263,7 +264,7 @@ pub fn keys(
     )
     let #(provider, endpoint, api_key, label) = submitted
     use value <- result.try(
-      oauth.put_key(config.home, provider, id, endpoint, api_key, label)
+      auth_accounts.put_key(config.home, provider, id, endpoint, api_key, label)
       |> result.map_error(http_api.native_failure),
     )
     Ok(sdk_http_api.raw(
@@ -288,7 +289,7 @@ pub fn auth(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use value <- result.try(
-      oauth.auth_snapshot(
+      auth_accounts.auth_snapshot(
         config.home,
         runtime.logins(host),
         runtime.key_environment(host),
@@ -474,7 +475,7 @@ pub fn account(
         registry.host(registry) |> result.map_error(http_api.failure),
       )
       use value <- result.try(
-        oauth.rename_account(
+        auth_accounts.rename_account(
           config.home,
           runtime.logins(host),
           id,
@@ -492,7 +493,7 @@ pub fn account(
         registry.host(registry) |> result.map_error(http_api.failure),
       )
       use _ <- result.try(
-        oauth.remove_account(
+        auth_accounts.remove_account(
           config.home,
           runtime.logins(host),
           id,

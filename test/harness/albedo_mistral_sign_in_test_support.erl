@@ -179,7 +179,7 @@ cancellation() ->
                 {'DOWN', Monitor, process, Worker, _} -> ok
             after 5000 -> error(worker_survived)
             end,
-            [] = albedo_auth_accounts:accounts(Home, Login),
+            [] = 'albedo@harness@sdk@auth_accounts':accounts(Home, Login),
             [{<<"POST">>, <<"/api/vibe/sign-in">>, _}] = requests(Server),
             nil
         after

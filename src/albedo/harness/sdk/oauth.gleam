@@ -1,12 +1,11 @@
 //// Browser OAuth sign-ins that the daemon runs for every client. An extension
 //// describes its provider here. The sign-in service in `oauth_flows` owns the
 //// callback listener, the race with a pasted code, and sign-in commits.
-//// `albedo_auth_accounts` owns account storage and public descriptors.
+//// `auth_accounts` owns account storage and public descriptors.
 
 import albedo/clock
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/device_flow
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -256,67 +255,6 @@ fn limited(credential: Dynamic, now_ms: Int) -> Bool {
 pub fn local_time(ms: Int) -> String {
   accounts.local_time(ms)
 }
-
-/// Change a saved account's label by public ID under the settings lock.
-/// Environment accounts cannot be renamed. Return the public account as JSON
-/// or `#(HTTP status, code, message)` on failure.
-@external(erlang, "albedo_auth_accounts", "rename_account")
-pub fn rename_account(
-  home: String,
-  logins: List(Login),
-  id: String,
-  label: String,
-  keys: KeyEnvironment,
-) -> Result(String, #(Int, String, String))
-
-/// Create an identified key account for a supported key provider. `id` must
-/// be a UUIDv7, and the key and endpoint must pass profile validation.
-/// Return `#(created, public_account_json)` or `#(HTTP status, code, message)`.
-/// An existing identity must match the original submitted intent.
-@external(erlang, "albedo_auth_accounts", "put_key")
-pub fn put_key(
-  home: String,
-  provider: String,
-  id: String,
-  endpoint: String,
-  key: String,
-  label: String,
-) -> Result(#(Bool, String), #(Int, String, String))
-
-/// Read the public authentication resource as serialized JSON under the
-/// settings lock. Login declarations supply provider descriptors, and `keys`
-/// names the environment key accounts. Errors are `#(HTTP status, code, message)`.
-@external(erlang, "albedo_auth_accounts", "auth_snapshot")
-pub fn auth_snapshot(
-  home: String,
-  logins: List(Login),
-  keys: KeyEnvironment,
-) -> Result(String, #(Int, String, String))
-
-/// Every account `GET /auth` describes, with its Google project and
-/// per-meter limit marks. Secret values are never part of it.
-@external(erlang, "albedo_auth_accounts", "account_overview")
-pub fn account_overview(
-  home: String,
-  logins: List(Login),
-  keys: KeyEnvironment,
-) -> Result(json.Json, String)
-
-/// Remove a saved account by public ID under the settings lock.
-/// Return `#(HTTP status, code, message)` when it cannot be removed.
-@external(erlang, "albedo_auth_accounts", "remove_account")
-pub fn remove_account(
-  home: String,
-  logins: List(Login),
-  id: String,
-  keys: KeyEnvironment,
-) -> Result(Nil, #(Int, String, String))
-
-/// Project saved credentials through this login's account descriptor callback.
-/// An unreadable or missing store returns an empty list. The callback must
-/// return public metadata and must not expose secrets.
-@external(erlang, "albedo_auth_accounts", "accounts")
-pub fn accounts(home: String, login: Login) -> List(Account)
 
 /// Append a question mark and URL-encoded query fields to `base`.
 /// Pass a base URL without an existing query string.

@@ -1,0 +1,837 @@
+//// Provider accounts as the /auth API describes and edits them. The settings
+//// store owns persistence. No secret value leaves this module: projections
+//// carry public identities, labels, endpoints and limit times.
+////
+//// Projections are native JSON objects encoded by the native JSON codec, so
+//// the wire bytes match the stored terms field for field.
+
+import albedo/harness/sdk/credential_store.{type Object}
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/http_api
+import albedo/harness/sdk/key_accounts
+import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/oauth.{type Account, type Login}
+import albedo/harness/sdk/profiles
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings_store
+import albedo/text_scalars
+import gleam/crypto
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
+
+/// An HTTP status, error code, and message.
+pub type Failure =
+  #(Int, String, String)
+
+const storage_unavailable = #(
+  503,
+  "auth_unavailable",
+  "Provider account storage is unavailable.",
+)
+
+const sign_in_unavailable = #(
+  503,
+  "auth_unavailable",
+  "Provider sign-in storage is unavailable.",
+)
+
+/// Project saved credentials through this login's account descriptor callback.
+/// An unreadable or missing store returns an empty list. The callback must
+/// return public metadata and must not expose secrets.
+pub fn accounts(home: String, login: Login) -> List(Account) {
+  case credential_store.accounts(home) {
+    Ok(data) ->
+      credential_store.values(data, login.store)
+      |> list.map(fn(value) { login.account(dyn(value)) })
+    Error(_) -> []
+  }
+}
+
+/// Merge a signed-in account into `creds` without writing. The caller commits
+/// it with the login. A credential with the same provider identity replaces
+/// the saved one and keeps its public ID. Returns the public ID and the next
+/// creds.json document.
+pub fn signed_in(
+  creds: Dynamic,
+  store: String,
+  credential: Dynamic,
+  account: fn(Dynamic) -> Account,
+  raw_id: String,
+  provider: String,
+) -> #(String, Dynamic) {
+  let assert Ok(creds) = credential_store.object(creds)
+  let saved = settings_store.object("accounts", creds)
+  let values = credential_store.values(saved, store)
+  let matches = fn(value: Object) { account(dyn(value)).id == raw_id }
+  let public_id = case list.find(values, matches) {
+    Ok(previous) -> existing_id(previous)
+    Error(_) -> token()
+  }
+  let described = account(credential)
+  let assert Ok(credential) = credential_store.object(credential)
+  let credential =
+    credential
+    |> dict.insert("_albedo_account_id", dyn(public_id))
+    |> dict.insert(
+      "_albedo_account_meta",
+      object([
+        #("provider", dyn(provider)),
+        #("label", dyn(text_scalars.take(described.label, 256))),
+        #("detail", dyn(text_scalars.take(described.detail, 4096))),
+      ]),
+    )
+  let next = case list.any(values, matches) {
+    False -> list.append(values, [credential])
+    True ->
+      list.map(values, fn(value) {
+        case matches(value) {
+          True -> credential
+          False -> value
+        }
+      })
+  }
+  #(
+    public_id,
+    dyn(dict.insert(
+      creds,
+      "accounts",
+      dyn(credential_store.put_values(saved, store, next)),
+    )),
+  )
+}
+
+fn existing_id(value: Object) -> String {
+  case dict.get(value, "_albedo_account_id") {
+    Ok(id) -> {
+      let assert Ok(id) = decode.run(id, decode.string)
+      id
+    }
+    Error(_) -> token()
+  }
+}
+
+/// Change a saved account's label by public ID under the settings lock.
+/// Environment accounts cannot be renamed. Return the public account as JSON
+/// or `#(HTTP status, code, message)` on failure.
+pub fn rename_account(
+  home: String,
+  logins: List(Login),
+  id: String,
+  label: String,
+  keys: KeyEnvironment,
+) -> Result(String, Failure) {
+  use <- locked(home)
+  let selected =
+    account_projection(home, logins, keys)
+    |> list.filter(has_id(_, id))
+  use <- ensure(selected != [], #(
+    404,
+    "account_unknown",
+    "Unknown provider account.",
+  ))
+  use <- ensure(
+    list.all(selected, fn(account) { field(account, "source") == dyn("saved") }),
+    #(409, "account_external", "Environment accounts cannot be changed."),
+  )
+  let size = string.byte_size(label)
+  use <- ensure(size > 0 && size <= 256, #(
+    400,
+    "invalid_request",
+    "label is required.",
+  ))
+  let creds = settings_store.read(home, "creds.json")
+  let stored = settings_store.object("accounts", creds)
+  let updated =
+    list.fold(dict.keys(stored), stored, fn(saved, store) {
+      credential_store.values(saved, store)
+      |> list.map(fn(value) {
+        case field(value, "_albedo_account_id") == dyn(id) {
+          True -> dict.insert(value, "label", dyn(label))
+          False -> value
+        }
+      })
+      |> credential_store.put_values(saved, store, _)
+    })
+  commit_creds(home, creds, updated)
+  let assert [public, ..] =
+    account_projection(home, logins, keys)
+    |> list.filter(has_id(_, id))
+  Ok(encode(dyn(public)))
+}
+
+/// Create an identified key account for a supported key provider. `id` must
+/// be a UUIDv7, and the key and endpoint must pass profile validation.
+/// Return `#(created, public_account_json)` or `#(HTTP status, code, message)`.
+/// An existing identity must match the original submitted intent.
+pub fn put_key(
+  home: String,
+  provider: String,
+  id: String,
+  endpoint: String,
+  key: String,
+  label: String,
+) -> Result(#(Bool, String), Failure) {
+  use <- locked(home)
+  use <- ensure(list.contains(key_accounts.providers(), provider), #(
+    400,
+    "provider_unknown",
+    "Key accounts require a key provider.",
+  ))
+  use <- ensure(uuid_v7(id), #(
+    400,
+    "identity_invalid",
+    "Account identity must be a UUIDv7.",
+  ))
+  let key_size = string.byte_size(key)
+  use <- ensure(key_size > 0 && key_size <= 16_384, #(
+    400,
+    "invalid_request",
+    "api_key is required.",
+  ))
+  use <- ensure(endpoint != "", #(
+    400,
+    "invalid_request",
+    "endpoint is required.",
+  ))
+  use <- ensure(
+    string.byte_size(endpoint) <= 4096 && profiles.valid_key_endpoint(endpoint),
+    #(
+      400,
+      "invalid_request",
+      "Invalid endpoint: use an http or https URL with a host, and no credentials, query or fragment.",
+    ),
+  )
+  use <- ensure(profiles.valid_api_key(key), #(
+    400,
+    "invalid_request",
+    "Invalid API key: it must not contain spaces or control characters.",
+  ))
+  let label = case label {
+    "" -> rotation.key_label(key)
+    _ -> label
+  }
+  let label_size = string.byte_size(label)
+  use <- ensure(label_size > 0 && label_size <= 256, #(
+    400,
+    "invalid_request",
+    "label must contain 1 to 256 bytes.",
+  ))
+  let creds = settings_store.read(home, "creds.json")
+  let saved = settings_store.object("accounts", creds)
+  let value =
+    dict.from_list([
+      #("type", dyn("key")),
+      #("apiKey", dyn(key)),
+      #("endpoint", dyn(endpoint)),
+      #("label", dyn(label)),
+      #("_albedo_account_id", dyn(id)),
+    ])
+  let identified =
+    dict.keys(saved)
+    |> list.flat_map(fn(store) {
+      credential_store.values(saved, store)
+      |> list.filter(fn(value) { field(value, "_albedo_account_id") == dyn(id) })
+      |> list.map(fn(value) { #(store, value) })
+    })
+  let conflict = #(409, "conflict", "Account identity has different content.")
+  use created <- result.try(case identified {
+    [] -> {
+      let existing =
+        credential_store.values(saved, provider)
+        |> list.filter(fn(value) {
+          field(value, "type") == dyn("key")
+          && field(value, "apiKey") == dyn(key)
+          && field(value, "endpoint") == dyn(endpoint)
+        })
+      case existing {
+        [previous, ..] -> {
+          let assert Ok(previous_id) =
+            credential_store.text(previous, "_albedo_account_id")
+          Error(#(
+            409,
+            "key_exists",
+            "Key already exists as account " <> previous_id <> ".",
+          ))
+        }
+        [] -> {
+          credential_store.values(saved, provider)
+          |> list.append([value])
+          |> credential_store.put_values(saved, provider, _)
+          |> commit_creds(home, creds, _)
+          Ok(True)
+        }
+      }
+    }
+    [#(store, previous)] if store == provider ->
+      case dict.take(previous, dict.keys(value)) == value {
+        True -> Ok(False)
+        False -> Error(conflict)
+      }
+    _ -> Error(conflict)
+  })
+  let config = settings_store.read(home, "config.json")
+  let saved_profiles =
+    dict.get(config, "providers") |> result.unwrap(dyn(empty()))
+  let assert [public] =
+    key_projection(
+      provider,
+      settings_store.object("accounts", settings_store.read(home, "creds.json")),
+      saved_profiles,
+    )
+    |> list.filter(has_id(_, id))
+  Ok(#(created, encode(dyn(public))))
+}
+
+/// Whether `id` is a lowercase UUIDv7 in its canonical form. A single
+/// trailing newline is accepted, as the anchored pattern this replaces did.
+fn uuid_v7(id: String) -> Bool {
+  case <<id:utf8>> {
+    <<body:bytes-size(36), 10>> -> uuid_layout(body, 0)
+    bytes -> uuid_layout(bytes, 0)
+  }
+}
+
+fn uuid_layout(bytes: BitArray, index: Int) -> Bool {
+  case bytes {
+    <<>> -> index == 36
+    <<byte, rest:bytes>> -> {
+      let valid = case index {
+        8 | 13 | 18 | 23 -> byte == 0x2D
+        14 -> byte == 0x37
+        19 -> byte == 0x38 || byte == 0x39 || byte == 0x61 || byte == 0x62
+        _ ->
+          { byte >= 0x30 && byte <= 0x39 } || { byte >= 0x61 && byte <= 0x66 }
+      }
+      valid && uuid_layout(rest, index + 1)
+    }
+    _ -> False
+  }
+}
+
+/// Read the public authentication resource as serialized JSON under the
+/// settings lock. Login declarations supply provider descriptors, and `keys`
+/// names the environment key accounts. Errors are `#(HTTP status, code, message)`.
+pub fn auth_snapshot(
+  home: String,
+  logins: List(Login),
+  keys: KeyEnvironment,
+) -> Result(String, Failure) {
+  use <- locked(home)
+  let providers =
+    list.map(logins, fn(login) {
+      object([
+        #("id", dyn(login.provider)),
+        #("label", dyn(login.label)),
+        #("detail", dyn(login.detail)),
+        #("kind", dyn(kind(login))),
+        #(
+          "flows",
+          dyn(case login.callback {
+            oauth.Device(_) -> ["browser"]
+            _ -> ["browser", "manual"]
+          }),
+        ),
+        #("fields", dyn([])),
+        #("terms", terms(login)),
+      ])
+    })
+  Ok(
+    encode(
+      object([
+        #("providers", dyn(providers)),
+        #("accounts", dyn(account_projection(home, logins, keys))),
+      ]),
+    ),
+  )
+}
+
+fn kind(login: Login) -> String {
+  case login.kind {
+    oauth.Model -> "model"
+    oauth.Service -> "service"
+  }
+}
+
+fn terms(login: Login) -> Dynamic {
+  case login.terms {
+    None -> credential_store.null()
+    Some(oauth.Terms(about, headline, paragraphs)) ->
+      object([
+        #("id", dyn("terms:" <> login.provider)),
+        #("about", dyn(about)),
+        #("headline", dyn(headline)),
+        #("paragraphs", dyn(paragraphs)),
+      ])
+  }
+}
+
+/// Every account `GET /auth` describes, with its Google project and
+/// per-meter limit marks. Secret values are never part of it.
+pub fn account_overview(
+  home: String,
+  logins: List(Login),
+  keys: KeyEnvironment,
+) -> Result(json.Json, String) {
+  let result = {
+    use <- locked(home)
+    let projected = account_projection(home, logins, keys)
+    let stored =
+      settings_store.object("accounts", settings_store.read(home, "creds.json"))
+    let credentials =
+      dict.keys(stored)
+      |> list.flat_map(credential_store.values(stored, _))
+      |> list.filter_map(fn(credential) {
+        dict.get(credential, "_albedo_account_id")
+        |> result.map(fn(id) { #(id, credential) })
+      })
+      |> dict.from_list
+    Ok(
+      list.map(projected, fn(account) {
+        let credential =
+          dict.get(credentials, field(account, "id"))
+          |> result.unwrap(dict.new())
+        dyn(overview(account, credential))
+      })
+      |> dyn
+      |> json_encode
+      |> unsafe_json,
+    )
+  }
+  result.map_error(result, fn(failure) { failure.2 })
+}
+
+fn overview(account: Object, credential: Object) -> Object {
+  let meters =
+    dict.get(credential, "limitedMeters")
+    |> result.try(credential_store.object)
+    |> result.unwrap(dict.new())
+  let project = case credential_store.text(credential, "projectId") {
+    Ok(project) if project != "" -> dyn(project)
+    _ -> credential_store.null()
+  }
+  let limited =
+    dict.to_list(meters)
+    |> list.filter_map(fn(entry) {
+      case decode.run(entry.1, decode.int) {
+        Ok(until) if until > 0 -> Ok(#(entry.0, dyn(http_api.timestamp(until))))
+        _ -> Error(Nil)
+      }
+    })
+  account
+  |> dict.insert("project", project)
+  |> dict.insert("limited_meters", object(limited))
+}
+
+/// The saved accounts and then the environment key accounts. The caller holds
+/// the settings lock. Missing account metadata may be persisted.
+pub fn account_projection(
+  home: String,
+  logins: List(Login),
+  keys: KeyEnvironment,
+) -> List(Object) {
+  let #(saved, saved_profiles) = saved_projection(home, logins)
+  list.append(saved, env_key_projection(home, saved_profiles, keys))
+}
+
+/// The saved accounts alone, for a caller that never names an environment
+/// account, such as a sign-in listing the accounts it created. The caller
+/// holds the settings lock.
+pub fn saved_accounts(home: String, logins: List(Login)) -> List(Dynamic) {
+  saved_projection(home, logins).0 |> list.map(dyn)
+}
+
+fn saved_projection(
+  home: String,
+  logins: List(Login),
+) -> #(List(Object), Dynamic) {
+  let creds = settings_store.read(home, "creds.json")
+  let saved = settings_store.object("accounts", creds)
+  let config = settings_store.read(home, "config.json")
+  let saved_profiles =
+    dict.get(config, "providers") |> result.unwrap(dyn(empty()))
+  let updated =
+    list.fold(logins, saved, fn(accounts, login) {
+      credential_store.values(accounts, login.store)
+      |> list.map(fn(value) {
+        case field(value, "type") == dyn("key") {
+          True -> value
+          False -> {
+            let described = login.account(dyn(value))
+            let fresh = token()
+            value
+            |> dict.insert(
+              "_albedo_account_id",
+              dict.get(value, "_albedo_account_id")
+                |> result.unwrap(dyn(fresh)),
+            )
+            |> dict.insert(
+              "_albedo_account_meta",
+              object([
+                #("provider", dyn(login.provider)),
+                #("label", dyn(text_scalars.take(described.label, 256))),
+                #("detail", dyn(text_scalars.take(described.detail, 4096))),
+                #("kind", dyn(kind(login))),
+              ]),
+            )
+          }
+        }
+      })
+      |> credential_store.put_values(accounts, login.store, _)
+    })
+  case updated == saved {
+    True -> Nil
+    False -> commit_creds(home, creds, updated)
+  }
+  let oauth_accounts =
+    dict.keys(updated)
+    |> list.sort(string.compare)
+    |> list.flat_map(fn(store) {
+      credential_store.values(updated, store)
+      |> list.filter_map(fn(credential) {
+        case field(credential, "type") == dyn("key") {
+          True -> Error(Nil)
+          False ->
+            case
+              dict.get(credential, "_albedo_account_id"),
+              dict.get(credential, "_albedo_account_meta")
+            {
+              Ok(id), Ok(meta) -> {
+                let assert Ok(meta) = credential_store.object(meta)
+                let assert Ok(meta_label) = dict.get(meta, "label")
+                let label =
+                  dict.get(credential, "label") |> result.unwrap(meta_label)
+                Ok(
+                  meta
+                  |> dict.insert("id", id)
+                  |> dict.insert("label", label)
+                  |> dict.insert("source", dyn("saved"))
+                  |> dict.insert("endpoint", credential_store.null())
+                  |> dict.insert("limited_until", limited_until(credential))
+                  |> dict.insert(
+                    "selected_by_profiles",
+                    dyn(selected_profiles(saved_profiles, id)),
+                  )
+                  |> dict.insert(
+                    "rotated_by_profiles",
+                    dyn(rotated_profiles(saved_profiles, id)),
+                  ),
+                )
+              }
+              _, _ -> Error(Nil)
+            }
+        }
+      })
+    })
+  let key_accounts =
+    list.flat_map(key_accounts.providers(), fn(store) {
+      key_projection(store, updated, saved_profiles)
+    })
+  #(list.append(oauth_accounts, key_accounts), saved_profiles)
+}
+
+fn env_key_projection(
+  home: String,
+  saved_profiles: Dynamic,
+  keys: KeyEnvironment,
+) -> List(Object) {
+  let providers = key_accounts.providers()
+  profile_entries(saved_profiles)
+  |> list.filter_map(fn(entry) {
+    let profile = entry.1
+    let extension = case dict.get(profile, "extension") {
+      Error(_) -> Ok(profiles.default_extension())
+      Ok(extension) -> decode.run(extension, decode.string)
+    }
+    case extension {
+      Ok(extension) ->
+        case list.contains(providers, extension) {
+          True -> Ok(#(extension, text_or(profile, "baseUrl", "")))
+          False -> Error(Nil)
+        }
+      Error(_) -> Error(Nil)
+    }
+  })
+  |> usort
+  |> list.flat_map(fn(pair) {
+    let #(provider, endpoint) = pair
+    key_accounts.environment_values(home, provider, endpoint, keys)
+    |> list.map(key_descriptor(provider, _, saved_profiles))
+  })
+  |> usort
+}
+
+/// The string field, `default` when absent or not a string.
+fn text_or(value: Object, name: String, default: String) -> String {
+  credential_store.text(value, name) |> result.unwrap(default)
+}
+
+fn limited_until(credential: Object) -> Dynamic {
+  case decode.run(field(credential, "limitedUntil"), decode.int) {
+    Ok(until) if until > 0 -> dyn(http_api.timestamp(until))
+    _ -> credential_store.null()
+  }
+}
+
+/// The saved profiles by name. Crashes, like the projection it serves, when
+/// the providers section or one of its profiles is not an object.
+fn profile_entries(saved_profiles: Dynamic) -> List(#(String, Object)) {
+  let assert Ok(entries) = credential_store.object(saved_profiles)
+  dict.to_list(entries)
+  |> list.map(fn(entry) {
+    let assert Ok(profile) = credential_store.object(entry.1)
+    #(entry.0, profile)
+  })
+}
+
+fn rotation_ids(profile: Object) -> List(Dynamic) {
+  decode.run(field(profile, "accountIds"), decode.list(decode.dynamic))
+  |> result.unwrap([])
+}
+
+fn selected_profiles(saved_profiles: Dynamic, id: Dynamic) -> List(String) {
+  profile_entries(saved_profiles)
+  |> list.filter(fn(entry) { field(entry.1, "accountId") == id })
+  |> list.map(fn(entry) { entry.0 })
+  |> list.sort(string.compare)
+}
+
+fn rotated_profiles(saved_profiles: Dynamic, id: Dynamic) -> List(String) {
+  profile_entries(saved_profiles)
+  |> list.filter(fn(entry) { list.contains(rotation_ids(entry.1), id) })
+  |> list.map(fn(entry) { entry.0 })
+  |> list.sort(string.compare)
+}
+
+fn key_projection(
+  store: String,
+  saved: Object,
+  saved_profiles: Dynamic,
+) -> List(Object) {
+  credential_store.values(saved, store)
+  |> list.filter(fn(credential) { field(credential, "type") == dyn("key") })
+  |> list.map(key_descriptor(store, _, saved_profiles))
+}
+
+fn key_descriptor(
+  store: String,
+  credential: Object,
+  saved_profiles: Dynamic,
+) -> Object {
+  let assert Ok(id) = dict.get(credential, "_albedo_account_id")
+  let assert Ok(key) = dict.get(credential, "apiKey")
+  let assert Ok(key) = decode.run(key, decode.string)
+  let fallback = rotation.key_label(key)
+  let endpoint = field(credential, "endpoint")
+  let null = credential_store.null()
+  dict.from_list([
+    #("id", id),
+    #("provider", dyn(store)),
+    #("label", dict.get(credential, "label") |> result.unwrap(dyn(fallback))),
+    #("detail", case endpoint == null {
+      True -> dyn("")
+      False -> host(endpoint)
+    }),
+    #("kind", dyn("key")),
+    #("source", dict.get(credential, "source") |> result.unwrap(dyn("saved"))),
+    #("endpoint", endpoint),
+    #("limited_until", limited_until(credential)),
+    #("selected_by_profiles", dyn(selected_profiles(saved_profiles, id))),
+    #("rotated_by_profiles", dyn(rotated_profiles(saved_profiles, id))),
+  ])
+}
+
+/// The endpoint's host, or the endpoint itself when it has none.
+fn host(endpoint: Dynamic) -> Dynamic {
+  case
+    decode.run(
+      uri_parse(endpoint),
+      decode.field(atom.create("host"), decode.dynamic, decode.success),
+    )
+  {
+    Ok(host) -> host
+    Error(_) -> endpoint
+  }
+}
+
+/// Remove a saved account by public ID under the settings lock.
+/// Return `#(HTTP status, code, message)` when it cannot be removed.
+pub fn remove_account(
+  home: String,
+  logins: List(Login),
+  id: String,
+  keys: KeyEnvironment,
+) -> Result(Nil, Failure) {
+  use <- locked(home)
+  let selected =
+    account_projection(home, logins, keys)
+    |> list.filter(has_id(_, id))
+  use <- ensure(selected != [], #(
+    404,
+    "account_unknown",
+    "Unknown provider account.",
+  ))
+  use <- ensure(
+    list.all(selected, fn(account) {
+      { dict.get(account, "source") |> result.unwrap(dyn("saved")) }
+      == dyn("saved")
+    }),
+    #(409, "account_external", "Environment accounts cannot be changed."),
+  )
+  use <- ensure(
+    list.all(selected, fn(account) {
+      field(account, "selected_by_profiles") == dyn([])
+    }),
+    #(
+      409,
+      "account_in_use",
+      "Provider account is referenced by a saved profile.",
+    ),
+  )
+  let config = settings_store.read(home, "config.json")
+  let saved_profiles =
+    dict.get(config, "providers") |> result.unwrap(dyn(empty()))
+  let entries = profile_entries(saved_profiles)
+  use <- ensure(
+    entries
+      |> list.filter(fn(entry) { list.contains(rotation_ids(entry.1), dyn(id)) })
+      |> list.all(fn(entry) {
+        let assert Ok(ids) =
+          decode.run(
+            dict.get(entry.1, "accountIds") |> result.unwrap(dyn([])),
+            decode.list(decode.dynamic),
+          )
+        list.length(ids) > 1
+      }),
+    #(409, "account_in_use", "Account is the last member of a rotation."),
+  )
+  let creds = settings_store.read(home, "creds.json")
+  let stored = settings_store.object("accounts", creds)
+  let updated =
+    list.fold(dict.keys(stored), stored, fn(saved, store) {
+      credential_store.values(saved, store)
+      |> list.filter(fn(value) { field(value, "_albedo_account_id") != dyn(id) })
+      |> credential_store.put_values(saved, store, _)
+    })
+  let next_profiles =
+    list.map(entries, fn(entry) {
+      let #(name, profile) = entry
+      case
+        decode.run(field(profile, "accountIds"), decode.list(decode.dynamic))
+      {
+        Ok(ids) -> #(
+          name,
+          dyn(dict.insert(
+            profile,
+            "accountIds",
+            dyn(list.filter(ids, fn(value) { value != dyn(id) })),
+          )),
+        )
+        Error(_) -> #(name, dyn(profile))
+      }
+    })
+  settings_store.commit_group(
+    home,
+    dict.from_list([
+      #("creds.json", dyn(dict.insert(creds, "accounts", dyn(updated)))),
+      #(
+        "config.json",
+        dyn(
+          config
+          |> dict.insert("accountsVersion", dyn(2))
+          |> dict.insert("providers", object(next_profiles)),
+        ),
+      ),
+    ]),
+  )
+  Ok(Nil)
+}
+
+// ---- helpers ----------------------------------------------------------------
+
+/// Run `run` under the settings lock. A busy or unrecoverable store is the
+/// sign-in storage failure. Any crash, including a raised settings failure,
+/// is the account storage failure.
+fn locked(home: String, run: fn() -> Result(a, Failure)) -> Result(a, Failure) {
+  case
+    protect.attempt(fn() {
+      settings_store.lock(home, fn() { Ok(run()) }, fn() { Error(Nil) })
+    })
+  {
+    Ok(Ok(result)) -> result
+    Ok(Error(_)) -> Error(sign_in_unavailable)
+    Error(_) -> Error(storage_unavailable)
+  }
+}
+
+fn ensure(
+  condition: Bool,
+  failure: Failure,
+  next: fn() -> Result(a, Failure),
+) -> Result(a, Failure) {
+  case condition {
+    True -> next()
+    False -> Error(failure)
+  }
+}
+
+fn commit_creds(home: String, creds: Object, accounts: Object) -> Nil {
+  settings_store.commit_group(
+    home,
+    dict.from_list([
+      #("creds.json", dyn(dict.insert(creds, "accounts", dyn(accounts)))),
+    ]),
+  )
+  Nil
+}
+
+fn has_id(account: Object, id: String) -> Bool {
+  field(account, "id") == dyn(id)
+}
+
+/// The field, JSON `null` when absent.
+fn field(value: Object, name: String) -> Dynamic {
+  credential_store.field(value, name)
+}
+
+fn object(fields: List(#(String, Dynamic))) -> Dynamic {
+  dyn(dict.from_list(fields))
+}
+
+fn empty() -> Dict(String, Dynamic) {
+  dict.new()
+}
+
+fn token() -> String {
+  digest.hex(crypto.strong_random_bytes(16))
+}
+
+fn encode(value: Dynamic) -> String {
+  iolist_to_binary(json_encode(value))
+}
+
+fn dyn(value: a) -> Dynamic {
+  credential_store.to_dynamic(value)
+}
+
+@external(erlang, "json", "encode")
+fn json_encode(value: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "iolist_to_binary")
+fn iolist_to_binary(iodata: Dynamic) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_json(iodata: Dynamic) -> json.Json
+
+@external(erlang, "lists", "usort")
+fn usort(values: List(a)) -> List(a)
+
+@external(erlang, "uri_string", "parse")
+fn uri_parse(url: Dynamic) -> Dynamic

@@ -10,6 +10,7 @@
 //// never submitted values. A restart keeps the records but not the flows.
 
 import albedo/clock
+import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
@@ -1431,7 +1432,6 @@ fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Dynamic
 @external(erlang, "albedo_settings_store", "read")
 fn settings_read(home: String, file: String) -> Dynamic
 
-@external(erlang, "albedo_auth_accounts", "signed_in")
 fn signed_in(
   creds: Dynamic,
   store: String,
@@ -1439,10 +1439,13 @@ fn signed_in(
   account: fn(Dynamic) -> Account,
   raw_id: String,
   provider: String,
-) -> #(String, Dynamic)
+) -> #(String, Dynamic) {
+  auth_accounts.signed_in(creds, store, credential, account, raw_id, provider)
+}
 
-@external(erlang, "albedo_auth_accounts", "account_projection")
-fn account_projection(home: String, logins: List(Login)) -> List(Dynamic)
+fn account_projection(home: String, logins: List(Login)) -> List(Dynamic) {
+  auth_accounts.saved_accounts(home, logins)
+}
 
 @external(erlang, "albedo_sdk_http_api", "parse")
 fn strict_json(bytes: BitArray) -> Result(Dynamic, Dynamic)

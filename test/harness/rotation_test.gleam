@@ -11,9 +11,9 @@ import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
 import albedo/harness/sdk/accounts
+import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment
-import albedo/harness/sdk/oauth
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/harness/sdk/rotation
 import albedo/openai_api
@@ -163,7 +163,8 @@ pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
   list.length(drain(tried, [])) |> should.equal(2)
 
   // Both accounts show their limit in /login, and the failure says so.
-  let assert [one, two] = oauth.accounts(home, antigravity.login(google()))
+  let assert [one, two] =
+    auth_accounts.accounts(home, antigravity.login(google()))
   string.contains(one.detail, "limited until") |> should.be_true
   string.contains(two.detail, "limited until") |> should.be_true
   let assert Ok(last) = pool.current()
@@ -252,7 +253,8 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
   gemini_served.access.token |> should.equal("a1")
 
   // /login shows a1 is limited specifically on Claude.
-  let assert [one, two] = oauth.accounts(home, antigravity.login(google()))
+  let assert [one, two] =
+    auth_accounts.accounts(home, antigravity.login(google()))
   string.contains(one.detail, "limited on Claude until") |> should.be_true
   string.contains(two.detail, "limited on Claude until") |> should.be_false
 
@@ -698,7 +700,7 @@ pub fn opencode_go_oauth_account_sends_org_header_test() -> Nil {
   sent_headers
   |> list.contains(#("x-opencode-org-id", "org_42"))
   |> should.be_true
-  let assert [account] = oauth.accounts(home, opencode_go.login())
+  let assert [account] = auth_accounts.accounts(home, opencode_go.login())
   account.label |> should.equal("dawn@example.com · Personal")
   cleanup(root)
 }

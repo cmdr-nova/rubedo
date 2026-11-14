@@ -290,7 +290,7 @@
   "mistral_test.py",
   "key_endpoints_test.py",
 ]
-"src/albedo/harness/sdk/albedo_auth_accounts.erl" = [
+"src/albedo/harness/sdk/auth_accounts.gleam" = [
   "account_rotation_test.py",
   "accounts_test.py",
 ]

@@ -1,4 +1,5 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
+import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
@@ -140,13 +141,13 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
     )
   let complete = settle(flows, home, id, login, 100)
   assert field(complete, "state") == "complete"
-  let assert [account] = oauth.accounts(home, login)
+  let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "cy@example.com"
   // Terminal outcome remains durable after the flow process has stopped.
   let assert Ok(retained) = oauth_flows.get_identified(flows, home, id, [login])
   assert retained == complete
   let assert Ok(snapshot) =
-    oauth.auth_snapshot(home, [login], key_environment.empty())
+    auth_accounts.auth_snapshot(home, [login], key_environment.empty())
   let assert Ok([provider_kind]) =
     json.parse(
       snapshot,
@@ -182,7 +183,7 @@ pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
   assert field(failed, "state") == "failed"
   assert failure(failed)
     == #("sign_in_failed", "Provider authorization failed.")
-  assert oauth.accounts(home, login) == []
+  assert auth_accounts.accounts(home, login) == []
   cleanup(root)
 }
 
@@ -243,7 +244,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
   assert string.contains(field(flow, "instructions"), "ABCD-1234")
   let complete = settle(flows, home, id, login, 100)
   assert field(complete, "state") == "complete"
-  let assert [account] = oauth.accounts(home, login)
+  let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "device@example.com"
   cleanup(root)
 }
@@ -293,7 +294,7 @@ pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
     )
   let complete = settle(flows, home, id, login, 100)
   assert field(complete, "state") == "complete"
-  let assert [account] = oauth.accounts(home, login)
+  let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "cb@example.com"
   // The listener closed with the flow.
   assert fetch(redirect).0 == 0

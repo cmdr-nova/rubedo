@@ -60,10 +60,10 @@ import albedo/harness/kernel/link
 import albedo/harness/location
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as stored_history
-import albedo/harness/sdk/oauth
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
@@ -3665,7 +3665,7 @@ fn command_op(
     command.ReloadCatalogs ->
       runtime.reload_catalogs(host, id) |> result.map(catalogs_json)
     command.Accounts ->
-      oauth.account_overview(
+      auth_accounts.account_overview(
         home,
         runtime.logins(host),
         runtime.key_environment(host),
