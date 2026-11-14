@@ -3,6 +3,7 @@ import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/migrations/image_store
+import albedo/harness/compaction
 import albedo/harness/runtime
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/image
@@ -34,8 +35,9 @@ fn exists(path: String) -> Bool
 @external(erlang, "albedo_image_store_test_support", "legacy_fingerprint")
 fn old_fingerprint(source: String, text: String, data: String) -> String
 
-@external(erlang, "albedo_compaction", "fingerprint")
-fn fingerprint(value: a) -> String
+fn fingerprint(value: a) -> String {
+  compaction.fingerprint(value)
+}
 
 fn test_image() -> types.Image {
   let assert Ok(value) = image.validate("image/png", png, 2, 3, 45)

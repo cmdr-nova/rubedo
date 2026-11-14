@@ -7,6 +7,7 @@ import albedo/harness/sdk/session_info
 import albedo/daemon/conversation
 import albedo/daemon/history
 import albedo/daemon/migrations/transcript_classes
+import albedo/harness/compaction
 import albedo/harness/runtime
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/image_fit
@@ -201,5 +202,6 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   cleanup(path)
 }
 
-@external(erlang, "albedo_compaction", "fingerprint")
-fn fingerprint(value: a) -> String
+fn fingerprint(value: a) -> String {
+  compaction.fingerprint(value)
+}

@@ -2,6 +2,8 @@
 //// Packed values are foreign data. Loading validates them and retains lazy
 //// payload readers; it does not fetch stored images.
 
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
 import gleam/list
@@ -38,8 +40,11 @@ fn load(
 @external(erlang, "albedo_image_codec", "legacy")
 fn legacy(value: a) -> Result(Dynamic, Nil)
 
-@external(erlang, "albedo_compaction", "term_hash")
-fn term_hash(term: Dynamic) -> String
+/// The stable digest of a term: its deterministic external term format,
+/// SHA-256, lowercase hex. Compaction fingerprints hash the same way.
+pub fn term_hash(term: a) -> String {
+  term_codec.encode_deterministic(term) |> digest.sha256 |> digest.hex
+}
 
 /// Append the historical unavailable-image notice to the supplied text.
 pub fn elision_marker(text: String) -> String {

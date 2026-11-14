@@ -2,9 +2,12 @@
 
 import albedo/harness/capabilities
 import albedo/harness/instruction_files
+import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
+import albedo/harness/sdk/term_codec
 import albedo/harness/skills/catalog as skills
+import gleam/bit_array
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -162,8 +165,24 @@ fn choices(
   }
 }
 
-@external(erlang, "albedo_capability_catalog", "fingerprint")
-fn fingerprint(value: a) -> String
+/// The uppercase hex SHA-256 of `value`'s deterministic external term.
+fn fingerprint(value: a) -> String {
+  term_codec.encode_deterministic(value)
+  |> digest.sha256
+  |> bit_array.base16_encode
+}
 
-@external(erlang, "albedo_capability_catalog", "source_title")
-fn source_title(source: String) -> String
+/// A skill's directory name when the source is its `SKILL.md`, else the
+/// source's own file name.
+fn source_title(source: String) -> String {
+  case basename(source) {
+    "SKILL.md" -> basename(dirname(source))
+    name -> name
+  }
+}
+
+@external(erlang, "filename", "basename")
+fn basename(path: String) -> String
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String

@@ -1,10 +1,12 @@
 //// Optional request-history projection, not a transcript rewrite.
 
+import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/note
 import albedo/harness/sdk/store
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import albedo/text_scalars
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -1097,8 +1099,15 @@ fn suffix_length(a: List(types.Input), b: List(types.Input), n: Int) -> Int {
   }
 }
 
-@external(erlang, "albedo_compaction", "fingerprint")
-pub fn fingerprint(value: a) -> String
+/// The stable digest of a term. Images count by content hash, so a term
+/// fingerprints the same whether its images are inline or stored. Every saved
+/// fingerprint must hash the same way or a cut silently stops validating.
+pub fn fingerprint(value: a) -> String {
+  image_codec.term_hash(canonical(value))
+}
+
+@external(erlang, "albedo_image_codec", "canonical")
+fn canonical(value: a) -> Dynamic
 
 /// One evicted item as the summarizer reads it: image payloads never reach
 /// it. Conversation text is cut at `summary_text_graphemes`, room for the
