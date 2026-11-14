@@ -297,6 +297,12 @@ fn native_identity(account: NativeAccount) -> String {
   identity(account) |> result.unwrap("")
 }
 
+/// The account's string label, else its identity.
+fn label_or_identity(account: NativeAccount) -> String {
+  credential_store.text(account, "label")
+  |> result.lazy_unwrap(fn() { native_identity(account) })
+}
+
 /// The environment key accounts for `store` at `endpoint`, in variable name
 /// order. `keys` names the catalog variables for every store that does not
 /// name its own. Variables that profiles reference by `env:` account ID are
@@ -701,12 +707,13 @@ fn summary(
       })
     Error(_) -> []
   }
+  // Siblings are reread after the mark and are not validated, so a hand-edited
+  // label that is not a string names the account by its identity instead.
   let name = case next {
-    [value, ..] -> text_or(value, "label", native_identity(value))
-    [] -> Ok("")
+    [value, ..] -> label_or_identity(value)
+    [] -> ""
   }
-  let assert Ok(name) = name
-  let assert Ok(label) = text_or(account, "label", id)
+  let label = credential_store.text(account, "label") |> result.unwrap(id)
   Ok(rotation.Limited(label, accounts.local_time(until), name, lasting))
 }
 

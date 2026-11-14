@@ -43,8 +43,10 @@ registration of an earlier sign-in. Its exchange checks the `issuer` on the
 [sign-in](auth.md#sign-in).
 [`oauth.gleam`](../src/albedo/harness/extensions/mcp/oauth.gleam) owns
 discovery, client registration, the token exchange, and the token a request
-sends. Refreshes of one server are single-flight within the daemon. Record
-updates hold the settings lock through
+sends. A token response must name the `bearer` type, case-insensitively, or
+leave `token_type` out; any other value, including one that is not a string,
+refuses the token. Refreshes of one server are single-flight within the daemon.
+Record updates hold the settings lock through
 [`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam).
 
 ## Tools and lifecycle
@@ -91,9 +93,10 @@ discovery retains that tool without mirrored headers.
 external-term cache through
 [`sdk/term_codec`](../src/albedo/harness/sdk/term_codec.gleam). The cache holds
 atom-keyed maps, not Gleam records. Keep that saved shape compatible with
-existing catalogues. `servers.fingerprint` keys each saved catalogue, so keep
-its term encoding stable as well. Native monitor, adoption, and cleanup
-mechanisms remain in
+existing catalogues. `saved` decodes safely, so it creates the cache's atoms
+first; add any new key to `cache_atoms`. `servers.fingerprint` keys each saved
+catalogue, so keep its term encoding stable as well. Native monitor, adoption,
+and cleanup mechanisms remain in
 [`albedo_mcp.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp.erl) and
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam).
 [`albedo_mcp_stdio.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_stdio.erl)

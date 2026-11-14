@@ -6,7 +6,8 @@ authorize request with a 302 to the client's loopback redirect (so a test
 follows it instead of a browser), and checks PKCE S256, the redirect and the
 resource parameter (RFC 8707) when it trades a code. Access tokens expire
 after ``expires_in`` seconds; ``revoke_access`` and ``revoke_refresh`` make
-the tokens it issued stop working. Every request is kept in ``seen``.
+the tokens it issued stop working. ``token_type`` is the type it reports, and
+``ABSENT`` leaves the field out. Every request is kept in ``seen``.
 """
 
 import base64
@@ -19,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 from urllib.parse import parse_qs, urlencode, urlparse
 
+ABSENT = object()
+
 
 class AuthServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -26,6 +29,7 @@ class AuthServer(ThreadingHTTPServer):
     def __init__(self, expires_in=3600):
         super().__init__(("127.0.0.1", 0), Handler)
         self.expires_in = expires_in
+        self.token_type = "Bearer"
         self.clients = {}
         self.codes = {}
         self.access = {}
@@ -77,14 +81,17 @@ class AuthServer(ThreadingHTTPServer):
                 "scope": scope,
                 "resource": resource,
             }
-        return {
+        tokens = {
             "access_token": access,
-            "token_type": "Bearer",
+            "token_type": self.token_type,
             "expires_in": self.expires_in,
             "refresh_token": refresh,
             "scope": scope,
             "id_token": jwt({"sub": "u1", "email": "ana@example.com"}),
         }
+        if self.token_type is ABSENT:
+            del tokens["token_type"]
+        return tokens
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -2,8 +2,8 @@
 answers 401 is saved and asks for a sign-in; the sign-in discovers the
 authorization server, registers albedo, and trades a PKCE code bound to the
 server's resource; tokens refresh before they expire and once after a 401; a
-refused refresh asks for a new sign-in; and a 403 insufficient_scope signs in
-again with the wider scope. The browser is the test: it follows the
+refused refresh asks for a new sign-in; a 403 insufficient_scope signs in
+again with the wider scope; and a token type other than bearer is refused. The browser is the test: it follows the
 authorization server's redirect to the daemon's loopback callback."""
 
 import json
@@ -14,7 +14,7 @@ import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 from fake_mcp_http_server import SCHEMA, Server
-from fake_oauth_server import AuthServer
+from fake_oauth_server import ABSENT, AuthServer
 from harness import (
     Albedo,
     Provider,
@@ -122,6 +122,14 @@ class McpOAuthTests(unittest.TestCase):
     def sign_in(self):
         """Starts the sign-in, follows the authorization server's redirect to
         the daemon's callback as a browser would, and waits for it to end."""
+        query, state, page = self.browse()
+        self.assertIn(b"Authentication completed", page)
+        self.assertEqual(state["state"], "complete", state)
+        return query
+
+    def browse(self):
+        """The authorize query, the sign-in's final state, and the callback
+        page of a sign-in a browser follows to the end."""
         login = operation_id()
         with self.app.api(
             f"/auth/logins/{login}",
@@ -137,8 +145,11 @@ class McpOAuthTests(unittest.TestCase):
         except urllib.error.HTTPError as redirect:
             self.assertEqual(redirect.code, 302)
             callback = redirect.headers["location"]
-        with urllib.request.urlopen(callback, timeout=10) as page:
-            self.assertIn(b"Authentication completed", page.read())
+        try:
+            with urllib.request.urlopen(callback, timeout=10) as response:
+                page = response.read()
+        except urllib.error.HTTPError as failed:
+            page = failed.read()
         deadline = time.monotonic() + 20
         while True:
             with self.app.api(f"/auth/logins/{login}") as response:
@@ -147,8 +158,10 @@ class McpOAuthTests(unittest.TestCase):
                 break
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.05)
-        self.assertEqual(state["state"], "complete", state)
-        return {key: values[0] for key, values in parse_qs(urlparse(url).query).items()}
+        query = {
+            key: values[0] for key, values in parse_qs(urlparse(url).query).items()
+        }
+        return query, state, page
 
     def bearers(self):
         return [entry["authorization"] for entry in self.server.seen]
@@ -232,3 +245,15 @@ class McpOAuthTests(unittest.TestCase):
         self.assertEqual((auth["state"], auth["account"]), ("signed_out", None))
         creds = json.loads((self.app.home / "creds.json").read_text())
         self.assertNotIn("access", creds["mcp"]["web"]["oauth"])
+
+    def test_token_type_defaults_to_bearer_only_when_absent(self):
+        self.patch({"web": {"transport": "http", "url": self.server.url}})
+        # A type that is present but not a string is not one albedo can send.
+        self.auth.token_type = 42
+        _, state, _ = self.browse()
+        self.assertNotEqual(state["state"], "complete", state)
+        self.assertEqual(self.auth_state()["state"], "needs_sign_in")
+        # Without the field, the token is a bearer token.
+        self.auth.token_type = ABSENT
+        self.sign_in()
+        self.assertEqual(self.auth_state()["state"], "signed_in")

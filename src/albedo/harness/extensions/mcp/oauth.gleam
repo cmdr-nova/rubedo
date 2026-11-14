@@ -1142,12 +1142,8 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
         Ok(tokens) ->
           case text(tokens, "access_token") {
             Some(_) ->
-              case
-                decode_field(tokens, "token_type", decode.string)
-                |> result.unwrap("bearer")
-                |> string.lowercase
-              {
-                "bearer" -> Tokens(tokens)
+              case token_type(tokens) {
+                Ok("bearer") -> Tokens(tokens)
                 _ ->
                   Refused(
                     "the authorization server issued a token albedo cannot send",
@@ -1162,6 +1158,18 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
     Ok(#(status, answer)) ->
       Unasked(described("the token request", status, answer))
     Error(reason) -> Unasked(reason)
+  }
+}
+
+/// The lowercase token type. Bearer is the default only when the field is
+/// absent; a present value that is not a string is an error.
+fn token_type(tokens: Object) -> Result(String, Nil) {
+  case dict.get(tokens, "token_type") {
+    Error(_) -> Ok("bearer")
+    Ok(kind) ->
+      decode.run(kind, decode.string)
+      |> result.map(string.lowercase)
+      |> result.replace_error(Nil)
   }
 }
 

@@ -383,3 +383,30 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(
             self.provider.requests[-1]["authorization"], "Bearer second-secret"
         )
+
+    def test_hand_edited_key_rows_leave_the_other_accounts_usable(self):
+        app = self.app_for()
+        _, valid = self.save_key(app, "valid-secret", label="valid")
+        creds = json.loads((app.home / "creds.json").read_text())
+        rows = creds["accounts"]["openai"]
+        rows = rows if isinstance(rows, list) else [rows]
+        # A key edited into a byte list keeps the label its bytes give.
+        bytes_id, number_id = operation_id(), operation_id()
+        rows.append(
+            {"type": "key", "_albedo_account_id": bytes_id, "apiKey": [115, 107]}
+        )
+        # A key with no bytes and no label cannot be described, so it is left out.
+        rows.append({"type": "key", "_albedo_account_id": number_id, "apiKey": 42})
+        app.store_secrets("accounts", {"openai": rows})
+        accounts = {row["id"]: row for row in self.accounts(app)}
+        self.assertEqual(accounts[valid["id"]]["label"], "valid")
+        self.assertEqual(
+            accounts[bytes_id]["label"], hashlib.sha256(b"sk").hexdigest()[:8]
+        )
+        self.assertNotIn(number_id, accounts)
+        route = f"/auth/accounts/{bytes_id}"
+        with app.api(route, {"label": "edited"}, method="PATCH") as response:
+            self.assertEqual(json.load(response)["label"], "edited")
+        with app.api(route, method="DELETE") as response:
+            self.assertEqual(response.status, 204)
+        self.assertEqual(sorted(row["id"] for row in self.accounts(app)), [valid["id"]])

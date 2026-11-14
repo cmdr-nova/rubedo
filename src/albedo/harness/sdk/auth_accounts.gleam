@@ -16,6 +16,7 @@ import albedo/harness/sdk/protect
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/text_scalars
+import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -108,14 +109,11 @@ pub fn signed_in(
   )
 }
 
+/// The saved account's public ID. A hand edit can leave one that is not a
+/// string; signing in again replaces it with a fresh ID instead of failing.
 fn existing_id(value: Object) -> String {
-  case dict.get(value, "_albedo_account_id") {
-    Ok(id) -> {
-      let assert Ok(id) = decode.run(id, decode.string)
-      id
-    }
-    Error(_) -> token()
-  }
+  credential_store.text(value, "_albedo_account_id")
+  |> result.lazy_unwrap(token)
 }
 
 /// Change a saved account's label by public ID under the settings lock.
@@ -563,7 +561,7 @@ fn env_key_projection(
   |> list.flat_map(fn(pair) {
     let #(provider, endpoint) = pair
     key_accounts.environment_values(home, provider, endpoint, keys)
-    |> list.map(key_descriptor(provider, _, saved_profiles))
+    |> list.filter_map(key_descriptor(provider, _, saved_profiles))
   })
   |> usort
 }
@@ -617,34 +615,63 @@ fn key_projection(
 ) -> List(Object) {
   credential_store.values(saved, store)
   |> list.filter(fn(credential) { field(credential, "type") == dyn("key") })
-  |> list.map(key_descriptor(store, _, saved_profiles))
+  |> list.filter_map(key_descriptor(store, _, saved_profiles))
 }
 
+/// The public descriptor of a key account. A hand-edited creds.json can hold
+/// a malformed key account. One without an ID, or without a label and a key
+/// that bytes can be read from, is an error, so the listing skips it rather
+/// than fail for every account.
 fn key_descriptor(
   store: String,
   credential: Object,
   saved_profiles: Dynamic,
-) -> Object {
-  let assert Ok(id) = dict.get(credential, "_albedo_account_id")
-  let assert Ok(key) = dict.get(credential, "apiKey")
-  let assert Ok(key) = decode.run(key, decode.string)
-  let fallback = rotation.key_label(key)
+) -> Result(Object, Nil) {
+  use id <- result.try(dict.get(credential, "_albedo_account_id"))
+  use label <- result.try(case dict.get(credential, "label") {
+    Ok(label) -> Ok(label)
+    Error(_) ->
+      field(credential, "apiKey")
+      |> decode.run(key_bytes())
+      |> result.map(fn(key) { dyn(rotation.key_bytes_label(key)) })
+      |> result.replace_error(Nil)
+  })
   let endpoint = field(credential, "endpoint")
   let null = credential_store.null()
-  dict.from_list([
-    #("id", id),
-    #("provider", dyn(store)),
-    #("label", dict.get(credential, "label") |> result.unwrap(dyn(fallback))),
-    #("detail", case endpoint == null {
-      True -> dyn("")
-      False -> host(endpoint)
-    }),
-    #("kind", dyn("key")),
-    #("source", dict.get(credential, "source") |> result.unwrap(dyn("saved"))),
-    #("endpoint", endpoint),
-    #("limited_until", limited_until(credential)),
-    #("selected_by_profiles", dyn(selected_profiles(saved_profiles, id))),
-    #("rotated_by_profiles", dyn(rotated_profiles(saved_profiles, id))),
+  Ok(
+    dict.from_list([
+      #("id", id),
+      #("provider", dyn(store)),
+      #("label", label),
+      #("detail", case endpoint == null {
+        True -> dyn("")
+        False -> host(endpoint)
+      }),
+      #("kind", dyn("key")),
+      #("source", dict.get(credential, "source") |> result.unwrap(dyn("saved"))),
+      #("endpoint", endpoint),
+      #("limited_until", limited_until(credential)),
+      #("selected_by_profiles", dyn(selected_profiles(saved_profiles, id))),
+      #("rotated_by_profiles", dyn(rotated_profiles(saved_profiles, id))),
+    ]),
+  )
+}
+
+/// A saved key's bytes, read as Erlang reads iodata: a string, or a list of
+/// byte values and nested lists. The key label hashes these bytes, so a key a
+/// hand edit stored as `[115, 107]` keeps the label of `"sk"`.
+fn key_bytes() -> decode.Decoder(BitArray) {
+  use <- decode.recursive
+  let byte = {
+    use value <- decode.then(decode.int)
+    case value >= 0 && value <= 255 {
+      True -> decode.success(<<value>>)
+      False -> decode.failure(<<>>, "Byte")
+    }
+  }
+  decode.one_of(decode.bit_array, [
+    decode.list(decode.one_of(byte, [key_bytes()]))
+    |> decode.map(bit_array.concat),
   ])
 }
 

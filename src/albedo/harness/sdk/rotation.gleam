@@ -121,8 +121,13 @@ pub fn same_client(a: types.Client, b: types.Client) -> Bool {
 /// A non-secret account label for a key-authenticated client: the first
 /// eight hex characters of the key's SHA-256, enough to tell siblings apart.
 pub fn key_label(key: String) -> String {
+  key_bytes_label(bit_array.from_string(key))
+}
+
+/// The `key_label` of a key held as raw bytes, such as one a hand-edited
+/// creds.json stores as a list of byte values.
+pub fn key_bytes_label(key: BitArray) -> String {
   key
-  |> bit_array.from_string
   |> digest.sha256
   |> bit_array.base16_encode
   |> text_scalars.take(8)

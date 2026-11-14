@@ -566,13 +566,26 @@ pub fn encode(catalogue: #(List(Operation), Summary)) -> BitArray {
 pub fn saved(value: Option(BitArray)) -> Option(#(List(Operation), Summary)) {
   case value {
     None -> None
-    Some(encoded) ->
+    Some(encoded) -> {
+      // Safe decoding refuses atoms this node has not created. Create the
+      // cache's atoms here rather than rely on the compiler keeping them as
+      // this module's literals. Any other atom still rejects the row.
+      list.each(cache_atoms, atom.create)
       case term_codec.decode_safe(encoded) {
         Error(Nil) -> None
         Ok(term) -> decode.run(term, saved_decoder()) |> option.from_result
       }
+    }
   }
 }
+
+/// Every atom a version 2 cache holds: the map keys and operation kinds.
+/// `key` names only these.
+const cache_atoms = [
+  "advertised", "server", "kind", "raw", "timeout", "description", "schema",
+  "headers", "resources", "resource_templates", "prompts", "tool", "resource",
+  "prompt",
+]
 
 fn key(name: String) -> Dynamic {
   atom.to_dynamic(atom.create(name))

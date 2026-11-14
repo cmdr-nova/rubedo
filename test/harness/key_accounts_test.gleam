@@ -106,6 +106,26 @@ pub fn rename_keeps_snapshot_label_and_marks_only_selected_identity_test() -> Ni
   cleanup(root)
 }
 
+pub fn sibling_label_that_is_not_text_names_it_by_identity_test() -> Nil {
+  let #(root, home, profile) = setup()
+  let assert Ok([first, _]) = key_accounts.resolve(profile)
+  // A hand edit after resolution: the summary rereads siblings unvalidated.
+  let _ =
+    write(
+      home,
+      "creds.json",
+      creds(
+        "["
+        <> row("one", "secret", "a", "old")
+        <> ",{\"type\":\"key\",\"_albedo_account_id\":\"two\",\"apiKey\":\"secret\",\"endpoint\":\"a\",\"label\":42}]",
+      ),
+    )
+  let assert Ok(mark) = key_accounts.mark_limited(first, rotation.Brief)
+  mark.account |> should.equal("old")
+  mark.next |> should.equal("two")
+  cleanup(root)
+}
+
 pub fn singleton_keeps_shape_and_metadata_test() -> Nil {
   let #(root, _, home) = fixture()
   let _ =

@@ -72,7 +72,10 @@ behavior. See [cache warming](cache-warming.md) for background eligibility,
 account projection used by the auth API. It includes saved OAuth and key
 accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
-value. Environment accounts cannot be renamed through `rename_account`.
+value. Environment accounts cannot be renamed through `rename_account`. A
+hand-edited key account without an ID, or without a label and a key that is a
+string or a list of byte values, is left out of the projection rather than
+failing it. A byte-list key keeps the label of its bytes.
 
 `put_key` checks the provider, UUIDv7 identity, endpoint, key, and label before
 saving a key account. The endpoint must be an HTTP or HTTPS URL with a host and
