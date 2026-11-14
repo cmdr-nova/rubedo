@@ -146,7 +146,14 @@ func checkDirectLaunch(ctx context.Context, home string) error {
 		return nil
 	}
 	_, observation, err := loginservice.FindDaemon(ctx, home)
-	if err != nil || ClassifyService(observation, Discovery{}) != NoService {
+	if err != nil {
+		// A caller that gave up during the check hears that, not a change.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return &ServicePolicyChanged{}
+	}
+	if ClassifyService(observation, Discovery{}) != NoService {
 		return &ServicePolicyChanged{}
 	}
 	return nil

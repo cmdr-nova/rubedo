@@ -273,6 +273,19 @@ func TestLaunchStartupCancellationAndDeath(t *testing.T) {
 			t.Fatalf("caller cancellation lost: %v", err)
 		}
 	})
+	t.Run("cancellation during the service check", func(t *testing.T) {
+		for delay := range 6 {
+			home := startupHelper(t, "stall")
+			ctx, cancel := context.WithCancel(t.Context())
+			timer := time.AfterFunc(time.Duration(delay)*time.Millisecond, cancel)
+			_, err := Launch(ctx, LocalOptions{HomeDir: home})
+			timer.Stop()
+			cancel()
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled after %d ms, got %v", delay, err)
+			}
+		}
+	})
 	t.Run("death", func(t *testing.T) {
 		home := startupHelper(t, "exit")
 		_, err := Launch(t.Context(), LocalOptions{HomeDir: home})
