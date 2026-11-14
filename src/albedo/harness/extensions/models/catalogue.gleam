@@ -1,9 +1,14 @@
 //// models.dev catalog: model limits, modalities, and provider endpoints.
 //// The catalog is cached on disk and read locally; it is never invented.
 
-import albedo/harness/extensions/models/catalog.{type LookupError, MissingModel}
+import albedo/harness/extensions/models/catalog.{
+  type LookupError, MissingModel, Unavailable,
+}
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import gleam/bit_array
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -160,35 +165,118 @@ fn with_source(
   )
 }
 
+const max_bytes = 33_554_432
+
+/// Accepts a fetched catalog within the size bound, trimmed to the fields
+/// lookups read.
+fn accept(body: BitArray) -> Result(String, String) {
+  case bit_array.byte_size(body) <= max_bytes {
+    False -> Error("models catalog response is too large")
+    True ->
+      case protect.attempt(fn() { catalog.compact(body) }) {
+        Ok(Ok(trimmed)) -> Ok(trimmed)
+        _ -> Error("models catalog response is not valid")
+      }
+  }
+}
+
+fn native_refresh(path: String, url: String, max_age_ms: Int) -> Nil {
+  cache_refresh(path, url, max_age_ms, accept)
+}
+
+fn native_reload(path: String, url: String) -> Result(Nil, String) {
+  cache_reload(path, url, accept)
+}
+
+fn native_lookup(
+  path: String,
+  model: String,
+  endpoint: String,
+) -> Result(extension.ModelInfo, LookupError) {
+  protect.attempt(fn() {
+    case parsed(path) {
+      Ok(#(index, providers)) ->
+        catalog.select(
+          dict.get(index, model) |> result.unwrap([]),
+          providers,
+          catalog.host_of(endpoint),
+        )
+      Error(reason) -> Error(Unavailable(reason))
+    }
+  })
+  |> result.map_error(fn(_) { Unavailable("models catalog lookup failed") })
+  |> result.flatten
+}
+
+/// A provider-owned transport must not borrow another provider's metadata
+/// when a shared model id has a different context or output limit.
+fn native_lookup_provider(
+  path: String,
+  provider: String,
+  model: String,
+) -> Result(extension.ModelInfo, LookupError) {
+  protect.attempt(fn() {
+    case parsed(path) {
+      Ok(#(index, providers)) ->
+        catalog.select_provider(
+          dict.get(index, model) |> result.unwrap([]),
+          providers,
+          provider,
+        )
+      Error(reason) -> Error(Unavailable(reason))
+    }
+  })
+  |> result.map_error(fn(_) { Unavailable("models catalog lookup failed") })
+  |> result.flatten
+}
+
+fn native_env_names(path: String, endpoint: String) -> List(String) {
+  case parsed(path) {
+    Ok(#(_, providers)) ->
+      catalog.env_for_host(providers, catalog.host_of(endpoint))
+    Error(_) -> []
+  }
+}
+
+fn native_list(
+  path: String,
+  provider: String,
+  endpoint: String,
+) -> Result(List(String), String) {
+  protect.attempt(fn() {
+    use #(_, providers) <- result.try(parsed(path))
+    catalog.list_provider(providers, provider, catalog.host_of(endpoint))
+  })
+  |> result.map_error(fn(_) { "models catalog listing failed" })
+  |> result.flatten
+}
+
+/// The fetch cache: a bounded download, written atomically, at most one
+/// background refresh at a time.
 @external(erlang, "albedo_models", "refresh")
-fn native_refresh(catalog: String, url: String, max_age_ms: Int) -> Nil
+fn cache_refresh(
+  path: String,
+  url: String,
+  max_age_ms: Int,
+  accept: fn(BitArray) -> Result(String, String),
+) -> Nil
 
 @external(erlang, "albedo_models", "reload")
-fn native_reload(catalog: String, url: String) -> Result(Nil, String)
+fn cache_reload(
+  path: String,
+  url: String,
+  accept: fn(BitArray) -> Result(String, String),
+) -> Result(Nil, String)
 
-@external(erlang, "albedo_models", "lookup")
-fn native_lookup(
-  catalog: String,
-  model: String,
-  endpoint: String,
-) -> Result(extension.ModelInfo, LookupError)
-
-@external(erlang, "albedo_models", "lookup_provider")
-fn native_lookup_provider(
-  catalog: String,
-  provider: String,
-  model: String,
-) -> Result(extension.ModelInfo, LookupError)
-
-@external(erlang, "albedo_models", "env_names")
-fn native_env_names(catalog: String, endpoint: String) -> List(String)
-
-@external(erlang, "albedo_models", "list")
-fn native_list(
-  catalog: String,
-  provider: String,
-  endpoint: String,
-) -> Result(List(String), String)
+/// The parsed catalog of the file's current revision: its model index and
+/// its providers.
+@external(erlang, "albedo_models", "catalog")
+fn parsed(
+  path: String,
+) -> Result(
+  #(Dict(String, List(catalog.Candidate)), Dict(String, catalog.Provider)),
+  String,
+)
 
 /// Fills in missing fields of a ModelInfo (context tokens, max output tokens,
 /// input modalities, efforts, endpoint, environment) by looking up the model

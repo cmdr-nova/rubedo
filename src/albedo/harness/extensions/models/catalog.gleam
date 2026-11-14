@@ -12,6 +12,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
 
 // These tuples are the persisted index ABI. Decode untrusted scalar metadata
 // before returning an answer; do not copy or re-encode the whole catalog.
@@ -461,8 +462,20 @@ pub fn env_for_host(
   |> term.unique_sorted
 }
 
-@external(erlang, "albedo_models", "host")
-fn host(value: Dynamic) -> String
+fn host(value: Dynamic) -> String {
+  case decode.run(value, decode.string) {
+    Ok(url) -> host_of(url)
+    Error(_) -> ""
+  }
+}
+
+/// The lowercase host of a URL, or `""` when it has none.
+pub fn host_of(url: String) -> String {
+  case uri.parse(url) {
+    Ok(uri.Uri(host: Some(host), ..)) -> string.lowercase(host)
+    _ -> ""
+  }
+}
 
 fn nonempty(name: String) -> Option(String) {
   case string.trim(name) {

@@ -1,9 +1,14 @@
 -module(albedo_models).
-%% models.dev catalog cache: bounded fetch, trimmed to the fields lookup reads,
-%% parsed once per file revision.
+%% models.dev catalog cache: the bounded fetch through albedo_cached_fetch,
+%% and the parsed catalog pinned once per file revision. Lookups, listing,
+%% and the fetch's acceptance check are Gleam (models/catalogue.gleam).
+%%
+%% This stays Erlang for what no SDK helper provides: a persistent term
+%% shared without copying, a per-catalog lock, the term-format index file,
+%% and the file revision read from its size and mtime.
 
 -include_lib("kernel/include/file.hrl").
--export([refresh/3, reload/2, lookup/3, lookup_provider/3, list/3, env_names/2, host/1]).
+-export([refresh/4, reload/3, catalog/1]).
 
 -define(MAX_BYTES, 33554432).
 -define(REFRESH_PROCESS, albedo_models_refresh).
@@ -12,29 +17,19 @@
 %% catalog's name, so the wording stays this module's own.
 -define(WHAT, <<"models catalog">>).
 
-refresh(Catalog, Url, MaxAgeMs) ->
+refresh(Catalog, Url, MaxAgeMs, Accept) ->
     albedo_cached_fetch:refresh(
         Catalog,
         Url,
         MaxAgeMs,
         ?REFRESH_PROCESS,
         ?WHAT,
-        fun accept/1,
+        Accept,
         fun after_write/1
     ).
 
-reload(Catalog, Url) ->
-    albedo_cached_fetch:reload(Catalog, Url, ?WHAT, fun accept/1, fun after_write/1).
-
-accept(Body) when byte_size(Body) =< ?MAX_BYTES ->
-    try 'albedo@harness@extensions@models@catalog':compact(Body) of
-        {ok, Trimmed} -> {ok, Trimmed};
-        {error, nil} -> {error, <<"models catalog response is not valid">>}
-    catch
-        _:_ -> {error, <<"models catalog response is not valid">>}
-    end;
-accept(_) ->
-    {error, <<"models catalog response is too large">>}.
+reload(Catalog, Url, Accept) ->
+    albedo_cached_fetch:reload(Catalog, Url, ?WHAT, Accept, fun after_write/1).
 
 %% Once a catalog is replaced, its parse index and revision cache are stale;
 %% both self-heal on the next parse, but dropping them keeps the next lookup
@@ -44,44 +39,16 @@ after_write(Catalog) ->
     _ = file:delete(index_path(Catalog)),
     nil.
 
-lookup(Catalog0, Model0, Endpoint0) ->
-    Catalog = text(Catalog0),
-    Model = unicode:characters_to_binary(Model0),
-    Endpoint = unicode:characters_to_binary(Endpoint0),
-    try
-        case catalog(Catalog) of
-            {ok, #{index := Index, providers := Providers}} ->
-                'albedo@harness@extensions@models@catalog':select(
-                    maps:get(Model, Index, []), Providers, host(Endpoint)
-                );
-            {error, Reason} ->
-                {error, {unavailable, Reason}}
-        end
-    catch
-        _:_ -> {error, {unavailable, <<"models catalog lookup failed">>}}
-    end.
-
-%% A provider-owned transport must not borrow another provider's metadata
-%% when a shared model id has a different context or output limit.
-lookup_provider(Catalog0, Provider0, Model0) ->
-    Catalog = text(Catalog0),
-    Provider = unicode:characters_to_binary(Provider0),
-    Model = unicode:characters_to_binary(Model0),
-    try
-        case catalog(Catalog) of
-            {ok, #{index := Index, providers := Providers}} ->
-                'albedo@harness@extensions@models@catalog':select_provider(
-                    maps:get(Model, Index, []), Providers, Provider
-                );
-            {error, Reason} ->
-                {error, {unavailable, Reason}}
-        end
-    catch
-        _:_ -> {error, {unavailable, <<"models catalog lookup failed">>}}
+%% {ok, {Index, Providers}} for the file's current revision, or
+%% {error, Reason}.
+catalog(Catalog0) ->
+    case revision(unicode:characters_to_list(Catalog0)) of
+        {ok, #{index := Index, providers := Providers}} -> {ok, {Index, Providers}};
+        {error, _} = Error -> Error
     end.
 
 %% Parsing 4 MiB per request would be wasteful, so a file revision is parsed once.
-catalog(Catalog) ->
+revision(Catalog) ->
     case file:read_file_info(Catalog, [{time, posix}]) of
         {ok, #file_info{type = regular, size = Size, mtime = Modified}} when Size =< ?MAX_BYTES ->
             Revision = {Size, Modified},
@@ -193,40 +160,3 @@ retrim(Catalog, Replacement, {_, Modified} = Revision) ->
                     Revision
             end
     end.
-
-host(Url) when is_binary(Url), Url =/= <<>> ->
-    case uri_string:parse(Url) of
-        #{host := Host} -> string:lowercase(Host);
-        _ -> <<>>
-    end;
-host(_) ->
-    <<>>.
-
-env_names(Catalog0, Endpoint0) ->
-    Catalog = text(Catalog0),
-    Endpoint = unicode:characters_to_binary(Endpoint0),
-    case catalog(Catalog) of
-        {ok, #{providers := Providers}} ->
-            'albedo@harness@extensions@models@catalog':env_for_host(Providers, host(Endpoint));
-        _ ->
-            []
-    end.
-
-list(Catalog0, Provider0, Endpoint0) ->
-    Catalog = text(Catalog0),
-    Provider = unicode:characters_to_binary(Provider0),
-    Endpoint = unicode:characters_to_binary(Endpoint0),
-    try
-        case catalog(Catalog) of
-            {ok, CatalogData} ->
-                'albedo@harness@extensions@models@catalog':list_provider(
-                    maps:get(providers, CatalogData), Provider, host(Endpoint)
-                );
-            Error ->
-                Error
-        end
-    catch
-        _:_ -> {error, <<"models catalog listing failed">>}
-    end.
-
-text(Value) -> unicode:characters_to_list(Value).

@@ -19,9 +19,13 @@ decodes provider and model metadata and trims fetched catalogs to the fields
 lookup uses. The
 [native cache](../src/albedo/harness/extensions/models/albedo_models.erl) owns
 file revisions, isolated parsing, the persisted version-3 index, and publication
-of the provider and model maps together. Legacy untrimmed files are rewritten on
-first parse while preserving their modification time. The catalog is external
-data, not a guarantee of a provider's current offerings.
+of the provider and model maps together. It stays Erlang because it shares the
+parsed maps through a persistent term without copying them. The
+[catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
+bounds fetched catalogs at 32 MiB and answers lookups and listings from those
+maps. Legacy untrimmed files are rewritten on first parse while preserving their
+modification time. The catalog is external data, not a guarantee of a provider's
+current offerings.
 
 ## Lookup
 
