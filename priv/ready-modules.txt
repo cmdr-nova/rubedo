@@ -92,7 +92,6 @@ albedo_account_migration
 albedo_acp
 albedo_active_output
 albedo_agents
-albedo_antigravity
 albedo_capabilities
 albedo_clock
 albedo_code

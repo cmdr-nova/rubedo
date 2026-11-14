@@ -32,6 +32,12 @@ pub fn path(home: String) -> String {
   join(home, "creds.json")
 }
 
+/// The directory holding `$home/creds.json`, which names the settings lock
+/// that guards it.
+pub fn directory(home: String) -> String {
+  dirname(path(home))
+}
+
 fn config_path(home: String) -> String {
   join(home, "config.json")
 }

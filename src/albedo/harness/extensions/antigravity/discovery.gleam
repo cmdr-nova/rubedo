@@ -4,6 +4,8 @@
 
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/identity
+import albedo/harness/sdk/credential_store
+import albedo/harness/sdk/file_status
 import albedo/harness/sdk/http
 import albedo/harness/sdk/once
 import albedo/harness/sdk/protect
@@ -286,8 +288,17 @@ fn is_true() -> decode.Decoder(Bool) {
   decode.one_of(decode.bool, [decode.success(False)])
 }
 
-@external(erlang, "albedo_antigravity", "stale")
-fn stale(home: String, max_age_ms: Int) -> Bool
+/// Whether the cache file is missing or at least `max_age_ms` old.
+fn stale(home: String, max_age_ms: Int) -> Bool {
+  credential_store.stale(file_status.join(home, "antigravity.json"), max_age_ms)
+}
 
-@external(erlang, "albedo_antigravity", "store")
-fn store(home: String, name: String, text: String) -> Result(Nil, String)
+/// Replaces a cache file. The store reports a failed rename by its POSIX
+/// reason, the same as any other write failure.
+fn store(home: String, name: String, text: String) -> Result(Nil, String) {
+  credential_store.write(
+    file_status.join(home, name),
+    credential_store.to_dynamic(text),
+  )
+  |> result.replace_error("Antigravity model cache could not be written")
+}

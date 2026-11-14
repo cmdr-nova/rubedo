@@ -5,10 +5,12 @@ import albedo/clock
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity as client
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/text as sdk_text
 import albedo/harness/sdk/usage_feed
 import gleam/dict.{type Dict}
@@ -279,15 +281,115 @@ fn heal(home: String, account: String, limits: List(usage_feed.Limit)) -> Nil {
     list.map(limits, fn(limit) {
       #(limit.id, limit.used_percent, limit.resets_at)
     })
-  native_heal(home, account, readings)
+  heal_stored(home, account, readings)
 }
 
-@external(erlang, "albedo_antigravity", "heal")
-fn native_heal(
+/// Reconciles one account's stored marks under the settings lock. An
+/// unreadable store, a busy lock, or an account with nothing to change
+/// leaves creds.json untouched.
+fn heal_stored(
   home: String,
   account: String,
   readings: List(#(String, Option(Float), Option(Int))),
-) -> Nil
+) -> Nil {
+  settings_store.lock(
+    credential_store.directory(home),
+    fn() { heal_locked(credential_store.path(home), account, readings) },
+    fn() { Nil },
+  )
+}
+
+fn heal_locked(
+  path: String,
+  account: String,
+  readings: List(#(String, Option(Float), Option(Int))),
+) -> Nil {
+  case credential_store.accounts(path) {
+    Error(_) -> Nil
+    Ok(data) -> {
+      let stored = dict.get(data, store)
+      let values = case stored {
+        Error(_) -> []
+        Ok(stored) ->
+          decode.run(stored, decode.list(decode.dynamic))
+          |> result.unwrap([stored])
+      }
+      let now = clock.system_ms()
+      let #(changed, updated) =
+        list.map_fold(values, False, fn(changed, value) {
+          case credential_store.object(value) {
+            Ok(object) ->
+              case heal_target(value, object, account) {
+                True -> {
+                  let healed = reconciled(object, value, readings, now)
+                  #(
+                    changed || healed != object,
+                    credential_store.to_dynamic(healed),
+                  )
+                }
+                False -> #(changed, value)
+              }
+            Error(_) -> #(changed, value)
+          }
+        })
+      case changed, stored {
+        True, Ok(stored) -> {
+          let kept = case decode.run(stored, decode.list(decode.dynamic)) {
+            Ok(_) -> credential_store.to_dynamic(updated)
+            Error(_) ->
+              list.first(updated) |> result.unwrap(credential_store.null())
+          }
+          let _ =
+            credential_store.put_accounts(path, dict.insert(data, store, kept))
+          Nil
+        }
+        _, _ -> Nil
+      }
+    }
+  }
+}
+
+/// Whether a stored account is the one a poll reported, by login identity
+/// or by email.
+fn heal_target(
+  value: Dynamic,
+  object: credential_store.Object,
+  account: String,
+) -> Bool {
+  login_identity(value) == account
+  || case dict.get(object, "email") {
+    Error(_) -> account == ""
+    Ok(email) -> decode.run(email, decode.string) == Ok(account)
+  }
+}
+
+fn reconciled(
+  object: credential_store.Object,
+  value: Dynamic,
+  readings: List(#(String, Option(Float), Option(Int))),
+  now: Int,
+) -> credential_store.Object {
+  // A stored `limitedMeters` that is not an object fails the heal at the
+  // storage boundary, as it always has, instead of being overwritten.
+  case dict.get(object, "limitedMeters") {
+    Ok(meters) ->
+      case credential_store.object(meters) {
+        Ok(_) -> Nil
+        Error(_) -> panic as "stored limitedMeters is not an object"
+      }
+    Error(_) -> Nil
+  }
+  let #(remove_global, marked) = reconcile_marks(value, readings, now)
+  let clean = case remove_global {
+    True -> dict.delete(object, "limitedUntil")
+    False -> object
+  }
+  case dict.is_empty(marked) {
+    True -> dict.delete(clean, "limitedMeters")
+    False ->
+      dict.insert(clean, "limitedMeters", credential_store.to_dynamic(marked))
+  }
+}
 
 pub fn expire(account: credentials.Stored(Account)) -> Nil {
   let _ = credentials.expire(account)
