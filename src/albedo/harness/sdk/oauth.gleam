@@ -4,6 +4,7 @@
 //// `albedo_auth_accounts` owns account storage and public descriptors.
 
 import albedo/clock
+import albedo/harness/sdk/device_flow
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -143,7 +144,7 @@ pub fn device_start(
       )
     })
   }
-  native_device_start(NativeDeviceFlow(
+  device_flow.start(device_flow.Flow(
     server: flow.server,
     code_path: flow.code_path,
     token_path: flow.token_path,
@@ -159,35 +160,6 @@ pub fn device_start(
 const form_type = "application/x-www-form-urlencoded"
 
 const json_type = "application/json"
-
-/// The shape `albedo_device_flow:start/1` reads; its field order is part of
-/// that contract.
-type NativeDeviceFlow {
-  NativeDeviceFlow(
-    server: String,
-    code_path: String,
-    token_path: String,
-    code_body: #(String, String),
-    token_body: fn(String) -> #(String, String),
-    headers: List(#(String, String)),
-    progress: String,
-    instructions: fn(String, String) -> String,
-    credential: fn(Dict(String, Dynamic)) ->
-      Result(Dict(String, Dynamic), String),
-  )
-}
-
-@external(erlang, "albedo_device_flow", "start")
-fn native_device_start(
-  flow: NativeDeviceFlow,
-) -> Result(
-  #(
-    String,
-    String,
-    fn(fn(String) -> Nil) -> Result(Dict(String, Dynamic), String),
-  ),
-  String,
-)
 
 /// A form body with every byte outside the unreserved set of RFC 3986
 /// percent-encoded in upper case, including the sub-delimiters that

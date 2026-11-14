@@ -252,7 +252,7 @@
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/harness/sdk/albedo_device_flow.erl" = [
+"src/albedo/harness/sdk/device_flow.gleam" = [
   "github_copilot_test.py",
   "opencode_go_login_test.py",
 ]
