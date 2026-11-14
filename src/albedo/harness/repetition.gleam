@@ -4,6 +4,7 @@
 //// See robot-docs/sessions.md, "Repeating steps".
 
 import albedo/harness/sdk/settings
+import albedo/harness/similarity
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/int
@@ -106,13 +107,12 @@ fn signature(cells: List(Cell)) -> Option(Step) {
 }
 
 fn similar(last: Step, step: Step, found: Settings) -> Bool {
-  at_least(last.code, step.code, int.to_float(found.similarity) /. 100.0)
+  similarity.at_least(
+    last.code,
+    step.code,
+    int.to_float(found.similarity) /. 100.0,
+  )
 }
-
-/// Whether Python's `difflib.SequenceMatcher(None, a, b).ratio()` is at
-/// least `threshold`.
-@external(erlang, "albedo_similarity", "at_least")
-fn at_least(a: String, b: String, threshold: Float) -> Bool
 
 fn load() -> Settings {
   case settings.load_section(section()) {
