@@ -42,7 +42,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
     )
   let assert Ok(host) =
     runtime.start_with_extensions(home <> "/catalog.db", [catalog])
-  assert session_provider.profile_effort_override(home, "converse", model)
+  assert runtime.profile_effort_override(home, "converse", model)
     == Some(reasoning.efforts(model))
   assert session_provider.model_efforts(host, home, "converse", model)
     == ["low", "medium", "high", "max"]
@@ -53,18 +53,15 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/anthropic.claude-opus-4-6-v1",
     ],
     fn(id) {
-      assert session_provider.profile_effort_override(home, "converse", id)
-        == Some([])
+      assert runtime.profile_effort_override(home, "converse", id) == Some([])
       assert session_provider.model_efforts(host, home, "converse", id) == []
     },
   )
   list.each(["messages", "legacy", "other", "missing"], fn(profile) {
-    assert session_provider.profile_effort_override(home, profile, model)
-      == None
+    assert runtime.profile_effort_override(home, profile, model) == None
     assert session_provider.model_efforts(host, home, profile, model) == generic
   })
-  assert session_provider.profile_effort_override(home, "invalid", model)
-    == Some([])
+  assert runtime.profile_effort_override(home, "invalid", model) == Some([])
   assert session_provider.model_efforts(host, home, "invalid", model) == []
   let assert Some(info) =
     harness.model_info(runtime.global(host) |> unwrap_extensions, model, None)
@@ -116,8 +113,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       "arn:aws:bedrock:!:123456789012:inference-profile/us.anthropic.claude-opus-4-6-v1",
     ],
     fn(id) {
-      assert session_provider.profile_effort_override(home, "converse", id)
-        == Some([])
+      assert runtime.profile_effort_override(home, "converse", id) == Some([])
       let assert Error(types.Unsupported(_)) =
         converse.stream(request(id, Some("low")), fn(_) { types.Continue })
       assert helper_calls() == 0

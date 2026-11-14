@@ -326,9 +326,7 @@
                 {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
               {/each}
             </span>
-            <span class="tag" class:blue={item.blue} hidden={!item.blue}
-              >{item.blue ? 'Daybreak Blue' : ''}</span
-            >
+            {#if item.blue}<span class="tag blue">Daybreak Blue</span>{/if}
             {#if !item.blue && item.model.cyber_access?.status === 'unknown'}
               <span class="tag unknown">Blue unknown</span>
             {/if}
@@ -445,9 +443,6 @@
     color: var(--accent);
     font-weight: 650;
     background: none;
-  }
-  .tag[hidden] {
-    display: none;
   }
   .tag {
     flex: none;

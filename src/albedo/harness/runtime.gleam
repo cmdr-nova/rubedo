@@ -2202,6 +2202,9 @@ fn profile_extension(home: String, profile: String) -> String {
   |> result.unwrap("openai")
 }
 
+/// Only a saved Bedrock Converse profile has these verified wire controls.
+/// `Some([])` deliberately suppresses generic guesses for unknown models.
+/// Messages profiles and provider-only catalog queries retain their behavior.
 pub fn profile_effort_override(
   home: String,
   provider: String,

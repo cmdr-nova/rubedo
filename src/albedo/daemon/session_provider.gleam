@@ -113,17 +113,6 @@ fn profile_extension(home: String, provider: String) -> String {
   |> result.unwrap("openai")
 }
 
-/// Only a saved Bedrock Converse profile has these verified wire controls.
-/// `Some([])` deliberately suppresses generic guesses for unknown models.
-/// Messages profiles and provider-only catalog queries retain their behavior.
-pub fn profile_effort_override(
-  home: String,
-  provider: String,
-  model: String,
-) -> option.Option(List(String)) {
-  runtime.profile_effort_override(home, provider, model)
-}
-
 /// Read only provider/account/model capability; this never prepares a kernel or sends inference.
 pub fn fast_mode(
   state: session_state.State(message),
@@ -273,7 +262,6 @@ pub fn read_effort(
       #("available", json.array(efforts, json.string)),
       #("default_effort", json.nullable(default, json.string)),
       #("effective_effort", json.nullable(effective, json.string)),
-      #("request_effort", json.nullable(effective, json.string)),
       #("source", json.string(source)),
       #("message", json.string(message)),
     ]),

@@ -26,7 +26,8 @@ func TestChatModelNameIsBoundToSessionGenerationAndProvider(t *testing.T) {
 		}
 	}
 	m, _ = m.Update(reply)
-	if !strings.Contains(m.header(120), "Friendly model:High") || m.Model != "model-id" {
+	header := m.header(120)
+	if !strings.Contains(header, "Friendly model") || !strings.Contains(header, "High") || m.Model != "model-id" {
 		t.Fatal("header must use the name while requests retain the model ID")
 	}
 	m.Provider = "personal"

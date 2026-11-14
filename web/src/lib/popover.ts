@@ -142,12 +142,9 @@ export const floating =
     frame = requestAnimationFrame(followAnchor);
     queueMicrotask(update);
     window.addEventListener('resize', update);
-    // A board may pan or zoom while the menu is open.
-    window.addEventListener('scroll', update, true);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', update);
-      window.removeEventListener('scroll', update, true);
     };
   };

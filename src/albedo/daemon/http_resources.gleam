@@ -787,11 +787,7 @@ pub fn models(
           list.map(models, fn(model) {
             let override =
               option.then(profile, fn(profile) {
-                session_provider.profile_effort_override(
-                  config.home,
-                  profile,
-                  model.id,
-                )
+                runtime.profile_effort_override(config.home, profile, model.id)
               })
             case override {
               Some(efforts) -> runtime.ListedModel(..model, efforts: efforts)
