@@ -6,10 +6,10 @@
 //// still speaks the older protocol: it sends no key, keeps the key the daemon
 //// answers, withdraws by `ids`, and asks which of those still wait.
 
-import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/mail
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -75,6 +75,6 @@ pub fn waiting(
   session: String,
   keys: List(String),
 ) -> Result(json.Json, String) {
-  mail.still_waiting(db, session, keys)
+  input.waiting(db, session, keys)
   |> result.map(json.array(_, json.string))
 }

@@ -53,7 +53,7 @@ table() ->
 load() ->
     _ = application:ensure_all_started(yamerl),
     Dir =
-        case albedo_code:priv_dir() of
+        case albedo_priv:dir() of
             {error, _} -> "";
             Priv -> filename:join(Priv, "linguist")
         end,

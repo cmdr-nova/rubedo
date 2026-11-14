@@ -1,8 +1,10 @@
 //// Dependencies captured from the active composition for one kernel's RPC routes.
 
 import albedo/daemon/store
+import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/letter
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
 import gleam/dynamic.{type Dynamic}
@@ -25,6 +27,20 @@ pub type Context {
     /// Read bounded shell output belonging to this session.
     read_shell_output: fn(String, Int, Int) ->
       Result(#(String, Option(Int)), String),
+    /// Send a letter of the given kind from this session to `to`, with
+    /// `body`. `to` resolves as `sdk/family.locate` resolves it, and a
+    /// recipient on another daemon gets it through remote forwarding. Returns
+    /// a receipt, or a resolution, validation, or storage error. A receipt
+    /// does not mean the recipient has answered.
+    send_mail: fn(String, String, letter.Kind) -> Result(letter.Receipt, String),
+    /// POST a JSON body to a path on the daemon a session moved to, given the
+    /// session, the path, and the body. Returns `None` while the session lives
+    /// here, or the decoded remote response. The relay closes after the call.
+    /// Lookup and relay failures return errors.
+    ask_moved: fn(String, String, String) -> Result(Option(Dynamic), String),
+    /// Find a session on another daemon, by its ID, that wrote to a caller.
+    /// Pass it to `family.locate` and `family.remote`.
+    correspondents: family.Correspondents,
   )
 }
 

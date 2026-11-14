@@ -1,10 +1,10 @@
 //// Fit composition and legacy backfill faults require packed database fixtures
 //// and exact source bounds that the HTTP E2E API does not expose.
 
+import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/family
 import albedo/daemon/history
 import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/store

@@ -46,16 +46,30 @@ advance. `input.note` builds a note.
 | `Latest(k)` | a newer post under `k` replaces the row still waiting under it                |
 
 `input.withdraw` takes the row posted under a key out of the queue while it
-still waits; withdrawing one already read changes nothing. A post refused for a
-full inbox answers `Full`, which a producer reports in its own terms. Producers
-never name rows, positions, or sessions' actors.
+still waits; withdrawing one already read changes nothing. `input.waiting` says
+which keys still wait. A post refused for a full inbox answers `Full`, which a
+producer reports in its own terms. Producers never name rows, positions, or
+sessions' actors.
 
-Letters between agents go through
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) (`send`), which resolves the
-address, forwards to another daemon when needed, and posts the letter. The
-session itself stores two inputs: a person's input, in the transaction that
-records its operation receipt (`inbox.insert`, see [operations](operations.md)),
-and the restart notice, at the front of the queue (`inbox.post_first`).
+The SDK does not import the inbox's daemon module.
+[`mail.serve`](../src/albedo/daemon/mail.gleam) hands `sdk/input` an
+`input.Inbox` and `sdk/mail` a `mail.Letters`, records of the daemon's own
+functions. [`runtime.start`](../src/albedo/harness/runtime.gleam) calls it
+before it installs extensions, because extension initialisers create tables that
+refer to the inbox and post to it. Each `_in` operation runs the daemon's code
+on the caller's connection, so commit and after-commit order are the same as a
+direct call. Without a served inbox, posts fail with "the inbox is unavailable".
+Do not serve another inbox.
+
+Letters between agents go through `host.Context.send_mail`, which
+[`kernels.gleam`](../src/albedo/harness/runtime/kernels.gleam) binds to the
+calling session and [`forwarding.send`](../src/albedo/daemon/forwarding.gleam).
+It resolves the address, forwards to another daemon when needed, and posts the
+letter. [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) reads which requests
+a session owes and has open. The session itself stores two inputs: a person's
+input, in the transaction that records its operation receipt (`inbox.insert`,
+see [operations](operations.md)), and the restart notice, at the front of the
+queue (`inbox.post_first`).
 
 ## Rows
 

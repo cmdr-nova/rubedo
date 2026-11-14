@@ -5,6 +5,7 @@ import albedo/daemon/family
 import albedo/daemon/migrations/image_store
 import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/family as families
 import albedo/harness/sdk/image
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
@@ -116,7 +117,7 @@ pub fn commit_keeps_one_payload_and_rows_load_references_test() -> Nil {
 
 pub fn deleting_a_session_releases_only_unshared_payloads_test() -> Nil {
   let #(path, ledger) = ledger()
-  let assert Ok(_) = family.initialise(ledger)
+  let assert Ok(_) = families.initialise(ledger)
   let assert Ok(_) = conversation.create(ledger, session("a"))
   let assert Ok(_) = conversation.create(ledger, session("b"))
   let assert Ok(_) =

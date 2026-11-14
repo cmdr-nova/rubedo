@@ -63,7 +63,7 @@ start(Parent, Env, OnLine) ->
     end.
 
 paths() ->
-    case {os:find_executable("python3"), albedo_code:priv_dir()} of
+    case {os:find_executable("python3"), albedo_priv:dir()} of
         {false, _} ->
             {error, <<"python3 not found on PATH">>};
         {_, {error, _}} ->

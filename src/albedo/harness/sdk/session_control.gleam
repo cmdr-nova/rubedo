@@ -1,11 +1,75 @@
-//// Typed operations on the daemon's session coordinator. Transport errors and
-//// admission semantics remain with that owner; callers never send its messages.
+//// Typed operations on the daemon's session coordinator: start a child or a
+//// peer, stop or close one, see whether it runs, and list models. The
+//// coordinator is the daemon's session registry, which registers its handler
+//// when it starts. Admission semantics remain with that owner. Extensions call
+//// the typed functions below and never send `Op` values themselves.
 
-import albedo/daemon/agents
 import albedo/harness/sdk/session_identity
 import albedo/harness/sdk/session_info
+import gleam/json
 import gleam/option.{type Option}
 import gleam/result
+
+/// What the coordinator is asked. Only this module and the daemon build these.
+pub type Op {
+  /// `parent` starts a child named `name` on `model` ("" for its own) with
+  /// `task` as its first letter. An optional `effort` overrides the model's
+  /// default reasoning effort.
+  Spawn(
+    parent: String,
+    name: String,
+    task: String,
+    model: String,
+    effort: Option(String),
+    cwd: String,
+    verifier: String,
+    cyber_access: Option(String),
+  )
+  /// Start a root peer owned by the caller.
+  Start(
+    caller: String,
+    task: String,
+    name: String,
+    model: String,
+    cwd: String,
+    role: String,
+    effort: Option(String),
+  )
+  /// Switch an owned session at its next model request.
+  Switch(caller: String, session: String, model: String)
+  /// Interrupt a running turn; the session and its work stay.
+  Stop(session: String)
+  /// Stop, mark closed, and release the kernel. Transcript and files stay.
+  Close(session: String)
+  /// Whether a session is running a turn right now.
+  Running(session: String)
+  /// The models a child of `session` may run on.
+  Models(session: String, cyber_access: Option(String))
+  /// Replace `session`'s kernel with an empty one; `by` names the agent
+  /// that asked, None for the user.
+  RestartKernel(session: String, by: Option(String))
+}
+
+pub type Reply {
+  Spawned(member: session_identity.Member)
+  Started(info: session_info.Info)
+  RunningState(Bool)
+  Stopped(Bool)
+  Closed
+  Switched(model: String, pending: Bool)
+  AvailableModels(List(String))
+  RestartedKernel(report: json.Json)
+}
+
+/// Ask the registered coordinator. With no handler registered, or when the
+/// handler crashes, this returns an error instead of crashing the caller.
+@external(erlang, "albedo_agents", "call")
+pub fn call(op: Op) -> Result(Reply, String)
+
+/// Install the coordinator's handler. The daemon's session registry calls this
+/// once as it starts.
+@external(erlang, "albedo_agents", "register")
+pub fn register(handler: fn(Op) -> Result(Reply, String)) -> Nil
 
 pub type Child {
   Child(
@@ -37,7 +101,7 @@ pub type Peer {
 /// error. The coordinator owns family limits and admission.
 pub fn spawn(child: Child) -> Result(session_identity.Member, String) {
   use reply <- result.try(
-    agents.call(agents.Spawn(
+    call(Spawn(
       child.parent,
       child.name,
       child.task,
@@ -49,7 +113,7 @@ pub fn spawn(child: Child) -> Result(session_identity.Member, String) {
     )),
   )
   case reply {
-    agents.Spawned(member) -> Ok(member)
+    Spawned(member) -> Ok(member)
     _ -> Error("spawn answered unexpectedly")
   }
 }
@@ -58,7 +122,7 @@ pub fn spawn(child: Child) -> Result(session_identity.Member, String) {
 /// Return session metadata, or the coordinator's admission or startup error.
 pub fn start(peer: Peer) -> Result(session_info.Info, String) {
   use reply <- result.try(
-    agents.call(agents.Start(
+    call(Start(
       peer.caller,
       peer.task,
       peer.name,
@@ -69,7 +133,7 @@ pub fn start(peer: Peer) -> Result(session_info.Info, String) {
     )),
   )
   case reply {
-    agents.Started(info) -> Ok(info)
+    Started(info) -> Ok(info)
     _ -> Error("start answered unexpectedly")
   }
 }
@@ -80,9 +144,9 @@ pub fn models(
   session: String,
   cyber_access: Option(String),
 ) -> Result(List(String), String) {
-  use reply <- result.map(agents.call(agents.Models(session, cyber_access)))
+  use reply <- result.map(call(Models(session, cyber_access)))
   case reply {
-    agents.AvailableModels(models) -> models
+    AvailableModels(models) -> models
     _ -> []
   }
 }
@@ -94,9 +158,9 @@ pub fn switch(
   session: String,
   model: String,
 ) -> Result(#(String, Bool), String) {
-  use reply <- result.try(agents.call(agents.Switch(caller, session, model)))
+  use reply <- result.try(call(Switch(caller, session, model)))
   case reply {
-    agents.Switched(model, pending) -> Ok(#(model, pending))
+    Switched(model, pending) -> Ok(#(model, pending))
     _ -> Error("switch answered unexpectedly")
   }
 }
@@ -104,22 +168,22 @@ pub fn switch(
 /// Ask the coordinator to close a session. Errors propagate; success means
 /// the coordinator accepted the close operation, not deletion of its history.
 pub fn close(session: String) -> Result(Nil, String) {
-  agents.call(agents.Close(session)) |> result.replace(Nil)
+  call(Close(session)) |> result.replace(Nil)
 }
 
 /// Whether an active turn was stopped, not whether the session was deleted.
 pub fn stop(session: String) -> Result(Bool, String) {
-  use reply <- result.map(agents.call(agents.Stop(session)))
+  use reply <- result.map(call(Stop(session)))
   case reply {
-    agents.Stopped(running) -> running
+    Stopped(running) -> running
     _ -> False
   }
 }
 
 /// A last-known observation. A failed coordinator lookup reports not running.
 pub fn running(session: String) -> Bool {
-  case agents.call(agents.Running(session)) {
-    Ok(agents.RunningState(running)) -> running
+  case call(Running(session)) {
+    Ok(RunningState(running)) -> running
     _ -> False
   }
 }

@@ -134,7 +134,7 @@ load_batches(Modules) ->
     load_batches(Rest).
 
 manifest(Name) ->
-    case file:read_file(filename:join(albedo_code:priv_dir(), Name)) of
+    case file:read_file(filename:join(albedo_priv:dir(), Name)) of
         {ok, Bytes} ->
             [
                 binary_to_atom(Module)

@@ -4,7 +4,6 @@ import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/session_transfer as moves
 import albedo/harness/sdk/webhook_address as webhook_intake
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -340,18 +339,10 @@ fn dispatch(
             hooks.Gone(session, name, url, first) -> {
               case first {
                 True ->
-                  moves.tell_refused(
-                    daemon.ledger,
-                    session,
-                    "A delivery to webhook " <> name,
-                  )
+                  daemon.tell_refused(session, "A delivery to webhook " <> name)
                 False -> Nil
               }
-              api.Failure(
-                410,
-                "session_moved",
-                moves.hook_gone(daemon.ledger, session, url),
-              )
+              api.Failure(410, "session_moved", daemon.hook_gone(session, url))
             }
             _ -> failure(error)
           }

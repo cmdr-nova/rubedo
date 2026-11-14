@@ -1,9 +1,9 @@
 //// Native session facts needed by a component runtime's composition capture.
 
+import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/family
 import albedo/harness/runtime
 import albedo/openai_api/types
 import gleam/option.{None}

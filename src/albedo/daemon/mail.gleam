@@ -7,23 +7,27 @@
 //// (`register`); the daemon's dispatcher loads a recipient that is not
 //// running when a waiting row starts a turn.
 ////
-//// Producers post through `sdk/input`; agents write to each other through
-//// `post` and `send_to`. A person's input carries its whole submission in
+//// Producers post through `sdk/input`, which reaches this module through the
+//// `Inbox` that `serve` installs; agents write to each other through `post`
+//// and `send_to`. A person's input carries its whole submission in
 //// `payload`. Producers own their own records (a webhook keeps its raw body);
 //// this table owns only delivery.
 
 import albedo/daemon/bus
 import albedo/daemon/child_failure
-import albedo/daemon/family
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/store
 import albedo/daemon/usage
+import albedo/harness/sdk/family
 import albedo/harness/sdk/ids
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter.{
   Answer, Event, Input, Job, Letter, Message, Note, Receipt, Webhook,
 } as mail_value
+import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/session_identity as identity
 import albedo/text_scalars
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -42,9 +46,6 @@ pub type Delivery =
 
 pub type Letter =
   mail_value.Letter
-
-/// Rows one recipient may hold waiting, matching the webhook inbox.
-pub const pending_limit = 1000
 
 /// The largest body, matching the largest chat message.
 const body_limit = 1_048_576
@@ -271,6 +272,79 @@ fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
   }
 }
 
+/// The inbox and letter reads `sdk/input` and `sdk/mail` call. The runtime
+/// serves them before it installs extensions, whose initialisers already post.
+pub fn serve() -> Nil {
+  input.serve(input.Inbox(
+    initialise: initialise,
+    post_in: post_input_in,
+    withdraw_in: withdraw_in,
+    waiting: still_waiting,
+  ))
+  sdk_mail.serve(sdk_mail.Letters(
+    owed_requesters: owed_requesters,
+    owes_reply: owes_reply,
+    open_json: open_json,
+  ))
+}
+
+/// Store `posted` inside the caller's transaction as the row its `Input`
+/// describes. Ok(False) when a `Once` key was posted already.
+fn post_input_in(
+  connection: sqlight.Connection,
+  posted: input.Input,
+) -> Result(Bool, input.Refused) {
+  use _ <- result.try(
+    check(posted.text, None, posted.to) |> result.map_error(input.Failed),
+  )
+  let id = case posted.key {
+    input.Once(key) -> key
+    _ -> new_id()
+  }
+  use already <- result.try(
+    case posted.key {
+      input.Once(key) -> exists(connection, key)
+      _ -> Ok(False)
+    }
+    |> result.map_error(input.Failed),
+  )
+  use <- bool.guard(already, Ok(False))
+  let #(sender, sender_name) = case posted.from {
+    input.Person -> #(None, "you")
+    input.Agent(session, name) -> #(Some(session), name)
+    input.Outside(name) -> #(None, name)
+    input.Daemon(origin) -> #(None, origin)
+  }
+  let latest = case posted.key {
+    input.Latest(key) -> Some(key)
+    _ -> None
+  }
+  let display = case posted.display == posted.text {
+    True -> None
+    False -> Some(posted.display)
+  }
+  use stored <- result.try(
+    put(
+      connection,
+      Letter(
+        id,
+        posted.to,
+        sender,
+        sender_name,
+        posted.kind,
+        posted.text,
+        usage.now(),
+      ),
+      Stored(display, None, posted.delivery, latest, False),
+    )
+    |> result.map_error(input.Failed),
+  )
+  case stored {
+    True -> Ok(True)
+    False -> Error(input.Full)
+  }
+}
+
 /// Refuses an empty or oversize body and a letter to its own sender.
 pub fn check(
   body: String,
@@ -390,7 +464,7 @@ fn write(
       sqlight.int(created_at),
       sqlight.nullable(sqlight.text, how.display),
       sqlight.nullable(sqlight.blob, how.payload),
-      sqlight.int(pending_limit),
+      sqlight.int(sdk_mail.pending_limit),
       sqlight.text(mail_value.delivery_name(how.delivery)),
       sqlight.nullable(sqlight.text, how.latest),
     ],
@@ -1177,5 +1251,5 @@ fn mailbox_registered(session: String) -> Bool
 fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil
 
 pub fn new_id() -> String {
-  ids.random_hex(16)
+  sdk_mail.new_id()
 }

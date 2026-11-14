@@ -113,7 +113,7 @@ resolve() ->
             end;
         _ ->
             Bin =
-                case albedo_code:priv_dir() of
+                case albedo_priv:dir() of
                     {error, _} -> false;
                     Priv -> filename:join(Priv, "bin/usage")
                 end,

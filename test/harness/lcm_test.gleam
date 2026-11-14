@@ -1,10 +1,10 @@
 //// Forks inside condensed nodes must retain only complete child summaries.
 //// Fixed graph ranges force fork boundaries that provider compaction cannot pin.
 
+import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/family
 import albedo/daemon/history
 import albedo/harness/compaction
 import albedo/harness/extensions

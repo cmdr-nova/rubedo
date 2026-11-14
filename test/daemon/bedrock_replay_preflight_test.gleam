@@ -2,12 +2,12 @@
 //// from producing native history. A fake runtime provider and explicit home
 //// exercise the real queue/configuration boundaries without auth or HTTP.
 
+import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/active_output
 import albedo/daemon/conversation
 import albedo/daemon/event_buffer
-import albedo/daemon/family
 import albedo/daemon/mail
 import albedo/daemon/session_activity
 import albedo/daemon/session_configuration as config

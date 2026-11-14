@@ -33,7 +33,13 @@ pub fn extension() -> extension.Extension {
         ["mail"],
         [
           #("mail", fn(context: host.Context, method, args) {
-            handle(context.store, context.session, method, args)
+            handle(
+              context.store,
+              context.session,
+              context.send_mail,
+              method,
+              args,
+            )
           }),
         ],
       ),
@@ -66,6 +72,8 @@ fn queue_command() -> command.Command {
 fn handle(
   db: store.Store,
   session: String,
+  send: fn(String, String, mail_value.Kind) ->
+    Result(mail_value.Receipt, String),
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -78,7 +86,7 @@ fn handle(
       }
       case decode.run(args, decoder) {
         Ok(#(to, body)) ->
-          mail.send(db, session, to, body, mail_value.RequestLetter)
+          send(to, body, mail_value.RequestLetter)
           |> result.map(mail_value.receipt_json)
           |> result.map_error(fn(m) { #("invalid", m) })
         Error(_) ->
@@ -100,7 +108,7 @@ fn handle(
             True -> "[blocker] " <> body
             False -> body
           }
-          mail.send(db, session, to, body, mail_value.Message)
+          send(to, body, mail_value.Message)
           |> result.map(mail_value.receipt_json)
           |> result.map_error(fn(m) { #("invalid", m) })
         }

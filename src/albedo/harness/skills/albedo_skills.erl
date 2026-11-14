@@ -55,7 +55,7 @@ xml_codepoint(_) ->
 
 %% Skills shipped with albedo live in priv/skills; the empty string disables them.
 builtin_root() ->
-    case albedo_code:priv_dir() of
+    case albedo_priv:dir() of
         {error, _} -> <<>>;
         Priv -> unicode:characters_to_binary(filename:join(Priv, "skills"))
     end.

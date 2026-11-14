@@ -3,13 +3,13 @@
 //// session's inbox in order, the session hears of it once it commits, and it
 //// reaches the model as `delivery` says. How it is stored, ordered and read is
 //// the inbox's business, not the producer's.
+////
+//// The inbox belongs to the daemon. It serves its operations here as an
+//// `Inbox` before any extension is installed, and every function below calls
+//// through it on the caller's own connection.
 
-import albedo/daemon/mail
 import albedo/daemon/store
-import albedo/daemon/usage
-import albedo/harness/sdk/letter.{type Delivery, type Kind, Letter}
-import gleam/bool
-import gleam/option.{None, Some}
+import albedo/harness/sdk/letter.{type Delivery, type Kind}
 import gleam/result
 import sqlight
 
@@ -83,6 +83,38 @@ pub fn note(
   )
 }
 
+/// The daemon's inbox operations. Only the daemon builds one, and it serves
+/// it once before extensions are installed. Each `_in` operation runs on the
+/// connection it is given, so it commits or rolls back with the caller's own
+/// records, and announces its change only after that commit.
+pub type Inbox {
+  Inbox(
+    /// Create or upgrade the inbox tables.
+    initialise: fn(store.Store) -> Result(Nil, String),
+    post_in: fn(sqlight.Connection, Input) -> Result(Bool, Refused),
+    withdraw_in: fn(sqlight.Connection, String, String) -> Result(Bool, String),
+    /// Which of the given keys still wait for the session.
+    waiting: fn(store.Store, String, List(String)) ->
+      Result(List(String), String),
+  )
+}
+
+/// Install the daemon's inbox. Serving the same inbox again changes nothing.
+pub fn serve(inbox: Inbox) -> Nil {
+  serve_port("inbox", inbox)
+}
+
+fn inbox() -> Result(Inbox, String) {
+  served("inbox") |> result.replace_error("the inbox is unavailable")
+}
+
+/// Create or upgrade the daemon-owned inbox tables during installation, for
+/// an extension whose own tables refer to them. Database errors propagate.
+pub fn initialise(db: store.Store) -> Result(Nil, String) {
+  use inbox <- result.try(inbox())
+  inbox.initialise(db)
+}
+
 /// Posts `input`; Ok(False) when a `Once` key was posted already.
 pub fn post(db: store.Store, input: Input) -> Result(Bool, Refused) {
   store.query(db, fn(connection) {
@@ -104,55 +136,8 @@ pub fn post_in(
   connection: sqlight.Connection,
   input: Input,
 ) -> Result(Bool, Refused) {
-  use _ <- result.try(
-    mail.check(input.text, None, input.to) |> result.map_error(Failed),
-  )
-  let id = case input.key {
-    Once(key) -> key
-    _ -> mail.new_id()
-  }
-  use posted <- result.try(
-    case input.key {
-      Once(key) -> mail.exists(connection, key)
-      _ -> Ok(False)
-    }
-    |> result.map_error(Failed),
-  )
-  use <- bool.guard(posted, Ok(False))
-  let #(sender, sender_name) = case input.from {
-    Person -> #(None, "you")
-    Agent(session, name) -> #(Some(session), name)
-    Outside(name) -> #(None, name)
-    Daemon(origin) -> #(None, origin)
-  }
-  let latest = case input.key {
-    Latest(key) -> Some(key)
-    _ -> None
-  }
-  let display = case input.display == input.text {
-    True -> None
-    False -> Some(input.display)
-  }
-  use stored <- result.try(
-    mail.put(
-      connection,
-      Letter(
-        id,
-        input.to,
-        sender,
-        sender_name,
-        input.kind,
-        input.text,
-        usage.now(),
-      ),
-      mail.Stored(display, None, input.delivery, latest, False),
-    )
-    |> result.map_error(Failed),
-  )
-  case stored {
-    True -> Ok(True)
-    False -> Error(Full)
-  }
+  use inbox <- result.try(inbox() |> result.map_error(Failed))
+  inbox.post_in(connection, input)
 }
 
 /// Takes the input posted under `key` out of `to`'s queue while it still
@@ -162,5 +147,22 @@ pub fn withdraw(
   to: String,
   key: String,
 ) -> Result(Bool, String) {
-  store.query(db, mail.withdraw_in(_, to, key))
+  use inbox <- result.try(inbox())
+  store.query(db, inbox.withdraw_in(_, to, key))
 }
+
+/// Which of the inputs posted under `keys` still wait in `to`'s queue.
+pub fn waiting(
+  db: store.Store,
+  to: String,
+  keys: List(String),
+) -> Result(List(String), String) {
+  use inbox <- result.try(inbox())
+  inbox.waiting(db, to, keys)
+}
+
+@external(erlang, "albedo_sdk_ports", "serve")
+fn serve_port(name: String, inbox: Inbox) -> Nil
+
+@external(erlang, "albedo_sdk_ports", "served")
+fn served(name: String) -> Result(Inbox, Nil)

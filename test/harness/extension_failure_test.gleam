@@ -5,10 +5,10 @@
 //// because the daemon only loads albedo's own registry, so the rule is
 //// checked here against deliberately broken extensions.
 
+import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/daemon/family
 import albedo/daemon/store
 import albedo/harness/extension/composition
 import albedo/harness/extensions

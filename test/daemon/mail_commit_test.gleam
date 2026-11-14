@@ -4,6 +4,7 @@ import albedo/daemon/family
 import albedo/daemon/mail
 import albedo/daemon/store
 import albedo/harness/runtime
+import albedo/harness/sdk/family as families
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
@@ -23,7 +24,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(ledger)
+  let assert Ok(_) = families.initialise(ledger)
   let assert Ok(_) = mail.initialise(ledger)
   let parent =
     session_info.Info(

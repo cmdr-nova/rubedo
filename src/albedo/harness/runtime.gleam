@@ -3,6 +3,7 @@
 import albedo/clock
 import albedo/daemon/bus
 import albedo/daemon/core_settings
+import albedo/daemon/mail
 import albedo/daemon/session_configuration
 import albedo/daemon/store
 import albedo/harness/compaction
@@ -256,6 +257,9 @@ pub fn start_with_config(
     // extensions' key environment lookups before any initialiser or startup
     // callback can read a credential.
     key_accounts.publish_environment(extension.key_environments(installed))
+    // Extension initialisers create tables that refer to the inbox and post
+    // to it, so the SDK reaches the daemon's inbox before any of them runs.
+    mail.serve()
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(

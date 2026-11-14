@@ -46,7 +46,11 @@ Moving a session between daemons is a separate transfer.
 [`transfers`](../src/albedo/daemon/transfers.gleam) owns export and import, and
 [`http_transfers`](../src/albedo/daemon/http_transfers.gleam) defines the HTTP
 routes. Transfer adapters declare which extension data travels. A transfer is
-not ongoing synchronization between the daemons.
+not ongoing synchronization between the daemons. After a move, extensions reach
+the session's new daemon through `host.Context.ask_moved`, and refuse arrivals
+for it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks
+keep relay and refusal behavior with
+[`moves`](../src/albedo/daemon/moves.gleam).
 
 ## Browsing
 

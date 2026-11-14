@@ -89,7 +89,7 @@ run(Args) ->
 
 renderer() ->
     Bin =
-        case albedo_code:priv_dir() of
+        case albedo_priv:dir() of
             {error, _} -> "";
             Priv -> filename:join(Priv, "bin/albedo-render")
         end,

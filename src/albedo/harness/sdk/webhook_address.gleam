@@ -1,11 +1,32 @@
-//// Addresses of the daemon-owned webhook intake listener.
+//// Addresses of the daemon's webhook intake listener. The daemon publishes the
+//// port the listener bound once at boot, so the webhooks extension can show
+//// senders a url that reaches it.
 
-import albedo/daemon/webhook_intake
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
 import gleam/int
+import gleam/result
 
-/// Read the bound webhook intake port, or `Error(Nil)` if none is registered.
+/// Record the bound intake port. Only the daemon's intake owner calls this.
+pub fn publish(port: Int) -> Nil {
+  put(key(), port)
+  Nil
+}
+
+/// Forget the intake port. After the intake stops, webhooks show no url until
+/// the daemon restarts.
+pub fn clear() -> Nil {
+  erase(key())
+  Nil
+}
+
+/// Read the bound webhook intake port, or `Error(Nil)` in a process with no
+/// intake listener, such as a unit test.
 pub fn port() -> Result(Int, Nil) {
-  webhook_intake.port()
+  get(key(), dynamic.nil())
+  |> decode.run(decode.int)
+  |> result.replace_error(Nil)
 }
 
 /// The url a sender posts `hook`'s deliveries to on `port`.
@@ -26,3 +47,16 @@ pub fn address(hook: String) -> String {
 pub fn delivery_path(hook: String) -> String {
   "/extensions/webhooks/hooks/" <> hook <> "/deliveries"
 }
+
+fn key() -> Atom {
+  atom.create("albedo_webhook_intake_port")
+}
+
+@external(erlang, "persistent_term", "put")
+fn put(key: Atom, value: Int) -> Atom
+
+@external(erlang, "persistent_term", "erase")
+fn erase(key: Atom) -> Bool
+
+@external(erlang, "persistent_term", "get")
+fn get(key: Atom, default: Dynamic) -> Dynamic

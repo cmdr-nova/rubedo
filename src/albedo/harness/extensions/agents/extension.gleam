@@ -21,7 +21,6 @@ import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_identity as identity
-import albedo/harness/sdk/session_transfer as moves
 import albedo/harness/worktree
 import albedo/text_scalars
 import gleam/bool
@@ -53,6 +52,8 @@ pub fn extension() -> extension.Extension {
             context.followers,
             context.session,
             context.progress,
+            context.ask_moved,
+            context.correspondents,
             method,
             args,
           )
@@ -65,6 +66,10 @@ pub fn extension() -> extension.Extension {
     family.initialise,
   )
 }
+
+/// `host.Context.ask_moved`: the session, the path, and the JSON body.
+type AskMoved =
+  fn(String, String, String) -> Result(Option(dynamic.Dynamic), String)
 
 fn prepare(
   db: store.Store,
@@ -274,6 +279,8 @@ fn handle(
   followers: List(follow.Follower),
   session: String,
   progress: fn(String) -> Nil,
+  ask_moved: AskMoved,
+  correspondents: family.Correspondents,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -281,7 +288,17 @@ fn handle(
     method,
     args,
     fn(method, args) {
-      dispatch(db, worktrees, followers, session, progress, method, args)
+      dispatch(
+        db,
+        worktrees,
+        followers,
+        session,
+        progress,
+        ask_moved,
+        correspondents,
+        method,
+        args,
+      )
     },
     fn(message) { #("invalid", message) },
   )
@@ -437,6 +454,8 @@ fn dispatch(
   followers: List(follow.Follower),
   session: String,
   progress: fn(String) -> Nil,
+  ask_moved: AskMoved,
+  correspondents: family.Correspondents,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
@@ -539,7 +558,12 @@ fn dispatch(
     }
     "agents.get" -> {
       use to <- result.try(service.text(args, "to"))
-      use destination <- result.try(family.locate(db, session, to))
+      use destination <- result.try(family.locate(
+        db,
+        session,
+        to,
+        correspondents,
+      ))
       case destination {
         identity.Here(address) -> {
           use member <- result.try(family.get(db, address.session))
@@ -575,18 +599,18 @@ fn dispatch(
         _ -> Ok(json.array([], json.string))
       }
     "agents.switch" -> {
-      use child <- result.try(own_target(db, session, args))
-      use <- moved_here(db, child, "switch", args)
+      use child <- result.try(own_target(db, session, correspondents, args))
+      use <- moved_here(ask_moved, child, "switch", args)
       service.act(db, session, child, "switch", args)
     }
     "agents.close" -> {
-      use child <- result.try(own_target(db, session, args))
-      use <- moved_here(db, child, "close", args)
+      use child <- result.try(own_target(db, session, correspondents, args))
+      use <- moved_here(ask_moved, child, "close", args)
       service.act(db, session, child, "close", args)
     }
     "agents.cancel" -> {
-      use child <- result.try(own_target(db, session, args))
-      use <- moved_here(db, child, "cancel", args)
+      use child <- result.try(own_target(db, session, correspondents, args))
+      use <- moved_here(ask_moved, child, "cancel", args)
       service.act(db, session, child, "cancel", args)
     }
     "agents.cancel_all" -> {
@@ -595,13 +619,13 @@ fn dispatch(
       service.stop_all(db, children, tree)
     }
     "agents.messages" -> {
-      use target <- result.try(addressed(db, session, args))
-      use <- moved_here(db, target, "messages", args)
+      use target <- result.try(addressed(db, session, correspondents, args))
+      use <- moved_here(ask_moved, target, "messages", args)
       service.act(db, session, target, "messages", args)
     }
     "agents.search_messages" -> {
-      use target <- result.try(addressed(db, session, args))
-      use <- moved_here(db, target, "search_messages", args)
+      use target <- result.try(addressed(db, session, correspondents, args))
+      use <- moved_here(ask_moved, target, "search_messages", args)
       service.act(db, session, target, "search_messages", args)
     }
     "agents.sessions" -> {
@@ -684,10 +708,12 @@ fn dispatch(
         ),
         "command must be a string or null",
       ))
-      use _ <- result.try(case family.remote(db, session, child) {
-        Ok(Some(stub)) -> Error(elsewhere(stub.name, stub.host))
-        _ -> Ok(Nil)
-      })
+      use _ <- result.try(
+        case family.remote(db, session, child, correspondents) {
+          Ok(Some(stub)) -> Error(elsewhere(stub.name, stub.host))
+          _ -> Ok(Nil)
+        },
+      )
       use _ <- result.try(case family.get(db, child) {
         Ok(Some(member)) if member.parent == session -> Ok(Nil)
         _ -> Error("only a child's parent can change its verifier")
@@ -733,10 +759,14 @@ fn dispatch(
 fn own_target(
   db: store.Store,
   session: String,
+  correspondents: family.Correspondents,
   args: dynamic.Dynamic,
 ) -> Result(String, String) {
   use id <- result.try(service.text(args, "id"))
-  case family.owns(db, session, id), family.remote(db, session, id) {
+  case
+    family.owns(db, session, id),
+    family.remote(db, session, id, correspondents)
+  {
     _, Ok(Some(stub)) -> Error(elsewhere(stub.name, stub.host))
     True, _ -> Ok(id)
     False, _ ->
@@ -749,10 +779,11 @@ fn own_target(
 fn addressed(
   db: store.Store,
   session: String,
+  correspondents: family.Correspondents,
   args: dynamic.Dynamic,
 ) -> Result(String, String) {
   use id <- result.try(service.text(args, "id"))
-  use destination <- result.try(family.locate(db, session, id))
+  use destination <- result.try(family.locate(db, session, id, correspondents))
   case destination {
     identity.Here(address) -> Ok(address.session)
     identity.There(address, _, host) -> Error(elsewhere(address.name, host))
@@ -772,15 +803,14 @@ fn elsewhere(name: String, host: String) -> String {
 /// arguments, once the caller was authorized here as before; `here` when
 /// the session still lives on this daemon.
 fn moved_here(
-  db: store.Store,
+  ask_moved: AskMoved,
   target: String,
   op: String,
   args: dynamic.Dynamic,
   here: fn() -> Result(json.Json, String),
 ) -> Result(json.Json, String) {
   case
-    moves.ask_moved(
-      db,
+    ask_moved(
       target,
       "/extensions/agents/sessions/" <> target <> "/" <> op,
       http_api.encode_dynamic(args),

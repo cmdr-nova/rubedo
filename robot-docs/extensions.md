@@ -207,6 +207,18 @@ shared code into a core module. The extension registry is the only exception.
 The rule reads Gleam source only. Core Erlang modules must not call extension
 natives either. No lint rule checks that, so check it in review.
 
+SDK and extension Erlang natives must not call daemon-owned Erlang modules,
+other than `albedo_store`. Process-wide native infrastructure lives outside the
+daemon so every layer can use it.
+[`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
+registries whose tables outlive their callers.
+[`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv
+directory, with the link the daemon resolved at boot. The seams the daemon
+registers handlers into, such as
+[`albedo_agents`](../src/albedo/harness/sdk/albedo_agents.erl) and
+[`albedo_commands`](../src/albedo/harness/sdk/albedo_commands.erl), live in the
+SDK.
+
 The first four rules do not restrict SDK implementation imports or JavaScript
 external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)
 run the same boundary checks.
@@ -249,16 +261,19 @@ Give a session something to read through
 describe the input and post it. `input.post_in` takes the caller's connection,
 so feature changes and their input commit together, and the session hears of it
 after the commit. Do not reach into the inbox's storage or the session's actor.
+The daemon serves its inbox to `sdk/input` as an `input.Inbox` before extensions
+are installed, and each post runs the daemon's code on the caller's connection.
 See [inbox](inbox.md). Agents' letters to each other go through
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam).
-[`sdk/images`](../src/albedo/harness/sdk/images.gleam) owns image payload reads
-and inserts. `images.store_images` likewise retains the caller's transaction.
-The daemon keeps the `images` schema, release, and elision.
-[`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
-image row packing, validated loading with lazy readers, and legacy compaction
-fingerprints. The daemon retains migration transactions. Publish notifications
-after commit. `extension.Daemon.invalidate` announces service changes.
-`host.Context.progress` is bound to its session.
+`host.Context.send_mail`, which is bound to the calling session.
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) reads the requests a session
+owes and has open. [`sdk/images`](../src/albedo/harness/sdk/images.gleam) owns
+image payload reads and inserts. `images.store_images` likewise retains the
+caller's transaction. The daemon keeps the `images` schema, release, and
+elision. [`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns
+historical image row packing, validated loading with lazy readers, and legacy
+compaction fingerprints. The daemon retains migration transactions. Publish
+notifications after commit. `extension.Daemon.invalidate` announces service
+changes. `host.Context.progress` is bound to its session.
 `host.Context.read_shell_output` reads only that session's captured user-command
 output. A background service without a request context keeps the
 `extension.Startup.invalidate` callback its `StartupPlugin` received and calls
@@ -266,16 +281,22 @@ it after commit. [`sdk/notice`](../src/albedo/harness/sdk/notice.gleam) decodes
 the completion notices a kernel posts under its own keys and withdraws them by
 key once their result was read.
 [`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
-supplies the daemon intake listener's port and delivery addresses.
+supplies the daemon intake listener's port and delivery addresses. The daemon
+publishes the port there once the listener binds.
 
 [`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam) exposes
-typed session operations without daemon message constructors.
-[`sdk/family`](../src/albedo/harness/sdk/family.gleam) owns the extension-facing
-family operations, while the daemon retains durable family state.
+typed session operations. It also defines the coordinator's `Op` and `Reply`
+values, which only the daemon's session registry handles. Call the typed
+functions rather than `call`.
+[`sdk/family`](../src/albedo/harness/sdk/family.gleam) owns the family tables,
+their schema, and the extension-facing family operations.
+[`daemon/family`](../src/albedo/daemon/family.gleam) keeps child admission,
+limits, closing, family revisions, remote stubs, and deletion claims.
 [`sdk/session_identity`](../src/albedo/harness/sdk/session_identity.gleam) owns
 the shared family member, address, stub, and local or remote destination values.
-[`sdk/session_transfer`](../src/albedo/harness/sdk/session_transfer.gleam) keeps
-forwarding and refusal behavior with the daemon's transfer owner.
+`host.Context.ask_moved`, `extension.Daemon.tell_refused`, and
+`extension.Daemon.hook_gone` keep forwarding and refusal behavior for moved
+sessions with the daemon's [move owner](../src/albedo/daemon/moves.gleam).
 
 `extension.Preparation.editor_overlay` resolves an authorized editor overlay for
 MCP preparation. The daemon binds it to

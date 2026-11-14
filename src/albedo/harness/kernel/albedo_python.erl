@@ -2953,7 +2953,7 @@ local_paths() ->
                 unicode:characters_to_binary(Python),
                 unicode:characters_to_binary(
                     filename:absname(
-                        filename:join([albedo_code:priv_dir(), "python", "albedo_kernel.py"])
+                        filename:join([albedo_priv:dir(), "python", "albedo_kernel.py"])
                     )
                 )
             }}

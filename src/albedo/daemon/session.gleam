@@ -1,7 +1,9 @@
 //// One coordinator per session. Workers own model/tool loops; clients never own workers.
 
+import albedo/harness/sdk/family as families
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
@@ -11,7 +13,6 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/active_output
-import albedo/daemon/agents
 import albedo/daemon/bus
 import albedo/daemon/child_failure
 import albedo/daemon/context_snapshot
@@ -617,7 +618,7 @@ pub fn start(
     })
     // What waits in the inbox starts a turn once the session is up. A closed
     // agent leaves the letters it was sent there.
-    let closed = family.closed(runtime.ledger(host), info.id) == Ok(True)
+    let closed = families.closed(runtime.ledger(host), info.id) == Ok(True)
     use waiting <- result.try(inbox.waiting(
       runtime.ledger(host),
       info.id,
@@ -3585,12 +3586,12 @@ fn restart_another(
   to: String,
   caller: command.Caller,
 ) -> Result(json.Json, String) {
-  use address <- result.try(family.resolve(db, id, to))
+  use address <- result.try(families.resolve(db, id, to))
   let by = case caller {
     command.UserCall -> Ok(None)
     command.ModelCall ->
-      case family.owns(db, id, address.session) {
-        True -> Ok(Some(family.name_of(db, id)))
+      case families.owns(db, id, address.session) {
+        True -> Ok(Some(families.name_of(db, id)))
         False ->
           Error(
             "you can only restart the kernels of your own children or peers",
@@ -4379,7 +4380,10 @@ fn answer_parent(
         Ok(_), None -> "(finished without writing anything)"
         Error(error), _ -> child_failure.format(error, words)
       }
-      let #(session, name) = #(state.info.id, family.name_of(db, state.info.id))
+      let #(session, name) = #(
+        state.info.id,
+        families.name_of(db, state.info.id),
+      )
       #(
         state,
         Some(fn() {
@@ -4433,7 +4437,7 @@ fn last_words(state: State, run_id: String) -> #(State, Option(String)) {
 
 /// Whether this session's durable family member has been closed.
 fn family_closed(state: State) -> Result(Bool, String) {
-  family.closed(runtime.ledger(state.host), state.info.id)
+  families.closed(runtime.ledger(state.host), state.info.id)
 }
 
 /// Why the session's provider would refuse one of the submission's images,
@@ -5374,7 +5378,7 @@ fn awaited_observer(state: State) -> fn() -> Bool {
 /// ends in a report: a turn, or a job its idle session waits on. A child
 /// between turns waiting on its build is still working for its parent.
 fn children_working(host: runtime.Runtime, id: String) -> Bool {
-  case family.children(runtime.ledger(host), id) {
+  case families.children(runtime.ledger(host), id) {
     Ok(children) ->
       list.any(children, fn(child) {
         !child.closed

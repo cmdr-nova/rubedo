@@ -7,9 +7,11 @@ connects the service, storage, transfer adapter, and Python binding. See also
 
 ## Setup
 
-[`webhook_intake.gleam`](../src/albedo/daemon/webhook_intake.gleam) constructs
-the intake path and, when a port is published, a loopback delivery URL. A hook
-has a secret, an enabled flag, a signature header, and a prefix.
+[`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
+constructs the intake path and, when a port is published, a loopback delivery
+URL. The [daemon server](../src/albedo/daemon/server.gleam) publishes the port
+once the intake listener binds and clears it when the intake stops for good. A
+hook has a secret, an enabled flag, a signature header, and a prefix.
 [`ledger.gleam`](../src/albedo/harness/extensions/webhooks/ledger.gleam)
 defaults the header to `x-albedo-signature` and the prefix to `sha256=`. The
 [terminal client](tui.md) and [web client](web.md) provide management pages.
@@ -25,6 +27,12 @@ payload for the session. The
 [service](../src/albedo/harness/extensions/webhooks/service.gleam) returns a
 delivery ID for an accepted request and reports invalid signatures as an error.
 Delivery can fail, including when the inbox is full.
+
+A delivery to a hook whose session moved to another daemon is refused with
+status 410. The service tells the session once through
+`extension.Daemon.tell_refused` and answers the sender with
+`extension.Daemon.hook_gone`. Both are bound to
+[`moves`](../src/albedo/daemon/moves.gleam) by the daemon server.
 
 A received payload is external data, not an instruction. The extension
 explicitly includes that boundary in its model instructions.

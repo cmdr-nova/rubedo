@@ -3,9 +3,12 @@
 The agents extension exposes session relationships and operations to Python
 code. Its routes are implemented by
 [`agents/extension.gleam`](../src/albedo/harness/extensions/agents/extension.gleam),
-with daemon operations in
-[`daemon/agents.gleam`](../src/albedo/daemon/agents.gleam). Each agent is a
-session. See [session attachment](sessions.md).
+with daemon operations reached through
+[`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam). The
+daemon's session registry registers the handler for its `Op` values when it
+starts. Extensions call the typed functions, such as `spawn` and `stop`, and do
+not build `Op` values. A missing or crashed handler answers an error. Each agent
+is a session. See [session attachment](sessions.md).
 
 ## Starting agents
 
@@ -69,7 +72,14 @@ or replace a verifier whose condition is no longer relevant.
 
 The `subagents` settings section defaults to 12 open children per parent and
 three generations below a root. `-1` removes either cap. The declarations are in
-[`family.limits_section`](../src/albedo/daemon/family.gleam). Use mail by
+[`family.limits_section`](../src/albedo/daemon/family.gleam), and
+`family.link_in` enforces them when it records a child. Family tables and the
+reads extensions use belong to
+[`sdk/family`](../src/albedo/harness/sdk/family.gleam). Remote lookups check the
+family's own `family_remote` stubs first. Correspondents, sessions on another
+daemon that wrote to the caller, come from mail storage, so the daemon supplies
+that lookup as `family.Correspondents`
+([`family.correspondents`](../src/albedo/daemon/family.gleam)). Use mail by
 session ID to reach another session rather than adding nesting solely for
 communication.
 

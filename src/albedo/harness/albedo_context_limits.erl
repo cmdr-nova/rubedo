@@ -38,7 +38,7 @@ rebuild(Resolved, Key) ->
 specs() ->
     Home = albedo_extension_settings:home(),
     Default =
-        case albedo_code:priv_dir() of
+        case albedo_priv:dir() of
             {error, _} -> undefined;
             Dir -> filename:join(Dir, <<"context-limits.json">>)
         end,

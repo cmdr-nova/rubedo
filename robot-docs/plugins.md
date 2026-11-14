@@ -38,8 +38,14 @@ responsibility.
 session ID, workspace, and the loaded search, worktree, and image generation
 providers to kernel host routes. Its `followers` are every declared extension's
 `FollowPlugin` callbacks, enabled or quarantined or not. Pass them to core
-changes that take them, such as `worktree.remove`. Its `progress` and
-`read_shell_output` callbacks are bound to that session.
+changes that take them, such as `worktree.remove`. Its `progress`,
+`read_shell_output`, and `send_mail` callbacks are bound to that session.
+`send_mail` sends an agent letter from the session through
+[`forwarding.send`](../src/albedo/daemon/forwarding.gleam). `ask_moved` relays a
+call to the daemon a session moved to through
+[`moves.ask_moved`](../src/albedo/daemon/moves.gleam). `correspondents` finds a
+session on another daemon that wrote to a caller, from the daemon's mail tables.
+Pass it to `family.locate` and `family.remote`.
 [`kernels.kernel_routes`](../src/albedo/harness/runtime/kernels.gleam) builds it
 from the same loaded `Cached` snapshot as the route composition. Reloads replace
 the callback for later calls. Calls already running keep their captured context,

@@ -1,8 +1,10 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
+import albedo/harness/sdk/family as families
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 
@@ -11,7 +13,6 @@ import albedo/clock
 import albedo/startup
 
 import albedo/daemon/acp
-import albedo/daemon/agents
 import albedo/daemon/bus
 import albedo/daemon/child_models
 import albedo/daemon/conversation
@@ -285,7 +286,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
         Error(_) -> Nil
       }
       // Its parent waits on the same work: the report it ends in.
-      case family.get(runtime.ledger(state.host), id) {
+      case families.get(runtime.ledger(state.host), id) {
         Ok(Some(member)) if !member.closed ->
           process.send(state.self, Rewarm(member.parent))
         _ -> Nil
@@ -521,7 +522,7 @@ pub fn prepare_storage(
     )
     use _ <- result.try(quota.initialise(ledger))
     use _ <- result.try(mail.initialise(ledger))
-    use _ <- result.try(family.initialise(ledger))
+    use _ <- result.try(families.initialise(ledger))
     use _ <- result.try(transfers.initialise(ledger))
     moves.initialise(ledger)
   }
@@ -1039,7 +1040,7 @@ fn waiting_parents(
   saved
   |> list.filter(fn(info) { conversation.resumable(info.stage) })
   |> list.filter_map(fn(info) {
-    case family.get(ledger, info.id) {
+    case families.get(ledger, info.id) {
       Ok(Some(member)) if !member.closed -> Ok(member.parent)
       _ -> Error(Nil)
     }
@@ -1197,7 +1198,7 @@ fn create_child(
       |> result.map(location.to_string)
       |> result.map_error(fn(failure) { failure.detail })
   })
-  use _ <- result.try(family.valid_name(name))
+  use _ <- result.try(families.valid_name(name))
   use #(provider, selected_model) <- result.try(choice)
   let efforts =
     session_provider.model_efforts(
@@ -1271,7 +1272,7 @@ fn post_task(
     mail.new_id(),
     recipient,
     Some(sender),
-    family.name_of(db, sender),
+    families.name_of(db, sender),
     kind,
     task,
   ))
@@ -1684,7 +1685,7 @@ fn create_checked(
             |> result.map_error(session_creation.failure),
           )
           use _ <- result.try(
-            family.valid_name(address)
+            families.valid_name(address)
             |> result.map_error(session_creation.failure),
           )
           use #(provider, model) <- result.try(
@@ -1798,7 +1799,7 @@ fn commit_creation(
           input_id,
           id,
           Some(parent),
-          family.name_of(db, parent),
+          families.name_of(db, parent),
           mail_value.Task,
           task,
           usage.now(),
@@ -1850,14 +1851,14 @@ fn created(state: State, id: String, intent: session_creation.Intent) -> State {
       let state = holding(state, id, #(info, None))
       case intent {
         session_creation.ChildSession(parent, _, _, input_id, task, _, _) -> {
-          case family.get(db, id) {
+          case families.get(db, id) {
             Ok(Some(member)) -> bus.spawned(member)
             _ -> Nil
           }
           bus.mailed(
             input_id,
             Some(parent),
-            family.name_of(db, parent),
+            families.name_of(db, parent),
             id,
             "task",
             string.byte_size(task),

@@ -179,7 +179,7 @@ discover(Workspace, Home, RootMatch, DirectoryMatch) ->
 
 %% Instructions shipped with albedo live in priv/instructions and rank last.
 builtin_files() ->
-    case albedo_code:priv_dir() of
+    case albedo_priv:dir() of
         {error, _} -> [];
         Priv -> directory_files(builtin, Priv, "instructions", fun markdown/1)
     end.

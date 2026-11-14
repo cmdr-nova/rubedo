@@ -17,11 +17,12 @@
 //// collects from here. A letter that waits a day bounces to its sender.
 
 import albedo/clock
-import albedo/daemon/family
+import albedo/daemon/family as daemon_family
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/store
 import albedo/daemon/transfers
+import albedo/harness/sdk/family
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/settings
@@ -78,7 +79,12 @@ pub fn send(
   body: String,
   kind: mail_value.Kind,
 ) -> Result(mail_value.Receipt, String) {
-  use destination <- result.try(family.locate(db, from, to))
+  use destination <- result.try(family.locate(
+    db,
+    from,
+    to,
+    daemon_family.correspondents(db),
+  ))
   case destination {
     identity.Here(address) ->
       case moved_to(db, address.session) {
@@ -492,7 +498,14 @@ fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
 
 /// How the sender knows the recipient of a letter that bounced.
 fn recipient_name(db: store.Store, letter: Wire) -> String {
-  case family.remote(db, letter.sender, letter.recipient) {
+  case
+    family.remote(
+      db,
+      letter.sender,
+      letter.recipient,
+      daemon_family.correspondents(db),
+    )
+  {
     Ok(Some(stub)) -> stub.name
     _ -> family.name_of(db, letter.recipient)
   }

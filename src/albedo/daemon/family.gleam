@@ -1,22 +1,21 @@
-//// Which session spawned which. A root session has no row; a child's row names
-//// its parent, the name its siblings and parent address it by, and its depth.
-//// Names resolve only inside a family: anything further away is addressed by
-//// session id, so a title shared by two unrelated sessions cannot misdirect.
+//// The daemon's side of session families: admission and limits for new
+//// children, closing, the revision a family change bumps, remote stubs, and
+//// deletion claims. The tables, their schema and the reads extensions use
+//// belong to `sdk/family`.
 
 import albedo/clock
-import albedo/harness/sdk/session_identity.{Address, Here, Member, Stub, There} as identity
+import albedo/harness/sdk/family as families
+import albedo/harness/sdk/session_identity.{type Stub, Member} as identity
 
 import albedo/daemon/operations
 import albedo/daemon/store
 import albedo/daemon/usage
 import albedo/harness/sdk/settings
-import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import sqlight
 
 pub type Member =
@@ -33,6 +32,27 @@ pub type Facts {
   )
 }
 
+/// The `families.Correspondents` lookup over this daemon's mail: a session on
+/// another daemon, named by its ID, that wrote to the caller.
+pub fn correspondents(db: store.Store) -> families.Correspondents {
+  fn(caller, to) {
+    let stub = {
+      use member <- decode.field(0, decode.string)
+      use name <- decode.field(1, decode.string)
+      use peer <- decode.field(2, decode.string)
+      use host <- decode.field(3, decode.string)
+      decode.success(identity.Stub(member, "", name, peer, host))
+    }
+    store.read(
+      db,
+      "SELECT r.sender,m.sender_name,r.peer,r.host FROM mail m JOIN mail_remote r ON r.letter=m.id WHERE m.recipient=?1 AND r.sender=?2 LIMIT 1",
+      [sqlight.text(caller), sqlight.text(to)],
+      stub,
+    )
+    |> result.map(fn(found) { list.first(found) |> option.from_result })
+  }
+}
+
 /// Family identity and its membership validator share the caller's store read.
 pub fn capture_in(
   connection: sqlight.Connection,
@@ -46,9 +66,7 @@ pub fn capture_in(
     decode.field(0, decode.int, decode.success),
     "family root not found",
   ))
-  use member <- result.try(
-    rows(connection, members("WHERE session=?"), [sqlight.text(session)]),
-  )
+  use member <- result.try(families.member_in(connection, session))
   let role =
     store.one(
       connection,
@@ -77,14 +95,7 @@ pub fn capture_in(
     )
     |> result.unwrap(0)
     == 1
-  Ok(Facts(
-    root,
-    list.first(member) |> option.from_result,
-    revision,
-    role,
-    started_by,
-    closed,
-  ))
+  Ok(Facts(root, member, revision, role, started_by, closed))
 }
 
 /// The ancestor with no parent of its own. Every row links a new session
@@ -167,185 +178,6 @@ pub fn limits() -> Result(Limits, String) {
   settings.load_section(limits_section())
 }
 
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS session_family (
- session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
- parent TEXT NOT NULL REFERENCES sessions(id),
- name TEXT NOT NULL,
- depth INTEGER NOT NULL CHECK(depth >= 1),
- created_at INTEGER NOT NULL,
- closed_at INTEGER,
- UNIQUE(parent,name)
-);
-CREATE INDEX IF NOT EXISTS session_family_parent ON session_family(parent);
-CREATE TABLE IF NOT EXISTS family_remote (
- session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- member TEXT NOT NULL,
- relation TEXT NOT NULL CHECK(relation IN ('parent','child','sibling')),
- name TEXT NOT NULL,
- peer TEXT NOT NULL,
- host TEXT NOT NULL,
- PRIMARY KEY(session,member)
-) WITHOUT ROWID;
-"
-
-pub fn initialise(db: store.Store) -> Result(Nil, String) {
-  store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
-      use _ <- result.try(store.exec(connection, schema))
-      store.add_columns(connection, "session_family", [
-        #("verifier", "TEXT NOT NULL DEFAULT ''"),
-      ])
-    })
-  })
-}
-
-const columns = "session,parent,name,depth,closed_at IS NOT NULL"
-
-/// Every member query: the shared column list, with the given filter.
-fn members(filter: String) -> String {
-  "SELECT " <> columns <> " FROM session_family " <> filter
-}
-
-fn decoder() -> decode.Decoder(Member) {
-  use session <- decode.field(0, decode.string)
-  use parent <- decode.field(1, decode.string)
-  use name <- decode.field(2, decode.string)
-  use depth <- decode.field(3, decode.int)
-  use closed <- decode.field(4, sqlight.decode_bool())
-  decode.success(Member(session, parent, name, depth, closed))
-}
-
-fn rows(
-  connection: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(List(Member), String) {
-  store.rows(connection, sql, args, decoder())
-}
-
-/// A name siblings can say: short, lowercase, and not a reserved address.
-pub fn valid_name(name: String) -> Result(Nil, String) {
-  let allowed = string.to_graphemes("abcdefghijklmnopqrstuvwxyz0123456789-_")
-  case
-    name != ""
-    && text_scalars.length(name) <= 32
-    && list.all(string.to_graphemes(name), list.contains(allowed, _))
-  {
-    False -> Error("name must be 1-32 characters of a-z, 0-9, '-' or '_'")
-    True ->
-      case name {
-        "parent" | "self" | "all" -> Error("'" <> name <> "' is reserved")
-        _ -> Ok(Nil)
-      }
-  }
-}
-
-/// Read the optional free-form role metadata.
-pub fn started_by(
-  db: store.Store,
-  session: String,
-) -> Result(Option(String), String) {
-  store.read(
-    db,
-    "SELECT started_by FROM sessions WHERE id=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.optional(decode.string), decode.success),
-  )
-  |> result.map(fn(rows) {
-    list.first(rows) |> option.from_result |> option.flatten
-  })
-}
-
-/// Whether `caller` may stop, switch, close or restart `target`: it is its
-/// parent, or started it as a peer.
-pub fn owns(db: store.Store, caller: String, target: String) -> Bool {
-  case get(db, target), started_by(db, target) {
-    Ok(Some(member)), _ if member.parent == caller -> True
-    _, Ok(Some(owner)) if owner == caller -> True
-    _, _ -> False
-  }
-}
-
-pub fn role(db: store.Store, session: String) -> Result(String, String) {
-  store.read(
-    db,
-    "SELECT role FROM sessions WHERE id=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  )
-  |> result.map(fn(rows) { list.first(rows) |> result.unwrap("") })
-}
-
-pub fn set_role(
-  db: store.Store,
-  session: String,
-  value: String,
-) -> Result(Nil, String) {
-  let value = string.trim(value)
-  case text_scalars.length(value) <= 512 {
-    False -> Error("role is at most 512 characters")
-    True ->
-      store.write(db, "UPDATE sessions SET role=? WHERE id=?", [
-        sqlight.text(value),
-        sqlight.text(session),
-      ])
-  }
-}
-
-pub fn get(db: store.Store, session: String) -> Result(Option(Member), String) {
-  store.read(db, members("WHERE session=?"), [sqlight.text(session)], decoder())
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
-}
-
-/// Set the command that must pass before this child answers its parent.
-pub fn set_verifier(
-  db: store.Store,
-  session: String,
-  command: String,
-) -> Result(Nil, String) {
-  let command = string.trim(command)
-  case text_scalars.length(command) <= 4096 {
-    False -> Error("verifier is at most 4096 characters")
-    True ->
-      store.write(db, "UPDATE session_family SET verifier=? WHERE session=?", [
-        sqlight.text(command),
-        sqlight.text(session),
-      ])
-  }
-}
-
-/// Read the child's verifier command and its current workspace.
-pub fn verifier(
-  db: store.Store,
-  session: String,
-) -> Result(Option(#(String, String)), String) {
-  store.read(
-    db,
-    "SELECT COALESCE(s.desired_workspace,s.cwd),f.verifier FROM session_family f JOIN sessions s ON s.id=f.session WHERE f.session=? AND f.verifier<>''",
-    [sqlight.text(session)],
-    {
-      use cwd <- decode.field(0, decode.string)
-      use command <- decode.field(1, decode.string)
-      decode.success(#(cwd, command))
-    },
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
-}
-
-pub fn children(
-  db: store.Store,
-  parent: String,
-) -> Result(List(Member), String) {
-  store.read(
-    db,
-    members("WHERE parent=? ORDER BY created_at"),
-    [sqlight.text(parent)],
-    decoder(),
-  )
-}
-
 /// The caller owns the transaction that also creates the child and its task.
 pub fn link_in(
   connection: sqlight.Connection,
@@ -355,17 +187,13 @@ pub fn link_in(
   limits: Limits,
 ) -> Result(Member, String) {
   use _ <- result.try(available_in(connection, parent))
-  use _ <- result.try(valid_name(name))
-  use above <- result.try(
-    rows(connection, members("WHERE session=?"), [sqlight.text(parent)]),
-  )
+  use _ <- result.try(families.valid_name(name))
+  use above <- result.try(families.member_in(connection, parent))
   let depth = case above {
-    [member] -> member.depth + 1
-    _ -> 1
+    Some(member) -> member.depth + 1
+    None -> 1
   }
-  use siblings <- result.try(
-    rows(connection, members("WHERE parent=?"), [sqlight.text(parent)]),
-  )
+  use siblings <- result.try(families.children_in(connection, parent))
   let open = list.count(siblings, fn(member) { !member.closed })
   use _ <- result.try(case limits.depth {
     settings.Limited(deepest) if depth > deepest ->
@@ -411,11 +239,9 @@ pub fn link_in(
 pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
-      use found <- result.try(
-        rows(connection, members("WHERE session=?"), [sqlight.text(session)]),
-      )
+      use found <- result.try(families.member_in(connection, session))
       case found {
-        [Member(closed: False, ..)] -> {
+        Some(Member(closed: False, ..)) -> {
           use _ <- result.try(
             store.run(
               connection,
@@ -425,7 +251,7 @@ pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
           )
           changed_in(connection, session)
         }
-        [] -> {
+        None -> {
           use closed <- result.try(store.rows(
             connection,
             "UPDATE sessions SET peer_closed_at=? WHERE id=? AND started_by IS NOT NULL AND peer_closed_at IS NULL RETURNING id",
@@ -441,153 +267,6 @@ pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
       }
     })
   })
-}
-
-pub fn closed(db: store.Store, session: String) -> Result(Bool, String) {
-  case get(db, session) {
-    Ok(Some(member)) -> Ok(member.closed)
-    Ok(None) ->
-      store.snapshot(db, fn(connection) {
-        store.one(
-          connection,
-          "SELECT peer_closed_at IS NOT NULL FROM sessions WHERE id=?",
-          [sqlight.text(session)],
-          decode.field(0, decode.int, decode.success),
-          "session not found",
-        )
-        |> result.map(fn(value) { value == 1 })
-      })
-    Error(error) -> Error(error)
-  }
-}
-
-pub type Address =
-  identity.Address
-
-/// Who `to` means when `caller` says it: "parent", a session id, or the name
-/// of a child, a sibling, or the parent, searched in that order.
-pub fn resolve(
-  db: store.Store,
-  caller: String,
-  to: String,
-) -> Result(Address, String) {
-  store.snapshot(db, fn(connection) {
-    use me <- result.try(
-      rows(connection, members("WHERE session=?"), [sqlight.text(caller)]),
-    )
-    let parent = case me {
-      [member] -> Some(member.parent)
-      _ -> None
-    }
-    use by_id <- result.try(
-      store.rows(
-        connection,
-        "SELECT s.id,COALESCE(f.name,NULLIF(s.name,''),s.title) FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.id=?",
-        [sqlight.text(to)],
-        {
-          use id <- decode.field(0, decode.string)
-          use name <- decode.field(1, decode.string)
-          decode.success(Address(id, name))
-        },
-      ),
-    )
-    case to, parent, by_id {
-      "parent", None, _ -> Error("this session has no parent; it is a root")
-      "parent", Some(id), _ -> Ok(Address(id, parent_name(connection, id)))
-      _, _, [address] -> Ok(address)
-      _, _, _ -> {
-        use children <- result.try(
-          rows(connection, members("WHERE parent=? AND name=?"), [
-            sqlight.text(caller),
-            sqlight.text(to),
-          ]),
-        )
-        use siblings <- result.try(case parent {
-          None -> Ok([])
-          Some(id) ->
-            rows(
-              connection,
-              members("WHERE parent=? AND name=? AND session<>?"),
-              [sqlight.text(id), sqlight.text(to), sqlight.text(caller)],
-            )
-        })
-        let up = case parent {
-          Some(id) ->
-            case parent_name(connection, id) == to {
-              True -> [Address(id, to)]
-              False -> []
-            }
-          None -> []
-        }
-        case
-          list.map(list.append(children, siblings), fn(member) {
-            Address(member.session, member.name)
-          })
-          |> list.append(up)
-        {
-          [address, ..] -> Ok(address)
-          [] ->
-            Error(
-              "no agent named '"
-              <> to
-              <> "' among your children, siblings, or parent; mail sessions outside your family by id",
-            )
-        }
-      }
-    }
-  })
-}
-
-/// A relative of a session that lives on another daemon: who it is to the
-/// session, the daemon (`peer`, its identity) and the host it runs on.
-pub type Stub =
-  identity.Stub
-
-/// Where `to` lives when `caller` says it: a session here, or one on another
-/// daemon, named by a stub a move left (`family_remote`) or by a letter it
-/// wrote from there (`mail_remote`).
-pub type Destination =
-  identity.Destination
-
-/// `resolve`, then the caller's relatives and correspondents on other daemons.
-pub fn locate(
-  db: store.Store,
-  caller: String,
-  to: String,
-) -> Result(Destination, String) {
-  case resolve(db, caller, to) {
-    Ok(address) -> Ok(Here(address))
-    Error(reason) ->
-      case remote(db, caller, to) {
-        Ok(Some(stub)) ->
-          Ok(There(Address(stub.member, stub.name), stub.peer, stub.host))
-        _ -> Error(reason)
-      }
-  }
-}
-
-/// The relative or correspondent on another daemon `to` names for `caller`:
-/// "parent", a stub's name or id, or the id of a session that wrote to it.
-pub fn remote(
-  db: store.Store,
-  caller: String,
-  to: String,
-) -> Result(Option(Stub), String) {
-  let stub = {
-    use member <- decode.field(0, decode.string)
-    use relation <- decode.field(1, decode.string)
-    use name <- decode.field(2, decode.string)
-    use peer <- decode.field(3, decode.string)
-    use host <- decode.field(4, decode.string)
-    decode.success(Stub(member, relation, name, peer, host))
-  }
-  store.read(
-    db,
-    "SELECT member,relation,name,peer,host FROM family_remote WHERE session=?1 AND (member=?2 OR (?2='parent' AND relation='parent') OR name=?2) UNION ALL SELECT r.sender,'',m.sender_name,r.peer,r.host FROM mail m JOIN mail_remote r ON r.letter=m.id WHERE m.recipient=?1 AND r.sender=?2 LIMIT 1",
-    [sqlight.text(caller), sqlight.text(to)],
-    stub,
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
 
 /// Records `stubs` for `session`; a member already recorded is updated.
@@ -614,25 +293,6 @@ pub fn record_stubs(
       })
     })
   })
-}
-
-/// How other agents address `session`: its family name, or when it is a root
-/// the name it was given or its title.
-pub fn name_of(db: store.Store, session: String) -> String {
-  store.snapshot(db, fn(connection) { parent_name(connection, session) })
-}
-
-/// A parent's name as its children say it: its own family name, or when it
-/// is a root the name it was given or its title.
-fn parent_name(connection: sqlight.Connection, id: String) -> String {
-  store.rows(
-    connection,
-    "SELECT COALESCE(f.name,NULLIF(s.name,''),s.title) FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.id=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.string, decode.success),
-  )
-  |> result.map(fn(found) { list.first(found) |> result.unwrap("parent") })
-  |> result.unwrap("parent")
 }
 
 /// A deletion claim blocks child and execution admission for its captured rows.

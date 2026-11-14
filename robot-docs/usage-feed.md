@@ -32,9 +32,11 @@ status 126. The timeout cleanup uses a `kill` executable on PATH. See
 [`albedo_usage_core.erl`](../src/albedo/harness/sdk/albedo_usage_core.erl).
 
 The executable resolves through `ALBEDO_USAGE_CORE` when set, otherwise
-`priv/bin/usage` and then PATH. An invalid override does not fall back to the
-bundled binary. Envelope and response data can contain credentials and must not
-be logged. The implementation's resolution and I/O boundaries are in
+`priv/bin/usage` and then PATH. The priv directory comes from
+[`albedo_priv:dir`](../src/albedo/albedo_priv.erl), which the daemon pins at
+boot. An invalid override does not fall back to the bundled binary. Envelope and
+response data can contain credentials and must not be logged. The
+implementation's resolution and I/O boundaries are in
 [`albedo_usage_core.erl`](../src/albedo/harness/sdk/albedo_usage_core.erl).
 
 ## Report and packaging

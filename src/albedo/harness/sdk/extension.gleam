@@ -709,6 +709,14 @@ pub type Daemon {
     searches: fn() -> Result(List(web_search.Provider), String),
     /// Announce committed changes to clients. This does not write feature state.
     invalidate: fn(List(String), List(String), Bool) -> Nil,
+    /// Record a transcript note that `what` (the second argument) arrived here
+    /// after the session (the first) moved to another daemon. Does nothing for
+    /// a session with no move record. Note-write failures are logged.
+    tell_refused: fn(String, String) -> Nil,
+    /// Describe where a moved session's webhook sender should send deliveries.
+    /// Includes the url when known; otherwise tells the sender to obtain a new
+    /// address on the daemon the session moved to.
+    hook_gone: fn(String, Option(String)) -> String,
   )
 }
 

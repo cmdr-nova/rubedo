@@ -505,7 +505,7 @@ required_env(Name) ->
     end.
 
 launcher() ->
-    case albedo_code:priv_dir() of
+    case albedo_priv:dir() of
         {error, _} -> erlang:error(no_priv_dir);
         Dir -> unicode:characters_to_binary(filename:join([Dir, "python", "mcp_stdio.py"]))
     end.
