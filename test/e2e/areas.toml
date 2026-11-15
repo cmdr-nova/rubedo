@@ -347,6 +347,9 @@
   "mcp_wire_test.py",
   "mcp_oauth_test.py",
   "acp_daemon_test.py",
+  # The editor overlay probe and the settings connection check.
+  "acp_test.py",
+  "settings_test.py",
 ]
 "robot-docs/mcp.md" = ["mcp_test.py", "mcp_ownership_test.py", "acp_test.py"]
 "src/albedo/anthropic_api/**" = [
