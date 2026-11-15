@@ -402,8 +402,9 @@ extension code:
 
 - `albedo_extension_raw_store` flags an import of `albedo/harness/sdk/store` and
   any use of `storage.new`, `storage.host`, `storage.grant`, `storage.declare`,
-  `storage.bind`, or `storage.ledger`. It also flags `storage.owned_by` outside
-  a public feature module.
+  `storage.bind`, or `storage.ledger`, and any use of an SDK reader that takes a
+  raw connection and reads a session's stored data. It also flags
+  `storage.owned_by` outside a public feature module.
 - `albedo_table_ownership` flags SQL that names another extension's created
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
@@ -580,6 +581,17 @@ history. `images.bytes` and `images.reader` stay plain too, because they read an
 image by its content hash, which only a transcript row names. Finding another
 session's ID still takes a `Sessions` function, and reading its history takes
 `History`.
+
+A callback that holds a connection, from `storage.snapshot`, `storage.query`, or
+a plugin that receives one, has no handle to check. So the SDK readers that take
+a connection and read a session's stored data are core's alone:
+`history.read_info` and `snapshot_in`, `request_history.last_turn_in`,
+`family.member_in`, and `journal.traces_in` and `session_hashes`. The
+`albedo_extension_raw_store` lint refuses them in extension code. Read through
+their handle-taking counterparts, such as `history.get`, `history.snapshot`,
+`request_history.last_turn`, or `journal.saved_trace`. A transfer export
+collects the images that the moved sessions' kernel cells name in core
+(`transfers.cell_images`), not in the python adapter.
 
 `History` is separate from `Sessions` so that discovery does not imply reading.
 `links` and `worktrees` list sessions and their metadata but read no transcript.

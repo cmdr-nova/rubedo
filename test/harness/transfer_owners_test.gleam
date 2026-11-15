@@ -17,7 +17,6 @@ import albedo/harness/extensions/memory/extension as memory
 import albedo/harness/extensions/memory/files as memory_files
 import albedo/harness/extensions/paperclips/ledger as paperclips
 import albedo/harness/extensions/paperclips/transfer as paperclips_transfer
-import albedo/harness/extensions/python/transfer as python_transfer
 import albedo/harness/extensions/schedule/extension as schedule
 import albedo/harness/extensions/schedule/ledger as schedules
 import albedo/harness/extensions/schedule/transfer as schedule_transfer
@@ -469,7 +468,9 @@ fn cell_payload(hash: String) -> BitArray {
   ))
 }
 
-pub fn python_names_only_the_moved_sessions_cell_images_test() -> Nil {
+/// Core collects the images moved kernel cells name, since the journal is
+/// its own, and only the moved sessions' cells.
+pub fn the_export_names_only_the_moved_sessions_cell_images_test() -> Nil {
   let #(host, source) =
     ledger([fn(db) { cells.initialise(storage.host(db)) }], [
       #("moved", source_workspace),
@@ -489,10 +490,7 @@ pub fn python_names_only_the_moved_sessions_cell_images_test() -> Nil {
       )
     },
   )
-  let adapter = python_transfer.adapter()
-  store.query(source, fn(db) {
-    adapter.images(db, transfer.Scope("/home", ["moved"], source_workspace))
-  })
+  store.query(source, transfers.cell_images(_, ["moved"]))
   |> should.equal(Ok(["moved-hash"]))
   runtime.stop(host)
 }

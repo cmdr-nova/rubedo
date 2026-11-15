@@ -198,6 +198,9 @@ pub fn settle(
 }
 
 /// Image references a session's cells hold; collect before deleting their rows.
+/// Only core calls this: it reads through a raw connection, which no
+/// capability check covers, so the `albedo_extension_raw_store` lint
+/// refuses it in extension code.
 pub fn session_hashes(
   db: sqlight.Connection,
   session: String,
@@ -462,6 +465,9 @@ pub fn saved_trace(ledger: storage.Storage, id: String) -> Option(Dynamic) {
 /// History captures retrieve the selected cells on their existing connection.
 /// A missing journal table is absence; a failed read or corrupt trace is an
 /// error, so the caller cannot install an incomplete successful snapshot.
+/// Only core calls this: it reads through a raw connection, which no
+/// capability check covers, so the `albedo_extension_raw_store` lint
+/// refuses it in extension code.
 pub fn traces_in(
   db: sqlight.Connection,
   ids: List(String),

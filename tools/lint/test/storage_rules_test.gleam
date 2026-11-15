@@ -373,6 +373,31 @@ pub fn main() {
     "import albedo/harness/sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
     2,
   )
+  // The SDK readers that take a raw connection read any session's data
+  // with no handle to check, so extension code may not use them, under any
+  // alias, imported unqualified, or as a value. Their handle-taking
+  // neighbours stay open.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/history as conversation\nimport albedo/harness/kernel/journal\npub fn go(s, db) { storage.snapshot(s, fn(db) { #(conversation.snapshot_in(db, \"b\"), journal.traces_in(db, [\"b/cell\"])) }) }",
+    2,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/request_history.{last_turn_in}\nimport albedo/harness/sdk/family\npub fn go(db, ids) { #(last_turn_in, list.map(ids, family.member_in(db, _))) }",
+    2,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/history\nimport albedo/harness/kernel/journal\npub fn go(db, s) { #(history.read_info(db, \"b\"), journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
+    2,
+  )
   // Only the host binds a handle to a session: rebinding one would let it
   // read another session's history as its own.
   check(

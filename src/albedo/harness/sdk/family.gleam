@@ -82,6 +82,9 @@ fn rows(
 }
 
 /// `get` on the caller's connection, for reads inside its transaction.
+/// Only core calls this: it reads through a raw connection, which no
+/// capability check covers, so the `albedo_extension_raw_store` lint
+/// refuses it in extension code.
 pub fn member_in(
   connection: sqlight.Connection,
   session: String,

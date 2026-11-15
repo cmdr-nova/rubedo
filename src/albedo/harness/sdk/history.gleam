@@ -92,6 +92,9 @@ pub fn get(ledger: storage.Storage, session: String) -> Result(Info, String) {
 
 /// `get` inside a query the caller already holds. A session a transfer is
 /// still importing is not found until it activates.
+/// Only core calls this: it reads through a raw connection, which no
+/// capability check covers, so the `albedo_extension_raw_store` lint
+/// refuses it in extension code.
 pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
   store.one(
     db,
@@ -188,6 +191,9 @@ pub fn snapshot(
 }
 
 /// `snapshot` on a connection the caller already holds.
+/// Only core calls this: it reads through a raw connection, which no
+/// capability check covers, so the `albedo_extension_raw_store` lint
+/// refuses it in extension code.
 pub fn snapshot_in(
   db: sqlight.Connection,
   session: String,

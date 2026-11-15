@@ -50,6 +50,9 @@ pub fn last_turn(
 /// The session's latest completed turn call whose response the transcript
 /// holds, read on the caller's connection as `columns` decoded by `row`.
 /// The daemon reads its full request row through this same selection.
+/// Only core calls this: it reads through a raw connection, which no
+/// capability check covers, so the `albedo_extension_raw_store` lint
+/// refuses it in extension code.
 pub fn last_turn_in(
   db: sqlight.Connection,
   session: String,

@@ -7,12 +7,19 @@
 //// back the shared store, so it is refused too: SDK operations take the
 //// handle. Only a public feature module declares its owner with
 //// `storage.owned_by`.
+////
+//// The SDK readers in `host_readers` take a raw connection and read a
+//// session's stored data. With no handle to check, they would let any
+//// callback that holds a connection read another session's history or
+//// family, so only core calls them, and a use in extension code is refused
+//// too.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/rules/extension_cross_import
 import glance
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import glinter/rule
 
@@ -22,6 +29,19 @@ const storage = "albedo/harness/sdk/storage"
 
 /// The `sdk/storage` functions only the host calls.
 const host_only = ["new", "host", "grant", "declare", "bind", "ledger"]
+
+/// SDK functions that read a session's stored data through a raw
+/// connection, which no capability check covers: the module and the
+/// function. Extensions use the handle-taking reads instead
+/// (`capability.session_functions`, `capability.functions`).
+pub const host_readers = [
+  #("albedo/harness/sdk/history", "read_info"),
+  #("albedo/harness/sdk/history", "snapshot_in"),
+  #("albedo/harness/sdk/request_history", "last_turn_in"),
+  #("albedo/harness/sdk/family", "member_in"),
+  #("albedo/harness/kernel/journal", "traces_in"),
+  #("albedo/harness/kernel/journal", "session_hashes"),
+]
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
@@ -49,7 +69,11 @@ pub fn rule(index: Index) -> rule.Rule {
                 module_name(path),
               )
             })
-          list.append(imports, constructions(module, source, public))
+          list.flatten([
+            imports,
+            constructions(module, source, public),
+            readers(module, source),
+          ])
         }
       }
     },
@@ -126,6 +150,64 @@ fn constructions(
           {
             True -> [forged(function, span)]
             False -> []
+          }
+        _ -> []
+      }
+    })
+  list.append(unqualified, rule.visit_module(module:, schema:, source:).0)
+}
+
+/// Every use of a `host_readers` function, qualified under any alias or
+/// imported unqualified, called, captured, or passed as a value.
+fn readers(module: glance.Module, source: String) -> List(rule.RuleError) {
+  let refusal = fn(path, function, location) {
+    rule.error(
+      message: path
+        <> "."
+        <> function
+        <> " reads a session's stored data through a raw connection",
+      details: "Only core calls it: no capability check covers a connection. Read through the handle-taking SDK function instead, such as history.get, history.snapshot, or request_history.last_turn, which check the session against the handle (robot-docs/extensions.md, \"Extension capabilities\").",
+      location:,
+    )
+  }
+  let qualifiers =
+    list.filter_map(module.imports, fn(definition) {
+      let imported = definition.definition
+      case list.any(host_readers, fn(entry) { entry.0 == imported.module }) {
+        False -> Error(Nil)
+        True ->
+          case imported.alias {
+            Some(glance.Named(alias)) -> Ok(#(alias, imported.module))
+            Some(glance.Discarded(_)) -> Error(Nil)
+            None ->
+              string.split(imported.module, "/")
+              |> list.last
+              |> result.map(fn(last) { #(last, imported.module) })
+          }
+      }
+    })
+  let unqualified =
+    list.flat_map(module.imports, fn(definition) {
+      let imported = definition.definition
+      list.filter_map(imported.unqualified_values, fn(value) {
+        case list.contains(host_readers, #(imported.module, value.name)) {
+          True -> Ok(refusal(imported.module, value.name, imported.location))
+          False -> Error(Nil)
+        }
+      })
+    })
+  let schema =
+    rule.new(name: "albedo_extension_raw_store")
+    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+      case expression {
+        glance.FieldAccess(_, glance.Variable(_, qualifier), function) ->
+          case list.key_find(qualifiers, qualifier) {
+            Ok(path) ->
+              case list.contains(host_readers, #(path, function)) {
+                True -> [refusal(path, function, span)]
+                False -> []
+              }
+            Error(Nil) -> []
           }
         _ -> []
       }

@@ -12,6 +12,7 @@ import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
+import albedo/harness/kernel/journal
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
@@ -261,19 +262,50 @@ fn watermark(
   |> native
 }
 
-/// The image hashes every owner's rows name, for `transfer_images(hash)`.
+/// The image hashes every owner's rows name, for `transfer_images(hash)`,
+/// with those the moved sessions' kernel cells name. Core owns the kernel
+/// journal and its connection-taking reads, so it collects the cells'
+/// hashes itself rather than the adapter that carries their rows.
 fn images(
   db: sqlight.Connection,
   adapters: List(Adapter),
   scope: transfer.Scope,
 ) -> Result(List(String), Refusal) {
-  list.try_map(adapters, fn(adapter) {
-    adapter.images(db, scope)
+  use owned <- result.try(
+    list.try_map(adapters, fn(adapter) {
+      adapter.images(db, scope)
+      |> result.map_error(fn(reason) {
+        Refusal("export_failed", adapter.name <> " images: " <> reason)
+      })
+    }),
+  )
+  use cells <- result.try(
+    cell_images(db, scope.sessions)
     |> result.map_error(fn(reason) {
-      Refusal("export_failed", adapter.name <> " images: " <> reason)
-    })
-  })
-  |> result.map(fn(hashes) { list.unique(list.flatten(hashes)) })
+      Refusal("export_failed", "kernel cell images: " <> reason)
+    }),
+  )
+  Ok(list.unique(list.flatten([cells, ..owned])))
+}
+
+/// The image hashes the kernel cells of `sessions` name, or none before the
+/// journal's table exists.
+pub fn cell_images(
+  db: sqlight.Connection,
+  sessions: List(String),
+) -> Result(List(String), String) {
+  use tables <- result.try(store.rows(
+    db,
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='cells'",
+    [],
+    decode.field(0, decode.string, decode.success),
+  ))
+  case tables {
+    [] -> Ok([])
+    _ ->
+      list.try_map(sessions, journal.session_hashes(db, _))
+      |> result.map(list.flatten)
+  }
 }
 
 /// Every owner's tables, owners in order and each owner's tables as declared.
