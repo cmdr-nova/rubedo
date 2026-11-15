@@ -45,12 +45,17 @@ govern the persisted state.
 Moving a session between daemons is a separate transfer.
 [`transfers`](../src/albedo/daemon/transfers.gleam) owns export and import, and
 [`http_transfers`](../src/albedo/daemon/http_transfers.gleam) defines the HTTP
-routes. Transfer adapters declare which extension data travels. A transfer is
-not ongoing synchronization between the daemons. After a move, extensions reach
-the session's new daemon through `host.Context.ask_moved`, and refuse arrivals
-for it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks
-keep relay and refusal behavior with
-[`moves`](../src/albedo/daemon/moves.gleam).
+routes. [`transfer/codec`](../src/albedo/transfer/codec.gleam) owns the segment
+format and streams rows through SQLite statements prepared on the caller's
+connection. Its module comment defines the cell encoding. Keep segments
+byte-identical across changes. The golden case in
+[`transfer_codec_test.erl`](../test/harness/transfer_codec_test.erl) pins the
+bytes and digest of a known export. Transfer adapters declare which extension
+data travels. A transfer is not ongoing synchronization between the daemons.
+After a move, extensions reach the session's new daemon through
+`host.Context.ask_moved`, and refuse arrivals for it through
+`extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep relay and
+refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
 
 ## Browsing
 

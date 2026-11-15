@@ -13,10 +13,50 @@
     images_test/0,
     insert_test/0,
     survey_test/0,
-    discard_test/0
+    discard_test/0,
+    golden_test/0
 ]).
 
 -define(CHUNK, 524288).
+
+%% Segments written before the codec moved from Erlang to Gleam must stay
+%% byte-identical: these bytes and digest come from that Erlang encoder.
+golden_test() ->
+    fixture(fun(Db, Dir) ->
+        ok = esqlite3:exec(Db, "CREATE TABLE g (session_id TEXT, n, r, t, b)"),
+        ok = esqlite3:exec(
+            Db,
+            "INSERT INTO g VALUES ('s1', 0, -0.25, '', x''), "
+            "('s1', -1, 1e300, 'caf\xc3\xa9 \xe2\x9c\x93', x'deadbeef'), "
+            "('s2', 9223372036854775807, NULL, NULL, NULL), "
+            "('s1', 42, 3.0, 'line' || char(10) || 'next', zeroblob(3)), "
+            "('s3', 1, 1.0, 'out', x'00')"
+        ),
+        Path = filename:join(Dir, "seg"),
+        Digest = <<"f2363bc8f5330d267c59396dc5e34f6f9026b4ed9cff95e1977db08c5b0dfe6c">>,
+        Golden = binary:decode_hex(<<
+            "000000230300000002733101000000000000000002bfd0000000000000030000"
+            "00000400000000000000300300000002733101ffffffffffffffff027e37e43c"
+            "8800759c0300000009636166c3a920e29c930400000004deadbeef0000001303"
+            "000000027332017fffffffffffffff0000000000002f03000000027331010000"
+            "00000000002a02400800000000000003000000096c696e650a6e657874040000"
+            "0003000000"
+        >>),
+        {ok, Segment} = 'albedo@transfer@codec':export(
+            table(<<"g">>, <<"session_id IN (SELECT id FROM transfer_scope)">>),
+            <<"owner">>,
+            Db,
+            [<<"s1">>, <<"s2">>],
+            <<"/w">>,
+            [],
+            Path,
+            1 bsl 40
+        ),
+        {segment, <<"owner">>, <<"g">>, 1, [<<"session_id">>, <<"n">>, <<"r">>, <<"t">>, <<"b">>],
+            4, 165, Digest} = Segment,
+        {ok, Golden} = file:read_file(Path),
+        {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment)
+    end).
 
 roundtrip_test() ->
     fixture(fun(Db, Dir) ->
@@ -43,7 +83,7 @@ roundtrip_test() ->
         Bytes = byte_size(Expected),
         Digest = hex(Expected),
         {ok, Expected} = file:read_file(Path),
-        {ok, nil} = albedo_transfer_codec:verify(Path, Segment)
+        {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment)
     end).
 
 scope_test() ->
@@ -55,7 +95,7 @@ scope_test() ->
         Filter =
             <<"session_id IN (SELECT id FROM transfer_scope) OR ws = (SELECT path FROM transfer_workspace)">>,
         Path = filename:join(Dir, "seg"),
-        {ok, {segment, _, _, _, _, 2, _, _}} = albedo_transfer_codec:export(
+        {ok, {segment, _, _, _, _, 2, _, _}} = 'albedo@transfer@codec':export(
             table(<<"t">>, Filter), <<"owner">>, Db, [<<"a">>], <<"/w">>, [], Path, 1 bsl 40
         ),
         {ok, Bin} = file:read_file(Path),
@@ -71,8 +111,8 @@ empty_test() ->
         {ok, Segment} = export(Db, <<"session_id IN (SELECT id FROM transfer_scope)">>, [], Path),
         {segment, _, _, _, [<<"session_id">>], 0, 0, Digest} = Segment,
         Digest = hex(<<>>),
-        {ok, nil} = albedo_transfer_codec:verify(Path, Segment),
-        {ok, <<>>} = albedo_transfer_codec:read_chunk(Path, 0)
+        {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment),
+        {ok, <<>>} = 'albedo@transfer@codec':read_chunk(Path, 0)
     end).
 
 chunked_test() ->
@@ -84,14 +124,14 @@ chunked_test() ->
         Path = filename:join(Dir, "seg"),
         {ok, Segment} = export(Db, <<"1">>, [], Path),
         {segment, _, _, _, _, 2, Bytes, _} = Segment,
-        {ok, nil} = albedo_transfer_codec:verify(Path, Segment),
-        {ok, First} = albedo_transfer_codec:read_chunk(Path, 0),
+        {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment),
+        {ok, First} = 'albedo@transfer@codec':read_chunk(Path, 0),
         ?CHUNK = byte_size(First),
         {ok, Whole} = file:read_file(Path),
         Whole = read_all(Path, 0, []),
         Bytes = byte_size(Whole),
-        {ok, <<>>} = albedo_transfer_codec:read_chunk(Path, Bytes),
-        {error, _} = albedo_transfer_codec:read_chunk(Path, -1)
+        {ok, <<>>} = 'albedo@transfer@codec':read_chunk(Path, Bytes),
+        {error, _} = 'albedo@transfer@codec':read_chunk(Path, -1)
     end).
 
 malformed_test() ->
@@ -111,16 +151,16 @@ malformed_test() ->
         lists:foreach(
             fun({Bin, Rows}) ->
                 ok = file:write_file(Path, Bin),
-                {error, _} = albedo_transfer_codec:verify(Path, manifest(Rows, Bin, hex(Bin)))
+                {error, _} = 'albedo@transfer@codec':verify(Path, manifest(Rows, Bin, hex(Bin)))
             end,
             Cases
         ),
         ok = file:write_file(Path, Good),
-        {ok, nil} = albedo_transfer_codec:verify(Path, manifest(1, Good, hex(Good))),
-        {error, _} = albedo_transfer_codec:verify(Path, manifest(1, Good, hex(<<"other">>))),
+        {ok, nil} = 'albedo@transfer@codec':verify(Path, manifest(1, Good, hex(Good))),
+        {error, _} = 'albedo@transfer@codec':verify(Path, manifest(1, Good, hex(<<"other">>))),
         Huge = <<33554433:32>>,
         ok = file:write_file(Path, Huge),
-        {error, _} = albedo_transfer_codec:verify(
+        {error, _} = 'albedo@transfer@codec':verify(
             Path, {segment, <<"owner">>, <<"t">>, 1, [<<"v">>], 1, 33554437, hex(Huge)}
         )
     end).
@@ -134,7 +174,7 @@ limits_test() ->
         false = filelib:is_file(Path),
         ok = esqlite3:exec(Db, "DELETE FROM t"),
         ok = esqlite3:exec(Db, "INSERT INTO t VALUES ('a', zeroblob(100))"),
-        {error, _} = albedo_transfer_codec:export(
+        {error, _} = 'albedo@transfer@codec':export(
             table(<<"t">>, <<"1">>), <<"owner">>, Db, [], <<"/w">>, [], Path, 100
         ),
         false = filelib:is_file(Path),
@@ -152,7 +192,7 @@ images_test() ->
             Db, "INSERT INTO images VALUES ('h1', x'01'), ('h2', x'02'), ('h3', x'03')"
         ),
         Path = filename:join(Dir, "seg"),
-        {ok, {segment, _, _, _, _, 2, _, _}} = albedo_transfer_codec:export(
+        {ok, {segment, _, _, _, _, 2, _, _}} = 'albedo@transfer@codec':export(
             table(<<"images">>, <<"hash IN (SELECT hash FROM transfer_images)">>),
             <<"owner">>,
             Db,
@@ -192,15 +232,19 @@ insert_test() ->
             {changes, [{<<"id">>, 10}, {<<"seq">>, 100}], [{<<"body">>, Rewrite}], [<<"ws">>],
                 <<"/src">>, <<"/dst">>},
         %% One row per batch: the cursor carries the byte position between them.
-        {ok, C1} = albedo_transfer_codec:insert(
+        {ok, C1} = 'albedo@transfer@codec':insert(
             Db, Path, Segment, Changes, false, {cursor, 0, 0}, 1, 1 bsl 20
         ),
         {cursor, 1, _} = C1,
-        {ok, C2} = albedo_transfer_codec:insert(Db, Path, Segment, Changes, false, C1, 1, 1 bsl 20),
-        {ok, {cursor, 3, _} = C3} = albedo_transfer_codec:insert(
+        {ok, C2} = 'albedo@transfer@codec':insert(
+            Db, Path, Segment, Changes, false, C1, 1, 1 bsl 20
+        ),
+        {ok, {cursor, 3, _} = C3} = 'albedo@transfer@codec':insert(
             Db, Path, Segment, Changes, false, C2, 1, 1 bsl 20
         ),
-        {ok, C3} = albedo_transfer_codec:insert(Db, Path, Segment, Changes, false, C3, 1, 1 bsl 20),
+        {ok, C3} = 'albedo@transfer@codec':insert(
+            Db, Path, Segment, Changes, false, C3, 1, 1 bsl 20
+        ),
         Rows = [
             [11, 107, <<"/dst">>, <<"at 107">>, <<"kept">>],
             [12, 0, <<"/dst/sub">>, <<"none">>, undefined],
@@ -208,17 +252,17 @@ insert_test() ->
         ],
         Rows = select(Db, "SELECT id,seq,ws,body,sender FROM t ORDER BY id"),
         %% A row already here is an error, unless the table keeps what it has.
-        {error, Message} = albedo_transfer_codec:insert(
+        {error, Message} = 'albedo@transfer@codec':insert(
             Db, Path, Segment, Changes, false, {cursor, 0, 0}, 1, 1 bsl 20
         ),
         {match, _} = re:run(Message, "^t: "),
-        {ok, _} = albedo_transfer_codec:insert(
+        {ok, _} = 'albedo@transfer@codec':insert(
             Db, Path, Segment, Changes, true, {cursor, 0, 0}, 10, 1 bsl 20
         ),
         Rows = select(Db, "SELECT id,seq,ws,body,sender FROM t ORDER BY id"),
         Overflow = setelement(2, Changes, [{<<"id">>, 9223372036854775807}]),
         ok = esqlite3:exec(Db, "DELETE FROM t"),
-        {error, _} = albedo_transfer_codec:insert(
+        {error, _} = 'albedo@transfer@codec':insert(
             Db, Path, Segment, Overflow, false, {cursor, 0, 0}, 10, 1 bsl 20
         )
     end).
@@ -234,10 +278,10 @@ survey_test() ->
         Changes = {changes, [{<<"id">>, 0}, {<<"seq">>, 0}], [], [], <<"/w">>, <<"/w">>},
         %% Shifted keys never collide; the unshifted unique `op` does.
         {ok, {[{<<"id">>, 2}, {<<"seq">>, 9}], true}} =
-            albedo_transfer_codec:survey(Db, Path, Segment, Changes, true),
-        {ok, {_, false}} = albedo_transfer_codec:survey(Db, Path, Segment, Changes, false),
+            'albedo@transfer@codec':survey(Db, Path, Segment, Changes, true),
+        {ok, {_, false}} = 'albedo@transfer@codec':survey(Db, Path, Segment, Changes, false),
         ok = esqlite3:exec(Db, "DELETE FROM t"),
-        {ok, {_, false}} = albedo_transfer_codec:survey(Db, Path, Segment, Changes, true)
+        {ok, {_, false}} = 'albedo@transfer@codec':survey(Db, Path, Segment, Changes, true)
     end).
 
 discard_test() ->
@@ -255,18 +299,18 @@ discard_test() ->
         {ok, N} = export(Db, <<"1">>, [], Bare, <<"n">>),
         Shift = {changes, [{<<"id">>, 5}], [], [], <<"/w">>, <<"/w">>},
         Same = {changes, [], [], [], <<"/w">>, <<"/w">>},
-        {ok, _} = albedo_transfer_codec:insert(
+        {ok, _} = 'albedo@transfer@codec':insert(
             Db, Keyed, T, Shift, false, {cursor, 0, 0}, 10, 1 bsl 20
         ),
-        {ok, _} = albedo_transfer_codec:insert(
+        {ok, _} = 'albedo@transfer@codec':insert(
             Db, Bare, N, Same, false, {cursor, 0, 0}, 10, 1 bsl 20
         ),
-        {ok, {cursor, 2, _}} = albedo_transfer_codec:discard(
+        {ok, {cursor, 2, _}} = 'albedo@transfer@codec':discard(
             Db, Keyed, T, Shift, {cursor, 0, 0}, 10, 1 bsl 20
         ),
         [[1], [2]] = select(Db, "SELECT id FROM t ORDER BY id"),
         %% Without a key, one row equal in every column, NULLs included, goes.
-        {ok, _} = albedo_transfer_codec:discard(Db, Bare, N, Same, {cursor, 0, 0}, 10, 1 bsl 20),
+        {ok, _} = 'albedo@transfer@codec':discard(Db, Bare, N, Same, {cursor, 0, 0}, 10, 1 bsl 20),
         [[<<"p">>], [<<"q">>]] = select(Db, "SELECT a FROM n ORDER BY a")
     end).
 
@@ -276,7 +320,7 @@ select(Db, Sql) ->
 
 export(Db, Filter, Sessions, Path) -> export(Db, Filter, Sessions, Path, <<"t">>).
 export(Db, Filter, Sessions, Path, Name) ->
-    albedo_transfer_codec:export(
+    'albedo@transfer@codec':export(
         table(Name, Filter), <<"owner">>, Db, Sessions, <<"/w">>, [], Path, 1 bsl 40
     ).
 
@@ -292,7 +336,7 @@ frame(Cells) ->
 hex(Bin) -> binary:encode_hex(crypto:hash(sha256, Bin), lowercase).
 
 read_all(Path, Offset, Acc) ->
-    case albedo_transfer_codec:read_chunk(Path, Offset) of
+    case 'albedo@transfer@codec':read_chunk(Path, Offset) of
         {ok, <<>>} ->
             iolist_to_binary(lists:reverse(Acc));
         {ok, Chunk} when byte_size(Chunk) =< ?CHUNK ->
