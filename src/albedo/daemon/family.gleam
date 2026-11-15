@@ -193,8 +193,17 @@ pub fn link_in(
     Some(member) -> member.depth + 1
     None -> 1
   }
-  use siblings <- result.try(families.children_in(connection, parent))
-  let open = list.count(siblings, fn(member) { !member.closed })
+  use #(open, taken) <- result.try(store.one(
+    connection,
+    "SELECT COALESCE(SUM(closed_at IS NULL),0),COALESCE(SUM(name=?2),0) FROM session_family WHERE parent=?1",
+    [sqlight.text(parent), sqlight.text(name)],
+    {
+      use open <- decode.field(0, decode.int)
+      use taken <- decode.field(1, decode.int)
+      decode.success(#(open, taken > 0))
+    },
+    "no sibling count",
+  ))
   use _ <- result.try(case limits.depth {
     settings.Limited(deepest) if depth > deepest ->
       Error(
@@ -213,12 +222,10 @@ pub fn link_in(
       )
     _ -> Ok(Nil)
   })
-  use _ <- result.try(
-    case list.any(siblings, fn(member) { member.name == name }) {
-      True -> Error("a child named '" <> name <> "' already exists")
-      False -> Ok(Nil)
-    },
-  )
+  use _ <- result.try(case taken {
+    True -> Error("a child named '" <> name <> "' already exists")
+    False -> Ok(Nil)
+  })
   use _ <- result.try(
     store.run(
       connection,

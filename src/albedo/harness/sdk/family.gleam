@@ -8,6 +8,7 @@
 //// and deletion claims in `albedo/daemon/family`, on these same tables.
 
 import albedo/harness/sdk/session_identity.{Address, Here, Member, Stub, There} as identity
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/dynamic/decode
@@ -42,8 +43,8 @@ CREATE TABLE IF NOT EXISTS family_remote (
 
 /// Create or upgrade the family tables. Used during installation, not for
 /// each family lookup. Storage failures propagate.
-pub fn initialise(db: store.Store) -> Result(Nil, String) {
-  store.query(db, fn(connection) {
+pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
+  storage.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use _ <- result.try(store.exec(connection, schema))
       store.add_columns(connection, "session_family", [
@@ -86,16 +87,6 @@ pub fn member_in(
   |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
 
-/// `children` on the caller's connection, for reads inside its transaction.
-pub fn children_in(
-  connection: sqlight.Connection,
-  parent: String,
-) -> Result(List(identity.Member), String) {
-  rows(connection, members("WHERE parent=? ORDER BY created_at"), [
-    sqlight.text(parent),
-  ])
-}
-
 /// Validate a family address of 1 to 32 lowercase ASCII letters, digits,
 /// hyphens, or underscores. Reject the reserved names parent, self, and all.
 pub fn valid_name(name: String) -> Result(Nil, String) {
@@ -117,10 +108,10 @@ pub fn valid_name(name: String) -> Result(Nil, String) {
 /// Read the session ID that started a peer. Missing sessions and sessions
 /// without a recorded initiator return `None`; database failures return errors.
 pub fn started_by(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT started_by FROM sessions WHERE id=?",
     [sqlight.text(session)],
@@ -133,7 +124,7 @@ pub fn started_by(
 
 /// Whether `caller` is the target's parent or started it as a peer, so it may
 /// stop, switch, close or restart it. Lookup failures do not grant ownership.
-pub fn owns(db: store.Store, caller: String, target: String) -> Bool {
+pub fn owns(db: storage.Storage, caller: String, target: String) -> Bool {
   case get(db, target), started_by(db, target) {
     Ok(Some(member)), _ if member.parent == caller -> True
     _, Ok(Some(owner)) if owner == caller -> True
@@ -142,8 +133,8 @@ pub fn owns(db: store.Store, caller: String, target: String) -> Bool {
 }
 
 /// Read free-form role metadata, or an empty string if the session is absent.
-pub fn role(db: store.Store, session: String) -> Result(String, String) {
-  store.read(
+pub fn role(db: storage.Storage, session: String) -> Result(String, String) {
+  storage.read(
     db,
     "SELECT role FROM sessions WHERE id=?",
     [sqlight.text(session)],
@@ -155,7 +146,7 @@ pub fn role(db: store.Store, session: String) -> Result(String, String) {
 /// Trim and save role metadata. Reject more than 512 Unicode scalar values.
 /// This updates an existing session and does not create one.
 pub fn set_role(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   value: String,
 ) -> Result(Nil, String) {
@@ -163,7 +154,7 @@ pub fn set_role(
   case text_scalars.length(value) <= 512 {
     False -> Error("role is at most 512 characters")
     True ->
-      store.write(db, "UPDATE sessions SET role=? WHERE id=?", [
+      storage.write(db, "UPDATE sessions SET role=? WHERE id=?", [
         sqlight.text(value),
         sqlight.text(session),
       ])
@@ -172,17 +163,22 @@ pub fn set_role(
 
 /// Read a child's family membership, or `None` when there is no family row.
 pub fn get(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Option(identity.Member), String) {
-  store.read(db, members("WHERE session=?"), [sqlight.text(session)], decoder())
+  storage.read(
+    db,
+    members("WHERE session=?"),
+    [sqlight.text(session)],
+    decoder(),
+  )
   |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
 
 /// Trim and save the command that must pass before a child answers its parent.
 /// Reject more than 4096 Unicode scalar values. An empty command clears it.
 pub fn set_verifier(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   command: String,
 ) -> Result(Nil, String) {
@@ -190,7 +186,7 @@ pub fn set_verifier(
   case text_scalars.length(command) <= 4096 {
     False -> Error("verifier is at most 4096 characters")
     True ->
-      store.write(db, "UPDATE session_family SET verifier=? WHERE session=?", [
+      storage.write(db, "UPDATE session_family SET verifier=? WHERE session=?", [
         sqlight.text(command),
         sqlight.text(session),
       ])
@@ -200,10 +196,10 @@ pub fn set_verifier(
 /// Read the child's effective workspace and verifier as `#(cwd, command)`.
 /// Return `None` when no nonempty verifier is recorded.
 pub fn verifier(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Option(#(String, String)), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT COALESCE(s.desired_workspace,s.cwd),f.verifier FROM session_family f JOIN sessions s ON s.id=f.session WHERE f.session=? AND f.verifier<>''",
     [sqlight.text(session)],
@@ -218,10 +214,10 @@ pub fn verifier(
 
 /// List a parent's children in creation order, including closed children.
 pub fn children(
-  db: store.Store,
+  db: storage.Storage,
   parent: String,
 ) -> Result(List(identity.Member), String) {
-  store.read(
+  storage.read(
     db,
     members("WHERE parent=? ORDER BY created_at"),
     [sqlight.text(parent)],
@@ -230,11 +226,11 @@ pub fn children(
 }
 
 /// Read whether a child or peer is closed. A missing session returns an error.
-pub fn closed(db: store.Store, session: String) -> Result(Bool, String) {
+pub fn closed(db: storage.Storage, session: String) -> Result(Bool, String) {
   case get(db, session) {
     Ok(Some(member)) -> Ok(member.closed)
     Ok(None) ->
-      store.snapshot(db, fn(connection) {
+      storage.snapshot(db, fn(connection) {
         store.one(
           connection,
           "SELECT peer_closed_at IS NOT NULL FROM sessions WHERE id=?",
@@ -252,11 +248,11 @@ pub fn closed(db: store.Store, session: String) -> Result(Bool, String) {
 /// the name of a child, a sibling, or the parent, searched in that order.
 /// Return an error for an unresolved address.
 pub fn resolve(
-  db: store.Store,
+  db: storage.Storage,
   caller: String,
   to: String,
 ) -> Result(identity.Address, String) {
-  store.snapshot(db, fn(connection) {
+  storage.snapshot(db, fn(connection) {
     use me <- result.try(
       rows(connection, members("WHERE session=?"), [sqlight.text(caller)]),
     )
@@ -333,7 +329,7 @@ pub type Correspondents =
 /// from there, which `correspondents` finds. Return the local address or the
 /// destination daemon identity and host.
 pub fn locate(
-  db: store.Store,
+  db: storage.Storage,
   caller: String,
   to: String,
   correspondents: Correspondents,
@@ -353,7 +349,7 @@ pub fn locate(
 /// correspondent by the ID of a session that wrote to `caller`. Return `None`
 /// when no matching remote address is recorded.
 pub fn remote(
-  db: store.Store,
+  db: storage.Storage,
   caller: String,
   to: String,
   correspondents: Correspondents,
@@ -366,7 +362,7 @@ pub fn remote(
     use host <- decode.field(4, decode.string)
     decode.success(Stub(member, relation, name, peer, host))
   }
-  store.read(
+  storage.read(
     db,
     "SELECT member,relation,name,peer,host FROM family_remote WHERE session=?1 AND (member=?2 OR (?2='parent' AND relation='parent') OR name=?2) LIMIT 1",
     [sqlight.text(caller), sqlight.text(to)],
@@ -382,8 +378,8 @@ pub fn remote(
 
 /// Return the family display name, or a root session's name or title.
 /// This is display metadata, not a stable identifier.
-pub fn name_of(db: store.Store, session: String) -> String {
-  store.snapshot(db, fn(connection) { parent_name(connection, session) })
+pub fn name_of(db: storage.Storage, session: String) -> String {
+  storage.snapshot(db, fn(connection) { parent_name(connection, session) })
 }
 
 /// A parent's name as its children say it: its own family name, or when it

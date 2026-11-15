@@ -68,9 +68,7 @@ pub fn extension() -> extension.Extension {
       extension.OwnedManagedPlugin(prepare),
     ],
     // Its tables, whether or not the daemon made them first.
-    extension.storage_initialise(fn(scope) {
-      family.initialise(storage.ledger(scope))
-    }),
+    extension.storage_initialise(fn(scope) { family.initialise(scope) }),
     tables: [],
     reads:,
     uses:,
@@ -90,10 +88,10 @@ fn prepare(
 ) -> Result(Option(extension.Owned), String) {
   let extension.Preparation(storage: db, letters:, session:, workspace:, ..) =
     preparation
-  let context = case family.get(storage.ledger(db), session) {
+  let context = case family.get(db, session) {
     Ok(Some(member)) -> doctrine(db, member, workspace)
     _ ->
-      case family.started_by(storage.ledger(db), session) {
+      case family.started_by(db, session) {
         Ok(Some(starter)) -> peer_doctrine(db, session, starter, workspace)
         _ -> ""
       }
@@ -160,7 +158,7 @@ fn doctrine(
   "You are child agent \""
   <> member.name
   <> "\" of \""
-  <> family.name_of(storage.ledger(db), member.parent)
+  <> family.name_of(db, member.parent)
   <> "\", depth "
   <> string.inspect(member.depth)
   <> ". Your task arrived as <mail kind=\"task\">. When it is done, send your result with await mail.submit(\"parent\", result) — a short summary, with paths to anything large. To ask your parent a question or request clarification, use await mail.request(\"parent\", question). If a verifier command is set and you are blocked, report it with await mail.submit(\"parent\", blocker, blocker=True). If your turn ends before you send a reply, you will get one reminder, and if the next turn also ends without a reply, your last message is forwarded to your parent marked unreviewed. For longer work, you can post await agents.progress(\"...\") occasionally; it updates the agents view without interrupting anyone. Mail from other agents is from peers rather than the user."
@@ -174,9 +172,9 @@ fn peer_doctrine(
   workspace: String,
 ) -> String {
   "You are peer agent \""
-  <> family.name_of(storage.ledger(db), session)
+  <> family.name_of(db, session)
   <> "\", started by \""
-  <> family.name_of(storage.ledger(db), starter)
+  <> family.name_of(db, starter)
   <> "\" (session "
   <> starter
   <> "). Its tasks arrive as <mail kind=\"request\">. When one is done, answer with await mail.submit(\""
@@ -208,10 +206,7 @@ fn answered(
         )
       {
         Ok(#(to, False)) ->
-          case
-            family.resolve(storage.ledger(db), session, to),
-            family.get(storage.ledger(db), session)
-          {
+          case family.resolve(db, session, to), family.get(db, session) {
             Ok(address), Ok(Some(member)) if address.session == member.parent ->
               case verify_child(db, session) {
                 Ok(Nil) -> hook.proceed
@@ -232,7 +227,7 @@ fn answered(
     hook.Stopping(held:, ..) ->
       case letters.owed_requesters(storage.ledger(db), session) {
         Ok([first, ..rest] as requesters) ->
-          case requesters, family.get(storage.ledger(db), session) {
+          case requesters, family.get(db, session) {
             [parent], Ok(Some(member)) if member.parent == parent ->
               case verify_child(db, session) {
                 Error(detail) ->
@@ -270,7 +265,7 @@ fn answered(
 }
 
 fn verify_child(db: storage.Storage, session: String) -> Result(Nil, String) {
-  case family.verifier(storage.ledger(db), session) {
+  case family.verifier(db, session) {
     Ok(Some(#(cwd, command))) -> run_verifier(cwd, command)
     _ -> Ok(Nil)
   }
@@ -502,7 +497,7 @@ fn dispatch(
 ) -> Result(json.Json, String) {
   case method {
     "agents.self" -> {
-      use me <- result.try(family.get(storage.ledger(db), session))
+      use me <- result.try(family.get(db, session))
       let provider =
         conversation.get(db, session)
         |> result.map(fn(info) { info.provider })
@@ -592,17 +587,14 @@ fn dispatch(
     "agents.get" -> {
       use to <- result.try(service.text(args, "to"))
       use destination <- result.try(family.locate(
-        storage.ledger(db),
+        db,
         session,
         to,
         correspondents,
       ))
       case destination {
         identity.Here(address) -> {
-          use member <- result.try(family.get(
-            storage.ledger(db),
-            address.session,
-          ))
+          use member <- result.try(family.get(db, address.session))
           Ok(status_json(db, control, address.session, member))
         }
         // Its handle names it; every call on it is refused (`elsewhere`).
@@ -620,16 +612,13 @@ fn dispatch(
       }
     }
     "agents.children" -> {
-      use members <- result.try(family.children(storage.ledger(db), session))
+      use members <- result.try(family.children(db, session))
       Ok(json.array(members, member_status(db, control, _)))
     }
     "agents.siblings" ->
-      case family.get(storage.ledger(db), session) {
+      case family.get(db, session) {
         Ok(Some(me)) -> {
-          use members <- result.try(family.children(
-            storage.ledger(db),
-            me.parent,
-          ))
+          use members <- result.try(family.children(db, me.parent))
           members
           |> list.filter(fn(member) { member.session != session })
           |> json.array(member_status(db, control, _))
@@ -654,7 +643,7 @@ fn dispatch(
     }
     "agents.cancel_all" -> {
       use tree <- result.try(service.tree_flag(args))
-      use children <- result.try(family.children(storage.ledger(db), session))
+      use children <- result.try(family.children(db, session))
       service.stop_all(db, control, children, tree)
     }
     "agents.messages" -> {
@@ -699,7 +688,7 @@ fn dispatch(
         "self" -> resources.one(db, session) |> result.map(list.wrap)
         _ -> {
           let id =
-            family.resolve(storage.ledger(db), session, to)
+            family.resolve(db, session, to)
             |> result.map(fn(address) { address.session })
             |> result.unwrap(to)
           use owner <- result.try(resources.one(db, id))
@@ -727,15 +716,13 @@ fn dispatch(
         |> result.unwrap(None)
         |> option.unwrap(session)
       use _ <- result.try(
-        case
-          target == session || family.owns(storage.ledger(db), session, target)
-        {
+        case target == session || family.owns(db, session, target) {
           True -> Ok(Nil)
           False ->
             Error("you can only set your own, a child, or a peer you started")
         },
       )
-      family.set_role(storage.ledger(db), target, role)
+      family.set_role(db, target, role)
       |> result.map(fn(_) { json.bool(True) })
     }
     "agents.set_verifier" -> {
@@ -751,12 +738,12 @@ fn dispatch(
         "command must be a string or null",
       ))
       use _ <- result.try(
-        case family.remote(storage.ledger(db), session, child, correspondents) {
+        case family.remote(db, session, child, correspondents) {
           Ok(Some(stub)) -> Error(elsewhere(stub.name, stub.host))
           _ -> Ok(Nil)
         },
       )
-      use _ <- result.try(case family.get(storage.ledger(db), child) {
+      use _ <- result.try(case family.get(db, child) {
         Ok(Some(member)) if member.parent == session -> Ok(Nil)
         _ -> Error("only a child's parent can change its verifier")
       })
@@ -775,11 +762,7 @@ fn dispatch(
             "Your parent cleared your verifier; mail.submit to your parent and ending your turn are no longer checked.",
           ))
       })
-      use _ <- result.try(family.set_verifier(
-        storage.ledger(db),
-        child,
-        change.0,
-      ))
+      use _ <- result.try(family.set_verifier(db, child, change.0))
       use _ <- result.try(
         inbox.post(
           storage.ledger(db),
@@ -813,8 +796,8 @@ fn own_target(
 ) -> Result(String, String) {
   use id <- result.try(service.text(args, "id"))
   case
-    family.owns(storage.ledger(db), session, id),
-    family.remote(storage.ledger(db), session, id, correspondents)
+    family.owns(db, session, id),
+    family.remote(db, session, id, correspondents)
   {
     _, Ok(Some(stub)) -> Error(elsewhere(stub.name, stub.host))
     True, _ -> Ok(id)
@@ -832,12 +815,7 @@ fn addressed(
   args: dynamic.Dynamic,
 ) -> Result(String, String) {
   use id <- result.try(service.text(args, "id"))
-  use destination <- result.try(family.locate(
-    storage.ledger(db),
-    session,
-    id,
-    correspondents,
-  ))
+  use destination <- result.try(family.locate(db, session, id, correspondents))
   case destination {
     identity.Here(address) -> Ok(address.session)
     identity.There(address, _, host) -> Error(elsewhere(address.name, host))
@@ -879,7 +857,7 @@ fn moved_here(
 fn parent_json(db: storage.Storage, id: String, depth: Int) -> json.Json {
   json.object([
     #("id", json.string(id)),
-    #("name", json.string(family.name_of(storage.ledger(db), id))),
+    #("name", json.string(family.name_of(db, id))),
     #("depth", json.int(depth - 1)),
   ])
 }
@@ -899,7 +877,7 @@ fn handle_fields(
 ) -> List(#(String, json.Json)) {
   let #(name, depth, parent) = case member {
     Some(member) -> #(member.name, member.depth, Some(member.parent))
-    None -> #(family.name_of(storage.ledger(db), session), 0, None)
+    None -> #(family.name_of(db, session), 0, None)
   }
   let cwd = session_cwd(db, session)
   [
@@ -944,8 +922,7 @@ fn status_fields(
   member: Option(identity.Member),
 ) -> List(#(String, json.Json)) {
   let running = agents.running(control, session)
-  let closed =
-    family.closed(storage.ledger(db), session) |> result.unwrap(False)
+  let closed = family.closed(db, session) |> result.unwrap(False)
   list.append(handle_fields(db, session, member), [
     #("running", json.bool(running)),
     #("closed", json.bool(closed)),
@@ -961,21 +938,16 @@ fn found_json(
   found: sessions.Found,
 ) -> json.Json {
   let info = found.info
-  let member = family.get(storage.ledger(db), info.id) |> result.unwrap(None)
+  let member = family.get(db, info.id) |> result.unwrap(None)
   json.object(list.append(
     status_fields(db, control, info.id, member),
     list.append(
       [
-        #(
-          "role",
-          json.string(
-            family.role(storage.ledger(db), info.id) |> result.unwrap(""),
-          ),
-        ),
+        #("role", json.string(family.role(db, info.id) |> result.unwrap(""))),
         #(
           "started_by",
           json.nullable(
-            family.started_by(storage.ledger(db), info.id)
+            family.started_by(db, info.id)
               |> result.unwrap(None),
             json.string,
           ),

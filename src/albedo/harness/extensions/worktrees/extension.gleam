@@ -254,7 +254,7 @@ fn of_session(
       use id <- result.try(case target {
         "self" -> Ok(session)
         _ ->
-          family.resolve(storage.ledger(db), session, target)
+          family.resolve(db, session, target)
           |> result.map(fn(address) { address.session })
       })
       use cwd <- result.map(session_cwd(db, id))

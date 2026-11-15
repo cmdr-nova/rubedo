@@ -108,7 +108,6 @@ pub const functions = [
   #("albedo/harness/sdk/history", "sessions", Sessions),
   #("albedo/harness/sdk/search", "fold", Sessions),
   #("albedo/harness/sdk/family", "children", Sessions),
-  #("albedo/harness/sdk/family", "children_in", Sessions),
   #("albedo/harness/sdk/family", "set_role", SessionControl),
   #("albedo/harness/sdk/family", "set_verifier", SessionControl),
 ]

@@ -44,7 +44,7 @@ fn host(
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
   let assert Ok(_) =
     conversation.create(
       ledger,

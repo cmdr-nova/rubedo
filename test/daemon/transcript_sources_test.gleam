@@ -140,7 +140,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
   let assert Ok(_) = conversation.create(ledger, session())
   let data = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAD"
   let assert Ok(original) = types.image("image/png", data, 2, 3, 24)

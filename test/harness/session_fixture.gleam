@@ -5,13 +5,14 @@ import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/harness/runtime
+import albedo/harness/sdk/storage
 import albedo/openai_api/types
 import gleam/option.{None}
 
 pub fn initialise(host: runtime.Runtime) -> Nil {
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
   Nil
 }
 

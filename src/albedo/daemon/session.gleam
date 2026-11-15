@@ -627,7 +627,8 @@ pub fn start(
     })
     // What waits in the inbox starts a turn once the session is up. A closed
     // agent leaves the letters it was sent there.
-    let closed = families.closed(runtime.ledger(host), info.id) == Ok(True)
+    let closed =
+      families.closed(storage.host(runtime.ledger(host)), info.id) == Ok(True)
     use waiting <- result.try(inbox.waiting(
       runtime.ledger(host),
       info.id,
@@ -3603,12 +3604,12 @@ fn restart_another(
   to: String,
   caller: command.Caller,
 ) -> Result(json.Json, String) {
-  use address <- result.try(families.resolve(db, id, to))
+  use address <- result.try(families.resolve(storage.host(db), id, to))
   let by = case caller {
     command.UserCall -> Ok(None)
     command.ModelCall ->
-      case families.owns(db, id, address.session) {
-        True -> Ok(Some(families.name_of(db, id)))
+      case families.owns(storage.host(db), id, address.session) {
+        True -> Ok(Some(families.name_of(storage.host(db), id)))
         False ->
           Error(
             "you can only restart the kernels of your own children or peers",
@@ -4460,7 +4461,7 @@ fn answer_parent(
       }
       let #(session, name) = #(
         state.info.id,
-        families.name_of(db, state.info.id),
+        families.name_of(storage.host(db), state.info.id),
       )
       #(
         state,
@@ -4515,7 +4516,7 @@ fn last_words(state: State, run_id: String) -> #(State, Option(String)) {
 
 /// Whether this session's durable family member has been closed.
 fn family_closed(state: State) -> Result(Bool, String) {
-  families.closed(runtime.ledger(state.host), state.info.id)
+  families.closed(storage.host(runtime.ledger(state.host)), state.info.id)
 }
 
 /// Why the session's provider would refuse one of the submission's images,
@@ -5462,7 +5463,7 @@ fn awaited_observer(state: State) -> fn() -> Bool {
 /// ends in a report: a turn, or a job its idle session waits on. A child
 /// between turns waiting on its build is still working for its parent.
 fn children_working(host: runtime.Runtime, id: String) -> Bool {
-  case families.children(runtime.ledger(host), id) {
+  case families.children(storage.host(runtime.ledger(host)), id) {
     Ok(children) ->
       list.any(children, fn(child) {
         !child.closed

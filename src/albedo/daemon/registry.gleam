@@ -295,7 +295,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
         Error(_) -> Nil
       }
       // Its parent waits on the same work: the report it ends in.
-      case families.get(runtime.ledger(state.host), id) {
+      case families.get(storage.host(runtime.ledger(state.host)), id) {
         Ok(Some(member)) if !member.closed ->
           process.send(state.self, Rewarm(member.parent))
         _ -> Nil
@@ -536,7 +536,7 @@ pub fn prepare_storage(
     )
     use _ <- result.try(quota.initialise(ledger))
     use _ <- result.try(mail.initialise(ledger))
-    use _ <- result.try(families.initialise(ledger))
+    use _ <- result.try(families.initialise(storage.host(ledger)))
     use _ <- result.try(transfers.initialise(ledger))
     moves.initialise(ledger)
   }
@@ -1060,7 +1060,7 @@ fn waiting_parents(
   saved
   |> list.filter(fn(info) { conversation.resumable(info.stage) })
   |> list.filter_map(fn(info) {
-    case families.get(ledger, info.id) {
+    case families.get(storage.host(ledger), info.id) {
       Ok(Some(member)) if !member.closed -> Ok(member.parent)
       _ -> Error(Nil)
     }
@@ -1292,7 +1292,7 @@ fn post_task(
     mail.new_id(),
     recipient,
     Some(sender),
-    families.name_of(db, sender),
+    families.name_of(storage.host(db), sender),
     kind,
     task,
   ))
@@ -1813,7 +1813,7 @@ fn commit_creation(
           input_id,
           id,
           Some(parent),
-          families.name_of(db, parent),
+          families.name_of(storage.host(db), parent),
           mail_value.Task,
           task,
           usage.now(),
@@ -1868,14 +1868,14 @@ fn created(state: State, id: String, intent: session_creation.Intent) -> State {
       let state = holding(state, id, #(info, None))
       case intent {
         session_creation.ChildSession(parent, _, _, input_id, task, _, _) -> {
-          case families.get(db, id) {
+          case families.get(storage.host(db), id) {
             Ok(Some(member)) -> bus.spawned(member)
             _ -> Nil
           }
           bus.mailed(
             input_id,
             Some(parent),
-            families.name_of(db, parent),
+            families.name_of(storage.host(db), parent),
             id,
             "task",
             string.byte_size(task),

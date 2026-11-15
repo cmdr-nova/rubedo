@@ -25,6 +25,7 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
@@ -680,7 +681,7 @@ fn runs_there(
     }
     RunsThere(
       session,
-      family.name_of(ledger, session),
+      family.name_of(storage.host(ledger), session),
       ok,
       profile,
       model,
@@ -1142,7 +1143,7 @@ fn record_relatives(
         "name",
         json.string(
           option.lazy_unwrap(name, fn() {
-            family.name_of(driver.ledger, member)
+            family.name_of(storage.host(driver.ledger), member)
           }),
         ),
       ),
@@ -1841,7 +1842,7 @@ fn write_back(
   sender: String,
   record: Moved,
 ) -> Nil {
-  let name = family.name_of(ledger, letter.recipient)
+  let name = family.name_of(storage.host(ledger), letter.recipient)
   let body =
     "not delivered: "
     <> name

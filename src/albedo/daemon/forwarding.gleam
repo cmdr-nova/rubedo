@@ -26,6 +26,7 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/ssh
 import gleam/dynamic.{type Dynamic}
@@ -83,7 +84,7 @@ pub fn send(
   kind: mail_value.Kind,
 ) -> Result(mail_value.Receipt, String) {
   use destination <- result.try(family.locate(
-    db,
+    storage.host(db),
     from,
     to,
     daemon_family.correspondents(db),
@@ -98,7 +99,7 @@ pub fn send(
             mail.new_id(),
             address.session,
             Some(from),
-            family.name_of(db, from),
+            family.name_of(storage.host(db), from),
             kind,
             body,
           ))
@@ -115,7 +116,7 @@ pub fn send(
           mail.new_id(),
           address.session,
           from,
-          family.name_of(db, from),
+          family.name_of(storage.host(db), from),
           mail.kind_name(kind),
           body,
         )
@@ -510,14 +511,14 @@ fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
 fn recipient_name(db: store.Store, letter: Wire) -> String {
   case
     family.remote(
-      db,
+      storage.host(db),
       letter.sender,
       letter.recipient,
       daemon_family.correspondents(db),
     )
   {
     Ok(Some(stub)) -> stub.name
-    _ -> family.name_of(db, letter.recipient)
+    _ -> family.name_of(storage.host(db), letter.recipient)
   }
 }
 

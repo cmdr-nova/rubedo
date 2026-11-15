@@ -76,7 +76,7 @@ pub fn act(
       |> result.replace(json.bool(True))
     "cancel" -> {
       use tree <- result.try(tree_flag(args))
-      use child <- result.try(family.get(storage.ledger(db), target))
+      use child <- result.try(family.get(db, target))
       case child {
         Some(member) -> stop_all(db, control, [member], tree)
         None ->
@@ -162,10 +162,7 @@ fn stop_each(
     case tree {
       False -> Ok(stopped)
       True -> {
-        use below <- result.try(family.children(
-          storage.ledger(db),
-          member.session,
-        ))
+        use below <- result.try(family.children(db, member.session))
         use more <- result.try(stop_each(db, control, below, tree))
         Ok(list.append(stopped, more))
       }

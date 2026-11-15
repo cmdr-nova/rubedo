@@ -118,7 +118,7 @@ pub fn commit_keeps_one_payload_and_rows_load_references_test() -> Nil {
 
 pub fn deleting_a_session_releases_only_unshared_payloads_test() -> Nil {
   let #(path, ledger) = ledger()
-  let assert Ok(_) = families.initialise(ledger)
+  let assert Ok(_) = families.initialise(storage.host(ledger))
   let assert Ok(_) = conversation.create(ledger, session("a"))
   let assert Ok(_) = conversation.create(ledger, session("b"))
   let assert Ok(_) =

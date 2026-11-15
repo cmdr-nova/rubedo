@@ -520,13 +520,12 @@ unchanged.
 The storage handle reaches typed SDK operations through `storage.ledger`, and a
 few of them act beyond the caller's own data. `capability.functions` lists them
 with the capability whose authority they grant: `history.sessions`,
-`search.fold`, `family.children`, and `family.children_in` list sessions, so
-they need `Sessions`, and `family.set_role` and `family.set_verifier` change
-another session's family row, so they need `SessionControl`. A function that
-takes only a store cannot learn its caller's declaration, so the host does not
-gate these; only the lint enforces them. Reading one session's transcript or
-family row by ID stays plain data, because finding another session's ID takes a
-listing.
+`search.fold`, and `family.children` list sessions, so they need `Sessions`, and
+`family.set_role` and `family.set_verifier` change another session's family row,
+so they need `SessionControl`. A function that takes only a store cannot learn
+its caller's declaration, so the host does not gate these; only the lint
+enforces them. Reading one session's transcript or family row by ID stays plain
+data, because finding another session's ID takes a listing.
 
 The `albedo_extension_capability` lint rule checks the declaration in extension
 code. It flags a capability field read, or a call of a `capability.functions`

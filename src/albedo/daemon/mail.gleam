@@ -28,6 +28,7 @@ import albedo/harness/sdk/letter.{
 } as mail_value
 import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/bool
@@ -1076,7 +1077,7 @@ pub fn send_to(
     ids.random_hex(16),
     address.session,
     Some(from),
-    family.name_of(db, from),
+    family.name_of(storage.host(db), from),
     kind,
     body,
   ))
@@ -1154,7 +1155,7 @@ pub fn open_json(
         let #(id, body, since) = item
         json.object([
           #("session", json.string(other)),
-          #("name", json.string(family.name_of(db, other))),
+          #("name", json.string(family.name_of(storage.host(db), other))),
           #("letter", json.string(id)),
           #("preview", json.string(body)),
           #("since", json.int(since)),
