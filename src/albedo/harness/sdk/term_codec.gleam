@@ -3,6 +3,8 @@
 
 import albedo/harness/sdk/protect
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/result
 
 type EncodeOption {
@@ -43,6 +45,20 @@ pub fn tuple(value: Dynamic) -> Result(List(Dynamic), Nil) {
   case is_tuple(value) {
     True -> Ok(tuple_to_list(value))
     False -> Error(Nil)
+  }
+}
+
+/// A decoded record-shaped tuple: the name of its first element, which must
+/// be an atom, and the remaining elements in order. Match the result on the
+/// name and the exact element count.
+pub fn tagged(value: Dynamic) -> Result(#(String, List(Dynamic)), Nil) {
+  case tuple(value) {
+    Ok([tag, ..rest]) ->
+      case decode.run(tag, atom.decoder()) {
+        Ok(tag) -> Ok(#(atom.to_string(tag), rest))
+        Error(_) -> Error(Nil)
+      }
+    _ -> Error(Nil)
   }
 }
 

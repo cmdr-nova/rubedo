@@ -2,9 +2,15 @@
 //// transcript writes. Packed rows are foreign data. Decoding validates them and
 //// attaches lazy image payload readers; it does not fetch stored images.
 
+import albedo/harness/sdk/image_codec
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/term_codec
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/list
 import gleam/option.{type Option, Some}
 import gleam/result
 import sqlight
@@ -67,38 +73,253 @@ pub fn sourced_entry(
   ))
 }
 
+/// A packed row is `{1, Packed}`. These constructors spell the stored atoms,
+/// so rows keep the bytes earlier daemons wrote. `images` are packed images from
+/// `image_codec.pack`.
+type Packed {
+  User(text: String)
+  Assistant(text: String)
+  UserImage(text: String, images: List(Dynamic))
+  ToolOutput(call_id: String, output: String, images: List(Dynamic))
+  Replay(item: ReplayItem)
+  ImageFit(note: Packed, source: String, image: Dynamic)
+}
+
+/// `{replay_item, Protocol, Value}`: a replay item without its JSON, which
+/// unpacking rebuilds.
+type ReplayItem {
+  ReplayItem(protocol: types.Protocol, value: Dynamic)
+}
+
 /// Pack one transcript input. A replay item is stored without its JSON.
-@external(erlang, "albedo_transcript_codec", "pack")
-pub fn pack(input: types.Input) -> BitArray
+pub fn pack(input: types.Input) -> BitArray {
+  term_codec.encode(#(1, packed(input)))
+}
+
+fn packed(input: types.Input) -> Packed {
+  case input {
+    types.User(text) -> User(text)
+    types.Assistant(text) -> Assistant(text)
+    types.UserImage(text, images) ->
+      UserImage(text, list.map(images, image_codec.pack))
+    types.ToolOutput(id, output, images) ->
+      ToolOutput(id, output, list.map(images, image_codec.pack))
+    types.Replay(item) ->
+      Replay(ReplayItem(types.replay_protocol(item), types.replay_value(item)))
+  }
+}
 
 /// Pack an image fit row: its note, the source payload hash, and the fitted
 /// image, which must already be stored.
-@external(erlang, "albedo_transcript_codec", "pack_fit")
-pub fn pack_fit(note: String, source: String, image: types.Image) -> BitArray
+pub fn pack_fit(note: String, source: String, image: types.Image) -> BitArray {
+  term_codec.encode(#(1, ImageFit(User(note), source, image_codec.pack(image))))
+}
 
 /// Decode an image fit row with its image's reader attached. Any other row
 /// is an error.
-@external(erlang, "albedo_transcript_codec", "unpack_fit")
 pub fn unpack_fit(
   bytes: BitArray,
   read: fn(String) -> Result(String, Nil),
-) -> Result(transcript.ImageFit, Nil)
+) -> Result(transcript.ImageFit, Nil) {
+  guarded(fn() {
+    use row <- result.try(row(bytes))
+    case row {
+      #("image_fit", [note, source, image]) -> {
+        use note <- result.try(user_note(note))
+        use source <- result.try(binary_text(source))
+        use image <- result.map(image_codec.load(image, read))
+        transcript.ImageFit(note, source, image)
+      }
+      _ -> Error(Nil)
+    }
+  })
+}
 
 /// Decode a packed row. `read` fetches a stored image payload by hash when
 /// the image is consumed. An image fit row reads as its note.
-@external(erlang, "albedo_transcript_codec", "unpack")
 pub fn unpack(
   bytes: BitArray,
   read: fn(String) -> Result(String, Nil),
-) -> Result(types.Input, Nil)
+) -> Result(types.Input, Nil) {
+  guarded(fn() {
+    use row <- result.try(row(bytes))
+    case row {
+      #("user", [text]) -> binary_text(text) |> result.map(types.User)
+      #("assistant", [text]) -> binary_text(text) |> result.map(types.Assistant)
+      #("user_image", [text, images]) -> {
+        use text <- result.try(binary_text(text))
+        // Rows from before multiple images hold one image, not a list.
+        let images = case is_list(images) {
+          True -> coerce(images)
+          False -> [images]
+        }
+        use images <- result.map(image_codec.load_all(images, read))
+        types.UserImage(text, images)
+      }
+      // Tool outputs saved before tool images carry no image list.
+      #("tool_output", [id, output]) -> {
+        use id <- result.try(binary_text(id))
+        use output <- result.map(binary_text(output))
+        types.ToolOutput(id, output, [])
+      }
+      #("tool_output", [id, output, images]) -> {
+        use id <- result.try(binary_text(id))
+        use output <- result.try(binary_text(output))
+        use images <- result.try(list_of(images))
+        use images <- result.map(image_codec.load_all(images, read))
+        types.ToolOutput(id, output, images)
+      }
+      #("replay", [item]) -> replay(item)
+      #("image_fit", [note, source, _]) -> {
+        use _ <- result.try(binary_text(source))
+        user_note(note) |> result.map(types.User)
+      }
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// `{replay_item, responses, Value}` with a binary `type`, or
+/// `{replay_item, chat_completions, Value}` for an assistant message.
+fn replay(item: Dynamic) -> Result(types.Input, Nil) {
+  case term_codec.tagged(item) {
+    Ok(#("replay_item", [protocol, value])) ->
+      case decode.run(protocol, atom.decoder()) |> result.map(atom.to_string) {
+        Ok("responses") -> {
+          use kind <- result.try(map_field(value, "type"))
+          use _ <- result.map(term_codec.binary(kind))
+          types.Replay(types.replay_item(types.Responses, value))
+        }
+        Ok("chat_completions") -> {
+          use role <- result.try(map_field(value, "role"))
+          case term_codec.binary(role) {
+            Ok(<<"assistant">>) ->
+              Ok(types.Replay(types.replay_item(types.ChatCompletions, value)))
+            _ -> Error(Nil)
+          }
+        }
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
 
 /// Pack a list of inputs, each packed like a transcript row.
-@external(erlang, "albedo_transcript_codec", "pack_list")
-pub fn pack_list(inputs: List(types.Input)) -> BitArray
+pub fn pack_list(inputs: List(types.Input)) -> BitArray {
+  term_codec.encode(#(1, list.map(inputs, pack)))
+}
 
-/// Decode a packed list, failing the whole list on any malformed item.
-@external(erlang, "albedo_transcript_codec", "unpack_list")
+/// Decode a packed list, failing the whole list on any malformed item. Every
+/// item is decoded before the list fails.
 pub fn unpack_list(
   bytes: BitArray,
   read: fn(String) -> Result(String, Nil),
-) -> Result(List(types.Input), Nil)
+) -> Result(List(types.Input), Nil) {
+  let items = {
+    use term <- result.try(term_codec.decode_safe(bytes))
+    use packed <- result.try(image_codec.version_one(term))
+    list_of(packed)
+  }
+  case items {
+    Ok(items) ->
+      list.map(items, fn(item) { unpack(coerce(item), read) }) |> result.all
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// A packed tool output without its images: its call id, the row with the
+/// elision marker appended to its text, and the hashes it referenced. A row
+/// that holds no image is an error.
+pub fn elide_tool_images(
+  bytes: BitArray,
+) -> Result(#(String, BitArray, List(String)), Nil) {
+  use row <- result.try(row(bytes))
+  case row {
+    #("tool_output", [id, output, images]) -> {
+      use id <- result.try(binary_text(id))
+      use output <- result.try(binary_text(output))
+      use images <- result.try(list_of(images))
+      case images {
+        [] -> Error(Nil)
+        _ -> {
+          let elided =
+            term_codec.encode(#(
+              1,
+              ToolOutput(id, image_codec.elision_marker(output), []),
+            ))
+          Ok(#(id, elided, image_codec.hashes(bytes)))
+        }
+      }
+    }
+    _ -> Error(Nil)
+  }
+}
+
+/// The class of a valid row: `image_fit`, `user` for user text and images,
+/// or `other`. Classification is derived from a valid payload, never from
+/// its textual tags.
+pub fn classify(bytes: BitArray) -> Result(String, Nil) {
+  let read = fn(_) { Error(Nil) }
+  use row <- result.try(row(bytes))
+  case row {
+    #("image_fit", [_, _, _]) ->
+      unpack_fit(bytes, read) |> result.replace("image_fit")
+    _ ->
+      case unpack(bytes, read) {
+        Ok(types.User(_)) | Ok(types.UserImage(..)) -> Ok("user")
+        Ok(_) -> Ok("other")
+        Error(Nil) -> Error(Nil)
+      }
+  }
+}
+
+/// The tag and fields of the row in `{1, Row}`.
+fn row(bytes: BitArray) -> Result(#(String, List(Dynamic)), Nil) {
+  use term <- result.try(term_codec.decode_safe(bytes))
+  use row <- result.try(image_codec.version_one(term))
+  term_codec.tagged(row)
+}
+
+/// The text of `{user, Text}`.
+fn user_note(note: Dynamic) -> Result(String, Nil) {
+  case term_codec.tagged(note) {
+    Ok(#("user", [text])) -> binary_text(text)
+    _ -> Error(Nil)
+  }
+}
+
+/// A decode that crashes on foreign data is an invalid row.
+fn guarded(run: fn() -> Result(a, Nil)) -> Result(a, Nil) {
+  protect.attempt(run) |> result.unwrap(Error(Nil))
+}
+
+/// A binary, as Erlang's `is_binary/1` accepts it, typed as text.
+fn binary_text(value: Dynamic) -> Result(String, Nil) {
+  term_codec.binary(value) |> result.map(coerce)
+}
+
+fn list_of(value: Dynamic) -> Result(List(Dynamic), Nil) {
+  case is_list(value) {
+    True -> Ok(coerce(value))
+    False -> Error(Nil)
+  }
+}
+
+/// The value under the binary key `key` of a map.
+fn map_field(value: Dynamic, key: String) -> Result(Dynamic, Nil) {
+  case is_map(value) {
+    True ->
+      decode.run(value, decode.at([key], decode.dynamic))
+      |> result.replace_error(Nil)
+    False -> Error(Nil)
+  }
+}
+
+@external(erlang, "erlang", "is_list")
+fn is_list(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_map")
+fn is_map(value: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b

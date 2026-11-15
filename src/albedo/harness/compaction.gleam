@@ -6,7 +6,6 @@ import albedo/harness/sdk/store
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import albedo/text_scalars
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -1103,11 +1102,8 @@ fn suffix_length(a: List(types.Input), b: List(types.Input), n: Int) -> Int {
 /// fingerprints the same whether its images are inline or stored. Every saved
 /// fingerprint must hash the same way or a cut silently stops validating.
 pub fn fingerprint(value: a) -> String {
-  image_codec.term_hash(canonical(value))
+  image_codec.term_hash(image_codec.canonical(value))
 }
-
-@external(erlang, "albedo_image_codec", "canonical")
-fn canonical(value: a) -> Dynamic
 
 /// One evicted item as the summarizer reads it: image payloads never reach
 /// it. Conversation text is cut at `summary_text_graphemes`, room for the

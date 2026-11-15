@@ -4,6 +4,7 @@
 //// in `images`, stored once by content hash. Retention, release, and history
 //// elision stay with the daemon.
 
+import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -37,7 +38,7 @@ pub fn read(db: sqlight.Connection, hash: String) -> Result(String, Nil) {
           decode.field(0, decode.bit_array, decode.success),
         )
       {
-        Ok([data]) -> Ok(encode_base64(data))
+        Ok([data]) -> Ok(image_codec.encode_base64(data))
         _ -> Error(Nil)
       }
     _ -> Error(Nil)
@@ -47,7 +48,7 @@ pub fn read(db: sqlight.Connection, hash: String) -> Result(String, Nil) {
 /// Decode an inline or stored image. Do not call inside a store callback.
 pub fn bytes(ledger: store.Store, image: types.Image) -> Result(BitArray, Nil) {
   case types.image_data(image) {
-    types.InlineData(data) -> decode_legacy_base64(data)
+    types.InlineData(data) -> image_codec.decode_legacy_base64(data)
     types.StoredData(hash: hash, ..) -> stored_bytes(ledger, hash)
   }
 }
@@ -63,7 +64,7 @@ fn stored_bytes(ledger: store.Store, hash: String) -> Result(BitArray, Nil) {
       )
     {
       Ok([data]) -> Ok(data)
-      _ -> read(db, hash) |> result.try(decode_legacy_base64)
+      _ -> read(db, hash) |> result.try(image_codec.decode_legacy_base64)
     }
   })
 }
@@ -76,7 +77,9 @@ pub fn store_images(
   values: List(types.Image),
 ) -> Result(List(types.Image), String) {
   let #(stored, blobs) =
-    split(types.ToolOutput("", "", values), fn(_) { Error(Nil) })
+    image_codec.externalize(types.ToolOutput("", "", values), fn(_) {
+      Error(Nil)
+    })
   use _ <- result.try(insert(db, blobs))
   let assert types.ToolOutput(_, _, values) = stored
   Ok(values)
@@ -97,17 +100,5 @@ pub fn insert(
   })
 }
 
-@external(erlang, "albedo_image_codec", "externalize")
-fn split(
-  input: types.Input,
-  read: fn(String) -> Result(String, Nil),
-) -> #(types.Input, List(#(String, String)))
-
 @external(erlang, "base64", "decode")
 fn decode_base64(data: String) -> BitArray
-
-@external(erlang, "albedo_image_codec", "encode_base64")
-fn encode_base64(data: BitArray) -> String
-
-@external(erlang, "albedo_image_codec", "decode_legacy_base64")
-fn decode_legacy_base64(data: String) -> Result(BitArray, Nil)

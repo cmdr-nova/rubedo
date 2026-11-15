@@ -9,8 +9,10 @@
 
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_storage
+import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/images as image_store
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transcript_codec
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -30,7 +32,7 @@ pub fn externalize(
   input: types.Input,
   read: fn(String) -> Result(String, Nil),
 ) -> Result(types.Input, String) {
-  let #(stored, blobs) = split(input, read)
+  let #(stored, blobs) = image_codec.externalize(input, read)
   use _ <- result.try(image_store.insert(db, blobs))
   Ok(stored)
 }
@@ -47,7 +49,9 @@ pub fn session_hashes(
     [sqlight.text(session)],
     decode.field(0, decode.bit_array, decode.success),
   )
-  |> result.map(fn(rows) { list.flat_map(rows, hashes) |> list.unique })
+  |> result.map(fn(rows) {
+    list.flat_map(rows, image_codec.hashes) |> list.unique
+  })
 }
 
 /// Deletes payloads no transcript row, pinned prompt, or cell still names.
@@ -69,7 +73,7 @@ pub fn release(
     payload,
   ))
   use cells <- result.try(cell_storage.image_payloads(db))
-  let named = referenced(list.append(rows, cells), candidates)
+  let named = image_codec.referenced(list.append(rows, cells), candidates)
   candidates
   |> list.filter(fn(hash) { !list.contains(named, hash) })
   |> list.try_each(fn(hash) {
@@ -153,7 +157,7 @@ fn elide_rows(
   )
   let evicted =
     list.filter_map(rows, fn(row) {
-      case elide_tool_images(row.1) {
+      case transcript_codec.elide_tool_images(row.1) {
         Ok(#(call, payload, hashes)) ->
           case drop(call) {
             True -> Ok(#(row.0, session <> "/" <> call, payload, hashes))
@@ -211,24 +215,3 @@ fn write(
   |> result.replace(Nil)
   |> result.map_error(fn(e) { e.message })
 }
-
-@external(erlang, "albedo_transcript_codec", "elide_tool_images")
-fn elide_tool_images(
-  payload: BitArray,
-) -> Result(#(String, BitArray, List(String)), Nil)
-
-@external(erlang, "albedo_image_codec", "externalize")
-fn split(
-  input: types.Input,
-  read: fn(String) -> Result(String, Nil),
-) -> #(types.Input, List(#(String, String)))
-
-/// The candidates some payload names, found in one pass per payload.
-@external(erlang, "albedo_image_codec", "referenced")
-fn referenced(
-  payloads: List(BitArray),
-  candidates: List(String),
-) -> List(String)
-
-@external(erlang, "albedo_image_codec", "hashes")
-fn hashes(payload: BitArray) -> List(String)

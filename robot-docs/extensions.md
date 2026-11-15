@@ -367,8 +367,16 @@ and inserts. `images.store_images` likewise retains the caller's transaction.
 The daemon keeps the `images` schema, release, and elision.
 [`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
 image row packing, validated loading with lazy readers, and legacy compaction
-fingerprints. The daemon retains migration transactions. Publish notifications
-after commit. `extension.Daemon.invalidate` announces service changes.
+fingerprints. It also owns image externalization, referenced-hash scans, and
+legacy base64 decoding. The packed shapes are private constructors in
+`image_codec` and `transcript_codec`, so rows keep the bytes earlier daemons
+wrote.
+[`transcript_codec_golden_test`](../test/harness/transcript_codec_golden_test.gleam)
+checks packing and the decoding of historical rows against
+[golden rows](../test/fixtures/transcript-codec-golden.txt) from the earlier
+Erlang codec. Change a packed shape only with a migration, and keep those rows
+passing. The daemon retains migration transactions. Publish notifications after
+commit. `extension.Daemon.invalidate` announces service changes.
 `host.Context.progress` is bound to its session. `host.Context.session_state` is
 the calling session's
 [`command.Context`](../src/albedo/harness/sdk/command.gleam).

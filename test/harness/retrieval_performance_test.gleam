@@ -25,7 +25,7 @@ pub type Counts {
 @external(erlang, "albedo_retrieval_test_support", "measure")
 fn measure(owner: process.Pid, run: fn() -> a) -> #(a, Counts)
 
-@external(erlang, "albedo_transcript_codec", "pack")
+@external(erlang, "albedo@harness@sdk@transcript_codec", "pack")
 fn pack(input: types.Input) -> BitArray
 
 fn fixture() -> #(runtime.Runtime, store.Store) {

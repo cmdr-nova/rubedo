@@ -4,7 +4,10 @@
 
 count_decodes(Owner, Run) ->
     Processes = lists:usort([self(), Owner]),
-    Patterns = [{albedo_transcript_codec, unpack, 2}, {albedo_transcript_codec, unpack_fit, 2}],
+    Patterns = [
+        {'albedo@harness@sdk@transcript_codec', unpack, 2},
+        {'albedo@harness@sdk@transcript_codec', unpack_fit, 2}
+    ],
     Tracer = spawn(fun() -> collect(0, none) end),
     lists:foreach(fun(Pattern) -> erlang:trace_pattern(Pattern, true, [local]) end, Patterns),
     lists:foreach(fun(Pid) -> erlang:trace(Pid, true, [call, {tracer, Tracer}]) end, Processes),
@@ -24,7 +27,7 @@ count_decodes(Owner, Run) ->
 %% tracing enabled until the markers arrive, so queued events are retained.
 collect(Count, Finish) ->
     receive
-        {trace, _, call, {albedo_transcript_codec, Function, [_, _]}} when
+        {trace, _, call, {'albedo@harness@sdk@transcript_codec', Function, [_, _]}} when
             Function =:= unpack; Function =:= unpack_fit
         ->
             collect(Count + 1, Finish);

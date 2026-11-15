@@ -48,7 +48,7 @@ pub fn apply_replacements(
   }
 }
 
-/// The hash albedo_images.erl stores `image`'s payload under.
+/// The hash `sdk/image_codec` stores `image`'s payload under.
 pub fn source(image: types.Image) -> String {
   case types.image_data(image) {
     types.StoredData(hash, _, _) -> hash

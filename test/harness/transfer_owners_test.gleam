@@ -457,7 +457,7 @@ pub fn memory_installs_into_the_destination_once_test() -> Nil {
   })
 }
 
-@external(erlang, "albedo_transcript_codec", "pack")
+@external(erlang, "albedo@harness@sdk@transcript_codec", "pack")
 fn pack(input: types.Input) -> BitArray
 
 @external(erlang, "erlang", "term_to_binary")

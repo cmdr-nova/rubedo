@@ -13,13 +13,6 @@
   "compaction_test.py",
   "integration_test.py",
 ]
-"src/albedo/harness/sdk/albedo_image_codec.erl" = [
-  "imagegen_test.py",
-  "image_limits_test.py",
-  "kernel_state_test.py",
-  "compaction_test.py",
-  "integration_test.py",
-]
 
 "src/albedo/harness/sdk/file.gleam" = [
   "skills_test.py",
@@ -519,17 +512,6 @@
   "kernel_state_test.py",
 ]
 "src/albedo/harness/sdk/transcript_codec.gleam" = [
-  "context_test.py",
-  "compaction_test.py",
-  "compaction_provider_usage_test.py",
-  "persistent_agent_test.py",
-  "lcm_preparation_test.py",
-  "agents_test.py",
-  "imagegen_test.py",
-  "kernel_state_test.py",
-  "image_limits_test.py",
-]
-"src/albedo/harness/sdk/albedo_transcript_codec.erl" = [
   "context_test.py",
   "compaction_test.py",
   "compaction_provider_usage_test.py",

@@ -94,7 +94,7 @@ pub opaque type Image {
 }
 
 /// Where an image's base64 payload lives. A saved image is a content hash into
-/// the daemon's image table (see albedo_images.erl): its bytes are read only
+/// the daemon's image table (see `sdk/image_codec`): its bytes are read only
 /// while a request body is being written, so a loaded transcript holds
 /// references rather than every screenshot it ever showed the model.
 pub type ImageData {

@@ -2,6 +2,7 @@
 
 import albedo/daemon/conversation
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
@@ -38,7 +39,7 @@ fn pages(ledger: store.Store) -> Result(Nil, String) {
         )
         use _ <- result.try(
           list.try_each(rows, fn(row) {
-            case classify(row.1) {
+            case transcript_codec.classify(row.1) {
               Ok(class) ->
                 store.run(db, "UPDATE transcript SET row_class=? WHERE seq=?", [
                   sqlight.text(class),
@@ -60,6 +61,3 @@ fn pages(ledger: store.Store) -> Result(Nil, String) {
     _ -> pages(ledger)
   }
 }
-
-@external(erlang, "albedo_transcript_codec", "classify")
-fn classify(bytes: BitArray) -> Result(String, Nil)

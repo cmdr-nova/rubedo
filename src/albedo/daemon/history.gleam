@@ -15,6 +15,7 @@ import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
+import albedo/harness/sdk/transcript_codec
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
@@ -371,7 +372,7 @@ fn row_decoder() -> decode.Decoder(#(Int, BitArray, Option(Int))) {
 fn decode_row(row: #(Int, BitArray, Option(Int))) -> Result(Row, String) {
   let #(seq, payload, timestamp) = row
   use input <- result.try(
-    unpack(payload, unread)
+    transcript_codec.unpack(payload, unread)
     |> result.replace_error("invalid saved transcript item"),
   )
   Ok(Row(seq, input, timestamp))
@@ -589,7 +590,9 @@ fn append_incomplete_results(
       [
         sqlight.text(branch_id),
         sqlight.blob(
-          pack(types.ToolOutput(call_id, incomplete_tool_result, [])),
+          transcript_codec.pack(
+            types.ToolOutput(call_id, incomplete_tool_result, []),
+          ),
         ),
         sqlight.text(provider),
       ],
@@ -619,7 +622,7 @@ fn append_input(
     "INSERT INTO transcript(session,payload,timestamp,provider,row_class,phase,stamped) VALUES(?,?,?,?,?,?,1) RETURNING seq",
     [
       sqlight.text(id),
-      sqlight.blob(pack(input)),
+      sqlight.blob(transcript_codec.pack(input)),
       sqlight.int(usage.now()),
       sqlight.text(provider),
       sqlight.text(transcript.row_class(input)),
@@ -633,15 +636,6 @@ fn append_input(
   ))
   conversation.index_entry_in(db, id, position, input)
 }
-
-@external(erlang, "albedo_transcript_codec", "pack")
-fn pack(input: types.Input) -> BitArray
-
-@external(erlang, "albedo_transcript_codec", "unpack")
-fn unpack(
-  bytes: BitArray,
-  read: fn(String) -> Result(String, Nil),
-) -> Result(types.Input, Nil)
 
 /// History rows are previews and fork bookkeeping (a fork copies payload bytes,
 /// references included); none is sent to a model, so none reads an image.

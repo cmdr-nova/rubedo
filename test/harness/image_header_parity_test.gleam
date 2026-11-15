@@ -140,7 +140,7 @@ fn header_json(header: Option(#(String, Int, Int))) -> String {
   }
 }
 
-@external(erlang, "albedo_image_codec", "encode_base64")
+@external(erlang, "albedo@harness@sdk@image_codec", "encode_base64")
 fn encode_base64(bytes: BitArray) -> String
 
 /// A whole 2x3 PNG: signature, IHDR, and IEND, in 45 bytes.

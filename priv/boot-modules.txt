@@ -115,8 +115,8 @@ albedo@text_scalars
 albedo_actor_call
 albedo@daemon@bus_queues
 albedo_connect
-albedo_transcript_codec
-albedo_image_codec
+albedo@harness@sdk@transcript_codec
+albedo@harness@sdk@image_codec
 albedo_memory
 albedo@harness@extensions@models@catalog_cache
 albedo@harness@kernel@cell_codec

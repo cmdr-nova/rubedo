@@ -1,18 +1,70 @@
 //// Historical image row encoding shared by transcript and cell storage.
 //// Packed values are foreign data. Loading validates them and retains lazy
-//// payload readers; it does not fetch stored images.
+//// payload readers. It does not fetch stored images.
+////
+//// Image payloads live in the `images` table, keyed by the SHA-256 of their
+//// base64 text. Transcript rows keep only that hash and the image metadata.
+//// A packed image is `{image, Mime, Data, Width, Height, Bytes}`. `Data` is
+//// `{stored_data, Hash, Size}`, or the legacy bare base64 binary. In memory,
+//// `Data` is a `types.ImageData`, whose stored form carries its reader.
+////
+//// The packed shapes are spelled by private constructors here, so the bytes
+//// are the ones earlier daemons wrote. Golden rows in
+//// `test/fixtures/transcript-codec-golden.txt` pin them.
 
 import albedo/harness/sdk/digest
+import albedo/harness/sdk/image as image_payload
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/list
 import gleam/result
+import gleam/set
+import gleam/string
+
+/// `{image, Mime, Data, Width, Height, Bytes}`: a packed image when `data`
+/// is a packed payload, and the representation of `types.Image` when `data`
+/// is a `types.ImageData`.
+type ImageTerm {
+  Image(
+    mime: String,
+    data: Dynamic,
+    width: Dynamic,
+    height: Dynamic,
+    bytes: Dynamic,
+  )
+}
+
+/// `{stored_data, Hash, Size}`, a packed stored payload.
+type StoredRef {
+  StoredData(hash: String, size: Int)
+}
+
+/// `{sha256, Hash}`, a payload in a fingerprint.
+type Fingerprint {
+  Sha256(hash: String)
+}
 
 /// Pack an image into the historical foreign row format without storing it.
 /// Use `load_all` to validate packed values read back from storage.
-@external(erlang, "albedo_image_codec", "pack_image")
-pub fn pack(image: types.Image) -> Dynamic
+pub fn pack(image: types.Image) -> Dynamic {
+  let #(mime, width, height, bytes) = types.image_meta(image)
+  let data = case types.image_data(image) {
+    types.InlineData(data) -> dynamic.string(data)
+    types.StoredData(hash, size, _) -> coerce(StoredData(hash, size))
+  }
+  coerce(Image(
+    mime,
+    data,
+    dynamic.int(width),
+    dynamic.int(height),
+    dynamic.int(bytes),
+  ))
+}
 
 /// Validate and decode every packed image, failing the whole list on malformed
 /// data. Stored payloads retain lazy readers that call `read` with the blob key
@@ -24,21 +76,318 @@ pub fn load_all(
   list.try_map(images, load(_, read))
 }
 
-/// Historical compaction fingerprint, reading stored payloads when necessary.
-pub fn legacy_fingerprint(value: a) -> Result(String, Nil) {
-  legacy(value) |> result.map(term_hash)
+/// Validate and decode one packed image. A stored payload was validated as
+/// canonical base64 when it was inserted, so only its shape and size are
+/// checked here. An inline payload must match its metadata.
+pub fn load(
+  packed: Dynamic,
+  read: fn(String) -> Result(String, Nil),
+) -> Result(types.Image, Nil) {
+  use #(mime, data, width, height, bytes) <- result.try(image_fields(packed))
+  use mime <- result.try(binary_text(mime))
+  use width <- result.try(integer(width))
+  use height <- result.try(integer(height))
+  use bytes <- result.try(integer(bytes))
+  case term_codec.tagged(data) {
+    Ok(#("stored_data", [hash, size])) ->
+      case binary_text(hash), integer(size) {
+        Ok(hash), Ok(size)
+          if size > 0
+          && size <= types.max_image_encoded_bytes
+          && bytes > 0
+          && size == 4 * { { bytes + 2 } / 3 }
+        ->
+          case bit_array.byte_size(<<hash:utf8>>) == 64 {
+            True -> Ok(stored(mime, hash, size, read, width, height, bytes))
+            False -> Error(Nil)
+          }
+        _, _ -> Error(Nil)
+      }
+    _ ->
+      case binary_text(data) {
+        Ok(data) ->
+          case image_payload.valid_payload(mime, data, width, height, bytes) {
+            True ->
+              Ok(
+                coerce(Image(
+                  mime,
+                  coerce(types.InlineData(data)),
+                  dynamic.int(width),
+                  dynamic.int(height),
+                  dynamic.int(bytes),
+                )),
+              )
+            False -> Error(Nil)
+          }
+        Error(Nil) -> Error(Nil)
+      }
+  }
 }
 
-@external(erlang, "albedo_image_codec", "load")
-fn load(
-  image: Dynamic,
+fn stored(
+  mime: String,
+  hash: String,
+  size: Int,
   read: fn(String) -> Result(String, Nil),
-) -> Result(types.Image, Nil)
+  width: Int,
+  height: Int,
+  bytes: Int,
+) -> types.Image {
+  coerce(Image(
+    mime,
+    coerce(types.StoredData(hash, size, fn() { read(hash) })),
+    dynamic.int(width),
+    dynamic.int(height),
+    dynamic.int(bytes),
+  ))
+}
 
-/// The term with every stored payload read back inline, as rows held images
-/// before payloads moved to the image table.
-@external(erlang, "albedo_image_codec", "legacy")
-fn legacy(value: a) -> Result(Dynamic, Nil)
+/// The input with its inline images moved into blobs `#(hash, base64)`,
+/// and stored references in their place. Payloads that would need JSON
+/// escaping stay inline, since a request writes a stored payload verbatim
+/// between quotes.
+pub fn externalize(
+  input: types.Input,
+  read: fn(String) -> Result(String, Nil),
+) -> #(types.Input, List(#(String, String))) {
+  case input {
+    types.UserImage(text, images) -> {
+      let #(images, blobs) = store_all(images, read)
+      #(types.UserImage(text, images), blobs)
+    }
+    types.ToolOutput(id, text, images) -> {
+      let #(images, blobs) = store_all(images, read)
+      #(types.ToolOutput(id, text, images), blobs)
+    }
+    _ -> #(input, [])
+  }
+}
+
+fn store_all(
+  images: List(types.Image),
+  read: fn(String) -> Result(String, Nil),
+) -> #(List(types.Image), List(#(String, String))) {
+  let pairs = list.map(images, store(_, read))
+  #(
+    list.map(pairs, fn(pair) { pair.0 }),
+    list.flat_map(pairs, fn(pair) { pair.1 }),
+  )
+}
+
+fn store(
+  image: types.Image,
+  read: fn(String) -> Result(String, Nil),
+) -> #(types.Image, List(#(String, String))) {
+  let #(mime, width, height, bytes) = types.image_meta(image)
+  case types.image_data(image) {
+    types.InlineData(data) -> {
+      let size = string.byte_size(data)
+      case
+        size == 4 * { { bytes + 2 } / 3 } && image_payload.safe_payload(data)
+      {
+        True -> {
+          let hash = payload_hash(data)
+          #(stored(mime, hash, size, read, width, height, bytes), [
+            #(hash, data),
+          ])
+        }
+        False -> #(image, [])
+      }
+    }
+    types.StoredData(..) -> #(image, [])
+  }
+}
+
+fn payload_hash(data: String) -> String {
+  digest.hex(digest.sha256(<<data:utf8>>))
+}
+
+/// Historical compaction fingerprint, reading stored payloads when necessary.
+pub fn legacy_fingerprint(value: a) -> Result(String, Nil) {
+  legacy(coerce(value)) |> result.map(term_hash)
+}
+
+/// The term as it was before images were stored: payloads inline as bare
+/// binaries. Reads every stored payload, and fails when one is missing.
+fn legacy(term: Dynamic) -> Result(Dynamic, Nil) {
+  transform(term, fn(parts) {
+    let #(mime, payload, width, height, bytes) = parts
+    case payload {
+      Inline(data) -> Ok(coerce(Image(mime, data, width, height, bytes)))
+      Stored(_, read) ->
+        case term_codec.tagged(read()) {
+          Ok(#("ok", [data])) ->
+            Ok(coerce(Image(mime, data, width, height, bytes)))
+          _ -> Error(Nil)
+        }
+    }
+  })
+}
+
+/// Any term with every image's payload replaced by its content hash, so equal
+/// content fingerprints equally whether it is inline or stored. Terms without
+/// images are returned unchanged.
+pub fn canonical(term: a) -> Dynamic {
+  let hashed =
+    transform(coerce(term), fn(parts) {
+      let #(mime, payload, width, height, bytes) = parts
+      let hash = case payload {
+        Inline(data) -> payload_hash(coerce(data))
+        Stored(hash, _) -> coerce(hash)
+      }
+      Ok(coerce(Image(mime, coerce(Sha256(hash)), width, height, bytes)))
+    })
+  case hashed {
+    Ok(term) -> term
+    Error(Nil) -> panic as "canonical image hashing does not fail"
+  }
+}
+
+/// An in-memory image payload found while walking a term.
+type Payload {
+  Inline(data: Dynamic)
+  Stored(hash: Dynamic, read: fn() -> Dynamic)
+}
+
+/// Rebuilds a term with every image payload mapped through `replace`.
+/// Everything else keeps its structure. An image tuple whose payload is
+/// neither inline nor stored is walked like any other tuple. A user message
+/// with one image takes the shape rows had before messages held several,
+/// so fingerprints saved then still match.
+fn transform(
+  term: Dynamic,
+  replace: fn(#(String, Payload, Dynamic, Dynamic, Dynamic)) ->
+    Result(Dynamic, Nil),
+) -> Result(Dynamic, Nil) {
+  case term_codec.tagged(term), term_codec.tuple(term) {
+    Ok(#("user_image", [text, images])), _ ->
+      case binary_text(text), single(images) {
+        Ok(_), Ok(image) ->
+          transform(image, replace)
+          |> result.map(fn(image) {
+            list_to_tuple([tag_of("user_image"), text, image])
+          })
+        _, _ -> transform_elements(term, replace)
+      }
+    Ok(#("image", [mime, data, width, height, bytes])), _ ->
+      case binary_text(mime), payload(data) {
+        Ok(mime), Ok(payload) -> replace(#(mime, payload, width, height, bytes))
+        _, _ -> transform_elements(term, replace)
+      }
+    _, Ok(_) -> transform_elements(term, replace)
+    _, Error(Nil) ->
+      case is_list(term), is_map(term) {
+        True, _ ->
+          list.try_map(coerce(term), transform(_, replace))
+          |> result.map(coerce)
+        _, True ->
+          map_to_list(term)
+          |> list.try_map(fn(pair) { transform(coerce(pair), replace) })
+          |> result.map(fn(pairs) { map_from_list(pairs) })
+        False, False -> Ok(term)
+      }
+  }
+}
+
+fn transform_elements(
+  tuple: Dynamic,
+  replace: fn(#(String, Payload, Dynamic, Dynamic, Dynamic)) ->
+    Result(Dynamic, Nil),
+) -> Result(Dynamic, Nil) {
+  let assert Ok(elements) = term_codec.tuple(tuple)
+  list.try_map(elements, transform(_, replace)) |> result.map(list_to_tuple)
+}
+
+fn single(value: Dynamic) -> Result(Dynamic, Nil) {
+  case is_list(value) {
+    True ->
+      case coerce(value) {
+        [only] -> Ok(only)
+        _ -> Error(Nil)
+      }
+    False -> Error(Nil)
+  }
+}
+
+/// `{inline_data, Data}` or `{stored_data, Hash, Size, Read}`.
+fn payload(data: Dynamic) -> Result(Payload, Nil) {
+  case term_codec.tagged(data) {
+    Ok(#("inline_data", [inline])) -> Ok(Inline(inline))
+    Ok(#("stored_data", [hash, _, read])) -> Ok(Stored(hash, coerce(read)))
+    _ -> Error(Nil)
+  }
+}
+
+/// The candidate hashes any payload holds verbatim, matching them all in
+/// one scan of each payload.
+pub fn referenced(
+  payloads: List(BitArray),
+  candidates: List(String),
+) -> List(String) {
+  case candidates {
+    [] -> []
+    _ -> {
+      let pattern = compile_pattern(candidates)
+      let found =
+        list.fold(payloads, set.new(), fn(seen, payload) {
+          list.fold(matches(payload, pattern), seen, fn(seen, match) {
+            let #(start, length) = match
+            case bit_array.slice(payload, start, length) {
+              Ok(part) -> set.insert(seen, part)
+              Error(Nil) -> seen
+            }
+          })
+        })
+      list.filter(candidates, fn(hash) { set.contains(found, <<hash:utf8>>) })
+    }
+  }
+}
+
+/// The hashes a packed row references, without attaching or validating.
+pub fn hashes(payload: BitArray) -> List(String) {
+  let row = {
+    use term <- result.try(term_codec.decode_safe(payload))
+    version_one(term) |> result.try(term_codec.tagged)
+  }
+  case row {
+    Ok(#("user_image", [_, images])) ->
+      case stored_hash(images) {
+        Ok(hash) -> [hash]
+        Error(Nil) -> stored_hashes(images)
+      }
+    Ok(#("tool_output", [_, _, images])) -> stored_hashes(images)
+    Ok(#("image_fit", [_, _, image])) ->
+      stored_hash(image) |> result.map(fn(hash) { [hash] }) |> result.unwrap([])
+    _ -> []
+  }
+}
+
+fn stored_hashes(images: Dynamic) -> List(String) {
+  case is_list(images) {
+    True -> list.filter_map(coerce(images), stored_hash)
+    False -> []
+  }
+}
+
+/// The hash of `{image, _, {stored_data, Hash, _}, _, _, _}`.
+fn stored_hash(image: Dynamic) -> Result(String, Nil) {
+  use #(_, data, _, _, _) <- result.try(image_fields(image))
+  case term_codec.tagged(data) {
+    Ok(#("stored_data", [hash, _])) -> Ok(coerce(hash))
+    _ -> Error(Nil)
+  }
+}
+
+/// The base64 text of `data`, padded.
+pub fn encode_base64(data: BitArray) -> String {
+  bit_array.base64_encode(data, True)
+}
+
+/// A damaged legacy row fails migration without discarding its original
+/// text.
+pub fn decode_legacy_base64(data: String) -> Result(BitArray, Nil) {
+  protect.attempt(fn() { base64_decode(data) }) |> result.replace_error(Nil)
+}
 
 /// The stable digest of a term: its deterministic external term format,
 /// SHA-256, lowercase hex. Compaction fingerprints hash the same way.
@@ -50,3 +399,66 @@ pub fn term_hash(term: a) -> String {
 pub fn elision_marker(text: String) -> String {
   text <> "\n[image elided and is no longer available]"
 }
+
+/// The fields of a 6-tuple tagged `image`.
+fn image_fields(
+  value: Dynamic,
+) -> Result(#(Dynamic, Dynamic, Dynamic, Dynamic, Dynamic), Nil) {
+  case term_codec.tagged(value) {
+    Ok(#("image", [mime, data, width, height, bytes])) ->
+      Ok(#(mime, data, width, height, bytes))
+    _ -> Error(Nil)
+  }
+}
+
+/// The row of `{1, Row}`, the only row version.
+pub fn version_one(term: Dynamic) -> Result(Dynamic, Nil) {
+  case term_codec.tuple(term) {
+    Ok([version, row]) ->
+      case decode.run(version, decode.int) {
+        Ok(1) -> Ok(row)
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+/// A binary, as Erlang's `is_binary/1` accepts it, typed as text.
+fn binary_text(value: Dynamic) -> Result(String, Nil) {
+  term_codec.binary(value) |> result.map(coerce)
+}
+
+fn integer(value: Dynamic) -> Result(Int, Nil) {
+  decode.run(value, decode.int) |> result.replace_error(Nil)
+}
+
+fn tag_of(name: String) -> Dynamic {
+  atom.to_dynamic(atom.create(name))
+}
+
+@external(erlang, "erlang", "list_to_tuple")
+fn list_to_tuple(elements: List(Dynamic)) -> Dynamic
+
+@external(erlang, "erlang", "is_list")
+fn is_list(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_map")
+fn is_map(value: Dynamic) -> Bool
+
+@external(erlang, "maps", "to_list")
+fn map_to_list(map: Dynamic) -> List(#(Dynamic, Dynamic))
+
+@external(erlang, "maps", "from_list")
+fn map_from_list(pairs: List(Dynamic)) -> Dynamic
+
+@external(erlang, "binary", "compile_pattern")
+fn compile_pattern(patterns: List(String)) -> Dynamic
+
+@external(erlang, "binary", "matches")
+fn matches(subject: BitArray, pattern: Dynamic) -> List(#(Int, Int))
+
+@external(erlang, "base64", "decode")
+fn base64_decode(data: String) -> BitArray
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
