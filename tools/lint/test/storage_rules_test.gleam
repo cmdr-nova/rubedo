@@ -1,13 +1,12 @@
 //// Parses fixture extensions to check the storage handle and table
 //// declaration rules: SQL text recognition, declared tables read from
 //// `pub const tables`, core reads declared in `pub const reads`,
-//// `storage.new` refusal, and the shrink-only baseline.
+//// and `storage.new` refusal.
 
 import albedo_lint/index
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/table_ownership
 import albedo_lint/sql.{Read, Write}
-import albedo_lint/storage_baseline
 import argv
 import glance
 import gleam/int
@@ -407,52 +406,23 @@ pub fn main() {
     "import albedo/harness/sdk/store\nimport albedo/harness/sdk/storage\npub fn go(s) { storage.new(s, \"\", []) }",
     0,
   )
-  // A baselined module may keep its import, and must drop its entry once
-  // the import is gone. These fixtures take a module from the baseline, so
-  // they follow it as extensions leave it.
-  case storage_baseline.raw_store_imports {
-    [path, ..] -> {
-      check_at(
-        root,
-        extension_raw_store.rule,
-        path,
-        "import albedo/harness/sdk/store\npub fn go(s: store.Store) { s }",
-        0,
-      )
-      check_at(root, extension_raw_store.rule, path, "pub fn go(s) { s }", 1)
-    }
-    [] -> Nil
-  }
-  // The same for a baselined undeclared table: each entry the module no
-  // longer names is reported.
-  case storage_baseline.undeclared_tables {
-    [#(path, _), ..] -> {
-      let tables =
-        list.filter_map(storage_baseline.undeclared_tables, fn(entry) {
-          case entry.0 == path {
-            True -> Ok(entry.1)
-            False -> Error(Nil)
-          }
-        })
-      check_at(
-        root,
-        table_ownership.rule,
-        path,
-        "pub fn read(db) { store.rows(db, \"SELECT * FROM "
-          <> string.join(tables, ", ")
-          <> "\", [], d) }",
-        0,
-      )
-      check_at(
-        root,
-        table_ownership.rule,
-        path,
-        "pub fn read(db) { store.rows(db, \"SELECT 1\", [], d) }",
-        list.length(tables),
-      )
-    }
-    [] -> Nil
-  }
+  // There is no baseline: every extension module is checked, nested ones
+  // included, for a raw store import and for each core table it reads
+  // without declaring.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/migrations/revision.gleam",
+    "import albedo/harness/sdk/store\npub fn go(db) { store.add_columns(db, \"alpha_items\", []) }",
+    1,
+  )
+  check(
+    root,
+    table_ownership.rule,
+    "alpha/ingest.gleam",
+    "pub fn read(db) { storage.rows(db, \"SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE key=?1\", [], d) }",
+    2,
+  )
 
   // Identical files are each checked as their own extension's module, and
   // a finding they share is reported once.
@@ -511,57 +481,6 @@ pub fn main() {
     table_ownership.rule,
     "alpha/ledger.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT 'from ghost' FROM alpha_items\", [], d) }",
-    0,
-  )
-
-  // Baseline entries whose module is gone are reported once, on sdk/storage.
-  let bare = root <> "/bare"
-  let assert Ok(_) = simplifile.create_directory_all(bare)
-  check_at(
-    bare,
-    table_ownership.rule,
-    index.baseline_anchor,
-    "pub const a = 1",
-    {
-      list.map(storage_baseline.undeclared_tables, fn(entry) { entry.0 })
-      |> list.unique
-      |> list.length
-    },
-  )
-  check_at(
-    bare,
-    extension_raw_store.rule,
-    index.baseline_anchor,
-    "pub const a = 1",
-    list.length(storage_baseline.raw_store_imports),
-  )
-  // Other modules do not repeat them.
-  check_at(
-    bare,
-    table_ownership.rule,
-    "src/albedo/daemon/other.gleam",
-    "pub const b = 1",
-    0,
-  )
-  let complete = root <> "/complete"
-  list.append(
-    storage_baseline.raw_store_imports,
-    list.map(storage_baseline.undeclared_tables, fn(entry) { entry.0 }),
-  )
-  |> list.unique
-  |> list.each(fn(path) { write(complete, path, "// " <> path) })
-  check_at(
-    complete,
-    table_ownership.rule,
-    index.baseline_anchor,
-    "pub const a = 1",
-    0,
-  )
-  check_at(
-    complete,
-    extension_raw_store.rule,
-    index.baseline_anchor,
-    "pub const a = 1",
     0,
   )
 }

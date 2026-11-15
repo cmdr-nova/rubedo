@@ -127,19 +127,8 @@ fragment that does not start like a statement. The check for another extension's
 created table reads each string literal on its own, fragments included. Neither
 reads a computed table name or the table after `ON` in a trigger or index.
 
-The [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam) lists the
-findings from before extensions declared their tables. Both rules skip a listed
-finding and report a listed entry that no longer matches. An entry whose module
-no longer exists cannot be checked with its module, so each rule reports those
-once, on [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam). Delete such
-an entry in the change that removes its finding. Do not add entries. Regenerate
-the file with:
-
-```sh
-nix develop -c albedo-lint --storage-baseline --project . > tools/lint/src/albedo_lint/storage_baseline.gleam
-```
-
-Then run `gleam format` in `tools/lint`. The rule tests in
+Neither rule has a baseline: every extension module is checked. Fix a finding in
+the code rather than exempting it. The rule tests in
 [storage_rules_test.gleam](../tools/lint/test/storage_rules_test.gleam) parse
 fixtures for both rules.
 

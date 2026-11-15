@@ -436,15 +436,14 @@ the owner, and do not reach the owner's tables through the raw store. A new
 public feature that touches its owner's tables declares an owner the same way,
 and each extension that calls it declares a `FeaturePlugin`.
 
-### Storage baseline
+### No storage baseline
 
-Some extensions do not yet declare their tables or use their handle. A
-shrink-only [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam)
-lists the modules that import `sdk/store` and the undeclared tables each module
-names. Remove a module's entry when its finding is gone, because the rules also
-report stale entries. Do not add an entry for a new finding. See
-[Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match and
-how to regenerate the baseline.
+Every extension declares its tables and core reads and runs its SQL through its
+handle, so both storage rules apply to all extension code without exceptions.
+There is no baseline to add a finding to. Fix a new finding by declaring the
+table, by moving the SQL behind the handle, or by routing a core-table write
+through a typed core or SDK operation. See
+[Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match.
 
 ## Session data and effects
 

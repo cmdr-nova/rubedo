@@ -6,13 +6,10 @@
 //// in a `pub const tables` list, plus SQLite's own schema tables and
 //// table-valued functions. It may read, but not write, the core tables the
 //// extension declares in a `pub const reads` list, and that list may name
-//// only tables no extension creates. `storage_baseline.undeclared_tables`
-//// lists the references that existed before declarations, and it may only
-//// shrink.
+//// only tables no extension creates.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/sql
-import albedo_lint/storage_baseline
 import glance
 import gleam/dict
 import gleam/list
@@ -52,7 +49,6 @@ pub fn rule(index: Index) -> rule.Rule {
           declared(index, path, module, source),
           core_reads(index, path, module),
           owned(index, path, module),
-          missing_baseline(index, path),
         ])
       })
       |> list.unique
@@ -105,8 +101,7 @@ fn check_constant(
   }
 }
 
-/// Errors for the tables an extension module names without declaring them,
-/// and for baseline entries of this module that no longer match anything.
+/// Errors for the tables an extension module names without declaring them.
 fn declared(
   index: Index,
   path: String,
@@ -117,63 +112,37 @@ fn declared(
     Error(_) -> []
     Ok(extension) -> {
       let reads = index.reads_by(index, extension)
-      let found = undeclared(index, extension, module, source)
-      let baselined =
-        list.filter_map(storage_baseline.undeclared_tables, fn(entry) {
-          case entry.0 == path {
-            True -> Ok(entry.1)
-            False -> Error(Nil)
-          }
-        })
-      let new =
-        list.filter(found, fn(reference) {
-          !list.contains(baselined, reference.table)
-        })
-        |> list.map(fn(reference) {
-          case list.contains(reads, reference.table) {
-            True ->
-              rule.error(
-                message: "the "
-                  <> extension
-                  <> " extension writes "
-                  <> reference.table
-                  <> ", a core table it only reads",
-                details: "Change a core table through a typed core or SDK operation, not extension SQL.",
-                location: reference.location,
-              )
-            False ->
-              rule.error(
-                message: reference.table
-                  <> " is not a table the "
-                  <> extension
-                  <> " extension declares",
-                details: "Add it to the extension's `pub const tables` if the extension owns it, to its `pub const reads` if it only reads a core table, or reach it through the SDK or the owning extension.",
-                location: reference.location,
-              )
-          }
-        })
-      let stale =
-        list.filter(baselined, fn(table) {
-          !list.any(found, fn(reference) { reference.table == table })
-        })
-        |> list.unique
-        |> list.map(fn(table) {
-          rule.error(
-            message: "the storage baseline still lists "
-              <> table
-              <> " for this module",
-            details: "Delete the entry from tools/lint/src/albedo_lint/storage_baseline.gleam; the baseline only shrinks.",
-            location: glance.Span(0, 0),
-          )
-        })
-      list.append(new, stale)
+      undeclared(index, extension, module, source)
+      |> list.map(fn(reference) {
+        case list.contains(reads, reference.table) {
+          True ->
+            rule.error(
+              message: "the "
+                <> extension
+                <> " extension writes "
+                <> reference.table
+                <> ", a core table it only reads",
+              details: "Change a core table through a typed core or SDK operation, not extension SQL.",
+              location: reference.location,
+            )
+          False ->
+            rule.error(
+              message: reference.table
+                <> " is not a table the "
+                <> extension
+                <> " extension declares",
+              details: "Add it to the extension's `pub const tables` if the extension owns it, to its `pub const reads` if it only reads a core table, or reach it through the SDK or the owning extension.",
+              location: reference.location,
+            )
+        }
+      })
     }
   }
 }
 
 /// The references in `module` to tables `extension` does not declare, and
 /// the writes to core tables it declares only as reads.
-pub fn undeclared(
+fn undeclared(
   index: Index,
   extension: String,
   module: glance.Module,
@@ -484,25 +453,4 @@ fn unescaped(text: String, kept: String) -> String {
 /// Text that does not start like a statement names none.
 pub fn tables_named(text: String) -> List(String) {
   sql.statement_tables(text)
-}
-
-/// Baseline entries for paths the index no longer has, which no module
-/// check can see. They are reported once, on `sdk/storage`.
-fn missing_baseline(index: Index, path: String) -> List(rule.RuleError) {
-  case path == index.baseline_anchor {
-    False -> []
-    True ->
-      list.map(storage_baseline.undeclared_tables, fn(entry) { entry.0 })
-      |> list.unique
-      |> list.filter(fn(listed) { !index.has_path(index, listed) })
-      |> list.map(fn(listed) {
-        rule.error(
-          message: "the storage baseline lists tables for "
-            <> listed
-            <> ", which does not exist",
-          details: "Delete its entries from undeclared_tables in tools/lint/src/albedo_lint/storage_baseline.gleam; the baseline only shrinks.",
-          location: glance.Span(0, 0),
-        )
-      })
-  }
 }

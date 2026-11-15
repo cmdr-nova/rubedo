@@ -140,15 +140,6 @@ pub fn path_of(index: Index, source: String) -> String {
   }
 }
 
-/// The module the storage rules report project-wide baseline findings on,
-/// once: the `sdk/storage` handle the baseline is about.
-pub const baseline_anchor = "src/albedo/harness/sdk/storage.gleam"
-
-/// Whether the project has a Gleam file at `path`.
-pub fn has_path(index: Index, path: String) -> Bool {
-  dict.values(index.paths) |> list.any(list.contains(_, path))
-}
-
 /// Every path whose file has this source text.
 pub fn paths_of(index: Index, source: String) -> List(String) {
   dict.get(index.paths, source) |> result.unwrap([])

@@ -3,12 +3,9 @@
 //// host builds or grants a handle, so `storage.new` and `storage.grant` are
 //// refused in extension code, and only a public feature module declares its
 //// owner with `storage.owned_by`.
-//// `storage_baseline.raw_store_imports` lists the modules that imported
-//// `sdk/store` before the handle existed, and it may only shrink.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/rules/extension_cross_import
-import albedo_lint/storage_baseline
 import glance
 import gleam/list
 import gleam/option.{None, Some}
@@ -24,44 +21,20 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_extension_raw_store",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      let all = index.paths_of(index, source)
       let paths =
-        list.filter(all, fn(path) { index.extension_of(path) |> is_ok })
-      let missing = case list.contains(all, index.baseline_anchor) {
-        True -> missing_baseline(index)
-        False -> []
-      }
+        index.paths_of(index, source)
+        |> list.filter(fn(path) { index.extension_of(path) |> is_ok })
       case paths {
-        [] -> missing
+        [] -> []
         _ -> {
-          let imports = raw_imports(module)
-          let baselined =
-            list.filter(paths, list.contains(
-              storage_baseline.raw_store_imports,
-              _,
-            ))
-          let unlisted = list.length(baselined) < list.length(paths)
-          let new = case unlisted {
-            True ->
-              list.map(imports, fn(location) {
-                rule.error(
-                  message: store <> " gives an extension the shared store",
-                  details: "Use the storage.Storage handle in your context and the albedo/harness/sdk/storage operations.",
-                  location:,
-                )
-              })
-            False -> []
-          }
-          let stale = case imports, baselined {
-            [], [_, ..] -> [
+          let imports =
+            list.map(raw_imports(module), fn(location) {
               rule.error(
-                message: "the storage baseline still lists this module",
-                details: "Delete its path from raw_store_imports in tools/lint/src/albedo_lint/storage_baseline.gleam; the baseline only shrinks.",
-                location: glance.Span(0, 0),
-              ),
-            ]
-            _, _ -> []
-          }
+                message: store <> " gives an extension the shared store",
+                details: "Use the storage.Storage handle in your context and the albedo/harness/sdk/storage operations.",
+                location:,
+              )
+            })
           let public =
             list.all(paths, fn(path) {
               list.contains(
@@ -69,32 +42,11 @@ pub fn rule(index: Index) -> rule.Rule {
                 module_name(path),
               )
             })
-          list.flatten([
-            new,
-            stale,
-            constructions(module, source, public),
-            missing,
-          ])
+          list.append(imports, constructions(module, source, public))
         }
       }
     },
   )
-}
-
-/// Baseline entries for paths the index no longer has, which no module
-/// check can see. They are reported once, on `sdk/storage`.
-fn missing_baseline(index: Index) -> List(rule.RuleError) {
-  storage_baseline.raw_store_imports
-  |> list.filter(fn(listed) { !index.has_path(index, listed) })
-  |> list.map(fn(listed) {
-    rule.error(
-      message: "the storage baseline lists "
-        <> listed
-        <> ", which does not exist",
-      details: "Delete its path from raw_store_imports in tools/lint/src/albedo_lint/storage_baseline.gleam; the baseline only shrinks.",
-      location: glance.Span(0, 0),
-    )
-  })
 }
 
 /// `albedo/x/y` for `src/albedo/x/y.gleam`.
