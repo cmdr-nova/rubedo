@@ -9,6 +9,7 @@ import albedo/harness/sdk/concurrent
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
@@ -51,20 +52,21 @@ pub const writers = [name, "persistent-agent"]
 /// change. The graph stays fixed while LCM is inactive, so a strategy's source
 /// hashes continue to refer to the same folded prefix as new turns arrive.
 pub fn stored_prior(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   project: compaction.Project,
   history: List(types.Input),
 ) -> Result(compaction.Prior, String) {
-  use available <- result.try(graph.storage_available(ledger))
+  let ledger = storage.ledger(caller)
+  use available <- result.try(graph.storage_available(caller))
   use frontier <- result.try(case available {
     False -> Ok([])
-    True -> graph.frontier(ledger, session)
+    True -> graph.frontier(caller, session)
   })
   case frontier {
     [] -> compaction.no_prior(history)
     _ -> {
-      use covered <- result.try(graph.last_seq(ledger, session))
+      use covered <- result.try(graph.last_seq(caller, session))
       use snapshot <- result.try(conversation.snapshot(ledger, session))
       use stats <- result.try(conversation.source_stats(
         ledger,
@@ -519,12 +521,12 @@ fn relieve(
         Ok(frontier),
       )
       use _ <- result.try(graph.save_parent(
-        context.store,
+        context.storage,
         context.session,
         batch,
         merged,
       ))
-      use next <- result.try(graph.frontier(context.store, context.session))
+      use next <- result.try(graph.frontier(context.storage, context.session))
       case batch {
         [_] -> Ok(next)
         _ -> relieve(pressure, next, landing, passes - 1, next_started)
@@ -607,7 +609,7 @@ pub fn seed(
   case archived {
     None -> Ok(False)
     Some(#(first, last)) ->
-      graph.save_leaves(context.store, context.session, [
+      graph.save_leaves(context.storage, context.session, [
         graph.Leaf(first, last, archived_pointer),
       ])
       |> result.replace(True)
@@ -640,8 +642,8 @@ pub fn saved(context: compaction.Context) -> Result(Saved, String) {
     context.store,
     context.session,
   ))
-  use covered <- result.try(graph.last_seq(context.store, context.session))
-  use frontier <- result.try(graph.frontier(context.store, context.session))
+  use covered <- result.try(graph.last_seq(context.storage, context.session))
+  use frontier <- result.try(graph.frontier(context.storage, context.session))
   use stats <- result.try(conversation.source_stats(
     context.store,
     snapshot,
@@ -833,7 +835,7 @@ fn summarize_leaf(
           Error(_) -> separate_leaf(context, frontier, eligible)
         },
       )
-      graph.save_leaves(context.store, context.session, [
+      graph.save_leaves(context.storage, context.session, [
         graph.Leaf(first.source.seq, last.source.seq, summary),
       ])
     }

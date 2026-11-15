@@ -372,18 +372,53 @@ shared writer's or a reader's. Two lint rules enforce the contract in extension
 code:
 
 - `albedo_extension_raw_store` flags an import of `albedo/harness/sdk/store` and
-  any use of `storage.new`.
+  any use of `storage.new` or `storage.grant`. It also flags `storage.owned_by`
+  outside a public feature module.
 - `albedo_table_ownership` flags SQL that names another extension's created
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
   functions, `json_each`, and `json_tree` are exempt. Core tables are not
   exempt. Read them through the SDK.
 
-The extensions do not declare their tables yet. A shrink-only
-[baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam) lists the
-modules that import `sdk/store` and the undeclared tables each module names.
-Remove a module's entry when its finding is gone, because the rules also report
-stale entries. Do not add an entry for a new finding. See
+### Public features own their tables
+
+A [public feature](#public-feature-dependencies) runs its SQL under its owner's
+handle, even when another extension calls it. Its module declares a
+`storage.Owner` with `storage.owned_by`, from the owning extension's name and
+`tables` constant, and its functions run their SQL under
+`storage.as_owner(caller, owner)`. An extension that calls the feature declares
+that owner with `extension.FeaturePlugin(feature.owner())`.
+`extension.storage_of` grants the extension's handle each owner it declares.
+`as_owner` answers a handle scoped to the owner's name and tables when the
+caller declares the owner, and the caller's own handle when the caller is the
+owner. It answers an error otherwise, so a setup that calls an undeclared
+feature quarantines its extension. The grant does not limit SQL at run time.
+
+- [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
+  declares `rolling.owner()`. Its strategy and `initialise` read and write
+  `rolling_compaction_state` under rolling's handle. `snapcompact` and
+  `snapcompact-memory` declare it, because the text fallback and their setup use
+  rolling's strategy and table.
+- [`lcm/graph`](../src/albedo/harness/extensions/lcm/graph.gleam) declares
+  `graph.owner()`, owned by `lcm-memory`. Every graph function that takes a
+  handle runs under it, including those `lcm/core` calls. `coding-lcm` and
+  `persistent-agent` declare it.
+- [`models/catalogue`](../src/albedo/harness/extensions/models/catalogue.gleam)
+  and [`memory/linked`](../src/albedo/harness/extensions/memory/linked.gleam)
+  touch no tables, so they declare no owner.
+
+Pass a feature function the handle from your context. Do not build a handle for
+the owner, and do not reach the owner's tables through the raw store. A new
+public feature that touches its owner's tables declares an owner the same way,
+and each extension that calls it declares a `FeaturePlugin`.
+
+### Storage baseline
+
+Rolling and LCM declare their tables. The other extensions do not yet. A
+shrink-only [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam)
+lists the modules that import `sdk/store` and the undeclared tables each module
+names. Remove a module's entry when its finding is gone, because the rules also
+report stale entries. Do not add an entry for a new finding. See
 [Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match and
 how to regenerate the baseline.
 
@@ -524,7 +559,10 @@ not enable that extension or substitute for selection of a provider:
 
 The exact public module list lives in
 [`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam).
-Do not import declaration modules or private workers to reach these features.
+Do not import declaration modules or private workers to reach these features. A
+feature that touches its owner's tables runs under the owner's handle. Declare
+its owner as
+[public features own their tables](#public-features-own-their-tables) describes.
 
 ## Boundaries to preserve
 
@@ -552,5 +590,6 @@ when changing selection, discovery, or resource lifetime.
 
 - [All topics](README.md)
 - [Change guidance](contributing.md)
+- [Compaction](compaction.md)
 - [Plugins](plugins.md)
 - [Persisted settings](settings.md)

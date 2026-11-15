@@ -48,13 +48,15 @@ fn bundle(
         True,
       )),
       harness_extension.CleanPlugin(graph.forget_session),
+      // The graph's owner is lcm-memory, which this extension requires.
+      harness_extension.FeaturePlugin(graph.owner()),
       harness_extension.MigrationPlugin(harness_extension.DataMigration(
         "coding_lcm_name",
         rename_former,
       )),
     ],
-    harness_extension.ledger_initialise(graph.initialise),
-    tables: [],
+    harness_extension.storage_initialise(graph.initialise),
+    tables: graph.tables,
   )
 }
 

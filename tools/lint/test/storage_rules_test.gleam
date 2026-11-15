@@ -200,6 +200,36 @@ pub fn main() {
     "import albedo/harness/sdk/storage as scoped\nimport albedo/harness/sdk/storage.{new}\npub fn go(s) { scoped.new(s, \"beta\", []) }",
     2,
   )
+  // Only the host grants a handle a feature owner, and only a public
+  // feature module declares its owner.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/storage\npub fn go(s, o) { storage.grant(s, [o]) }",
+    1,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/storage.{owned_by}\npub fn owner() { owned_by(\"rolling\", []) }",
+    1,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "rolling/strategy.gleam",
+    "import albedo/harness/sdk/storage\npub const tables = [\"rolling_compaction_state\"]\npub fn owner() { storage.owned_by(\"rolling\", tables) }",
+    0,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "rolling/strategy.gleam",
+    "import albedo/harness/sdk/storage\npub fn go(s) { storage.grant(s, []) }",
+    1,
+  )
   check_at(
     root,
     extension_raw_store.rule,

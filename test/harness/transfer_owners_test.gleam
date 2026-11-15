@@ -26,6 +26,7 @@ import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
@@ -184,9 +185,13 @@ fn graph_fixture(ledger: store.Store, session: String) -> Nil {
 
 pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
   let #(source_host, source) =
-    ledger([graph.initialise], [#("moved", source_workspace)])
+    ledger([fn(ledger) { graph.initialise(lcm_storage(ledger)) }], [
+      #("moved", source_workspace),
+    ])
   let #(target_host, target) =
-    ledger([graph.initialise], [#("resident", destination)])
+    ledger([fn(ledger) { graph.initialise(lcm_storage(ledger)) }], [
+      #("resident", destination),
+    ])
   list.each([1, 2, 3, 4], fn(seq) {
     row(source, "moved", seq, "moved row " <> int.to_string(seq))
   })
@@ -202,15 +207,15 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
     "lcm_pending_memory",
   ])
 
-  graph.node(target, "moved", 53)
+  graph.node(lcm_storage(target), "moved", 53)
   |> should.equal(Ok(Some(graph.Node(53, 1, 101, 104, "parent"))))
-  graph.children(target, 53) |> should.equal(Ok([51, 52]))
-  graph.children(target, 3) |> should.equal(Ok([1, 2]))
+  graph.children(lcm_storage(target), 53) |> should.equal(Ok([51, 52]))
+  graph.children(lcm_storage(target), 3) |> should.equal(Ok([1, 2]))
   // A grep match names the frontier node covering it: the parent.
-  graph.covering_nodes(target, "moved", [101, 104, 4])
+  graph.covering_nodes(lcm_storage(target), "moved", [101, 104, 4])
   |> should.equal(Ok(dict.from_list([#(101, 53), #(104, 53)])))
-  graph.last_seq(target, "moved") |> should.equal(Ok(104))
-  graph.pending(target, "moved")
+  graph.last_seq(lcm_storage(target), "moved") |> should.equal(Ok(104))
+  graph.pending(lcm_storage(target), "moved")
   |> should.equal(Ok([graph.Pending(51, 103, 104, "pending")]))
   // lcm.expand reads the node's range from the transcript.
   let assert Ok(snapshot) = history.snapshot(target, "moved")
@@ -484,4 +489,9 @@ fn home() -> String
 
 fn save_memory(workspace: String, text: String) -> Result(String, String) {
   memory_files.save(workspace, text)
+}
+
+/// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
+fn lcm_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "lcm-memory", graph.tables)
 }

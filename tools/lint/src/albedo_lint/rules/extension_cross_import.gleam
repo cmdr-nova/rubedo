@@ -7,7 +7,7 @@ import glinter/rule
 
 // Supported feature APIs. These expose deliberate dependencies, not arbitrary
 // access to another extension's declaration, worker, or private storage module.
-const public_modules = [
+pub const public_modules = [
   "albedo/harness/extensions/models/catalogue",
   "albedo/harness/extensions/lcm/core",
   "albedo/harness/extensions/lcm/graph",

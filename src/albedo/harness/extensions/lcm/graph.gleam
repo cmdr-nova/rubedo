@@ -2,7 +2,7 @@
 
 import albedo/clock
 import albedo/harness/sdk/follow
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -32,9 +32,29 @@ pub const spec_voice = "spec"
 
 pub const memory_voice = "memory"
 
-pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
-  store.query(ledger, fn(db) {
-    use _ <- result.try(store.exec(
+/// The tables LCM creates. `coding-lcm` and `lcm-memory` declare them, and
+/// `persistent-agent` reaches them through this module.
+pub const tables = [
+  "lcm_compaction_state", "lcm_compaction_node", "lcm_compaction_edge",
+  "lcm_pending_memory",
+]
+
+/// The owner of the LCM tables. This module's public functions run their
+/// SQL under the owner's handle, which `storage.as_owner` gives a caller
+/// that declares `extension.FeaturePlugin(graph.owner())`.
+pub fn owner() -> storage.Owner {
+  storage.owned_by("lcm-memory", tables)
+}
+
+/// The owner's handle for a caller's.
+fn owned(caller: storage.Storage) -> Result(storage.Storage, String) {
+  storage.as_owner(caller, owner())
+}
+
+pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
+  use ledger <- result.try(owned(caller))
+  storage.query(ledger, fn(db) {
+    use _ <- result.try(storage.exec(
       db,
       "CREATE TABLE IF NOT EXISTS lcm_compaction_state(session TEXT PRIMARY KEY REFERENCES sessions(id),last_seq INTEGER NOT NULL CHECK(last_seq >= 0)); CREATE TABLE IF NOT EXISTS lcm_compaction_node(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),depth INTEGER NOT NULL CHECK(depth >= 0),first_seq INTEGER NOT NULL,last_seq INTEGER NOT NULL,summary TEXT NOT NULL); CREATE INDEX IF NOT EXISTS lcm_compaction_node_session ON lcm_compaction_node(session,first_seq); CREATE TABLE IF NOT EXISTS lcm_compaction_edge(child INTEGER PRIMARY KEY REFERENCES lcm_compaction_node(id),parent INTEGER NOT NULL REFERENCES lcm_compaction_node(id),position INTEGER NOT NULL CHECK(position >= 0)); CREATE INDEX IF NOT EXISTS lcm_compaction_edge_parent ON lcm_compaction_edge(parent,position); CREATE TABLE IF NOT EXISTS lcm_pending_memory(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),first_seq INTEGER NOT NULL,last_seq INTEGER NOT NULL CHECK(last_seq >= first_seq),summary TEXT NOT NULL); CREATE INDEX IF NOT EXISTS lcm_pending_memory_session ON lcm_pending_memory(session,first_seq);",
     ))
@@ -44,7 +64,7 @@ pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
 
 /// Nodes written before `persistent-agent` shared the graph are specs.
 fn add_voice(db: sqlight.Connection) -> Result(Nil, String) {
-  use columns <- result.try(store.rows(
+  use columns <- result.try(storage.rows(
     db,
     "SELECT name FROM pragma_table_info('lcm_compaction_node')",
     [],
@@ -53,7 +73,7 @@ fn add_voice(db: sqlight.Connection) -> Result(Nil, String) {
   case list.contains(columns, "voice") {
     True -> Ok(Nil)
     False ->
-      store.exec(
+      storage.exec(
         db,
         "ALTER TABLE lcm_compaction_node ADD COLUMN voice TEXT NOT NULL DEFAULT 'spec'",
       )
@@ -66,13 +86,13 @@ pub fn forget_session(
   session: String,
 ) -> Result(Nil, String) {
   use _ <- result.try(
-    store.run(
+    storage.run(
       db,
       "DELETE FROM lcm_compaction_edge WHERE child IN (SELECT id FROM lcm_compaction_node WHERE session=?1) OR parent IN (SELECT id FROM lcm_compaction_node WHERE session=?1)",
       [sqlight.text(session)],
     ),
   )
-  store.forget_session(
+  storage.forget_session(
     db,
     ["lcm_compaction_state", "lcm_compaction_node", "lcm_pending_memory"],
     session,
@@ -81,12 +101,12 @@ pub fn forget_session(
 
 /// The single row `sql` answers, or `None` when it answers none.
 fn one_row(
-  ledger: store.Store,
+  ledger: storage.Storage,
   sql: String,
   arguments: List(sqlight.Value),
   decoder: decode.Decoder(a),
 ) -> Result(Option(a), String) {
-  store.read(ledger, sql, arguments, decoder)
+  storage.read(ledger, sql, arguments, decoder)
   |> result.map(fn(rows) {
     case rows {
       [value] -> Some(value)
@@ -95,7 +115,8 @@ fn one_row(
   })
 }
 
-pub fn storage_available(ledger: store.Store) -> Result(Bool, String) {
+pub fn storage_available(caller: storage.Storage) -> Result(Bool, String) {
+  use ledger <- result.try(owned(caller))
   one_row(
     ledger,
     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='lcm_compaction_node'",
@@ -105,7 +126,11 @@ pub fn storage_available(ledger: store.Store) -> Result(Bool, String) {
   |> result.map(fn(count) { count == Some(1) })
 }
 
-pub fn last_seq(ledger: store.Store, session: String) -> Result(Int, String) {
+pub fn last_seq(
+  caller: storage.Storage,
+  session: String,
+) -> Result(Int, String) {
+  use ledger <- result.try(owned(caller))
   one_row(
     ledger,
     "SELECT last_seq FROM lcm_compaction_state WHERE session=?",
@@ -116,10 +141,11 @@ pub fn last_seq(ledger: store.Store, session: String) -> Result(Int, String) {
 }
 
 pub fn frontier(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
 ) -> Result(List(Node), String) {
-  store.read(
+  use ledger <- result.try(owned(caller))
+  storage.read(
     ledger,
     "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL ORDER BY n.first_seq,n.id",
     [sqlight.text(session)],
@@ -128,10 +154,11 @@ pub fn frontier(
 }
 
 pub fn node(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   id: Int,
 ) -> Result(Option(Node), String) {
+  use ledger <- result.try(owned(caller))
   one_row(
     ledger,
     "SELECT id,depth,first_seq,last_seq,summary FROM lcm_compaction_node WHERE session=? AND id=?",
@@ -140,8 +167,12 @@ pub fn node(
   )
 }
 
-pub fn children(ledger: store.Store, parent: Int) -> Result(List(Int), String) {
-  store.read(
+pub fn children(
+  caller: storage.Storage,
+  parent: Int,
+) -> Result(List(Int), String) {
+  use ledger <- result.try(owned(caller))
+  storage.read(
     ledger,
     "SELECT child FROM lcm_compaction_edge WHERE parent=? ORDER BY position",
     [sqlight.int(parent)],
@@ -150,10 +181,11 @@ pub fn children(ledger: store.Store, parent: Int) -> Result(List(Int), String) {
 }
 
 pub fn child_nodes(
-  ledger: store.Store,
+  caller: storage.Storage,
   parent: Int,
 ) -> Result(List(Node), String) {
-  store.read(
+  use ledger <- result.try(owned(caller))
+  storage.read(
     ledger,
     "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary FROM lcm_compaction_node n JOIN lcm_compaction_edge e ON e.child=n.id WHERE e.parent=? ORDER BY e.position",
     [sqlight.int(parent)],
@@ -186,7 +218,7 @@ fn inherit_fork_prefix(
   checkpoint: Int,
   source_seqs: List(Int),
 ) -> Result(Nil, String) {
-  use installed <- result.try(store.rows(
+  use installed <- result.try(storage.rows(
     db,
     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='lcm_compaction_node'",
     [],
@@ -195,7 +227,7 @@ fn inherit_fork_prefix(
   use nodes <- result.try(case installed {
     [0] -> Ok([])
     [1] ->
-      store.rows(
+      storage.rows(
         db,
         "SELECT id,depth,first_seq,last_seq,summary FROM lcm_compaction_node WHERE session=? AND last_seq<=? ORDER BY id",
         [sqlight.text(source), sqlight.int(checkpoint)],
@@ -206,7 +238,7 @@ fn inherit_fork_prefix(
   use voices <- result.try(case nodes {
     [] -> Ok([])
     _ ->
-      store.rows(
+      storage.rows(
         db,
         "SELECT id,voice FROM lcm_compaction_node WHERE session=? AND last_seq<=?",
         [sqlight.text(source), sqlight.int(checkpoint)],
@@ -241,7 +273,7 @@ fn inherit_nodes(
   nodes: List(Node),
   voices: Dict(Int, String),
 ) -> Result(Nil, String) {
-  use branch_seqs <- result.try(store.rows(
+  use branch_seqs <- result.try(storage.rows(
     db,
     "SELECT seq FROM transcript WHERE session=? ORDER BY seq",
     [sqlight.text(branch)],
@@ -269,7 +301,7 @@ fn inherit_nodes(
     }),
   )
   use edges <- result.try(
-    store.rows(
+    storage.rows(
       db,
       "SELECT e.child,e.parent,e.position FROM lcm_compaction_edge e JOIN lcm_compaction_node p ON p.id=e.parent WHERE p.session=? AND p.last_seq<=? ORDER BY e.parent,e.position",
       [sqlight.text(source), sqlight.int(checkpoint)],
@@ -285,7 +317,7 @@ fn inherit_nodes(
     list.try_each(edges, fn(edge) {
       use child <- result.try(mapped(node_map, edge.0))
       use parent <- result.try(mapped(node_map, edge.1))
-      store.run(
+      storage.run(
         db,
         "INSERT INTO lcm_compaction_edge(child,parent,position) VALUES(?,?,?)",
         [sqlight.int(child), sqlight.int(parent), sqlight.int(edge.2)],
@@ -303,7 +335,7 @@ fn inherit_nodes(
     0 -> Ok(Nil)
     covered -> {
       use remapped <- result.try(mapped(seq_map, covered))
-      store.run(
+      storage.run(
         db,
         "INSERT INTO lcm_compaction_state(session,last_seq) VALUES(?,?)",
         [sqlight.text(branch), sqlight.int(remapped)],
@@ -326,7 +358,7 @@ fn truncate(
   session: String,
   keep_through: Int,
 ) -> Result(Nil, String) {
-  use installed <- result.try(store.rows(
+  use installed <- result.try(storage.rows(
     db,
     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='lcm_compaction_node'",
     [],
@@ -336,29 +368,29 @@ fn truncate(
     [0] -> Ok(Nil)
     [1] -> {
       let arguments = [sqlight.text(session), sqlight.int(keep_through)]
-      use _ <- result.try(store.run(
+      use _ <- result.try(storage.run(
         db,
         "DELETE FROM lcm_compaction_edge WHERE child IN (SELECT id FROM lcm_compaction_node WHERE session=?1 AND last_seq>?2) OR parent IN (SELECT id FROM lcm_compaction_node WHERE session=?1 AND last_seq>?2)",
         arguments,
       ))
-      use _ <- result.try(store.run(
+      use _ <- result.try(storage.run(
         db,
         "DELETE FROM lcm_compaction_node WHERE session=? AND last_seq>?",
         arguments,
       ))
-      use _ <- result.try(store.run(
+      use _ <- result.try(storage.run(
         db,
         "DELETE FROM lcm_pending_memory WHERE session=? AND last_seq>?",
         arguments,
       ))
       use _ <- result.try(
-        store.run(
+        storage.run(
           db,
           "DELETE FROM lcm_compaction_state WHERE session=?1 AND NOT EXISTS(SELECT 1 FROM lcm_compaction_node WHERE session=?1 AND depth=0)",
           [sqlight.text(session)],
         ),
       )
-      store.run(
+      storage.run(
         db,
         "UPDATE lcm_compaction_state SET last_seq=(SELECT MAX(last_seq) FROM lcm_compaction_node WHERE session=?1 AND depth=0) WHERE session=?1",
         [sqlight.text(session)],
@@ -371,25 +403,27 @@ fn truncate(
 /// A failed summary never advances the cursor. Persist a complete successful
 /// batch and its last covered source in one transaction.
 pub fn save_leaves(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   leaves: List(Leaf),
 ) -> Result(Nil, String) {
+  use ledger <- result.try(owned(caller))
   save_leaves_as(ledger, session, leaves, spec_voice)
 }
 
 /// `save_leaves`, written in `voice`.
 pub fn save_leaves_as(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   leaves: List(Leaf),
   voice: String,
 ) -> Result(Nil, String) {
+  use ledger <- result.try(owned(caller))
   case list.last(leaves) {
     Error(_) -> Ok(Nil)
     Ok(last) ->
-      store.query(ledger, fn(db) {
-        store.transaction(db, fn() {
+      storage.query(ledger, fn(db) {
+        storage.transaction(db, fn() {
           use _ <- result.try(
             list.try_each(leaves, fn(leaf) {
               insert_node(
@@ -404,7 +438,7 @@ pub fn save_leaves_as(
               |> result.replace(Nil)
             }),
           )
-          store.run(
+          storage.run(
             db,
             "INSERT INTO lcm_compaction_state(session,last_seq) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET last_seq=excluded.last_seq",
             [sqlight.text(session), sqlight.int(last.last_seq)],
@@ -417,26 +451,28 @@ pub fn save_leaves_as(
 /// Condensed nodes point to existing children; leaf ranges still lead directly
 /// to the immutable transcript. Only one parent can claim each child.
 pub fn save_parent(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   children: List(Node),
   summary: String,
 ) -> Result(Int, String) {
+  use ledger <- result.try(owned(caller))
   save_parent_as(ledger, session, children, summary, spec_voice)
 }
 
 /// `save_parent`, written in `voice`.
 pub fn save_parent_as(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   children: List(Node),
   summary: String,
   voice: String,
 ) -> Result(Int, String) {
+  use ledger <- result.try(owned(caller))
   case children, list.last(children) {
     [first, ..], Ok(last) ->
-      store.query(ledger, fn(db) {
-        store.transaction(db, fn() {
+      storage.query(ledger, fn(db) {
+        storage.transaction(db, fn() {
           let depth =
             1
             + list.fold(children, 0, fn(highest, child) {
@@ -455,7 +491,7 @@ pub fn save_parent_as(
             children
             |> list.index_map(fn(child, position) { #(child.id, position) })
             |> list.try_each(fn(item) {
-              store.run(
+              storage.run(
                 db,
                 "INSERT INTO lcm_compaction_edge(child,parent,position) VALUES(?,?,?)",
                 [
@@ -491,7 +527,7 @@ fn insert_node(
   summary: String,
   voice: String,
 ) -> Result(Int, String) {
-  use rows <- result.try(store.rows(
+  use rows <- result.try(storage.rows(
     db,
     "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary,voice) VALUES(?,?,?,?,?,?) RETURNING id",
     [
@@ -517,13 +553,14 @@ pub type NodeListPage {
 /// Count and fetch one node page in the same store turn. Frontier membership
 /// is determined for returned nodes without loading every summary.
 pub fn list_page(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   limit: Int,
   offset: Int,
 ) -> Result(NodeListPage, String) {
-  store.snapshot(ledger, fn(db) {
-    use total <- result.try(store.one(
+  use ledger <- result.try(owned(caller))
+  storage.snapshot(ledger, fn(db) {
+    use total <- result.try(storage.one(
       db,
       "SELECT COUNT(*) FROM lcm_compaction_node WHERE session=?",
       [sqlight.text(session)],
@@ -531,7 +568,7 @@ pub fn list_page(
       "could not count LCM nodes",
     ))
     use nodes <- result.try(
-      store.rows(
+      storage.rows(
         db,
         "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,NOT EXISTS(SELECT 1 FROM lcm_compaction_edge e WHERE e.child=n.id) FROM lcm_compaction_node n WHERE n.session=? ORDER BY n.id LIMIT ? OFFSET ?",
         [sqlight.text(session), sqlight.int(limit), sqlight.int(offset)],
@@ -553,13 +590,14 @@ pub type NodeSearchPage {
 /// Unicode matching remains in Gleam; SQLite lower only folds ASCII. Count
 /// every match in the scoped range while retaining only the requested page.
 pub fn search_page(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   scope: Option(Node),
   needle: String,
   limit: Int,
   offset: Int,
 ) -> Result(NodeSearchPage, String) {
+  use ledger <- result.try(owned(caller))
   let #(where, arguments) = case scope {
     None -> #("session=?", [sqlight.text(session)])
     Some(node) -> #("session=? AND first_seq>=? AND last_seq<=?", [
@@ -591,7 +629,7 @@ pub fn search_page(
 }
 
 fn search_node_pages(
-  ledger: store.Store,
+  ledger: storage.Storage,
   where: String,
   arguments: List(sqlight.Value),
   upper: Int,
@@ -601,7 +639,7 @@ fn search_node_pages(
   offset: Int,
   page: NodeSearchPage,
 ) -> Result(NodeSearchPage, String) {
-  use nodes <- result.try(store.read(
+  use nodes <- result.try(storage.read(
     ledger,
     "SELECT id,depth,first_seq,last_seq,summary FROM lcm_compaction_node WHERE "
       <> where
@@ -646,13 +684,14 @@ fn search_node_pages(
 /// The first frontier node covering each requested source, in frontier order.
 /// Only IDs are read; retrieval pages do not need every frontier summary.
 pub fn covering_nodes(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   seqs: List(Int),
 ) -> Result(Dict(Int, Int), String) {
-  store.snapshot(ledger, fn(db) {
+  use ledger <- result.try(owned(caller))
+  storage.snapshot(ledger, fn(db) {
     list.try_fold(seqs, dict.new(), fn(found, seq) {
-      use rows <- result.try(store.rows(
+      use rows <- result.try(storage.rows(
         db,
         "SELECT n.id FROM lcm_compaction_node n WHERE n.session=? AND n.first_seq<=? AND n.last_seq>=? AND NOT EXISTS(SELECT 1 FROM lcm_compaction_edge e WHERE e.child=n.id) ORDER BY n.first_seq,n.id LIMIT 1",
         [sqlight.text(session), sqlight.int(seq), sqlight.int(seq)],
@@ -668,10 +707,11 @@ pub fn covering_nodes(
 
 /// The memories formed ahead of need and not yet published, oldest first.
 pub fn pending(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
 ) -> Result(List(Pending), String) {
-  store.read(
+  use ledger <- result.try(owned(caller))
+  storage.read(
     ledger,
     "SELECT id,first_seq,last_seq,summary FROM lcm_pending_memory WHERE session=? ORDER BY first_seq,id",
     [sqlight.text(session)],
@@ -687,13 +727,14 @@ pub fn pending(
 
 /// Keeps a memory formed ahead of need. It changes nothing a request shows.
 pub fn save_pending(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   first_seq: Int,
   last_seq: Int,
   summary: String,
 ) -> Result(Nil, String) {
-  store.write(
+  use ledger <- result.try(owned(caller))
+  storage.write(
     ledger,
     "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES(?,?,?,?)",
     [
@@ -709,16 +750,17 @@ pub fn save_pending(
 /// cursor moves past the last; `stale` pending memories are dropped with
 /// them, so none ever overlaps what is published.
 pub fn publish(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   ready: List(Pending),
   stale: List(Pending),
 ) -> Result(Nil, String) {
+  use ledger <- result.try(owned(caller))
   case list.last(ready) {
     Error(_) -> drop_pending(ledger, session, stale)
     Ok(last) ->
-      store.query(ledger, fn(db) {
-        store.transaction(db, fn() {
+      storage.query(ledger, fn(db) {
+        storage.transaction(db, fn() {
           use _ <- result.try(
             list.try_each(ready, fn(memory) {
               insert_node(
@@ -738,7 +780,7 @@ pub fn publish(
             session,
             list.append(ready, stale),
           ))
-          store.run(
+          storage.run(
             db,
             "INSERT INTO lcm_compaction_state(session,last_seq) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET last_seq=excluded.last_seq",
             [sqlight.text(session), sqlight.int(last.last_seq)],
@@ -750,13 +792,14 @@ pub fn publish(
 
 /// Drops pending memories that no longer fit what is published.
 pub fn drop_pending(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   memories: List(Pending),
 ) -> Result(Nil, String) {
+  use ledger <- result.try(owned(caller))
   case memories {
     [] -> Ok(Nil)
-    _ -> store.query(ledger, fn(db) { delete_pending(db, session, memories) })
+    _ -> storage.query(ledger, fn(db) { delete_pending(db, session, memories) })
   }
 }
 
@@ -766,7 +809,7 @@ fn delete_pending(
   memories: List(Pending),
 ) -> Result(Nil, String) {
   list.try_each(memories, fn(memory) {
-    store.run(db, "DELETE FROM lcm_pending_memory WHERE session=? AND id=?", [
+    storage.run(db, "DELETE FROM lcm_pending_memory WHERE session=? AND id=?", [
       sqlight.text(session),
       sqlight.int(memory.id),
     ])
@@ -776,12 +819,13 @@ fn delete_pending(
 /// Rewrites one node's text in the agent's own voice, keeping its place,
 /// its source range and its children.
 pub fn reform(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   id: Int,
   summary: String,
 ) -> Result(Nil, String) {
-  store.write(
+  use ledger <- result.try(owned(caller))
+  storage.write(
     ledger,
     "UPDATE lcm_compaction_node SET summary=?,voice=? WHERE session=? AND id=?",
     [
@@ -795,10 +839,11 @@ pub fn reform(
 
 /// Each frontier node's voice.
 pub fn frontier_voices(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
 ) -> Result(Dict(Int, String), String) {
-  store.read(
+  use ledger <- result.try(owned(caller))
+  storage.read(
     ledger,
     "SELECT n.id,n.voice FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL",
     [sqlight.text(session)],
@@ -814,14 +859,15 @@ pub fn frontier_voices(
 /// When the first and the last source row of each node were written, in
 /// milliseconds; a node whose rows are gone is left out.
 pub fn spans(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   nodes: List(Node),
 ) -> Result(Dict(Int, #(Int, Int)), String) {
-  store.snapshot(ledger, fn(db) {
+  use ledger <- result.try(owned(caller))
+  storage.snapshot(ledger, fn(db) {
     list.try_fold(nodes, dict.new(), fn(found, node) {
       use rows <- result.try(
-        store.rows(
+        storage.rows(
           db,
           "SELECT (SELECT timestamp FROM transcript WHERE session=?1 AND seq>=?2 ORDER BY seq LIMIT 1),(SELECT timestamp FROM transcript WHERE session=?1 AND seq<=?3 ORDER BY seq DESC LIMIT 1)",
           [

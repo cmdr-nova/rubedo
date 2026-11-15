@@ -576,6 +576,10 @@ pub type Plugin {
   FoldPlugin(folds: compaction.Folds)
   /// `FoldPlugin` whose `apply` receives this extension's scoped store.
   ScopedFoldPlugin(folds: compaction.ScopedFolds)
+  /// This extension calls the public feature whose module declares `owner`.
+  /// The host grants this extension's handle that owner, so the feature's
+  /// functions run their SQL under the owner's handle (`storage.as_owner`).
+  FeaturePlugin(owner: storage.Owner)
   /// A catalog answers only for models and providers it actually lists.
   ModelsPlugin(catalog: ModelCatalog)
   /// A provider turns one tagged saved profile into its upstream.
@@ -896,13 +900,21 @@ pub fn storage_initialise(
 }
 
 /// The handle the host gives `extension`: the shared store scoped to its
-/// name and declared tables. Contexts the host builds before it knows which
+/// name and declared tables, granted the owners its `FeaturePlugin`s name. Contexts the host builds before it knows which
 /// extension receives them are rescoped with this before the call.
 pub fn storage_of(
   extension: Extension,
   ledger: store.Store,
 ) -> storage.Storage {
   storage.new(ledger, extension.name, extension.tables)
+  |> storage.grant(
+    list.filter_map(extension.plugins, fn(plugin) {
+      case plugin {
+        FeaturePlugin(owner) -> Ok(owner)
+        _ -> Error(Nil)
+      }
+    }),
+  )
 }
 
 /// The handle a host context carries before the host knows which extension

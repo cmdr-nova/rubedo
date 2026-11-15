@@ -12,6 +12,7 @@ import albedo/harness/extensions/lcm/extension as lcm_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/runtime
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/erlang/process
@@ -72,7 +73,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   let assert [first, ..] = rows
   let assert Ok(last) = list.last(list.take(rows, 800))
   let assert Ok(_) =
-    graph.save_leaves(ledger, "preparation", [
+    graph.save_leaves(lcm_storage(ledger), "preparation", [
       graph.Leaf(first.source.seq, last.source.seq, "archived prefix"),
     ])
   let #(control, positive_decodes) =
@@ -104,7 +105,12 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   decodes |> should.equal(2)
   let #(prior, decodes) =
     count_decodes(store.owner(ledger), fn() {
-      lcm.stored_prior(ledger, "preparation", compaction.unprojected, inputs)
+      lcm.stored_prior(
+        lcm_storage(ledger),
+        "preparation",
+        compaction.unprojected,
+        inputs,
+      )
     })
   let assert Ok(_) = prior
   decodes |> should.equal(2)
@@ -133,7 +139,8 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   failed |> should.equal(Error("compaction coding-lcm: summary unavailable"))
   // Only the uncovered rows, the newest turn included to size the tail.
   decodes |> should.equal(3)
-  graph.last_seq(ledger, "preparation") |> should.equal(Ok(last.source.seq))
+  graph.last_seq(lcm_storage(ledger), "preparation")
+  |> should.equal(Ok(last.source.seq))
   let #(compacted, decodes) =
     count_decodes(store.owner(ledger), fn() {
       runtime.compact_history_scoped(
@@ -151,6 +158,12 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   // The same three rows, then the two the new leaf leaves uncovered, read
   // once as the request shows them to size any relief.
   decodes |> should.equal(5)
-  graph.last_seq(ledger, "preparation") |> should.equal(Ok(last.source.seq + 2))
+  graph.last_seq(lcm_storage(ledger), "preparation")
+  |> should.equal(Ok(last.source.seq + 2))
   runtime.stop(host)
+}
+
+/// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
+fn lcm_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "lcm-memory", graph.tables)
 }

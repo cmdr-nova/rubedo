@@ -112,9 +112,14 @@ A background service that starts there keeps that callback to notify clients
 after it commits a change. The callback returns the plugins that reach what it
 started, described below. `extension.install` quarantines an extension named
 after a settings section that the daemon passes as reserved, which
-[`core_settings.names`](../src/albedo/daemon/core_settings.gleam) lists. See
-[extension.gleam](../src/albedo/harness/sdk/extension.gleam). The kernel's own
-tables, startup reconciliation, and session cleanup are not plugins. The
+[`core_settings.names`](../src/albedo/daemon/core_settings.gleam) lists.
+`FeaturePlugin` names the owner of a
+[public feature](extensions.md#public-feature-dependencies) the extension calls.
+It contributes nothing to a session. The host grants the extension's storage
+handle that owner, as
+[extension storage](extensions.md#public-features-own-their-tables) describes.
+See [extension.gleam](../src/albedo/harness/sdk/extension.gleam). The kernel's
+own tables, startup reconciliation, and session cleanup are not plugins. The
 [runtime owns them](kernel.md#ownership).
 
 `FollowPlugin` keeps an extension's rows in step with core changes that its rows

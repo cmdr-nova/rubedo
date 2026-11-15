@@ -1,24 +1,41 @@
 //// Each extension's callbacks must see a storage handle scoped to that
 //// extension, even where the host builds one context for every extension.
 //// A handle scoped to the wrong extension would let the table declaration
-//// and the code that uses it disagree. No shipped extension declares tables
-//// yet, so no daemon scenario observes the scope.
+//// and the code that uses it disagree. No daemon scenario observes the
+//// scope, because nothing checks it at run time.
+////
+//// A public feature runs its SQL under its owner's handle, even when another
+//// extension calls it: snapcompact's text fallback calls rolling's strategy,
+//// and persistent-agent calls the LCM graph.
 
 import albedo/daemon/command_state
 import albedo/daemon/family as daemon_family
 import albedo/daemon/mail
 import albedo/daemon/session_control
 import albedo/harness/extension/composition
+import albedo/harness/extensions
+import albedo/harness/extensions/lcm/graph
+import albedo/harness/extensions/lcm/memory as lcm_memory
+import albedo/harness/extensions/persistent_agent/extension as persistent_agent
+import albedo/harness/extensions/rolling/strategy as rolling
+import albedo/harness/extensions/snapcompact/extension as snapcompact
+import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/openai_api/types
 import gleam/dynamic
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
 import gleeunit/should
+import harness/session_fixture
+import sqlight
 
 /// An extension whose setup, startup, route, prepared contribution, and
 /// schedule each report the scope they were given to `seen`.
@@ -140,5 +157,125 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
   heard(seen) |> should.equal(#("alpha schedule", "alpha", ["alpha_items"]))
   heard(seen) |> should.equal(#("beta schedule", "beta", ["beta_items"]))
   composition.close(composed)
+  store.close(ledger)
+}
+
+/// The shipped dependents declare the owners of the features they call, and
+/// the host grants their handles those owners and no others.
+pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let as_owner = fn(dependent, owner) {
+    storage.as_owner(extension.storage_of(dependent, ledger), owner)
+    |> result.map(fn(scope) {
+      #(storage.extension(scope), storage.tables(scope))
+    })
+  }
+  as_owner(snapcompact.extension(), rolling.owner())
+  |> should.equal(Ok(#("rolling", rolling.tables)))
+  as_owner(snapcompact.memory(), rolling.owner())
+  |> should.equal(Ok(#("rolling", rolling.tables)))
+  as_owner(persistent_agent.extension(), graph.owner())
+  |> should.equal(Ok(#("lcm-memory", graph.tables)))
+  // The owner's own handle is already the owner's.
+  as_owner(lcm_memory.extension(), graph.owner())
+  |> should.equal(Ok(#("lcm-memory", graph.tables)))
+  // A grant names one owner, not every public feature.
+  as_owner(snapcompact.extension(), graph.owner()) |> should.be_error
+  as_owner(persistent_agent.extension(), rolling.owner()) |> should.be_error
+  store.close(ledger)
+}
+
+/// An extension that runs rolling's public strategy as its own compaction,
+/// as snapcompact's text fallback does, with no tables of its own.
+fn dependent(plugins: List(extension.Plugin)) -> extension.Extension {
+  extension.Extension(
+    "dependent",
+    "Runs rolling's strategy",
+    [],
+    [
+      extension.CompactionPlugin(
+        rolling.strategy(fn() { Ok(rolling.Config(Some(10_000), 90, 25)) }),
+      ),
+      ..plugins
+    ],
+    fn(setup: extension.Setup) { rolling.initialise(setup.storage) },
+    tables: [],
+  )
+}
+
+fn history() -> List(types.Input) {
+  list.flat_map(["1", "2", "3", "4"], fn(turn) {
+    [
+      types.User("u" <> turn <> " " <> string.repeat("a", 380)),
+      types.Assistant("a" <> turn <> " " <> string.repeat("b", 380)),
+    ]
+  })
+}
+
+/// The dependent's compaction writes rolling's table and its projection
+/// reads it back, under the handle the grant gives it.
+pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
+  let assert Ok(host) =
+    runtime.start_with_config(
+      ":memory:",
+      extensions.Config(
+        [dependent([extension.FeaturePlugin(rolling.owner())])],
+        ["dependent"],
+      ),
+    )
+  session_fixture.initialise(host)
+  session_fixture.create(host, "dependent-test", "/tmp")
+  let assert Ok(session) = runtime.open_session(host, "dependent-test", "/tmp")
+  let assert Ok(_) =
+    runtime.compact_history_scoped(
+      host,
+      runtime.prepared(session),
+      "model-a",
+      "model-a",
+      None,
+      "",
+      fn(_) { Ok("folded facts") },
+      history(),
+    )
+  let assert Ok(["folded facts"]) =
+    store.query(runtime.ledger(host), fn(db) {
+      sqlight.query(
+        "SELECT summary FROM rolling_compaction_state WHERE session='dependent-test'",
+        db,
+        [],
+        decode.field(0, decode.string, decode.success),
+      )
+    })
+  let assert Ok([types.User(summary), ..]) =
+    runtime.prepare_history_with(
+      host,
+      runtime.prepared(session),
+      "model-a",
+      "",
+      fn(_) { Error("must not summarize") },
+      history(),
+    )
+  string.contains(summary, "folded facts") |> should.be_true
+  runtime.stop(host)
+}
+
+/// Without the grant, rolling refuses the caller's handle rather than run its
+/// SQL under it: the dependent's setup fails and the host quarantines it.
+pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(#([], [quarantined])) =
+    extension.install(
+      [dependent([])],
+      [],
+      [],
+      extension.Startup(
+        ledger,
+        mail.inbox(),
+        fn(_, _, _) { Nil },
+        extension.unscoped(ledger),
+      ),
+    )
+  string.contains(string.inspect(quarantined), "FeaturePlugin")
+  |> should.be_true
   store.close(ledger)
 }

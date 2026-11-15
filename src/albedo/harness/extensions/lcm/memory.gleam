@@ -22,7 +22,7 @@ pub fn extension() -> extension.Extension {
       ),
       // Other strategies see stored folds through their compaction context;
       // the strategies that write the graph read it themselves.
-      extension.FoldPlugin(compaction.Folds(
+      extension.ScopedFoldPlugin(compaction.ScopedFolds(
         "lcm",
         lcm.writers,
         lcm.stored_prior,
@@ -31,7 +31,7 @@ pub fn extension() -> extension.Extension {
       // history here, once, whichever strategy is installed.
       extension.FollowPlugin(graph.follow),
     ],
-    extension.ledger_initialise(graph.initialise),
-    tables: [],
+    extension.storage_initialise(graph.initialise),
+    tables: graph.tables,
   )
 }

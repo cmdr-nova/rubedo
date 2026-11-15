@@ -4,7 +4,7 @@
 import albedo/harness/compaction
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -112,6 +112,22 @@ fn load_config() -> Result(Config, String) {
   settings.load_section(config_section())
 }
 
+/// The tables rolling creates. Rolling declares them, and snapcompact's text
+/// fallback reaches them through this module.
+pub const tables = ["rolling_compaction_state", "rolling_compaction_observation"]
+
+/// The owner of rolling's tables. The strategy and `initialise` run their
+/// SQL under the owner's handle, which `storage.as_owner` gives a caller
+/// that declares `extension.FeaturePlugin(rolling.owner())`.
+pub fn owner() -> storage.Owner {
+  storage.owned_by("rolling", tables)
+}
+
+/// The owner's handle for a caller's.
+fn owned(caller: storage.Storage) -> Result(storage.Storage, String) {
+  storage.as_owner(caller, owner())
+}
+
 /// The rolling strategy under the saved settings, for a strategy that falls
 /// back to text for a model without image input.
 pub fn with_settings() -> compaction.Strategy {
@@ -148,7 +164,8 @@ fn project(
   use compaction.Prior(folds, rest) <- result.try(context.prior(history))
   let carries_folds = folds != []
   let history = list.append(folds, rest)
-  use saved <- result.try(load_state(context.store, context.session))
+  use own <- result.try(owned(context.storage))
+  use saved <- result.try(load_state(own, context.session))
   let #(resumed, invalidated) = resume(saved, context.source, history)
   let current = projection(resumed, history)
   let estimated =
@@ -266,7 +283,6 @@ fn compact(
   history: List(types.Input),
 ) -> Result(Bool, String) {
   let compaction.Context(
-    store: ledger,
     session:,
     model:,
     source:,
@@ -282,7 +298,8 @@ fn compact(
     "no configured or catalogued context window to compact against",
   ))
   use _ <- result.try(compaction.fits_pinned(context, capacity))
-  use saved <- result.try(load_state(ledger, session))
+  use own <- result.try(owned(context.storage))
+  use saved <- result.try(load_state(own, session))
   let #(previous_summary, evicted, rest) = case resume(saved, source, history) {
     #(Some(Resumed(state, evicted, tail)), _) -> #(
       Some(state.summary),
@@ -335,7 +352,7 @@ fn compact(
     "summary, recap, and indivisible recent tail do not fit the context window",
   ))
   use _ <- result.try(save_state(
-    ledger,
+    own,
     session,
     State(summary, compaction.cut_of(evicted)),
   ))
@@ -352,9 +369,10 @@ pub fn validate_config(config: Config) -> Result(Config, String) {
   |> result.replace(config)
 }
 
-pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
-  store.query(ledger, fn(db) {
-    store.exec(
+pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
+  use own <- result.try(owned(caller))
+  storage.query(own, fn(db) {
+    storage.exec(
       db,
       "CREATE TABLE IF NOT EXISTS rolling_compaction_state(session TEXT PRIMARY KEY,summary TEXT NOT NULL,cutoff_count INTEGER NOT NULL CHECK(cutoff_count >= 0),source_hash TEXT NOT NULL);",
     )
@@ -364,12 +382,12 @@ pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
 /// Reads the one row per session these tables keep, where no row yet is a
 /// normal answer rather than an error. (`store.one` reports it as one.)
 fn read_one(
-  ledger: store.Store,
+  ledger: storage.Storage,
   sql: String,
   arguments: List(sqlight.Value),
   decoder: decode.Decoder(a),
 ) -> Result(Option(a), String) {
-  store.read(ledger, sql, arguments, decoder)
+  storage.read(ledger, sql, arguments, decoder)
   |> result.map(fn(rows) { list.first(rows) |> option.from_result })
 }
 
@@ -381,7 +399,7 @@ fn row_decoder() -> decode.Decoder(Row) {
 }
 
 fn load_state(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
 ) -> Result(Option(Row), String) {
   read_one(
@@ -538,11 +556,11 @@ fn has_images(inputs: List(types.Input)) -> Bool {
 }
 
 fn save_state(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
   state: State,
 ) -> Result(Nil, String) {
-  store.write(
+  storage.write(
     ledger,
     "INSERT INTO rolling_compaction_state(session,summary,cutoff_count,source_hash) VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET summary=excluded.summary,cutoff_count=excluded.cutoff_count,source_hash=excluded.source_hash",
     [

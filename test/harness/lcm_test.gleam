@@ -3,6 +3,8 @@
 
 import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/storage
+import albedo/harness/sdk/store
 
 import albedo/daemon/conversation
 import albedo/daemon/history
@@ -101,33 +103,41 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
   let assert Ok([first, second, third, fourth, fifth, sixth]) =
     conversation.load_sources(ledger, "lcm-test")
   let assert Ok(_) =
-    graph.save_leaves(ledger, "lcm-test", [
+    graph.save_leaves(lcm_storage(ledger), "lcm-test", [
       graph.Leaf(first.source.seq, second.source.seq, "first unit"),
       graph.Leaf(third.source.seq, fourth.source.seq, "second unit"),
       graph.Leaf(fifth.source.seq, sixth.source.seq, "third unit"),
     ])
-  let assert Ok([one, two, three]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([one, two, three]) =
+    graph.frontier(lcm_storage(ledger), "lcm-test")
   let assert Ok(_) =
-    graph.save_parent(ledger, "lcm-test", [one, two, three], "all three units")
+    graph.save_parent(
+      lcm_storage(ledger),
+      "lcm-test",
+      [one, two, three],
+      "all three units",
+    )
 
   let followers = runtime.followers(host)
   let assert Ok(_) =
     history.fork(ledger, followers, "lcm-test", "partial", fourth.source.seq)
-  let assert Ok([branch_one, branch_two]) = graph.frontier(ledger, "partial")
+  let assert Ok([branch_one, branch_two]) =
+    graph.frontier(lcm_storage(ledger), "partial")
   branch_one.summary |> should.equal("first unit")
   branch_two.summary |> should.equal("second unit")
   let assert Ok([_, _, _, branch_fourth]) =
     conversation.load_sources(ledger, "partial")
-  graph.last_seq(ledger, "partial")
+  graph.last_seq(lcm_storage(ledger), "partial")
   |> should.equal(Ok(branch_fourth.source.seq))
 
   let assert Ok(_) =
     history.fork(ledger, followers, "lcm-test", "mid-leaf", third.source.seq)
-  let assert Ok([only_complete]) = graph.frontier(ledger, "mid-leaf")
+  let assert Ok([only_complete]) =
+    graph.frontier(lcm_storage(ledger), "mid-leaf")
   only_complete.summary |> should.equal("first unit")
   let assert Ok([_, middle_second, _]) =
     conversation.load_sources(ledger, "mid-leaf")
-  graph.last_seq(ledger, "mid-leaf")
+  graph.last_seq(lcm_storage(ledger), "mid-leaf")
   |> should.equal(Ok(middle_second.source.seq))
   runtime.stop(host)
 }
@@ -149,7 +159,7 @@ fn leaves(host: runtime.Runtime, count: Int, size: Int) -> List(types.Input) {
   let assert Ok(sources) = conversation.load_sources(ledger, "lcm-test")
   let assert Ok(_) =
     graph.save_leaves(
-      ledger,
+      lcm_storage(ledger),
       "lcm-test",
       list.index_map(list.sized_chunk(sources, 2), fn(pair, i) {
         let assert [first, second] = pair
@@ -176,7 +186,8 @@ pub fn a_frontier_that_fits_is_never_merged_test() -> Nil {
       fn(_) { panic as "a frontier under the landing target is left alone" },
       history,
     )
-  let assert Ok(frontier) = graph.frontier(runtime.ledger(host), "lcm-test")
+  let assert Ok(frontier) =
+    graph.frontier(lcm_storage(runtime.ledger(host)), "lcm-test")
   list.map(frontier, fn(node) { node.depth })
   |> should.equal([0, 0, 0, 0, 0, 0])
   runtime.stop(host)
@@ -186,12 +197,13 @@ pub fn pressure_merges_the_oldest_nodes_and_keeps_the_newest_test() -> Nil {
   let #(host, session) = host(4000)
   let ledger = runtime.ledger(host)
   let history = leaves(host, 6, 1600)
-  let assert Ok(before) = graph.frontier(ledger, "lcm-test")
+  let assert Ok(before) = graph.frontier(lcm_storage(ledger), "lcm-test")
   let assert Ok(newest) = list.last(before)
 
   let assert Ok(_) =
     compact(host, session, fn(_) { Ok("the older periods") }, history)
-  let assert Ok([oldest, ..] as after) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([oldest, ..] as after) =
+    graph.frontier(lcm_storage(ledger), "lcm-test")
   should.be_true(oldest.depth >= 1)
   oldest.summary |> should.equal("the older periods")
   let assert [first, ..] = before
@@ -207,7 +219,7 @@ pub fn a_lone_node_is_recompressed_at_most_once_and_only_when_it_shrinks_test() 
   // Big enough that the leaf alone puts the request over the trigger, now
   // that lcm-memory adds no tool schemas to it.
   let history = leaves(host, 1, 7500)
-  let assert Ok([only]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([only]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   // A rewrite of about the same length is no reduction: nothing is saved.
   let assert Ok(_) =
     compact(
@@ -216,13 +228,13 @@ pub fn a_lone_node_is_recompressed_at_most_once_and_only_when_it_shrinks_test() 
       fn(_) { Ok(string.repeat("r", string.byte_size(only.summary) - 20)) },
       history,
     )
-  graph.frontier(ledger, "lcm-test") |> should.equal(Ok([only]))
+  graph.frontier(lcm_storage(ledger), "lcm-test") |> should.equal(Ok([only]))
   // A real reduction is kept once, even though the request stays over target.
   let assert Ok(_) =
     compact(host, session, fn(_) { Ok(string.repeat("s", 4000)) }, history)
-  let assert Ok([parent]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([parent]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   parent.depth |> should.equal(1)
-  graph.child_nodes(ledger, parent.id) |> should.equal(Ok([only]))
+  graph.child_nodes(lcm_storage(ledger), parent.id) |> should.equal(Ok([only]))
   runtime.stop(host)
 }
 
@@ -230,14 +242,25 @@ pub fn merged_parents_of_any_size_merge_one_depth_up_test() -> Nil {
   let #(host, session) = host(2000)
   let ledger = runtime.ledger(host)
   let history = leaves(host, 4, 10)
-  let assert Ok([one, two, three, four]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([one, two, three, four]) =
+    graph.frontier(lcm_storage(ledger), "lcm-test")
   let assert Ok(_) =
-    graph.save_parent(ledger, "lcm-test", [one, two], string.repeat("p", 400))
+    graph.save_parent(
+      lcm_storage(ledger),
+      "lcm-test",
+      [one, two],
+      string.repeat("p", 400),
+    )
   let assert Ok(_) =
-    graph.save_parent(ledger, "lcm-test", [three], string.repeat("q", 2800))
+    graph.save_parent(
+      lcm_storage(ledger),
+      "lcm-test",
+      [three],
+      string.repeat("q", 2800),
+    )
   let assert Ok(_) =
     compact(host, session, fn(_) { Ok("both parents") }, history)
-  let assert Ok([root, last]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([root, last]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   root.depth |> should.equal(2)
   root.summary |> should.equal("both parents")
   last |> should.equal(four)
@@ -274,7 +297,7 @@ pub fn a_window_beyond_one_request_is_summarized_in_parts_test() -> Nil {
       },
       history,
     )
-  let assert Ok([leaf]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([leaf]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   leaf.summary |> should.equal("the whole window")
   runtime.stop(host)
 }
@@ -398,7 +421,7 @@ pub fn a_twice_empty_summary_keeps_the_source_verbatim_test() -> Nil {
 
   let assert Ok(_) =
     compact(host, session, fn(_) { Error(compaction.empty_summary) }, history)
-  let assert Ok([leaf]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([leaf]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   leaf.summary
   |> string.starts_with(
     "[the summarizer returned nothing; the source kept verbatim]",
@@ -447,7 +470,7 @@ pub fn one_compaction_folds_its_whole_window_into_one_leaf_test() -> Nil {
     )
   let assert Ok([s1, _, _, _, _, s6, _]) =
     conversation.load_sources(ledger, "lcm-test")
-  let assert Ok([leaf]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([leaf]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   #(leaf.first_seq, leaf.last_seq)
   |> should.equal(#(s1.source.seq, s6.source.seq))
   leaf.summary |> should.equal("all three turns")
@@ -487,7 +510,7 @@ pub fn one_long_agentic_turn_folds_its_older_steps_test() -> Nil {
       history,
     )
   let assert Ok(rows) = conversation.load_sources(ledger, "lcm-test")
-  let assert Ok([leaf]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([leaf]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   let assert [first, ..] = rows
   let assert Ok(fifth_result) = list.first(list.drop(rows, 10))
   #(leaf.first_seq, leaf.last_seq)
@@ -563,7 +586,8 @@ pub fn a_later_leaf_is_told_what_earlier_leaves_remember_test() -> Nil {
   list.filter(view, fn(input) { input == types.User("the task") })
   |> list.length
   |> should.equal(1)
-  let assert Ok([one, two]) = graph.frontier(runtime.ledger(host), "lcm-test")
+  let assert Ok([one, two]) =
+    graph.frontier(lcm_storage(runtime.ledger(host)), "lcm-test")
   #(one.summary, two.summary)
   |> should.equal(#("steps one and two", "steps three to five"))
   runtime.stop(host)
@@ -620,7 +644,8 @@ pub fn switching_to_lcm_points_at_the_archive_and_folds_the_live_rows_into_one_l
     )
   let assert Ok([s1, _, _, s4, s5, _, _, s8, _]) =
     conversation.load_sources(ledger, "lcm-test")
-  let assert Ok([pointer, live]) = graph.frontier(ledger, "lcm-test")
+  let assert Ok([pointer, live]) =
+    graph.frontier(lcm_storage(ledger), "lcm-test")
   #(pointer.first_seq, pointer.last_seq)
   |> should.equal(#(s1.source.seq, s4.source.seq))
   pointer.summary
@@ -680,7 +705,8 @@ pub fn an_unplaceable_cut_folds_from_the_first_row_instead_of_failing_test() -> 
       },
       history,
     )
-  let assert Ok([leaf]) = graph.frontier(runtime.ledger(host), "lcm-test")
+  let assert Ok([leaf]) =
+    graph.frontier(lcm_storage(runtime.ledger(host)), "lcm-test")
   leaf.summary |> should.equal("everything before the tail")
   runtime.stop(host)
 }
@@ -841,4 +867,9 @@ pub fn merges_keep_the_memory_sections_test() -> Nil {
     should.be_true(string.contains(lcm.merge_instructions, section))
   })
   should.be_true(string.contains(lcm.merge_instructions, "stays settled"))
+}
+
+/// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
+fn lcm_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "lcm-memory", graph.tables)
 }

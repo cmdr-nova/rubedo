@@ -6,7 +6,7 @@ import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/search
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import gleam/dict
 import gleam/dynamic/decode
@@ -22,14 +22,14 @@ import gleam/string
 pub fn routes() -> List(host.Route) {
   [
     #("lcm", fn(context: host.Context, method, args) {
-      respond(context.store, context.session, method, args)
+      respond(context.storage, context.session, method, args)
       |> result.map_error(fn(message) { #("lcm", message) })
     }),
   ]
 }
 
 fn respond(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -45,7 +45,7 @@ fn respond(
         },
         "lcm.list takes integer limit and offset",
       ))
-      list_folds(ledger, session, limit, offset)
+      list_folds(caller, session, limit, offset)
     }
     "lcm.grep" -> {
       use #(pattern, limit, offset, summary_id) <- result.try(rpc.args(
@@ -63,7 +63,7 @@ fn respond(
         },
         "lcm.grep takes a pattern string, integer limit and offset, and an integer or None summary_id",
       ))
-      grep_page(ledger, session, pattern, limit, offset, summary_id)
+      grep_page(caller, session, pattern, limit, offset, summary_id)
     }
     "lcm.describe" -> {
       use id <- result.try(rpc.args(
@@ -71,7 +71,7 @@ fn respond(
         decode.field("id", decode.int, decode.success),
         "lcm.describe takes an integer node id",
       ))
-      describe(ledger, session, id)
+      describe(caller, session, id)
     }
     "lcm.expand" -> {
       use #(id, offset, limit) <- result.try(rpc.args(
@@ -84,14 +84,14 @@ fn respond(
         },
         "lcm.expand takes an integer node id, offset and limit",
       ))
-      expand(ledger, session, id, offset, limit)
+      expand(caller, session, id, offset, limit)
     }
     _ -> Error("unknown lcm operation")
   }
 }
 
 fn list_folds(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   limit: Int,
   offset: Int,
@@ -101,9 +101,9 @@ fn list_folds(
     "LCM list offset must be nonnegative",
   ))
   let limit = int.clamp(limit, 1, 20)
-  use page <- result.try(graph.list_page(ledger, session, limit, offset))
+  use page <- result.try(graph.list_page(caller, session, limit, offset))
   use spans <- result.try(graph.spans(
-    ledger,
+    caller,
     session,
     list.map(page.nodes, fn(item) { item.0 }),
   ))
@@ -136,7 +136,7 @@ fn list_folds(
 }
 
 fn grep_page(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   pattern: String,
   limit: Int,
@@ -149,7 +149,7 @@ fn grep_page(
     "LCM search offset must be nonnegative",
   ))
   use scope <- result.try(case summary_id {
-    Some(id) -> required_node(ledger, session, id) |> result.map(Some)
+    Some(id) -> required_node(caller, session, id) |> result.map(Some)
     None -> Ok(None)
   })
   let limit = int.clamp(limit, 1, 20)
@@ -157,6 +157,7 @@ fn grep_page(
     None -> #(0, 9_223_372_036_854_775_807)
     Some(node) -> #(node.first_seq, node.last_seq)
   }
+  let ledger = storage.ledger(caller)
   use skip <- result.try(search.running_call(ledger, session))
   use sources <- result.try(search.page_without(
     ledger,
@@ -169,7 +170,7 @@ fn grep_page(
     skip,
   ))
   use summaries <- result.try(graph.search_page(
-    ledger,
+    caller,
     session,
     scope,
     needle,
@@ -177,7 +178,7 @@ fn grep_page(
     offset,
   ))
   use covering <- result.try(graph.covering_nodes(
-    ledger,
+    caller,
     session,
     list.map(sources.matches, fn(match) { match.seq }),
   ))
@@ -219,13 +220,13 @@ fn grep_page(
 }
 
 fn describe(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   id: Int,
 ) -> Result(json.Json, String) {
-  use node <- result.try(required_node(ledger, session, id))
-  use children <- result.try(graph.children(ledger, node.id))
-  use child_nodes <- result.try(graph.child_nodes(ledger, node.id))
+  use node <- result.try(required_node(caller, session, id))
+  use children <- result.try(graph.children(caller, node.id))
+  use child_nodes <- result.try(graph.child_nodes(caller, node.id))
   json.object([
     #("id", json.int(node.id)),
     #("depth", json.int(node.depth)),
@@ -250,7 +251,7 @@ fn describe(
 }
 
 fn expand(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   id: Int,
   offset: Int,
@@ -260,7 +261,8 @@ fn expand(
     offset >= 0,
     "LCM expansion offset must be nonnegative",
   ))
-  use node <- result.try(required_node(ledger, session, id))
+  use node <- result.try(required_node(caller, session, id))
+  let ledger = storage.ledger(caller)
   use snapshot <- result.try(conversation.snapshot(ledger, session))
   use #(page, next, more) <- result.try(tool.source_page(
     ledger,
@@ -285,11 +287,11 @@ fn expand(
 }
 
 fn required_node(
-  ledger: store.Store,
+  caller: storage.Storage,
   session: String,
   id: Int,
 ) -> Result(graph.Node, String) {
-  use found <- result.try(graph.node(ledger, session, id))
+  use found <- result.try(graph.node(caller, session, id))
   option.to_result(
     found,
     "LCM node "

@@ -67,7 +67,10 @@ The other strategies have their own state and configuration in
 [`coding-lcm`](../src/albedo/harness/extensions/lcm/core.gleam), and
 [`persistent-agent`](../src/albedo/harness/extensions/persistent_agent/extension.gleam).
 Their implementation, rather than snapcompact's defaults, determines their
-behavior.
+behavior. When the model reads no images, snapcompact runs rolling's strategy as
+its text fallback, and that strategy keeps its summary in rolling's table under
+rolling's storage handle. See
+[public features own their tables](extensions.md#public-features-own-their-tables).
 
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
 [`lcm-memory`](../src/albedo/harness/extensions/lcm/memory.gleam) extension
@@ -76,6 +79,9 @@ follows forks and rewinds for that graph through a
 A fork copies the nodes whose whole source span it keeps. A rewind drops the
 nodes that reach past the cut, and their complete children become the frontier
 again. See [`graph.follow`](../src/albedo/harness/extensions/lcm/graph.gleam).
+The graph's tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent`
+declare its owner, so the graph's functions run under its storage handle
+whichever strategy calls them.
 
 ## Summary failures and progress
 
@@ -105,5 +111,6 @@ or a saved summary does not guarantee continued access to an image payload.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Context inspector](context.md)
+- [Extensions](extensions.md)
 - [Python kernel state](kernel-state.md)
 - [Plugins](plugins.md)

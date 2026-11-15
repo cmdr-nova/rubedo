@@ -67,8 +67,11 @@ profile.
 
 [`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
 reads modules under `src/albedo/harness/extensions`. It flags an import of
-`albedo/harness/sdk/store`. It also flags `new` from
+`albedo/harness/sdk/store`. It also flags `new` and `grant` from
 `albedo/harness/sdk/storage`, qualified under any alias or imported unqualified.
+It flags `owned_by` from that module outside the public feature modules that
+[`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
+lists.
 
 [`albedo_table_ownership`](../tools/lint/src/albedo_lint/rules/table_ownership.gleam)
 reads string literals in `src/`. It flags SQL that names a table another

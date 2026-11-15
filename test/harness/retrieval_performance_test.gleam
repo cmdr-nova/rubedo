@@ -8,6 +8,7 @@ import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/search
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
@@ -37,7 +38,7 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = graph.initialise(ledger)
+  let assert Ok(_) = graph.initialise(lcm_storage(ledger))
   let _ =
     list.each(["wanted", "other"], fn(session) {
       let assert Ok(_) =
@@ -137,7 +138,7 @@ pub fn node_listing_decodes_only_page_and_source_read_stops_after_page_test() ->
     )
   let assert Ok(_) =
     graph.save_leaves(
-      ledger,
+      lcm_storage(ledger),
       "wanted",
       list.map(
         list.index_map(list.repeat(Nil, 45), fn(_, index) { index + 1 }),
@@ -161,7 +162,7 @@ pub fn node_listing_decodes_only_page_and_source_read_stops_after_page_test() ->
   control.nodes |> should.equal(45)
   let #(page, counts) =
     measure(store.owner(ledger), fn() {
-      graph.list_page(ledger, "wanted", 7, 5)
+      graph.list_page(lcm_storage(ledger), "wanted", 7, 5)
     })
   let assert Ok(page) = page
   page.total |> should.equal(45)
@@ -205,4 +206,9 @@ pub fn excluded_global_rows_advance_cross_session_cursor_without_decoding_test()
   should.be_true(counts.pages * 20 < 2200)
   counts.decoded |> should.equal(1)
   runtime.stop(host)
+}
+
+/// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
+fn lcm_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "lcm-memory", graph.tables)
 }

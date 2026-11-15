@@ -10,6 +10,13 @@
 //// owner, and the connection a callback receives is the shared writer's or a
 //// reader's.
 ////
+//// A public feature module (robot-docs/extensions.md) owns its tables even
+//// when another extension calls it. It declares its `Owner`, and an extension
+//// that calls it declares that owner with `extension.FeaturePlugin`. The
+//// host grants that extension's handle the owner, and the feature's
+//// functions run their SQL under `as_owner(caller, owner)`, never under the
+//// caller's handle.
+////
 //// Pass `ledger(storage)` to typed core and SDK operations that take the
 //// shared `store.Store`, such as `sdk/history`, `sdk/family`, or an
 //// `input.Inbox` callback. Those operations own the core tables they touch.
@@ -17,11 +24,30 @@
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/list
 import gleam/option.{type Option}
 import sqlight
 
 pub opaque type Storage {
-  Storage(store: store.Store, extension: String, tables: List(String))
+  Storage(
+    store: store.Store,
+    extension: String,
+    tables: List(String),
+    granted: List(Owner),
+  )
+}
+
+/// The extension that owns a public feature's tables, and those tables.
+pub opaque type Owner {
+  Owner(extension: String, tables: List(String))
+}
+
+/// The owner a public feature module declares: its extension's name and
+/// the `tables` constant that extension declares. Only a public feature
+/// module calls this, which the `albedo_extension_raw_store` lint rule
+/// checks.
+pub fn owned_by(extension: String, tables: List(String)) -> Owner {
+  Owner(extension:, tables:)
 }
 
 /// The handle the host gives the extension named `extension`, which declares
@@ -33,7 +59,36 @@ pub fn new(
   extension: String,
   tables: List(String),
 ) -> Storage {
-  Storage(store:, extension:, tables:)
+  Storage(store:, extension:, tables:, granted: [])
+}
+
+/// `storage` with the owners of the public features its extension declares
+/// with `extension.FeaturePlugin`. Only the host calls this.
+pub fn grant(storage: Storage, owners: List(Owner)) -> Storage {
+  Storage(..storage, granted: owners)
+}
+
+/// The handle a public feature runs its SQL under when `caller` calls it:
+/// the caller's own when its extension is the owner, and otherwise the
+/// owner's, scoped to the owner's tables. An error when the caller's
+/// extension does not declare the owner.
+pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
+  case caller.extension == owner.extension {
+    True -> Ok(caller)
+    False ->
+      case
+        list.any(caller.granted, fn(held) { held.extension == owner.extension })
+      {
+        True -> Ok(Storage(caller.store, owner.extension, owner.tables, []))
+        False ->
+          Error(
+            caller.extension
+            <> " calls a feature of "
+            <> owner.extension
+            <> " without declaring it in an extension.FeaturePlugin",
+          )
+      }
+  }
 }
 
 /// The name of the extension this handle belongs to.

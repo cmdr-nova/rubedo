@@ -360,9 +360,10 @@ pub fn extension() -> extension.Extension {
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
       clean_plugin(),
+      extension.FeaturePlugin(rolling.owner()),
       ..compaction_plugins()
     ],
-    extension.ledger_initialise(initialise),
+    initialise,
     tables: [],
   )
 }
@@ -383,6 +384,7 @@ pub fn memory() -> extension.Extension {
     "Read the snapcompact archive and the transcript rows it covers",
     [],
     [
+      extension.FeaturePlugin(rolling.owner()),
       extension.TransferPlugin(transfer.adapter()),
       extension.ToolPlugin(
         "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N · timestamp]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. Image payloads stay in the transcript.",
@@ -400,7 +402,7 @@ pub fn memory() -> extension.Extension {
         },
       )),
     ],
-    extension.ledger_initialise(initialise),
+    initialise,
     tables: [],
   )
 }
@@ -473,10 +475,11 @@ fn strategy_with(
   )
 }
 
-/// The text fallback keeps its summary in rolling's tables.
-fn initialise(ledger: store.Store) -> Result(Nil, String) {
-  use _ <- result.try(rolling.initialise(ledger))
-  store.query(ledger, fn(db) {
+/// The text fallback keeps its summary in rolling's tables, which rolling
+/// creates under its own handle.
+fn initialise(setup: extension.Setup) -> Result(Nil, String) {
+  use _ <- result.try(rolling.initialise(setup.storage))
+  store.query(setup.ledger, fn(db) {
     use _ <- result.try(store.exec(db, frame_schema <> archive_schema))
     // A failed prune only costs disk space, never a turn.
     let _ =

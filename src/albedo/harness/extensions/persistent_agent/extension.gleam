@@ -23,6 +23,7 @@ import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/note
 import albedo/harness/sdk/request_history as requests
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/sdk/worker
@@ -90,8 +91,9 @@ pub fn extension() -> extension.Extension {
       )),
       extension.OwnedManagedPlugin(prepare_former),
       extension.CleanPlugin(graph.forget_session),
+      extension.FeaturePlugin(graph.owner()),
     ],
-    extension.ledger_initialise(graph.initialise),
+    extension.storage_initialise(graph.initialise),
     tables: [],
   )
 }
@@ -333,7 +335,11 @@ fn recollection(
   frontier: List(graph.Node),
   uncovered: lcm.Uncovered,
 ) -> Result(List(types.Input), String) {
-  use spans <- result.map(graph.spans(context.store, context.session, frontier))
+  use spans <- result.map(graph.spans(
+    context.storage,
+    context.session,
+    frontier,
+  ))
   let memories =
     list.flat_map(frontier, fn(node) {
       [
@@ -467,7 +473,7 @@ fn fold_rows(
   case list.last(foldable) {
     Error(_) -> Ok(False)
     Ok(last) -> {
-      use pending <- result.try(graph.pending(context.store, context.session))
+      use pending <- result.try(graph.pending(context.storage, context.session))
       let chain = chained(pending, covered, last.source.seq)
       let chain_end =
         list.last(chain)
@@ -487,7 +493,7 @@ fn fold_rows(
                 })
               use _ <- result.try(publish(context, chain, stale))
               use frontier <- result.try(graph.frontier(
-                context.store,
+                context.storage,
                 context.session,
               ))
               use memory <- result.try(remember(
@@ -497,7 +503,7 @@ fn fold_rows(
                 kept_from,
               ))
               graph.save_leaves_as(
-                context.store,
+                context.storage,
                 context.session,
                 [graph.Leaf(first.source.seq, last.source.seq, memory)],
                 graph.memory_voice,
@@ -529,7 +535,7 @@ fn publish(
   ready: List(graph.Pending),
   stale: List(graph.Pending),
 ) -> Result(Bool, String) {
-  graph.publish(context.store, context.session, ready, stale)
+  graph.publish(context.storage, context.session, ready, stale)
   |> result.replace(ready != [])
 }
 
@@ -642,13 +648,17 @@ fn consolidating(
   passes: Int,
   changed: Bool,
 ) -> Result(Bool, String) {
-  use frontier <- result.try(graph.frontier(context.store, context.session))
+  use frontier <- result.try(graph.frontier(context.storage, context.session))
   let held = compaction.scaled(memory_tokens(frontier), scale)
   use <- bool.guard(held <= config.memory_tokens || passes == 0, Ok(changed))
   let excess = compaction.unscaled(held - config.memory_tokens * 6 / 10, scale)
   case oldest(frontier, excess, 0, []) {
     [_, _, ..] as batch -> {
-      use spans <- result.try(graph.spans(context.store, context.session, batch))
+      use spans <- result.try(graph.spans(
+        context.storage,
+        context.session,
+        batch,
+      ))
       let inputs =
         list.map(batch, fn(node) {
           types.User(
@@ -675,7 +685,7 @@ fn consolidating(
         Ok(changed),
       )
       use _ <- result.try(graph.save_parent_as(
-        context.store,
+        context.storage,
         context.session,
         batch,
         merged,
@@ -720,9 +730,16 @@ fn oldest(
 /// that finishes is kept even when another fails, and the fold then fails
 /// with the first failure, so a retry rewrites only what is left.
 fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
-  use frontier <- result.try(graph.frontier(context.store, context.session))
-  use voices <- result.try(graph.frontier_voices(context.store, context.session))
-  use spans <- result.try(graph.spans(context.store, context.session, frontier))
+  use frontier <- result.try(graph.frontier(context.storage, context.session))
+  use voices <- result.try(graph.frontier_voices(
+    context.storage,
+    context.session,
+  ))
+  use spans <- result.try(graph.spans(
+    context.storage,
+    context.session,
+    frontier,
+  ))
   let newest =
     dict.values(spans)
     |> list.fold(0, fn(latest, span) { int.max(latest, span.1) })
@@ -770,7 +787,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     |> list.try_fold([], fn(failures, pair) {
       case pair {
         #(#(node, _, _), Ok(memory)) ->
-          graph.reform(context.store, context.session, node.id, memory)
+          graph.reform(context.storage, context.session, node.id, memory)
           |> result.replace(failures)
         #(_, Error(reason)) -> Ok([reason, ..failures])
       }
@@ -806,6 +823,8 @@ fn reformable(
 type Former {
   Former(
     ledger: store.Store,
+    /// This extension's handle, granted the LCM tables' owner.
+    storage: storage.Storage,
     session: String,
     sent: Option(#(extension.Session, extension.SentCall)),
   )
@@ -822,10 +841,11 @@ type Heard {
 fn prepare_former(
   preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
-  let extension.Preparation(owner:, ledger:, session:, ..) = preparation
+  let extension.Preparation(owner:, ledger:, session:, storage:, ..) =
+    preparation
   worker.observer(
     owner,
-    fn(running) { listen(running, Former(ledger, session, None)) },
+    fn(running) { listen(running, Former(ledger, storage, session, None)) },
     Heard,
     5000,
   )
@@ -873,12 +893,12 @@ fn form(
   case carried_through(last, call) {
     None -> Ok(Nil)
     Some(end) -> {
-      use covered <- result.try(graph.last_seq(former.ledger, former.session))
+      use covered <- result.try(graph.last_seq(former.storage, former.session))
       // A request that still carries another strategy's archive shows no
       // row a memory could start from; the first fold seeds the graph past
       // that archive, and memories form after it.
       use <- bool.guard(covered == 0 && carries_archive(call), Ok(Nil))
-      use pending <- result.try(graph.pending(former.ledger, former.session))
+      use pending <- result.try(graph.pending(former.storage, former.session))
       let after =
         list.fold(pending, covered, fn(highest, memory) {
           int.max(highest, memory.last_seq)
@@ -925,7 +945,7 @@ fn form(
             |> result.map(fn(row) { row.source.seq })
             |> result.unwrap(end)
           graph.save_pending(
-            former.ledger,
+            former.storage,
             former.session,
             after + 1,
             through,

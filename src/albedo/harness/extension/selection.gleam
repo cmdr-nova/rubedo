@@ -610,6 +610,7 @@ pub fn summaries(
               "schedule"
             extension.McpServersPlugin(_) -> "mcp_servers"
             extension.EditorMcpPlugin(_) -> "editor_mcp"
+            extension.FeaturePlugin(_) -> "feature"
           }
         }),
         None,
