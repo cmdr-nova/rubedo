@@ -3,6 +3,7 @@
 //// persists bounded sanitized output on the core writer, never whole job results.
 
 import albedo/daemon/operations
+import albedo/daemon/shell_capture
 import albedo/daemon/usage
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
@@ -490,32 +491,41 @@ fn with_root(
 @external(erlang, "filename", "dirname")
 fn directory_of(path: String) -> String
 
-@external(erlang, "albedo_shell_commands", "write_at")
-fn write_at(path: String, offset: Int, bytes: BitArray) -> Result(Nil, String)
+fn write_at(path: String, offset: Int, bytes: BitArray) -> Result(Nil, String) {
+  shell_capture.write_at(path, offset, bytes)
+}
 
-@external(erlang, "albedo_shell_commands", "read_at")
-fn read_at(path: String, offset: Int, length: Int) -> Result(BitArray, String)
+fn read_at(path: String, offset: Int, length: Int) -> Result(BitArray, String) {
+  shell_capture.read_at(path, offset, length)
+}
 
-@external(erlang, "albedo_shell_commands", "size")
-fn file_size(path: String) -> Result(Int, String)
+fn file_size(path: String) -> Result(Int, String) {
+  shell_capture.size(path)
+}
 
-@external(erlang, "albedo_shell_commands", "complete")
-fn complete(path: String, size: Int) -> Result(Int, String)
+fn complete(path: String, size: Int) -> Result(Int, String) {
+  shell_capture.complete(path, size)
+}
 
-@external(erlang, "albedo_shell_commands", "truncate")
-fn truncate(path: String, size: Int) -> Result(Nil, String)
+fn truncate(path: String, size: Int) -> Result(Nil, String) {
+  shell_capture.truncate(path, size)
+}
 
-@external(erlang, "albedo_shell_commands", "sync")
-fn sync_file(path: String) -> Result(Nil, String)
+fn sync_file(path: String) -> Result(Nil, String) {
+  shell_capture.sync(path)
+}
 
-@external(erlang, "albedo_shell_commands", "link")
-fn link(source: String, target: String) -> Result(Nil, String)
+fn link(source: String, target: String) -> Result(Nil, String) {
+  shell_capture.link(source, target)
+}
 
-@external(erlang, "albedo_shell_commands", "remove")
-fn remove(path: String) -> Result(Nil, String)
+fn remove(path: String) -> Result(Nil, String) {
+  shell_capture.remove(path)
+}
 
-@external(erlang, "albedo_shell_commands", "entries")
-fn entries(path: String) -> Result(List(String), String)
+fn entries(path: String) -> Result(List(String), String) {
+  shell_capture.entries(path)
+}
 
 pub fn finish(
   ledger: store.Store,
@@ -543,12 +553,61 @@ pub fn finish(
   })
 }
 
-/// Native binary slices preserve UTF-8 boundaries without allocating codepoint lists.
-@external(erlang, "albedo_shell_commands", "prefix")
-pub fn prefix(text: String, bytes: Int) -> String
+/// At most `bytes` bytes of `text`, cut back to a UTF-8 boundary and copied
+/// so the prefix does not keep `text` alive. Binary slices preserve the
+/// boundary without allocating codepoint lists.
+pub fn prefix(text: String, bytes: Int) -> String {
+  let size = string.byte_size(text)
+  case size <= bytes, bytes <= 0 {
+    True, _ -> text
+    _, True -> ""
+    False, False -> {
+      let assert Ok(cut) = bit_array.slice(<<text:utf8>>, 0, bytes)
+      utf8_prefix(cut)
+    }
+  }
+}
 
-@external(erlang, "albedo_shell_commands", "page")
-fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, String)
+/// The longest prefix of `bytes` that is UTF-8, copied. A cut through a
+/// sequence at the end is dropped.
+fn utf8_prefix(bytes: BitArray) -> String {
+  let from = int.max(0, bit_array.byte_size(bytes) - 3)
+  let assert Ok(tail) =
+    bit_array.slice(bytes, from, bit_array.byte_size(bytes) - from)
+  let assert Ok(kept) =
+    bit_array.slice(bytes, 0, from + shell_capture.complete_length(tail))
+  let assert Ok(text) = bit_array.to_string(copy(kept))
+  text
+}
+
+/// The output page from byte `offset`, at most `limit` bytes. An offset past
+/// the end or inside a UTF-8 sequence is not a page boundary.
+fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, String) {
+  let size = bit_array.byte_size(text)
+  use <- bool.guard(
+    offset < 0 || offset > size,
+    Error("invalid_shell_output_range"),
+  )
+  let assert Ok(rest) = bit_array.slice(text, offset, size - offset)
+  case rest {
+    <<byte, _:bytes>> if byte >= 0x80 && byte < 0xC0 ->
+      Error("invalid_shell_output_range")
+    _ ->
+      case bit_array.byte_size(rest) <= limit, limit <= 0 {
+        True, _ ->
+          bit_array.to_string(rest)
+          |> result.replace_error("invalid_shell_output_range")
+        _, True -> Ok("")
+        False, False -> {
+          let assert Ok(cut) = bit_array.slice(rest, 0, limit)
+          Ok(utf8_prefix(cut))
+        }
+      }
+  }
+}
+
+@external(erlang, "binary", "copy")
+fn copy(bytes: BitArray) -> BitArray
 
 pub fn output(
   ledger: store.Store,

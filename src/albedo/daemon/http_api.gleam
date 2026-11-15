@@ -3,6 +3,7 @@
 //// attachment, and paging. The shared failure, reply, and request decoding
 //// contract lives in `albedo/harness/sdk/http_api`.
 
+import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/session/creation
@@ -11,6 +12,9 @@ import albedo/harness/context_limits
 import albedo/harness/location
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/http_api as sdk_http_api
+import gleam/bit_array
+import gleam/bool
+import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/http/request
@@ -70,8 +74,13 @@ pub type Interrupt {
   Interrupt(run_id: Option(String), through_input_order: Int)
 }
 
-@external(erlang, "albedo_http_api", "instance_id")
-pub fn instance_id() -> String
+/// 16 random bytes as lowercase hex. The listener captures this identity
+/// once at daemon startup.
+pub fn instance_id() -> String {
+  crypto.strong_random_bytes(16)
+  |> bit_array.base16_encode
+  |> string.lowercase
+}
 
 /// Catalog entries have an individual limit as well as the page budget.
 pub fn bounded_catalog(
@@ -98,11 +107,250 @@ pub fn bounded_catalog(
   |> result.map(fn(items) { list.map(items, fn(item) { item.1 }) })
 }
 
-@external(erlang, "albedo_http_api", "read_chunked")
+/// A chunked request body of at most `limit` bytes. Mist 6's whole-body
+/// chunked reader does not enforce its byte limit, so this decodes the framing
+/// itself and refuses an oversized chunk before reading its payload. The whole
+/// body must arrive within 15 seconds.
 pub fn read_chunked(
   connection: mist.Connection,
   limit: Int,
-) -> Result(BitArray, mist.ReadError)
+) -> Result(BitArray, mist.ReadError) {
+  case chunked_source(connection) {
+    Error(Nil) -> Error(mist.MalformedBody)
+    Ok(#(buffered, receive)) -> {
+      let source = Source(receive, clock.monotonic_ms() + 15_000)
+      case chunks(source, buffered, limit, []) {
+        Ok(#(body, <<>>)) -> Ok(body)
+        Ok(_) | Error(Malformed) -> Error(mist.MalformedBody)
+        Error(TooLarge) -> Error(mist.ExcessBody)
+      }
+    }
+  }
+}
+
+type ChunkError {
+  TooLarge
+  Malformed
+}
+
+/// Reads more of the request from its socket until the body's deadline.
+type Source {
+  Source(receive: fn(Int, Int) -> Result(BitArray, Dynamic), deadline: Int)
+}
+
+/// The body's chunks, then whatever followed its trailers.
+fn chunks(
+  source: Source,
+  buffered: BitArray,
+  remaining: Int,
+  pieces: List(BitArray),
+) -> Result(#(BitArray, BitArray), ChunkError) {
+  use #(line, rest) <- result.try(line(source, buffered, 8192))
+  let digits = case bit_array_split_once(line, <<";">>) {
+    Ok(#(digits, _)) -> digits
+    Error(Nil) -> line
+  }
+  use size <- result.try(chunk_size(digits))
+  case size {
+    0 -> {
+      use trailing <- result.map(trailers(source, rest, 8192))
+      #(bit_array.concat(list.reverse(pieces)), trailing)
+    }
+    _ if size > remaining -> Error(TooLarge)
+    _ -> {
+      use #(payload, rest) <- result.try(exact(source, rest, size))
+      use #(ending, rest) <- result.try(exact(source, rest, 2))
+      case ending {
+        <<13, 10>> ->
+          chunks(source, rest, remaining - size, [payload, ..pieces])
+        _ -> Error(Malformed)
+      }
+    }
+  }
+}
+
+/// One to sixteen hex digits.
+fn chunk_size(digits: BitArray) -> Result(Int, ChunkError) {
+  let size = bit_array.byte_size(digits)
+  use text <- result.try(
+    bit_array.to_string(digits) |> result.replace_error(Malformed),
+  )
+  case size > 0 && size <= 16 && all_bytes(digits, is_hex_digit) {
+    True -> int.base_parse(text, 16) |> result.replace_error(Malformed)
+    False -> Error(Malformed)
+  }
+}
+
+/// Trailer fields up to the blank line that ends them. A trailer may not set a
+/// field that frames or authorizes the request.
+fn trailers(
+  source: Source,
+  buffered: BitArray,
+  remaining: Int,
+) -> Result(BitArray, ChunkError) {
+  use #(line, rest) <- result.try(line(source, buffered, remaining))
+  case line {
+    <<>> -> Ok(rest)
+    _ -> {
+      use #(name, _) <- result.try(
+        bit_array_split_once(line, <<":">>) |> result.replace_error(Malformed),
+      )
+      use name <- result.try(
+        bit_array.to_string(name) |> result.replace_error(Malformed),
+      )
+      let forbidden = [
+        "authorization", "content-length", "transfer-encoding", "content-type",
+        "origin", "host",
+      ]
+      case is_token(name) && !list.contains(forbidden, string.lowercase(name)) {
+        True ->
+          trailers(source, rest, remaining - bit_array.byte_size(line) - 2)
+        False -> Error(Malformed)
+      }
+    }
+  }
+}
+
+/// A field name's token characters. Like the regular expression this
+/// replaced, a single final newline is allowed.
+fn is_token(name: String) -> Bool {
+  let name = case string.ends_with(name, "\n") {
+    True -> string.drop_end(name, 1)
+    False -> name
+  }
+  name != "" && all_bytes(<<name:utf8>>, is_token_byte)
+}
+
+fn is_token_byte(byte: Int) -> Bool {
+  is_alphanumeric(byte)
+  || list.contains(
+    [
+      0x21,
+      0x23,
+      0x24,
+      0x25,
+      0x26,
+      0x27,
+      0x2A,
+      0x2B,
+      0x2E,
+      0x5E,
+      0x5F,
+      0x60,
+      0x7C,
+      0x7E,
+      0x2D,
+    ],
+    byte,
+  )
+}
+
+fn is_alphanumeric(byte: Int) -> Bool {
+  { byte >= 0x30 && byte <= 0x39 }
+  || { byte >= 0x41 && byte <= 0x5A }
+  || { byte >= 0x61 && byte <= 0x7A }
+}
+
+fn is_hex_digit(byte: Int) -> Bool {
+  { byte >= 0x30 && byte <= 0x39 }
+  || { byte >= 0x41 && byte <= 0x46 }
+  || { byte >= 0x61 && byte <= 0x66 }
+}
+
+fn all_bytes(bytes: BitArray, accept: fn(Int) -> Bool) -> Bool {
+  case bytes {
+    <<byte, rest:bytes>> -> accept(byte) && all_bytes(rest, accept)
+    _ -> True
+  }
+}
+
+/// A line ending in CRLF that starts within `limit` bytes.
+fn line(
+  source: Source,
+  buffered: BitArray,
+  limit: Int,
+) -> Result(#(BitArray, BitArray), ChunkError) {
+  use <- bool.guard(limit <= 0, Error(Malformed))
+  case bit_array_split_once(buffered, <<13, 10>>) {
+    Ok(#(line, rest)) ->
+      case bit_array.byte_size(line) <= limit {
+        True -> Ok(#(line, rest))
+        False -> Error(Malformed)
+      }
+    Error(Nil) ->
+      case bit_array.byte_size(buffered) < limit {
+        True -> {
+          use more <- result.try(receive(source, 1))
+          line(source, bit_array.append(buffered, more), limit)
+        }
+        False -> Error(Malformed)
+      }
+  }
+}
+
+/// Exactly `size` bytes.
+fn exact(
+  source: Source,
+  buffered: BitArray,
+  size: Int,
+) -> Result(#(BitArray, BitArray), ChunkError) {
+  case buffered {
+    <<value:bytes-size(size), rest:bytes>> -> Ok(#(value, rest))
+    _ -> {
+      use more <- result.try(receive(
+        source,
+        size - bit_array.byte_size(buffered),
+      ))
+      exact(source, bit_array.append(buffered, more), size)
+    }
+  }
+}
+
+fn receive(source: Source, amount: Int) -> Result(BitArray, ChunkError) {
+  let timeout = source.deadline - clock.monotonic_ms()
+  use <- bool.guard(timeout <= 0, Error(Malformed))
+  case source.receive(amount, timeout) {
+    Ok(bytes) if bytes != <<>> -> Ok(bytes)
+    _ -> Error(Malformed)
+  }
+}
+
+/// The parts of `bytes` before and after the first `separator`.
+fn bit_array_split_once(
+  bytes: BitArray,
+  separator: BitArray,
+) -> Result(#(BitArray, BitArray), Nil) {
+  case binary_match(bytes, separator) {
+    Ok(#(at, length)) -> {
+      let assert <<before:bytes-size(at), _:bytes-size(length), after:bytes>> =
+        bytes
+      Ok(#(before, after))
+    }
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// `binary:match`: the position and length of the first match.
+fn binary_match(
+  bytes: BitArray,
+  pattern: BitArray,
+) -> Result(#(Int, Int), Nil) {
+  let found = erlang_binary_match(bytes, pattern)
+  case decode.run(found, decode.at([0], decode.int)) {
+    Ok(at) -> Ok(#(at, bit_array.byte_size(pattern)))
+    Error(_) -> Error(Nil)
+  }
+}
+
+@external(erlang, "binary", "match")
+fn erlang_binary_match(bytes: BitArray, pattern: BitArray) -> Dynamic
+
+/// The bytes mist buffered past the request head and a reader for more, for
+/// a request whose body mist has not started reading.
+@external(erlang, "albedo_http_api", "chunked_source")
+fn chunked_source(
+  connection: mist.Connection,
+) -> Result(#(BitArray, fn(Int, Int) -> Result(BitArray, Dynamic)), Nil)
 
 /// A session's compaction window: a positive token count.
 pub fn context_window() -> decode.Decoder(Int) {

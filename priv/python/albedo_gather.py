@@ -17,7 +17,7 @@ and answers `{size, modified, data}` (base64, left out past `limit`) or
 head_limit, head_budget, deadline}`: it runs each command (an argv) at `root`
 side by side and answers `{outputs, heads}`, an output `{status, stdout,
 truncated}` (stdout base64, at most `cap` bytes) or `{timed_out}` or
-`{missing}`, a head `{size, lines, data}` (as albedo_changes.erl reads it) or
+`{missing}`, a head `{size, lines, data}` (as daemon/changes.gleam reads it) or
 null. `tracked` names, per kind, the planned command
 that lists a preview's tracked files and the separator its output uses.
 

@@ -9,11 +9,12 @@
 //// disk, so edits jj has not snapshotted yet show too. A jj checkout without
 //// git is answered by `jj diff`, as fresh as the last jj command.
 ////
-//// The commands run in batches (`albedo_changes.erl` here, one gather over
+//// The commands run in batches (`run_all` here, one gather over
 //// ssh for a remote host): facts and the base first, then the diff and the
 //// untracked files.
 
 import albedo/clock
+import albedo/daemon/disk
 import albedo/daemon/folders
 import albedo/harness/location
 import albedo/harness/ssh
@@ -22,7 +23,10 @@ import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
@@ -834,8 +838,12 @@ fn stdout_text(output: Result(Ran, RunError)) -> Result(String, Nil) {
   }
 }
 
-@external(erlang, "albedo_changes", "first_line")
-fn first_line(bytes: BitArray) -> BitArray
+fn first_line(bytes: BitArray) -> BitArray {
+  case binary_split(bytes, <<"\n">>, []) {
+    [line, ..] -> line
+    [] -> bytes
+  }
+}
 
 fn runner(workspace: location.Location) -> Result(#(Runner, String), Failure) {
   case workspace {
@@ -1016,7 +1024,7 @@ fn badly(target: String) -> Failure {
   Unavailable(failure(502, "the gather on " <> target <> " answered badly"))
 }
 
-/// A git-format patch's per-file sections (`albedo_changes.erl`).
+/// A git-format patch's per-file sections.
 pub type Section {
   Section(
     header: BitArray,
@@ -1027,23 +1035,275 @@ pub type Section {
   )
 }
 
-@external(erlang, "albedo_changes", "sections")
-fn sections(patch: BitArray) -> List(Section)
+/// A git-format patch as its per-file sections: each file's text from its
+/// `diff --git` line, its header lines (up to the first hunk or binary
+/// marker), the lines it adds and removes, and whether it is binary. A
+/// section cut short by a stdout cap is the last one.
+fn sections(patch: BitArray) -> List(Section) {
+  let first = case patch {
+    <<"diff --git ":utf8, _:bytes>> -> [0]
+    _ -> []
+  }
+  let later =
+    binary_matches(patch, <<"\ndiff --git ">>)
+    |> list.map(fn(match) { match.0 + 1 })
+  let starts = list.append(first, later)
+  let ends = list.drop(starts, 1) |> list.append([bit_array.byte_size(patch)])
+  list.zip(starts, ends)
+  |> list.map(fn(range) {
+    let assert Ok(text) = bit_array.slice(patch, range.0, range.1 - range.0)
+    section(text)
+  })
+}
 
-@external(erlang, "albedo_changes", "run_all")
+fn section(text: BitArray) -> Section {
+  let lines = binary_split(text, <<"\n">>, [Global])
+  let #(header, body) = list.split_while(lines, fn(line) { !body_start(line) })
+  let counted = list.filter(body, fn(line) { !binary_marker(line) })
+  let added = list.count(counted, fn(line) { prefixed(line, 0x2B) })
+  let removed = list.count(counted, fn(line) { prefixed(line, 0x2D) })
+  Section(
+    header: bit_array.concat(list.intersperse(header, <<"\n">>)),
+    text: text,
+    added: added,
+    removed: removed,
+    binary: list.any(body, binary_marker),
+  )
+}
+
+fn prefixed(line: BitArray, byte: Int) -> Bool {
+  case line {
+    <<first, _:bytes>> -> first == byte
+    _ -> False
+  }
+}
+
+fn body_start(line: BitArray) -> Bool {
+  case line {
+    <<"@@ ":utf8, _:bytes>> -> True
+    _ -> binary_marker(line)
+  }
+}
+
+fn binary_marker(line: BitArray) -> Bool {
+  case line {
+    <<"Binary files ":utf8, _:bytes>> -> True
+    <<"GIT binary patch":utf8, _:bytes>> -> True
+    _ -> False
+  }
+}
+
+/// The `global` option of `binary:split`.
+type SplitOption {
+  Global
+}
+
+@external(erlang, "binary", "split")
+fn binary_split(
+  bytes: BitArray,
+  pattern: BitArray,
+  options: List(SplitOption),
+) -> List(BitArray)
+
+@external(erlang, "binary", "matches")
+fn binary_matches(bytes: BitArray, pattern: BitArray) -> List(#(Int, Int))
+
+/// Each command (an argv) run at `cwd` side by side, answered in order.
 fn run_all(
   commands: List(List(String)),
   cwd: String,
   timeout_ms: Int,
   cap: Int,
-) -> List(Result(Ran, RunError))
+) -> List(Result(Ran, RunError)) {
+  commands
+  |> list.map(fn(command) {
+    let answer = process.new_subject()
+    let assert [program, ..arguments] = command
+    process.spawn(fn() {
+      process.send(answer, run(program, arguments, cwd, timeout_ms, cap))
+    })
+    answer
+  })
+  |> list.map(process.receive_forever)
+}
 
-@external(erlang, "albedo_changes", "read_heads")
+/// One command, through its port: `Late` when it outlives `timeout_ms`, and
+/// its stdout kept up to `cap` bytes.
+@external(erlang, "albedo_changes", "run")
+fn run(
+  program: String,
+  arguments: List(String),
+  cwd: String,
+  timeout_ms: Int,
+  cap: Int,
+) -> Result(Ran, RunError)
+
+/// Lines are counted only in files up to this many bytes.
+const counted_bytes = 67_108_864
+
+/// A file read only for its head gives this many bytes, enough to tell
+/// binary content.
+const sniff_bytes = 8000
+
+/// The head of each path under `root`: its size, line count and first bytes.
+/// A file within the head limit is read whole while the heads read so far
+/// stay within the budget. Any other file gives its first `sniff_bytes`.
 fn read_heads(
   root: String,
   paths: List(String),
   limits: #(Int, Int),
-) -> List(Result(Head, Nil))
+) -> List(Result(Head, Nil)) {
+  let #(head_limit, budget) = limits
+  list.map_fold(paths, budget, fn(left, path) {
+    read_head(disk.join(root, path), head_limit, left)
+  }).1
+}
+
+fn read_head(
+  path: String,
+  head_limit: Int,
+  left: Int,
+) -> #(Int, Result(Head, Nil)) {
+  case disk.info(path) {
+    Ok(disk.Info(disk.Regular, size, _)) -> {
+      let whole = size <= head_limit && size <= left
+      let want = case whole {
+        True -> size
+        False -> int.min(size, sniff_bytes)
+      }
+      case read_lines(path, size, want) {
+        Ok(#(lines, bytes)) -> {
+          let spent = case whole {
+            True -> size
+            False -> 0
+          }
+          #(left - spent, Ok(Head(size, lines, bytes)))
+        }
+        Error(Nil) -> #(left, Error(Nil))
+      }
+    }
+    _ -> #(left, Error(Nil))
+  }
+}
+
+fn read_lines(
+  path: String,
+  size: Int,
+  want: Int,
+) -> Result(#(Int, BitArray), Nil) {
+  case open_file(path, [Read, Raw, BinaryMode, ReadAhead(65_536)]) {
+    Error(_) -> Error(Nil)
+    Ok(device) -> {
+      let read = case size <= counted_bytes {
+        True -> count_lines(device, want, 0, <<>>, <<>>)
+        False -> read_prefix(device, want)
+      }
+      let _ = close_file(device)
+      read
+    }
+  }
+}
+
+fn read_prefix(device: Device, want: Int) -> Result(#(Int, BitArray), Nil) {
+  case read_chunk(device, int.max(want, 1)) {
+    Chunk(bytes) -> {
+      let keep = int.min(want, bit_array.byte_size(bytes))
+      let assert Ok(kept) = bit_array.slice(bytes, 0, keep)
+      Ok(#(0, kept))
+    }
+    End -> Ok(#(0, <<>>))
+    Failed -> Error(Nil)
+  }
+}
+
+/// Newlines, plus one for a last line without one.
+fn count_lines(
+  device: Device,
+  want: Int,
+  count: Int,
+  kept: BitArray,
+  last: BitArray,
+) -> Result(#(Int, BitArray), Nil) {
+  case read_chunk(device, 1_048_576) {
+    Chunk(chunk) -> {
+      let size = bit_array.byte_size(chunk)
+      let have = bit_array.byte_size(kept)
+      let kept = case have < want {
+        True -> {
+          let assert Ok(more) =
+            bit_array.slice(chunk, 0, int.min(want - have, size))
+          bit_array.append(kept, more)
+        }
+        False -> kept
+      }
+      let newlines = list.length(binary_matches(chunk, <<"\n">>))
+      let assert Ok(last) = bit_array.slice(chunk, size - 1, 1)
+      count_lines(device, want, count + newlines, kept, last)
+    }
+    End ->
+      case last {
+        <<>> | <<"\n">> -> Ok(#(count, kept))
+        _ -> Ok(#(count + 1, kept))
+      }
+    Failed -> Error(Nil)
+  }
+}
+
+type Device
+
+/// `file:open` options, as the Erlang terms they compile to, except
+/// `BinaryMode`, which `open_file` sends as `binary`.
+type OpenOption {
+  Read
+  Raw
+  BinaryMode
+  ReadAhead(Int)
+}
+
+type Chunk {
+  Chunk(BitArray)
+  End
+  Failed
+}
+
+/// `file:read`: `{ok, Bytes}`, `eof`, or `{error, Reason}`.
+fn read_chunk(device: Device, size: Int) -> Chunk {
+  let answer = file_read(device, size)
+  case answer == atom.to_dynamic(atom.create("eof")) {
+    True -> End
+    False ->
+      case decode.run(answer, decode.at([1], decode.bit_array)) {
+        Ok(bytes) -> Chunk(bytes)
+        Error(_) -> Failed
+      }
+  }
+}
+
+fn open_file(
+  path: String,
+  options: List(OpenOption),
+) -> Result(Device, Dynamic) {
+  let options =
+    list.map(options, fn(option) {
+      case option {
+        BinaryMode -> atom.to_dynamic(atom.create("binary"))
+        _ -> to_dynamic(option)
+      }
+    })
+  erlang_open(path, options)
+}
+
+@external(erlang, "file", "open")
+fn erlang_open(path: String, options: List(Dynamic)) -> Result(Device, Dynamic)
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic
+
+@external(erlang, "file", "read")
+fn file_read(device: Device, size: Int) -> Dynamic
+
+@external(erlang, "file", "close")
+fn close_file(device: Device) -> Dynamic
 
 @external(erlang, "filelib", "is_dir")
 fn is_directory(path: String) -> Bool
