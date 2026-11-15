@@ -5,6 +5,7 @@
 //// it saved beside its state.
 
 import albedo/harness/kernel.{type Kernel}
+import albedo/harness/kernel/driver
 import albedo/harness/kernel/job_window
 import gleam/bit_array
 import gleam/bool
@@ -46,16 +47,18 @@ pub type Failure {
   Unavailable(String)
 }
 
-@external(erlang, "albedo_python", "job_list")
-fn ask_list(kernel: Kernel) -> Result(String, String)
+fn ask_list(kernel: Kernel) -> Result(String, String) {
+  driver.job_list(kernel)
+}
 
-@external(erlang, "albedo_python", "job_read")
 fn ask_read(
   kernel: Kernel,
   id: String,
   offset: Option(Int),
   limit: Int,
-) -> Result(String, String)
+) -> Result(String, String) {
+  driver.job_read(kernel, id, offset, limit)
+}
 
 /// A kernel on another python bundle or protocol ends its link on a frame it
 /// does not know, so it is never asked: it has no job book to show.

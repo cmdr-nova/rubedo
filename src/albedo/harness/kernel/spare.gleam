@@ -15,6 +15,7 @@ import albedo/harness/kernel/native
 import albedo/harness/kernel/python_tree
 import albedo/harness/sdk/getenv
 import gleam/bit_array
+import gleam/bytes_tree
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -390,8 +391,9 @@ fn first_line(
 
 fn send_line(channel: Channel, data: BitArray) -> Nil {
   case channel {
-    PortChannel(port) -> native.command(port, data)
-    SocketChannel(socket) -> native.send(socket, data)
+    PortChannel(port) -> native.command(port, bytes_tree.from_bit_array(data))
+    SocketChannel(socket) ->
+      native.send(socket, bytes_tree.from_bit_array(data))
   }
 }
 

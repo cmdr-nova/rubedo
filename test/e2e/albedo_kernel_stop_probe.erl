@@ -64,19 +64,20 @@ run_json(Id, Other, Cwd, KernelId, Action) ->
         end
     end.
 
+%% A stop the driver has not taken yet: {albedo_kernel, driver.Stop(Reply)}.
 queued(Kernel, Deadline) ->
     {messages, Messages} = process_info(Kernel, messages),
     case
         lists:any(
             fun
-                ({call, _, _, stop}) -> true;
+                ({albedo_kernel, {stop, {subject, _, _}}}) -> true;
                 (_) -> false
             end,
             Messages
         )
     of
         true ->
-            hd([From || {call, From, _, stop} <- Messages]);
+            hd([From || {albedo_kernel, {stop, {subject, From, _}}} <- Messages]);
         false ->
             case erlang:monotonic_time(millisecond) >= Deadline of
                 true -> error(stop_not_queued);

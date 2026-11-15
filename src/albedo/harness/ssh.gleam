@@ -31,8 +31,7 @@ pub type Host {
 
 /// What the daemon runs on a host, built (and quoted) by albedo_ssh.py:
 /// the ssh argv up to and including the target, then one of the complete
-/// remote commands. Their inputs travel on stdin. albedo_python.erl matches
-/// this record's tuple by position.
+/// remote commands. Their inputs travel on stdin.
 pub type Commands {
   Commands(
     argv: List(String),

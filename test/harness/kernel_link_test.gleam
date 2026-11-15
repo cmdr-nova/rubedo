@@ -3,9 +3,15 @@
 //// replay that reaches this ledger needs a daemon restart between a call and
 //// its acknowledgement, which E2E cannot place; the ledger is driven here.
 
+import albedo/harness/kernel/driver
 import albedo/harness/kernel/link
 import albedo/harness/sdk/store
-import gleam/option
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/json
+import gleam/option.{None}
 import gleeunit/should
 
 fn recorded() -> #(store.Store, link.Record) {
@@ -89,15 +95,6 @@ pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test()
   store.close(ledger)
 }
 
-@external(erlang, "albedo_kernel_link_persistence_support", "failed_claim_does_not_execute_host_call")
-fn failed_claim_does_not_execute_host_call() -> Nil
-
-@external(erlang, "albedo_kernel_link_persistence_support", "failed_reply_persistence_does_not_advance_out_or_rerun_effect")
-fn failed_reply_persistence_does_not_advance_out_or_rerun_effect() -> Nil
-
-@external(erlang, "albedo_kernel_link_persistence_support", "failed_execute_persistence_returns_error_without_advancing_out")
-fn failed_execute_persistence_returns_error_without_advancing_out() -> Nil
-
 pub fn failed_claim_and_persistence_return_unavailable_or_error_test() -> Nil {
   let #(ledger, record) = recorded()
   let bound = link.bind(ledger, record)
@@ -120,14 +117,98 @@ pub fn failed_claim_and_persistence_return_unavailable_or_error_test() -> Nil {
   store.close(ledger)
 }
 
+// The driver's call, reply, and execute paths with failing link persistence:
+// duplicate external effects and false outbox sequence advancement cannot
+// happen across storage failures and reconnects.
+
+fn failing_link(
+  call: link.CallState,
+  persist: Result(Nil, String),
+  reply: Result(Nil, String),
+) -> link.Link {
+  link.Link(
+    persist: fn(_, _, _, _) { persist },
+    ack: fn(_) { Nil },
+    pending: fn() { [] },
+    call: fn(_) { call },
+    reply: fn(_, _, _, _) { reply },
+    record: fn(_) { Nil },
+    forget: fn() { Ok(Nil) },
+    own: fn(_) { Nil },
+    orphan: fn() { Ok(Nil) },
+    lose: fn(_) { Nil },
+  )
+}
+
+/// A host that says each time it runs.
+fn effecting(effects: Subject(Nil)) -> fn(String, Dynamic) -> String {
+  fn(_, _) {
+    process.send(effects, Nil)
+    "{\"ok\":true}"
+  }
+}
+
+fn call_frame() -> Dynamic {
+  let assert Ok(frame) =
+    json.parse(
+      "{\"type\":\"call\",\"id\":\"c1\",\"method\":\"mcp.ping\",\"args\":{}}",
+      decode.dynamic,
+    )
+  frame
+}
+
+fn effects_seen(effects: Subject(Nil), count: Int) -> Int {
+  case process.receive(effects, 50) {
+    Ok(Nil) -> effects_seen(effects, count + 1)
+    Error(Nil) -> count
+  }
+}
+
 pub fn failed_claim_does_not_execute_host_call_test() -> Nil {
-  failed_claim_does_not_execute_host_call()
+  let effects = process.new_subject()
+  let state =
+    driver.detached(
+      process.self(),
+      failing_link(link.Unavailable, Ok(Nil), Error("disk full")),
+      effecting(effects),
+      "k1",
+    )
+  let handled = driver.handle_frame(call_frame(), state)
+  assert handled.out == 0
+  assert effects_seen(effects, 0) == 0
 }
 
 pub fn failed_reply_persistence_does_not_advance_out_or_rerun_effect_test() -> Nil {
-  failed_reply_persistence_does_not_advance_out_or_rerun_effect()
+  let effects = process.new_subject()
+  let failing = failing_link(link.Fresh, Ok(Nil), Error("disk full"))
+  let state = driver.detached(process.self(), failing, effecting(effects), "k1")
+  let handled = driver.handle_frame(call_frame(), state)
+  // The host call runs off the driver and answers on its tick subject.
+  let assert Ok(driver.HostReply("c1", answer)) =
+    process.receive(driver.ticks(process.self()), 2000)
+  let replied = driver.host_reply("c1", answer, handled)
+  assert replied.out == 0
+  assert !dict.has_key(replied.calls, "c1")
+  // Reconnect and replay after storage recovers: the ledger has no reply,
+  // so the call's outcome is unknown and it is not run again.
+  let recovered =
+    driver.State(..replied, link: failing_link(link.Unknown, Ok(Nil), Ok(Nil)))
+  let replayed = driver.handle_frame(call_frame(), recovered)
+  assert replayed.out == 1
+  assert effects_seen(effects, 0) == 1
 }
 
 pub fn failed_execute_persistence_returns_error_without_advancing_out_test() -> Nil {
-  failed_execute_persistence_returns_error_without_advancing_out()
+  let state =
+    driver.detached(
+      process.self(),
+      failing_link(link.Fresh, Error("disk full"), Ok(Nil)),
+      fn(_, _) { "{\"ok\":true}" },
+      "k1",
+    )
+  let kernel = process.spawn_unlinked(fn() { driver.serve(state) })
+  let result = driver.execute(kernel, "cell-1", "{\"code\":\"1\"}", 5000, None)
+  process.kill(kernel)
+  assert result
+    == Error(driver.Unavailable("kernel ledger persistence failed: disk full"))
 }

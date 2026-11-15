@@ -7,6 +7,7 @@ import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/native
 import albedo/harness/sdk/getenv
+import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -113,7 +114,7 @@ pub fn cold(launch: Cold) -> Int {
   case opened {
     Error(_) -> 1
     Ok(port) -> {
-      native.command(port, <<launch.token:utf8, "\n">>)
+      native.command(port, bytes_tree.from_string(launch.token <> "\n"))
       launched(port)
     }
   }
@@ -142,7 +143,7 @@ pub type Relayed {
 /// What the owner sends its relay: `{Owner, {command, Frame}}` and
 /// `{Owner, close}`.
 pub type Command {
-  Command(BitArray)
+  Command(BytesTree)
   Close
 }
 

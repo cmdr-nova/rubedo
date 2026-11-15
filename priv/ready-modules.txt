@@ -110,7 +110,8 @@ albedo@harness@lock
 albedo_priv
 albedo_process
 albedo_protect
-albedo_python
+albedo@harness@kernel@supervision
+albedo@harness@kernel@native
 albedo_registry
 albedo_sdk_http_api
 albedo@daemon@settings

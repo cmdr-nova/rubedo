@@ -1,9 +1,12 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
 import albedo/clock
+import albedo/harness/kernel/driver
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/link
 import albedo/harness/kernel/python_tree
+import albedo/harness/kernel/spare
+import albedo/harness/kernel/supervision.{type Remote, Remote}
 import albedo/harness/location
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/image
@@ -24,26 +27,34 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub type Kernel
+/// A kernel's driver (`kernel/driver.gleam`), addressed by its pid.
+pub type Kernel =
+  driver.Kernel
 
-pub type Spare
+pub type Spare =
+  spare.Spare
 
 /// Last published live cells and jobs; unknown never means idle.
-@external(erlang, "albedo_python", "live_work")
-pub fn live_work(kernel: Kernel) -> Result(Int, Nil)
+pub fn live_work(kernel: Kernel) -> Result(Int, Nil) {
+  driver.live_work(kernel)
+}
 
 /// Whether the kernel holds more than its memory cap.
-@external(erlang, "albedo_python", "bloated")
-pub fn bloated(kernel: Kernel) -> Bool
+pub fn bloated(kernel: Kernel) -> Bool {
+  driver.bloated(kernel)
+}
 
-@external(erlang, "albedo_python", "start_spare")
-pub fn start_spare(owner: process.Pid) -> Result(Spare, Error)
+pub fn start_spare(owner: process.Pid) -> Result(Spare, Error) {
+  driver.start_spare(owner) |> result.map_error(from_driver)
+}
 
-@external(erlang, "albedo_python", "stop_spare")
-pub fn stop_spare(spare: Spare) -> Result(Nil, String)
+pub fn stop_spare(spare: Spare) -> Result(Nil, String) {
+  driver.stop_spare(spare)
+}
 
-@external(erlang, "albedo_python", "spare_current")
-pub fn spare_current(spare: Spare) -> Bool
+pub fn spare_current(spare: Spare) -> Bool {
+  driver.spare_current(spare)
+}
 
 pub type Observation {
   Observation(
@@ -63,8 +74,9 @@ pub type Observation {
   )
 }
 
-@external(erlang, "albedo_python", "observation")
-pub fn observation(kernel: Kernel) -> Result(Observation, Nil)
+pub fn observation(kernel: Kernel) -> Result(Observation, Nil) {
+  driver.observation(kernel) |> result.map(observed)
+}
 
 /// The run jobs that will wake their session: every listed command job not
 /// started as a service, local or remote. Callers ask this instead of reading
@@ -123,35 +135,6 @@ pub type Outcome {
   )
 }
 
-/// Everything the port owner needs to start a kernel (`fresh`) or attach
-/// to the one a record names.
-type Boot {
-  Boot(
-    owner: process.Pid,
-    python: String,
-    bridge: String,
-    cwd: String,
-    host: fn(String, Dynamic) -> String,
-    modules: String,
-    link: link.Link,
-    run_dir: String,
-    kernel: String,
-    token: String,
-    grace: Int,
-    out_seq: Int,
-    owned: String,
-    fresh: Bool,
-    remote: Option(Remote),
-    spare: Option(Spare),
-  )
-}
-
-/// How the port owner reaches a kernel on another host: the commands it
-/// runs there over ssh.
-type Remote {
-  Remote(commands: ssh.Commands, host: String)
-}
-
 /// A remote workspace's host as a boot finds it: probed now, or out of reach
 /// and known only by name, which still lets a recorded kernel be attached
 /// once ssh is back.
@@ -160,8 +143,9 @@ type Reach {
   Unprobed(target: String)
 }
 
-@external(erlang, "albedo_python", "start")
-fn start_native(boot: Boot) -> Result(Kernel, Error)
+fn start_native(boot: driver.Boot) -> Result(Kernel, Error) {
+  driver.start(boot) |> result.map_error(from_driver)
+}
 
 /// A soft interrupt preserves variables; a forced stop returns Lost.
 pub fn execute(
@@ -275,20 +259,24 @@ pub fn claim(kernel: Kernel, id: String) -> Option(Outcome) {
 
 /// Starts the deadline every `claim` until the next call shares: at most a
 /// second, so a recovery of many calls still waits that long once.
-@external(erlang, "albedo_python", "open_claims")
-pub fn open_claims(kernel: Kernel) -> Nil
+pub fn open_claims(kernel: Kernel) -> Nil {
+  driver.open_claims(kernel)
+}
 
-@external(erlang, "albedo_python", "cell_claim")
-fn claim_native(kernel: Kernel, id: String) -> Result(String, String)
+fn claim_native(kernel: Kernel, id: String) -> Result(String, String) {
+  driver.cell_claim(kernel, id)
+}
 
-@external(erlang, "albedo_python", "execute")
 fn execute_native(
   kernel: Kernel,
   id: String,
   command: String,
   timeout_ms: Int,
   save: Option(String),
-) -> Result(String, Error)
+) -> Result(String, Error) {
+  driver.execute(kernel, id, command, timeout_ms, save)
+  |> result.map_error(from_driver)
+}
 
 /// Names carried across a kernel's life: saved or restored, and those that could not be.
 pub type Saved {
@@ -392,8 +380,9 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
 }
 
 /// The kernel's own process id, for supervision and memory accounting.
-@external(erlang, "albedo_python", "os_pid")
-pub fn os_pid(kernel: Kernel) -> Result(Int, Nil)
+pub fn os_pid(kernel: Kernel) -> Result(Int, Nil) {
+  driver.os_pid(kernel)
+}
 
 /// A live background job. A `service` job was started to keep running, so
 /// nothing waits on its end.
@@ -422,28 +411,34 @@ pub fn job_json(job: Job) -> json.Json {
 
 /// Live background jobs the kernel still supervises, local groups plus remote
 /// jobs its remote plugin reported. Zero when the kernel cannot answer.
-@external(erlang, "albedo_python", "job_count")
-pub fn job_count(kernel: Kernel) -> Int
+pub fn job_count(kernel: Kernel) -> Int {
+  driver.job_count(kernel)
+}
 
 /// Stop one background job's process group.
-@external(erlang, "albedo_python", "stop_job")
-pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, String)
+pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, String) {
+  driver.stop_job(kernel, id)
+}
 
-@external(erlang, "albedo_python", "interrupt")
-pub fn interrupt(kernel: Kernel) -> Nil
+pub fn interrupt(kernel: Kernel) -> Nil {
+  driver.interrupt(kernel)
+}
 
 /// End the kernel and every process group it owns. An error names what survived.
-@external(erlang, "albedo_python", "stop")
-pub fn stop(kernel: Kernel) -> Result(Nil, String)
+pub fn stop(kernel: Kernel) -> Result(Nil, String) {
+  driver.stop(kernel)
+}
 
-@external(erlang, "albedo_python", "stop_jobs")
-pub fn stop_jobs(kernel: Kernel) -> Result(List(String), String)
+pub fn stop_jobs(kernel: Kernel) -> Result(List(String), String) {
+  driver.stop_jobs(kernel)
+}
 
-@external(erlang, "albedo_python", "stop_recorded")
 fn stop_recorded_native(
   record: link.Record,
   remote: Option(Remote),
-) -> Result(Nil, String)
+) -> Result(Nil, String) {
+  driver.stop_recorded(record, remote)
+}
 
 /// Supervise a saved namespace directly; never boot or prepare one to delete it.
 pub fn stop_recorded(
@@ -525,34 +520,40 @@ pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
 /// Let go of the kernel without ending it, as a daemon that is shutting down
 /// does: it keeps its namespace and jobs for its grace period, and the next
 /// `open` for its session attaches to it again.
-@external(erlang, "albedo_python", "detach")
-pub fn detach(kernel: Kernel) -> Nil
+pub fn detach(kernel: Kernel) -> Nil {
+  driver.detach(kernel)
+}
 
 /// Swap the live host RPC closure: a refreshed extension snapshot rebinds the
 /// routes Python reaches without restarting the kernel, so skills.read and its
 /// sibling routes resolve against the new catalog immediately. A host call
 /// already in flight finishes on the routes it captured.
-@external(erlang, "albedo_python", "rebind")
 pub fn rebind(
   kernel: Kernel,
   host: fn(String, Dynamic) -> String,
-) -> Result(Nil, Error)
+) -> Result(Nil, Error) {
+  driver.rebind(kernel, host) |> result.map_error(from_driver)
+}
 
 /// Drain up to 100 background completion notifications.
-@external(erlang, "albedo_python", "events")
-pub fn events(kernel: Kernel) -> List(String)
+pub fn events(kernel: Kernel) -> List(String) {
+  driver.events(kernel)
+}
 
 /// Run `notify` when this kernel's job facts change. The closure runs in the
 /// port owner, which sees every job frame: it says a job started or ended, and
 /// the caller re-observes rather than trusting a payload it did not measure.
-@external(erlang, "albedo_python", "watch")
-pub fn watch(kernel: Kernel, notify: fn() -> Nil) -> Nil
+pub fn watch(kernel: Kernel, notify: fn() -> Nil) -> Nil {
+  driver.watch(kernel, notify)
+}
 
-@external(erlang, "albedo_python", "unwatch")
-pub fn unwatch(kernel: Kernel) -> Nil
+pub fn unwatch(kernel: Kernel) -> Nil {
+  driver.unwatch(kernel)
+}
 
-@external(erlang, "albedo_python", "alive")
-pub fn alive(kernel: Kernel) -> Bool
+pub fn alive(kernel: Kernel) -> Bool {
+  driver.alive(kernel)
+}
 
 pub fn outcome_decoder() -> decode.Decoder(Outcome) {
   use id <- decode.field("id", decode.string)
@@ -909,7 +910,7 @@ fn booter_with_spare(
   Ok(
     #(modules, runs, fn(record: link.Record, fresh) {
       use remote <- result.try(reached(reach, record))
-      start_native(Boot(
+      start_native(driver.Boot(
         owner: store.owner(store),
         python: python,
         bridge: bridge,
@@ -1053,11 +1054,17 @@ pub type Stale {
 }
 
 /// Why this kernel should be swapped; None while it is current.
-@external(erlang, "albedo_python", "stale")
-pub fn stale(kernel: Kernel) -> Option(Stale)
+pub fn stale(kernel: Kernel) -> Option(Stale) {
+  driver.stale(kernel) |> option.map(stale_of)
+}
 
-@external(erlang, "albedo_python", "mark_stale")
-pub fn mark_stale(kernel: Kernel, reason: Stale) -> Nil
+pub fn mark_stale(kernel: Kernel, reason: Stale) -> Nil {
+  driver.mark_stale(kernel, case reason {
+    Bundle -> driver.Bundle
+    Modules -> driver.Modules
+    Protocol -> driver.Protocol
+  })
+}
 
 /// What a swap carried: the names restored and those that were not, with why.
 pub type Carried {
@@ -1214,4 +1221,48 @@ fn describe(error: Error) -> String {
     Lost -> "the kernel was lost"
     Detached -> "the kernel was out of reach"
   }
+}
+
+/// The kernel's types are this module's public contract. The driver keeps
+/// its own, so it can sit below the modules that import this one.
+fn from_driver(error: driver.Error) -> Error {
+  case error {
+    driver.Unavailable(message) -> Unavailable(message)
+    driver.Busy -> Busy
+    driver.Lost -> Lost
+    driver.Invalid(message) -> Invalid(message)
+    driver.Detached -> Detached
+  }
+}
+
+fn stale_of(stale: driver.Stale) -> Stale {
+  case stale {
+    driver.Bundle -> Bundle
+    driver.Modules -> Modules
+    driver.Protocol -> Protocol
+  }
+}
+
+fn observed(observation: driver.Observation) -> Observation {
+  Observation(
+    instance_id: observation.instance_id,
+    build: observation.build,
+    linked: observation.linked,
+    stale: option.map(observation.stale, stale_of),
+    live_job_count: observation.live_job_count,
+    job_ids: observation.job_ids,
+    running_jobs: list.map(observation.running_jobs, fn(job) {
+      Job(
+        id: job.id,
+        pid: job.pid,
+        command: job.command,
+        service: job.service,
+        kind: job.kind,
+        parent_id: job.parent_id,
+        started_at: job.started_at,
+      )
+    }),
+    awaited_remote_jobs: observation.awaited_remote_jobs,
+    busy: observation.busy,
+  )
 }

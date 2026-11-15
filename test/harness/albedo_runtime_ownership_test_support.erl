@@ -48,14 +48,15 @@ kernel_pid(Session) ->
     element(4, Session).
 
 %% The apply worker is the process whose rebind call waits in the suspended
-%% kernel owner's mailbox. Nothing else sends that call, so the mailbox
+%% kernel driver's mailbox as {albedo_kernel, driver.Rebind(Reply, Host)}.
+%% Nothing else sends that call, so the mailbox
 %% names the worker without guessing from spawn order.
 rebind_caller(Kernel) ->
     await_rebind(Kernel, erlang:monotonic_time(millisecond) + 15000).
 
 await_rebind(Kernel, Deadline) ->
     {messages, Messages} = process_info(Kernel, messages),
-    case [From || {call, From, _Ref, {rebind, _Host}} <- Messages] of
+    case [From || {albedo_kernel, {rebind, {subject, From, _}, _Host}} <- Messages] of
         [Caller | _] ->
             Caller;
         [] ->
@@ -221,7 +222,7 @@ await_process(Pid) ->
 
 spare_patch({attribute, L, module, _}, Copy) ->
     {attribute, L, module, Copy};
-spare_patch({remote, L, {atom, A, albedo_python}, {atom, B, start_spare}}, _) ->
+spare_patch({remote, L, {atom, A, 'albedo@harness@kernel'}, {atom, B, start_spare}}, _) ->
     {remote, L, {atom, A, ?MODULE}, {atom, B, gate_spare}};
 spare_patch(Tuple, Copy) when is_tuple(Tuple) ->
     list_to_tuple([spare_patch(Value, Copy) || Value <- tuple_to_list(Tuple)]);

@@ -15,6 +15,7 @@
 //// daemon's.
 
 import albedo/clock
+import albedo/harness/kernel/supervision
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import gleam/bool
@@ -484,8 +485,12 @@ pub fn forget_session(
   store.run(db, "DELETE FROM kernel_links WHERE session=?", id)
 }
 
-@external(erlang, "albedo_python", "discover")
-fn discover(home: String, known: List(String)) -> Result(List(Dynamic), String)
+fn discover(
+  home: String,
+  known: List(String),
+) -> Result(List(Dynamic), String) {
+  supervision.discover(home, known)
+}
 
 /// Recover live local kernels whose ownership record was lost.
 pub fn reconcile(storage: store.Store) -> Result(Nil, String) {

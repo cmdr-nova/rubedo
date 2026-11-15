@@ -1,63 +1,13 @@
-%% Fault-inject helper evidence and checked-stop failure at real native
-%% ownership boundaries; daemon E2E cannot choose these internal outcomes.
+%% Fault-inject checked-stop failure at the spare custodian's ownership
+%% boundaries; daemon E2E cannot choose these internal outcomes.
 -module(albedo_python_cleanup_test_support).
 -export([cleanup_failures/0]).
 
 cleanup_failures() ->
-    Copies = [{albedo_python, albedo_python_cleanup_copy}],
-    lists:foreach(
-        fun({Source, Copy}) ->
-            File = "src/albedo/harness/kernel/" ++ atom_to_list(Source) ++ ".erl",
-            {ok, Forms} = epp:parse_file(File, [], []),
-            Renamed = [
-                case Form of
-                    {attribute, Line, module, _} -> {attribute, Line, module, Copy};
-                    _ -> Form
-                end
-             || Form <- Forms
-            ],
-            {ok, Copy, Code} = compile:forms(Renamed, [binary, export_all, nowarn_export_all]),
-            {module, Copy} = code:load_binary(Copy, File, Code)
-        end,
-        Copies
-    ),
-    try
-        retained_jobs(),
-        retry_spare(),
-        dead_custodian(),
-        failed_fork(),
-        true
-    after
-        lists:foreach(
-            fun({_, Copy}) ->
-                code:purge(Copy),
-                code:delete(Copy)
-            end,
-            Copies
-        )
-    end.
-
-retained_jobs() ->
-    Group = #{pid => 2147483647, pgid => 2147483647, leader => nil},
-    Link =
-        {link, fun(_, _, _, _) -> ok end, fun(_) -> ok end, fun() -> [] end, fun(_) -> fresh end,
-            fun(_, _, _, _) -> ok end, fun(_) -> ok end, fun() -> {ok, nil} end,
-            fun(_) -> error(ownership_was_replaced) end, fun() -> ok end, fun(_) -> ok end},
-    State = #{
-        owner => self(),
-        lost => true,
-        groups => #{<<"missing">> => Group},
-        link => Link,
-        run_dir => <<"/tmp/missing-cleanup-test">>
-    },
-    Kept = albedo_python_cleanup_copy:record_lost(State, {unconfirmed_cleanup, <<"missing">>, []}),
-    [#{label := <<"job missing">>, pid := 2147483647}] =
-        albedo_python_cleanup_copy:job_specs(maps:get(groups, Kept)),
-    {unconfirmed_cleanup, _} = albedo_python_cleanup_copy:termination_outcome(
-        [<<"kernel">>],
-        [#{<<"label">> => <<"kernel">>, <<"gone">> => false, <<"signals">> => 17}]
-    ),
-    ok.
+    retry_spare(),
+    dead_custodian(),
+    failed_fork(),
+    true.
 
 %% An adoption whose cleanup fails keeps the custodian for a stop that
 %% retries the cleanup. The spare's program reads the adoption line and exits,

@@ -1,4 +1,4 @@
-"""Catch frame names that drift across Python, Erlang and Gleam.
+"""Catch frame names that drift between Python and the Gleam driver.
 
 E2E exercises selected frames, not the complete vocabulary. A misspelled frame
 in an unvisited handler otherwise survives until that operation runs.
@@ -76,13 +76,16 @@ def typed_frames() -> tuple[set[str], set[str]]:
 
 
 def daemon_frames() -> tuple[set[str], set[str]]:
-    erlang = (NATIVE / "albedo_python.erl").read_text()
-    erlang = re.sub(r"%[^\n]*", "", erlang)
-    consumed = set(re.findall(r'<<"type">>\s*:=\s*<<"([a-z_]+)">>', erlang))
-    consumed |= set(re.findall(r'Kind =:= <<"([a-z_]+)">>', erlang))
-    produced = set(re.findall(r'type => <<"([a-z_]+)">>', erlang))
-    produced |= set(re.findall(r'ask\(\s*Pid,\s*<<"([a-z_]+)">>', erlang))
-    produced |= set(re.findall(r'\\"type\\":\\"([a-z_]+)\\"', erlang))
+    driver = (NATIVE / "driver.gleam").read_text()
+    driver = re.sub(r"//[^\n]*", "", driver)
+    consumed = set(re.findall(r'frame_type\(\w+\) == "([a-z_]+)"', driver))
+    # The kind a frame-handling case arm matches: `"job", Some(id) ->`.
+    consumed |= set(
+        re.findall(r'^\s*\|?\s*"([a-z_]+)"(?:, (?:Some\(|_)| ->)', driver, re.M)
+    )
+    produced = set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', driver))
+    produced |= set(re.findall(r'ask\(\s*kernel,\s*"([a-z_]+)"', driver))
+    produced |= set(re.findall(r'\\"type\\":\\"([a-z_]+)\\"', driver))
     gleam = (ROOT / "src/albedo/harness/kernel.gleam").read_text()
     produced |= set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', gleam))
     produced |= set(re.findall(r'state\(kernel, "([a-z_]+)"', gleam))

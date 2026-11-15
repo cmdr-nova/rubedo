@@ -8,6 +8,7 @@
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import gleam/bit_array
+import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -46,7 +47,7 @@ pub fn open(
 }
 
 /// Writes to a port. A closed port drops the data.
-pub fn command(port: Port, data: BitArray) -> Nil {
+pub fn command(port: Port, data: BytesTree) -> Nil {
   let _ = protect.attempt(fn() { port_command(port, data) })
   Nil
 }
@@ -207,7 +208,7 @@ fn list_options(options: List(SocketOption)) -> List(Dynamic) {
 }
 
 /// Writes to a socket. A closed socket drops the data.
-pub fn send(socket: Socket, data: BitArray) -> Nil {
+pub fn send(socket: Socket, data: BytesTree) -> Nil {
   let _ = protect.attempt(fn() { gen_tcp_send(socket, data) })
   Nil
 }
@@ -307,7 +308,7 @@ pub fn term_text(term: Dynamic) -> String {
 fn open_port(name: PortName, settings: List(Setting)) -> Port
 
 @external(erlang, "erlang", "port_command")
-fn port_command(port: Port, data: BitArray) -> Bool
+fn port_command(port: Port, data: BytesTree) -> Bool
 
 @external(erlang, "erlang", "port_close")
 fn port_close(port: Port) -> Bool
@@ -331,7 +332,7 @@ fn gen_tcp_connect_within(
 ) -> Result(Socket, Dynamic)
 
 @external(erlang, "gen_tcp", "send")
-fn gen_tcp_send(socket: Socket, data: BitArray) -> Dynamic
+fn gen_tcp_send(socket: Socket, data: BytesTree) -> Dynamic
 
 @external(erlang, "gen_tcp", "close")
 fn gen_tcp_close(socket: Socket) -> Dynamic

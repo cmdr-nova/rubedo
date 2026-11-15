@@ -8,8 +8,8 @@ run_json(Id, Cwd, ChangedBundle) ->
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
     Owner = 'albedo@harness@sdk@store':owner(Ledger),
     Host = fun(_, _) -> <<"{\"ok\":true,\"value\":null}">> end,
-    {ok, Spare} = albedo_python:start_spare(Owner),
-    true = albedo_python:spare_current(Spare),
+    {ok, Spare} = 'albedo@harness@kernel@driver':start_spare(Owner),
+    true = 'albedo@harness@kernel@driver':spare_current(Spare),
     case ChangedBundle of
         <<>> ->
             ok;
@@ -21,8 +21,8 @@ run_json(Id, Cwd, ChangedBundle) ->
         Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}
     ),
     AdoptUs = erlang:monotonic_time(microsecond) - Start,
-    false = albedo_python:spare_current(Spare),
-    {ok, nil} = albedo_python:stop_spare(Spare),
+    false = 'albedo@harness@kernel@driver':spare_current(Spare),
+    {ok, nil} = 'albedo@harness@kernel@driver':stop_spare(Spare),
     try
         Defined = execute(
             Kernel,
@@ -31,8 +31,8 @@ run_json(Id, Cwd, ChangedBundle) ->
         ),
         Path = <<Cwd/binary, "/namespace.state">>,
         {ok, _} = 'albedo@harness@kernel':snapshot(Kernel, Path, 5000),
-        {ok, nil} = albedo_python:stop(Kernel),
-        {ok, Spare2} = albedo_python:start_spare(Owner),
+        {ok, nil} = 'albedo@harness@kernel@driver':stop(Kernel),
+        {ok, Spare2} = 'albedo@harness@kernel@driver':start_spare(Owner),
         {ok, {Restored, _}} = 'albedo@harness@kernel':open_with_spare(
             Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}
         ),
@@ -47,7 +47,7 @@ run_json(Id, Cwd, ChangedBundle) ->
                 Again(0) ->
                     error(kernel_not_quiet);
                 Again(N) ->
-                    case albedo_python:live_work(Restored) of
+                    case 'albedo@harness@kernel@driver':live_work(Restored) of
                         {ok, Count} -> Count;
                         _ -> receive
                             after 10 -> Again(N - 1)
@@ -59,10 +59,10 @@ run_json(Id, Cwd, ChangedBundle) ->
                 defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs
             })
         after
-            albedo_python:stop(Restored)
+            'albedo@harness@kernel@driver':stop(Restored)
         end
     after
-        albedo_python:stop(Kernel)
+        'albedo@harness@kernel@driver':stop(Kernel)
     end.
 
 replace_json(Id) ->
@@ -97,7 +97,7 @@ stop_failure_json(Id, Cwd) ->
     Survivors = await_ended(Booted, erlang:monotonic_time(millisecond) + 5000),
     [
         try
-            albedo_python:stop(Kernel)
+            'albedo@harness@kernel@driver':stop(Kernel)
         catch
             _:_ -> ok
         end
@@ -158,16 +158,16 @@ stop_json() ->
             stop -> ok
         end
     end),
-    {ok, Spare} = albedo_python:start_spare(Owner),
-    {ok, nil} = albedo_python:stop_spare(Spare),
-    false = albedo_python:spare_current(Spare),
-    {ok, Spare2} = albedo_python:start_spare(Owner),
+    {ok, Spare} = 'albedo@harness@kernel@driver':start_spare(Owner),
+    {ok, nil} = 'albedo@harness@kernel@driver':stop_spare(Spare),
+    false = 'albedo@harness@kernel@driver':spare_current(Spare),
+    {ok, Spare2} = 'albedo@harness@kernel@driver':start_spare(Owner),
     Owner ! stop,
     Wait = fun
         Again(0) ->
             error(spare_outlived_owner);
         Again(N) ->
-            case albedo_python:spare_current(Spare2) of
+            case 'albedo@harness@kernel@driver':spare_current(Spare2) of
                 false -> ok;
                 true -> receive
                     after 10 -> Again(N - 1)
@@ -179,5 +179,5 @@ stop_json() ->
 
 execute(Kernel, Id, Code) ->
     Data = iolist_to_binary(json:encode(#{type => <<"execute">>, id => Id, code => Code})),
-    {ok, Reply} = albedo_python:execute(Kernel, Id, Data, 5000, none),
+    {ok, Reply} = 'albedo@harness@kernel@driver':execute(Kernel, Id, Data, 5000, none),
     json:decode(Reply).

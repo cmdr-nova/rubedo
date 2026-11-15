@@ -83,7 +83,7 @@
   "warm_test.py",
   "anthropic_api_test.py",
 ]
-"src/albedo/harness/kernel/albedo_python.erl" = [
+"src/albedo/harness/kernel/driver.gleam" = [
   "python_test.py",
   "kernel_wedge_test.py",
   "kernel_detach_test.py",
