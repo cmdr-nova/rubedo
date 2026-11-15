@@ -202,13 +202,13 @@ fn model() -> Command(Invocation) {
 fn reload() -> Command(Invocation) {
   Command(
     "/reload",
-    "Reload cached runtime data: the model catalogs (models.dev and each enabled provider's own list, such as Antigravity, Alibaba, or Codex), the session's skills catalog and extension context, or both. A catalog that cannot be fetched keeps its previous list and is named in the result.",
+    "Reload persona source files with /reload personas, or cached runtime data: the model catalogs (models.dev and each enabled provider's own list, such as Antigravity, Alibaba, or Codex), the session's skills catalog and extension context, or both. A catalog that cannot be fetched keeps its previous list and is named in the result.",
     [
       Argument(
         "target",
-        "models (every model catalog), session (skills, context, and commands), or omit for both",
+        "models (every model catalog), session (skills, context, and commands), personas (import changed persona files), or omit for models and session",
         False,
-        ["models", "session"],
+        ["models", "session", "personas"],
       ),
     ],
     False,
@@ -228,7 +228,9 @@ fn reload() -> Command(Invocation) {
         Ok("session") -> state(ctx, Refresh) |> result.map(Data)
         Ok(target) ->
           Error(
-            "unknown reload target " <> target <> "; available: models, session",
+            "unknown reload target "
+            <> target
+            <> "; available: models, session, personas",
           )
         Error(_) -> {
           use #(notice, catalogs) <- result.try(catalogs_reload(ctx))

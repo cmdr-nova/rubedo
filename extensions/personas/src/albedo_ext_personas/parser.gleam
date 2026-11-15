@@ -1,3 +1,4 @@
+import albedo_sdk/location
 import albedo_sdk/personas as ledger
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -5,6 +6,9 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+
+@external(erlang, "albedo_ext_personas_ffi", "list_directory")
+fn list_directory(path: String) -> Result(List(String), String)
 
 @external(erlang, "albedo_ext_personas_ffi", "read_file")
 fn read_file(path: String) -> Result(String, String)
@@ -40,6 +44,72 @@ type Fields {
   )
 }
 
+pub type Edit {
+  Edit(
+    name: String,
+    description: String,
+    model: Option(String),
+    effort: Option(String),
+    body: String,
+    includes: List(String),
+  )
+}
+
+/// Scope remains an exact catalog key; scanning requires a local absolute path.
+pub fn validate_workspace(workspace: String) -> Result(Nil, String) {
+  use _ <- result.try(validate_text(workspace, 4096))
+  check(
+    workspace == "" || is_absolute(workspace),
+    "persona reload workspace must be an absolute local path",
+  )
+}
+
+pub fn directory(home: String, workspace: String) -> String {
+  case workspace {
+    "" -> absolute(join_path(home, "personas"))
+    _ -> join_path(workspace, ".albedo/personas")
+  }
+}
+
+pub fn source(home: String, workspace: String, id: String) -> String {
+  absolute(join_path(directory(home, workspace), id <> ".md"))
+}
+
+pub type Candidate {
+  File(workspace: String, path: String)
+  DirectoryError(path: String, message: String)
+}
+
+/// Only enumerate names here; each persona is loaded and released by the caller.
+pub fn scan(
+  home: String,
+  workspace: String,
+) -> Result(List(Candidate), String) {
+  use _ <- result.try(validate_workspace(workspace))
+  let scopes = case workspace {
+    "" -> [""]
+    _ -> ["", workspace]
+  }
+  list.try_fold(scopes, [], fn(files, scope) {
+    let dir = directory(home, scope)
+    case list_directory(dir) {
+      Error(message) -> Ok([DirectoryError(dir, message), ..files])
+      Ok(names) -> {
+        let names = list.filter(names, fn(name) { extension(name) == ".md" })
+        use _ <- result.try(check(
+          list.length(files) + list.length(names) <= 200,
+          "persona reload exceeds 200 source files",
+        ))
+        let names = list.sort(names, string.compare)
+        Ok(list.append(
+          files,
+          list.map(names, fn(name) { File(scope, join_path(dir, name)) }),
+        ))
+      }
+    }
+  })
+}
+
 pub fn load(
   workspace: String,
   path: String,
@@ -55,30 +125,61 @@ pub fn load(
     extension(path) == ".md",
     "persona must be a .md file",
   ))
-  let id = basename(path)
-  use _ <- result.try(check(valid_id(id), "invalid persona filename"))
+  use id <- result.try(file_id(path))
   use data <- result.try(read_file(path))
   use #(fields, body) <- result.try(frontmatter(data))
-  let name = option.unwrap(fields.name, id)
-  let description = option.unwrap(fields.description, "")
-  use _ <- result.try(validate_text(name, 128))
-  use _ <- result.try(check(string.trim(name) != "", "name is empty"))
-  use _ <- result.try(validate_text(description, 1024))
-  use _ <- result.try(validate_optional(fields.model, 256))
-  use _ <- result.try(validate_optional(fields.effort, 64))
+  edit(
+    workspace,
+    path,
+    id,
+    Edit(
+      option.unwrap(fields.name, id),
+      option.unwrap(fields.description, ""),
+      fields.model,
+      fields.effort,
+      body,
+      option.unwrap(fields.includes, []),
+    ),
+  )
+}
+
+/// Resolve includes before entering the store writer. Edits never write files.
+pub fn edit(
+  workspace: String,
+  path: String,
+  id: String,
+  input: Edit,
+) -> Result(ledger.Definition, String) {
+  use _ <- result.try(validate_text(workspace, 4096))
+  use _ <- result.try(validate_text(path, 4096))
   use _ <- result.try(check(
-    valid_model(fields.model),
+    is_absolute(path),
+    "persona source must be absolute",
+  ))
+  use _ <- result.try(check(valid_id(id), "invalid persona ID"))
+  use _ <- result.try(validate_text(input.name, 128))
+  use _ <- result.try(check(string.trim(input.name) != "", "name is empty"))
+  use _ <- result.try(validate_text(input.description, 1024))
+  use _ <- result.try(validate_optional(input.model, 256))
+  use _ <- result.try(validate_optional(input.effort, 64))
+  use _ <- result.try(check(
+    valid_model(input.model),
     "model must be provider/model",
   ))
-  let includes = option.unwrap(fields.includes, [])
   use _ <- result.try(check(
-    list.length(includes) <= 32,
+    string.byte_size(input.body) <= 1_048_576,
+    "persona body exceeds 1048576 bytes",
+  ))
+  use _ <- result.try(check(
+    list.length(input.includes) <= 32,
     "includes must be a list of at most 32 paths",
   ))
   use parts <- result.try(
-    list.try_map(includes, fn(include) { read_include(dirname(path), include) }),
+    list.try_map(input.includes, fn(include) {
+      read_include(dirname(path), include)
+    }),
   )
-  let instructions = string.join(list.append(parts, [body]), "\n\n")
+  let instructions = string.join(list.append(parts, [input.body]), "\n\n")
   use _ <- result.try(check(
     string.byte_size(instructions) <= 1_048_576,
     "composed persona exceeds 1048576 bytes",
@@ -90,13 +191,15 @@ pub fn load(
   Ok(ledger.Definition(
     id,
     1,
-    name,
-    description,
+    input.name,
+    input.description,
     workspace,
-    fields.model,
-    fields.effort,
+    input.model,
+    input.effort,
     path,
     instructions,
+    input.body,
+    input.includes,
     False,
   ))
 }
@@ -106,6 +209,12 @@ fn check(ok: Bool, message: String) -> Result(Nil, String) {
     True -> Ok(Nil)
     False -> Error(message)
   }
+}
+
+pub fn file_id(path: String) -> Result(String, String) {
+  let id = basename(path)
+  use _ <- result.try(check(valid_id(id), "invalid persona filename"))
+  Ok(id)
 }
 
 fn valid_id(id: String) -> Bool {
@@ -167,6 +276,7 @@ fn valid_model(model: Option(String)) -> Bool {
 }
 
 fn read_include(dir: String, path: String) -> Result(String, String) {
+  use _ <- result.try(validate_text(path, 4096))
   use _ <- result.try(check(
     !is_absolute(path),
     "includes must be relative paths",
@@ -175,7 +285,10 @@ fn read_include(dir: String, path: String) -> Result(String, String) {
     extension(path) == ".md",
     "includes must be .md files",
   ))
-  use data <- result.try(read_file(join_path(dir, path)))
+  use data <- result.try(
+    read_file(location.normalise_absolute_path(join_path(dir, path)))
+    |> result.map_error(fn(reason) { "include " <> path <> ": " <> reason }),
+  )
   let first = case string.split_once(data, "\n") {
     Ok(#(line, _)) -> line
     Error(_) -> data

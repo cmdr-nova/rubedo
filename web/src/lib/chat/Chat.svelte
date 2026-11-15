@@ -1715,8 +1715,11 @@
                 data-block={group.key}
               >
                 {#if group.plate}<span class="plate agent"
-                    >{session?.persona?.name ??
-                      (chatName.name.trim() || 'albedo')}</span
+                    >{group.speaker === 'albedo'
+                      ? chatName.name.trim() || 'albedo'
+                      : (group.speaker ??
+                        session?.persona?.name ??
+                        (chatName.name.trim() || 'albedo'))}</span
                   >{/if}
                 <Markdown
                   text={group.text}

@@ -612,10 +612,17 @@ fn publish_entry(
   session_state.State(message),
   List(#(String, active_output_store.OutputKind)),
 ) {
-  let claims = case entry.kind {
-    "assistant" if entry.parts != [] -> Some(active_output_store.Text)
-    "thinking" -> Some(active_output_store.Thinking)
-    _ -> None
+  let has_text =
+    list.any(entry.parts, fn(part) {
+      case part {
+        http_history.Text(_, _) -> True
+        _ -> False
+      }
+    })
+  let claims = case entry.kind, has_text {
+    "assistant", True -> Some(active_output_store.Text)
+    "thinking", _ -> Some(active_output_store.Thinking)
+    _, _ -> None
   }
   let group =
     list.find(live, fn(segment) { Some(segment.1) == claims })

@@ -71,6 +71,7 @@ export type Block =
       kind: 'assistant';
       key: string;
       text: string;
+      speaker?: string;
       plate: boolean;
       phase: HistoryEntry['phase'];
     }
@@ -1593,7 +1594,8 @@ export class Transcript {
         begun.add(entry.turn_id);
       }
       flushNotes(entry.position);
-      turn.last = Math.max(turn.last, at(entry));
+      const unownedIdleNote = entry.kind === 'note' && entry.turn_id === null;
+      if (!unownedIdleNote) turn.last = Math.max(turn.last, at(entry));
       switch (entry.kind) {
         case 'user': {
           const gap =
@@ -1631,12 +1633,17 @@ export class Transcript {
           speaker = 'you';
           break;
         }
-        case 'assistant':
+        case 'assistant': {
           if (!text.trim()) break;
+          const historicalSpeaker = jsonField(entry, 'speaker');
           blocks.push({
             kind: 'assistant',
             key: entry.id,
             text,
+            speaker:
+              typeof historicalSpeaker === 'string'
+                ? historicalSpeaker
+                : undefined,
             plate: speaker !== 'albedo',
             phase: entry.phase ?? null,
           });
@@ -1644,6 +1651,7 @@ export class Transcript {
           turn.answered = true;
           turn.text = text;
           break;
+        }
         case 'thinking':
           if (text.trim())
             blocks.push({

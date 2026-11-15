@@ -222,6 +222,11 @@ operation to an ACP session without a token and with another connection's token.
 Declare a new route before adding its guard, and give an `allowed` route the
 reason a reviewer needs.
 
+The daemon's
+[`session_history`](../apps/albedo/src/albedo/session/session_history.gleam)
+assigns live text only to assistant entries with text parts; speaker metadata
+must not make hidden provider records claim a streamed reply.
+
 ## MCP overlays
 
 The Go adapter forwards stdio and Streamable HTTP MCP servers on `session/new`,

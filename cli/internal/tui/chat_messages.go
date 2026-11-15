@@ -36,14 +36,23 @@ type ChatOlderLoadedMsg struct {
 type ChatNewSessionMsg struct{}
 
 type personaSelectedMsg struct {
-	ID  string
-	Gen int
+	ID         string
+	Gen        int
+	ForSession bool
+}
+
+type sessionPersonaUpdatedMsg struct {
+	Session   daemon.Session
+	Err       error
+	Gen       int
+	SessionID string
 }
 
 type personasLoadedMsg struct {
-	Err      error
-	Personas []daemon.Persona
-	Gen      int
+	Err        error
+	Personas   []daemon.Persona
+	Gen        int
+	ForSession bool
 }
 
 type ChatOpenModelPickerMsg struct{}

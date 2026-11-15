@@ -42,6 +42,7 @@ pub fn adapter() -> transfer.Adapter {
         transfer.Table("session_prompts", 1, transfer.session_scope),
         transfer.Table("session_side_questions", 1, transfer.session_scope),
         transfer.Table("session_creation", 1, transfer_sql.session_id_scope),
+        transfer.Table("session_personas", 1, transfer.session_scope),
         transfer.Table("session_selection", 1, transfer.session_scope),
         transfer.Table("session_visits", 1, transfer_sql.session_id_scope),
         transfer.Table("session_extensions", 1, transfer.session_scope),
@@ -156,6 +157,7 @@ pub fn adapter() -> transfer.Adapter {
 fn shifts() -> List(transfer.Shift) {
   [
     Shift("transcript", "seq", Transcript),
+    Shift("session_personas", "seq", Transcript),
     Shift("transcript", "produced_by", RowId("provider_requests")),
     Shift("transcript", "first_sent_by", RowId("provider_requests")),
     Shift("transcript_calls", "seq", Transcript),

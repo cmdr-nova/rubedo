@@ -65,6 +65,7 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
           None,
           None,
           None,
+          "albedo",
         ))
       case
         list.find(page.shell_commands, fn(c) {
@@ -150,6 +151,10 @@ fn project_row(
       Some(operations.DisplayJob) -> "scheduled"
       Some(operations.DisplayContinue) -> "continue"
       _ -> "user"
+    }
+    let parts = case kind {
+      "assistant" -> [Value("speaker", json.string(ownership.speaker)), ..parts]
+      _ -> parts
     }
     Entry(
       id <> suffix,

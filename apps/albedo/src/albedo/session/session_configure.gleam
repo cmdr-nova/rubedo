@@ -7,15 +7,19 @@ import albedo/composition/capability_catalog
 import albedo/composition/selection
 import albedo/history/conversation
 import albedo/kernel/base
+import albedo/model_loop/loop
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
 import albedo/runtime
 import albedo/runtime/catalog as session_catalog
 import albedo/session/session_configuration as config
+import albedo/session/session_extensions
 import albedo/session/session_history
 import albedo/session/session_provider
 import albedo/session/session_state
 import albedo/session/turn
+import albedo/storage/session_personas as session_persona
+import albedo_clock
 import albedo_model as types
 import albedo_sdk/context_limits
 import albedo_sdk/extension
@@ -24,6 +28,7 @@ import albedo_sdk/settings_store
 import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/dict
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -68,6 +73,12 @@ pub fn change(
         False -> Error(refusal.ConfigurationChanged)
       },
     )
+    use _ <- result.try(case patch.persona, patch.persona_snapshot {
+      Some(Some(id)), Some(selected) if id == selected.id -> Ok(Nil)
+      Some(None), None -> Ok(Nil)
+      None, _ -> Ok(Nil)
+      _, _ -> Error(refusal.PersonaNotFound)
+    })
     use candidate <- result.try(normalize_strategies(
       config.apply(current, patch),
       patch.selection.extensions,
@@ -100,10 +111,12 @@ pub fn change(
       || candidate.effort != current.effort
     let window_changed = candidate.context_window != current.context_window
     let selection_changed = candidate.selection != current.selection
+    let persona_changed = patch.persona != None
     use _ <- result.try(
       case
         {
           selection_changed
+          || persona_changed
           || {
             { model_changed || fast_changed || cyber_changed }
             && !is_switch(request)
@@ -235,6 +248,43 @@ pub fn change(
               choices,
               patch.pin_before,
               fn(db) {
+                use _ <- result.try(case patch.persona {
+                  None -> Ok(Nil)
+                  Some(_) -> {
+                    let identity = case patch.persona_snapshot {
+                      None ->
+                        "the default identity (SYSTEM.md / APPEND_SYSTEM.md)"
+                      Some(value) ->
+                        value.name
+                        <> " ("
+                        <> value.id
+                        <> "@"
+                        <> int.to_string(value.revision)
+                        <> ")"
+                    }
+                    let changed =
+                      transcript.note_row(
+                        "persona changed",
+                        "Persona switched to "
+                          <> identity
+                          <> ". Previous persona instructions no longer apply.",
+                      )
+                    use _ <- result.try(conversation.append_note_in(
+                      db,
+                      candidate.id,
+                      changed.0,
+                      changed.1,
+                      albedo_clock.system_ms(),
+                      candidate.provider_profile,
+                    ))
+                    use _ <- result.try(session_persona.switch_in(
+                      db,
+                      candidate.id,
+                      patch.persona_snapshot,
+                    ))
+                    conversation.reset_persona_prompt_in(db, candidate.id)
+                  }
+                })
                 case request {
                   SwitchModel(_, _, note, timestamp) ->
                     conversation.append_note_in(
@@ -327,6 +377,23 @@ pub fn change(
         [state.info.id, ..renumbered],
         False,
       )
+      let state = case request {
+        Conditional(_, patch) if patch.persona != None -> {
+          // The transaction released durable prompt pins; discard the old
+          // identity's in-memory history and provider cache before reloading.
+          let state =
+            session_state.State(
+              ..state,
+              history: None,
+              pin: loop.Unpinned,
+              prepared_head: None,
+              latest_usage: None,
+              context: session_state.unprepared(),
+            )
+          session_extensions.refresh_persona(state)
+        }
+        _ -> state
+      }
       let state = state |> session_state.invalidate(view.StaleSession, base)
       let state = case model_changed || context_changed {
         True ->
@@ -390,6 +457,9 @@ fn request_patch(
       pin_before: None,
       selection: config.SelectionPatch(None, None, None, None),
       catalog_revision: None,
+      persona: None,
+      apply_persona_defaults: False,
+      persona_snapshot: None,
     )
   let expected = config.Version(current.revision, current.family.revision)
   let busy = turn.running(state.activity) != None || state.booting != None

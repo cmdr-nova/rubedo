@@ -16,6 +16,58 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+func TestTUIChangesPersonaOnIdleSession(t *testing.T) {
+	providerRoute(t, echoReply)
+	t.Parallel()
+	driver := driveTUI(t, nil)
+	session := daemonSession(t, newSession(t, driver.App.Workspace))
+	driver = driveTUIWithConnection(t, &session, conn(t))
+	t.Cleanup(func() { driver.App.Chat.Close() })
+	source := filepath.Join(driver.App.Workspace, "reviewer.md")
+	if err := os.WriteFile(source, []byte("---\nname: Careful Reviewer\n---\nReview carefully."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := daemon.ImportPersona(t.Context(), conn(t), driver.App.Workspace, source, ""); err != nil {
+		t.Fatal(err)
+	}
+	driver.Dispatch(tui.ChatExecuteCommandMsg{Name: "/persona"})
+	if driver.App.State != tui.AppStatePersonaPicker || !strings.Contains(driver.View(), "Choose a persona for this session") {
+		t.Fatalf("picker did not open: %s", driver.View())
+	}
+	driver.Type("d")
+	if driver.App.PersonaPicker.SearchInput.Value() != "d" || !strings.Contains(driver.View(), "defaults: off") {
+		t.Fatalf("d should filter without enabling defaults: %s", driver.View())
+	}
+	driver.Send(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	driver.Send(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	if !strings.Contains(driver.View(), "defaults: on") {
+		t.Fatalf("ctrl+o did not enable defaults: %s", driver.View())
+	}
+	driver.Send(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	if !strings.Contains(driver.View(), "defaults: off") {
+		t.Fatalf("ctrl+o did not disable defaults: %s", driver.View())
+	}
+	driver.Type("Careful")
+	selected := driver.Send(driver.Key(tea.KeyEnter))
+	mutation := driver.Update(selected)
+	updated := driver.Send(mutation)
+	driver.Update(updated)
+	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession.PersonaName() != "Careful Reviewer" || !strings.Contains(driver.View(), "Careful Reviewer") {
+		t.Fatalf("session persona was not updated: %s", driver.View())
+	}
+	twin := filepath.Join(driver.App.Workspace, "other-reviewer.md")
+	if err := os.WriteFile(twin, []byte("---\nname: Careful Reviewer\n---\nA different persona with the same name."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := daemon.ImportPersona(t.Context(), conn(t), driver.App.Workspace, twin, ""); err != nil {
+		t.Fatal(err)
+	}
+	driver.Dispatch(tui.ChatExecuteCommandMsg{Name: "/persona"})
+	if strings.Count(driver.View(), "· current") != 1 {
+		t.Fatalf("current persona must match its ID, not its display name:\n%s", driver.View())
+	}
+}
+
 func TestTUIPersonaPickerWaitsForItsCurrentCatalog(t *testing.T) {
 	providerRoute(t, echoReply)
 	t.Parallel()

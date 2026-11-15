@@ -9,6 +9,10 @@ pub fn adapter() -> transfer.Adapter {
       "local catalog selection; transferred sessions carry self-contained persona snapshots",
     ),
     Excluded(
+      "persona_file_baselines",
+      "local file-import provenance; not part of a moved session snapshot",
+    ),
+    Excluded(
       "persona_definitions",
       "local catalog revisions; transferred sessions preserve their pinned snapshots without importing colliding catalog identities",
     ),

@@ -131,7 +131,7 @@ func (r TranscriptRenderer) nameplate(entry HistoryEntry, flags DisplayFlags, be
 		meta = append(meta, "editing")
 	}
 	label := strings.ToLower(who)
-	if entry.Kind == EntryAssistant && flags.AssistantName != "" {
+	if entry.Kind == EntryAssistant && (entry.Speaker == "" || entry.Speaker == "albedo") && flags.AssistantName != "" {
 		label = flags.AssistantName
 	}
 	plate := markChrome + style.Render(label)

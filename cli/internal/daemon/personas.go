@@ -70,3 +70,47 @@ func ArchivePersona(ctx context.Context, conn *Connection, workspace, id, etag s
 	op := operation{Name: "archive persona", Method: http.MethodDelete, Path: personaItemPath(workspace, id), Headers: headers, Policy: noRecovery}
 	return executeMutation(ctx, conn, op, []int{http.StatusNoContent}, func(_ []byte, _ int) error { return nil })
 }
+
+type PersonaReloadResult protocol.PersonaReloadResult
+
+func ReloadPersonas(ctx context.Context, conn *Connection, workspace string) (PersonaReloadResult, error) {
+	var result protocol.PersonaReloadResult
+	op := operation{Name: "reload persona files", Method: http.MethodPost, Path: "/extensions/personas/reload", Body: protocol.PersonaReloadRequest{Workspace: workspace}, Policy: noRecovery, Timeout: completedActionTimeout}
+	err := executeMutation(ctx, conn, op, []int{http.StatusOK}, func(data []byte, _ int) error { return decodeRequired(data, &result) })
+	return PersonaReloadResult(result), err
+}
+
+func (r PersonaReloadResult) Message() string {
+	var message strings.Builder
+	fmt.Fprintf(&message, "Personas: %d imported, %d unchanged, %d conflicts, %d errors.", len(r.Imported), len(r.Unchanged), len(r.Conflicts), len(r.Errors))
+	for _, conflict := range r.Conflicts {
+		scope := conflict.Workspace
+		if scope == "" {
+			scope = "global"
+		}
+		fmt.Fprintf(&message, "\n%s/%s: %s", scope, conflict.ID, conflict.Message)
+	}
+	for _, failure := range r.Errors {
+		fmt.Fprintf(&message, "\n%s: %s", failure.Path, failure.Message)
+	}
+	return message.String()
+}
+
+func SelectSessionPersona(ctx context.Context, conn *Connection, session Session, id string, applyDefaults bool) (Session, error) {
+	var selected any
+	if id != "" {
+		selected = id
+	}
+	saved, err := patchSession(ctx, conn, session.ID, session.ETag, map[string]any{"persona": selected, "apply_persona_defaults": applyDefaults})
+	if err != nil {
+		return Session{}, err
+	}
+	session.wire.ConfigurationResource = protocol.SessionConfigurationResource{URL: session.wire.ConfigurationResource.URL, ETag: saved.ETag, Value: saved.Value}
+	session.wire.Persona = saved.Value.Persona
+	session.wire.ProviderProfile = saved.Value.ProviderProfile
+	session.wire.Model = saved.Value.Model
+	session.wire.Effort = saved.Value.Effort
+	session.wire.Fast = saved.Value.Fast
+	session.wire.CyberAccess = saved.Value.CyberAccess
+	return sessionValue(session.wire), nil
+}

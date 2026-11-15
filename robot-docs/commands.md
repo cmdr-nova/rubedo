@@ -80,6 +80,19 @@ recover an uncertain admission, and wait for the domain result. Generic command
 execution must not treat its 202 admission receipt as completed work. See
 [compaction receipts](operations.md#compaction-receipts).
 
+`/reload personas` imports changed conventional persona files through the
+personas extension service, without reloading a session or changing its selected
+revision. The session reload resource delegates this target to the enabled
+extension, rather than importing its implementation into the daemon. The native
+CLI also exposes `albedo personas reload` (or `--global` for personal files
+only).
+
+The TUI's `/persona` opens an idle-session picker. The noninteractive equivalent
+is `albedo personas select <session> <persona>`; `--clear` restores standard
+instructions, and `--apply-defaults` explicitly applies available persona model
+and effort defaults. The normal selection preserves both settings. Catalogue
+editing and the composed preview live in the web persona settings panel.
+
 Title inference and `/retitle` are described under
 [generated titles](sessions.md#generated-titles).
 

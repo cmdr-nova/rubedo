@@ -13,7 +13,7 @@ pub fn extension() -> extension.Extension {
     [
       extension.TransferPlugin(transfer.adapter()),
       extension.PersonaCatalogPlugin(ledger.reader),
-      extension.ServicePlugin(http_service.json(16_384, service.dispatch)),
+      extension.ServicePlugin(http_service.json(1_200_000, service.dispatch)),
     ],
     extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,

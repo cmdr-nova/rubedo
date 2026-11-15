@@ -2746,17 +2746,23 @@ type PendingInput struct {
 
 // PersonaDefinition defines model for PersonaDefinition.
 type PersonaDefinition struct {
-	Archived    bool    `json:"archived"`
+	Archived bool `json:"archived"`
+
+	// Body Authored Markdown before composition. Omitted when identical to instructions; clients use instructions as the lossless fallback.
+	Body        *string `json:"body,omitempty"`
 	Description string  `json:"description"`
 	Effort      *string `json:"effort" nullable:"true"`
 
 	// ID Persona filename without the .md suffix.
-	ID           PersonaID `json:"id"`
-	Instructions string    `json:"instructions"`
-	Model        *string   `json:"model" nullable:"true"`
-	Name         string    `json:"name"`
-	Revision     int64     `json:"revision"`
-	Source       string    `json:"source"`
+	ID PersonaID `json:"id"`
+
+	// Includes Ordered relative Markdown includes, resolved at save/import time.
+	Includes     []string `json:"includes"`
+	Instructions string   `json:"instructions"`
+	Model        *string  `json:"model" nullable:"true"`
+	Name         string   `json:"name"`
+	Revision     int64    `json:"revision"`
+	Source       string   `json:"source"`
 
 	// Workspace Exact workspace scope, or the empty string for global definitions.
 	Workspace PersonaWorkspace `json:"workspace"`
@@ -2802,8 +2808,59 @@ type PersonaPage struct {
 	Items []PersonaMetadata `json:"items"`
 }
 
+// PersonaPreview defines model for PersonaPreview.
+type PersonaPreview struct {
+	Instructions string `json:"instructions"`
+}
+
+// PersonaReloadConflict defines model for PersonaReloadConflict.
+type PersonaReloadConflict struct {
+	// ID Persona filename without the .md suffix.
+	ID      PersonaID `json:"id"`
+	Message string    `json:"message"`
+
+	// Workspace Exact workspace scope, or the empty string for global definitions.
+	Workspace PersonaWorkspace `json:"workspace"`
+}
+
+// PersonaReloadError defines model for PersonaReloadError.
+type PersonaReloadError struct {
+	Message string `json:"message"`
+	Path    string `json:"path"`
+}
+
+// PersonaReloadRequest defines model for PersonaReloadRequest.
+type PersonaReloadRequest struct {
+	// Workspace Exact workspace scope, or the empty string for global definitions.
+	Workspace PersonaWorkspace `json:"workspace"`
+}
+
+// PersonaReloadResult defines model for PersonaReloadResult.
+type PersonaReloadResult struct {
+	Conflicts []PersonaReloadConflict `json:"conflicts"`
+	Errors    []PersonaReloadError    `json:"errors"`
+	Imported  []PersonaMetadata       `json:"imported"`
+	Unchanged []string                `json:"unchanged"`
+}
+
 // PersonaWorkspace Exact workspace scope, or the empty string for global definitions.
 type PersonaWorkspace = string
+
+// PersonaWrite defines model for PersonaWrite.
+type PersonaWrite struct {
+	// Body Authored Markdown before includes are composed.
+	Body        string  `json:"body"`
+	Description string  `json:"description"`
+	Effort      *string `json:"effort" nullable:"true"`
+
+	// Includes Ordered relative Markdown includes, resolved at save/import time.
+	Includes []string `json:"includes"`
+	Model    *string  `json:"model" nullable:"true"`
+	Name     string   `json:"name"`
+
+	// Workspace Exact workspace scope, or the empty string for global definitions.
+	Workspace PersonaWorkspace `json:"workspace"`
+}
 
 // PhotonStatus defines model for PhotonStatus.
 type PhotonStatus struct {
@@ -3858,6 +3915,9 @@ type SessionPage struct {
 //
 // Examples: {"catalog_revision":"discovery-1","selection":{"extensions":{"browser":null},"skills":{"candidate-1":false}}}
 type SessionPatch struct {
+	// ApplyPersonaDefaults Apply available model and effort defaults from the selected persona. Otherwise keep current choices. Explicit model/effort patch fields win. Requires a selected persona.
+	ApplyPersonaDefaults PatchField[bool] `json:"apply_persona_defaults,omitempty"`
+
 	// CatalogRevision Opaque identity. Never infer a resource type or route from its contents.
 	CatalogRevision PatchField[ID] `json:"catalog_revision,omitempty"`
 
@@ -3874,9 +3934,12 @@ type SessionPatch struct {
 	Fast PatchField[bool] `json:"fast,omitempty"`
 
 	// Model Opaque identity. Never infer a resource type or route from its contents.
-	Model       PatchField[ID]              `json:"model,omitempty"`
-	Name        NullablePatchField[string]  `json:"name,omitempty" nullable:"true"`
-	Preferences PatchField[PreferencePatch] `json:"preferences,omitempty"`
+	Model PatchField[ID]             `json:"model,omitempty"`
+	Name  NullablePatchField[string] `json:"name,omitempty" nullable:"true"`
+
+	// Persona Explicit idle-session persona selection. Omit to preserve current snapshot; null restores legacy prompts. Selecting the same ID refreshes to the current revision. History and historical snapshots remain unchanged.
+	Persona     NullablePatchField[PersonaID] `json:"persona,omitempty" nullable:"true"`
+	Preferences PatchField[PreferencePatch]   `json:"preferences,omitempty"`
 
 	// ProviderProfile Opaque identity. Never infer a resource type or route from its contents.
 	ProviderProfile PatchField[ID] `json:"provider_profile,omitempty"`
@@ -5229,9 +5292,20 @@ type GetPersonaParams struct {
 	Workspace PersonaWorkspace `form:"workspace" json:"workspace"`
 }
 
+// SavePersonaParams defines parameters for SavePersona.
+type SavePersonaParams struct {
+	IfMatch     *ETag   `json:"If-Match,omitempty"`
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
 // ExportPersonaParams defines parameters for ExportPersona.
 type ExportPersonaParams struct {
 	Workspace PersonaWorkspace `form:"workspace" json:"workspace"`
+}
+
+// PreviewPersonaParams defines parameters for PreviewPersona.
+type PreviewPersonaParams struct {
+	IfMatch *ETag `json:"If-Match,omitempty"`
 }
 
 // ReadJobOutputParams defines parameters for ReadJobOutput.
@@ -5845,6 +5919,15 @@ type PatchPaperclipsApplicationMergePatchPlusJSONRequestBody = PaperclipPatch
 
 // ImportPersonaJSONRequestBody defines body for ImportPersona for application/json ContentType.
 type ImportPersonaJSONRequestBody = PersonaImport
+
+// SavePersonaJSONRequestBody defines body for SavePersona for application/json ContentType.
+type SavePersonaJSONRequestBody = PersonaWrite
+
+// PreviewPersonaJSONRequestBody defines body for PreviewPersona for application/json ContentType.
+type PreviewPersonaJSONRequestBody = PersonaWrite
+
+// ReloadPersonasJSONRequestBody defines body for ReloadPersonas for application/json ContentType.
+type ReloadPersonasJSONRequestBody = PersonaReloadRequest
 
 // CreateProxyCompletionJSONRequestBody defines body for CreateProxyCompletion for application/json ContentType.
 type CreateProxyCompletionJSONRequestBody = ProxyCompletionRequest
@@ -6621,10 +6704,60 @@ type ClientInterface interface {
 	// Corresponds with GET /extensions/personas/items/{persona_id} (the `GetPersona` operationId).
 	GetPersona(ctx context.Context, personaID PersonaID, params *GetPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SavePersonaWithBody Create or edit a catalog persona without writing source files
+	//
+	// Create requires If-None-Match: *. Replace requires the inspected If-Match. Includes resolve relative to the existing source or conventional filename. Editing does not change existing session snapshots or overwrite files.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /extensions/personas/items/{persona_id} (the `SavePersona` operationId).
+	SavePersonaWithBody(ctx context.Context, personaID PersonaID, params *SavePersonaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SavePersona Create or edit a catalog persona without writing source files
+	//
+	// Create requires If-None-Match: *. Replace requires the inspected If-Match. Includes resolve relative to the existing source or conventional filename. Editing does not change existing session snapshots or overwrite files.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /extensions/personas/items/{persona_id} (the `SavePersona` operationId).
+	SavePersona(ctx context.Context, personaID PersonaID, params *SavePersonaParams, body SavePersonaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ExportPersona Export a standalone persona Markdown file
 	//
 	// Corresponds with GET /extensions/personas/items/{persona_id}/export (the `ExportPersona` operationId).
 	ExportPersona(ctx context.Context, personaID PersonaID, params *ExportPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewPersonaWithBody Resolve an unsaved persona draft without changing the catalog
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/personas/items/{persona_id}/preview (the `PreviewPersona` operationId).
+	PreviewPersonaWithBody(ctx context.Context, personaID PersonaID, params *PreviewPersonaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewPersona Resolve an unsaved persona draft without changing the catalog
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/personas/items/{persona_id}/preview (the `PreviewPersona` operationId).
+	PreviewPersona(ctx context.Context, personaID PersonaID, params *PreviewPersonaParams, body PreviewPersonaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReloadPersonasWithBody Import changed conventional persona files without overwriting catalog edits
+	//
+	// Explicit scan of daemon-home/personas and workspace/.albedo/personas, including changed instruction blocks. Invalid files retain last good revisions; diverged catalog heads report conflicts; deleted files do not archive; existing sessions stay pinned.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/personas/reload (the `ReloadPersonas` operationId).
+	ReloadPersonasWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReloadPersonas Import changed conventional persona files without overwriting catalog edits
+	//
+	// Explicit scan of daemon-home/personas and workspace/.albedo/personas, including changed instruction blocks. Invalid files retain last good revisions; diverged catalog heads report conflicts; deleted files do not archive; existing sessions stay pinned.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/personas/reload (the `ReloadPersonas` operationId).
+	ReloadPersonas(ctx context.Context, body ReloadPersonasJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPhotonStatus Read the local iMessage pairing and transport readiness
 	//
@@ -9279,11 +9412,121 @@ func (c *Client) GetPersona(ctx context.Context, personaID PersonaID, params *Ge
 	return c.Client.Do(req)
 }
 
+// SavePersonaWithBody Create or edit a catalog persona without writing source files
+//
+// Create requires If-None-Match: *. Replace requires the inspected If-Match. Includes resolve relative to the existing source or conventional filename. Editing does not change existing session snapshots or overwrite files.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /extensions/personas/items/{persona_id} (the `SavePersona` operationId).
+func (c *Client) SavePersonaWithBody(ctx context.Context, personaID PersonaID, params *SavePersonaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSavePersonaRequestWithBody(c.Server, personaID, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SavePersona Create or edit a catalog persona without writing source files
+//
+// Create requires If-None-Match: *. Replace requires the inspected If-Match. Includes resolve relative to the existing source or conventional filename. Editing does not change existing session snapshots or overwrite files.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /extensions/personas/items/{persona_id} (the `SavePersona` operationId).
+func (c *Client) SavePersona(ctx context.Context, personaID PersonaID, params *SavePersonaParams, body SavePersonaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSavePersonaRequest(c.Server, personaID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ExportPersona Export a standalone persona Markdown file
 //
 // Corresponds with GET /extensions/personas/items/{persona_id}/export (the `ExportPersona` operationId).
 func (c *Client) ExportPersona(ctx context.Context, personaID PersonaID, params *ExportPersonaParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportPersonaRequest(c.Server, personaID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewPersonaWithBody Resolve an unsaved persona draft without changing the catalog
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/personas/items/{persona_id}/preview (the `PreviewPersona` operationId).
+func (c *Client) PreviewPersonaWithBody(ctx context.Context, personaID PersonaID, params *PreviewPersonaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewPersonaRequestWithBody(c.Server, personaID, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewPersona Resolve an unsaved persona draft without changing the catalog
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/personas/items/{persona_id}/preview (the `PreviewPersona` operationId).
+func (c *Client) PreviewPersona(ctx context.Context, personaID PersonaID, params *PreviewPersonaParams, body PreviewPersonaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewPersonaRequest(c.Server, personaID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReloadPersonasWithBody Import changed conventional persona files without overwriting catalog edits
+//
+// Explicit scan of daemon-home/personas and workspace/.albedo/personas, including changed instruction blocks. Invalid files retain last good revisions; diverged catalog heads report conflicts; deleted files do not archive; existing sessions stay pinned.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/personas/reload (the `ReloadPersonas` operationId).
+func (c *Client) ReloadPersonasWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReloadPersonasRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReloadPersonas Import changed conventional persona files without overwriting catalog edits
+//
+// Explicit scan of daemon-home/personas and workspace/.albedo/personas, including changed instruction blocks. Invalid files retain last good revisions; diverged catalog heads report conflicts; deleted files do not archive; existing sessions stay pinned.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/personas/reload (the `ReloadPersonas` operationId).
+func (c *Client) ReloadPersonas(ctx context.Context, body ReloadPersonasJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReloadPersonasRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -14953,6 +15196,79 @@ func NewGetPersonaRequest(server string, personaID PersonaID, params *GetPersona
 	return req, nil
 }
 
+// NewSavePersonaRequest calls the generic SavePersona builder with application/json body
+func NewSavePersonaRequest(server string, personaID PersonaID, params *SavePersonaParams, body SavePersonaJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSavePersonaRequestWithBody(server, personaID, params, "application/json", bodyReader)
+}
+
+// NewSavePersonaRequestWithBody constructs an http.Request for the SavePersona method, with any body, and a specified content type
+func NewSavePersonaRequestWithBody(server string, personaID PersonaID, params *SavePersonaParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "persona_id", personaID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/items/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", *params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+		if params.IfNoneMatch != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewExportPersonaRequest constructs an http.Request for the ExportPersona method
 func NewExportPersonaRequest(server string, personaID PersonaID, params *ExportPersonaParams) (*http.Request, error) {
 	var err error
@@ -15006,6 +15322,108 @@ func NewExportPersonaRequest(server string, personaID PersonaID, params *ExportP
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewPreviewPersonaRequest calls the generic PreviewPersona builder with application/json body
+func NewPreviewPersonaRequest(server string, personaID PersonaID, params *PreviewPersonaParams, body PreviewPersonaJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewPersonaRequestWithBody(server, personaID, params, "application/json", bodyReader)
+}
+
+// NewPreviewPersonaRequestWithBody constructs an http.Request for the PreviewPersona method, with any body, and a specified content type
+func NewPreviewPersonaRequestWithBody(server string, personaID PersonaID, params *PreviewPersonaParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "persona_id", personaID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/items/%s/preview", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", *params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewReloadPersonasRequest calls the generic ReloadPersonas builder with application/json body
+func NewReloadPersonasRequest(server string, body ReloadPersonasJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReloadPersonasRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewReloadPersonasRequestWithBody constructs an http.Request for the ReloadPersonas method, with any body, and a specified content type
+func NewReloadPersonasRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/personas/reload")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

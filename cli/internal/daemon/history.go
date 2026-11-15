@@ -179,6 +179,10 @@ func historyEntryEvent(entry historyEntry) (StreamEvent, error) {
 				if err := json.Unmarshal(part.Value, &event.Origin); err != nil {
 					return StreamEvent{}, fieldError("history origin")
 				}
+			case "speaker":
+				if err := json.Unmarshal(part.Value, &event.Speaker); err != nil {
+					return StreamEvent{}, fieldError("history speaker")
+				}
 			case "skill":
 				var load SkillLoad
 				if json.Unmarshal(part.Value, &load) == nil && load.Name != "" {

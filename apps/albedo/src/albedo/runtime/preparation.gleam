@@ -13,7 +13,7 @@ import albedo/runtime/kernels
 import albedo/runtime/observation
 import albedo/runtime/state as runtime_state
 import albedo/session/command_state
-import albedo/session/session_persona
+import albedo/storage/session_personas as session_persona
 import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree

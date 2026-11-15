@@ -2,6 +2,7 @@
 import albedo/generated/sql/history/conversation_sql
 import albedo/generated/sql/session/session_configuration_sql
 import albedo/generated/sql/storage/migrations/conversation_columns_sql
+import albedo/generated/sql/storage/session_personas_sql
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session/family
@@ -390,6 +391,7 @@ pub fn peer_creation_rolls_back_when_origin_is_refused_test() -> Nil {
     store.writing(ledger, fn(db) {
       use _ <- result.try(conversation_sql.create_sessions_and_transcript(db:))
       use _ <- result.try(conversation_columns_sql.upgrade_sessions(db:))
+      use _ <- result.try(session_personas_sql.initialise_schema(db:))
       session_configuration_sql.upgrade_sessions(db:)
     })
   let caller = session("starter")

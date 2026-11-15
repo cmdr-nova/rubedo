@@ -26,6 +26,7 @@
   import { settingsNav } from './settingsNav.svelte';
   import ExtensionsView from './views/ExtensionsView.svelte';
   import PersonasSettings from './settings/PersonasSettings.svelte';
+  import PersonaSessionSwitch from './settings/PersonaSessionSwitch.svelte';
   import { sessions } from './sessions.svelte';
 
   let {
@@ -183,6 +184,9 @@
   let switchSaving = $state(false);
   /** The session whose own extension choices the extensions tab shows too; none shows the global defaults alone. */
   let extensionsSession = $state('');
+  let personaSession = $state('');
+  let personaCatalogGeneration = $state(0);
+  const personaPickedSession = $derived(sessions.byId.get(personaSession));
   const pickedSession = $derived(
     sessions.byId.has(extensionsSession) ? extensionsSession : undefined,
   );
@@ -473,7 +477,28 @@
       {/if}
       {#if visited.includes('personas')}
         <section hidden={selected !== 'personas'} aria-label="Personas">
-          <PersonasSettings />
+          <PersonasSettings
+            oncatalogchange={() => personaCatalogGeneration++}
+          />
+          <label class="session-pick">
+            <span>switch persona in session</span>
+            <select bind:value={personaSession}>
+              <option value="">choose a session…</option>
+              {#each sessions.list as session (session.id)}
+                <option value={session.id}
+                  >{session.name || 'untitled session'}</option
+                >
+              {/each}
+            </select>
+          </label>
+          {#if personaPickedSession}
+            {#key personaPickedSession.id}
+              <PersonaSessionSwitch
+                session={personaPickedSession}
+                catalogGeneration={personaCatalogGeneration}
+              />
+            {/key}
+          {/if}
         </section>
       {/if}
       {#if visited.includes('accounts')}

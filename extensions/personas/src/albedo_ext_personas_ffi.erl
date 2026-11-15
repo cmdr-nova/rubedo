@@ -1,6 +1,14 @@
 -module(albedo_ext_personas_ffi).
 -export([
-    read_file/1, parse_yaml/1, absolute/1, path_type/1, extension/1, basename/1, dirname/1, join/2
+    read_file/1,
+    parse_yaml/1,
+    absolute/1,
+    path_type/1,
+    extension/1,
+    basename/1,
+    dirname/1,
+    join/2,
+    list_directory/1
 ]).
 -include_lib("kernel/include/file.hrl").
 
@@ -30,6 +38,14 @@ extension(Path) -> filename:extension(Path).
 basename(Path) -> filename:basename(Path, <<".md">>).
 dirname(Path) -> filename:dirname(Path).
 join(Dir, Path) -> filename:join(Dir, Path).
+
+%% No Gleam filesystem API exposes directory listing with native error reasons.
+list_directory(Dir) ->
+    case file:list_dir(Dir) of
+        {ok, Names} -> {ok, [unicode:characters_to_binary(Name) || Name <- Names]};
+        {error, enoent} -> {ok, []};
+        {error, Reason} -> {error, unicode:characters_to_binary(file:format_error(Reason))}
+    end.
 
 ensure(true, _) -> ok;
 ensure(false, Reason) -> throw({invalid, unicode:characters_to_binary(Reason)}).

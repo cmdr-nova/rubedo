@@ -10,6 +10,7 @@ import albedo/generated/sql/session/session_configuration_sql
 import albedo/generated/sql/storage/images_sql
 import albedo/generated/sql/storage/operations_sql
 import albedo/generated/sql/storage/requests_sql
+import albedo/generated/sql/storage/session_personas_sql
 import albedo/generated/sql/usage/usage_hours_sql
 import albedo/history/tool_results
 import albedo/kernel/cell_storage
@@ -18,13 +19,13 @@ import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/session/session_configuration
 import albedo/session/session_lookup
-import albedo/session/session_persona
 import albedo/session/session_workspace
 import albedo/storage/images
 import albedo/storage/mail
 import albedo/storage/migrations/conversation_columns
 import albedo/storage/operations
 import albedo/storage/requests
+import albedo/storage/session_personas as session_persona
 import albedo/storage/session_rows
 import albedo/storage/transcript_rows
 import albedo/usage/cache_fade
@@ -489,6 +490,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(conversation_sql.create_history_metadata(db:))
         use _ <- result.try(operations.recover_compactions_in(db))
         use _ <- result.try(conversation_columns.apply(db))
+        use _ <- result.try(session_personas_sql.initialise_schema(db:))
         use _ <- result.try(conversation_sql.index_transcript_uploads(db:))
         use _ <- result.try(session_configuration.initialise_in(db))
         use _ <- result.try(session_workspace.initialise_in(db))
@@ -1081,6 +1083,7 @@ fn delete_in(
     ),
     #("session_profiles", conversation_sql.delete_session_session_profiles),
     #("session_prompts", conversation_sql.delete_session_session_prompts),
+    #("session_personas", session_personas_sql.delete_for_session),
     #(
       "session_side_questions",
       conversation_sql.delete_session_session_side_questions,
@@ -1149,8 +1152,7 @@ pub fn create(store: store.Store, info: Info) -> Result(Nil, String) {
   store.query(store, create_in(_, info))
 }
 
-/// Make the peer and its origin visible together before its task is posted.
-/// A peer's ownership, persona and session row become visible together.
+/// Make the peer, its origin, and its persona visible before its task is posted.
 pub fn create_peer(
   ledger: store.Store,
   info: Info,
@@ -1676,6 +1678,7 @@ pub type TranscriptOwnership {
     image_fit: Option(transcript.ImageFit),
     letter: Option(mail_value.Letter),
     kind: Option(transcript.Kind),
+    speaker: String,
   )
 }
 
@@ -1858,39 +1861,48 @@ fn range_entries(
 ) -> Result(List(#(SourceRow, TranscriptOwnership)), String) {
   let session = range.snapshot.session
   let upper = range.snapshot.upper
-  let rows = case range.direction {
+  use rows <- result.try(case range.direction {
     Before(boundary) ->
       range_entries_sql.before(db:, session:, upper:, boundary:, page_size:)
     After(boundary) ->
       range_entries_sql.after(db:, session:, upper:, boundary:, page_size:)
-  }
-  result.map(
-    rows,
-    list.map(_, fn(row) {
-      let source =
-        codec.stored_source(
-          seq: row.seq,
-          payload: row.payload,
-          timestamp: row.timestamp,
-          provider: row.provider,
-          thought_ms: row.thought_ms,
-          phase: row.phase,
-          stamped: row.stamped,
-        )
-      #(
-        source,
-        TranscriptOwnership(
-          row.seq,
-          row.turn_id,
-          row.input_id,
-          option.map(row.display, operations.decode_display),
-          codec.unpack_fit(row.payload, read) |> option.from_result,
-          None,
-          parse_saved_kind(row.row_kind),
-        ),
+  })
+  list.try_map(rows, fn(row) {
+    use speaker <- result.try(history_speaker(row.speaker_metadata))
+    let source =
+      codec.stored_source(
+        seq: row.seq,
+        payload: row.payload,
+        timestamp: row.timestamp,
+        provider: row.provider,
+        thought_ms: row.thought_ms,
+        phase: row.phase,
+        stamped: row.stamped,
       )
-    }),
-  )
+    Ok(#(
+      source,
+      TranscriptOwnership(
+        row.seq,
+        row.turn_id,
+        row.input_id,
+        option.map(row.display, operations.decode_display),
+        codec.unpack_fit(row.payload, read) |> option.from_result,
+        None,
+        parse_saved_kind(row.row_kind),
+        speaker,
+      ),
+    ))
+  })
+}
+
+fn history_speaker(metadata: Option(String)) -> Result(String, String) {
+  case metadata {
+    None -> Ok("albedo")
+    Some(raw) ->
+      json.parse(raw, personas.metadata_decoder())
+      |> result.map(fn(value) { value.name })
+      |> result.replace_error("invalid historical persona metadata")
+  }
 }
 
 /// Read the visible text attributable to a human submission or assistant
@@ -2985,6 +2997,23 @@ pub fn load_spend(
   id: String,
 ) -> Result(Option(types.Cost), String) {
   store.snapshot(store, requests.read_spend(_, id, "session not found"))
+}
+
+/// An identity switch cannot keep an old system prompt or its cache accounting.
+pub fn reset_persona_prompt_in(
+  db: sqlight.Connection,
+  id: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(conversation_sql.delete_session_session_prompts(
+    db:,
+    session: id,
+  ))
+  use _ <- result.try(conversation_sql.save_prepared_head(
+    db:,
+    prepared_head: None,
+    id:,
+  ))
+  conversation_sql.clear_usage(db:, id:)
 }
 
 pub fn clear_usage(store: store.Store, id: String) -> Result(Nil, String) {

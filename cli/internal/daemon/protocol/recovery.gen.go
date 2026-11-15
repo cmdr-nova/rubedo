@@ -107,10 +107,16 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "getPersona":
 		return RecoveryPolicy("safe-read")
+	case "savePersona":
+		return RecoveryPolicy("refresh-before-edit")
 	case "deletePersona":
 		return RecoveryPolicy("refresh-before-edit")
 	case "exportPersona":
 		return RecoveryPolicy("safe-read")
+	case "previewPersona":
+		return RecoveryPolicy("safe-read")
+	case "reloadPersonas":
+		return RecoveryPolicy("no-automatic-replay")
 	case "getPhotonStatus":
 		return RecoveryPolicy("safe-read")
 	case "createProxyCompletion":

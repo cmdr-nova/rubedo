@@ -44,6 +44,7 @@ packages = [
 ]
 
 [requirements]
+albedo_bytes = { path = "../../packages/albedo_bytes" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 albedo_web = { path = "../../packages/albedo_web" }

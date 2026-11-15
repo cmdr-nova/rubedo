@@ -149,6 +149,12 @@ function entry(kind, position, seconds, turn = 'model-one', content = []) {
 function message(kind, position, seconds, text, turn = 'model-one') {
   return entry(kind, position, seconds, turn, [{ kind: 'text', text }]);
 }
+function spokenMessage(position, seconds, text, speaker) {
+  return entry('assistant', position, seconds, 'model-one', [
+    { kind: 'text', text },
+    { kind: 'json', field: 'speaker', value: speaker },
+  ]);
+}
 function shell(position, seconds, id = `shell-${position}`) {
   return entry('shell_command', position, seconds, null, [
     {
@@ -318,6 +324,41 @@ test('collapsed traces fold prose once work follows it, and keep the newest pros
     ['user', 'work', 'assistant', 'end'],
   );
   assert.equal(transcript.groups[2].text, 'done');
+});
+
+test('an unowned idle note does not extend the preceding turn duration', () => {
+  const transcript = new Transcript('session');
+  transcript.entries = [
+    message('user', 1, 1, 'hello', 'model-one'),
+    message('assistant', 2, 2, 'answer', 'model-one'),
+    message('note', 3, 1000, 'Persona changed', null),
+    message('user', 4, 2000, 'next', 'model-two'),
+  ];
+
+  const end = transcript.blocks.find((block) => block.kind === 'end');
+  assert.equal(end.elapsedMs, 1000);
+  assert.ok(
+    transcript.blocks.some(
+      (block) => block.kind === 'note' && block.text === 'Persona changed',
+    ),
+  );
+});
+
+test('history assistant labels retain the persona snapshot that spoke', () => {
+  const transcript = new Transcript('session');
+  transcript.entries = [
+    message('user', 1, 1, 'hello'),
+    spokenMessage(2, 2, 'first answer', 'old persona'),
+    message('user', 3, 3, 'again'),
+    spokenMessage(4, 4, 'second answer', 'new persona'),
+  ];
+
+  assert.deepEqual(
+    transcript.blocks
+      .filter((block) => block.kind === 'assistant')
+      .map((block) => block.speaker),
+    ['old persona', 'new persona'],
+  );
 });
 
 test('collapsed traces follow the daemon labels over position', () => {

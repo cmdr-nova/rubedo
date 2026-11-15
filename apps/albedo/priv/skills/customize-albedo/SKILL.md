@@ -1,18 +1,19 @@
 ---
 name: customize-albedo
-description: Change Albedo through skills, instruction files, MCP servers, or extension settings. Use when creating a skill, teaching a convention, connecting a tool server, enabling a feature, or deciding where custom guidance belongs.
+description: Change Albedo through personas, skills, instruction files, MCP servers, or extension settings. Use when creating or editing an assistant persona, creating a skill, teaching a convention, connecting a tool server, enabling a feature, or deciding where custom guidance belongs.
 ---
 
 # Customize Albedo
 
 Choose the smallest mechanism that fits:
 
-| Need                         | Mechanism                 |
-| ---------------------------- | ------------------------- |
-| Workflow or domain knowledge | Skill                     |
-| Recurring project convention | Instruction file          |
-| External tools               | MCP server through `/mcp` |
-| Built-in features            | `/extensions`             |
+| Need                                     | Mechanism                 |
+| ---------------------------------------- | ------------------------- |
+| Reusable assistant identity and defaults | Persona                   |
+| Workflow or domain knowledge             | Skill                     |
+| Recurring project convention             | Instruction file          |
+| External tools                           | MCP server through `/mcp` |
+| Built-in features                        | `/extensions`             |
 
 ## Skills and instructions
 
@@ -33,14 +34,39 @@ frontmatter, adding supporting resources, or changing `SYSTEM.md` or
 append file when the user does not want a replacement. Prompt-file precedence
 differs from skill-directory precedence.
 
+## Personas
+
+Use a persona for reusable assistant identity, behavior, and optional model or
+reasoning defaults. Keep workflows in skills and project conventions in
+`AGENTS.md`: a selected persona retains harness/tools and technical conventions,
+but replaces legacy `SYSTEM.md` and `APPEND_SYSTEM.md` prompts.
+
+Author `.albedo/personas/<slug>.md` in a project or
+`~/.albedo/personas/<slug>.md` for personal use (a custom daemon home uses its
+`personas/` directory). The filename is the identifier; do not add `id`
+frontmatter. Ordered `includes` compose plain Markdown blocks before the body.
+Read [persona authoring](references/customization.md#personas) for an example.
+
+Files are import sources, not a live configuration. Ask the user to run
+`/reload personas` to scan conventional directories, or explicitly import one
+file. Reload reports invalid files and conflicts without overwriting newer
+catalog edits; removing a file does not archive its catalog entry. The UI can
+create and edit catalog definitions directly, with real model/effort selectors;
+export explicitly to write a file.
+
+Catalog edits do not change existing sessions. Switching or refreshing the
+selected persona is an explicit user action between turns, recorded in history.
+It keeps the model and effort unless the user chooses to apply available persona
+defaults. Do not silently switch the current session while authoring a persona.
+
 ## Reload and diagnose
 
-Ask the user to run `/reload session` after edits. The model cannot invoke that
-command through the commands API. Check catalog diagnostics: a missing entry may
-be invalid, disabled, shadowed, or unavailable in a remote mirror. Skills and
-instructions require their extensions and capability selection. Reload can
-communicate changes as notes while retaining the prompt cache. The reference
-explains when the revised prompt takes over.
+For skill or instruction-file edits, ask the user to run `/reload session`. The
+model cannot invoke that command through the commands API. Check catalog
+diagnostics: a missing entry may be invalid, disabled, shadowed, or unavailable
+in a remote mirror. Skills and instructions require their extensions and
+capability selection. Reload can communicate changes as notes while retaining
+the prompt cache. The reference explains when the revised prompt takes over.
 
 ## Tools and extensions
 

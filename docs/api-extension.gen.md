@@ -234,6 +234,12 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
+## savePersona
+
+`PUT /extensions/personas/items/{persona_id}`
+
+Recovery: `refresh-before-edit`.
+
 ## deletePersona
 
 `DELETE /extensions/personas/items/{persona_id}`
@@ -245,6 +251,18 @@ Recovery: `refresh-before-edit`.
 `GET /extensions/personas/items/{persona_id}/export`
 
 Recovery: `safe-read`.
+
+## previewPersona
+
+`POST /extensions/personas/items/{persona_id}/preview`
+
+Recovery: `safe-read`.
+
+## reloadPersonas
+
+`POST /extensions/personas/reload`
+
+Recovery: `no-automatic-replay`.
 
 ## getPhotonStatus
 

@@ -104,6 +104,12 @@ type Workspace struct {
 	personaWorkspace   string
 	personaReturnState AppState
 	personaLoading     bool
+	personaChanging    bool
+	personaForSession  bool
+	personaDefaults    bool
+	personaGen         int
+	personaSession     daemon.Session
+	personaError       string
 
 	titleMode   titleMode
 	SettingsGen int
@@ -570,16 +576,22 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 		return true, tea.Batch(cleanup, m.loadProfilesCmd(msg.Name, m.ProfileGen))
 
 	case personasLoadedMsg:
-		if msg.Gen != m.SessionGen || m.State != AppStatePersonaPicker {
+		if m.State != AppStatePersonaPicker || !m.personaLoading || msg.ForSession != m.personaForSession || msg.Gen != m.personaPickerGen() {
 			return true, nil
 		}
 		m.personaLoading = false
 		if msg.Err != nil {
-			m.State = AppStateSessionPicker
-			m.Notices.AddError("Could not load personas: " + msg.Err.Error())
+			if m.personaForSession {
+				m.personaForSession = false
+				m.State = AppStateChat
+				m.Chat.AddError("Could not load personas: " + msg.Err.Error())
+			} else {
+				m.State = AppStateSessionPicker
+				m.Notices.AddError("Could not load personas: " + msg.Err.Error())
+			}
 			return true, nil
 		}
-		if len(msg.Personas) == 0 {
+		if len(msg.Personas) == 0 && !m.personaForSession {
 			m.State = m.personaReturnState
 			return true, m.createSessionCmd(m.SessionGen, m.personaWorkspace, "")
 		}
@@ -591,17 +603,54 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 			}
 			items = append(items, PickerItem{ID: p.ID, Label: p.Name, Detail: detail})
 		}
-		m.PersonaPicker = NewPickerModel("Choose a persona for the new session", items, true, "")
+		title := "Choose a persona for the new session"
+		if m.personaForSession {
+			title = "Choose a persona for this session"
+			current := m.personaSession.PersonaID()
+			for i := range items {
+				if items[i].ID == current {
+					items[i].Detail += " · current"
+				}
+			}
+		}
+		m.PersonaPicker = NewPickerModel(title, items, true, "")
 		m.PersonaPicker.SetSize(m.Width, m.Height)
 		return true, m.PersonaPicker.Init()
 
 	case personaSelectedMsg:
-		if m.State != AppStatePersonaPicker || m.personaLoading || msg.Gen != m.SessionGen {
+		if m.State != AppStatePersonaPicker || m.personaLoading || m.personaChanging || msg.ForSession != m.personaForSession || msg.Gen != m.personaPickerGen() {
 			return true, nil
+		}
+		if m.personaForSession {
+			if m.ActiveSession == nil || m.ActiveSession.ID != m.personaSession.ID {
+				return true, nil
+			}
+			m.personaChanging = true
+			m.personaError = ""
+			// Invalidate choices queued before the mutation, even if it fails.
+			m.personaGen++
+			gen, conn, session, defaults := m.personaGen, m.Conn, m.personaSession, m.personaDefaults && msg.ID != ""
+			return true, func() tea.Msg {
+				updated, err := daemon.SelectSessionPersona(context.Background(), conn, session, msg.ID, defaults)
+				return sessionPersonaUpdatedMsg{Session: updated, Err: err, Gen: gen, SessionID: session.ID}
+			}
 		}
 		m.State = m.personaReturnState
 		m.SessionGen++
 		return true, m.createSessionCmd(m.SessionGen, m.personaWorkspace, msg.ID)
+
+	case sessionPersonaUpdatedMsg:
+		if m.State != AppStatePersonaPicker || !m.personaForSession || !m.personaChanging || msg.Gen != m.personaGen ||
+			m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID {
+			return true, nil
+		}
+		m.personaChanging = false
+		if msg.Err != nil {
+			m.personaError = "Could not change persona: " + msg.Err.Error()
+			return true, m.refusedConfigurationCmd(msg.Err)
+		}
+		m.personaForSession = false
+		return true, m.setChatSession(msg.Session, false)
 
 	case PickerSelectMsg:
 		if m.State == AppStateSessionPicker {
@@ -629,9 +678,17 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 
 	case PickerCancelMsg:
 		if m.State == AppStatePersonaPicker {
+			if m.personaChanging {
+				return true, nil
+			}
+			if m.personaForSession {
+				m.personaForSession = false
+				m.personaGen++
+			} else {
+				m.SessionGen++
+			}
 			m.State = m.personaReturnState
 			m.personaLoading = false
-			m.SessionGen++
 			return true, nil
 		}
 		if m.State == AppStateSessionPicker {
@@ -650,7 +707,20 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 	return false, nil
 }
 
+func (m *Workspace) personaPickerGen() int {
+	if m.personaForSession {
+		return m.personaGen
+	}
+	return m.SessionGen
+}
+
 func (m *Workspace) personaPickerInput(msg tea.Msg) tea.Cmd {
+	if m.personaChanging {
+		if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "ctrl+c" {
+			return tea.Quit
+		}
+		return nil
+	}
 	if m.personaLoading {
 		if key, ok := msg.(tea.KeyPressMsg); ok {
 			switch key.String() {
@@ -660,16 +730,20 @@ func (m *Workspace) personaPickerInput(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
+	if key, ok := msg.(tea.KeyPressMsg); ok && m.personaForSession && key.String() == "ctrl+o" {
+		m.personaDefaults = !m.personaDefaults
+		return nil
+	}
 	next, cmd := m.PersonaPicker.Update(msg)
 	m.PersonaPicker = next
 	if cmd == nil {
 		return nil
 	}
-	gen := m.SessionGen
+	gen, forSession := m.personaPickerGen(), m.personaForSession
 	return func() tea.Msg {
 		result := cmd()
 		if choice, ok := result.(PickerSelectMsg); ok {
-			return personaSelectedMsg{ID: choice.ID, Gen: gen}
+			return personaSelectedMsg{ID: choice.ID, Gen: gen, ForSession: forSession}
 		}
 		return result
 	}

@@ -15,6 +15,8 @@ pub type Definition {
     effort: Option(String),
     source: String,
     instructions: String,
+    body: String,
+    includes: List(String),
     archived: Bool,
   )
 }
@@ -65,6 +67,10 @@ pub fn encode_metadata(d: Metadata) -> json.Json {
 }
 
 pub fn encode(d: Definition) -> json.Json {
+  let body = case d.body == d.instructions {
+    True -> []
+    False -> [#("body", json.string(d.body))]
+  }
   json.object([
     #("id", json.string(d.id)),
     #("revision", json.int(d.revision)),
@@ -75,7 +81,9 @@ pub fn encode(d: Definition) -> json.Json {
     #("effort", json.nullable(d.effort, json.string)),
     #("source", json.string(d.source)),
     #("instructions", json.string(d.instructions)),
+    #("includes", json.array(d.includes, json.string)),
     #("archived", json.bool(d.archived)),
+    ..body
   ])
 }
 
@@ -89,6 +97,12 @@ pub fn definition_decoder() -> decode.Decoder(Definition) {
   use effort <- decode.field("effort", decode.optional(decode.string))
   use source <- decode.field("source", decode.string)
   use instructions <- decode.field("instructions", decode.string)
+  use body <- decode.optional_field("body", instructions, decode.string)
+  use includes <- decode.optional_field(
+    "includes",
+    [],
+    decode.list(decode.string),
+  )
   use archived <- decode.field("archived", decode.bool)
   decode.success(Definition(
     id,
@@ -100,6 +114,8 @@ pub fn definition_decoder() -> decode.Decoder(Definition) {
     effort,
     source,
     instructions,
+    body,
+    includes,
     archived,
   ))
 }

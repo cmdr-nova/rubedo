@@ -9,10 +9,15 @@ import albedo_sdk/storage
 import albedo_sqlite
 import gleam/json
 import gleam/list
+import gleam/option.{type Option}
 import gleam/result
 import sqlight
 
-pub const tables = ["persona_heads", "persona_definitions"]
+pub const tables = [
+  "persona_heads",
+  "persona_definitions",
+  "persona_file_baselines",
+]
 
 pub fn reader(db: storage.Storage) -> personas.Reader {
   personas.Reader(
@@ -142,4 +147,34 @@ pub fn archive(
 ) -> Result(Nil, Error) {
   ledger_sql.archive(db:, workspace:, id:)
   |> result.map_error(Storage)
+}
+
+/// Both the immutable revision and import baseline commit together.
+pub fn import_file(
+  db: sqlight.Connection,
+  definition: Definition,
+) -> Result(Definition, String) {
+  storage.transaction(db, fn() {
+    use saved <- result.try(
+      save(db, definition) |> result.map_error(personas.error_message),
+    )
+    use _ <- result.try(ledger_sql.set_baseline(
+      db:,
+      workspace: saved.workspace,
+      id: saved.id,
+      revision: saved.revision,
+      source: saved.source,
+    ))
+    Ok(saved)
+  })
+}
+
+pub fn baseline(
+  db: sqlight.Connection,
+  workspace: String,
+  id: String,
+) -> Result(Option(#(Int, String)), String) {
+  ledger_sql.baseline(db:, workspace:, id:)
+  |> albedo_sqlite.optional_first
+  |> result.map(option.map(_, fn(row) { #(row.revision, row.source) }))
 }

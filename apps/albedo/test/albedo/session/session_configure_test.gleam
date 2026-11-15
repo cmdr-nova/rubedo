@@ -99,6 +99,9 @@ fn patch(harness: h.Harness, effort: Option(Option(String))) -> Nil {
         pin_before: None,
         selection: config.SelectionPatch(None, None, None, None),
         catalog_revision: None,
+        persona: None,
+        apply_persona_defaults: False,
+        persona_snapshot: None,
       ),
       None,
     )

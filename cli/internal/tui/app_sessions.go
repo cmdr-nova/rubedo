@@ -337,24 +337,48 @@ func (m *Workspace) openSession(s daemon.Session) tea.Cmd {
 
 func (m *Workspace) newSessionCmd() tea.Cmd { return m.newSessionCmdFor(m.Workspace) }
 
+func (m *Workspace) openSessionPersonaPicker() tea.Cmd {
+	if m.State == AppStatePersonaPicker && m.personaChanging {
+		return nil
+	}
+	m.personaGen++
+	gen, conn, session := m.personaGen, m.Conn, *m.ActiveSession
+	m.personaForSession, m.personaDefaults = true, false
+	m.personaChanging = false
+	m.personaReturnState = AppStateChat
+	m.personaError = ""
+	// Keep the configuration this screen opened on; do not read a newer ETag
+	// behind the user's back before making the change.
+	m.personaSession = session
+	m.personaLoading = true
+	m.PersonaPicker = PickerModel{}
+	m.State = AppStatePersonaPicker
+	return listPersonasCmd(conn, session.Workspace, gen, true)
+}
+
 func (m *Workspace) newSessionCmdFor(workspace string) tea.Cmd {
 	m.SessionGen++
 	gen, conn := m.SessionGen, m.Conn
 	if m.State != AppStatePersonaPicker {
 		m.personaReturnState = m.State
 	}
+	m.personaForSession, m.personaChanging = false, false
 	m.personaWorkspace = workspace
 	m.personaLoading = true
 	m.PersonaPicker = PickerModel{}
 	m.State = AppStatePersonaPicker
+	return listPersonasCmd(conn, workspace, gen, false)
+}
+
+func listPersonasCmd(conn *daemon.Connection, workspace string, gen int, forSession bool) tea.Cmd {
 	return func() tea.Msg {
 		if conn == nil {
-			return personasLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
+			return personasLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen, ForSession: forSession}
 		}
 		personas, err := daemon.ListPersonas(context.Background(), conn, workspace)
 		if unavailable, ok := errors.AsType[*daemon.APIError](err); ok && unavailable.StatusCode == http.StatusNotFound {
 			err = nil
 		}
-		return personasLoadedMsg{Personas: personas, Err: err, Gen: gen}
+		return personasLoadedMsg{Personas: personas, Err: err, Gen: gen, ForSession: forSession}
 	}
 }

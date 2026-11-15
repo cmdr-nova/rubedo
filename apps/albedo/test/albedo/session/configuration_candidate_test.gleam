@@ -271,6 +271,9 @@ fn change(
       pin_before: edit.pin_before,
       selection: config.SelectionPatch(None, None, None, None),
       catalog_revision: None,
+      persona: None,
+      apply_persona_defaults: False,
+      persona_snapshot: None,
     ),
     None,
   )

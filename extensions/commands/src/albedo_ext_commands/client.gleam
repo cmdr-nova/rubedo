@@ -184,8 +184,9 @@ pub fn commands() -> List(client.Command) {
             #(json.string("session"), "Session composition"),
             #(json.string("models"), "Model catalogs"),
             #(json.string("both"), "Both"),
+            #(json.string("personas"), "Persona files"),
           ],
-          "Apply saved session choices or refetch model catalogs.",
+          "Apply saved session choices, refetch model catalogs, or import changed persona files.",
           None,
         ),
       ],
@@ -198,7 +199,15 @@ pub fn commands() -> List(client.Command) {
         ),
         path: [#("session_id", client.Session("/id"))],
         body: client.form_body(["target"]),
-        result_schema: object_schema(["session", "models"]),
+        result_schema: json.object([
+          #(
+            "oneOf",
+            json.preprocessed_array([
+              object_schema(["session", "models"]),
+              object_schema(["imported", "unchanged", "conflicts", "errors"]),
+            ]),
+          ),
+        ]),
       ),
     ),
     client.Command(

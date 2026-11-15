@@ -391,6 +391,19 @@ func (m *Workspace) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 			return tea.Batch(commands...), true
 		}
 		switch msg.Name {
+		case "/persona":
+			if m.ActiveSession == nil {
+				return nil, true
+			}
+			idle := m.Chat.Status.Idle
+			if m.Chat.connecting() {
+				idle = m.ActiveSession.Status.Idle
+			}
+			if idle {
+				return m.openSessionPersonaPicker(), true
+			}
+			m.Chat.AddError("Change persona only while the session is idle.")
+			return nil, true
 		case "/login", "/accounts":
 			return m.openLogin(msg.Args), true
 		case "/model":

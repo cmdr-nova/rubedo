@@ -19,7 +19,7 @@ pub fn change(
   change: selection.Change,
 ) -> #(session_state.State(message), Result(List(extension.Summary), String)) {
   let #(state, outcome) =
-    apply(state, "extensions reloaded", fn() {
+    apply(state, "extensions reloaded", True, fn() {
       runtime.apply_change(state.host, state.info.id, state.info.cwd, change)
     })
   case outcome {
@@ -38,20 +38,42 @@ pub fn reload(
   state: session_state.State(message),
   reason: String,
 ) -> #(session_state.State(message), Result(Reloaded, String)) {
-  apply(state, reason, fn() {
+  apply(state, reason, True, fn() {
     runtime.apply_desired(state.host, state.info.id, state.info.cwd)
   })
+}
+
+/// Identity switches use the current prompt immediately, not an old prompt pin.
+pub fn refresh_persona(
+  state: session_state.State(message),
+) -> session_state.State(message) {
+  let #(state, result) =
+    apply(state, "persona changed", False, fn() {
+      runtime.apply_desired(state.host, state.info.id, state.info.cwd)
+    })
+  case result {
+    Ok(_) -> state
+    Error(reason) ->
+      session_state.emit(
+        state,
+        view.error("persona saved, but its runtime reload failed: " <> reason),
+      )
+  }
 }
 
 fn apply(
   state: session_state.State(message),
   reason: String,
+  retain_prompt: Bool,
   run: fn() -> runtime_state.Application,
 ) -> #(session_state.State(message), Result(Reloaded, String)) {
   case turn.running(state.activity) != None || state.booting != None {
     True -> #(state, Error("session must be idle to reload"))
     False -> {
-      let previous = runtime.peek_prompt(state.host, state.info.id)
+      let previous = case retain_prompt {
+        True -> runtime.peek_prompt(state.host, state.info.id)
+        False -> None
+      }
       let previous_tools =
         option.map(session_state.composition(state), runtime.tools)
       case run() {

@@ -280,6 +280,15 @@ unavailable-extension catalogs keep ordinary creation. Pending discovery clears
 old choices; generations fence late catalog replies and queued choices. A failed
 read returns to the session list with a visible error.
 
+In an idle chat, `/persona` opens the same picker for the current session. The
+selection is conditional on the configuration ETag captured when the picker
+opened; errors leave the picker available to retry. While applying, the picker
+shows `Changing persona…`; Escape is disabled because the server may already
+have accepted the update. `ctrl+c` still quits. `ctrl+o` toggles whether the
+persona's model and effort defaults are applied. Without it, the current model
+and effort stay unchanged. `No persona` clears the pinned persona. A successful
+configuration response updates the session identity in the chat.
+
 Selecting a persona pins its revision. The chat uses its name as the assistant
 identity, while Albedo branding, session titles, roles, and model display names
 stay separate. `/model` can still change the model. See

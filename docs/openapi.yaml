@@ -94,11 +94,6 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/PersonaID'
-      - name: workspace
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/PersonaWorkspace'
     get:
       operationId: getPersona
       x-albedo-audience: extension
@@ -131,6 +126,12 @@ paths:
           $ref: '#/components/responses/Problem406'
         '503':
           $ref: '#/components/responses/Problem503'
+      parameters:
+        - name: workspace
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PersonaWorkspace'
     delete:
       operationId: deletePersona
       x-albedo-audience: extension
@@ -142,6 +143,11 @@ paths:
         Acts on the exact supplied scope. Existing sessions and forks retain
         their pinned revisions.
       parameters:
+        - name: workspace
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PersonaWorkspace'
         - $ref: '#/components/parameters/IfMatch'
       responses:
         '204':
@@ -162,6 +168,108 @@ paths:
           $ref: '#/components/responses/Problem412'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    put:
+      operationId: savePersona
+      x-albedo-audience: extension
+      x-albedo-recovery: refresh-before-edit
+      summary: Create or edit a catalog persona without writing source files
+      tags:
+        - personas
+      description: >-
+        Create requires If-None-Match: *. Replace requires the inspected
+        If-Match. Includes resolve relative to the existing source or
+        conventional filename. Editing does not change existing session
+        snapshots or overwrite files.
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          schema:
+            $ref: '#/components/schemas/ETag'
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            const: '*'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaWrite'
+      responses:
+        '200':
+          description: Saved immutable definition.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaDefinition'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /extensions/personas/items/{persona_id}/preview:
+    post:
+      operationId: previewPersona
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+      summary: Resolve an unsaved persona draft without changing the catalog
+      tags:
+        - personas
+      parameters:
+        - name: persona_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/PersonaID'
+        - name: If-Match
+          in: header
+          required: false
+          schema:
+            $ref: '#/components/schemas/ETag'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaWrite'
+      responses:
+        '200':
+          description:
+            Composed instruction preview; no revision or source changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaPreview'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '412':
+          $ref: '#/components/responses/Problem412'
         '503':
           $ref: '#/components/responses/Problem503'
   /extensions/personas/items/{persona_id}/export:
@@ -199,6 +307,46 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /extensions/personas/reload:
+    post:
+      operationId: reloadPersonas
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
+      summary: >-
+        Import changed conventional persona files without overwriting catalog
+        edits
+      tags:
+        - personas
+      description: >-
+        Explicit scan of daemon-home/personas and workspace/.albedo/personas,
+        including changed instruction blocks. Invalid files retain last good
+        revisions; diverged catalog heads report conflicts; deleted files do not
+        archive; existing sessions stay pinned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaReloadRequest'
+      responses:
+        '200':
+          description: Per-file reload outcomes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaReloadResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
         '405':
           $ref: '#/components/responses/Problem405'
         '406':
@@ -4961,28 +5109,30 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ReloadResult'
+                oneOf:
+                  - $ref: '#/components/schemas/ReloadResult'
+                  - $ref: '#/components/schemas/PersonaReloadResult'
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
         '405':
           $ref: '#/components/responses/Problem405'
         '406':
           $ref: '#/components/responses/Problem406'
-        '503':
-          $ref: '#/components/responses/Problem503'
+        '409':
+          $ref: '#/components/responses/Problem409'
         '413':
           $ref: '#/components/responses/Problem413'
         '415':
           $ref: '#/components/responses/Problem415'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '409':
-          $ref: '#/components/responses/Problem409'
-      description:
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description: >-
         Session reload requires idle. Both targets return separate outcomes,
         preserving confirmed success when the other fails. Lost-response replay
         is not automatic.
@@ -10627,6 +10777,20 @@ components:
           maxLength: 1048576
         archived:
           type: boolean
+        body:
+          type: string
+          x-max-utf8-bytes: 1048576
+          description: >-
+            Authored Markdown before composition. Omitted when identical to
+            instructions; clients use instructions as the lossless fallback.
+        includes:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 4096
+          description:
+            Ordered relative Markdown includes, resolved at save/import time.
       required:
         - id
         - revision
@@ -10638,6 +10802,7 @@ components:
         - source
         - instructions
         - archived
+        - includes
       additionalProperties: false
     PersonaPage:
       type: object
@@ -10650,6 +10815,116 @@ components:
       required:
         - items
       additionalProperties: false
+    PersonaWrite:
+      type: object
+      additionalProperties: false
+      required:
+        - workspace
+        - name
+        - description
+        - model
+        - effort
+        - body
+        - includes
+      properties:
+        workspace:
+          $ref: '#/components/schemas/PersonaWorkspace'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        model:
+          type:
+            - string
+            - 'null'
+          maxLength: 256
+        effort:
+          type:
+            - string
+            - 'null'
+          maxLength: 64
+        body:
+          type: string
+          x-max-utf8-bytes: 1048576
+          description: Authored Markdown before includes are composed.
+        includes:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 4096
+          description:
+            Ordered relative Markdown includes, resolved at save/import time.
+    PersonaReloadRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - workspace
+      properties:
+        workspace:
+          $ref: '#/components/schemas/PersonaWorkspace'
+    PersonaReloadConflict:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - workspace
+        - message
+      properties:
+        id:
+          $ref: '#/components/schemas/PersonaID'
+        workspace:
+          $ref: '#/components/schemas/PersonaWorkspace'
+        message:
+          type: string
+    PersonaReloadError:
+      type: object
+      additionalProperties: false
+      required:
+        - path
+        - message
+      properties:
+        path:
+          type: string
+        message:
+          type: string
+    PersonaReloadResult:
+      type: object
+      additionalProperties: false
+      required:
+        - imported
+        - unchanged
+        - conflicts
+        - errors
+      properties:
+        imported:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonaMetadata'
+        unchanged:
+          type: array
+          items:
+            type: string
+        conflicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonaReloadConflict'
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonaReloadError'
+    PersonaPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - instructions
+      properties:
+        instructions:
+          type: string
+          x-max-utf8-bytes: 1048576
     PersonaImport:
       type: object
       properties:
@@ -13819,7 +14094,7 @@ components:
         model:
           $ref: '#/components/schemas/ID'
         effort:
-          description:
+          description: >-
             Saved reasoning choice. inherit follows the profile override or
             model default; default bypasses the profile override. Other strings
             select an explicit supported level. Null restores legacy unset
@@ -13830,15 +14105,19 @@ components:
             - type: 'null'
         fast:
           type: boolean
-          description:
+          description: >-
             Enable provider fast mode; enabling requires a supported capability
             and may affect billing.
         cyber_access:
-          type: [string, 'null']
-          enum: [daybreak_blue, null]
+          type:
+            - string
+            - 'null'
+          enum:
+            - daybreak_blue
+            - null
           description: Select Blue for this session; null explicitly clears it.
         context_window:
-          description:
+          description: >-
             Tokens this session compacts against instead of the model's
             catalogued window. Null uses the model's window.
           anyOf:
@@ -13852,7 +14131,22 @@ components:
           $ref: '#/components/schemas/SelectionPatch'
         catalog_revision:
           $ref: '#/components/schemas/ID'
-      description:
+        persona:
+          anyOf:
+            - $ref: '#/components/schemas/PersonaID'
+            - type: 'null'
+          description: >-
+            Explicit idle-session persona selection. Omit to preserve current
+            snapshot; null restores legacy prompts. Selecting the same ID
+            refreshes to the current revision. History and historical snapshots
+            remain unchanged.
+        apply_persona_defaults:
+          type: boolean
+          description: >-
+            Apply available model and effort defaults from the selected persona.
+            Otherwise keep current choices. Explicit model/effort patch fields
+            win. Requires a selected persona.
+      description: >-
         Skill and instruction changes require catalog_revision. All fields
         validate and commit together.
       additionalProperties: false
@@ -17867,7 +18161,11 @@ components:
       properties:
         target:
           type: string
-          enum: [session, models, both]
+          enum:
+            - session
+            - models
+            - both
+            - personas
           default: both
       additionalProperties: false
     ReloadResult:

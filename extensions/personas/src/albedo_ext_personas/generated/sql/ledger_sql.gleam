@@ -16,6 +16,29 @@ pub fn archive(
   )
 }
 
+/// Generated from src/albedo_ext_personas/ledger/sql/baseline.sql
+pub type BaselineRow {
+  BaselineRow(revision: Int, source: String)
+}
+
+/// Generated from src/albedo_ext_personas/ledger/sql/baseline.sql
+pub fn baseline(
+  db db: sqlight.Connection,
+  workspace workspace: String,
+  id id: String,
+) -> Result(List(BaselineRow), String) {
+  albedo_sqlite.rows(
+    "SELECT revision,source FROM persona_file_baselines WHERE workspace = :workspace AND id = :id",
+    on: db,
+    with: [sqlight.text(workspace), sqlight.text(id)],
+    expecting: {
+      use revision <- decode.field(0, decode.int)
+      use source <- decode.field(1, decode.string)
+      decode.success(BaselineRow(revision:, source:))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_personas/ledger/sql/get_exact.sql
 pub fn get_exact(
   db db: sqlight.Connection,
@@ -58,7 +81,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_personas/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS persona_definitions (\n  workspace TEXT NOT NULL,\n  id TEXT NOT NULL,\n  revision INTEGER NOT NULL,\n  definition TEXT NOT NULL,\n  metadata TEXT NOT NULL,\n  PRIMARY KEY(workspace, id, revision)\n);\nCREATE TABLE IF NOT EXISTS persona_heads (\n  workspace TEXT NOT NULL,\n  id TEXT NOT NULL,\n  revision INTEGER NOT NULL,\n  archived INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY(workspace, id)\n);",
+      "CREATE TABLE IF NOT EXISTS persona_definitions (\n  workspace TEXT NOT NULL,\n  id TEXT NOT NULL,\n  revision INTEGER NOT NULL,\n  definition TEXT NOT NULL,\n  metadata TEXT NOT NULL,\n  PRIMARY KEY(workspace, id, revision)\n);\nCREATE TABLE IF NOT EXISTS persona_file_baselines (\n  workspace TEXT NOT NULL,\n  id TEXT NOT NULL,\n  revision INTEGER NOT NULL,\n  source TEXT NOT NULL,\n  PRIMARY KEY(workspace,id)\n);\nCREATE TABLE IF NOT EXISTS persona_heads (\n  workspace TEXT NOT NULL,\n  id TEXT NOT NULL,\n  revision INTEGER NOT NULL,\n  archived INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY(workspace, id)\n);\nINSERT OR IGNORE INTO persona_file_baselines(workspace,id,revision,source)\nSELECT h.workspace,h.id,h.revision,json_extract(d.definition, '$.source')\nFROM persona_heads h JOIN persona_definitions d USING(workspace,id,revision)\nWHERE json_type(d.definition, '$.includes') IS NULL;",
     ),
     on: db,
   )
@@ -96,6 +119,26 @@ pub fn list_metadata(
     on: db,
     with: [sqlight.text(workspace)],
     expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_personas/ledger/sql/set_baseline.sql
+pub fn set_baseline(
+  db db: sqlight.Connection,
+  workspace workspace: String,
+  id id: String,
+  revision revision: Int,
+  source source: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO persona_file_baselines(workspace,id,revision,source) VALUES(:workspace,:id,:revision,:source) ON CONFLICT(workspace,id) DO UPDATE SET revision=excluded.revision,source=excluded.source",
+    on: db,
+    with: [
+      sqlight.text(workspace),
+      sqlight.text(id),
+      sqlight.int(revision),
+      sqlight.text(source),
+    ],
   )
 }
 

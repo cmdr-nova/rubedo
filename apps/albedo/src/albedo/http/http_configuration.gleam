@@ -47,6 +47,9 @@ const no_edits =
       mcp: None,
     ),
     catalog_revision: None,
+    persona: None,
+    apply_persona_defaults: False,
+    persona_snapshot: None,
   )
 
 pub fn attachment_scope(change: Change) -> AttachmentScope {
@@ -170,6 +173,8 @@ pub fn change(
       "catalog_revision",
       "workspace",
       "family_revision",
+      "persona",
+      "apply_persona_defaults",
     ],
     decode.dynamic,
   ))
@@ -199,6 +204,8 @@ pub fn change(
           "preferences",
           "selection",
           "catalog_revision",
+          "persona",
+          "apply_persona_defaults",
         ],
         {
           use name <- decode.then(optional_edit(
@@ -260,6 +267,15 @@ pub fn change(
             "catalog_revision",
             sdk_http_api.bounded_string(512, True),
           ))
+          use persona <- decode.then(optional_edit(
+            "persona",
+            decode.optional(sdk_http_api.bounded_string(512, True)),
+          ))
+          use apply_persona_defaults <- decode.optional_field(
+            "apply_persona_defaults",
+            False,
+            decode.bool,
+          )
           decode.success(
             Edit(session_configuration.Patch(
               name,
@@ -274,6 +290,9 @@ pub fn change(
               preferences.2,
               selection,
               catalog_revision,
+              persona,
+              apply_persona_defaults,
+              None,
             )),
           )
         },

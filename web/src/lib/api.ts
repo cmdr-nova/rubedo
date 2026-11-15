@@ -618,7 +618,7 @@ export async function reloadSession(
       params: { path: { session_id: sessionId } },
       body: { target },
     }),
-  );
+  ) as components['schemas']['ReloadResult'];
 }
 
 export type GlobalExtension = components['schemas']['GlobalExtension'];
@@ -1471,6 +1471,8 @@ export type SessionConfiguration =
 
 export type Persona = components['schemas']['PersonaMetadata'];
 export type PersonaDetail = components['schemas']['PersonaDefinition'];
+export type PersonaWrite = components['schemas']['PersonaWrite'];
+export type PersonaReloadResult = components['schemas']['PersonaReloadResult'];
 export async function personas(workspace: string): Promise<Persona[]> {
   const { data } = await requestRaw<{ items: Persona[] }>(
     'GET',
@@ -1492,6 +1494,49 @@ export async function personaWithEtag(
   if (!etag) throw new Error('Persona response did not include an ETag');
   return { value: data, etag };
 }
+export async function savePersona(
+  workspace: string,
+  id: string,
+  payload: Omit<PersonaWrite, 'workspace'>,
+  etag?: string,
+): Promise<PersonaDetail> {
+  const { data } = await requestRaw<PersonaDetail>(
+    'PUT',
+    `/extensions/personas/items/${encodeURIComponent(id)}`,
+    {
+      body: { ...payload, workspace },
+      headers: etag ? { 'if-match': etag } : { 'if-none-match': '*' },
+    },
+  );
+  return data;
+}
+export async function previewPersona(
+  workspace: string,
+  id: string,
+  payload: Omit<PersonaWrite, 'workspace'>,
+  etag?: string,
+): Promise<{ instructions: string }> {
+  const { data } = await requestRaw<{ instructions: string }>(
+    'POST',
+    `/extensions/personas/items/${encodeURIComponent(id)}/preview`,
+    {
+      body: { ...payload, workspace },
+      headers: etag ? { 'if-match': etag } : undefined,
+    },
+  );
+  return data;
+}
+export async function reloadPersonas(
+  workspace: string,
+): Promise<PersonaReloadResult> {
+  const { data } = await requestRaw<PersonaReloadResult>(
+    'POST',
+    '/extensions/personas/reload',
+    { body: { workspace } },
+  );
+  return data;
+}
+
 export async function importPersona(
   workspace: string,
   path: string,
@@ -1583,7 +1628,8 @@ export type SessionConfigPatch =
   | Partial<Choice>
   | { preferences: PreferencePatch }
   | { context_window: number | null }
-  | { selection: SelectionPatch };
+  | { selection: SelectionPatch }
+  | { persona: string | null; apply_persona_defaults: boolean };
 
 export async function configureSession(
   sessionId: string,

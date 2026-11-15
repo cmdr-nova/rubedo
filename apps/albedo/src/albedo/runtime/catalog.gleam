@@ -7,9 +7,9 @@ import albedo/generated/sql/runtime/catalog_sql
 import albedo/history/conversation
 import albedo/refusal
 import albedo/session/session_configuration
-import albedo/session/session_persona
 import albedo/settings/capability_preferences
 import albedo/settings/composition
+import albedo/storage/session_personas as session_persona
 import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree

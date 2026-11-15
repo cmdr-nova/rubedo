@@ -26,9 +26,7 @@ export interface paths {
     };
     "/extensions/personas/items/{persona_id}": {
         parameters: {
-            query: {
-                workspace: components["schemas"]["PersonaWorkspace"];
-            };
+            query?: never;
             header?: never;
             path: {
                 persona_id: components["schemas"]["PersonaID"];
@@ -37,13 +35,34 @@ export interface paths {
         };
         /** Read an imported persona definition */
         get: operations["getPersona"];
-        put?: never;
+        /**
+         * Create or edit a catalog persona without writing source files
+         * @description Create requires If-None-Match: *. Replace requires the inspected If-Match. Includes resolve relative to the existing source or conventional filename. Editing does not change existing session snapshots or overwrite files.
+         */
+        put: operations["savePersona"];
         post?: never;
         /**
          * Archive a persona without removing revisions used by sessions
          * @description Acts on the exact supplied scope. Existing sessions and forks retain their pinned revisions.
          */
         delete: operations["deletePersona"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/personas/items/{persona_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve an unsaved persona draft without changing the catalog */
+        post: operations["previewPersona"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -60,6 +79,26 @@ export interface paths {
         get: operations["exportPersona"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/personas/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import changed conventional persona files without overwriting catalog edits
+         * @description Explicit scan of daemon-home/personas and workspace/.albedo/personas, including changed instruction blocks. Invalid files retain last good revisions; diverged catalog heads report conflicts; deleted files do not archive; existing sessions stay pinned.
+         */
+        post: operations["reloadPersonas"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2960,9 +2999,45 @@ export interface components {
             source: string;
             instructions: string;
             archived: boolean;
+            /** @description Authored Markdown before composition. Omitted when identical to instructions; clients use instructions as the lossless fallback. */
+            body?: string;
+            /** @description Ordered relative Markdown includes, resolved at save/import time. */
+            includes: string[];
         };
         PersonaPage: {
             items: components["schemas"]["PersonaMetadata"][];
+        };
+        PersonaWrite: {
+            workspace: components["schemas"]["PersonaWorkspace"];
+            name: string;
+            description: string;
+            model: string | null;
+            effort: string | null;
+            /** @description Authored Markdown before includes are composed. */
+            body: string;
+            /** @description Ordered relative Markdown includes, resolved at save/import time. */
+            includes: string[];
+        };
+        PersonaReloadRequest: {
+            workspace: components["schemas"]["PersonaWorkspace"];
+        };
+        PersonaReloadConflict: {
+            id: components["schemas"]["PersonaID"];
+            workspace: components["schemas"]["PersonaWorkspace"];
+            message: string;
+        };
+        PersonaReloadError: {
+            path: string;
+            message: string;
+        };
+        PersonaReloadResult: {
+            imported: components["schemas"]["PersonaMetadata"][];
+            unchanged: string[];
+            conflicts: components["schemas"]["PersonaReloadConflict"][];
+            errors: components["schemas"]["PersonaReloadError"][];
+        };
+        PersonaPreview: {
+            instructions: string;
         };
         PersonaImport: {
             workspace: components["schemas"]["PersonaWorkspace"];
@@ -4285,6 +4360,10 @@ export interface components {
             preferences?: components["schemas"]["PreferencePatch"];
             selection?: components["schemas"]["SelectionPatch"];
             catalog_revision?: components["schemas"]["ID"];
+            /** @description Explicit idle-session persona selection. Omit to preserve current snapshot; null restores legacy prompts. Selecting the same ID refreshes to the current revision. History and historical snapshots remain unchanged. */
+            persona?: components["schemas"]["PersonaID"] | null;
+            /** @description Apply available model and effort defaults from the selected persona. Otherwise keep current choices. Explicit model/effort patch fields win. Requires a selected persona. */
+            apply_persona_defaults?: boolean;
         };
         /**
          * @example {
@@ -5773,7 +5852,7 @@ export interface components {
              * @default both
              * @enum {string}
              */
-            target: "session" | "models" | "both";
+            target: "session" | "models" | "both" | "personas";
         };
         ReloadResult: {
             cache_policy: components["schemas"]["CachePolicyReloadOutcome"] | null;
@@ -7744,6 +7823,44 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    savePersona: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: components["schemas"]["ETag"];
+                "If-None-Match"?: "*";
+            };
+            path: {
+                persona_id: components["schemas"]["PersonaID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaWrite"];
+            };
+        };
+        responses: {
+            /** @description Saved immutable definition. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaDefinition"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            412: components["responses"]["Problem412"];
+            428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     deletePersona: {
         parameters: {
             query: {
@@ -7778,6 +7895,41 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    previewPersona: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: components["schemas"]["ETag"];
+            };
+            path: {
+                persona_id: components["schemas"]["PersonaID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaWrite"];
+            };
+        };
+        responses: {
+            /** @description Composed instruction preview; no revision or source changes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaPreview"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            412: components["responses"]["Problem412"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     exportPersona: {
         parameters: {
             query: {
@@ -7804,6 +7956,36 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    reloadPersonas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaReloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Per-file reload outcomes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaReloadResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
@@ -10628,7 +10810,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReloadResult"];
+                    "application/json": components["schemas"]["ReloadResult"] | components["schemas"]["PersonaReloadResult"];
                 };
             };
             400: components["responses"]["Problem400"];

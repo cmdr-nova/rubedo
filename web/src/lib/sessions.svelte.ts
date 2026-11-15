@@ -108,6 +108,7 @@ class Sessions {
             ...session,
             configuration_resource: resource,
             configuration_etag: resource.etag,
+            persona: saved.persona,
             name: saved.name ?? session.automatic_name,
             provider_profile: saved.provider_profile,
             model: saved.model,

@@ -109,17 +109,40 @@ func (m *Workspace) Overlay(content string) string {
 }
 
 func (m *Workspace) personaPickerView(render chrome.FooterRenderer) string {
+	if m.personaChanging {
+		return chrome.DefaultStyles.Faint.Render("Changing persona…") + "\n" + m.personaPickerKeys(m.Width, render)
+	}
 	if m.personaLoading {
 		return chrome.DefaultStyles.Faint.Render("Loading personas…") + "\n" + m.personaPickerKeys(m.Width, render)
 	}
-	return m.PersonaPicker.ViewWithFooter(render)
+	return m.PersonaPicker.ViewWithFooter(m.personaPickerFooter(render))
 }
 
 func (m *Workspace) personaPickerKeys(width int, render chrome.FooterRenderer) string {
+	if m.personaChanging {
+		return render(width, []chrome.Hint{{Key: "ctrl+c", Does: "quit"}}, "", false)
+	}
 	if m.personaLoading {
 		return render(width, []chrome.Hint{{Key: "esc", Does: "cancel"}}, "", false)
 	}
-	return m.PersonaPicker.Keys(width, render)
+	return m.PersonaPicker.Keys(width, m.personaPickerFooter(render))
+}
+
+func (m *Workspace) personaPickerFooter(render chrome.FooterRenderer) chrome.FooterRenderer {
+	return func(width int, hints []chrome.Hint, status string, urgent bool) string {
+		if m.personaForSession {
+			defaults := "off"
+			if m.personaDefaults {
+				defaults = "on"
+			}
+			hints = append(hints, chrome.Hint{Key: "ctrl+o", Does: "apply persona model/effort defaults: " + defaults})
+			status, urgent = chrome.DefaultStyles.Faint.Render("defaults: "+defaults), true
+			if m.personaError != "" {
+				status += " · " + chrome.DefaultStyles.Error.Render(m.personaError)
+			}
+		}
+		return render(width, hints, status, urgent)
+	}
 }
 
 func (m *Workspace) sessionsPageWithFooter(render chrome.FooterRenderer) terminalui.Page {

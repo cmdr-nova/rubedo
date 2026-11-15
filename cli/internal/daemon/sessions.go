@@ -82,6 +82,13 @@ type Location struct {
 	Label *string `json:"label"`
 }
 
+func (session Session) PersonaID() string {
+	if session.wire.Persona == nil {
+		return ""
+	}
+	return string(session.wire.Persona.ID)
+}
+
 func (session Session) PersonaName() string {
 	if session.wire.Persona == nil {
 		return ""

@@ -105,6 +105,9 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 				entry.Text = evt.Text
 			case daemon.EventMessage, daemon.EventThinking:
 				entry.Text = evt.Text
+				if evt.Type == daemon.EventMessage && evt.Speaker != "" {
+					entry.Speaker = evt.Speaker
+				}
 				entry.ElapsedMs = evt.ElapsedMs
 			case daemon.EventNote:
 				entry.Text, entry.NoteOrigin = evt.Text, evt.Origin

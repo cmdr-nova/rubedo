@@ -17,16 +17,29 @@ const completedActionTimeout = 200 * time.Second
 
 type ReloadRequest struct{ Target string }
 
-type SessionReloadResult protocol.ReloadResult
+type SessionReloadResult struct {
+	protocol.ReloadResult
+	Personas *PersonaReloadResult
+}
 type KernelUpgradeResult protocol.KernelUpgradeResult
 type KernelRestartResult protocol.KernelRestartResult
 type CompactionResult protocol.CompactionResult
 
 func ReloadSession(ctx context.Context, conn *Connection, id string, request ReloadRequest) (SessionReloadResult, error) {
 	var w protocol.ReloadResult
+	var personas *PersonaReloadResult
 	err := executeMutation(ctx, conn, operation{Name: "reload session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewReloadSessionRequestWithBody(base, id, "application/json", body)
 	}, Body: protocol.ReloadRequest{Target: optionalText(request.Target)}, Policy: noRecovery, Timeout: completedActionTimeout}, []int{200}, func(data []byte, _ int) error {
+		if request.Target == "personas" {
+			var outcome protocol.PersonaReloadResult
+			if err := decodeRequired(data, &outcome); err != nil {
+				return err
+			}
+			value := PersonaReloadResult(outcome)
+			personas = &value
+			return nil
+		}
 		if err := decodeRequired(data, &w); err != nil {
 			return err
 		}
@@ -35,10 +48,13 @@ func ReloadSession(ctx context.Context, conn *Connection, id string, request Rel
 		}
 		return nil
 	})
-	return SessionReloadResult(w), err
+	return SessionReloadResult{ReloadResult: w, Personas: personas}, err
 }
 
 func (r SessionReloadResult) Message() string {
+	if r.Personas != nil {
+		return r.Personas.Message()
+	}
 	message := "Reload completed."
 	if r.Session != nil {
 		if r.Session.State != "applied" {

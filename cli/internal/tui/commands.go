@@ -44,6 +44,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/accounts", Description: accountsDescription},
 	{Name: "/login", Description: "same as /accounts"},
 	{Name: "/new", Description: "start a new coding session"},
+	{Name: "/persona", Description: "change this session’s persona"},
 	{Name: "/sessions", Description: "switch to another session"},
 	{Name: "/agents", Description: "watch and message this session's agents (ctrl+o)"},
 	{Name: "/extensions", Description: "turn extensions on or off for all sessions or this session"},

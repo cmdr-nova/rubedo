@@ -22,7 +22,7 @@ func TestPersonaRequestsUseScopedRoutesAndObservedETags(t *testing.T) {
 				return
 			}
 			if r.URL.Path == "/extensions/personas/items/reviewer" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"id": "reviewer", "revision": 1, "name": "Reviewer", "description": "", "workspace": "/work/a", "model": nil, "effort": nil, "source": "/work/a/.albedo/personas/reviewer.md", "instructions": "Look carefully", "archived": false})
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": "reviewer", "revision": 1, "name": "Reviewer", "description": "", "workspace": "/work/a", "model": nil, "effort": nil, "source": "/work/a/.albedo/personas/reviewer.md", "instructions": "Look carefully", "includes": []string{}, "archived": false})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
@@ -38,7 +38,7 @@ func TestPersonaRequestsUseScopedRoutesAndObservedETags(t *testing.T) {
 				t.Errorf("missing observed If-Match: %q", r.Header.Get("If-Match"))
 			}
 			w.Header().Set("ETag", `"persona-2"`)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "reviewer", "revision": 2, "name": "Reviewer", "description": "", "workspace": "/work/a", "model": nil, "effort": nil, "source": "/work/a/.albedo/personas/reviewer.md", "instructions": "Look carefully", "archived": false})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "reviewer", "revision": 2, "name": "Reviewer", "description": "", "workspace": "/work/a", "model": nil, "effort": nil, "source": "/work/a/.albedo/personas/reviewer.md", "instructions": "Look carefully", "includes": []string{}, "archived": false})
 		case http.MethodDelete:
 			if r.Header.Get("If-Match") != `"persona-2"` {
 				t.Errorf("missing observed delete condition")
@@ -74,5 +74,25 @@ func TestPersonaRequestsUseScopedRoutesAndObservedETags(t *testing.T) {
 		if requests[i] != want[i] {
 			t.Errorf("request %d = %q, want %q", i, requests[i], want[i])
 		}
+	}
+}
+
+// A real daemon emits valid reload outcomes; these transport fixtures catch a
+// local wrapper bypassing the generated protocol's required-field validation.
+func TestPersonaReloadRejectsMalformedWireOutcomes(t *testing.T) {
+	for _, body := range []string{`{}`, `{"imported":null,"unchanged":[],"conflicts":[],"errors":[]}`, `{"imported":[],"unchanged":[],"conflicts":[{}],"errors":[]}`} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
+			if _, err := ReloadPersonas(t.Context(), conn, "/work/a"); err == nil {
+				t.Fatal("catalog reload accepted malformed outcome")
+			}
+			if _, err := ReloadSession(t.Context(), conn, "session", ReloadRequest{Target: "personas"}); err == nil {
+				t.Fatal("session reload accepted malformed persona outcome")
+			}
+		})
 	}
 }

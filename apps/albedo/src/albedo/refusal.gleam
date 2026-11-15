@@ -115,6 +115,7 @@ pub type Refusal {
   IrohMoveUnproven
   /// The helper could not come online on the new relay.
   IrohRelayUnreachable
+  ReloadUnavailable(detail: String)
   Unavailable(detail: String)
 }
 
@@ -560,6 +561,8 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         "iroh_relay_unreachable",
         "This computer could not reach the new relay. The relay did not change.",
       )
+    ReloadUnavailable(detail) ->
+      sdk_http_api.Failure(503, "reload_unavailable", detail)
     Unavailable(detail) ->
       sdk_http_api.Failure(
         503,

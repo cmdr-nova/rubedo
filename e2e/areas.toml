@@ -3,10 +3,23 @@
 [areas]
 "extensions/honcho/*" = ["honcho_test.py"]
 "python/albedo_plugins/honcho.py" = ["honcho_test.py"]
-"extensions/personas/**" = ["personas_test.py"]
-"packages/albedo_sdk/src/albedo_sdk/personas.gleam" = ["personas_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/session_persona.gleam" = [
   "personas_test.py",
+  "persona_switch_test.py",
+]
+"extensions/personas/**" = [
+  "personas_test.py",
+  "persona_catalog_test.py",
+  "persona_switch_test.py",
+]
+"packages/albedo_sdk/src/albedo_sdk/personas.gleam" = [
+  "personas_test.py",
+  "persona_catalog_test.py",
+  "persona_switch_test.py",
+]
+"apps/albedo/src/albedo/storage/session_personas.gleam" = [
+  "personas_test.py",
+  "persona_switch_test.py",
 ]
 "extensions/photon/*" = ["photon_test.py"]
 "tools/photon/*" = ["photon_test.py"]

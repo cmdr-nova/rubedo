@@ -56,3 +56,36 @@ Reload can retain the cached prompt and communicate changed text as a note. The
 revised prompt takes over after compaction or in a new session. Tool-set changes
 can invalidate the cache instead. A retained cache does not imply a failed
 reload.
+
+## Personas
+
+A persona provides identity and behavior; it is not a tool-permission boundary,
+separate memory store, or replacement for project conventions. Choose a skill
+instead for a procedure that should load only when a matching task needs it.
+
+For example, save `.albedo/personas/reviewer.md`:
+
+```markdown
+---
+name: Careful Reviewer
+description: Reviews changes for concrete defects and missing failure handling.
+includes:
+  - ../persona-blocks/coding.md
+---
+Read the surrounding implementation before judging a change. Report actionable
+findings with evidence; distinguish a demonstrated bug from a concern.
+```
+
+Create `.albedo/persona-blocks/coding.md` as plain Markdown when using this
+include; omit `includes` when no shared block is needed. Blocks do not contain
+nested persona frontmatter. Optional `model` is a canonical `provider/model`
+selection; optional `effort` must use advertised choices, including `inherit` or
+`default` where applicable, rather than a guessed model capability.
+
+Import explicitly, or have the user run `/reload personas`. A project entry
+shadows the global entry with the same filename. Invalid changes keep the last
+good catalog revision. If a file changed after a UI edit, inspect the conflict
+and deliberately import or edit the version to keep; do not force an unseen
+replacement. UI edits save to the database, not back to the source file.
+Existing sessions keep their selected revision until an explicit switch or
+refresh. A switch affects future turns, not the conversation's past.

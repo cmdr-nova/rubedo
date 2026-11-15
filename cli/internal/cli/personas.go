@@ -19,7 +19,14 @@ func newPersonas(deps Dependencies) *cobra.Command {
 		Short: "manage reusable agent personas",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(personasList(deps), personasImport(deps), personasExport(deps), personasDelete(deps))
+	cmd.AddCommand(
+		personasList(deps),
+		personasImport(deps),
+		personasExport(deps),
+		personasDelete(deps),
+		personasReload(deps),
+		personasSelect(deps),
+	)
 	return cmd
 }
 
@@ -171,5 +178,79 @@ func personasDelete(deps Dependencies) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&global, "global", false, "archive from the global catalog")
+	return cmd
+}
+
+func personasReload(deps Dependencies) *cobra.Command {
+	var global bool
+	cmd := &cobra.Command{
+		Use:   "reload",
+		Short: "import changed conventional persona files without overwriting catalog edits",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			conn, err := personaConnection(cmd.Context(), deps.Application)
+			if err != nil {
+				return err
+			}
+			result, err := daemon.ReloadPersonas(cmd.Context(), conn, personaWorkspace(deps, global))
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), result.Message())
+			if err != nil {
+				return err
+			}
+			if len(result.Conflicts) != 0 || len(result.Errors) != 0 {
+				return errors.New("some persona files were not imported; inspect the reported conflicts or errors")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&global, "global", false, "reload personal persona files only")
+	return cmd
+}
+
+func personasSelect(deps Dependencies) *cobra.Command {
+	var clear, defaults bool
+	cmd := &cobra.Command{
+		Use:   "select <session> [persona]",
+		Short: "select or refresh an idle session's persona",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && !clear {
+				return errors.New("provide a persona ID or --clear")
+			}
+			if len(args) == 2 && clear {
+				return errors.New("do not combine a persona ID with --clear")
+			}
+			if clear && defaults {
+				return errors.New("--apply-defaults requires a selected persona")
+			}
+			conn, err := personaConnection(cmd.Context(), deps.Application)
+			if err != nil {
+				return err
+			}
+			session, err := daemon.GetSession(cmd.Context(), conn, args[0])
+			if err != nil {
+				return err
+			}
+			id := ""
+			if !clear {
+				id = args[1]
+			}
+			updated, err := daemon.SelectSessionPersona(cmd.Context(), conn, session, id, defaults)
+			if err != nil {
+				return err
+			}
+			name := updated.PersonaName()
+			if name == "" {
+				name = "No persona"
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s selected for %s.\n", name, updated.ID)
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&clear, "clear", false, "restore standard session instructions")
+	cmd.Flags().BoolVar(&defaults, "apply-defaults", false, "apply the persona's available model and effort defaults")
 	return cmd
 }

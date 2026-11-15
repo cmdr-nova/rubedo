@@ -6,7 +6,7 @@
 
 import albedo/generated/sql/storage/session_rows/info_sql
 import albedo/generated/sql/storage/session_rows_sql
-import albedo/session/session_persona
+import albedo/storage/session_personas
 import albedo_model as types
 import albedo_sdk/core_tables
 import albedo_sdk/session_info.{
@@ -34,7 +34,7 @@ pub fn operations() -> core_tables.Sessions {
     listing:,
     acp_marker:,
     context_use:,
-    persona_metadata: session_persona.read_metadata_in,
+    persona_metadata: session_personas.read_metadata_in,
   )
 }
 

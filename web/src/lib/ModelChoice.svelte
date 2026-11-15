@@ -38,6 +38,7 @@
     onpick,
     oneffort,
     showReasoning = true,
+    allowBlue = true,
   }: {
     profile: string | null;
     model: string | null;
@@ -60,6 +61,7 @@
     /** Called when reasoning changes from the footer. */
     oneffort?: (effort: string) => void;
     showReasoning?: boolean;
+    allowBlue?: boolean;
   } = $props();
 
   const seededProfiles = peekProfiles();
@@ -206,7 +208,9 @@
       for (const m of rowsOf(p)) {
         for (const blue of [
           false,
-          ...(m.cyber_access?.status === 'supported' ? [true] : []),
+          ...(allowBlue && m.cyber_access?.status === 'supported'
+            ? [true]
+            : []),
         ]) {
           const matched = matchModel(
             words,

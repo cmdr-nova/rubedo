@@ -871,6 +871,47 @@ fn daemon(
   )
 }
 
+fn reload_personas(
+  config: Config,
+  registry: Subject(Message),
+  workspace: String,
+  req: request.Request(BitArray),
+  live: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use host <- result.try(registry.host(registry))
+    use enabled <- result.try(runtime.global(host) |> refusal.storage)
+    use service <- result.try(
+      extension.service(enabled, "personas")
+      |> result.replace_error(refusal.Unavailable(
+        "personas extension is unavailable",
+      )),
+    )
+    let forwarded =
+      request.Request(
+        ..req,
+        path: "/extensions/personas/reload",
+        query: None,
+        body: json.object([#("workspace", json.string(workspace))])
+          |> json.to_string
+          |> bit_array.from_string,
+      )
+    Ok(service.handle(
+      daemon(config, registry, host),
+      ["reload"],
+      forwarded,
+      live,
+    ))
+  }
+  case outcome {
+    Ok(reply) -> reply
+    Error(reason) ->
+      sdk_http_api.fail(
+        refusal.failure(refusal.ReloadUnavailable(refusal.explain(reason))),
+      )
+  }
+}
+
 fn daemon_route(
   config: Config,
   registry: Subject(Message),
@@ -1076,7 +1117,10 @@ fn daemon_route(
     Get, ["sessions", id, "files"] -> http_resources.file(registry, id, req)
     Get, ["sessions", id, "changes"] ->
       http_resources.changes(registry, id, req)
-    Post, ["sessions", id, "reload"] -> http_sessions.reload(registry, id, req)
+    Post, ["sessions", id, "reload"] ->
+      http_sessions.reload(registry, id, req, fn(workspace) {
+        reload_personas(config, registry, workspace, req, live)
+      })
     Post, ["sessions", id, "rewind"] -> http_sessions.rewind(registry, id, req)
     Get, ["sessions", id, "media"] -> http_sessions.media(registry, id, req)
     Post, ["sessions", id, "media", "shake"] ->

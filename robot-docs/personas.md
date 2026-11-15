@@ -3,29 +3,32 @@
 The `personas` extension owns the catalog, immutable definitions, explicit file
 import, and human-facing service. It has no actor or background file watcher.
 The database is authoritative after import; editing a source file changes
-nothing until another import. A selected session stores a self-contained
-immutable snapshot, so catalog edits, archive, and cross-daemon transfer cannot
-change its instructions. The session subsystem owns that snapshot and creation
-precedence. The persona transfer adapter explicitly excludes catalog heads and
-catalog revisions: a move carries the selected session snapshot, not the source
-catalog, so destination catalog identities cannot overwrite or collide with the
-pinned instructions.
+nothing until an explicit import or `/reload personas`. Catalog edits do not
+write files. A selected session stores a self-contained immutable snapshot, so
+catalog edits, archive, and cross-daemon transfer cannot change its
+instructions. The session subsystem owns that snapshot and creation precedence.
+The persona transfer adapter explicitly excludes catalog heads and catalog
+revisions: a move carries the selected session snapshot, not the source catalog,
+so destination catalog identities cannot overwrite or collide with the pinned
+instructions.
 
 ## Files
 
 A conventional project file is `.albedo/personas/<slug>.md`; a conventional
-global file is `~/.albedo/personas/<slug>.md`. Import accepts any explicitly
-supplied absolute `.md` path; source directories are conventions, not a shell
-sandbox. The filename supplies the ID: lowercase ASCII letters, digits, `_` and
-`-`, 1–64 characters, starting with a letter or digit. There is no `id` field.
+personal file is `$ALBEDO_HOME/personas/<slug>.md` (normally
+`~/.albedo/personas/<slug>.md`). Private daemons use their own home, not the
+process user’s other persona directory. Import accepts any explicitly supplied
+absolute `.md` path; source directories are conventions, not a shell sandbox.
+The filename supplies the ID: lowercase ASCII letters, digits, `_` and `-`, 1–64
+characters, starting with a letter or digit. There is no `id` field.
 
 Optional YAML frontmatter supports `name` (default slug), `description` (default
 empty), `model` (`provider/model`), `effort`, and ordered `includes`. Unknown or
 duplicate fields, unrecognized YAML tags, anchors and aliases are rejected.
-Includes are relative `.md` paths resolved from the importing file, including
-sibling paths such as `../persona-blocks/coding.md`. They contain plain
-Markdown, not nested persona frontmatter. Includes are joined in order, then the
-body, with two newlines between parts. Instructions must not be empty.
+Includes are relative `.md` paths resolved lexically from the source filename,
+including sibling paths such as `../persona-blocks/coding.md`. They contain
+plain Markdown, not nested persona frontmatter. Includes are joined in order,
+then the body, with two newlines between parts. Instructions must not be empty.
 
 ```markdown
 ---
@@ -62,19 +65,58 @@ shared value types, codecs, and the typed catalog reader contract. The
 [personas ledger](../extensions/personas/src/albedo_ext_personas/ledger.gleam)
 owns catalog queries and schema inside the personas extension. Composition
 provides its reader through the existing extension and host contexts. Writers
-serialize the precondition check and `save` in one `store.query` callback;
+serialize the precondition check and `save` in one `storage.query` callback.
 `save` wraps immutable version insertion and head update in one database
-transaction. Catalog reads use `store.snapshot`. Discovery reads separately
-stored bounded metadata, never full instruction snapshots. The unpaginated v1
-catalog reports an explicit validation error above 200 visible items or the
-encoded response budget; it never silently truncates the result.
+transaction. Catalog reads use `storage.snapshot`. File import also records its
+saved revision and source in `persona_file_baselines` in the same transaction.
+Editor writes do not advance that baseline. Startup seeds baselines for
+pre-editor definitions that lack the `includes` field. Reads of these old
+definitions use `body=instructions` and `includes=[]` without changing the
+stored immutable revision.
+
+Discovery reads separately stored bounded metadata, never full instruction
+snapshots. The unpaginated v1 catalog reports an explicit validation error above
+200 visible items or the encoded response budget; it never silently truncates
+the result.
 
 Pinned snapshot reads and transaction-local writes live in
-[`core session persona`](../apps/albedo/src/albedo/session/session_persona.gleam).
+[`storage/session_personas`](../apps/albedo/src/albedo/storage/session_personas.gleam).
 Session creation, forks, and runtime preparation use that core owner rather than
 importing extension internals. The
-[SDK metadata reader](../packages/albedo_sdk/src/albedo_sdk/session_persona.gleam)
-checks session capabilities before using the injected core table operation.
+[`SDK metadata reader`](../packages/albedo_sdk/src/albedo_sdk/session_persona.gleam)
+checks session capabilities and reads through the injected core table
+operations. Low-level runtime kernels can prepare before a conversation row
+exists. They have no selected persona and use legacy instructions; storage and
+invalid-snapshot errors still fail preparation.
+
+## Explicit reload
+
+[`reload.run`](../extensions/personas/src/albedo_ext_personas/reload.gleam) owns
+the explicit reload. It scans `$ALBEDO_HOME/personas` and the requested
+workspace’s `.albedo/personas` directory. An empty workspace scans personal
+files only. Nonempty workspaces must be absolute local paths. Remote workspace
+strings are rejected rather than interpreted as daemon-local directories.
+
+Reload re-resolves ordered includes, so an include-only change creates a new
+revision. Missing source directories are empty. Other directory errors and
+invalid source files appear in `errors` without replacing last good definitions.
+A deleted source does not archive its catalog head. Archived heads stay
+archived. There is no watcher or silent session change. Error messages are
+limited to 256 Unicode scalars plus an ellipsis when truncated. Reports keep the
+full source path in a separate field.
+
+Reload compares each head observed before file resolution with the head on the
+writer. It also checks that the current revision and source match the last file
+import baseline. A catalog edit or competing write produces a conflict instead
+of an overwrite. Resolve a conflict with an explicit `POST /import` and the
+current detail `ETag`. This records a new baseline, including when the imported
+content already matches the catalog.
+
+Reload examines at most 200 source files across both directories. It rejects an
+oversized scan or worst-case report before importing anything. File parsing and
+response validation run outside writer callbacks. Valid files commit separately,
+so a later storage failure does not undo earlier imports. Retry explicitly after
+checking the catalog. Unchanged imports reuse their revision.
 
 ## Human service
 
@@ -83,24 +125,43 @@ Ordinary model Python bindings expose discovery and creation selection, not
 persona mutation. This is a UI/tool boundary, not protection against a model
 with shell or file access to the host database.
 
-| Method and suffix                        | Contract                                                           |
-| ---------------------------------------- | ------------------------------------------------------------------ |
-| `GET /items?workspace=...`               | `{items:[Metadata]}`                                               |
-| `GET /items/<slug>?workspace=...`        | Definition and `ETag`; workspace selection may fall back to global |
-| `POST /import`                           | `{workspace,path}`; `200` Definition and `ETag`                    |
-| `DELETE /items/<slug>?workspace=...`     | Archive exact scope with `If-Match`; `204`                         |
-| `GET /items/<slug>/export?workspace=...` | `{filename,content}`                                               |
+| Method and suffix                        | Contract                                                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `GET /items?workspace=...`               | `{items:[Metadata]}`                                                                                             |
+| `GET /items/<slug>?workspace=...`        | Definition and `ETag`; workspace selection may fall back to global                                               |
+| `POST /import`                           | `{workspace,path}`; `200` Definition and `ETag`                                                                  |
+| `PUT /items/<slug>`                      | `{workspace,name,description,model,effort,body,includes}`; Definition and `ETag`                                 |
+| `POST /reload`                           | `{workspace}`; `{imported:[Metadata],unchanged:[ID],conflicts:[{id,workspace,message}],errors:[{path,message}]}` |
+| `POST /items/<slug>/preview`             | Same author payload as PUT; `{instructions}` without catalog or file writes                                      |
+| `DELETE /items/<slug>?workspace=...`     | Archive exact scope with `If-Match`; `204`                                                                       |
+| `GET /items/<slug>/export?workspace=...` | `{filename,content}`                                                                                             |
 
-Import requires exactly one precondition: `If-None-Match: *` for a new or
-archived head, or `If-Match: <detail ETag>` for replacing the observed head.
-Missing headers return 428, stale/conflicting preconditions 412, invalid input
-400, absent resources 404, storage failures 503. Import validates every file
-before checking/persisting the new version; no writes occur on either validation
-or precondition failure.
+Import and editor PUT require exactly one precondition: `If-None-Match: *` for a
+new or archived head, or `If-Match: <detail ETag>` for replacing the observed
+head. Missing headers return 428, stale/conflicting preconditions 412, invalid
+input 400, absent resources 404, storage failures 503. Import validates every
+file before persisting the new version. PUT preserves the existing source or
+derives an absolute conventional source for a new head, then resolves includes
+relative to that source without creating a file. It checks the observed head and
+request precondition again on the writer. No writes occur on validation or
+precondition failure. PUT body text is at most 1 MiB and uses the same metadata,
+include, composition, and encoded-response limits as file import. Model and
+effort are nullable. The service accepts request bodies up to 1,200,000 bytes.
+
+Preview shares PUT validation, source-base selection, and include composition.
+It returns only resolved instructions and never saves a revision or file-import
+baseline. Previewing a new ID does not create a catalog entry or source file. An
+optional `If-Match` checks the observed head before and after file reads.
 
 Metadata contains `id`, `revision`, `name`, `description`, `workspace`, nullable
-`model` and `effort`, and `source`. Definition adds `instructions` and
-`archived`. Session summary and configuration carry only metadata or null.
+`model` and `effort`, and `source`. Definition adds resolved `instructions`,
+editable `body`, ordered `includes`, and `archived`. Canonical definitions omit
+`body` when it equals `instructions`. Decode an absent body as `instructions`,
+not as an empty string. An explicitly empty body is valid when includes supply
+instructions. Export remains flattened. Unchanged reload IDs are unqualified and
+can appear twice when both scopes have the same ID. Conflict entries carry their
+exact workspace scope. Session summary and configuration carry only metadata or
+null.
 
 ## Related pages
 

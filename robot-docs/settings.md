@@ -156,17 +156,38 @@ level was selected by the user or an older client. See
 [reasoning defaults](models.md#reasoning-defaults) for profile precedence,
 provider resolution, and legacy null behavior.
 
-The session's read-only `persona` is null or bounded imported metadata. New and
-child creation can select a slug. Explicit model and effort choices override
-persona defaults; supported-effort validation still applies. A child without a
-selection does not inherit its parent's persona.
+The session's `persona` projection is null or bounded imported metadata. New and
+child creation can select a slug. A child without a selection does not inherit
+its parent's persona.
 
-There is no live persona switch. Forks retain the exact revision after catalog
-replacement or archive. Creation and fork transactions save a self-contained
-`persona_snapshot` and separate `persona_metadata` on the session row. Transfers
-carry both without consulting the destination catalog.
-[`Core session persona`](../apps/albedo/src/albedo/session/session_persona.gleam)
-owns snapshot binding, copying, and reads. See [personas](personas.md) and
+An idle session accepts `persona: "slug"` or `persona: null` in its conditional
+configuration PATCH. Omission preserves the selection; selecting the same slug
+captures its current catalog revision. Null restores legacy `SYSTEM.md` and
+`APPEND_SYSTEM.md` behavior. Switching keeps model and effort unless
+`apply_persona_defaults: true` opts into the selected persona's present
+defaults. Explicit model and effort edits override those defaults, and
+supported-effort validation still applies. Invalid, busy, or stale edits save
+nothing.
+
+The configuration transaction saves the self-contained current
+`persona_snapshot` and `persona_metadata`, appends a visible switch note, and
+records a boundary in `session_personas`. Existing sessions acquire their
+initial boundary lazily. Runtime composition reads only the current snapshot.
+Forks select the snapshot at their checkpoint and copy relevant boundaries with
+their new transcript positions; catalog replacement or archive cannot change
+either revision. Rewinding restores the persona of the kept prefix and removes
+its discarded future boundaries in the same transaction. The archived original
+retains its complete timeline. Model and effort keep their existing rewind
+behavior. Transfers carry snapshots and boundaries without consulting the
+destination catalog.
+[`storage/session_personas`](../apps/albedo/src/albedo/storage/session_personas.gleam)
+owns binding, historical copying, and reads. Assistant history content includes
+a JSON part with `field: "speaker"` and a string `value`. This is the persona
+name at that transcript position, or `albedo` without a persona. The history
+projection captures it from timeline metadata in the same database snapshot as
+each page. It does not rewrite stored transcript bodies or consult current
+catalog heads. Committed stream entries use the same projection. See
+[personas](personas.md) and
 [selected-persona context](context.md#selected-personas).
 
 ## Persistence and recovery

@@ -1,25 +1,24 @@
 //// Durable prefix forks and rewinds. These operations never start a session
 //// actor; a rewind runs inside the actor of the session it cuts.
 
-import albedo/generated/sql/history/history_sql
-import albedo_sdk/session_info
-import albedo_sqlite
-
 import albedo/commands/shell_commands
+import albedo/generated/sql/history/history_sql
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/session/session_configuration
-import albedo/session/session_persona
 import albedo/storage/images
 import albedo/storage/operations
+import albedo/storage/session_personas as session_persona
 import albedo/storage/session_rows
 import albedo/usage/usage
 import albedo_model as types
 import albedo_sdk/follow
 import albedo_sdk/message_content as events
+import albedo_sdk/session_info
 import albedo_sdk/store
 import albedo_sdk/transcript
 import albedo_sdk/transcript_codec
+import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -179,11 +178,12 @@ fn fork_in(
   use _ <- result.try(
     insert_session(db, source, branch_id, title) |> refusal.storage,
   )
-  use _ <- result.try(
-    session_persona.copy_in(db, source_id, branch_id) |> refusal.storage,
-  )
   use copies <- result.try(
     copy_prefix(db, source_id, branch_id, checkpoint, rows)
+    |> refusal.storage,
+  )
+  use _ <- result.try(
+    session_persona.copy_at_in(db, source_id, branch_id, checkpoint)
     |> refusal.storage,
   )
   use _ <- result.try(
@@ -295,6 +295,16 @@ fn rewind_in(
     Ok(row) -> row.seq
     Error(_) -> 0
   }
+  use persona_changed <- result.try(
+    session_persona.rewind_in(db, id, through) |> refusal.storage,
+  )
+  use _ <- result.try(
+    case persona_changed {
+      True -> conversation.reset_persona_prompt_in(db, id)
+      False -> Ok(Nil)
+    }
+    |> refusal.storage,
+  )
   use _ <- result.try(
     remove_tail(db, followers, id, checkpoint, through, tail) |> refusal.storage,
   )

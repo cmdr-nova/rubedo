@@ -346,6 +346,13 @@ CREATE TABLE persona_definitions (
   metadata TEXT NOT NULL,
   PRIMARY KEY(workspace, id, revision)
 );
+CREATE TABLE persona_file_baselines (
+  workspace TEXT NOT NULL,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  PRIMARY KEY(workspace,id)
+);
 CREATE TABLE persona_heads (
   workspace TEXT NOT NULL,
   id TEXT NOT NULL,
@@ -445,6 +452,13 @@ CREATE TABLE session_family (
  created_at INTEGER NOT NULL,
  closed_at INTEGER, verifier TEXT NOT NULL DEFAULT '',
  UNIQUE(parent,name)
+);
+CREATE TABLE session_personas(
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  snapshot TEXT,
+  metadata TEXT,
+  PRIMARY KEY(session,seq)
 );
 CREATE TABLE session_preferences_import(version INTEGER PRIMARY KEY CHECK(version=1));
 CREATE TABLE session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL);

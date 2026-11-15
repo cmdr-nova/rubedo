@@ -1738,6 +1738,7 @@ fn changes_execution(change: http_configuration.Change) -> Bool {
       patch.provider_profile != None
       || patch.model != None
       || patch.effort != None
+      || patch.persona != None
       || patch.cyber_access != None
       || patch.context_window != None
       || patch.selection
@@ -1758,6 +1759,54 @@ fn only_compaction_changes(
   changes
   |> dict.keys
   |> list.all(fn(name) { list.contains(strategies, name) })
+}
+
+fn persona_defaults(
+  config: Config,
+  host: runtime.Runtime,
+  observed: conversation.CapturedInfo,
+  patch: session_configuration.Patch,
+  selected: Option(personas.Definition),
+) -> Result(session_configuration.Patch, Refusal) {
+  case patch.apply_persona_defaults, selected {
+    True, Some(persona) -> {
+      let effort = case patch.effort {
+        Some(_) -> patch.effort
+        None -> option.map(persona.effort, Some)
+      }
+      case patch.model, persona.model {
+        None, Some(model) -> {
+          let base =
+            session_info.Info(
+              ..observed.info,
+              provider: option.unwrap(
+                patch.provider_profile,
+                observed.info.provider,
+              ),
+            )
+          use #(provider, model) <- result.try(child_models.resolve(
+            host,
+            config.home,
+            base,
+            model,
+          ))
+          Ok(
+            session_configuration.Patch(
+              ..patch,
+              model: Some(model),
+              provider_profile: Some(option.unwrap(
+                patch.provider_profile,
+                provider.name,
+              )),
+              effort: effort,
+            ),
+          )
+        }
+        _, _ -> Ok(session_configuration.Patch(..patch, effort: effort))
+      }
+    }
+    _, _ -> Ok(patch)
+  }
 }
 
 pub fn patch(
@@ -1805,10 +1854,31 @@ pub fn patch(
       |> result.map_error(refusal.failure),
     )
     use changed <- result.try(case change {
-      http_configuration.Edit(patch) ->
-        session.change_configuration(worker, version, patch, attachment)
+      http_configuration.Edit(patch) -> {
+        use selected <- result.try(case patch.persona {
+          None -> Ok(None)
+          Some(id) ->
+            resolve_persona(
+              host,
+              runtime.ledger(host),
+              observed.configuration.workspace,
+              id,
+            )
+            |> result.map_error(refusal.failure)
+        })
+        use patch <- result.try(
+          persona_defaults(config, host, observed, patch, selected)
+          |> result.map_error(refusal.failure),
+        )
+        session.change_configuration(
+          worker,
+          version,
+          session_configuration.Patch(..patch, persona_snapshot: selected),
+          attachment,
+        )
         |> result.map(fn(capture) { #(capture, json.null()) })
         |> result.map_error(refusal.failure)
+      }
       http_configuration.Move(workspace, revision) -> {
         use _ <- result.try(
           case
@@ -2009,6 +2079,9 @@ pub fn fast_mode(
                 None,
               ),
               catalog_revision: None,
+              persona: None,
+              apply_persona_defaults: False,
+              persona_snapshot: None,
             ),
             None,
           )
@@ -2491,6 +2564,7 @@ pub fn reload(
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
+  reload_personas: fn(String) -> response.Response(mist.ResponseData),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
@@ -2501,141 +2575,149 @@ pub fn reload(
       decode.optional_field("target", "both", decode.string, decode.success),
     ))
     use _ <- result.try(
-      case list.contains(["session", "models", "both"], target) {
+      case list.contains(["session", "models", "both", "personas"], target) {
         True -> Ok(Nil)
         False ->
           Error(sdk_http_api.invalid(
-            "reload target must be session, models or both",
+            "reload target must be session, models, both or personas",
           ))
       },
     )
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    use _ <- result.try(
+    use row <- result.try(
       session_lookup.info(storage.host(runtime.ledger(host)), id)
       |> result.map_error(refusal.failure),
     )
-    use session_result <- result.try(case target {
-      "models" -> Ok(json.null())
+    case target {
+      "personas" -> Ok(reload_personas(row.cwd))
       _ -> {
-        use worker <- result.try(
-          registry.lookup(registry, id)
-          |> result.map_error(refusal.failure),
-        )
-        let changed = session.reload(worker)
-        let observed = runtime.observe_loaded(host, id, waiting: 5000)
-        let loaded_revision = case changed {
-          Ok(value) -> value.loaded_revision
-          Error(_) ->
-            observed
-            |> result.map(fn(value) { value.loaded_revision })
-            |> result.unwrap(None)
-        }
-        let kernel =
-          observed
-          |> result.map(fn(value) { value.kernel })
-          |> result.unwrap(None)
-        let warnings = case changed {
-          Ok(value) ->
-            list.append(value.warnings, case observed {
-              Ok(_) -> []
-              Error(reason) -> [
-                "reloaded, but kernel observation failed: " <> reason,
-              ]
-            })
-          Error(_) -> []
-        }
-        Ok(
-          json.object([
-            #(
-              "state",
-              json.string(case changed {
-                Ok(_) -> "applied"
-                Error(_) -> "failed"
-              }),
-            ),
-            #("loaded_revision", json.nullable(loaded_revision, json.string)),
-            #(
-              "restart_required",
-              json.bool(
-                option.map(kernel, fn(kernel) { kernel.stale != None })
-                |> option.unwrap(False),
-              ),
-            ),
-            #(
-              "warnings",
-              json.array(list.take(warnings, 100), sdk_http_api.reason(
-                "reload_warning",
-                _,
-              )),
-            ),
-            #("failure", case changed {
-              Ok(_) -> json.null()
-              Error(reason) ->
-                sdk_http_api.reason("session_reload_failed", reason)
-            }),
-          ]),
-        )
-      }
-    })
-    use models <- result.try(case target {
-      "session" -> Ok([])
-      _ ->
-        runtime.reload_catalogs(host, id)
-        |> result.map_error(refusal.unavailable)
-    })
-    let cache_policy = case target {
-      "session" -> json.null()
-      _ -> {
-        let reloaded = cache_ttl.reload()
-        json.object([
-          #(
-            "state",
-            json.string(case reloaded {
-              Ok(_) -> "refreshed"
-              Error(_) -> "failed"
-            }),
-          ),
-          #("failure", case reloaded {
-            Ok(_) -> json.null()
-            Error(reason) ->
-              sdk_http_api.reason("cache_policy_reload_failed", reason)
-          }),
-        ])
-      }
-    }
-    Ok(sdk_http_api.reply(
-      200,
-      json.object([
-        #("session", session_result),
-        #("cache_policy", cache_policy),
-        #(
-          "models",
-          json.array(list.take(models, 200), fn(model) {
+        use session_result <- result.try(case target {
+          "models" -> Ok(json.null())
+          _ -> {
+            use worker <- result.try(
+              registry.lookup(registry, id)
+              |> result.map_error(refusal.failure),
+            )
+            let changed = session.reload(worker)
+            let observed = runtime.observe_loaded(host, id, waiting: 5000)
+            let loaded_revision = case changed {
+              Ok(value) -> value.loaded_revision
+              Error(_) ->
+                observed
+                |> result.map(fn(value) { value.loaded_revision })
+                |> result.unwrap(None)
+            }
+            let kernel =
+              observed
+              |> result.map(fn(value) { value.kernel })
+              |> result.unwrap(None)
+            let warnings = case changed {
+              Ok(value) ->
+                list.append(value.warnings, case observed {
+                  Ok(_) -> []
+                  Error(reason) -> [
+                    "reloaded, but kernel observation failed: " <> reason,
+                  ]
+                })
+              Error(_) -> []
+            }
+            Ok(
+              json.object([
+                #(
+                  "state",
+                  json.string(case changed {
+                    Ok(_) -> "applied"
+                    Error(_) -> "failed"
+                  }),
+                ),
+                #(
+                  "loaded_revision",
+                  json.nullable(loaded_revision, json.string),
+                ),
+                #(
+                  "restart_required",
+                  json.bool(
+                    option.map(kernel, fn(kernel) { kernel.stale != None })
+                    |> option.unwrap(False),
+                  ),
+                ),
+                #(
+                  "warnings",
+                  json.array(list.take(warnings, 100), sdk_http_api.reason(
+                    "reload_warning",
+                    _,
+                  )),
+                ),
+                #("failure", case changed {
+                  Ok(_) -> json.null()
+                  Error(reason) ->
+                    sdk_http_api.reason("session_reload_failed", reason)
+                }),
+              ]),
+            )
+          }
+        })
+        use models <- result.try(case target {
+          "session" -> Ok([])
+          _ ->
+            runtime.reload_catalogs(host, id)
+            |> result.map_error(refusal.unavailable)
+        })
+        let cache_policy = case target {
+          "session" -> json.null()
+          _ -> {
+            let reloaded = cache_ttl.reload()
             json.object([
-              #("provider", json.string(model.0)),
               #(
                 "state",
-                json.string(case model.1 {
+                json.string(case reloaded {
                   Ok(_) -> "refreshed"
                   Error(_) -> "failed"
                 }),
               ),
-              #("observed_at", case model.1 {
-                Ok(_) -> http_wire.timestamp(usage.now())
-                Error(_) -> json.null()
-              }),
-              #("failure", case model.1 {
+              #("failure", case reloaded {
                 Ok(_) -> json.null()
                 Error(reason) ->
-                  sdk_http_api.reason("model_reload_failed", reason)
+                  sdk_http_api.reason("cache_policy_reload_failed", reason)
               }),
             ])
-          }),
-        ),
-      ]),
-    ))
+          }
+        }
+        Ok(sdk_http_api.reply(
+          200,
+          json.object([
+            #("session", session_result),
+            #("cache_policy", cache_policy),
+            #(
+              "models",
+              json.array(list.take(models, 200), fn(model) {
+                json.object([
+                  #("provider", json.string(model.0)),
+                  #(
+                    "state",
+                    json.string(case model.1 {
+                      Ok(_) -> "refreshed"
+                      Error(_) -> "failed"
+                    }),
+                  ),
+                  #("observed_at", case model.1 {
+                    Ok(_) -> http_wire.timestamp(usage.now())
+                    Error(_) -> json.null()
+                  }),
+                  #("failure", case model.1 {
+                    Ok(_) -> json.null()
+                    Error(reason) ->
+                      sdk_http_api.reason("model_reload_failed", reason)
+                  }),
+                ])
+              }),
+            ),
+          ]),
+        ))
+      }
+    }
   }
   http_api.answer(outcome)
 }

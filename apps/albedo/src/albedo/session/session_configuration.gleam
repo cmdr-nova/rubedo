@@ -3,18 +3,17 @@
 
 import albedo/generated/sql/composition/selection_sql
 import albedo/generated/sql/session/session_configuration_sql
-import albedo_bytes/scalars
-import albedo_sqlite
-import gleam/bit_array
-
 import albedo/refusal.{type Refusal}
 import albedo/session/family
-import albedo/session/session_persona
 import albedo/storage/operations
+import albedo/storage/session_personas as session_persona
 import albedo/usage/usage
+import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/personas
 import albedo_sdk/store
+import albedo_sqlite
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -85,6 +84,10 @@ pub type Patch {
     pin_before: Option(Option(String)),
     selection: SelectionPatch,
     catalog_revision: Option(String),
+    persona: Option(Option(String)),
+    apply_persona_defaults: Bool,
+    /// Resolved before actor admission; never consult the live catalog here.
+    persona_snapshot: Option(personas.Definition),
   )
 }
 

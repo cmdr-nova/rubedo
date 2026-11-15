@@ -1375,10 +1375,27 @@ The transform has consequences for what a window holds:
 
 Settings → personas uses
 [`PersonasSettings.svelte`](../web/src/lib/settings/PersonasSettings.svelte) to
-import an explicit Markdown path, inspect resolved instructions, export saved
-Markdown, and archive catalog entries. Replacement and archive use the ETag of
-the inspected revision. A conflict refreshes the catalog while retaining the
-error; existing sessions keep their pinned version.
+create, edit, duplicate, export, and archive catalog entries. Edits send body,
+include paths, metadata, and optional model/effort defaults to the catalog; they
+never write source files. Duplicates start as standalone copies of the saved
+composed instructions, so relative includes from an external import do not break
+in the new scope. Model defaults use the shared model and reasoning selector.
+Reasoning defaults can remain unset or explicitly follow the profile, use the
+model default, or select a supported level through the capability-aware
+EffortBar; unknown stored explicit levels are kept rather than guessed. Save and
+archive use the ETag of the inspected revision. Conflicts refresh the catalog
+while retaining the error. The composed-instructions preview is read-only;
+source includes are resolved by the service.
+
+“Reload files…” explicitly scans the selected workspace and personal persona
+folders. The UI reports unchanged items, conflicts, and invalid files rather
+than silently overwriting a catalog revision. Reload does not watch files or
+change existing sessions. The same Settings section can switch a selected idle
+session to a discovered persona or clear it. Model and effort remain unchanged
+unless “Apply available persona defaults” is checked. This is an explicit
+configuration change; catalog edits and reloads do not live-select a persona.
+Successful saves, imports, archives, and file reloads refresh the session
+switcher's choices without discarding an in-progress selection.
 
 [`NewSession.svelte`](../web/src/lib/NewSession.svelte) offers persona selection
 before model choice. A workspace change clears the selection and ignores stale
@@ -1388,10 +1405,12 @@ model can be selected even when its known profile omits that model from the
 catalog. Explicit model and effort choices still override persona defaults;
 confirming a model retains a manual effort choice.
 
-The pinned name labels assistant messages and the ordinary composer placeholder.
-Notes, moved or locked states keep their own placeholders. Application branding,
-session titles, roles, and model display names remain separate. See
-[persona contracts](personas.md).
+Historical assistant entries keep the speaker name captured when they were
+written; messages without that field fall back to the current pinned name. Live
+output uses the current name. The pinned name also labels the ordinary composer
+placeholder. Notes, moved or locked states keep their own placeholders.
+Application branding, session titles, roles, and model display names remain
+separate. See [persona contracts](personas.md).
 
 ## Settings
 
