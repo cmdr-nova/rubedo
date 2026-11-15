@@ -3,6 +3,7 @@
 
 import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/sdk/http_api
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/transfer.{RowId, Shift, Table}
 import gleam/int
@@ -21,8 +22,8 @@ pub fn adapter() -> transfer.Adapter {
     ),
     shifts: [Shift("schedules", "id", RowId("schedules"))],
     bindings:,
-    disarm:,
-    refuse:,
+    disarm: fn(db, binding) { disarm(storage.ledger(db), binding) },
+    refuse: fn(db, arrival) { refuse(storage.ledger(db), arrival) },
     remap:,
   )
 }

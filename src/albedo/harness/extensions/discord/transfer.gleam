@@ -4,6 +4,7 @@
 import albedo/harness/extensions/discord/ledger as discord
 import albedo/harness/extensions/discord/manager
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/transfer.{Table}
 import gleam/list
@@ -32,8 +33,8 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
       [],
     ),
     bindings:,
-    disarm: fn(db, binding) { disarm(gateway, db, binding) },
-    refuse: fn(db, arrival) { refuse(gateway, db, arrival) },
+    disarm: fn(db, binding) { disarm(gateway, storage.ledger(db), binding) },
+    refuse: fn(db, arrival) { refuse(gateway, storage.ledger(db), arrival) },
   )
 }
 

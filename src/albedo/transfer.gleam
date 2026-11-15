@@ -134,15 +134,17 @@ pub type Adapter {
     install: fn(Scope, Origin, List(Staged)) -> Result(List(String), String),
     /// What this owner armed here for the context's sessions.
     bindings: fn(BindingsContext) -> Result(List(Binding), String),
-    /// Disarms one of its bindings; one already disarmed is Ok.
-    disarm: fn(store.Store, Binding) -> Result(Nil, String),
+    /// Disarms one of its bindings; one already disarmed is Ok. This and
+    /// `occurrences` and `refuse` receive the store scoped to the adapter's
+    /// extension: `extension.transfers` scopes the handle the host passes.
+    disarm: fn(storage.Storage, Binding) -> Result(Nil, String),
     /// What `sessions` received through this owner from `since_ms` on.
-    occurrences: fn(store.Store, List(String), Int) ->
+    occurrences: fn(storage.Storage, List(String), Int) ->
       Result(List(Occurrence), String),
     /// Disarms what brought `arrival` to a moved session: Some(what) the
     /// first time, to name in the session's note; None when it is not this
     /// owner's or was already disarmed.
-    refuse: fn(store.Store, Arrival) -> Result(Option(String), String),
+    refuse: fn(storage.Storage, Arrival) -> Result(Option(String), String),
     /// An occurrence the source reported, with this owner's numbers moved to
     /// the target's by the import's offsets; others' come back unchanged.
     remap: fn(Occurrence, fn(Sequence) -> Int) -> Occurrence,

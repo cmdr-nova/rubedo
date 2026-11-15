@@ -1537,7 +1537,7 @@ fn disarm(
     "disarmed" -> Ok(Nil)
     _ ->
       case list.find(adapters, fn(adapter) { adapter.name == binding.owner }) {
-        Ok(adapter) -> adapter.disarm(ledger, binding.found)
+        Ok(adapter) -> adapter.disarm(extension.unscoped(ledger), binding.found)
         Error(_) -> Error("no extension " <> binding.owner <> " here")
       }
   }
@@ -1640,7 +1640,7 @@ fn occurrences(
   )
   use owned <- result.try(
     list.try_map(adapters, fn(adapter) {
-      adapter.occurrences(ledger, sessions, since) |> absent
+      adapter.occurrences(extension.unscoped(ledger), sessions, since) |> absent
     }),
   )
   use letters <- result.try(store.read(
@@ -1769,7 +1769,7 @@ pub fn refuse(
 ) -> Nil {
   let first =
     list.find_map(adapters, fn(adapter) {
-      case adapter.refuse(ledger, arrival) {
+      case adapter.refuse(extension.unscoped(ledger), arrival) {
         Ok(Some(what)) -> Ok(what)
         _ -> Error(Nil)
       }

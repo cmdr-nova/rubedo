@@ -1325,8 +1325,8 @@ pub fn migrate(
 }
 
 /// Every installed owner's transfer declarations, regardless of selection.
-/// Each adapter's `bindings` receives its context with `storage` scoped to
-/// the adapter's extension.
+/// Each adapter's `bindings`, `disarm`, `occurrences`, and `refuse` receive
+/// the store scoped to the adapter's extension.
 pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
@@ -1340,11 +1340,25 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
                 transfer.BindingsContext(..context, storage: scope),
               )
             },
+            disarm: fn(unscoped, binding) {
+              adapter.disarm(rescope(extension, unscoped), binding)
+            },
+            occurrences: fn(unscoped, sessions, since) {
+              adapter.occurrences(rescope(extension, unscoped), sessions, since)
+            },
+            refuse: fn(unscoped, arrival) {
+              adapter.refuse(rescope(extension, unscoped), arrival)
+            },
           ),
         )
       _ -> Error(Nil)
     }
   })
+}
+
+/// `extension`'s handle on the store `unscoped` carries.
+fn rescope(extension: Extension, unscoped: storage.Storage) -> storage.Storage {
+  storage_of(extension, storage.ledger(unscoped))
 }
 
 /// The installed extension named `name`, if there is one.

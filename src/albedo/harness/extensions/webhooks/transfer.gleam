@@ -3,6 +3,7 @@
 
 import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/transfer.{Table}
@@ -27,9 +28,11 @@ pub fn adapter() -> transfer.Adapter {
       [],
     ),
     bindings:,
-    disarm:,
-    occurrences:,
-    refuse:,
+    disarm: fn(db, binding) { disarm(storage.ledger(db), binding) },
+    occurrences: fn(db, sessions, since) {
+      occurrences(storage.ledger(db), sessions, since)
+    },
+    refuse: fn(db, arrival) { refuse(storage.ledger(db), arrival) },
   )
 }
 

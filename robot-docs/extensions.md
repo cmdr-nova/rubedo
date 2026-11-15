@@ -361,7 +361,7 @@ variants that receive the handle instead: `ScopedManagedPlugin` and
 `ScopedDataMigration`, `ScopedFoldPlugin`, and `extension.storage_initialise`.
 Callbacks that receive a connection, such as `CleanPlugin`, `SchemaMigration`,
 `FollowPlugin`, and `Due.advance`, need no handle. The transfer adapter's
-`disarm`, `occurrences`, and `refuse` still take the raw store.
+`disarm`, `occurrences`, and `refuse` take the handle.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
@@ -375,7 +375,9 @@ tables. The host replaces it before an extension's callback runs:
   the `ModelContext` for the provider they ask.
 - `extension.compaction` and `extension.notes` scope the `compaction.Context`.
 - `extension.searches` scopes each provider's `web_search.Query`.
-- `extension.transfers` scopes each adapter's `BindingsContext`.
+- `extension.transfers` scopes each adapter's `BindingsContext` and the handle
+  its `disarm`, `occurrences`, and `refuse` receive. The daemon passes them
+  `extension.unscoped`.
 - `extension.install` builds each extension's `Setup` and `Startup`.
 
 Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
