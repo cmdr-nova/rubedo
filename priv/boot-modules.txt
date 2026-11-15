@@ -42,6 +42,8 @@ albedo@daemon@turn
 albedo@harness@sdk@accounts
 albedo@harness@cache_fade
 albedo@harness@cache_ttl
+albedo@harness@layered_table
+albedo@harness@shipped
 albedo@harness@capabilities
 albedo@harness@capability_catalog
 albedo@harness@extension@composition
@@ -71,6 +73,8 @@ albedo@harness@kernel@result_view
 albedo@harness@extensions@schedule@extension
 albedo@harness@extensions@schedule@service
 albedo@harness@skills@catalog
+albedo@harness@skills@files
+albedo@harness@skills@frontmatter
 albedo@harness@extensions@skills@extension
 albedo@harness@extensions@skills@service
 albedo@harness@extensions@vertex@extension
@@ -79,7 +83,10 @@ albedo@harness@extensions@work@service
 albedo@harness@extensions@worktrees@extension
 albedo@harness@sdk@hook
 albedo@harness@instruction_files
+albedo@harness@file_fingerprint
+albedo@harness@file_info
 albedo@harness@location
+albedo@harness@local_command
 albedo@harness@loop
 albedo@harness@project_files
 albedo@harness@sdk@rotation
