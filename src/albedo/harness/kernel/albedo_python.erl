@@ -24,7 +24,17 @@
 %% CPU time) to the log and to a waiting model; what ends such a kernel is a
 %% cell's deadline, which this process keeps for backgrounded cells too since
 %% the kernel's own timers cannot fire then, or the idle limit for a kernel
-%% asleep or stopped with nothing bounding it (robot-docs/kernel.md, "wedges").
+%% asleep or stopped with nothing bounding it (robot-docs/kernel.md, "Unresponsive kernels").
+%%
+%% Why this is still Erlang: it is the receive loop that owns the bridge port
+%% or relay, its exit and 'EXIT' messages, monitors on callers, cancellable
+%% timers whose stale messages are told apart by reference, and a protected
+%% ETS cache read by other processes, all in one mutable state map that the
+%% test supports under test/harness drive directly. Decisions and encodings
+%% live in Gleam beside it: wire (link messages), recovery (attach, backoff,
+%% claims), wedge and process_probe (liveness verdicts and notes), termination
+%% (helper verdicts), signal_helper, python_tree, environment and launch. Add
+%% new policy there, not here.
 -module(albedo_python).
 -export([
     start/1,
@@ -90,7 +100,7 @@
 -define(REATTACH_MAX_MS, 2000).
 %% bytes of kernel.log a failed boot reports
 -define(LOG_TAIL, 2000).
-%% Liveness probes, while the kernel has work (robot-docs/kernel.md, "wedges").
+%% Liveness probes, while the kernel has work (robot-docs/kernel.md, "Unresponsive kernels").
 
 %% between pings, and the wait for each answer
 -define(PROBE_MS, 5000).
@@ -1736,7 +1746,7 @@ answer_detached(S) ->
     S.
 
 %% ---- liveness probes, and the kernels they find wedged ----
-%% (robot-docs/kernel.md, "wedges")
+%% (robot-docs/kernel.md, "Unresponsive kernels")
 
 %% What the owner remembers of a cell it sent: its deadline, when it went,
 %% its first line for the displays the kernel would have written, and

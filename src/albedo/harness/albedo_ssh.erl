@@ -12,7 +12,10 @@ exec(Argv, Command, AuthSock, Input, TimeoutMs) ->
     Env =
         case AuthSock of
             {some, Sock} ->
-                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | 'albedo@harness@kernel@environment':clean()];
+                [
+                    {"SSH_AUTH_SOCK", binary_to_list(Sock)}
+                    | 'albedo@harness@kernel@environment':clean()
+                ];
             none ->
                 'albedo@harness@kernel@environment':clean()
         end,

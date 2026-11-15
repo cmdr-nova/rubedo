@@ -46,10 +46,27 @@ The modules in that directory divide the work as follows:
 - [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam) and
   [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam) serve job
   observation and recorded process ownership to the run and agents extensions.
+- [`kernel/cell_codec`](../src/albedo/harness/kernel/cell_codec.gleam) encodes
+  the stored form of a cell's outcome and trace. It reads every shape earlier
+  daemons wrote.
+- [`kernel/job_window`](../src/albedo/harness/kernel/job_window.gleam) pages a
+  released kernel's saved job output for the run routes.
 - [`kernel/launch`](../src/albedo/harness/kernel/launch.gleam),
-  [`kernel/recovery`](../src/albedo/harness/kernel/recovery.gleam), and
-  [`kernel/termination`](../src/albedo/harness/kernel/termination.gleam) hold
-  policy that the native driver calls.
+  [`kernel/recovery`](../src/albedo/harness/kernel/recovery.gleam),
+  [`kernel/termination`](../src/albedo/harness/kernel/termination.gleam), and
+  [`kernel/wedge`](../src/albedo/harness/kernel/wedge.gleam) hold policy that
+  the native driver calls.
+- [`kernel/wire`](../src/albedo/harness/kernel/wire.gleam) decodes and frames
+  the link's messages.
+- [`kernel/process_probe`](../src/albedo/harness/kernel/process_probe.gleam)
+  reads a local kernel's process state and CPU time.
+- [`kernel/python_tree`](../src/albedo/harness/kernel/python_tree.gleam) finds
+  the Python tree a kernel starts from and saves the trees that booted.
+- [`kernel/environment`](../src/albedo/harness/kernel/environment.gleam) builds
+  the environment of every program the daemon starts for a kernel or a model
+  tool, and reads the kernel's grace.
+- [`kernel/signal_helper`](../src/albedo/harness/kernel/signal_helper.gleam)
+  keeps one shared signal helper process running while stops keep coming.
 
 The native modules (`albedo_python.erl` and its helpers) live beside their Gleam
 owners in the same directory. Do not move kernel runtime code back into an
@@ -144,6 +161,39 @@ can be stopped through the job-stop route. Live `run` jobs started inside a
 still-running backgrounded cell carry `parent_id` naming that cell and promote
 to top-level if they outlive it. `live_job_count` counts top-level items.
 
+## Unresponsive kernels
+
+While a kernel has work, the driver in
+[`albedo_python.erl`](../src/albedo/harness/kernel/albedo_python.erl) sends it a
+`{"ping": n}` every 5 seconds. Work means a cell someone waits for, cells the
+kernel reported live, backgrounded cells, or a hello still owed after a daemon
+restart. The link's reader thread answers with `{"pong": n}` whenever it can
+take the GIL. After three unanswered pings,
+[`wedge.classify`](../src/albedo/harness/kernel/wedge.gleam) judges the process
+from two samples that
+[`process_probe`](../src/albedo/harness/kernel/process_probe.gleam) reads:
+
+- `asleep`: under a twentieth of the window on the CPU.
+- `spinning`: more CPU than that.
+- `stopped`: stopped by a signal, or a zombie.
+- `gone`: the process no longer exists.
+- `unresponsive`: a remote kernel, or a process that could not be read.
+
+A verdict goes to the log once. It ends nothing by itself, because native code
+holding the GIL can still return. A cell's deadline ends the kernel. A kernel
+with no waited-for or backgrounded cell that is `asleep` or `stopped` is ended
+after the idle limit, `ALBEDO_IDLE_SECONDS` clamped to between 1 second and a
+week, 600 seconds by default. A waited-for cell past the background threshold,
+`ALBEDO_CELL_BACKGROUND_SECONDS` with a default of 60, is answered as
+backgrounded with the verdict in its output.
+
+A backgrounded cell's deadline is kept by the driver too, because the kernel's
+own timer thread cannot run while native code holds the GIL. Ten seconds past
+the deadline the driver interrupts the cell. A cell the driver answered as
+backgrounded itself gets no such grace. If the cell still runs two seconds after
+the interrupt, the driver ends the kernel and its jobs. The next cell starts a
+fresh kernel and restores the variables last saved to disk.
+
 ## Session layer
 
 [`link.gleam`](../src/albedo/harness/kernel/link.gleam) stores a session's
@@ -180,7 +230,8 @@ and liveness operations in [`kernel.gleam`](../src/albedo/harness/kernel.gleam).
 ## Native lifecycle boundaries
 
 [`launch.gleam`](../src/albedo/harness/kernel/launch.gleam) selects
-reserved-spare adoption, current-tree zygote use, and cold fallback.
+reserved-spare adoption, current-tree zygote use, and cold fallback. It also
+decides whether the zygote runs and reads a spare's readiness line.
 [`albedo_python_spare.erl`](../src/albedo/harness/kernel/albedo_python_spare.erl)
 owns spare custodians and zygote mechanisms.
 [`albedo_python_launch.erl`](../src/albedo/harness/kernel/albedo_python_launch.erl)
@@ -188,6 +239,18 @@ owns cold launcher ports and local socket relays. The existing driver in
 [`albedo_python.erl`](../src/albedo/harness/kernel/albedo_python.erl) retains
 protocol state, acknowledgments, job ownership, and checked cleanup. These
 module boundaries do not introduce additional processes or a second pool.
+
+The driver is still one Erlang process per kernel. It keeps the sequence
+numbers, timers, ports, relays, monitors, and the state map that the test
+supports under `test/harness` drive directly. It calls Gleam for each decision
+and encoding: [`wire.gleam`](../src/albedo/harness/kernel/wire.gleam) for link
+messages, [`wedge.gleam`](../src/albedo/harness/kernel/wedge.gleam) and
+[`process_probe.gleam`](../src/albedo/harness/kernel/process_probe.gleam) for
+liveness verdicts, and `recovery.gleam` and `termination.gleam` below. The spare
+custodian, the zygote holder, the cold launcher, and the socket relay stay in
+Erlang because they own ports, `gen_tcp` sockets in active mode, `atomics`, and
+a hibernating receive loop. Put new policy in a Gleam module and call it from
+these owners. Do not add decisions to the Erlang modules.
 
 A launcher reaching EOF permits a socket connection attempt. Protocol readiness
 and runtime publication happen afterward. Request cancellation withdraws its
@@ -202,15 +265,26 @@ retains timers and connection identities. A broken transport alone does not
 prove kernel death. Local process evidence distinguishes a busy kernel from a
 stopped or absent process. Repeated connection failures do not extend an already
 established remote grace deadline. Replay and host-call uncertainty stay with
-the driver and session link.
+the driver and session link. It also bounds the cell claims a turn's opening
+waits on after a crash. Every claim shares the deadline that `open_claims` set.
+A claim answered after that deadline journals the ended cell it carries, unless
+the cell was backgrounded.
 
 [`termination.gleam`](../src/albedo/harness/kernel/termination.gleam) interprets
 checked process-group results. Each requested label needs exactly one
 confirmation, and every reported group must be gone before cleanup succeeds. The
-driver keeps collecting late job ownership during shutdown. Native signal
-helpers check process identities and groups and perform the termination ladder.
-Incomplete confirmation or failed record forgetting retains cleanup ownership
-for another stop. Runtime failed-stop fencing and cleanup credits remain with
+driver keeps collecting late job ownership during shutdown.
+[`albedo_signal.py`](../priv/python/albedo_signal.py) checks process identities
+and groups and performs the termination ladder. A local stop sends its request
+to the helper that
+[`signal_helper.gleam`](../src/albedo/harness/kernel/signal_helper.gleam) keeps
+running. That helper exits after a minute without requests, and is killed when a
+request outlives its wait with nothing else in flight. When no helper can start,
+the driver runs a one-shot helper. A remote kernel's helper runs on its host
+over ssh. A malformed verdict or diagnostic from the helper counts as an
+unconfirmed target. Incomplete confirmation or failed record forgetting retains
+cleanup ownership for another stop. Runtime failed-stop fencing and cleanup
+credits remain with
 [the runtime owner](runtime.md#admission-and-worker-lifetime).
 
 A spare handle retains its checked process identity and cleanup callback after

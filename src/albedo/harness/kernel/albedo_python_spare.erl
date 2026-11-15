@@ -1,6 +1,10 @@
 %% Native ownership of single-use spare channels and the daemon zygote.
 %% Cleanup is supplied by the kernel's checked process-stop owner. No protocol
-%% state or runtime pool accounting lives here.
+%% state or runtime pool accounting lives here. It stays Erlang for its ports
+%% and active gen_tcp sockets told apart by port name, the atomics marker a
+%% handle shares with its custodian, and process aliases for replies. The
+%% readiness, zygote and adopted environment policy is launch.gleam and
+%% environment.gleam.
 -module(albedo_python_spare).
 -export([start/2, stop/1, current/1, fork/3, adopt/2]).
 

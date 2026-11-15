@@ -1,5 +1,7 @@
 %% Local launcher ports and socket relay. The driver remains the only owner
-%% of protocol state; this module only forwards framed bytes and exit status.
+%% of protocol state. This module only forwards framed bytes and exit status.
+%% It stays Erlang for open_port with eof, gen_tcp in active mode, and the
+%% exported hibernate continuation an idle relay sleeps in.
 -module(albedo_python_launch).
 -export([cold/1, relay/3, relay_loop/3]).
 
