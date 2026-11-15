@@ -5,9 +5,12 @@
 
 count(Walks, Links) ->
     receive
-        {trace, _, call, {'albedo@harness@runtime@catalog', walk_sources, _}} -> count(Walks + 1, Links);
-        {trace, _, call, {file, read_link_info, _}} -> count(Walks, Links + 1);
-        {report, From} -> From ! {counted, Walks, Links}
+        {trace, _, call, {'albedo@harness@runtime@catalog', walk_sources, _}} ->
+            count(Walks + 1, Links);
+        {trace, _, call, {file, read_link_info, _}} ->
+            count(Walks, Links + 1);
+        {report, From} ->
+            From ! {counted, Walks, Links}
     end.
 
 trace_start() ->

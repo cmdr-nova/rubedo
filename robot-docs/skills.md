@@ -44,9 +44,10 @@ extraction and metadata validation for both discovery and selected-skill
 revalidation. The closing delimiter must fit within 65,536 bytes, including the
 delimiter lines and their counted newlines. CRLF delimiters are accepted. The
 shared [`file.read_prefix`](../src/albedo/harness/sdk/file.gleam) reads at most
-65,537 bytes and closes its descriptor on success or failure. It decodes YAML with yamerl's failsafe schema while retaining duplicate keys,
-and adapts yamerl's terms in its `yaml_node` function. Keep metadata policy out
-of that adapter.
+65,537 bytes and closes its descriptor on success or failure. It decodes YAML
+with yamerl's failsafe schema while retaining duplicate keys, and adapts
+yamerl's terms in its `yaml_node` function. Keep metadata policy out of that
+adapter.
 
 A name uses 1 to 64 lowercase ASCII letters, digits, and single separating
 hyphens. For compatibility, a single trailing LF is also accepted in a name. An
