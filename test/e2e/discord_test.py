@@ -242,9 +242,9 @@ class DiscordTests(unittest.TestCase):
         self.wait_seen(NO_REPLY)
         snapshot = self.app.idle(self.session)
         asked = self.requests()[self.first_seen(NO_REPLY) :]
-        # The message, then the no_reply call's result; no nudge for an answer.
-        self.assertEqual(len(asked), 2)
-        self.assertIn(QUIETED, visible(asked[1]))
+        # The message alone: no_reply ends the turn after the tool step.
+        self.assertEqual(len(asked), 1)
+        self.assertIn(QUIETED, json.dumps(self.app.history(self.session)))
         self.assertFalse(any(SPEECHLESS in visible(request) for request in asked))
         errors = [
             line["text"]

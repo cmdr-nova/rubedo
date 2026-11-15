@@ -1937,8 +1937,8 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         try:
             self.execute(sender, f"await mail.submit({recipient!r}, {quiet!r})")
             self.app.idle(recipient)
-            # The letter, then the no_reply call's result: no nudge for an answer.
-            self.assertEqual(len(heard()), 2)
+            # The letter alone: no_reply ends the turn after the tool step.
+            self.assertEqual(len(heard()), 1)
             self.execute(sender, f"await mail.request({recipient!r}, {quiet!r})")
             self.app.idle(recipient)
             forwarded = wait_for(lambda: self.asked('kind="unreviewed"') or None)[0]

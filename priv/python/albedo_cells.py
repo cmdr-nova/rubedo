@@ -628,9 +628,9 @@ async def _awaited(item: Awaitable[object]) -> object:
 
 
 async def no_reply(reason: str = "") -> None:
-    """End this turn without a reply, for a letter, notice or message that needs
-    none: finish with no text and albedo will not ask you for an answer.
-    `reason` is yours alone; it is not sent anywhere."""
+    """End this turn without a reply once this cell finishes, for a letter,
+    notice or message that needs no answer. `reason` is yours alone; it is not
+    sent anywhere."""
     await host("cells.no_reply", {})
 
 

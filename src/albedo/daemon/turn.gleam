@@ -239,9 +239,9 @@ pub fn raised(latch: Latch) -> Bool {
   get(latch, 1) == 1
 }
 
-/// Let the running turn end without a reply: a step that comes back empty
-/// ends it as it is instead of asking the model again (`quieted`). False when
-/// no turn runs.
+/// End the running turn without a reply once its step's tool calls finish,
+/// and let any subsequent empty step end as it is (`quieted`). False when no
+/// turn runs.
 pub fn quiet(activity: Activity) -> Bool {
   case activity {
     Running(Run(work: Turn(..), stop:, ..)) -> {

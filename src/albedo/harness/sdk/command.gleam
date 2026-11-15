@@ -87,8 +87,8 @@ pub type StateOp {
   QueueDrop(ids: List(String))
   /// Put waiting rows first in the queue, in this order.
   QueueArrange(ids: List(String))
-  /// Let the running turn end without a reply, so the model is not asked
-  /// again for one when it finishes with no text.
+  /// End the running turn without a reply once its tool calls finish, and
+  /// allow an empty reply if steering or a hook continues the turn.
   QuietTurn
   /// Whether the session's kernel is stale and what keeps it.
   KernelReport

@@ -3252,7 +3252,7 @@ fn announce_tries(
           "<system-note>background python cells finished: "
           <> listed
           <> ". output.read(id) reads the output and await cells.info(id) reads the status; "
-          <> "if nothing else is needed, reply briefly, or await no_reply() and end the turn with no text.</system-note>",
+          <> "if nothing else is needed, reply briefly, or await no_reply() to end the turn without a reply.</system-note>",
         ),
       ),
     ])

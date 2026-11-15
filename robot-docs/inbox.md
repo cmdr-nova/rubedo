@@ -216,14 +216,15 @@ command's output and its attachment and delivery state.
 ## Ending a turn without a reply
 
 A letter, a notice or an event often needs no answer. `no_reply(reason="")`, a
-core kernel name in [`albedo_cells.py`](../priv/python/albedo_cells.py), lets
-the model end such a turn with no text. It calls `cells.no_reply`
-([`kernel/cells`](../src/albedo/harness/kernel/cells.gleam)), which raises the
-running turn's quiet slot (`turn.quiet`, through `command.QuietTurn`). A step
-that then comes back with no text ends the turn as it is: the loop does not ask
-the model again for an answer, and the turn does not end with the "ended without
-a reply" error. The optional `reason` stays in the cell and is sent nowhere.
-Without a running turn the call fails with "no turn is running".
+core kernel name in [`albedo_cells.py`](../priv/python/albedo_cells.py), ends
+such a turn without a reply once its step's tool calls finish. It calls
+`cells.no_reply` ([`kernel/cells`](../src/albedo/harness/kernel/cells.gleam)),
+which raises the running turn's quiet slot (`turn.quiet`, through
+`command.QuietTurn`). When the step's tool calls finish, the turn ends without
+another model request unless steering inputs or a `Stopping` hook hold it open
+(and any subsequent empty step also ends cleanly). The optional `reason` stays
+in the cell and is sent nowhere. Without a running turn the call fails with "no
+turn is running".
 
 - The quiet slot belongs to the run that raised it, so the next turn starts
   without it.

@@ -19,7 +19,7 @@ Call = Callable[[str, dict[str, object]], Awaitable[object]]
 routes: list[Notices] = []  # every route's notices, for `settle`
 
 # How a notice ends: the turn it starts may finish without a reply.
-IDLE = "if nothing else is needed, reply briefly, or await no_reply() and end the turn with no text."
+IDLE = "if nothing else is needed, reply briefly, or await no_reply() to end the turn without a reply."
 
 
 def key() -> str:

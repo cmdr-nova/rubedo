@@ -620,6 +620,7 @@ pub fn start(
         let exclusive = turn.exclusive(state.active_submissions)
         fn() { exclusive || turn.quieted(stop) }
       },
+      fn() { turn.quieted(stop) },
       repetition.new(),
     )
   let pid =

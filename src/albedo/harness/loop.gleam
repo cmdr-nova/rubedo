@@ -123,6 +123,9 @@ pub type Loop {
     /// or a turn the model ended quietly (`no_reply()`). Asked only when
     /// a step comes back empty.
     allow_empty_reply: fn() -> Bool,
+    /// Whether `no_reply()` ended this turn during its tool calls, so the loop
+    /// can finish once those calls and any steering/stopping hooks settle.
+    quieted: fn() -> Bool,
     /// Whether this turn's steps keep calling the same bindings with nearly
     /// the same code.
     repeats: repetition.Watch,
@@ -501,24 +504,17 @@ fn converse(
         types.Complete if speechless_turn ->
           Error(speechless_message(state.model))
         types.Complete -> {
-          use held <- result.try(stopping(state, turn.output))
           use #(steer_ts, steering) <- result.try(state.drain_steering())
           let steering = stamped_entries(steering, Some(steer_ts))
-          case held, steering {
-            [], [] -> Ok(Nil)
-            _, _ -> {
-              let state = case held {
-                [] -> state
-                _ -> Loop(..state, held: state.held + 1)
-              }
-              run(
-                state,
-                id,
-                unshift(inputs, [replay_entries, held, steering]),
-                step + 1,
-              )
-            }
-          }
+          stop_or_continue(
+            state,
+            id,
+            inputs,
+            step,
+            turn.output,
+            [replay_entries, steering],
+            steering,
+          )
         }
         _ ->
           Error(stopped_message(
@@ -562,18 +558,52 @@ fn converse(
         None,
         conversation.no_follow,
       ))
-      run(
-        state,
-        id,
-        unshift(inputs, [
-          list.map(replay, projection.elide_degenerate)
-            |> stamped_entries(Some(replay_ts)),
-          results,
-          added,
-          steering,
-        ]),
-        step + 1,
-      )
+      let call_replay =
+        list.map(replay, projection.elide_degenerate)
+        |> stamped_entries(Some(replay_ts))
+      case state.quieted() {
+        False ->
+          run(
+            state,
+            id,
+            unshift(inputs, [call_replay, results, added, steering]),
+            step + 1,
+          )
+        True ->
+          stop_or_continue(
+            state,
+            id,
+            inputs,
+            step,
+            turn.output,
+            [call_replay, results, added, steering],
+            steering,
+          )
+      }
+    }
+  }
+}
+
+/// Runs `Stopping` hooks and continues when hooks or steering added input;
+/// otherwise finishes the turn cleanly.
+fn stop_or_continue(
+  state: Loop,
+  id: String,
+  inputs: List(transcript.Entry),
+  step: Int,
+  output: List(types.ReplayItem),
+  batches: List(List(transcript.Entry)),
+  steering: List(transcript.Entry),
+) -> Result(Nil, String) {
+  use held <- result.try(stopping(state, output))
+  case held, steering {
+    [], [] -> Ok(Nil)
+    _, _ -> {
+      let state = case held {
+        [] -> state
+        _ -> Loop(..state, held: state.held + 1)
+      }
+      run(state, id, unshift(inputs, list.append(batches, [held])), step + 1)
     }
   }
 }
