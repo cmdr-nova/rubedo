@@ -352,16 +352,17 @@ one answers the question.
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
 the shared store, the extension's name, and its declared tables.
-`extension.storage_of` builds it. Contexts that also carry the raw store have a
-`storage` field: `Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`,
-the tool `Context`, `host.Context`, `compaction.Context`, `web_search.Query`,
-and `transfer.BindingsContext`. Callbacks that take the raw store have scoped
-variants that receive the handle instead: `ScopedManagedPlugin` and
-`StartedScopedManaged`, `ScopedGlancePlugin`, `ScopedSchedulePlugin`,
-`ScopedDataMigration`, `ScopedFoldPlugin`, and `extension.storage_initialise`.
-Callbacks that receive a connection, such as `CleanPlugin`, `SchemaMigration`,
-`FollowPlugin`, and `Due.advance`, need no handle. The transfer adapter's
-`disarm`, `occurrences`, and `refuse` take the handle.
+`extension.storage_of` builds it. The contexts an extension receives carry the
+handle in a `storage` field, and none carries the raw store: `Setup`, `Startup`,
+`Daemon`, `Preparation`, `ModelContext`, the tool `Context`, `host.Context`,
+`compaction.Context`, `web_search.Query`, and `transfer.BindingsContext`.
+Callbacks that take the raw store have scoped variants that receive the handle
+instead: `ScopedManagedPlugin` and `StartedScopedManaged`, `ScopedGlancePlugin`,
+`ScopedSchedulePlugin`, `ScopedDataMigration`, `ScopedFoldPlugin`, and
+`extension.storage_initialise`. Callbacks that receive a connection, such as
+`CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no
+handle. The transfer adapter's `disarm`, `occurrences`, and `refuse` take the
+handle.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no

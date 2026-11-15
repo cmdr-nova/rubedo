@@ -85,7 +85,7 @@ pub fn note(
 /// each call that may post: `extension.Setup`, `extension.Startup`,
 /// `extension.Daemon`, `extension.Preparation` and `host.Context`. Only the
 /// daemon builds one. Call its operations as fields, for example
-/// `daemon.inbox.post(daemon.ledger, input)`.
+/// `daemon.inbox.post(storage.ledger(daemon.storage), input)`.
 pub type Inbox {
   Inbox(
     /// Create or upgrade the daemon-owned inbox tables during installation,

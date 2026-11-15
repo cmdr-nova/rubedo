@@ -50,7 +50,6 @@ import sqlight
 
 pub type Context {
   Context(
-    store: store.Store,
     session: String,
     kernel: python.Kernel,
     call_id: String,
@@ -201,7 +200,6 @@ pub fn runtime_owner(owner: PreparationOwner) -> process.Pid {
 pub type Preparation {
   Preparation(
     owner: PreparationOwner,
-    ledger: store.Store,
     /// The daemon's reads over agents' letters (`sdk/mail`).
     letters: mail.Letters,
     session: String,
@@ -224,7 +222,6 @@ pub type Preparation {
 /// What a `StartupPlugin` receives once per install.
 pub type Startup {
   Startup(
-    ledger: store.Store,
     /// The daemon's inbox, for posting to sessions (`sdk/input`).
     inbox: input.Inbox,
     /// Announce committed changes to clients, as `Daemon.invalidate` does.
@@ -419,7 +416,6 @@ pub type Listing {
 pub type ModelContext {
   ModelContext(
     /// do not write request state during resolve
-    ledger: store.Store,
     home: String,
     session: String,
     profile: String,
@@ -782,8 +778,6 @@ pub type Admission {
 pub type Daemon {
   Daemon(
     home: String,
-    /// The daemon's serialized durable store, also used by session ledgers.
-    ledger: store.Store,
     /// The daemon's inbox, for posting to sessions (`sdk/input`).
     inbox: input.Inbox,
     /// The upstream a saved profile resolves to for `model`, with `session`
@@ -851,9 +845,8 @@ pub type Extension {
 /// What an extension's initialiser receives when it is installed.
 pub type Setup {
   Setup(
-    ledger: store.Store,
     /// The daemon's inbox. An extension whose tables refer to the inbox's
-    /// calls `inbox.initialise(ledger)` first, and one that moves old rows
+    /// calls `inbox.initialise(storage.ledger(storage))` first, and one that moves old rows
     /// into the inbox posts them with `inbox.post_in`.
     inbox: input.Inbox,
     /// The store scoped to the extension being installed.
@@ -896,7 +889,7 @@ pub fn no_initialise(_setup: Setup) -> Result(Nil, String) {
 pub fn ledger_initialise(
   initialise: fn(store.Store) -> Result(Nil, String),
 ) -> fn(Setup) -> Result(Nil, String) {
-  fn(setup: Setup) { initialise(setup.ledger) }
+  fn(setup: Setup) { initialise(storage.ledger(setup.storage)) }
 }
 
 /// The initialiser of an extension whose tables need only its own scoped
@@ -1020,7 +1013,7 @@ pub fn install(
   reserved: List(String),
   host: Startup,
 ) -> Result(#(List(Extension), List(Quarantined)), String) {
-  let ledger = host.ledger
+  let ledger = storage.ledger(host.storage)
   use #(installed, rejected) <- result.map(
     store.initialise(ledger, fn() {
       use _ <- result.try(
@@ -1147,7 +1140,7 @@ fn started(
   inbox: input.Inbox,
 ) -> #(List(Extension), List(Quarantined)) {
   sift(installed, fn(_, extension) {
-    let setup = Setup(ledger, inbox, storage_of(extension, ledger))
+    let setup = Setup(inbox, storage_of(extension, ledger))
     store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
       use _ <- result.try(
@@ -1335,7 +1328,7 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
           transfer.Adapter(
             ..adapter,
             bindings: fn(context: transfer.BindingsContext) {
-              let scope = storage_of(extension, context.ledger)
+              let scope = storage_of(extension, storage.ledger(context.storage))
               adapter.bindings(
                 transfer.BindingsContext(..context, storage: scope),
               )
@@ -1601,7 +1594,10 @@ fn scope_compaction(
   context: compaction.Context,
   extension: Extension,
 ) -> compaction.Context {
-  compaction.Context(..context, storage: storage_of(extension, context.store))
+  compaction.Context(
+    ..context,
+    storage: storage_of(extension, storage.ledger(context.storage)),
+  )
 }
 
 /// Every enabled fold provider, in registry order.
@@ -1909,7 +1905,7 @@ pub fn service(
     }),
   )
   Service(..service, handle: fn(daemon: Daemon, path, read, live) {
-    let scope = storage_of(extension, daemon.ledger)
+    let scope = storage_of(extension, storage.ledger(daemon.storage))
     service.handle(Daemon(..daemon, storage: scope), path, read, live)
   })
 }
@@ -1923,7 +1919,7 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
       SearchPlugin(provider) ->
         Ok(
           web_search.Provider(..provider, search: fn(query: web_search.Query) {
-            let scope = storage_of(extension, query.ledger)
+            let scope = storage_of(extension, storage.ledger(query.storage))
             provider.search(web_search.Query(..query, storage: scope))
           }),
         )
@@ -2133,7 +2129,10 @@ pub fn upstream(
 
 /// `context` with `storage` scoped to the provider extension it is given to.
 fn scope_model(context: ModelContext, extension: Extension) -> ModelContext {
-  ModelContext(..context, storage: storage_of(extension, context.ledger))
+  ModelContext(
+    ..context,
+    storage: storage_of(extension, storage.ledger(context.storage)),
+  )
 }
 
 /// Python modules more than one extension may name: a module name is its

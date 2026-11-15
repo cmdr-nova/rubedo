@@ -84,13 +84,7 @@ fn handle(
           let decoder = {
             use text <- decode.field("query", decode.string)
             use limit <- decode.optional_field("limit", 8, decode.int)
-            decode.success(web_search.Query(
-              text,
-              limit,
-              session,
-              storage.ledger(scope),
-              scope,
-            ))
+            decode.success(web_search.Query(text, limit, session, scope))
           }
           use query <- result.try(
             rpc.args(args, decoder, #(

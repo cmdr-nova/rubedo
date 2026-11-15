@@ -71,7 +71,6 @@ pub fn kernel_routes(
   ]
   let context =
     host.Context(
-      owner,
       mail.inbox(),
       mail.letters(),
       id,

@@ -17,6 +17,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/openai_api/types
@@ -604,7 +605,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       [],
       [
         extension.StartupPlugin(fn(host) {
-          store.snapshot(host.ledger, fn(db) {
+          store.snapshot(storage.ledger(host.storage), fn(db) {
             store.one(
               db,
               "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('worker_schema','later_schema')",
@@ -1181,7 +1182,6 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
 /// A startup context whose notifications go nowhere.
 fn startup(ledger: store.Store) -> extension.Startup {
   extension.Startup(
-    ledger,
     mail.inbox(),
     fn(_, _, _) { Nil },
     extension.unscoped(ledger),

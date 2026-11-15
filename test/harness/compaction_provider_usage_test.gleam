@@ -34,7 +34,6 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
     })
   let context =
     compaction.Context(
-      runtime.ledger(host),
       "visual-usage",
       "model",
       "model",

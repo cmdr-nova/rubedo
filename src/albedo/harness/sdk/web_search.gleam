@@ -4,7 +4,6 @@
 
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/types
@@ -31,7 +30,6 @@ pub type Query {
     limit: Int,
     /// The asking session, for providers that keep an account per session.
     session: String,
-    ledger: store.Store,
     /// The store scoped to the provider extension that answers.
     /// `extension.searches` sets it before the provider's `search` runs.
     storage: storage.Storage,

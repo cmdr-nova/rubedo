@@ -40,9 +40,8 @@ reused_upstream_lanes() ->
         lists:foreach(
             fun({Profile, Resolved, Sends}) ->
                 Context =
-                    {model_context, Ledger, unicode:characters_to_binary(Home),
-                        <<"zen-lanes-session">>, Profile, <<"opencode-zen">>, Resolved,
-                        chat_completions, none, false, none,
+                    {model_context, unicode:characters_to_binary(Home), <<"zen-lanes-session">>,
+                        Profile, <<"opencode-zen">>, Resolved, chat_completions, none, false, none,
                         'albedo@harness@sdk@key_environment':empty(),
                         'albedo@harness@sdk@extension':unscoped(Ledger)},
                 {ok, Upstream} = 'albedo@harness@sdk@extension':upstream(

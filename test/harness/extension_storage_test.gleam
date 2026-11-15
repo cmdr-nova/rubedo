@@ -99,7 +99,6 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       [],
       [],
       extension.Startup(
-        ledger,
         mail.inbox(),
         fn(_, _, _) { Nil },
         extension.unscoped(ledger),
@@ -124,7 +123,6 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
   // One context for the whole composition, as the kernel's routes get.
   let context =
     host.Context(
-      ledger,
       mail.inbox(),
       mail.letters(),
       "s",
@@ -271,7 +269,6 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
       [],
       [],
       extension.Startup(
-        ledger,
         mail.inbox(),
         fn(_, _, _) { Nil },
         extension.unscoped(ledger),

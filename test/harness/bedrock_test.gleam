@@ -510,7 +510,6 @@ pub fn reused_upstream_refreshes(
   let assert Ok(ledger) = store.start(":memory:", "")
   let assert Some(Ok(upstream)) =
     provider.resolve(harness_extension.ModelContext(
-      ledger,
       home,
       "test-session",
       "bedrock",

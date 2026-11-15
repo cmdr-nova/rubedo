@@ -80,7 +80,6 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       [],
       [],
       extension.Startup(
-        ledger,
         mail.inbox(),
         fn(_, _, _) { Nil },
         extension.unscoped(ledger),

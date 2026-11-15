@@ -191,7 +191,6 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
   let assert Ok(ledger) = store.start(":memory:", "")
   let assert Some(Ok(upstream)) =
     provider.resolve(harness.ModelContext(
-      ledger,
       home,
       "fixture-session",
       profile,

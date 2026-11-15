@@ -451,7 +451,6 @@ pub fn prepare(
               use owned <- result.map(
                 run(extension.Preparation(
                   owner,
-                  ledger,
                   mail.letters(),
                   session,
                   workspace,

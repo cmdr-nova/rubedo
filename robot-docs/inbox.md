@@ -28,11 +28,11 @@ summary, image fitting, and the salvage of a cut-off reply.
 or a daemon module gives a session something to read. An `Input` says who it is
 for and from, what it is, its text and the line people see for it, when it is
 read, and an optional key. An extension posts it through the `input.Inbox` its
-context carries, as in `daemon.inbox.post(daemon.ledger, input)`. The record's
-`post` stores it. Its `post_in` stores it in the caller's transaction, so it
-commits with the producer's own records or not at all: a webhook delivery, a
-Discord message's channel cursor, a schedule's advance. `input.note` builds a
-note.
+context carries, as in
+`daemon.inbox.post(storage.ledger(daemon.storage), input)`. The record's `post`
+stores it. Its `post_in` stores it in the caller's transaction, so it commits
+with the producer's own records or not at all: a webhook delivery, a Discord
+message's channel cursor, a schedule's advance. `input.note` builds a note.
 
 | From                   | Who                                                            |
 | ---------------------- | -------------------------------------------------------------- |

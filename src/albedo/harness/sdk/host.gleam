@@ -9,7 +9,6 @@ import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
 import gleam/dynamic.{type Dynamic}
@@ -18,7 +17,6 @@ import gleam/option.{type Option}
 
 pub type Context {
   Context(
-    store: store.Store,
     /// The daemon's inbox, for posting to sessions (`sdk/input`).
     inbox: input.Inbox,
     /// The daemon's reads over agents' letters (`sdk/mail`).

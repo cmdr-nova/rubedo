@@ -1410,7 +1410,6 @@ fn armed(
 ) -> Result(List(Binding), String) {
   list.try_map(adapters, fn(adapter) {
     adapter.bindings(transfer.BindingsContext(
-      ledger,
       sessions,
       webhook_intake.url,
       extension.unscoped(ledger),

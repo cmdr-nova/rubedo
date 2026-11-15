@@ -692,7 +692,6 @@ fn daemon(
 ) -> extension.Daemon {
   extension.Daemon(
     config.home,
-    runtime.ledger(host),
     mail.inbox(),
     fn(profile, model, session) {
       use provider <- result.try(configuration.named(config.home, profile))

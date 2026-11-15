@@ -261,7 +261,6 @@ pub fn start_with_config(
           default_enabled,
           core_settings.names(),
           extension.Startup(
-            ledger,
             mail.inbox(),
             bus.invalidate,
             extension.unscoped(ledger),
@@ -1718,7 +1717,6 @@ fn tool_call(
     #(
       tool,
       extension.Context(
-        runtime.ledger,
         session.id,
         session.kernel,
         call.id,
@@ -2186,7 +2184,6 @@ pub fn fast_mode(
       extension.fast_mode(
         selected,
         extension.ModelContext(
-          ledger(runtime),
           home,
           session,
           profile,
@@ -2217,7 +2214,6 @@ pub fn cyber_catalog(
   extension.cyber_catalog(
     selected,
     extension.ModelContext(
-      ledger(runtime),
       home,
       session,
       profile,
@@ -2247,7 +2243,6 @@ pub fn cyber_access(
   extension.cyber_access(
     selected,
     extension.ModelContext(
-      ledger(runtime),
       home,
       session,
       profile,
@@ -2413,7 +2408,6 @@ pub fn upstream(
   use selected <- result.try(enabled_for(runtime, session))
   let context =
     extension.ModelContext(
-      ledger(runtime),
       home,
       session,
       profile,
@@ -2628,7 +2622,6 @@ fn view_scoped(
     Some(strategy) -> {
       let context =
         compaction.Context(
-          runtime.ledger,
           prepared.id,
           model,
           source,

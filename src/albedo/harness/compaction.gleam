@@ -134,7 +134,6 @@ pub type Capacity {
 
 pub type Context {
   Context(
-    store: store.Store,
     session: String,
     model: String,
     source: String,
