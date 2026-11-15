@@ -420,13 +420,23 @@ A [public feature](#public-feature-dependencies) runs its SQL under its owner's
 handle, even when another extension calls it. Its module declares a
 `storage.Owner` with `storage.owned_by`, from the owning extension's name and
 `tables` constant, and its functions run their SQL under
-`storage.as_owner(caller, owner)`. An extension that calls the feature declares
-that owner with `extension.FeaturePlugin(feature.owner())`.
+`storage.as_owner(caller, owner, session)`. An extension that calls the feature
+declares that owner with `extension.FeaturePlugin(feature.owner())`.
 `extension.storage_of` grants the extension's handle each owner it declares.
 `as_owner` answers a handle scoped to the owner's name and tables when the
 caller declares the owner, and the caller's own handle when the caller is the
 owner. It answers an error otherwise, so a setup that calls an undeclared
 feature quarantines its extension. The grant does not limit SQL at run time.
+
+`session` names the session whose data the call reads or writes. `as_owner`
+applies the same rule as the SDK history reads to it
+([extension capabilities](#extension-capabilities)): a handle bound to that
+session, or a host handle, passes, and any other handle passes only when its
+extension declares `History`. The owner's handle would otherwise read another
+session's rows for any caller. Pass `Some(session)` from every feature function
+keyed by a session, and from one keyed by a row of a session, such as an LCM
+node, the session that holds the row. Pass `None` only for work on no session's
+data, such as `initialise`.
 
 - [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
   declares `rolling.owner()`. Its strategy and `initialise` read and write
@@ -573,7 +583,8 @@ one, where it scopes `storage`: the tool `Context` and `host.Context` in
 `Daemon`, `transfer.BindingsContext`, `SchedulePlugin`, and `DataMigration`
 handles are bound to no session, so a service or a startup worker reads no
 session's history without `History`. `storage.as_owner` keeps the caller's bound
-session. Only the host calls `storage.bind`.
+session and checks the session a feature call names. Only the host calls
+`storage.bind`.
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its

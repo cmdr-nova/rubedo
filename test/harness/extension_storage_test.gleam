@@ -165,7 +165,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
 pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let as_owner = fn(dependent, owner) {
-    storage.as_owner(extension.storage_of(dependent, ledger), owner)
+    storage.as_owner(extension.storage_of(dependent, ledger), owner, None)
     |> result.map(fn(scope) {
       #(storage.extension(scope), storage.tables(scope))
     })

@@ -14,8 +14,9 @@
 //// when another extension calls it. It declares its `Owner`, and an extension
 //// that calls it declares that owner with `extension.FeaturePlugin`. The
 //// host grants that extension's handle the owner, and the feature's
-//// functions run their SQL under `as_owner(caller, owner)`, never under the
-//// caller's handle.
+//// functions run their SQL under `as_owner(caller, owner, session)`, never
+//// under the caller's handle, and `as_owner` applies the session rule of
+//// `permit_session` to the session the call names.
 ////
 //// Typed core and SDK operations, such as `sdk/history`, `sdk/family`, or an
 //// `input.Inbox` callback, take the handle too, and own the core tables they
@@ -143,14 +144,27 @@ pub fn permit_session(
   function: String,
   session: String,
 ) -> Result(Nil, String) {
-  case capability.of_session_function(module, function), storage.uses {
-    Error(Nil), _ ->
+  case capability.of_session_function(module, function) {
+    Error(Nil) ->
       Error(
         module <> "." <> function <> " is not in capability.session_functions",
       )
-    Ok(_), Host -> Ok(Nil)
-    Ok(_), Declared(..) if storage.session == Some(session) -> Ok(Nil)
-    Ok(wanted), Declared(by:, uses:) ->
+    Ok(wanted) -> reads_session(storage, session, wanted)
+  }
+}
+
+/// The session rule `permit_session` and `as_owner` share: a host handle
+/// and a handle bound to `session` read it, and any other handle only when
+/// its extension declares `wanted`.
+fn reads_session(
+  storage: Storage,
+  session: String,
+  wanted: Capability,
+) -> Result(Nil, String) {
+  case storage.uses {
+    Host -> Ok(Nil)
+    Declared(..) if storage.session == Some(session) -> Ok(Nil)
+    Declared(by:, uses:) ->
       case list.contains(uses, wanted) {
         True -> Ok(Nil)
         False -> Error(capability.refusal(by, wanted))
@@ -158,12 +172,24 @@ pub fn permit_session(
   }
 }
 
-/// The handle a public feature runs its SQL under when `caller` calls it:
-/// the caller's own when its extension is the owner, and otherwise the
-/// owner's, scoped to the owner's tables and keeping the caller's
-/// capabilities and bound session. An error when the caller's extension
-/// does not declare the owner.
-pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
+/// The handle a public feature runs its SQL under when `caller` calls it
+/// for the data of `session`: the caller's own when its extension is the
+/// owner, and otherwise the owner's, scoped to the owner's tables and
+/// keeping the caller's capabilities and bound session. An error when the
+/// caller's extension does not declare the owner, or when `session` is
+/// another session than the caller's handle is bound to and its extension
+/// does not declare `History`, as for the `capability.session_functions`.
+/// Pass `None` only for work that touches no session's data, such as
+/// creating the owner's tables.
+pub fn as_owner(
+  caller: Storage,
+  owner: Owner,
+  session: Option(String),
+) -> Result(Storage, String) {
+  use <- result_try(case session {
+    Some(session) -> reads_session(caller, session, capability.History)
+    None -> Ok(Nil)
+  })
   case caller.extension == owner.extension {
     True -> Ok(caller)
     False ->
@@ -187,6 +213,16 @@ pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
             <> " without declaring it in an extension.FeaturePlugin",
           )
       }
+  }
+}
+
+fn result_try(
+  checked: Result(Nil, String),
+  next: fn() -> Result(a, String),
+) -> Result(a, String) {
+  case checked {
+    Ok(Nil) -> next()
+    Error(reason) -> Error(reason)
   }
 }
 

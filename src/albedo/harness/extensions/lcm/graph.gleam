@@ -50,13 +50,39 @@ pub fn owner() -> storage.Owner {
   storage.owned_by("lcm-memory", tables)
 }
 
-/// The owner's handle for a caller's.
-fn owned(caller: storage.Storage) -> Result(storage.Storage, String) {
-  storage.as_owner(caller, owner())
+/// The owner's handle for a caller's, reading or writing the graph of
+/// `session`: refused for another session than the caller's handle is
+/// bound to unless its extension declares `History` (`storage.as_owner`).
+/// `None` is for work on no session's graph.
+fn owned(
+  caller: storage.Storage,
+  session: Option(String),
+) -> Result(storage.Storage, String) {
+  storage.as_owner(caller, owner(), session)
+}
+
+/// The owner's handle for reading the edges below node `parent`, checked
+/// against the session whose graph holds it. A node no graph holds has no
+/// edges, and is checked against no session.
+fn owned_below(
+  caller: storage.Storage,
+  parent: Int,
+) -> Result(storage.Storage, String) {
+  use ledger <- result.try(owned(caller, None))
+  use sessions <- result.try(storage.read(
+    ledger,
+    "SELECT session FROM lcm_compaction_node WHERE id=?",
+    [sqlight.int(parent)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  case sessions {
+    [session, ..] -> owned(caller, Some(session))
+    [] -> Ok(ledger)
+  }
 }
 
 pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, None))
   storage.query(ledger, fn(db) {
     use _ <- result.try(storage.exec(
       db,
@@ -120,7 +146,7 @@ fn one_row(
 }
 
 pub fn storage_available(caller: storage.Storage) -> Result(Bool, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, None))
   one_row(
     ledger,
     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='lcm_compaction_node'",
@@ -134,7 +160,7 @@ pub fn last_seq(
   caller: storage.Storage,
   session: String,
 ) -> Result(Int, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   one_row(
     ledger,
     "SELECT last_seq FROM lcm_compaction_state WHERE session=?",
@@ -148,7 +174,7 @@ pub fn frontier(
   caller: storage.Storage,
   session: String,
 ) -> Result(List(Node), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.read(
     ledger,
     "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL ORDER BY n.first_seq,n.id",
@@ -162,7 +188,7 @@ pub fn node(
   session: String,
   id: Int,
 ) -> Result(Option(Node), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   one_row(
     ledger,
     "SELECT id,depth,first_seq,last_seq,summary FROM lcm_compaction_node WHERE session=? AND id=?",
@@ -175,7 +201,7 @@ pub fn children(
   caller: storage.Storage,
   parent: Int,
 ) -> Result(List(Int), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned_below(caller, parent))
   storage.read(
     ledger,
     "SELECT child FROM lcm_compaction_edge WHERE parent=? ORDER BY position",
@@ -188,7 +214,7 @@ pub fn child_nodes(
   caller: storage.Storage,
   parent: Int,
 ) -> Result(List(Node), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned_below(caller, parent))
   storage.read(
     ledger,
     "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary FROM lcm_compaction_node n JOIN lcm_compaction_edge e ON e.child=n.id WHERE e.parent=? ORDER BY e.position",
@@ -411,7 +437,7 @@ pub fn save_leaves(
   session: String,
   leaves: List(Leaf),
 ) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   save_leaves_as(ledger, session, leaves, spec_voice)
 }
 
@@ -422,7 +448,7 @@ pub fn save_leaves_as(
   leaves: List(Leaf),
   voice: String,
 ) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   case list.last(leaves) {
     Error(_) -> Ok(Nil)
     Ok(last) ->
@@ -460,7 +486,7 @@ pub fn save_parent(
   children: List(Node),
   summary: String,
 ) -> Result(Int, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   save_parent_as(ledger, session, children, summary, spec_voice)
 }
 
@@ -472,7 +498,7 @@ pub fn save_parent_as(
   summary: String,
   voice: String,
 ) -> Result(Int, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   case children, list.last(children) {
     [first, ..], Ok(last) ->
       storage.query(ledger, fn(db) {
@@ -562,7 +588,7 @@ pub fn list_page(
   limit: Int,
   offset: Int,
 ) -> Result(NodeListPage, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.snapshot(ledger, fn(db) {
     use total <- result.try(storage.one(
       db,
@@ -601,7 +627,7 @@ pub fn search_page(
   limit: Int,
   offset: Int,
 ) -> Result(NodeSearchPage, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   let #(where, arguments) = case scope {
     None -> #("session=?", [sqlight.text(session)])
     Some(node) -> #("session=? AND first_seq>=? AND last_seq<=?", [
@@ -692,7 +718,7 @@ pub fn covering_nodes(
   session: String,
   seqs: List(Int),
 ) -> Result(Dict(Int, Int), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.snapshot(ledger, fn(db) {
     list.try_fold(seqs, dict.new(), fn(found, seq) {
       use rows <- result.try(storage.rows(
@@ -714,7 +740,7 @@ pub fn pending(
   caller: storage.Storage,
   session: String,
 ) -> Result(List(Pending), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.read(
     ledger,
     "SELECT id,first_seq,last_seq,summary FROM lcm_pending_memory WHERE session=? ORDER BY first_seq,id",
@@ -737,7 +763,7 @@ pub fn save_pending(
   last_seq: Int,
   summary: String,
 ) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.write(
     ledger,
     "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES(?,?,?,?)",
@@ -759,7 +785,7 @@ pub fn publish(
   ready: List(Pending),
   stale: List(Pending),
 ) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   case list.last(ready) {
     Error(_) -> drop_pending(ledger, session, stale)
     Ok(last) ->
@@ -800,7 +826,7 @@ pub fn drop_pending(
   session: String,
   memories: List(Pending),
 ) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   case memories {
     [] -> Ok(Nil)
     _ -> storage.query(ledger, fn(db) { delete_pending(db, session, memories) })
@@ -828,7 +854,7 @@ pub fn reform(
   id: Int,
   summary: String,
 ) -> Result(Nil, String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.write(
     ledger,
     "UPDATE lcm_compaction_node SET summary=?,voice=? WHERE session=? AND id=?",
@@ -846,7 +872,7 @@ pub fn frontier_voices(
   caller: storage.Storage,
   session: String,
 ) -> Result(Dict(Int, String), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.read(
     ledger,
     "SELECT n.id,n.voice FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL",
@@ -867,7 +893,7 @@ pub fn spans(
   session: String,
   nodes: List(Node),
 ) -> Result(Dict(Int, #(Int, Int)), String) {
-  use ledger <- result.try(owned(caller))
+  use ledger <- result.try(owned(caller, Some(session)))
   storage.snapshot(ledger, fn(db) {
     list.try_fold(nodes, dict.new(), fn(found, node) {
       use rows <- result.try(

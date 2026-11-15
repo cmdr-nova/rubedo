@@ -123,9 +123,13 @@ pub fn owner() -> storage.Owner {
   storage.owned_by("rolling", tables)
 }
 
-/// The owner's handle for a caller's.
-fn owned(caller: storage.Storage) -> Result(storage.Storage, String) {
-  storage.as_owner(caller, owner())
+/// The owner's handle for a caller's, for the state of `session`, or of no
+/// session (`storage.as_owner`).
+fn owned(
+  caller: storage.Storage,
+  session: Option(String),
+) -> Result(storage.Storage, String) {
+  storage.as_owner(caller, owner(), session)
 }
 
 /// The rolling strategy under the saved settings, for a strategy that falls
@@ -164,7 +168,7 @@ fn project(
   use compaction.Prior(folds, rest) <- result.try(context.prior(history))
   let carries_folds = folds != []
   let history = list.append(folds, rest)
-  use own <- result.try(owned(context.storage))
+  use own <- result.try(owned(context.storage, Some(context.session)))
   use saved <- result.try(load_state(own, context.session))
   let #(resumed, invalidated) = resume(saved, context.source, history)
   let current = projection(resumed, history)
@@ -298,7 +302,7 @@ fn compact(
     "no configured or catalogued context window to compact against",
   ))
   use _ <- result.try(compaction.fits_pinned(context, capacity))
-  use own <- result.try(owned(context.storage))
+  use own <- result.try(owned(context.storage, Some(session)))
   use saved <- result.try(load_state(own, session))
   let #(previous_summary, evicted, rest) = case resume(saved, source, history) {
     #(Some(Resumed(state, evicted, tail)), _) -> #(
@@ -370,7 +374,7 @@ pub fn validate_config(config: Config) -> Result(Config, String) {
 }
 
 pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
-  use own <- result.try(owned(caller))
+  use own <- result.try(owned(caller, None))
   storage.query(own, fn(db) {
     storage.exec(
       db,

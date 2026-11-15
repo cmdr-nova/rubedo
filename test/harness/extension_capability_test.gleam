@@ -8,6 +8,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/extension/composition
+import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/kernel
 import albedo/harness/kernel/journal
@@ -826,5 +827,70 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
   heard(seen)
   |> should.equal(#("service", Error("fixture does not declare history")))
   composition.close(composed)
+  store.close(ledger)
+}
+
+/// A public feature reads a session's data under its owner's handle, but
+/// with the caller's capabilities and bound session, so it keeps the
+/// session rule: LCM's graph of another session, and that session's
+/// transcript timestamps, are refused to a dependent that does not declare
+/// `History`, and read for its own session or with `History`.
+pub fn public_features_keep_the_session_rule_test() -> Nil {
+  let ledger = history_ledger()
+  let dependent = fn(uses) {
+    extension.session_storage_of(
+      extension.Extension(..fixture(uses), plugins: [
+        extension.FeaturePlugin(graph.owner()),
+      ]),
+      ledger,
+      "own",
+    )
+  }
+  // A dependent that declares History reads and writes every session's
+  // graph, so it seeds them and answers for each.
+  let host = dependent([capability.History])
+  let assert Ok(_) = graph.initialise(host)
+  // Each session's graph: two leaves over its two transcript rows, and a
+  // parent above them.
+  let graphs =
+    list.map(["own", "other"], fn(id) {
+      let assert Ok(_) =
+        graph.save_leaves(host, id, [
+          graph.Leaf(1, 1, "first of " <> id),
+          graph.Leaf(2, 2, "second of " <> id),
+        ])
+      let assert Ok(leaves) = graph.frontier(host, id)
+      let assert Ok(parent) = graph.save_parent(host, id, leaves, "all " <> id)
+      #(id, parent)
+    })
+  let reads = fn(handle, id) {
+    let assert Ok(parent) = list.key_find(graphs, id)
+    let inspect = fn(outcome: Result(a, String)) {
+      result.map(outcome, string.inspect)
+    }
+    [
+      inspect(graph.frontier(handle, id)),
+      inspect(graph.child_nodes(handle, parent)),
+      inspect(graph.children(handle, parent)),
+      inspect(
+        graph.spans(handle, id, [graph.Node(parent, 1, 0, 1_000_000, "")]),
+      ),
+      inspect(graph.last_seq(handle, id)),
+    ]
+  }
+  let own = reads(host, "own")
+  let other = reads(host, "other")
+  list.filter(list.append(own, other), result.is_error) |> should.equal([])
+  // Each session's graph differs, so a read says which session it reached.
+  list.zip(own, other)
+  |> list.filter(fn(pair) { pair.0 == pair.1 })
+  |> list.length
+  |> should.equal(1)
+  let refusal = Error("fixture does not declare history")
+
+  reads(dependent([]), "own") |> should.equal(own)
+  reads(dependent([]), "other")
+  |> should.equal(list.map(other, fn(_) { refusal }))
+  reads(dependent([capability.History]), "own") |> should.equal(own)
   store.close(ledger)
 }
