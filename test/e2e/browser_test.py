@@ -261,7 +261,7 @@ finally:
 
 # A canvas app draws its own text boxes. Typing reaches the hidden textarea
 # that a click on the canvas focuses.
-CANVAS = """<!doctype html><body style="margin:0">
+CANVAS = """<!doctype html><body style="margin:0;height:2000px">
 <canvas width=400 height=300></canvas>
 <textarea style="position:absolute;left:0;top:0;width:1px;height:1px;opacity:0"></textarea>
 <input aria-label="Name">
@@ -270,6 +270,9 @@ CANVAS = """<!doctype html><body style="margin:0">
 const area = document.querySelector('textarea');
 document.querySelector('canvas').onclick = () => area.focus();
 area.oninput = () => { window.drawn = area.value; };
+const pen = document.querySelector('canvas').getContext('2d');
+pen.fillStyle = 'red';
+pen.fillRect(300, 200, 20, 20);
 document.querySelector('canvas').onmousemove = e => { window.pointer = [e.offsetX, e.offsetY]; };
 </script>"""
 
@@ -293,10 +296,11 @@ finally:
         results = []
 
         def reply(request):
-            last = request["messages"][-1]
-            if last.get("role") == "user":
+            # An image the cell attached arrives as a user message after it.
+            tools = [m for m in request["messages"] if m.get("role") == "tool"]
+            if not tools:
                 return python(cell)
-            results.append(last["content"])
+            results.append(tools[0]["content"])
             return text("done")
 
         provider = Provider(reply)
@@ -334,4 +338,19 @@ await page.click((50, 50))
 await page.type('hi dawn')
 await page.press('Backspace', count=5)
 assert await page.evaluate('window.drawn') == 'hi'
+""")
+
+    def test_screenshot_clips_the_viewport_and_scales(self):
+        self.browse("""
+import struct
+await page.evaluate('scrollTo(0, 100)')
+shot = await page.screenshot(clip=(300, 100, 20, 20), scale=2)
+assert shot.read_bytes()[16:24] == struct.pack('>II', 40, 40)
+centre = await page.evaluate(
+    "(async () => { const image = new Image();"
+    f" image.src = 'data:image/png;base64,{base64.b64encode(shot.read_bytes()).decode()}';"
+    " await image.decode(); const pen = new OffscreenCanvas(40, 40).getContext('2d');"
+    " pen.drawImage(image, 0, 0); return [...pen.getImageData(20, 20, 1, 1).data]; })()"
+)
+assert centre == [255, 0, 0, 255], centre
 """)

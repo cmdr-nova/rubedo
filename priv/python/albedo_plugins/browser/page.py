@@ -1397,16 +1397,49 @@ class Page:
             )
         return copy.deepcopy(receipt)
 
+    @staticmethod
+    def _region(
+        region: tuple[float, float, float, float] | None, viewport: JSON, scale: float
+    ) -> JSON:
+        if region is None:
+            region = (0, 0, viewport["clientWidth"], viewport["clientHeight"])
+        if (
+            not isinstance(region, tuple)
+            or len(region) != 4
+            or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in region)
+            or region[2] <= 0
+            or region[3] <= 0
+        ):
+            raise ValueError("region must be a finite (x, y, width, height) tuple")
+        x, y, width, height = region
+        # CDP clips in document coordinates; the caller counts from the viewport.
+        return {
+            "x": x + viewport["pageX"],
+            "y": y + viewport["pageY"],
+            "width": width,
+            "height": height,
+            "scale": scale,
+        }
+
     async def screenshot(
         self,
         path: str | Path | None = None,
         *,
         full_page: bool = False,
+        clip: tuple[float, float, float, float] | None = None,
+        scale: float = 1,
         max_pixels: int = 16_000_000,
     ) -> Path:
+        """A clip is (x, y, width, height) in viewport coordinates, as click takes. scale=3 enlarges small text."""
         self._check()
         if max_pixels < 1:
             raise ValueError("max_pixels must be positive")
+        if full_page and clip is not None:
+            raise ValueError("full_page and clip cannot be combined")
+        if isinstance(scale, bool) or not (
+            isinstance(scale, (int, float)) and math.isfinite(scale) and scale > 0
+        ):
+            raise ValueError("scale must be a positive number")
         metrics = await self.cdp.send("Page.getLayoutMetrics")
         viewport = metrics.get("cssLayoutViewport", metrics["layoutViewport"])
         params: JSON = {
@@ -1416,16 +1449,20 @@ class Page:
         }
         if full_page:
             size = metrics.get("cssContentSize", metrics["contentSize"])
-            width, height = size["width"], size["height"]
+            width, height = size["width"] * scale, size["height"] * scale
             params["clip"] = {
                 "x": size["x"],
                 "y": size["y"],
-                "width": width,
-                "height": height,
-                "scale": 1,
+                "width": size["width"],
+                "height": size["height"],
+                "scale": scale,
             }
-        else:
+        elif clip is None and scale == 1:
             width, height = viewport["clientWidth"], viewport["clientHeight"]
+        else:
+            params["clip"] = self._region(clip, viewport, scale)
+            width = params["clip"]["width"] * scale
+            height = params["clip"]["height"] * scale
         ratio = await self.evaluate("devicePixelRatio")
         if width * height * ratio * ratio > max_pixels:
             raise UnsupportedOperation(
