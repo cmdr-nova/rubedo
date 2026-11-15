@@ -6,7 +6,7 @@ import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/rolling/transfer
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 
 fn bundle(strategy: compaction.Strategy) -> extension.Extension {
   extension.Extension(
@@ -18,7 +18,7 @@ fn bundle(strategy: compaction.Strategy) -> extension.Extension {
       extension.CompactionPlugin(strategy),
       extension.MigrationPlugin(extension.SchemaMigration(observation.apply)),
       extension.CleanPlugin(fn(db, session) {
-        store.forget_session(db, ["rolling_compaction_state"], session)
+        storage.forget_session(db, ["rolling_compaction_state"], session)
       }),
     ],
     extension.storage_initialise(rolling.initialise),

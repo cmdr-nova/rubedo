@@ -2,9 +2,9 @@
 //// read it straight back; the observation now travels with the prepared
 //// request alone, so existing stores drop the table.
 
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import sqlight
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
-  store.exec(db, "DROP TABLE IF EXISTS rolling_compaction_observation")
+  storage.exec(db, "DROP TABLE IF EXISTS rolling_compaction_observation")
 }
