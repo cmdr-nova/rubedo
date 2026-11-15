@@ -168,6 +168,20 @@ The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns
 its wire shapes.
 
+## Terminals
+
+The browser's terminal views attach over the WebSocket route in
+[`http_terminals.gleam`](../src/albedo/daemon/http_terminals.gleam). The
+[terminal manager](../src/albedo/daemon/terminals.gleam) is one registered
+process that maps terminal ids to workers and allows at most 32 terminals. Each
+worker owns a `priv/python/albedo_pty.py` port. It keeps the last 256 KiB of
+output for reattachment. It serves attach, resize, input, signal and stop before
+PTY output. A watcher that falls behind gets its output held, at most 64 KiB,
+with a marker for skipped bytes. An unwatched terminal is stopped after 30
+minutes, or 5 minutes once its shell exits. Keep terminal policy in the Gleam
+module and open the port through
+[`port_program`](../src/albedo/daemon/port_program.gleam).
+
 ## Manual web review
 
 Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,

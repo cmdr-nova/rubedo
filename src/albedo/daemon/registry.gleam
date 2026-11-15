@@ -34,6 +34,7 @@ import albedo/daemon/session_control
 import albedo/daemon/session_preferences
 import albedo/daemon/session_provider
 import albedo/daemon/state_expiry
+import albedo/daemon/terminals
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
@@ -461,7 +462,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             },
             fn() { list.each(workers, session.close) },
           )
-          step("stopping terminals", fn() { albedo_terminals_stop() })
+          step("stopping terminals", fn() { terminals.stop_all() })
           step("stopping the runtime", fn() { runtime.stop(host) })
         })
       })
@@ -1434,9 +1435,6 @@ fn holding(
 ) -> State {
   State(..state, sessions: dict.insert(state.sessions, id, pair))
 }
-
-@external(erlang, "albedo_terminals", "stop_all")
-fn albedo_terminals_stop() -> Nil
 
 type DrainEvent {
   StepStarted(String)

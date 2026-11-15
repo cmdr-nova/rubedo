@@ -25,6 +25,10 @@ pub type Setting {
   Hide
   /// `use_stdio`.
   UseStdio
+  /// `{packet, Bytes}`: each message carries a big-endian length header.
+  Packet(Int)
+  /// `{env, Env}`: a `false` value unsets the variable.
+  Env(List(#(Charlist, Dynamic)))
 }
 
 /// What a port reported.
@@ -64,6 +68,12 @@ pub fn exit_status(port: Port) -> Int {
     Exited(status) -> status
     _ -> exit_status(port)
   }
+}
+
+/// Write `data` to `port`, ignoring one that is already closed.
+pub fn command(port: Port, data: BitArray) -> Nil {
+  let _ = protect.attempt(fn() { port_command(port, data) })
+  Nil
 }
 
 /// Close `port`, ignoring one that is already closed.
@@ -136,6 +146,9 @@ fn event(message: Dynamic) -> Event {
 
 @external(erlang, "erlang", "open_port")
 fn open_port(name: Name, settings: List(Setting)) -> Port
+
+@external(erlang, "erlang", "port_command")
+fn port_command(port: Port, data: BitArray) -> Bool
 
 @external(erlang, "erlang", "port_close")
 fn port_close(port: Port) -> Bool

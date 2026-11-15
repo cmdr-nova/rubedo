@@ -3,6 +3,7 @@
 import albedo/clock
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Message}
+import albedo/daemon/terminals
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
@@ -21,24 +22,9 @@ import mist
 
 const command_limit = 65_536
 
-pub type Ready {
-  TerminalReady(
-    id: String,
-    cwd: String,
-    shell: String,
-    cols: Int,
-    rows: Int,
-    running: Bool,
-    exit_code: Option(Int),
-    history: BitArray,
-  )
-}
-
 pub type Event {
-  TerminalOutput(BitArray)
-  TerminalExited(Int)
-  TerminalClosed
-  Initial(Result(Ready, String))
+  Terminal(terminals.Event)
+  Initial(Result(terminals.Ready, String))
   Tick
 }
 
@@ -59,35 +45,6 @@ type Command {
   Signal(Int)
   Restart(Int, Int)
 }
-
-@external(erlang, "albedo_terminals", "attach")
-fn attach_terminal(
-  id: String,
-  cwd: String,
-  shell: String,
-  cols: Int,
-  rows: Int,
-  restart: Bool,
-  notify: fn(Event) -> Nil,
-) -> Result(Ready, String)
-
-@external(erlang, "albedo_terminals", "detach")
-fn detach_terminal(id: String, caller: Pid) -> Nil
-
-@external(erlang, "albedo_terminals", "input")
-fn input_terminal(id: String, bytes: BitArray) -> Nil
-
-@external(erlang, "albedo_terminals", "resize")
-fn resize_terminal(id: String, cols: Int, rows: Int) -> Nil
-
-@external(erlang, "albedo_terminals", "signal")
-fn signal_terminal(id: String, sig: Int) -> Nil
-
-@external(erlang, "albedo_terminals", "close")
-pub fn close_terminal(id: String) -> Nil
-
-@external(erlang, "albedo_terminals", "stop_all")
-pub fn stop_all() -> Nil
 
 fn valid_id(id: String) -> Result(String, sdk_http_api.Failure) {
   let size = string.byte_size(id)
@@ -176,8 +133,8 @@ pub fn attach(
           let owner = process.self()
           let _ = clock.send_after(subject, 15_000, Tick)
           let outcome =
-            attach_terminal(id, cwd, shell, cols, rows, restart, fn(event) {
-              process.send(subject, event)
+            terminals.attach(id, cwd, shell, cols, rows, restart, fn(event) {
+              process.send(subject, Terminal(event))
             })
           let #(resolved_cwd, resolved_shell) = case outcome {
             Ok(ready) -> #(ready.cwd, ready.shell)
@@ -189,7 +146,7 @@ pub fn attach(
             Some(process.new_selector() |> process.select(startup)),
           )
         },
-        fn(state) { detach_terminal(state.id, state.owner) },
+        fn(state) { terminals.detach(state.id, state.owner) },
       )
   }
 }
@@ -202,7 +159,7 @@ pub fn delete(
     use id <- result.try(valid_id(id))
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.empty_body(req))
-    close_terminal(id)
+    terminals.close(id)
     Ok(sdk_http_api.reply(200, json.object([#("closed", json.string(id))])))
   }
   http_api.answer(outcome)
@@ -218,7 +175,7 @@ fn send_json(
 
 fn send_ready(
   connection: mist.WebsocketConnection,
-  ready: Ready,
+  ready: terminals.Ready,
 ) -> Result(Nil, Nil) {
   let state_label = case ready.running {
     True -> "running"
@@ -339,12 +296,12 @@ fn handle(
         )
       mist.stop()
     }
-    mist.Custom(TerminalOutput(bytes)) ->
+    mist.Custom(Terminal(terminals.TerminalOutput(bytes))) ->
       case mist.send_binary_frame(connection, bytes) {
         Ok(_) -> mist.continue(state)
         Error(_) -> mist.stop()
       }
-    mist.Custom(TerminalExited(code)) ->
+    mist.Custom(Terminal(terminals.TerminalExited(code))) ->
       case
         send_json(
           connection,
@@ -357,7 +314,7 @@ fn handle(
         Ok(_) -> mist.continue(state)
         Error(_) -> mist.stop()
       }
-    mist.Custom(TerminalClosed) -> {
+    mist.Custom(Terminal(terminals.TerminalClosed)) -> {
       let _ =
         send_json(connection, json.object([#("type", json.string("closed"))]))
       mist.stop()
@@ -372,7 +329,7 @@ fn handle(
       }
     }
     mist.Binary(bytes) -> {
-      input_terminal(state.id, bytes)
+      terminals.input(state.id, bytes)
       mist.continue(state)
     }
     mist.Text(text) ->
@@ -385,27 +342,27 @@ fn handle(
             Error(_) -> mist.stop()
           }
         Ok(Input(data)) -> {
-          input_terminal(state.id, bit_array.from_string(data))
+          terminals.input(state.id, bit_array.from_string(data))
           mist.continue(state)
         }
         Ok(Resize(cols, rows)) -> {
-          resize_terminal(state.id, cols, rows)
+          terminals.resize(state.id, cols, rows)
           mist.continue(state)
         }
         Ok(Signal(sig)) -> {
-          signal_terminal(state.id, sig)
+          terminals.signal(state.id, sig)
           mist.continue(state)
         }
         Ok(Restart(cols, rows)) -> {
           let outcome =
-            attach_terminal(
+            terminals.attach(
               state.id,
               state.cwd,
               state.shell,
               cols,
               rows,
               True,
-              fn(event) { process.send(state.subject, event) },
+              fn(event) { process.send(state.subject, Terminal(event)) },
             )
           case outcome {
             Ok(ready) ->

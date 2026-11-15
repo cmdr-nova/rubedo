@@ -169,7 +169,7 @@
 "priv/python/albedo_verifier.py" = ["agents_python_test.py"]
 "priv/python/**" = ["python_test.py", "cell_limits_test.py", "prompt_test.py"]
 "src/albedo/daemon/http_terminals.gleam" = ["terminals_test.py"]
-"src/albedo/daemon/albedo_terminals.erl" = ["terminals_test.py"]
+"src/albedo/daemon/terminals.gleam" = ["terminals_test.py"]
 # Compaction progress crosses the shared loop and strategy boundaries.
 "src/albedo/harness/compaction.gleam" = ["compaction_progress_test.py"]
 "src/albedo/harness/loop.gleam" = [
