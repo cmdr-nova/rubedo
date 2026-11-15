@@ -265,10 +265,12 @@ CANVAS = """<!doctype html><body style="margin:0">
 <canvas width=400 height=300></canvas>
 <textarea style="position:absolute;left:0;top:0;width:1px;height:1px;opacity:0"></textarea>
 <input aria-label="Name">
+<button onmouseenter="window.entered = true">Hint</button>
 <script>
 const area = document.querySelector('textarea');
 document.querySelector('canvas').onclick = () => area.focus();
 area.oninput = () => { window.drawn = area.value; };
+document.querySelector('canvas').onmousemove = e => { window.pointer = [e.offsetX, e.offsetY]; };
 </script>"""
 
 
@@ -316,4 +318,12 @@ assert await page.evaluate('window.drawn') == 'hi dawn'
 field = browser.one(await page.observe(), role='textbox', name='Name')
 await page.type('mallow', ref=field)
 assert await page.evaluate("document.querySelector('input').value") == 'mallow'
+""")
+
+    def test_hover_moves_the_pointer_onto_a_point_or_a_node(self):
+        self.browse("""
+await page.hover((120, 80))
+assert await page.evaluate('window.pointer') == [120, 80]
+await page.hover(browser.one(await page.observe(), role='button', name='Hint'))
+assert await page.evaluate('window.entered') is True
 """)

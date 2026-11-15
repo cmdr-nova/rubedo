@@ -1125,6 +1125,18 @@ class Page:
             await self._mouse_gesture([await self._point(ref)], button, receipt)
         return copy.deepcopy(receipt)
 
+    @reported("browser.hover", {"ref": "ref"})
+    async def hover(self, ref: str | Node | tuple[float, float]) -> JSON:
+        async with self._action(
+            "hover", None if isinstance(ref, tuple) else ref
+        ) as receipt:
+            x, y = await self._point(ref)
+            receipt["may_have_executed"] = True
+            await self.cdp.send(
+                "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}
+            )
+        return copy.deepcopy(receipt)
+
     async def click_text(self, text: str) -> JSON:
         """Click the unique button or link whose accessible name contains text."""
         if not isinstance(text, str) or not text:
