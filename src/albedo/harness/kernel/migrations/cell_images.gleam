@@ -1,5 +1,6 @@
 //// Existing migration of inline cell screenshots into shared image payloads.
 
+import albedo/harness/kernel/cell_codec
 import albedo/harness/sdk/file
 
 import albedo/harness/kernel as python
@@ -73,7 +74,8 @@ fn migrate_image_pages(
         _ -> {
           use _ <- result.try(
             case
-              moved == 0 && list.any(rows, fn(row) { has_inline_image(row.1) })
+              moved == 0
+              && list.any(rows, fn(row) { cell_codec.has_inline_image(row.1) })
             {
               True -> backup_before_migration(db, backup)
               False -> Ok(Nil)
@@ -82,11 +84,11 @@ fn migrate_image_pages(
           use count <- result.try(
             store.transaction(db, fn() {
               list.try_fold(rows, 0, fn(count, row) {
-                case has_inline_image(row.1) {
+                case cell_codec.has_inline_image(row.1) {
                   False -> Ok(count)
                   True -> {
                     use decoded <- result.try(
-                      unpack(row.1, fn(_) { Error(Nil) })
+                      cell_codec.unpack(row.1, fn(_) { Error(Nil) })
                       |> result.replace_error("invalid legacy cell image"),
                     )
                     case decoded {
@@ -101,7 +103,7 @@ fn migrate_image_pages(
                             "UPDATE cells SET payload=? WHERE rowid=?",
                             [
                               sqlight.blob(
-                                pack(Ok(
+                                cell_codec.pack(Ok(
                                   python.Outcome(..outcome, images: stored),
                                 )),
                               ),
@@ -141,15 +143,3 @@ fn backup_before_migration(
     False -> store.run(db, "VACUUM INTO ?", [sqlight.text(path)])
   }
 }
-
-@external(erlang, "albedo_native", "pack_cell")
-fn pack(outcome: Result(python.Outcome, python.Error)) -> BitArray
-
-@external(erlang, "albedo_native", "inline_cell")
-fn has_inline_image(payload: BitArray) -> Bool
-
-@external(erlang, "albedo_native", "unpack_cell")
-fn unpack(
-  payload: BitArray,
-  read: fn(String) -> Result(String, Nil),
-) -> Result(Result(python.Outcome, python.Error), Nil)

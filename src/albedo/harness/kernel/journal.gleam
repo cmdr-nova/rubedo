@@ -2,6 +2,7 @@
 
 import albedo/cell_title
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_codec
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/images
 import albedo/harness/sdk/store
@@ -145,7 +146,7 @@ fn finish_in(
   use rows <- result.try(store.rows(
     db,
     "UPDATE cells SET status='finished',payload=? WHERE id=? AND status='saved' RETURNING id",
-    [sqlight.blob(pack(saved)), sqlight.text(id)],
+    [sqlight.blob(cell_codec.pack(saved)), sqlight.text(id)],
     decode.dynamic,
   ))
   case rows {
@@ -206,7 +207,9 @@ pub fn session_hashes(
     [sqlight.text(session)],
     decode.field(0, decode.bit_array, decode.success),
   )
-  |> result.map(fn(rows) { list.flat_map(rows, hashes) |> list.unique })
+  |> result.map(fn(rows) {
+    list.flat_map(rows, cell_codec.hashes) |> list.unique
+  })
 }
 
 /// Finds the newest cell for a tool call: exact base id, or the newest
@@ -253,7 +256,7 @@ pub fn get(storage: store.Store, id: String) -> Result(Cell, String) {
   case payload {
     None -> Ok(Cell(id, session, source, started, parent, None))
     Some(payload) ->
-      unpack(payload, images.reader(storage))
+      cell_codec.unpack(payload, images.reader(storage))
       |> result.replace_error("invalid or unsupported cell payload")
       |> result.map(fn(outcome) {
         Cell(id, session, source, started, parent, Some(outcome))
@@ -299,18 +302,6 @@ pub fn recent(
 pub fn first_line(source: String) -> String {
   cell_title.first_line(source)
 }
-
-@external(erlang, "albedo_native", "pack_cell")
-fn pack(outcome: Result(python.Outcome, python.Error)) -> BitArray
-
-@external(erlang, "albedo_native", "cell_hashes")
-fn hashes(payload: BitArray) -> List(String)
-
-@external(erlang, "albedo_native", "unpack_cell")
-fn unpack(
-  payload: BitArray,
-  read: fn(String) -> Result(String, Nil),
-) -> Result(Result(python.Outcome, python.Error), Nil)
 
 /// Marks a saved cell started for the kernel's host call `call`. The same
 /// call asking again (a kernel resending it after a reattach or a daemon
@@ -430,7 +421,7 @@ fn save_trace_in(
 ) -> Result(Nil, String) {
   store.run(db, "INSERT OR REPLACE INTO cell_traces(id,payload) VALUES(?,?)", [
     sqlight.text(id),
-    sqlight.blob(pack_trace(value)),
+    sqlight.blob(cell_codec.pack_trace(value)),
   ])
 }
 
@@ -448,7 +439,7 @@ pub fn saved_trace(storage: store.Store, id: String) -> Option(Dynamic) {
   )
   |> result.replace_error(Nil)
   |> result.try(list.first)
-  |> result.try(unpack_trace)
+  |> result.try(cell_codec.unpack_trace)
   |> option.from_result
 }
 
@@ -487,7 +478,7 @@ pub fn traces_in(
             ),
           )
           list.try_map(rows, fn(row) {
-            unpack_trace(row.1)
+            cell_codec.unpack_trace(row.1)
             |> result.map(fn(value) { #(row.0, types.encode_value(value)) })
             |> result.replace_error("invalid saved cell trace")
           })
@@ -496,9 +487,3 @@ pub fn traces_in(
     }
   }
 }
-
-@external(erlang, "albedo_native", "pack_trace")
-fn pack_trace(value: Dynamic) -> BitArray
-
-@external(erlang, "albedo_native", "unpack_trace")
-fn unpack_trace(bytes: BitArray) -> Result(Dynamic, Nil)

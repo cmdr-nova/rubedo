@@ -7,6 +7,7 @@
 //// Payload reads and inserts live in `albedo/harness/sdk/images`; this module
 //// keeps the schema, externalizing writes, release, and elision.
 
+import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_storage
 import albedo/harness/sdk/images as image_store
 import albedo/harness/sdk/store
@@ -185,7 +186,7 @@ fn elide_cell(db: sqlight.Connection, id: String) -> Result(Nil, String) {
   case cell_storage.payloads_of_call(db, id) {
     Ok(rows) ->
       list.try_each(rows, fn(row) {
-        case elide_cell_images(row.1) {
+        case cell_codec.elide_images(row.1) {
           Ok(elided) -> cell_storage.write_payload(db, row.0, elided)
           Error(_) -> Ok(Nil)
         }
@@ -215,9 +216,6 @@ fn write(
 fn elide_tool_images(
   payload: BitArray,
 ) -> Result(#(String, BitArray, List(String)), Nil)
-
-@external(erlang, "albedo_native", "elide_cell_images")
-fn elide_cell_images(payload: BitArray) -> Result(BitArray, Nil)
 
 @external(erlang, "albedo_image_codec", "externalize")
 fn split(

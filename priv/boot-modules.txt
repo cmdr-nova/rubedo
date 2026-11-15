@@ -119,7 +119,7 @@ albedo_transcript_codec
 albedo_image_codec
 albedo_memory
 albedo_models
-albedo_native
+albedo@harness@kernel@cell_codec
 albedo_openai_json
 albedo_openai_transport
 albedo@harness@settings@composition

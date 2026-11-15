@@ -3,6 +3,7 @@
 
 import albedo/daemon/images
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/journal as cells
 import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/sdk/store
@@ -179,7 +180,8 @@ fn unpack_with(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(types.Input, Nil)
 
-@external(erlang, "albedo_native", "unpack_cell")
 fn unpack_cell(
   bytes: BitArray,
-) -> Result(Result(python.Outcome, python.Error), Nil)
+) -> Result(Result(python.Outcome, python.Error), Nil) {
+  cell_codec.unpack(bytes, fn(_) { Error(Nil) })
+}
