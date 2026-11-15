@@ -7,6 +7,7 @@ import gleam/result
 
 type EncodeOption {
   Deterministic
+  Compressed(level: Int)
 }
 
 type DecodeOption {
@@ -21,6 +22,12 @@ pub fn encode(value: a) -> BitArray
 /// equal values give equal bytes within one OTP release.
 pub fn encode_deterministic(value: a) -> BitArray {
   term_to_binary(value, [Deterministic])
+}
+
+/// `value` in the external term format, compressed with zlib at `level`
+/// from 0 to 9.
+pub fn encode_compressed(value: a, level: Int) -> BitArray {
+  term_to_binary(value, [Compressed(level)])
 }
 
 /// The term `bytes` encode. Bytes that are not an external term, or that

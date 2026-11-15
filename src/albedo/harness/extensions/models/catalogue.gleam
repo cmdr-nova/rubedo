@@ -4,11 +4,12 @@
 import albedo/harness/extensions/models/catalog.{
   type LookupError, MissingModel, Unavailable,
 }
+import albedo/harness/extensions/models/catalog_cache
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import gleam/bit_array
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -181,11 +182,11 @@ fn accept(body: BitArray) -> Result(String, String) {
 }
 
 fn native_refresh(path: String, url: String, max_age_ms: Int) -> Nil {
-  cache_refresh(path, url, max_age_ms, accept)
+  catalog_cache.refresh(path, url, max_age_ms, accept)
 }
 
 fn native_reload(path: String, url: String) -> Result(Nil, String) {
-  cache_reload(path, url, accept)
+  catalog_cache.reload(path, url, accept)
 }
 
 fn native_lookup(
@@ -194,7 +195,7 @@ fn native_lookup(
   endpoint: String,
 ) -> Result(extension.ModelInfo, LookupError) {
   protect.attempt(fn() {
-    case parsed(path) {
+    case catalog_cache.catalog(path) {
       Ok(#(index, providers)) ->
         catalog.select(
           dict.get(index, model) |> result.unwrap([]),
@@ -216,7 +217,7 @@ fn native_lookup_provider(
   model: String,
 ) -> Result(extension.ModelInfo, LookupError) {
   protect.attempt(fn() {
-    case parsed(path) {
+    case catalog_cache.catalog(path) {
       Ok(#(index, providers)) ->
         catalog.select_provider(
           dict.get(index, model) |> result.unwrap([]),
@@ -231,7 +232,7 @@ fn native_lookup_provider(
 }
 
 fn native_env_names(path: String, endpoint: String) -> List(String) {
-  case parsed(path) {
+  case catalog_cache.catalog(path) {
     Ok(#(_, providers)) ->
       catalog.env_for_host(providers, catalog.host_of(endpoint))
     Error(_) -> []
@@ -244,39 +245,12 @@ fn native_list(
   endpoint: String,
 ) -> Result(List(String), String) {
   protect.attempt(fn() {
-    use #(_, providers) <- result.try(parsed(path))
+    use #(_, providers) <- result.try(catalog_cache.catalog(path))
     catalog.list_provider(providers, provider, catalog.host_of(endpoint))
   })
   |> result.map_error(fn(_) { "models catalog listing failed" })
   |> result.flatten
 }
-
-/// The fetch cache: a bounded download, written atomically, at most one
-/// background refresh at a time.
-@external(erlang, "albedo_models", "refresh")
-fn cache_refresh(
-  path: String,
-  url: String,
-  max_age_ms: Int,
-  accept: fn(BitArray) -> Result(String, String),
-) -> Nil
-
-@external(erlang, "albedo_models", "reload")
-fn cache_reload(
-  path: String,
-  url: String,
-  accept: fn(BitArray) -> Result(String, String),
-) -> Result(Nil, String)
-
-/// The parsed catalog of the file's current revision: its model index and
-/// its providers.
-@external(erlang, "albedo_models", "catalog")
-fn parsed(
-  path: String,
-) -> Result(
-  #(Dict(String, List(catalog.Candidate)), Dict(String, catalog.Provider)),
-  String,
-)
 
 /// Fills in missing fields of a ModelInfo (context tokens, max output tokens,
 /// input modalities, efforts, endpoint, environment) by looking up the model

@@ -49,7 +49,7 @@ fetching. `refreshHours` defaults to 24, and zero disables background refresh.
 failure, retaining the previous copy on failure. A successful replacement
 invalidates the caches even if the file revision appears unchanged.
 [`cache_ttl.gleam`](../src/albedo/harness/cache_ttl.gleam) and
-[`albedo_cached_fetch.erl`](../src/albedo/harness/albedo_cached_fetch.erl)
+[`sdk/cached_fetch.gleam`](../src/albedo/harness/sdk/cached_fetch.gleam)
 implement this path.
 
 ## HTTP API

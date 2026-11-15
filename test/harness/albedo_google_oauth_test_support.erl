@@ -7,7 +7,7 @@
 refresh(AccountsJson, {Status, Body}) ->
     Home = home(AccountsJson),
     {Url, Await} = serve(Status, Body),
-    Path = albedo_credentials:creds_path(Home),
+    Path = filename:join(Home, "creds.json"),
     try
         Result = 'harness@google_oauth_test':refresh_saved(
             unicode:characters_to_binary(Home), unicode:characters_to_binary(Url)

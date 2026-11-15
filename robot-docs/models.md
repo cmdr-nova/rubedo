@@ -17,10 +17,18 @@ The typed
 [catalog projection](../src/albedo/harness/extensions/models/catalog.gleam)
 decodes provider and model metadata and trims fetched catalogs to the fields
 lookup uses. The
-[native cache](../src/albedo/harness/extensions/models/albedo_models.erl) owns
-file revisions, isolated parsing, the persisted version-3 index, and publication
-of the provider and model maps together, which it shares through a persistent
-term without copying them. The
+[catalog cache](../src/albedo/harness/extensions/models/catalog_cache.gleam)
+owns isolated parsing, the persisted index, and publication of the provider and
+model maps together. It parses one file revision once. A revision is the file's
+size and modification time from
+[`sdk/file_revision`](../src/albedo/harness/sdk/file_revision.gleam). One caller
+parses a revision while the others wait on the catalog's
+[`sdk/file`](../src/albedo/harness/sdk/file.gleam) path lock. The maps are
+shared through [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam) without
+copying them. The index is saved beside the catalog as `models.json.index` in
+version 4. A version 3 index from an earlier daemon is still read, and the next
+parse writes version 4. The fetch goes through
+[`sdk/cached_fetch`](../src/albedo/harness/sdk/cached_fetch.gleam). The
 [catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
 bounds fetched catalogs at 32 MiB and answers lookups and listings from those
 maps. Legacy untrimmed files are rewritten on first parse while preserving their

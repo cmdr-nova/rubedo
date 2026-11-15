@@ -95,7 +95,6 @@ albedo@harness@account_migration
 albedo_clock
 albedo_code
 albedo@daemon@boot_code
-albedo_credentials
 albedo@harness@sdk@credential_store
 albedo_daemon
 albedo@daemon@build_identity

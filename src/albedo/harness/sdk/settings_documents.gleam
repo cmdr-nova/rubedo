@@ -4,10 +4,12 @@
 //// together and recovers after a crash. Hold `with_lock` across a read and the
 //// commit that depends on it.
 
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/result
 
 /// The JSON object saved as `file` under `home`, or an empty object when the
@@ -56,11 +58,8 @@ pub fn commit_group(
 /// The `mcp` section of `creds.json`: each server's saved secrets. An absent
 /// file has none.
 pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
-  native_mcp(home)
+  credential_store.mcp(home) |> result.map_error(atom.to_dynamic)
 }
 
 @external(erlang, "gleam_stdlib", "identity")
 fn dynamic_object(document: Dict(String, Dynamic)) -> Dynamic
-
-@external(erlang, "albedo_credentials", "mcp")
-fn native_mcp(home: String) -> Result(Dict(String, Dynamic), Dynamic)

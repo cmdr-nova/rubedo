@@ -118,7 +118,7 @@ albedo_connect
 albedo_transcript_codec
 albedo_image_codec
 albedo_memory
-albedo_models
+albedo@harness@extensions@models@catalog_cache
 albedo@harness@kernel@cell_codec
 albedo_openai_json
 albedo_openai_transport

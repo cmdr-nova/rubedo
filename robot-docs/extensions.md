@@ -176,7 +176,20 @@ The SDK also provides these helpers.
   failure so a save can preserve an unreadable existing file. Bounded prefix and
   range reads close descriptors on every outcome. `with_lock` serializes a
   complete cache update within this daemon; it is separate from credential
-  transactions and does not coordinate other OS processes.
+  transactions and does not coordinate other OS processes. `with_path_lock`
+  takes the same lock for a whole path.
+- [`sdk/cached_fetch`](../src/albedo/harness/sdk/cached_fetch.gleam): The
+  bounded fetch of a url-backed cache file. It allows https, and plain http only
+  on loopback. `refresh` starts at most one background fetch per refresh key
+  when the file is stale. `reload` fetches now and reports the failure. A fetch
+  commits through `commit`, a rename that a failed fetch never reaches.
+  `isolated` runs a large decode in a fresh process.
+- [`sdk/file_revision`](../src/albedo/harness/sdk/file_revision.gleam): A file's
+  size and modification time, for caches derived once per file revision.
+- [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam): Values shared with
+  every process without copying, under a namespace and key. Each `put` and
+  `erase` costs a global garbage collection pass, so pin only values that change
+  rarely.
 - [`sdk/credential_store`](../src/albedo/harness/sdk/credential_store.gleam):
   `creds.json` reads, private atomic writes, the saved account sections, and
   cache file age. Hold the settings lock from

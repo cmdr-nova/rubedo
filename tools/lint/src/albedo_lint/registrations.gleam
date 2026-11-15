@@ -151,32 +151,25 @@ pub const reviewed = [
     "sdk/subscriptions close and owner-death cleanup",
   ),
   Allowed(
-    extensions
-    <> "models/albedo_models.erl",
+    sdk
+    <> "pinned.gleam",
     "persistent_term:get",
     Cache,
-    "parsed models catalog per file revision",
+    "sdk/pinned values derived from data, such as a parsed file revision",
   ),
   Allowed(
-    extensions
-    <> "models/albedo_models.erl",
+    sdk
+    <> "pinned.gleam",
     "persistent_term:put",
     Cache,
-    "parsed models catalog per file revision",
+    "sdk/pinned values derived from data, such as a parsed file revision",
   ),
   Allowed(
-    extensions
-    <> "models/albedo_models.erl",
+    sdk
+    <> "pinned.gleam",
     "persistent_term:erase",
     Cache,
-    "drops the parsed catalog after a write",
-  ),
-  Allowed(
-    extensions
-    <> "models/albedo_models.erl",
-    "global:trans",
-    Lock,
-    "one caller parses a catalog revision",
+    "sdk/pinned drops a value its owner replaced",
   ),
   Allowed(
     extensions

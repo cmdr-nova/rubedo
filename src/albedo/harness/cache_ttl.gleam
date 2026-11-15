@@ -11,6 +11,7 @@
 //// caches each revision. This module owns merging, shapes, and matching.
 
 import albedo/harness/layered_table
+import albedo/harness/sdk/cached_fetch
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/harness/shipped
@@ -18,8 +19,6 @@ import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/io
 import gleam/json.{type Json}
@@ -679,15 +678,15 @@ fn source() -> layered_table.Source(Table) {
 }
 
 /// The remote copy is fetched and cached the way the models catalog is,
-/// through `albedo_cached_fetch`: a background refresh when stale, an
-/// explicit reload that reports failures, and a failed fetch leaving the
-/// previous cache untouched.
+/// through `sdk/cached_fetch`: a background refresh when stale, an explicit
+/// reload that reports failures, and a failed fetch leaving the previous
+/// cache untouched.
 fn refresh_remote(path: String, url: String, max_age_ms: Int) -> Nil {
-  cached_fetch_refresh(
+  cached_fetch.refresh(
     path,
     url,
     max_age_ms,
-    atom.create("albedo_cache_ttl_refresh"),
+    "albedo_cache_ttl_refresh",
     label,
     accept,
     after_write,
@@ -695,7 +694,7 @@ fn refresh_remote(path: String, url: String, max_age_ms: Int) -> Nil {
 }
 
 fn reload_remote(path: String, url: String) -> Result(Nil, String) {
-  cached_fetch_reload(path, url, label, accept, after_write)
+  cached_fetch.reload(path, url, label, accept, after_write)
 }
 
 /// A fetched table is committed as it came: no fields are trimmed, it is only
@@ -712,26 +711,6 @@ fn accept(body: BitArray) -> Result(BitArray, String) {
 }
 
 /// A replacement may have the same size and timestamp as the file before it.
-fn after_write(cache: Charlist) -> Nil {
-  layered_table.forget("cache_ttl", charlist.to_string(cache))
+fn after_write(cache: String) -> Nil {
+  layered_table.forget("cache_ttl", cache)
 }
-
-@external(erlang, "albedo_cached_fetch", "refresh")
-fn cached_fetch_refresh(
-  cache: String,
-  url: String,
-  max_age_ms: Int,
-  refresh_name: atom.Atom,
-  what: String,
-  accept: fn(BitArray) -> Result(BitArray, String),
-  after: fn(Charlist) -> Nil,
-) -> Nil
-
-@external(erlang, "albedo_cached_fetch", "reload")
-fn cached_fetch_reload(
-  cache: String,
-  url: String,
-  what: String,
-  accept: fn(BitArray) -> Result(BitArray, String),
-  after: fn(Charlist) -> Nil,
-) -> Result(Nil, String)

@@ -1,6 +1,7 @@
 //// Raw file access and atomic, synced 0600 writes under a supplied home.
 //// Callers own decoding, file names, and error messages.
 
+import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -28,10 +29,15 @@ pub fn home_write(
   name: String,
   text: String,
 ) -> Result(Nil, Nil) {
-  case write_private(join(home, name), text) == ok() {
-    True -> Ok(Nil)
-    False -> Error(Nil)
-  }
+  credential_store.write(join(home, name), dynamic.string(text))
+  |> result.replace_error(Nil)
+}
+
+/// Removes the file at `path`. A file that is already gone, or cannot be
+/// removed, is left for the caller's next write to replace.
+pub fn delete(path: String) -> Nil {
+  let _ = delete_file(path)
+  Nil
 }
 
 /// Distinguishes a missing cache from a cache that could not be read.
@@ -110,7 +116,12 @@ pub fn read_range(
 /// does not coordinate other OS processes. The callback owns read/merge/write
 /// policy. Do not acquire another lock from it in an inconsistent order.
 pub fn with_lock(home: String, name: String, run: fn() -> a) -> Result(a, Nil) {
-  granted(trans_forever(lock_key(home, name), run, Infinity))
+  with_path_lock(join(home, name), run)
+}
+
+/// `with_lock` for a file named by its whole path.
+pub fn with_path_lock(path: String, run: fn() -> a) -> Result(a, Nil) {
+  granted(trans_forever(AlbedoSdkFile(absname(path)), run, Infinity))
 }
 
 /// Like `with_lock`, but wait at most `wait_ms` milliseconds for admission.
@@ -133,10 +144,6 @@ fn ok_bytes() -> decode.Decoder(BitArray) {
     True -> decode.success(bytes)
     False -> decode.failure(bytes, "ok")
   }
-}
-
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
 }
 
 /// The lock key, `{albedo_sdk_file, AbsolutePath}`.
@@ -181,8 +188,8 @@ fn absname(path: String) -> String
 @external(erlang, "filelib", "ensure_dir")
 fn ensure_dir(path: String) -> Dynamic
 
-@external(erlang, "albedo_credentials", "write")
-fn write_private(path: String, text: String) -> Dynamic
+@external(erlang, "file", "delete")
+fn delete_file(path: String) -> Dynamic
 
 @external(erlang, "file", "open")
 fn open_file(path: String, modes: List(Mode)) -> Result(File, Dynamic)

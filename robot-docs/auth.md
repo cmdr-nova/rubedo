@@ -20,11 +20,6 @@ migration to fail rather than overwrite it. The module merges saved profile keys
 into configuration on read. A nonempty key still in `config.json` takes
 precedence.
 
-Erlang natives outside the SDK still reach these helpers through the
-[`albedo_credentials`](../src/albedo/harness/sdk/albedo_credentials.erl)
-forwarder, which restores their native return shapes. Call `credential_store`
-from Gleam. Do not add behavior to the forwarder.
-
 ## Custom Anthropic gateways
 
 The
