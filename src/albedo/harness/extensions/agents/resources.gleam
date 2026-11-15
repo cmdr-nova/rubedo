@@ -24,7 +24,7 @@ const select =
 
 /// The session `id` (or named `id`), with its kernel when one is recorded.
 pub fn one(db: storage.Storage, id: String) -> Result(Owner, String) {
-  let kernels = resources.recorded_kernels(db)
+  use kernels <- result.try(resources.recorded_kernels(db))
   use found <- result.try(storage.read(
     db,
     select
@@ -43,7 +43,7 @@ pub fn one(db: storage.Storage, id: String) -> Result(Owner, String) {
 
 /// Every session that has a kernel recorded.
 pub fn all(db: storage.Storage) -> Result(List(Owner), String) {
-  let kernels = resources.recorded_kernels(db)
+  use kernels <- result.try(resources.recorded_kernels(db))
   use rows <- result.map(storage.read(db, select, [], row_decoder(kernels)))
   list.filter(rows, fn(owner) { option.is_some(owner.kernel) })
 }

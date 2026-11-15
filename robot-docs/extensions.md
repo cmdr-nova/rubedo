@@ -526,12 +526,12 @@ unchanged.
 
 Typed SDK operations take the storage handle, and a few of them act beyond the
 caller's own data. `capability.functions` lists them with the capability whose
-authority they grant: `history.sessions`, `search.fold`, and `family.children`
-list sessions, so they need `Sessions`, and `family.set_role` and
-`family.set_verifier` change another session's family row, so they need
-`SessionControl`. `extension.storage_of` records the extension's `uses` in its
-handle, and each listed function calls `storage.permit` before it acts. A handle
-whose extension does not declare the capability gets
+authority they grant: `history.sessions`, `search.fold`, `family.children`, and
+`resources.recorded_kernels` list sessions, so they need `Sessions`, and
+`family.set_role` and `family.set_verifier` change another session's family row,
+so they need `SessionControl`. `extension.storage_of` records the extension's
+`uses` in its handle, and each listed function calls `storage.permit` before it
+acts. A handle whose extension does not declare the capability gets
 `Error("<extension> does not declare <capability>")`, logged as for a denied
 field, and a host handle (`storage.host` or `extension.unscoped`) may call them
 all. A handle `storage.as_owner` returns for a public feature keeps its caller's

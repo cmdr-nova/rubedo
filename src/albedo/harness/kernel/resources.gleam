@@ -16,7 +16,16 @@ pub type Kernel {
   Kernel(pid: Option(Int), pgid: Option(Int), groups: String)
 }
 
-pub fn recorded_kernels(handle: storage.Storage) -> Dict(String, Kernel) {
+/// Every session's recorded kernel, keyed by session ID. It lists other
+/// sessions, so `capability.functions` gates it under `Sessions`.
+pub fn recorded_kernels(
+  handle: storage.Storage,
+) -> Result(Dict(String, Kernel), String) {
+  use _ <- result.map(storage.permit(
+    handle,
+    "albedo/harness/kernel/resources",
+    "recorded_kernels",
+  ))
   let db = storage.ledger(handle)
   let staged =
     link.stages(db)

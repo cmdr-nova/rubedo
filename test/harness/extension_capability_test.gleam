@@ -9,6 +9,7 @@ import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/extension/composition
 import albedo/harness/extensions/mcp/extension as mcp
+import albedo/harness/kernel/resources
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -21,6 +22,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/transfer
 import gleam/bytes_tree
+import gleam/dict
 import gleam/dynamic
 import gleam/erlang/process
 import gleam/http
@@ -430,5 +432,19 @@ pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_the
   family.set_role(declaring, "s", "lead") |> should.equal(Ok(Nil))
   family.set_verifier(declaring, "s", "true") |> should.equal(Ok(Nil))
   history.sessions(storage.host(ledger), "") |> should.equal(Ok([]))
+  store.close(ledger)
+}
+
+/// Every recorded kernel is keyed by its session's ID, so the listing is
+/// gated under `Sessions` like any other listing of sessions.
+pub fn recorded_kernels_refuse_a_handle_without_sessions_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  resources.recorded_kernels(extension.storage_of(fixture([]), ledger))
+  |> should.equal(Error("fixture does not declare sessions"))
+  resources.recorded_kernels(extension.storage_of(
+    fixture([capability.Sessions]),
+    ledger,
+  ))
+  |> should.equal(Ok(dict.new()))
   store.close(ledger)
 }
