@@ -327,3 +327,11 @@ assert await page.evaluate('window.pointer') == [120, 80]
 await page.hover(browser.one(await page.observe(), role='button', name='Hint'))
 assert await page.evaluate('window.entered') is True
 """)
+
+    def test_press_repeats_a_key(self):
+        self.browse("""
+await page.click((50, 50))
+await page.type('hi dawn')
+await page.press('Backspace', count=5)
+assert await page.evaluate('window.drawn') == 'hi'
+""")

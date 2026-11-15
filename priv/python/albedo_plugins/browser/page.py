@@ -1299,8 +1299,10 @@ class Page:
                     "Input.dispatchKeyEvent", {"type": "keyUp", **params}, timeout=2
                 )
 
-    @reported("browser.press", {"key": "key", "ref": "ref"})
-    async def press(self, key: str, *, ref: str | Node | None = None) -> JSON:
+    @reported("browser.press", {"key": "key", "ref": "ref", "count": "count"})
+    async def press(
+        self, key: str, *, ref: str | Node | None = None, count: int = 1
+    ) -> JSON:
         if key not in {
             "Enter",
             "Tab",
@@ -1320,7 +1322,18 @@ class Page:
             raise ValueError(
                 "Unsupported key; use named keys or raw Input.dispatchKeyEvent for chords"
             )
-        return await self._keyboard("press", ref, lambda cdp: self._key(cdp, key))
+        if (
+            isinstance(count, bool)
+            or not isinstance(count, int)
+            or not 1 <= count <= 1000
+        ):
+            raise ValueError("count must be an integer from 1 to 1000")
+
+        async def presses(cdp: CDPSession) -> None:
+            for _ in range(count):
+                await self._key(cdp, key)
+
+        return await self._keyboard("press", ref, presses)
 
     @reported("browser.type", {"text": "text", "ref": "ref"})
     async def type(self, text: str, *, ref: str | Node | None = None) -> JSON:

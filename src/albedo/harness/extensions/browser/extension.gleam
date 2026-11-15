@@ -12,7 +12,7 @@ pub fn extension() -> extension.Extension {
       <> " On a page: await page.goto(url), snapshot = await page.observe(), browser.render(snapshot),"
       <> " await page.click(node), await page.fill(node, text),"
       <> " await page.type(text, ref=node) inserts at the caret of node, or without ref of whatever has focus (a canvas app's hidden text box, say),"
-      <> " await page.select(node, value), await page.hover(node or (x, y)), await page.press(key),"
+      <> " await page.select(node, value), await page.hover(node or (x, y)), await page.press(key, count=1),"
       <> " await page.wait_for(...), and await page.screenshot()."
       <> " browser.find(snapshot, ...) and browser.one(snapshot, ...) locate nodes in an observation."
       <> " Use await page.click((x, y)) for coordinates, await page.drag(start, end, steps=20) for drags (observed nodes or viewport points),"
