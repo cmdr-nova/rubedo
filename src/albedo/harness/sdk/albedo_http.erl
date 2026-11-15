@@ -9,7 +9,7 @@
 %% URL, and plain http has no TLS options. httpc reaches a host over IPv4 only
 %% unless told otherwise, so a name that resolves to IPv6 alone fails with
 %% nxdomain. started/0 sets inet6fb4: IPv6 first, IPv4 when that fails.
-%% Streaming requests race both families in albedo_openai_transport instead.
+%% Streaming requests race both families in openai_api/connect.gleam instead.
 
 -export([get/4, request/6, request/7]).
 

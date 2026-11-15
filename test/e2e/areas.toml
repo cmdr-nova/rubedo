@@ -362,6 +362,34 @@
   "context_test.py",
   "prompt_test.py",
 ]
+"src/albedo/openai_api/transport.gleam" = [
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
+"src/albedo/openai_api/pool.gleam" = [
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
+"src/albedo/openai_api/framing.gleam" = [
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
+"src/albedo/openai_api/socket.gleam" = [
+  "antigravity_test.py",
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+]
 "src/albedo/openai_api/connect.gleam" = [
   "antigravity_test.py",
   "provider_protocols_test.py",

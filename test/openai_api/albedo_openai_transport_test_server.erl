@@ -123,12 +123,12 @@ stop({fixture, Pid, _URL, CaFile}) ->
 owner_after_headers(Fixture) ->
     Parent = self(),
     {Owner, Monitor} = spawn_monitor(fun() ->
-        {ok, Connection} = albedo_openai_transport:open(url(Fixture), [], <<>>, 10000),
+        {ok, Connection} = 'albedo@openai_api@transport':open(url(Fixture), [], <<>>, 10000),
         {ok, {headers, 200, _, false}} =
-            albedo_openai_transport:receive_message(Connection),
+            'albedo@openai_api@transport':'receive'(Connection),
         Parent ! {transport_owner_ready, self()},
         receive
-            stop -> albedo_openai_transport:close(Connection)
+            stop -> 'albedo@openai_api@transport':close(Connection)
         end
     end),
     receive

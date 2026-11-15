@@ -15,6 +15,13 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 from antigravity_support import INFERENCE, compile_offline
 
+EBINS = [
+    str(path)
+    for path in sorted(
+        (Path(__file__).resolve().parents[2] / "build/dev/erlang").glob("*/ebin")
+    )
+]
+
 
 class AntigravityOfflineTests(unittest.TestCase):
     def test_only_the_dummy_token_exact_route_and_private_home_are_allowed(
@@ -44,11 +51,11 @@ class AntigravityOfflineTests(unittest.TestCase):
                 Duplicate = Good ++ Wrong,
                 lists:foreach(fun(Headers) ->
                     <<>> = albedo_antigravity_offline:route(URL, Headers, Target, Home),
-                    {{error, invalid_url}} = albedo_openai_transport:open(URL, Headers, <<>>, 100)
+                    {{error, invalid_url}} = 'albedo@openai_api@transport':open(URL, Headers, <<>>, 100)
                 end, [[], Wrong, Duplicate]),
-                {{error, invalid_headers}} = albedo_openai_transport:open(URL,
+                {{error, invalid_headers}} = 'albedo@openai_api@transport':open(URL,
                     [{{<<"x-test">>, <<"bad", 13, 10, "header">>}} | Good], <<>>, 100),
-                {{error, invalid_url}} = albedo_openai_transport:open(<<"https://example.invalid/">>, Good, <<>>, 100),
+                {{error, invalid_url}} = 'albedo@openai_api@transport':open(<<"https://example.invalid/">>, Good, <<>>, 100),
                 lists:foreach(fun(Bad) ->
                     <<>> = albedo_antigravity_offline:route(URL, Good, Bad, Home)
                 end, [<<"https://127.0.0.1:80/t/1">>, <<"http://localhost:80/t/1">>,
@@ -67,7 +74,20 @@ class AntigravityOfflineTests(unittest.TestCase):
                 halt().
             """
             result = subprocess.run(
-                ["erl", "+S", "2:2", "-pa", str(root), "-noshell", "-eval", probe],
+                # The build supplies the Gleam transport. Each -pa directory
+                # goes to the front of the path, so the replacements in root,
+                # named last, shadow the build's native modules.
+                [
+                    "erl",
+                    "+S",
+                    "2:2",
+                    "-pa",
+                    *EBINS,
+                    str(root),
+                    "-noshell",
+                    "-eval",
+                    probe,
+                ],
                 capture_output=True,
                 text=True,
                 timeout=20,

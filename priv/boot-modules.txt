@@ -99,13 +99,17 @@ albedo@openai_api@chat
 albedo@openai_api@connect
 albedo@openai_api@degenerate
 albedo@openai_api@fields
+albedo@openai_api@framing
+albedo@openai_api@pool
 albedo@openai_api@reasoning
 albedo@openai_api@replay
 albedo@openai_api@request
 albedo@openai_api@responses
 albedo@openai_api@sse
+albedo@openai_api@socket
 albedo@openai_api@stream
 albedo@openai_api@stream_http
+albedo@openai_api@transport
 albedo@openai_api@types
 albedo@text_scalars
 albedo_actor_call
@@ -117,7 +121,6 @@ albedo_memory
 albedo_models
 albedo_native
 albedo_openai_json
-albedo_openai_pool
 albedo_openai_transport
 albedo@harness@settings@composition
 albedo_sse_bytes

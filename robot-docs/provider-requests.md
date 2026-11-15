@@ -79,9 +79,21 @@ completes certificate verification, so a failed or stalled TLS handshake on one
 family does not discard a usable connection on the other. IP literals use only
 their own address family.
 
-The [streaming transport](../src/albedo/openai_api/albedo_openai_transport.erl)
-builds TLS options and loads trusted certificates only for HTTPS connections.
-Plain HTTP connections do not need that initialization.
+The [streaming transport](../src/albedo/openai_api/transport.gleam) owns the
+request flow, pooled reuse, the replay rules, and each connection's state.
+[`framing`](../src/albedo/openai_api/framing.gleam) reads response bodies, and
+the [connection pool](../src/albedo/openai_api/pool.gleam) keeps finished
+connections for the next request to the same host. Keep socket calls, the
+receive that waits on one socket, response head decoding, the request body
+codec, and exception handling in the
+[native transport adapter](../src/albedo/openai_api/albedo_openai_transport.erl).
+Its `destination` function returns the request URL unchanged. The offline
+Antigravity fixture in
+[`antigravity_support`](../test/e2e/antigravity_support.py) replaces it in a
+private build to route requests to a local server.
+
+The streaming transport builds TLS options and loads trusted certificates only
+for HTTPS connections. Plain HTTP connections do not need that initialization.
 
 One monotonic deadline covers fresh connection establishment, including DNS,
 TCP, TLS, and socket handoff. Cleanup confirms that losing attempts have stopped
@@ -105,7 +117,7 @@ OpenAI documents; and Claude's Messages with gzip, which Claude Code sends. A
 body carrying stored images goes out uncompressed, because compressing it would
 hold every image in memory at once and base64 images barely shrink. See
 `encode_body` in the
-[streaming transport](../src/albedo/openai_api/albedo_openai_transport.erl).
+[streaming transport](../src/albedo/openai_api/transport.gleam).
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
 connection selection policy. Keep only the socket and TLS calls in the

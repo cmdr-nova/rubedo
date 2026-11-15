@@ -37,7 +37,7 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
     if not home.is_absolute() or route is None or not 0 < int(route[1]) < 65536:
         raise ValueError("offline fixture requires an absolute home and loopback route")
     transport = (ROOT / "src/albedo/openai_api/albedo_openai_transport.erl").read_text()
-    marker = "open_valid_headers(Method, URL, Headers, Body, Timeout) ->\n    case parse_url(URL) of"
+    marker = "destination(URL, _Headers) ->\n    URL."
     if transport.count(marker) != 1:
         raise AssertionError("stream transport interception point changed")
 
@@ -47,9 +47,7 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
     routed = f"albedo_antigravity_offline:route(URL, Headers, {literal(target)}, {literal(str(home))})"
     source.mkdir()
     (source / "albedo_openai_transport.erl").write_text(
-        transport.replace(
-            marker, marker.replace("parse_url(URL)", f"parse_url({routed})")
-        )
+        transport.replace(marker, f"destination(URL, Headers) ->\n    {routed}.")
     )
     original = (ROOT / "src/albedo/harness/sdk/albedo_http.erl").read_text()
 
