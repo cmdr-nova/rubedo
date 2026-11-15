@@ -20,9 +20,9 @@ addition to glinter's rules. The rule implementations cover
 [text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
 [process-wide registrations](#process-wide-registration-checks), and
-[extension table ownership](../tools/lint/src/albedo_lint/rules/table_ownership.gleam).
-Their configured severities and built-in rules are in `gleam.toml`. See
-[test execution](testing.md) for the full gate.
+[extension storage](#extension-storage-rules). Their configured severities and
+built-in rules are in `gleam.toml`. See [test execution](testing.md) for the
+full gate.
 
 ## Extension boundary review
 
@@ -50,13 +50,56 @@ an exemption.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
 ownership of Erlang modules, the Erlang modules that live in the daemon, Gleam
-source paths, and table ownership. Rule tests parse source fixtures and run the
-real visitors without a daemon. Run them with
+source paths, table ownership, and declared tables. Rule tests parse source
+fixtures and run the real visitors without a daemon. Run them with
 `nix develop -c tools/lint/test.sh`.
 
 The boundary index retains every path with identical source text. A copied test
 file cannot hide an extension violation. When multiple extensions share the same
 source, the rules check each owner and deduplicate equivalent diagnostics.
+
+## Extension storage rules
+
+Two rules enforce the
+[extension storage contract](extensions.md#extension-storage). Both are errors
+in the default profile, and the raw store rule is an error in the review
+profile.
+
+[`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
+reads modules under `src/albedo/harness/extensions`. It flags an import of
+`albedo/harness/sdk/store`. It also flags `new` from
+`albedo/harness/sdk/storage`, qualified under any alias or imported unqualified.
+
+[`albedo_table_ownership`](../tools/lint/src/albedo_lint/rules/table_ownership.gleam)
+reads string literals in `src/`. It flags SQL that names a table another
+extension creates, for any module outside that extension. In an extension
+module, it also flags each named table that the extension does not declare. It
+reads the declaration from every `pub const tables` list of string literals in a
+module under the extension's directory, through the
+[lint index](../tools/lint/src/albedo_lint/index.gleam). A string, or a chain of
+strings joined with `<>`, counts as SQL when it starts with `SELECT`, `INSERT`,
+`UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `WITH`, `REPLACE`, or `PRAGMA`.
+The table is the identifier after `FROM`, `JOIN`, `INTO`, `UPDATE`, or `TABLE`,
+past `IF [NOT] EXISTS`. A foreign key names a table without using it, so a
+`REFERENCES` target needs no declaration. A name defined with `name AS (`, such
+as a common table expression, is not a table. String literals in the list passed
+to a `forget_session` call, and the table passed to an `add_columns` call, count
+as tables too. The rule does not read a fragment that does not start like a
+statement, a computed table name, or the table after `ON` in a trigger or index.
+
+The [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam) lists the
+findings from before extensions declared their tables. Both rules skip a listed
+finding and report a listed entry that no longer matches. Delete such an entry
+in the change that removes its finding. Do not add entries. Regenerate the file
+with:
+
+```sh
+nix develop -c albedo-lint --storage-baseline --project . > tools/lint/src/albedo_lint/storage_baseline.gleam
+```
+
+Then run `gleam format` in `tools/lint`. The rule tests in
+[storage_rules_test.gleam](../tools/lint/test/storage_rules_test.gleam) parse
+fixtures for both rules.
 
 ## Process-wide registration checks
 

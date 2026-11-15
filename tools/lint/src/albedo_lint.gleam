@@ -2,6 +2,8 @@
 //// checkout; the rules are configured in the root gleam.toml next to the
 //// built-in ones. `--erlang-registrations` runs the Erlang source check from
 //// `albedo_lint/erlang_registrations` instead of glinter.
+//// `--storage-baseline` prints `albedo_lint/storage_baseline` for the
+//// project's current extension sources.
 
 import albedo_lint/erlang_registrations
 import albedo_lint/index
@@ -12,10 +14,12 @@ import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_harness_import
+import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/sdk_daemon_import
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/text_scalars
+import albedo_lint/storage_baseline_source
 import argv
 import gleam/io
 import gleam/list
@@ -24,9 +28,13 @@ import glinter
 pub fn main() -> Nil {
   let arguments = argv.load().arguments
   let root = project_root(arguments)
-  case list.contains(arguments, "--erlang-registrations") {
-    True -> erlang_registrations_main(root)
-    False -> {
+  case
+    list.contains(arguments, "--erlang-registrations"),
+    list.contains(arguments, "--storage-baseline")
+  {
+    True, _ -> erlang_registrations_main(root)
+    False, True -> io.println(storage_baseline_source.generate(root))
+    False, False -> {
       let index = index.build(root)
       glinter.run(extra_rules: [
         text_scalars.rule(index),
@@ -38,7 +46,7 @@ pub fn main() -> Nil {
         core_extension_import.rule(index),
         sdk_daemon_import.rule(index),
         process_registration.rule(index),
-
+        extension_raw_store.rule(index),
         table_ownership.rule(index),
       ])
     }

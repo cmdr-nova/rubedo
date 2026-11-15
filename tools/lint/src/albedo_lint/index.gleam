@@ -1,7 +1,9 @@
 //// What the rules need to know about the checkout and glinter does not tell
-//// a module rule: which file a module came from, and which extension
-//// created each table and owns each Erlang module.
+//// a module rule: which file a module came from, which extension created
+//// each table and owns each Erlang module, and which tables each extension
+//// declares.
 
+import glance
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/result
@@ -20,6 +22,9 @@ pub type Index {
     native_owners: Dict(String, String),
     /// Erlang modules whose source lives under `src/albedo/daemon`.
     daemon_natives: List(String),
+    /// Each extension directory's declared tables: the string elements of
+    /// every `pub const tables` list in a Gleam module under it.
+    declared: Dict(String, List(String)),
   )
 }
 
@@ -47,7 +52,62 @@ pub fn build(root: String) -> Index {
     table_owners: owned_tables(files),
     native_owners: owned_natives(prefix),
     daemon_natives: daemon_natives(prefix),
+    declared: declared_tables(files),
   )
+}
+
+/// The tables the extension named `extension` declares.
+pub fn declared_by(index: Index, extension: String) -> List(String) {
+  dict.get(index.declared, extension) |> result.unwrap([])
+}
+
+/// The string elements of each extension module's `pub const tables` list,
+/// collected per extension directory. A value that is not a list of string
+/// literals declares nothing, and the table ownership rule then reports the
+/// tables the extension uses.
+fn declared_tables(
+  files: List(#(String, String)),
+) -> Dict(String, List(String)) {
+  list.fold(files, dict.new(), fn(declared, file) {
+    case extension_of(file.0), string.contains(file.1, "const tables") {
+      Ok(extension), True -> {
+        let tables = case glance.module(file.1) {
+          Ok(module) ->
+            list.flat_map(module.constants, fn(constant) {
+              case constant.definition {
+                glance.Constant(
+                  name: "tables",
+                  publicity: glance.Public,
+                  value: glance.List(_, elements, _),
+                  ..,
+                ) ->
+                  list.filter_map(elements, fn(element) {
+                    case element {
+                      glance.String(_, table) -> Ok(table)
+                      _ -> Error(Nil)
+                    }
+                  })
+                _ -> []
+              }
+            })
+          Error(_) -> []
+        }
+        dict.insert(
+          declared,
+          extension,
+          list.append(declared_by_dict(declared, extension), tables),
+        )
+      }
+      _, _ -> declared
+    }
+  })
+}
+
+fn declared_by_dict(
+  declared: Dict(String, List(String)),
+  extension: String,
+) -> List(String) {
+  dict.get(declared, extension) |> result.unwrap([])
 }
 
 /// The path of the file a module's source was read from, or an empty one.

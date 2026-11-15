@@ -130,6 +130,7 @@ class ClockTests(unittest.TestCase):
 class TableOwnershipTests(unittest.TestCase):
     OWNER = (
         "src/albedo/harness/extensions/python/ledger.gleam",
+        'pub const tables = ["cells"]\n'
         'pub const schema = "CREATE TABLE IF NOT EXISTS cells (id TEXT);"\n'
         'pub const read = "SELECT id FROM cells"\n',
     )
@@ -148,8 +149,11 @@ class TableOwnershipTests(unittest.TestCase):
                 for rule, file, line in found
                 if rule == "albedo_table_ownership"
             ),
+            # The mail module names another extension's table, which it also
+            # does not declare.
             [
                 ("src/albedo/daemon/storage.gleam", 1),
+                ("src/albedo/harness/extensions/mail/ledger.gleam", 1),
                 ("src/albedo/harness/extensions/mail/ledger.gleam", 1),
             ],
         )
