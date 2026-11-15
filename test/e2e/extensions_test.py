@@ -11,9 +11,11 @@ import urllib.parse
 
 from harness import (
     Albedo,
+    before_note,
     cell_output,
     exclusive,
     latest_user,
+    notes_in,
     operation_id,
     Provider,
     python,
@@ -597,9 +599,8 @@ class ExtensionTests(unittest.TestCase):
             if item.get("role") == "user"
             and "The user added work item" in item.get("content", "")
         )
-        self.assertEqual(
-            (note.count("<system-note>"), note.count("</system-note>")), (1, 1)
-        )
+        # wrapped once: a second tag would end the first match early
+        self.assertEqual(notes_in(strip_timestamp(note)), [strip_timestamp(note)])
         self.assertLess(
             context.index("The user added work item"),
             context.index("anything new on the ledger?"),
@@ -773,7 +774,8 @@ class ExtensionTests(unittest.TestCase):
             item["content"]
             for item in request["input"]
             if item.get("role") == "user"
-            and strip_timestamp(str(item.get("content", ""))).startswith("<system-note")
+            # a note on its own, not one riding on a prompt
+            and before_note(strip_timestamp(str(item.get("content", "")))) == ""
             and "capabilities changed" in item["content"]
         ]
         self.assertEqual(len(updates), 1)

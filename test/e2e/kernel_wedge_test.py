@@ -28,6 +28,7 @@ from harness import (
     alive,
     exclusive,
     exclusive_class,
+    has_note,
     latest_user,
     text,
 )
@@ -134,8 +135,7 @@ class Wedges(unittest.TestCase):
             str(item.get("content", ""))
             for record in self.turn
             for item in record["request"]["input"]
-            if item.get("role") == "user"
-            and "<system-note>" in str(item.get("content", ""))
+            if item.get("role") == "user" and has_note(str(item.get("content", "")))
         )
 
     def wakes(self):

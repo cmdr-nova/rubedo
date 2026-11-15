@@ -8,7 +8,7 @@ restore path lives in the kernel and the notice in the daemon.
 import sqlite3
 import unittest
 
-from harness import alive, latest_user, wait_until
+from harness import alive, before_note, latest_user, wait_until
 from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
@@ -102,7 +102,7 @@ class KernelStateTests(unittest.TestCase):
 
         def script(request):
             if request["input"][-1].get("role") == "user":
-                prompt = latest_user(request).split("<system-note>")[0]
+                prompt = before_note(latest_user(request))
                 if prompt in cells:
                     return python(cells[prompt])
             return text("ok")

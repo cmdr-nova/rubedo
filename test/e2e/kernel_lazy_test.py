@@ -14,6 +14,7 @@ from harness import (
     alive,
     exclusive,
     exclusive_class,
+    has_note,
     is_note,
     prompt_text,
     python,
@@ -173,7 +174,7 @@ class KernelLazyTests(unittest.TestCase):
         notices = [
             json.dumps(item)
             for item in after
-            if item.get("role") == "user" and "<system-note>" in json.dumps(item)
+            if item.get("role") == "user" and has_note(json.dumps(item))
         ]
         self.assertEqual(notices, [], after)
 

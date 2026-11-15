@@ -761,16 +761,38 @@ def strip_timestamp(text):
     return _TIMESTAMP_LINE.sub("", text, count=1) if isinstance(text, str) else text
 
 
+# The daemon tells the model things in `<system-note>` tags, some with an
+# origin attribute, and kernel notices in `<system-notice>`; it emits both.
+_NOTE_OPEN = re.compile(r"<system-(?:note|notice)[ >]")
+
+
+def has_note(text):
+    """Whether text holds a daemon note or notice anywhere."""
+    return _NOTE_OPEN.search(text) is not None
+
+
+def before_note(text):
+    """text up to its first daemon note or notice, which rides after it."""
+    return _NOTE_OPEN.split(text, maxsplit=1)[0]
+
+
+def notes_in(text):
+    """Each daemon note or notice in text, from its tag to the first close."""
+    return re.findall(
+        r"<system-(?:note|notice)[ >].*?</system-(?:note|notice)>", text, re.DOTALL
+    )
+
+
 def prompt_text(request):
     """The last user's text without its leading UTC timestamp or a trailing
-    `<system-note>`: a daemon note (a restore after a kernel release, a switch)
+    daemon note or notice: one (a restore after a kernel release, a switch)
     rides on the user turn, and a scripted provider keyed on the prompt must
     still match it. A note sent on its own, after a cell's result, is not the
     prompt."""
     messages = request.get("messages", request.get("input", []))
     return next(
         (
-            strip_timestamp(str(item.get("content", ""))).split("<system-note>")[0]
+            before_note(strip_timestamp(str(item.get("content", ""))))
             for item in reversed(messages)
             if item.get("role") == "user" and not is_note(item)
         ),

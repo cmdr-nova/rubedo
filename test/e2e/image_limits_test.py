@@ -198,7 +198,7 @@ print('byte overflow preserved')
                 item.get("content")
                 for item in inputs
                 if item.get("role") == "user"
-                and "<system-note" not in json.dumps(item.get("content"))
+                and not harness.has_note(json.dumps(item.get("content")))
             ]
             if harness.strip_timestamp(prompts[-1]) == "show":
                 return python(

@@ -9,7 +9,16 @@ the fake provider across a real release show it.
 import json
 import unittest
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    before_note,
+    exclusive,
+    latest_user,
+    python,
+    text,
+    wait_until,
+)
 
 
 @exclusive
@@ -17,7 +26,7 @@ class ReleaseRequestTests(unittest.TestCase):
     def test_the_request_after_a_release_extends_the_one_before_it(self):
         def script(request):
             if request["input"][-1].get("role") == "user":
-                if latest_user(request).split("<system-note>")[0] == "define":
+                if before_note(latest_user(request)) == "define":
                     return python("answer = 42")
             return text("ok")
 

@@ -9,6 +9,7 @@ from harness import (
     Albedo,
     cell_result,
     exclusive_class,
+    has_note,
     is_note,
     latest_user,
     Provider,
@@ -164,7 +165,7 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertTrue(shown.startswith("cell finished (status=ok"), shown)
         # the transcript names the code, the model's notice the cell id
         self.assertTrue(shown.endswith("import asyncio"), shown)
-        self.assertNotIn("<system-note>", shown)
+        self.assertFalse(has_note(shown), shown)
         self.assertIn(self.cell_id, latest_user(self.wakes()[0]["request"]))
         self.prompt(session, "inspect cell")
         self.assertIn("'status': 'ok'", self.results[-1]["output"])
