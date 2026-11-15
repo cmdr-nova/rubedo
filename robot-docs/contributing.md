@@ -37,9 +37,8 @@ parse it again to add fields. See
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../src/albedo/daemon/active_output.gleam). Its spill
-[store](../src/albedo/daemon/active_output_store.gleam) owns file
-operations. Do not reconstruct output by replaying events when a typed
-projection is available.
+[store](../src/albedo/daemon/active_output_store.gleam) owns file operations. Do
+not reconstruct output by replaying events when a typed projection is available.
 
 ## Reuse runtime helpers
 

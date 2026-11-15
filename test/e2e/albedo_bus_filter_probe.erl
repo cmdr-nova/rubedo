@@ -7,8 +7,12 @@ invalidated_session_events() ->
     'albedo@daemon@bus_queues':publish_invalidate(<<"invalidate child">>, [<<"child">>]),
     'albedo@daemon@bus_queues':publish_activity(<<"child">>, <<"child activity">>),
     'albedo@daemon@bus_queues':publish_activity(<<"stranger">>, <<"stranger activity">>),
-    'albedo@daemon@bus_queues':publish_mail({some, <<"stranger">>}, <<"child">>, <<"mail to child">>),
-    'albedo@daemon@bus_queues':publish_mail({some, <<"stranger">>}, <<"other">>, <<"mail elsewhere">>),
+    'albedo@daemon@bus_queues':publish_mail(
+        {some, <<"stranger">>}, <<"child">>, <<"mail to child">>
+    ),
+    'albedo@daemon@bus_queues':publish_mail(
+        {some, <<"stranger">>}, <<"other">>, <<"mail elsewhere">>
+    ),
     {batch, Events, Invalidated} = 'albedo@daemon@bus':drain(Subscription),
     'albedo@daemon@bus_queues':unsubscribe(Subscription),
     json:encode(#{events => Events, invalidated => Invalidated}).
@@ -16,7 +20,9 @@ invalidated_session_events() ->
 %% This is the refresh's exact ordering, with publication between its read
 %% revision and its attempted replacement. No scheduler timing is needed.
 stale_refresh() ->
-    Subscription = 'albedo@daemon@bus_queues':subscribe_filtered(self(), fun() -> ok end, [<<"old">>]),
+    Subscription = 'albedo@daemon@bus_queues':subscribe_filtered(self(), fun() -> ok end, [
+        <<"old">>
+    ]),
     try
         Revision = 'albedo@daemon@bus_queues':filter_revision(Subscription),
         'albedo@daemon@bus_queues':publish_invalidate(<<"invalidate child">>, [<<"child">>]),
