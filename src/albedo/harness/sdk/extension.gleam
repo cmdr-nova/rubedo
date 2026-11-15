@@ -1286,8 +1286,9 @@ pub fn python_module(
 /// a blank or repeated name, a missing requirement, an initialiser that
 /// fails or raises, or a default selection it makes invalid. The daemon
 /// starts on the rest; only storage the host owns stops it. `reserved` names
-/// the settings sections the daemon declares itself, which no extension may
-/// take. Each `StartupPlugin` receives `host`.
+/// what no extension may take: the settings sections the daemon declares
+/// itself and the harness base's owner name. Each `StartupPlugin` receives
+/// `host`.
 pub fn install(
   installed: List(Extension),
   default_enabled: List(String),
@@ -1394,8 +1395,8 @@ fn sift(
 }
 
 /// Extensions with a name of their own, and the ones whose name is blank,
-/// already taken by an earlier one, or a `reserved` settings section the
-/// daemon owns.
+/// already taken by an earlier one, or `reserved` by the daemon: its own
+/// settings sections and the harness base's owner name.
 fn distinctly_named(
   installed: List(Extension),
   reserved: List(String),
@@ -1410,7 +1411,7 @@ fn distinctly_named(
     {
       "", _, _ -> Error("its name is blank")
       _, True, _ -> Error("another installed extension has this name")
-      _, _, True -> Error("the daemon's own settings section has this name")
+      _, _, True -> Error("the daemon reserves this name")
       _, False, False -> Ok(Nil)
     }
   })

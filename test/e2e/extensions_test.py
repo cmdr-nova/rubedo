@@ -1013,14 +1013,66 @@ class ExtensionTests(unittest.TestCase):
         ran = json.dumps(requests[1]["input"])
         self.assertIn("display() got an unexpected keyword argument", ran)
 
+    # exclusive: writes global defaults and restarts the daemon
+    @exclusive
+    def test_python_is_in_every_session_whatever_a_saved_selection_says(self):
+        """python was a deselectable extension. Choices an earlier release saved
+        for it, omitting it or listing it, still give the session the python
+        tool and a kernel, and a client may still send one."""
+        omits, lists = self.sid, self.app.session()
+
+        def saved(app):
+            path = app.home / "extensions.json"
+            settings = json.loads(path.read_text())
+            settings.setdefault("enabled", {})["python"] = False
+            path.write_text(json.dumps(settings))
+            with sqlite3.connect(app.home / "albedo.sqlite") as db:
+                db.executemany(
+                    "INSERT INTO session_extensions(session,name,enabled) VALUES(?,?,?)",
+                    [(omits, "python", 0), (lists, "python", 1)],
+                )
+
+        self.app.restart(prepare=saved)
+
+        def runs_python(session):
+            first, second = self.turn("hot probe before reload", session, expected=2)
+            self.assertEqual([tool["name"] for tool in first["tools"]], ["python"])
+            self.assertIn("python is your only tool", first["instructions"])
+            self.assertIn("BEFORE_RELOAD_OK", self.output(second))
+            snapshot = self.get(f"/sessions/{session}?tail=0")
+            self.assertNotIn("python", snapshot["selection"]["effective"]["extensions"])
+            self.assertNotEqual(snapshot["kernel"]["state"], "none")
+            commands = self.get(f"/sessions/{session}/catalog")["loaded"]["commands"]
+            self.assertIn(
+                "python:/kernel:kernelAction", [row["id"] for row in commands]
+            )
+
+        for session in (omits, lists):
+            runs_python(session)
+        candidates = self.get(f"/sessions/{omits}/catalog")["discovery"]["candidates"]
+        self.assertNotIn(
+            "python", [row["id"] for row in candidates if row["kind"] == "extension"]
+        )
+        # A client of an earlier release may still send a choice for it.
+        for enabled in (False, True):
+            self.change({"selection": {"extensions": {"python": enabled}}}, lists)
+        with self.app.api("/settings?group=extensions") as response:
+            etag = response.headers["ETag"]
+        self.app.api(
+            "/settings?group=extensions",
+            {"defaults": {"python": True}},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ).close()
+        runs_python(lists)
+
     # exclusive: restarts the daemon
     @exclusive
     def test_live_toggles_guard_dependencies_busy_turns_and_persist(self):
         self.turn("first turn")
         installed = self.extensions()
-        for name in ("not-installed", "python"):
-            with self.assertRaises(urllib.error.HTTPError):
-                self.change({"selection": {"extensions": {name: False}}})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.change({"selection": {"extensions": {"not-installed": False}}})
         self.assertEqual(self.extensions(), installed)
         self.change({"selection": {"extensions": {"skills": False}}})
         self.reload()

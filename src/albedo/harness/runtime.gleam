@@ -10,6 +10,7 @@ import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
 import albedo/harness/kernel as python
+import albedo/harness/kernel/base
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/link
 import albedo/harness/kernel/tool as cell_tool
@@ -260,7 +261,7 @@ pub fn start_with_config(
         extension.install(
           installed,
           default_enabled,
-          core_settings.names(),
+          [base.name, ..core_settings.names()],
           extension.Startup(
             mail.inbox(),
             bus.invalidate,

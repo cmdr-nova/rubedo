@@ -6,6 +6,7 @@
 import albedo/daemon/family
 import albedo/harness/context_limits
 import albedo/harness/extension/composition
+import albedo/harness/kernel/base
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
 import albedo/harness/sdk/protect
@@ -28,6 +29,8 @@ pub type SelectionError {
 
 /// Validate global defaults before publication. One newly chosen strategy
 /// replaces earlier explicit choices; an incoming null still means inheritance.
+/// A choice naming the harness base (`python`, an extension in earlier
+/// releases) is accepted and changes nothing: the base is in every session.
 pub fn change_defaults(
   installed: List(extension.Extension),
   built_in: List(String),
@@ -46,6 +49,7 @@ pub fn change_defaults(
     list.try_each(changes, fn(change) {
       case
         change.1 == Some(True)
+        && change.0 != base.name
         && !list.any(installed, fn(item) { item.name == change.0 })
       {
         True ->
@@ -668,6 +672,9 @@ pub fn overrides(
 
 /// A compaction strategy the session enabled by name displaces one that only
 /// the defaults enable, as with a default strategy installed after the choice.
+/// A name no installed extension has selects nothing, so a saved choice for
+/// `python`, an extension in earlier releases and now the harness base every
+/// session composes, is satisfied and ignored.
 pub fn select(
   installed: List(extension.Extension),
   defaults: List(String),

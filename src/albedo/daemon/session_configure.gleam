@@ -11,6 +11,7 @@ import albedo/daemon/session_state
 import albedo/daemon/turn
 import albedo/harness/context_limits
 import albedo/harness/extension/selection
+import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/extension
@@ -614,8 +615,16 @@ fn resolve_choices(
           ],
           [],
           fn(choices, group) {
+            // `python` was an extension in earlier releases; it is now the
+            // harness base every session composes, so a choice naming it is
+            // satisfied and recorded nowhere.
+            let requested =
+              dict.to_list(group.2)
+              |> list.filter(fn(choice) {
+                group.1 != "extension" || choice.0 != base.name
+              })
             use resolved <- result.try(
-              list.try_map(dict.to_list(group.2), fn(choice) {
+              list.try_map(requested, fn(choice) {
                 case
                   list.find(catalog.candidates, fn(row) {
                     row.kind == group.1 && row.id == choice.0
