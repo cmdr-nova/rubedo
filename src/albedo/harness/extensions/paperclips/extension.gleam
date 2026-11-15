@@ -20,7 +20,7 @@ pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
     "paperclips",
     "A vent channel: the model records friction, the user reviews it in /paperclips.",
-    ["python"],
+    [],
     [
       harness_extension.TransferPlugin(transfer.adapter()),
       harness_extension.CommandPlugin([

@@ -50,14 +50,14 @@ Record updates hold the settings lock through
 
 ## Tools and lifecycle
 
-The configured extension requires `python` and prepares an owned managed
-contribution. It saves the last catalogue by server name and configuration
-fingerprint. An unavailable server produces a warning. The session can refresh
-when its catalogue changes. The host closes the connection when the contribution
-closes. Cold clients monitor both the preparer and runtime before opening their
-transport, through discovery and catalogue saving. Ownership transfers to a
-connector before preparation returns. See `prepare` and `initialise_catalogues`
-in [extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam).
+The configured extension prepares an owned managed contribution. It saves the
+last catalogue by server name and configuration fingerprint. An unavailable
+server produces a warning. The session can refresh when its catalogue changes.
+The host closes the connection when the contribution closes. Cold clients
+monitor both the preparer and runtime before opening their transport, through
+discovery and catalogue saving. Ownership transfers to a connector before
+preparation returns. See `prepare` and `initialise_catalogues` in
+[extension.gleam](../src/albedo/harness/extensions/mcp/extension.gleam).
 [`bundle.gleam`](../src/albedo/harness/extensions/mcp/bundle.gleam) owns the
 prepared bundle: preparation entrypoints, calls, adoption, close, and the
 settings and editor probes.

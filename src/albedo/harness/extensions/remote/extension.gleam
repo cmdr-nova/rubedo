@@ -63,7 +63,7 @@ pub fn extension() -> harness_extension.Extension {
         <> " extensions.json); remote.connections() lists connections, and await rem.close()"
         <> " and await remote.close_all() end them. A dropped connection stays dropped:"
         <> " connect again. Failures raise RemoteError.",
-      ["python"],
+      [],
     )
   harness_extension.Extension(..module, plugins: [
     harness_extension.SettingsPlugin(settings.declaration(config_section())),

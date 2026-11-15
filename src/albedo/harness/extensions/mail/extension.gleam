@@ -21,7 +21,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "mail",
     "Letters between sessions: to your parent, your children and siblings by name, or any session by id.",
-    ["python"],
+    [],
     [
       extension.ClientPlugin([
         client_api.Command("/queue", client_api.Read, [], queue.operation()),

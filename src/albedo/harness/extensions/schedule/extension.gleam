@@ -22,7 +22,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "schedule",
     "Durable session prompts, recurring reminders, and idle heartbeats.",
-    ["python"],
+    [],
     [
       extension.TransferPlugin(transfer.adapter()),
       extension.ClientPlugin([

@@ -454,7 +454,7 @@ class ExtensionTests(unittest.TestCase):
             for row in initial["discovery"]["candidates"]
             if row["kind"] == "extension" and row["preference_key"] == "skills"
         )
-        self.assertEqual(skills["dependencies"], ["python", "commands"])
+        self.assertEqual(skills["dependencies"], ["commands"])
         self.assertEqual(skills["extension"]["tools"], [])
         catalog = self.commands()
         demo = next(row for row in catalog if row["slash_name"] == "/demo")

@@ -23,6 +23,6 @@ pub fn extension() -> extension.Extension {
       <> " and await page.click_text(text) for a unique button/link whose accessible name contains text; none or several raises SelectionError."
       <> " await page.evaluate(source) accepts expressions, zero-argument functions, or statement bodies such as 'localStorage.clear(); return 1'."
       <> " Finish with await b.close(). Failures raise BrowserError.",
-    ["python"],
+    [],
   )
 }

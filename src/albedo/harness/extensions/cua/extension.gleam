@@ -61,7 +61,7 @@ pub fn extension() -> extension.Extension {
         <> " await cua.verify(target, expect, **options) checks postconditions, await cua.tools() lists"
         <> " raw driver tools, await cua.call(tool, arguments=None, **kwargs) calls any tool, and"
         <> " await cua.close() ends the driver session. Failures raise CuaError.",
-      ["python"],
+      [],
     )
   extension.Extension(..module, plugins: [
     extension.SettingsPlugin(settings.declaration(config_section())),

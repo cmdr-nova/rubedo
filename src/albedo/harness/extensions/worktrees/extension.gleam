@@ -20,7 +20,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "worktrees",
     "Create, inspect, query, and remove isolated version-control worktrees.",
-    ["python"],
+    [],
     [
       extension.TransferPlugin(transfer.adapter()),
       extension.ToolPlugin(instructions, [], ["worktrees"], [

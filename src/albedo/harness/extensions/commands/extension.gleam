@@ -24,7 +24,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "commands",
     "Session commands shared by the CLI menu and the Python kernel.",
-    ["python"],
+    [],
     [
       extension.CommandPlugin([
         model(),

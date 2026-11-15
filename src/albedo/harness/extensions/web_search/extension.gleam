@@ -25,7 +25,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "web-search",
     "Web search for the model through the signed-in providers, in the order chosen on /web-search",
-    ["python"],
+    [],
     [
       extension.ToolPlugin(instructions, [], ["web_search"], [
         #("web_search", fn(context: host.Context, method, args) {

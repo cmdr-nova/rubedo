@@ -1,8 +1,8 @@
 # Paperclips
 
 [The paperclips extension](../src/albedo/harness/extensions/paperclips/extension.gleam)
-records friction for user review through `/paperclips`. It depends on `python`.
-Urgent information still belongs in the normal reply.
+records friction for user review through `/paperclips`. Urgent information still
+belongs in the normal reply.
 
 ## Python
 

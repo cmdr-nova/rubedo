@@ -1,8 +1,7 @@
 # Web search
 
 The `web-search` extension supplies the Python kernel's `web_search` function.
-It depends on `python` and delegates searches to eligible provider extensions.
-See
+It delegates searches to eligible provider extensions. See
 [`extension.gleam`](../src/albedo/harness/extensions/web_search/extension.gleam)
 and the [web client](web.md).
 

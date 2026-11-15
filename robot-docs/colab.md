@@ -1,8 +1,8 @@
 # Colab
 
 The [Colab extension](../src/albedo/harness/extensions/colab/extension.gleam)
-depends on `python` and `remote`. It provides account login and the kernel's
-`colab` binding. See [the kernel](kernel.md) for execution context.
+depends on `remote`. It provides account login and the kernel's `colab` binding.
+See [the kernel](kernel.md) for execution context.
 
 ## Account access
 

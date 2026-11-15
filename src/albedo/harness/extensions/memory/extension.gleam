@@ -22,7 +22,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "memory",
     "Durable project memory and dated journal entries.",
-    ["python"],
+    [],
     [
       extension.TransferPlugin(transfer_adapter()),
       extension.ToolPlugin(

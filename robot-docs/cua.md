@@ -3,8 +3,9 @@
 The `cua` extension exposes native desktop automation to the Python kernel
 through `cua-driver`. Its
 [extension declaration](../src/albedo/harness/extensions/cua/extension.gleam)
-depends on `python`. The [Python binding](../priv/python/albedo_plugins/cua.py)
-owns driver communication.
+adds a module to the kernel every session has. The
+[Python binding](../priv/python/albedo_plugins/cua.py) owns driver
+communication.
 
 ## Driver and lifecycle
 

@@ -18,7 +18,7 @@ pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
     "work",
     "A durable revision-checked work ledger shared by humans and agents.",
-    ["python"],
+    [],
     [
       harness_extension.TransferPlugin(transfer.adapter()),
       harness_extension.CommandPlugin([

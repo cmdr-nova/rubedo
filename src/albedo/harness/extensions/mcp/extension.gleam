@@ -168,7 +168,7 @@ pub fn configured_extension() -> extension.Extension {
   extension.Extension(
     "mcp",
     "Model Context Protocol servers with session-owned connections",
-    ["python"],
+    [],
     [
       extension.TransferPlugin(transfer.adapter()),
       extension.SettingsPlugin(settings.declaration(config_section())),

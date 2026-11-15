@@ -83,7 +83,7 @@ func extensionsModel(width, height int, setup func(*ExtensionPickerModel)) Exten
 		{Name: "web-search", Shelf: "reach", Summary: "search via signed-in providers", Enabled: true, GlobalEnabled: true},
 		{Name: "exa", Shelf: "reach", Summary: "exa as a search provider", Enabled: true, GlobalEnabled: true},
 		{Name: "browser", Shelf: "reach", Summary: "drive chrome or chromium", Enabled: true, GlobalEnabled: true},
-		{Name: "cua", Shelf: "reach", Summary: "drive native desktop apps", Description: "Control native apps through cua-driver from Python.", Enabled: true, Overridden: true, Requires: []string{"python"}, PythonModules: []string{"cua"}},
+		{Name: "cua", Shelf: "reach", Summary: "drive native desktop apps", Description: "Control native apps through cua-driver from Python.", Enabled: true, Overridden: true, PythonModules: []string{"cua"}},
 		{Name: "remote", Shelf: "reach", Summary: "run its kernel on another machine", Enabled: true, GlobalEnabled: true},
 		{Name: "colab", Shelf: "reach", Summary: "google colab gpu runtimes", Enabled: true, GlobalEnabled: true},
 		{Name: "view", Shelf: "reach", Summary: "see its own diffs as images", Description: "Show the model its changes as highlighted images.", Enabled: true, GlobalEnabled: true, Plugins: []string{"tool"}, Tools: []string{"view_diff"}},

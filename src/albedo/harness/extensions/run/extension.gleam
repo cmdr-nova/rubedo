@@ -24,7 +24,7 @@ pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
     "run",
     "Start supervised programs from Python, without a shell.",
-    ["python"],
+    [],
     [
       harness_extension.ClientPlugin([
         client_api.Command("/jobs", client_api.Read, [], service.operation()),

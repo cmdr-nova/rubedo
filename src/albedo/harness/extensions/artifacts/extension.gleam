@@ -9,7 +9,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "artifacts",
     "Web pages the agent makes, shown beside the chat and kept in a gallery.",
-    ["python"],
+    [],
     [
       extension.TransferPlugin(transfer.adapter()),
       extension.ServicePlugin(extension.Service(

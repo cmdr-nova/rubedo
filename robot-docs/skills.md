@@ -1,9 +1,8 @@
 # Skills extension
 
 The skills extension discovers instruction files and exposes a session snapshot
-as context, commands, and Python routes. It requires the `python` and `commands`
-extensions. See
-[skills extension](../src/albedo/harness/extensions/skills/extension.gleam).
+as context, commands, and Python routes. It requires the `commands` extension.
+See [skills extension](../src/albedo/harness/extensions/skills/extension.gleam).
 
 The skills catalog is core. It is the type behind the per-session `skills`
 configuration, which the daemon handles beside `instructions` and `mcp`. Core

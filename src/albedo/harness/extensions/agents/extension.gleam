@@ -43,7 +43,7 @@ pub fn extension() -> extension.Extension {
   extension.Extension(
     "agents",
     "Spawn child agents, watch your family, and close children you are done with.",
-    ["python", "mail"],
+    ["mail"],
     [
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.ToolPlugin(instructions, [], ["agents"], [

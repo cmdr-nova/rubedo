@@ -1,9 +1,9 @@
 # Image generation
 
 The `imagegen` extension exposes a shared Python interface for generating and
-editing raster images. It requires `python`. Driver extensions contribute
-`ImagegenPlugin` providers. Codex supplies the built-in driver through ChatGPT
-sign-in. The shared interface and the driver can be enabled independently.
+editing raster images. Driver extensions contribute `ImagegenPlugin` providers.
+Codex supplies the built-in driver through ChatGPT sign-in. The shared interface
+and the driver can be enabled independently.
 
 [`extensions/imagegen/extension.gleam`](../src/albedo/harness/extensions/imagegen/extension.gleam)
 owns host routes, driver selection, reference resolution, and response bounds.

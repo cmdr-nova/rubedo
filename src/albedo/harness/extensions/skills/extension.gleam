@@ -39,7 +39,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
   harness_extension.Extension(
     "skills",
     "Discover Agent Skills metadata and activate selected instructions or resources on demand.",
-    ["python", "commands"],
+    ["commands"],
     [
       harness_extension.TransferPlugin(transfer.adapter()),
       harness_extension.GlancePlugin(service.sidebar, service.resource_url),
