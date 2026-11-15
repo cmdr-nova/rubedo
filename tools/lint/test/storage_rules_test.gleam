@@ -238,36 +238,51 @@ pub fn main() {
     0,
   )
   // A baselined module may keep its import, and must drop its entry once
-  // the import is gone.
-  check(
-    root,
-    extension_raw_store.rule,
-    "work/ledger.gleam",
-    "import albedo/harness/sdk/store\npub fn go(s: store.Store) { s }",
-    0,
-  )
-  check(
-    root,
-    extension_raw_store.rule,
-    "work/ledger.gleam",
-    "pub fn go(s) { s }",
-    1,
-  )
-  // The same for a baselined undeclared table.
-  check(
-    root,
-    table_ownership.rule,
-    "work/ledger.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT * FROM work\", [], d) }",
-    0,
-  )
-  check(
-    root,
-    table_ownership.rule,
-    "work/ledger.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT 1\", [], d) }",
-    1,
-  )
+  // the import is gone. These fixtures take a module from the baseline, so
+  // they follow it as extensions leave it.
+  case storage_baseline.raw_store_imports {
+    [path, ..] -> {
+      check_at(
+        root,
+        extension_raw_store.rule,
+        path,
+        "import albedo/harness/sdk/store\npub fn go(s: store.Store) { s }",
+        0,
+      )
+      check_at(root, extension_raw_store.rule, path, "pub fn go(s) { s }", 1)
+    }
+    [] -> Nil
+  }
+  // The same for a baselined undeclared table: each entry the module no
+  // longer names is reported.
+  case storage_baseline.undeclared_tables {
+    [#(path, _), ..] -> {
+      let tables =
+        list.filter_map(storage_baseline.undeclared_tables, fn(entry) {
+          case entry.0 == path {
+            True -> Ok(entry.1)
+            False -> Error(Nil)
+          }
+        })
+      check_at(
+        root,
+        table_ownership.rule,
+        path,
+        "pub fn read(db) { store.rows(db, \"SELECT * FROM "
+          <> string.join(tables, ", ")
+          <> "\", [], d) }",
+        0,
+      )
+      check_at(
+        root,
+        table_ownership.rule,
+        path,
+        "pub fn read(db) { store.rows(db, \"SELECT 1\", [], d) }",
+        list.length(tables),
+      )
+    }
+    [] -> Nil
+  }
 
   // Identical files are each checked as their own extension's module, and
   // a finding they share is reported once.
