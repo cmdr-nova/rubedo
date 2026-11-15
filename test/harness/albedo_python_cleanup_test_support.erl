@@ -4,10 +4,7 @@
 -export([cleanup_failures/0]).
 
 cleanup_failures() ->
-    Copies = [
-        {albedo_python, albedo_python_cleanup_copy},
-        {albedo_python_spare, albedo_python_spare_cleanup_copy}
-    ],
+    Copies = [{albedo_python, albedo_python_cleanup_copy}],
     lists:foreach(
         fun({Source, Copy}) ->
             File = "src/albedo/harness/kernel/" ++ atom_to_list(Source) ++ ".erl",
@@ -62,50 +59,39 @@ retained_jobs() ->
     ),
     ok.
 
+%% An adoption whose cleanup fails keeps the custodian for a stop that
+%% retries the cleanup. The spare's program reads the adoption line and exits,
+%% so the adoption finds no kernel socket.
 retry_spare() ->
-    Parent = self(),
-    Settled = atomics:new(1, []),
+    Attempts = atomics:new(1, []),
     Cleanup = fun(_) ->
-        case get(cleanup_attempted) of
-            undefined ->
-                put(cleanup_attempted, true),
-                {error, <<"injected cleanup failure">>};
-            true ->
-                atomics:put(Settled, 1, 1),
-                {ok, nil}
+        case atomics:add_get(Attempts, 1, 1) of
+            1 -> {error, <<"injected cleanup failure">>};
+            _ -> {ok, nil}
         end
     end,
-    Pid = spawn(fun() ->
-        Chan = open_port({spawn_executable, os:find_executable("cat")}, [binary, use_stdio]),
-        Parent ! {channel, self(), Chan},
-        receive
-            run -> ok
-        end,
-        albedo_python_spare_cleanup_copy:spare_wait(Chan, make_ref(), #{}, Cleanup, Settled)
-    end),
+    Open = fun() ->
+        open_port(
+            {spawn_executable, os:find_executable("head")},
+            [binary, {line, 1048576}, use_stdio, eof, {args, ["-n", "1"]}]
+        )
+    end,
+    Handle = 'albedo@harness@kernel@spare':hold(self(), Open, #{}, Cleanup),
+    {spare, Pid, _, _, _} = Handle,
     Monitor = monitor(process, Pid),
     try
-        Chan =
-            receive
-                {channel, Pid, C} -> C
-            after 5000 -> error(no_channel)
-            end,
-        Reply = make_ref(),
-        Pid ! {spare_call, self(), Reply, {adopt, spec(<<"/tmp/absent-cleanup-socket">>)}},
-        Pid ! {Chan, eof},
-        Pid ! run,
-        receive
-            {Reply, {error, <<"injected cleanup failure">>}} -> ok
-        after 5000 -> error(no_failure)
-        end,
+        unconfirmed = 'albedo@harness@kernel@spare':adopt(
+            Handle, spec(<<"/tmp/absent-cleanup-socket">>)
+        ),
         true = is_process_alive(Pid),
-        Handle = {spare, {Pid, Settled, #{}, Cleanup}},
-        {ok, nil} = albedo_python_spare:stop(Handle),
+        true = 'albedo@harness@kernel@spare':current(Handle),
+        {ok, nil} = 'albedo@harness@kernel@spare':stop(Handle),
         receive
             {'DOWN', Monitor, process, Pid, normal} -> ok
         after 5000 -> error(custodian_survived_stop)
         end,
-        {ok, nil} = albedo_python_spare:stop(Handle)
+        {ok, nil} = 'albedo@harness@kernel@spare':stop(Handle),
+        2 = atomics:get(Attempts, 1)
     after
         exit(Pid, kill),
         demonitor(Monitor, [flush])
@@ -127,10 +113,10 @@ dead_custodian() ->
                 {ok, nil}
         end
     end,
-    Handle = {spare, {Pid, Settled, #{identity => retained}, Cleanup}},
-    {error, <<"not confirmed">>} = albedo_python_spare:stop(Handle),
-    {ok, nil} = albedo_python_spare:stop(Handle),
-    {ok, nil} = albedo_python_spare:stop(Handle),
+    Handle = {spare, Pid, Settled, #{identity => retained}, Cleanup},
+    {error, <<"not confirmed">>} = 'albedo@harness@kernel@spare':stop(Handle),
+    {ok, nil} = 'albedo@harness@kernel@spare':stop(Handle),
+    {ok, nil} = 'albedo@harness@kernel@spare':stop(Handle),
     erase(dead_cleanup_attempted),
     ok.
 
@@ -150,13 +136,13 @@ failed_fork() ->
         gen_tcp:close(Socket)
     end),
     try
-        unconfirmed = albedo_python_spare_cleanup_copy:forked_adopt(
+        unconfirmed = 'albedo@harness@kernel@spare':forked_adopt(
             list_to_binary(Path),
             spec(<<"/tmp/absent-fork-kernel">>),
             fun(_) -> {error, <<"injected cleanup failure">>} end,
             fun(#{<<"pid">> := 2147483647}) ->
                 put(fork_identity, recorded),
-                ok
+                {ok, nil}
             end
         ),
         recorded = erase(fork_identity),
@@ -173,4 +159,4 @@ failed_fork() ->
         file:delete(Path)
     end.
 
-spec(RunDir) -> #{run_dir => RunDir, cwd => <<"/tmp">>, token => <<"test">>, modules => <<>>}.
+spec(RunDir) -> {spec, <<"/tmp">>, RunDir, <<>>, <<"test">>}.

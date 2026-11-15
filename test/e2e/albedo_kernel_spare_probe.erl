@@ -84,8 +84,9 @@ stop_failure_json(Id, Cwd) ->
     Before = kernel_owners(),
     Watcher = spawn_link(fun() -> watch_owners(Before, []) end),
     Stuck = spawn(fun() -> stuck_spare() end),
+    Handle = {spare, Stuck, atomics:new(1, []), #{}, fun(_) -> {error, <<"stuck">>} end},
     Opened = 'albedo@harness@kernel':open_with_spare(
-        Ledger, Id, Cwd, Host, [<<"run">>], {some, {spare, Stuck}}
+        Ledger, Id, Cwd, Host, [<<"run">>], {some, Handle}
     ),
     Watcher ! {done, self()},
     Booted =
@@ -108,14 +109,15 @@ stop_failure_json(Id, Cwd) ->
         outlived => length(Survivors)
     }).
 
-%% Refuses to be adopted and cannot be stopped.
+%% Refuses to be adopted and cannot be stopped. It speaks spare.Call: each
+%% call carries the subject {subject, Pid, Tag} its answer goes to.
 stuck_spare() ->
     receive
-        {spare_call, Alias, Mon, {adopt, _}} ->
-            Alias ! {Mon, {error, lost}},
+        {albedo_spare, {adopt, {subject, Pid, Tag}, _}} ->
+            Pid ! {Tag, missing},
             stuck_spare();
-        {spare_call, Alias, Mon, stop} ->
-            Alias ! {Mon, {error, <<"stuck">>}},
+        {albedo_spare, {stop, {subject, Pid, Tag}}} ->
+            Pid ! {Tag, {error, <<"stuck">>}},
             stuck_spare()
     end.
 

@@ -193,7 +193,7 @@ gate_spare(Runtime) ->
     end,
     persistent_term:get({?MODULE, spare_controller}) ! {spare_allocated, self(), Custodian},
     receive
-        continue -> {ok, {spare, Custodian}}
+        continue -> {ok, {spare, Custodian, atomics:new(1, []), #{}, fun(_) -> {ok, nil} end}}
     end.
 
 settled_spare_state(Owner, Boot, Ticket) ->

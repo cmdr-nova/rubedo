@@ -55,7 +55,7 @@
 ]).
 -export([watch/2, unwatch/1]).
 %% hibernate continuations
--export([loop/1, relay_loop/3]).
+-export([loop/1]).
 -export([start_spare/1, stop_spare/1, spare_current/1, live_work/1, bloated/1, discover/2]).
 %% for test/harness/kernel_link_test.gleam
 -export([handle_frame/2, host_reply/3]).
@@ -114,9 +114,13 @@
 -define(BACKSTOP_KILL_MS, 2000).
 
 %% The facade retains its exported FFI while the custodian owns spare channels.
-start_spare(Owner) -> albedo_python_spare:start(Owner, fun cleanup_spare/1).
-stop_spare(Spare) -> albedo_python_spare:stop(Spare).
-spare_current(Spare) -> albedo_python_spare:current(Spare).
+start_spare(Owner) ->
+    case 'albedo@harness@kernel@spare':start(Owner, fun cleanup_spare/1) of
+        {ok, Spare} -> {ok, Spare};
+        {error, Reason} -> {error, {unavailable, Reason}}
+    end.
+stop_spare(Spare) -> 'albedo@harness@kernel@spare':stop(Spare).
+spare_current(Spare) -> 'albedo@harness@kernel@spare':current(Spare).
 
 %% Keep checked signals and process identity with the existing stop authority.
 cleanup_spare(Fields) ->
@@ -135,19 +139,24 @@ cleanup_spare(Fields) ->
     end.
 
 warm_launch(S, Launch, Owner) ->
-    Spec = maps:with([cwd, run_dir, modules, token], S),
+    Spec = {spec, maps:get(cwd, S), maps:get(run_dir, S), maps:get(modules, S), maps:get(token, S)},
     'albedo@harness@kernel@launch':start(
         maps:get(fallback, S, false),
         maps:get(spare, S, none),
         fun() ->
-            albedo_python_spare:fork(
+            'albedo@harness@kernel@spare':fork(
                 Spec,
                 fun cleanup_spare/1,
-                fun(Fields) -> remember_launch(Owner, Fields) end
+                fun(Fields) ->
+                    case remember_launch(Owner, Fields) of
+                        ok -> {ok, nil};
+                        error -> {error, nil}
+                    end
+                end
             )
         end,
-        fun(Spare) -> albedo_python_spare:adopt(Spare, Spec) end,
-        fun() -> albedo_python_launch:cold(Launch) end
+        fun(Spare) -> 'albedo@harness@kernel@spare':adopt(Spare, Spec) end,
+        fun() -> 'albedo@harness@kernel@launch':cold(Launch) end
     ).
 
 %% The driver records a direct fork before adoption can fail. A failed launch
@@ -317,7 +326,7 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
         case Mode of
             start ->
                 ok = ensure_run_dir(RunDir),
-                {Python,
+                {cold, Python,
                     [
                         <<"-u">>,
                         filename:join(filename:dirname(Bridge), <<"albedo_kernel.py">>),
@@ -334,7 +343,7 @@ open_relay(S = #{python := Python, bridge := Bridge, run_dir := RunDir}, Mode) -
     Warm = (maps:with([spare, cwd, run_dir, modules, token], S))#{fallback => not primary(Bridge)},
     Relay = spawn(fun() ->
         albedo_process:label(<<"albedo_relay">>, Kernel),
-        albedo_python_launch:relay(Owner, Socket, fun() ->
+        'albedo@harness@kernel@launch':relay(Owner, Socket, fun() ->
             case Launch of
                 none -> 0;
                 _ -> warm_launch(Warm, Launch, Owner)
@@ -367,10 +376,6 @@ handshake(S, Port, First) ->
         greeted => false,
         hello_by => erlang:monotonic_time(millisecond) + albedo_clock:delay(?REATTACH_MAX_MS)
     }.
-
-%% Keep the previously exported hibernate continuation callable.
-relay_loop(Owner, Watch, Connection) ->
-    albedo_python_launch:relay_loop(Owner, Watch, Connection).
 
 %% The Python tree and child environment are python_tree.gleam's and
 %% environment.gleam's. The driver state keeps a digest as a binary or none.
