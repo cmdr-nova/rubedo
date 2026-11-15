@@ -526,18 +526,33 @@ unchanged.
 
 Typed SDK operations take the storage handle, and a few of them act beyond the
 caller's own data. `capability.functions` lists them with the capability whose
-authority they grant: `history.sessions`, `search.fold`, `family.children`, and
-`resources.recorded_kernels` list sessions, so they need `Sessions`, and
+authority they grant. The rule for `Sessions` is that a function which answers
+the ID of a session other than one its caller passed in needs it:
+
+- listings: `history.sessions`, `search.fold`, `family.children`, and
+  `resources.recorded_kernels`;
+- a name resolved to an ID: `family.resolve`, `family.locate`, and
+  `family.remote`;
+- a related session's ID: `family.get`, which names the parent, and
+  `family.started_by`;
+- the session a worktree records or runs: `worktree.get`, `for_session`,
+  `for_workspace`, `list`, `remove`, and `running_occupant`.
+
 `family.set_role` and `family.set_verifier` change another session's family row,
-so they need `SessionControl`. `extension.storage_of` records the extension's
-`uses` in its handle, and each listed function calls `storage.permit` before it
-acts. A handle whose extension does not declare the capability gets
+so they need `SessionControl`. A function that takes a session ID and answers
+only that session's own data stays plain, such as its transcript, `family.role`,
+`family.closed`, `family.owns`, or `family.name_of`. Finding another session's
+ID therefore takes a gated function.
+
+`extension.storage_of` records the extension's `uses` in its handle, and each
+listed function calls `storage.permit` before it acts. A handle whose extension
+does not declare the capability gets
 `Error("<extension> does not declare <capability>")`, logged as for a denied
-field, and a host handle (`storage.host` or `extension.unscoped`) may call them
-all. A handle `storage.as_owner` returns for a public feature keeps its caller's
-capabilities. `permit` refuses a function the list does not name, so a check
-cannot pass by a misspelt name. Reading one session's transcript or family row
-by ID stays plain data, because finding another session's ID takes a listing.
+field. `worktree.for_session`, `for_workspace`, and `running_occupant` answer an
+`Option`, so they answer `None`. A host handle (`storage.host` or
+`extension.unscoped`) may call them all. A handle `storage.as_owner` returns for
+a public feature keeps its caller's capabilities. `permit` refuses a function
+the list does not name, so a check cannot pass by a misspelt name.
 
 The `albedo_extension_capability` lint rule checks the declaration in extension
 code. It flags a capability field read, or a call of a `capability.functions`

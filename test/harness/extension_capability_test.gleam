@@ -18,8 +18,12 @@ import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
 import albedo/harness/sdk/host
 import albedo/harness/sdk/session_control
+import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/worktree
+import albedo/openai_api/types
 import albedo/transfer
 import gleam/bytes_tree
 import gleam/dict
@@ -30,7 +34,7 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import gleeunit/should
 import mist
@@ -446,5 +450,75 @@ pub fn recorded_kernels_refuse_a_handle_without_sessions_test() -> Nil {
     ledger,
   ))
   |> should.equal(Ok(dict.new()))
+  store.close(ledger)
+}
+
+fn session(ledger: store.Store, id: String) -> Nil {
+  let assert Ok(_) =
+    conversation.create(
+      ledger,
+      session_info.Info(
+        id,
+        id,
+        "/work",
+        "provider",
+        "model",
+        types.Responses,
+        session_info.Idle,
+        None,
+        None,
+        False,
+        None,
+      ),
+    )
+  Nil
+}
+
+/// Turning a family name into a session ID, reading a child's parent or a
+/// peer's initiator, and reading the session a worktree records each answer
+/// another session's ID, so each is gated under `Sessions`. Reads that
+/// answer only the named session's own data stay plain for any handle.
+pub fn session_id_lookups_refuse_a_handle_without_sessions_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
+  session(ledger, "p")
+  session(ledger, "c")
+  let assert Ok(_) =
+    store.write(
+      ledger,
+      "INSERT INTO session_family(session,parent,name,depth,created_at) VALUES(?,?,?,1,0)",
+      [sqlight.text("c"), sqlight.text("p"), sqlight.text("scout")],
+    )
+  let silent = extension.storage_of(fixture([]), ledger)
+  let declaring = extension.storage_of(fixture([capability.Sessions]), ledger)
+  let refusal = "fixture does not declare sessions"
+  let nobody = fn(_, _) { Ok(None) }
+  let scout = identity.Address("c", "scout")
+
+  family.resolve(silent, "p", "scout") |> should.equal(Error(refusal))
+  family.locate(silent, "p", "scout", nobody) |> should.equal(Error(refusal))
+  family.remote(silent, "p", "scout", nobody) |> should.equal(Error(refusal))
+  family.get(silent, "c") |> should.equal(Error(refusal))
+  family.started_by(silent, "c") |> should.equal(Error(refusal))
+  worktree.list(silent, [], "/work", None, True)
+  |> should.equal(Error(refusal))
+  worktree.get(silent, [], "/work", "one") |> should.equal(Error(refusal))
+
+  family.resolve(declaring, "p", "scout") |> should.equal(Ok(scout))
+  family.locate(declaring, "p", "scout", nobody)
+  |> should.equal(Ok(identity.Here(scout)))
+  family.remote(declaring, "p", "scout", nobody) |> should.equal(Ok(None))
+  family.get(declaring, "c")
+  |> should.equal(Ok(Some(identity.Member("c", "p", "scout", 1, False))))
+  family.started_by(declaring, "c") |> should.equal(Ok(None))
+  worktree.list(declaring, [], "/work", None, True) |> should.equal(Ok([]))
+  worktree.get(declaring, [], "/work", "one")
+  |> should.equal(Error("worktree not found: one"))
+
+  // What a caller asks about the session it names stays plain.
+  family.owns(silent, "p", "c") |> should.be_true
+  family.closed(silent, "c") |> should.equal(Ok(False))
+  family.name_of(silent, "c") |> should.equal("scout")
   store.close(ledger)
 }

@@ -308,7 +308,23 @@ pub fn attach_session(
   ])
 }
 
+/// This module's path, as `capability.functions` names it. A `Worktree`
+/// names the session that works in it, so every function that answers one
+/// the caller did not create, or a session found in one, is gated under
+/// `Sessions`.
+const module = "albedo/harness/worktree"
+
 pub fn get(
+  ledger: storage.Storage,
+  providers: List(Provider),
+  cwd: String,
+  target: String,
+) -> Result(Worktree, String) {
+  use _ <- result.try(storage.permit(ledger, module, "get"))
+  find(ledger, providers, cwd, target)
+}
+
+fn find(
   ledger: storage.Storage,
   providers: List(Provider),
   cwd: String,
@@ -343,6 +359,7 @@ pub fn for_session(
   session: String,
   cwd: String,
 ) -> Option(Worktree) {
+  use <- denied_none(ledger, "for_session")
   let at = normalise(cwd)
   first_row(
     ledger,
@@ -362,6 +379,16 @@ pub fn for_workspace(
   ledger: storage.Storage,
   workspace: String,
 ) -> Option(Worktree) {
+  use <- denied_none(ledger, "for_workspace")
+  in_workspace(ledger, workspace)
+}
+
+/// `for_workspace` without the capability check, for `create`, which reads
+/// only the recorded origin.
+fn in_workspace(
+  ledger: storage.Storage,
+  workspace: String,
+) -> Option(Worktree) {
   let at = normalise(workspace)
   first_row(ledger, "WHERE workspace=? OR path=? OR instr(?, path || '/') = 1", [
     sqlight.text(at),
@@ -378,6 +405,7 @@ pub fn list(
   repo_filter: Option(String),
   all_repos: Bool,
 ) -> Result(List(Worktree), String) {
+  use _ <- result.try(storage.permit(ledger, module, "list"))
   use _ <- result.try(initialise(ledger))
   case all_repos, repo_filter {
     True, _ -> list_all_recorded(ledger, providers)
@@ -400,7 +428,8 @@ pub fn remove(
   target: String,
   force: Bool,
 ) -> Result(Bool, String) {
-  use wt <- result.try(get(ledger, providers, cwd, target))
+  use _ <- result.try(storage.permit(ledger, module, "remove"))
+  use wt <- result.try(find(ledger, providers, cwd, target))
   use <- bool.guard(
     !string.starts_with(wt.path, base_dir() <> "/"),
     Error(
@@ -410,7 +439,7 @@ pub fn remove(
       <> wt.path,
     ),
   )
-  use _ <- result.try(case force, running_occupant(ledger, wt) {
+  use _ <- result.try(case force, occupant(ledger, wt) {
     False, Some(active_session) ->
       Error(
         "worktree "
@@ -453,10 +482,31 @@ pub fn remove(
   Ok(True)
 }
 
+/// The session running in `wt`, if any. `None` too when the caller does not
+/// declare `Sessions`.
 pub fn running_occupant(
   ledger: storage.Storage,
   wt: Worktree,
 ) -> Option(String) {
+  use <- denied_none(ledger, "running_occupant")
+  occupant(ledger, wt)
+}
+
+/// `None` when `ledger` may not call `function`, whose answer is an
+/// `Option` with no error to carry the refusal, and otherwise `answer()`.
+/// `storage.permit` logs the refusal.
+fn denied_none(
+  ledger: storage.Storage,
+  function: String,
+  answer: fn() -> Option(a),
+) -> Option(a) {
+  case storage.permit(ledger, module, function) {
+    Ok(Nil) -> answer()
+    Error(_) -> None
+  }
+}
+
+fn occupant(ledger: storage.Storage, wt: Worktree) -> Option(String) {
   sessions_in(ledger, wt)
   |> result.unwrap([])
   |> list.find(bus.is_running)
@@ -594,7 +644,7 @@ fn record(
 }
 
 fn resolve_origin(ledger: storage.Storage, origin_dir: String) -> String {
-  case for_workspace(ledger, origin_dir) {
+  case in_workspace(ledger, origin_dir) {
     Some(existing) -> existing.origin
     None -> origin_dir
   }

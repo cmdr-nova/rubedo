@@ -110,7 +110,18 @@ pub fn valid_name(name: String) -> Result(Nil, String) {
 
 /// Read the session ID that started a peer. Missing sessions and sessions
 /// without a recorded initiator return `None`; database failures return errors.
+/// It answers another session's ID, so it is gated under `Sessions`.
 pub fn started_by(
+  db: storage.Storage,
+  session: String,
+) -> Result(Option(String), String) {
+  use _ <- result.try(storage.permit(db, module, "started_by"))
+  initiator(db, session)
+}
+
+/// `started_by` without the capability check, for `owns`, which answers
+/// only whether `caller` started the session.
+fn initiator(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
@@ -128,7 +139,7 @@ pub fn started_by(
 /// Whether `caller` is the target's parent or started it as a peer, so it may
 /// stop, switch, close or restart it. Lookup failures do not grant ownership.
 pub fn owns(db: storage.Storage, caller: String, target: String) -> Bool {
-  case get(db, target), started_by(db, target) {
+  case member(db, target), initiator(db, target) {
     Ok(Some(member)), _ if member.parent == caller -> True
     _, Ok(Some(owner)) if owner == caller -> True
     _, _ -> False
@@ -166,7 +177,19 @@ pub fn set_role(
 }
 
 /// Read a child's family membership, or `None` when there is no family row.
+/// The membership names the parent's session ID, so it is gated under
+/// `Sessions`.
 pub fn get(
+  db: storage.Storage,
+  session: String,
+) -> Result(Option(identity.Member), String) {
+  use _ <- result.try(storage.permit(db, module, "get"))
+  member(db, session)
+}
+
+/// `get` without the capability check, for this module's own answers that
+/// name no other session.
+fn member(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(identity.Member), String) {
@@ -233,7 +256,7 @@ pub fn children(
 
 /// Read whether a child or peer is closed. A missing session returns an error.
 pub fn closed(db: storage.Storage, session: String) -> Result(Bool, String) {
-  case get(db, session) {
+  case member(db, session) {
     Ok(Some(member)) -> Ok(member.closed)
     Ok(None) ->
       storage.snapshot(db, fn(connection) {
@@ -252,8 +275,18 @@ pub fn closed(db: storage.Storage, session: String) -> Result(Bool, String) {
 
 /// Resolve a local address relative to `caller`: "parent", a session ID, or
 /// the name of a child, a sibling, or the parent, searched in that order.
-/// Return an error for an unresolved address.
+/// Return an error for an unresolved address. It turns a name into another
+/// session's ID, so it is gated under `Sessions`.
 pub fn resolve(
+  db: storage.Storage,
+  caller: String,
+  to: String,
+) -> Result(identity.Address, String) {
+  use _ <- result.try(storage.permit(db, module, "resolve"))
+  resolved(db, caller, to)
+}
+
+fn resolved(
   db: storage.Storage,
   caller: String,
   to: String,
@@ -333,17 +366,19 @@ pub type Correspondents =
 /// Resolve a local address, then the caller's relatives and correspondents on
 /// other daemons: a stub a move left (`family_remote`) or a session that wrote
 /// from there, which `correspondents` finds. Return the local address or the
-/// destination daemon identity and host.
+/// destination daemon identity and host. Gated under `Sessions`, as
+/// `resolve` is.
 pub fn locate(
   db: storage.Storage,
   caller: String,
   to: String,
   correspondents: Correspondents,
 ) -> Result(identity.Destination, String) {
-  case resolve(db, caller, to) {
+  use _ <- result.try(storage.permit(db, module, "locate"))
+  case resolved(db, caller, to) {
     Ok(address) -> Ok(Here(address))
     Error(reason) ->
-      case remote(db, caller, to, correspondents) {
+      case remote_stub(db, caller, to, correspondents) {
         Ok(Some(stub)) ->
           Ok(There(Address(stub.member, stub.name), stub.peer, stub.host))
         _ -> Error(reason)
@@ -353,8 +388,19 @@ pub fn locate(
 
 /// Look up a remote relative by "parent" or a stub's name or ID, then a
 /// correspondent by the ID of a session that wrote to `caller`. Return `None`
-/// when no matching remote address is recorded.
+/// when no matching remote address is recorded. Gated under `Sessions`, as
+/// `resolve` is.
 pub fn remote(
+  db: storage.Storage,
+  caller: String,
+  to: String,
+  correspondents: Correspondents,
+) -> Result(Option(identity.Stub), String) {
+  use _ <- result.try(storage.permit(db, module, "remote"))
+  remote_stub(db, caller, to, correspondents)
+}
+
+fn remote_stub(
   db: storage.Storage,
   caller: String,
   to: String,

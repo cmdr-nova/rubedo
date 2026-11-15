@@ -295,5 +295,6 @@ fn listed(db: storage.Storage, found: List(worktree.Worktree)) -> json.Json {
 }
 
 /// The host capabilities this extension uses: it uses the worktree providers
-/// and their followers.
-pub const uses = [capability.Providers]
+/// and their followers, and it lists worktrees with the sessions working in
+/// them and resolves a session filter by family name.
+pub const uses = [capability.Providers, capability.Sessions]

@@ -103,12 +103,27 @@ pub const fields = [
 /// authority they grant. Each one asks `storage.permit` first, which refuses
 /// a handle whose extension does not declare the capability, and the
 /// `albedo_extension_capability` lint rule counts a call as a read of the
-/// capability. Reads of one session's transcript or family row by ID are
-/// plain: finding another session's ID takes one of these.
+/// capability. Every function that answers the ID of a session other than
+/// one its caller passed in is listed under `Sessions`: a listing, a name
+/// resolved to an ID, a parent or initiator, or the session a worktree
+/// records. A function that takes a session ID and answers only that
+/// session's own data, such as its transcript, role, or closed state, is
+/// plain, so finding another session's ID takes one of these.
 pub const functions = [
   #("albedo/harness/sdk/history", "sessions", Sessions),
   #("albedo/harness/sdk/search", "fold", Sessions),
   #("albedo/harness/sdk/family", "children", Sessions),
+  #("albedo/harness/sdk/family", "get", Sessions),
+  #("albedo/harness/sdk/family", "started_by", Sessions),
+  #("albedo/harness/sdk/family", "resolve", Sessions),
+  #("albedo/harness/sdk/family", "locate", Sessions),
+  #("albedo/harness/sdk/family", "remote", Sessions),
+  #("albedo/harness/worktree", "get", Sessions),
+  #("albedo/harness/worktree", "for_session", Sessions),
+  #("albedo/harness/worktree", "for_workspace", Sessions),
+  #("albedo/harness/worktree", "list", Sessions),
+  #("albedo/harness/worktree", "remove", Sessions),
+  #("albedo/harness/worktree", "running_occupant", Sessions),
   #("albedo/harness/kernel/resources", "recorded_kernels", Sessions),
   #("albedo/harness/sdk/family", "set_role", SessionControl),
   #("albedo/harness/sdk/family", "set_verifier", SessionControl),
