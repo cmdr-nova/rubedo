@@ -1,7 +1,9 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
 import albedo/clock
+import albedo/harness/kernel/environment
 import albedo/harness/kernel/link
+import albedo/harness/kernel/python_tree
 import albedo/harness/location
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/image
@@ -611,18 +613,25 @@ pub fn local_with_plugins(
   |> result.map(fn(opened) { opened.0 })
 }
 
-@external(erlang, "albedo_python", "paths")
-fn paths() -> Result(#(String, String), Error)
+fn paths() -> Result(#(String, String), Error) {
+  python_tree.paths()
+  |> result.map_error(fn(missing) {
+    let python_tree.Unavailable(reason) = missing
+    Unavailable(reason)
+  })
+}
 
 /// The last python tree a fresh local kernel started cleanly from, saved
 /// under the home, when it differs from the daemon's tree as it reads now.
-@external(erlang, "albedo_python", "fallback_paths")
-fn fallback_paths() -> Result(#(String, String), Nil)
+fn fallback_paths() -> Result(#(String, String), Nil) {
+  python_tree.fallback_paths()
+}
 
 /// Seconds a kernel outlives its last attach: ALBEDO_KERNEL_GRACE_SECONDS,
 /// else an hour.
-@external(erlang, "albedo_python", "grace")
-fn grace() -> Int
+fn grace() -> Int {
+  environment.grace()
+}
 
 /// How `open` came by the session's kernel.
 pub type Opened {

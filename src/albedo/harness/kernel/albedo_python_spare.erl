@@ -111,7 +111,7 @@ spare_start(Owner, Parent, Ref, Cleanup) ->
 %% A spare's stdio is a port to a fresh interpreter, or a connection to a
 %% child the zygote forked for it; both carry the same lines.
 spare_port() ->
-    case albedo_python:paths() of
+    case 'albedo@harness@kernel@python_tree':paths() of
         {error, Reason} ->
             {error, Reason};
         {ok, {Python, Bridge}} ->
@@ -128,7 +128,7 @@ spare_port() ->
                         eof,
                         hide,
                         {args, ["-u", binary_to_list(Script), os:getenv("ALBEDO_HOME", "")]},
-                        {env, albedo_python:clean_environment()}
+                        {env, 'albedo@harness@kernel@environment':clean()}
                     ]
                 )}
     end.
@@ -323,7 +323,7 @@ adopt({spare, Pid}, Spec) ->
 %% The one line a spare adopts: the session's identity and the environment a
 %% launched kernel gets, the daemon's with clean_environment/0 applied.
 adoption(Spec) ->
-    Changes = albedo_python:clean_environment(),
+    Changes = 'albedo@harness@kernel@environment':clean(),
     Inherited = [
         {Name, Value}
      || Entry <- os:getenv(),
@@ -448,7 +448,7 @@ zygote_start(Owner) ->
         "albedo-z-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive]))
     ),
     Path = filename:join(Dir, "s"),
-    case {file:make_dir(Dir), albedo_python:paths()} of
+    case {file:make_dir(Dir), 'albedo@harness@kernel@python_tree':paths()} of
         {ok, {ok, {Python, Bridge}}} ->
             ok = file:change_mode(Dir, 8#700),
             Script = filename:join(filename:dirname(Bridge), <<"albedo_zygote.py">>),
@@ -462,7 +462,7 @@ zygote_start(Owner) ->
                     eof,
                     hide,
                     {args, ["-u", binary_to_list(Script), Path]},
-                    {env, albedo_python:clean_environment()}
+                    {env, 'albedo@harness@kernel@environment':clean()}
                 ]
             ),
             Ready =

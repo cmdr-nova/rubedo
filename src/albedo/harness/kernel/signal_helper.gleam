@@ -421,11 +421,11 @@ fn join(directory: String, name: String) -> String
 @external(erlang, "filename", "dirname")
 fn dirname(path: String) -> String
 
-@external(erlang, "albedo_python", "local_paths")
+@external(erlang, "albedo@harness@kernel@python_tree", "local_paths")
 fn local_paths() -> Result(#(String, String), Dynamic)
 
 @external(erlang, "albedo_process_name", "python")
 fn process_name(python: String, role: Charlist) -> String
 
-@external(erlang, "albedo_python", "clean_environment")
+@external(erlang, "albedo@harness@kernel@environment", "clean")
 fn clean_environment() -> List(#(Charlist, Dynamic))

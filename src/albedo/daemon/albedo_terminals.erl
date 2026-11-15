@@ -346,10 +346,10 @@ start_worker(Id, Cwd, Shell, Cols, Rows) ->
     end.
 
 open_pty_port(Cwd, Shell, Cols, Rows) ->
-    case albedo_python:local_paths() of
+    case 'albedo@harness@kernel@python_tree':local_paths() of
         {ok, {Python, KernelScript}} ->
             PtyScript = filename:join(filename:dirname(KernelScript), <<"albedo_pty.py">>),
-            Env = albedo_python:clean_environment(),
+            Env = 'albedo@harness@kernel@environment':clean(),
             Executable = albedo_process_name:python(Python, "pty"),
             try
                 open_port({spawn_executable, binary_to_list(Executable)}, [

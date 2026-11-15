@@ -14,9 +14,9 @@ open(Argv, Command, AuthSock, TimeoutMs) ->
     Env =
         case AuthSock of
             {some, Sock} ->
-                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | albedo_python:clean_environment()];
+                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | 'albedo@harness@kernel@environment':clean()];
             none ->
-                albedo_python:clean_environment()
+                'albedo@harness@kernel@environment':clean()
         end,
     case os:find_executable(binary_to_list(Ssh)) of
         false ->

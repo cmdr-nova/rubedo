@@ -12,7 +12,7 @@ start(Cwd, Command, Receive, Failed) ->
         process_flag(trap_exit, true),
         Monitor = erlang:monitor(process, Owner),
         try
-            {ok, {Python, Kernel}} = albedo_python:local_paths(),
+            {ok, {Python, Kernel}} = 'albedo@harness@kernel@python_tree':local_paths(),
             Script = filename:join(filename:dirname(Kernel), <<"albedo_user_shell.py">>),
             Port = open_port(
                 {spawn_executable, binary_to_list(Python)},
@@ -23,7 +23,7 @@ start(Cwd, Command, Receive, Failed) ->
                     exit_status,
                     hide,
                     {args, ["-u", binary_to_list(Script)]},
-                    {env, albedo_python:clean_environment()}
+                    {env, 'albedo@harness@kernel@environment':clean()}
                 ]
             ),
             port_command(Port, json:encode(#{cwd => Cwd, command => Command})),

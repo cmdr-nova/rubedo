@@ -9,7 +9,7 @@
 %% Opens priv/python/Script under the daemon's interpreter, named
 %% albedo-Label, with the cleaned environment. The caller owns the port.
 open(Script, Label) ->
-    case albedo_python:local_paths() of
+    case 'albedo@harness@kernel@python_tree':local_paths() of
         {error, Reason} ->
             {error, describe(Reason)};
         {ok, {Python, Kernel}} ->
@@ -23,7 +23,7 @@ open(Script, Label) ->
                         use_stdio,
                         hide,
                         {args, ["-u", binary_to_list(Helper)]},
-                        {env, albedo_python:clean_environment()}
+                        {env, 'albedo@harness@kernel@environment':clean()}
                     ])}
             catch
                 _:Failure -> {error, describe(Failure)}

@@ -37,12 +37,7 @@
     os_pid/1,
     job_count/1,
     stop_job/2,
-    local_paths/0,
-    paths/0,
-    fallback_paths/0,
-    grace/0,
-    rebind/2,
-    clean_environment/0
+    rebind/2
 ]).
 -export([stale/1, mark_stale/2]).
 -export([
@@ -97,8 +92,6 @@
 %% (native code holding its GIL) leaves the call to the stand-in instead.
 -define(CLAIM_TIMEOUT, 1000).
 -define(REATTACH_MAX_MS, 2000).
-%% saved trees kept besides the newest
--define(GOOD_KEPT, 4).
 %% bytes of kernel.log a failed boot reports
 -define(LOG_TAIL, 2000).
 %% Liveness probes, while the kernel has work (robot-docs/kernel.md, "wedges").
@@ -373,41 +366,26 @@ handshake(S, Port, First) ->
 relay_loop(Owner, Watch, Connection) ->
     albedo_python_launch:relay_loop(Owner, Watch, Connection).
 
-%% albedo_bundle.digest() of the tree at Root: sha256 over each .py file's
-%% relative path and bytes, ordered by path components as pathlib sorts.
+%% The Python tree and child environment are python_tree.gleam's and
+%% environment.gleam's. The driver state keeps a digest as a binary or none.
 bundle_digest(Root) ->
-    try
-        Hash = lists:foldl(
-            fun(Parts, Acc) ->
-                Relative = filename:join(Parts),
-                {ok, Bytes} = file:read_file(filename:join(Root, Relative)),
-                crypto:hash_update(crypto:hash_update(Acc, Relative), Bytes)
-            end,
-            crypto:hash_init(sha256),
-            lists:sort(python_files(Root, []))
-        ),
-        binary:encode_hex(crypto:hash_final(Hash), lowercase)
-    catch
-        _:_ -> none
+    case 'albedo@harness@kernel@python_tree':digest(Root) of
+        {some, Digest} -> Digest;
+        none -> none
     end.
 
-python_files(Root, Dir) ->
-    {ok, Names} = file:list_dir(filename:join([Root | Dir])),
-    lists:flatmap(
-        fun(Name) ->
-            Parts = Dir ++ [unicode:characters_to_binary(Name)],
-            case filelib:is_dir(filename:join([Root | Parts])) of
-                true ->
-                    python_files(Root, Parts);
-                false ->
-                    case binary:longest_common_suffix([lists:last(Parts), <<".py">>]) of
-                        3 -> [Parts];
-                        _ -> []
-                    end
-            end
-        end,
-        Names
-    ).
+local_paths() -> 'albedo@harness@kernel@python_tree':local_paths().
+primary(Bridge) -> 'albedo@harness@kernel@python_tree':primary(Bridge).
+clean_environment() -> 'albedo@harness@kernel@environment':clean().
+
+%% A fresh local kernel that reached ready on the bundle its port owner hashed
+%% has its tree saved for fallback boots.
+keep_good(#{remote := none, bridge := Bridge, bundle := Bundle, kernel_bundle := Bundle}) when
+    is_binary(Bundle)
+->
+    'albedo@harness@kernel@python_tree':keep(Bridge, Bundle);
+keep_good(_) ->
+    nil.
 
 %% Plugin setup can call the host or start a job before the ready handshake.
 %% Keep admission and ownership responsive through the same absolute boot deadline.
@@ -2943,190 +2921,6 @@ log(Event) ->
     ok.
 
 detail(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason])).
-
-local_paths() ->
-    case os:find_executable("python3") of
-        false ->
-            {error, {unavailable, <<"python3 not found on PATH">>}};
-        Python ->
-            {ok, {
-                unicode:characters_to_binary(Python),
-                unicode:characters_to_binary(
-                    filename:absname(
-                        filename:join([albedo_priv:dir(), "python", "albedo_kernel.py"])
-                    )
-                )
-            }}
-    end.
-
-%% Python and the bridge beside the packaged kernel script.
-paths() ->
-    case local_paths() of
-        {ok, {Python, Script}} ->
-            {ok, {Python, filename:join(filename:dirname(Script), <<"albedo_bridge.py">>)}};
-        Error ->
-            Error
-    end.
-
-%% New kernels start from the daemon's own tree, which in a checkout is the
-%% working tree: a half-saved edit there reaches every fresh boot. Each tree a
-%% fresh local kernel starts cleanly from is copied under the home by its
-%% bundle digest, and `good` names the newest; a fresh boot that fails can try
-%% that copy instead (kernel.gleam), so a broken tree never leaves a session
-%% without a kernel. None when there is no copy, or it is the tree as it reads now.
-fallback_paths() ->
-    case {local_paths(), file:read_file(filename:join(good_root(), <<"good">>))} of
-        {{ok, {Python, Script}}, {ok, Named}} ->
-            Digest = string:trim(Named),
-            Bridge = filename:join([good_root(), Digest, <<"albedo_bridge.py">>]),
-            case
-                filelib:is_regular(Bridge) andalso
-                    bundle_digest(filename:dirname(Script)) =/= Digest
-            of
-                true -> {ok, {Python, Bridge}};
-                false -> {error, nil}
-            end;
-        _ ->
-            {error, nil}
-    end.
-
-good_root() ->
-    filename:absname(filename:join('albedo@harness@sdk@settings':home(), <<"kernel-bundles">>)).
-
-%% Whether a bridge path is in the daemon's own tree, not a saved copy.
-primary(Bridge) ->
-    case local_paths() of
-        {ok, {_, Script}} -> filename:dirname(Script) =:= filename:dirname(Bridge);
-        _ -> true
-    end.
-
-%% A fresh local kernel from the daemon's own tree reached ready on the bundle
-%% its port owner hashed: that tree boots, so it is saved, off the boot path.
-keep_good(#{remote := none, bridge := Bridge, bundle := Bundle, kernel_bundle := Bundle}) when
-    is_binary(Bundle)
-->
-    case primary(Bridge) of
-        true ->
-            spawn(fun() -> save_good(filename:dirname(Bridge), Bundle) end),
-            ok;
-        false ->
-            ok
-    end;
-keep_good(_) ->
-    ok.
-
-save_good(Dir, Digest) ->
-    Root = good_root(),
-    Target = filename:join(Root, Digest),
-    try
-        case filelib:is_dir(Target) of
-            true ->
-                _ = file:change_time(Target, calendar:local_time());
-            false ->
-                Unique = integer_to_binary(erlang:unique_integer([positive])),
-                Copy = filename:join(Root, <<".copy-", Unique/binary>>),
-                ok = filelib:ensure_dir(filename:join(Copy, <<"x">>)),
-                copy_tree(Dir, Copy),
-                %% An edit while copying makes another tree than the one that booted.
-                case bundle_digest(Copy) of
-                    Digest ->
-                        case file:rename(Copy, Target) of
-                            ok -> ok;
-                            %% another boot saved it first
-                            {error, _} -> file:del_dir_r(Copy)
-                        end;
-                    _ ->
-                        file:del_dir_r(Copy),
-                        throw(changed)
-                end
-        end,
-        Next = filename:join(
-            Root, <<".good-", (integer_to_binary(erlang:unique_integer([positive])))/binary>>
-        ),
-        ok = file:write_file(Next, Digest),
-        ok = file:rename(Next, filename:join(Root, <<"good">>)),
-        prune_good(Root, Digest)
-    catch
-        throw:changed -> ok;
-        Class:Reason -> log({kernel_tree_save_failed, Class, Reason})
-    end.
-
-copy_tree(From, To) ->
-    {ok, Names} = file:list_dir(From),
-    lists:foreach(
-        fun(Name) ->
-            Source = filename:join(From, Name),
-            case Name of
-                "__pycache__" ->
-                    ok;
-                ".ruff_cache" ->
-                    ok;
-                _ ->
-                    case filelib:is_dir(Source) of
-                        true ->
-                            ok = file:make_dir(filename:join(To, Name)),
-                            copy_tree(Source, filename:join(To, Name));
-                        false ->
-                            case file:copy(Source, filename:join(To, Name)) of
-                                {ok, _} -> ok;
-                                {error, Reason} -> error({copy, Source, Reason})
-                            end
-                    end
-            end
-        end,
-        Names
-    ).
-
-%% Saved trees beyond the newest few go; a kernel still running from one keeps
-%% the modules it imported.
-prune_good(Root, Keep) ->
-    {ok, Names} = file:list_dir(Root),
-    Trees = [
-        unicode:characters_to_binary(N)
-     || N <- Names, length(N) =:= 64, filelib:is_dir(filename:join(Root, N))
-    ],
-    Dated = lists:reverse(
-        lists:sort([{filelib:last_modified(filename:join(Root, T)), T} || T <- Trees, T =/= Keep])
-    ),
-    Old =
-        case length(Dated) > ?GOOD_KEPT of
-            true -> lists:nthtail(?GOOD_KEPT, Dated);
-            false -> []
-        end,
-    _ = [file:del_dir_r(filename:join(Root, T)) || {_, T} <- Old],
-    ok.
-
--define(GRACE_SECONDS, 3600).
-
-grace() ->
-    case string:to_integer(os:getenv("ALBEDO_KERNEL_GRACE_SECONDS", "")) of
-        {Seconds, []} when Seconds >= 0 -> Seconds;
-        _ -> ?GRACE_SECONDS
-    end.
-
-%% Model tools must not inherit provider credentials or the daemon's client token,
-%% and their OpenSSL trusts the roots the daemon does.
-clean_environment() ->
-    %% Strip daemon internal tokens (e.g. ALBEDO_TOKEN, ALBEDO_API_KEY) and
-    %% provider keys, keeping the user's shell/tool environment intact.
-    SafeAlbedo = [
-        "ALBEDO_HOME",
-        "ALBEDO_SSH",
-        "ALBEDO_CELL_BACKGROUND_SECONDS",
-        "ALBEDO_KERNEL_MEMORY_BYTES"
-    ],
-    SecretSuffixes = ["_API_KEY", "_TOKEN"],
-    IsBlocked = fun(Name) ->
-        case lists:prefix("ALBEDO_", Name) of
-            true -> not lists:member(Name, SafeAlbedo);
-            false -> lists:any(fun(Suffix) -> lists:suffix(Suffix, Name) end, SecretSuffixes)
-        end
-    end,
-    albedo_trust:environment() ++
-        [
-            {Name, false}
-         || Entry <- os:getenv(), Name <- [hd(string:split(Entry, "="))], IsBlocked(Name)
-        ].
 
 parse_background_cells(Items) when is_list(Items) ->
     [

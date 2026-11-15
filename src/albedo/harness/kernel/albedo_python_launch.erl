@@ -61,7 +61,7 @@ cold({Python, Args, Cwd, Token}) ->
                 hide,
                 {args, [binary_to_list(A) || A <- Args]},
                 {cd, binary_to_list(Cwd)},
-                {env, albedo_python:clean_environment()}
+                {env, 'albedo@harness@kernel@environment':clean()}
             ]
         )
     of

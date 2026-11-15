@@ -12,9 +12,9 @@ exec(Argv, Command, AuthSock, Input, TimeoutMs) ->
     Env =
         case AuthSock of
             {some, Sock} ->
-                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | albedo_python:clean_environment()];
+                [{"SSH_AUTH_SOCK", binary_to_list(Sock)} | 'albedo@harness@kernel@environment':clean()];
             none ->
-                albedo_python:clean_environment()
+                'albedo@harness@kernel@environment':clean()
         end,
     case os:find_executable(binary_to_list(Ssh)) of
         false ->
@@ -49,7 +49,7 @@ exec(Argv, Command, AuthSock, Input, TimeoutMs) ->
 %% One run of albedo_ssh.py with Args: its stdout, or why there is none.
 %% Given {some, OnLine}, each line goes to it as soon as it is complete.
 helper(Args, Wait, OnLine) ->
-    case albedo_python:local_paths() of
+    case 'albedo@harness@kernel@python_tree':local_paths() of
         {ok, {Python, Kernel}} ->
             Helper = filename:join(filename:dirname(Kernel), <<"albedo_ssh.py">>),
             Executable = albedo_process_name:python(Python, "ssh"),
@@ -62,7 +62,7 @@ helper(Args, Wait, OnLine) ->
                         use_stdio,
                         hide,
                         {args, ["-u", binary_to_list(Helper) | [binary_to_list(A) || A <- Args]]},
-                        {env, albedo_python:clean_environment()}
+                        {env, 'albedo@harness@kernel@environment':clean()}
                     ]
                 )
             of

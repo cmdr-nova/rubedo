@@ -1,0 +1,349 @@
+//// The Python tree a local kernel starts from, and the saved copies of the
+//// trees that booted.
+////
+//// New kernels start from the daemon's own tree, which in a checkout is the
+//// working tree: a half-saved edit there reaches every fresh boot. Each tree
+//// a fresh local kernel starts cleanly from is copied under the home by its
+//// bundle digest, and `good` names the newest. A fresh boot that fails can
+//// try that copy instead (`kernel.gleam`), so a broken tree never leaves a
+//// session without a kernel.
+
+import albedo/clock
+import albedo/harness/file_info
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/file
+import albedo/harness/sdk/log
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/subprocess
+import albedo/harness/shipped
+import albedo/text_scalars
+import gleam/bit_array
+import gleam/crypto
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/process
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/order.{type Order}
+import gleam/result
+import gleam/string
+
+/// Saved trees kept besides the newest.
+const good_kept = 4
+
+/// Why no local kernel can start. Erlang callers read it as
+/// `{unavailable, Reason}`.
+pub type Missing {
+  Unavailable(String)
+}
+
+/// The `python3` on `PATH` and the packaged kernel script.
+pub fn local_paths() -> Result(#(String, String), Missing) {
+  use python <- result.try(
+    subprocess.on_path("python3")
+    |> result.replace_error(Unavailable("python3 not found on PATH")),
+  )
+  case shipped.path("python/albedo_kernel.py") {
+    Some(script) -> Ok(#(python, absname(script)))
+    None -> Error(Unavailable("albedo's priv directory is missing"))
+  }
+}
+
+/// Python and the bridge beside the packaged kernel script.
+pub fn paths() -> Result(#(String, String), Missing) {
+  use #(python, script) <- result.map(local_paths())
+  #(python, join(dirname(script), "albedo_bridge.py"))
+}
+
+/// Python and the bridge of the newest saved tree, when there is one and it
+/// is not the daemon's tree as it reads now.
+pub fn fallback_paths() -> Result(#(String, String), Nil) {
+  use #(python, script) <- result.try(
+    local_paths() |> result.replace_error(Nil),
+  )
+  use named <- result.try(file.read(join(good_root(), "good")))
+  use named <- result.try(bit_array.to_string(named))
+  let saved = string.trim(named)
+  let bridge = join(join(good_root(), saved), "albedo_bridge.py")
+  case file.is_regular(bridge) && digest(dirname(script)) != Some(saved) {
+    True -> Ok(#(python, bridge))
+    False -> Error(Nil)
+  }
+}
+
+/// Whether a bridge path is in the daemon's own tree, not a saved copy.
+pub fn primary(bridge: String) -> Bool {
+  case local_paths() {
+    Ok(#(_, script)) -> dirname(script) == dirname(bridge)
+    Error(_) -> True
+  }
+}
+
+/// A fresh local kernel from the daemon's own tree reached ready on the
+/// bundle its port owner hashed. That tree boots, so it is saved, off the
+/// boot path.
+pub fn keep(bridge: String, bundle: String) -> Nil {
+  case primary(bridge) {
+    True -> {
+      process.spawn_unlinked(fn() { save(dirname(bridge), bundle) })
+      Nil
+    }
+    False -> Nil
+  }
+}
+
+/// `albedo_bundle.digest()` of the tree at `root`: SHA-256 over each `.py`
+/// file's relative path and bytes, ordered by path components as pathlib
+/// sorts, in lowercase hex. `None` when the tree cannot be read.
+pub fn digest(root: String) -> Option(String) {
+  let hashed = {
+    use files <- result.try(python_files(root, []))
+    list.sort(files, compare_parts)
+    |> list.try_fold(crypto.new_hasher(crypto.Sha256), fn(hasher, parts) {
+      let relative = string.join(parts, "/")
+      use bytes <- result.map(file.read(join(root, relative)))
+      hasher
+      |> crypto.hash_chunk(<<relative:utf8>>)
+      |> crypto.hash_chunk(bytes)
+    })
+  }
+  case hashed {
+    Ok(hasher) -> Some(digest.hex(crypto.digest(hasher)))
+    Error(Nil) -> None
+  }
+}
+
+fn python_files(
+  root: String,
+  directory: List(String),
+) -> Result(List(List(String)), Nil) {
+  use names <- result.try(
+    file_info.list(join_all(root, directory)) |> result.replace_error(Nil),
+  )
+  list.try_map(names, fn(name) {
+    let parts = list.append(directory, [name])
+    case is_dir(join_all(root, parts)) {
+      True -> python_files(root, parts)
+      False ->
+        case string.ends_with(name, ".py") {
+          True -> Ok([parts])
+          False -> Ok([])
+        }
+    }
+  })
+  |> result.map(list.flatten)
+}
+
+/// Erlang's order of lists of binaries: component by component, bytewise,
+/// a prefix first.
+fn compare_parts(left: List(String), right: List(String)) -> Order {
+  case left, right {
+    [], [] -> order.Eq
+    [], _ -> order.Lt
+    _, [] -> order.Gt
+    [a, ..left], [b, ..right] ->
+      case string.compare(a, b) {
+        order.Eq -> compare_parts(left, right)
+        other -> other
+      }
+  }
+}
+
+fn good_root() -> String {
+  absname(join(settings.home(), "kernel-bundles"))
+}
+
+type Saved {
+  Changed
+  Failed(String)
+}
+
+fn save(directory: String, bundle: String) -> Nil {
+  let root = good_root()
+  let saved = {
+    use _ <- result.try(store(root, directory, bundle))
+    let next = join(root, ".good-" <> unique())
+    use _ <- result.try(written(
+      file_write(next, bit_array.from_string(bundle)),
+      "write " <> next,
+    ))
+    use _ <- result.try(written(
+      rename(next, join(root, "good")),
+      "rename " <> next,
+    ))
+    prune(root, bundle)
+  }
+  case saved {
+    Ok(Nil) | Error(Changed) -> Nil
+    Error(Failed(reason)) ->
+      log.warning("albedo_python: kernel tree save failed: " <> reason)
+  }
+}
+
+/// The copy of `directory` under `root/bundle`, or the touched existing one.
+fn store(
+  root: String,
+  directory: String,
+  bundle: String,
+) -> Result(Nil, Saved) {
+  let target = join(root, bundle)
+  case is_dir(target) {
+    True -> {
+      let now = clock.local_parts(clock.system_ms())
+      let _ = change_time(target, #(now.date, now.time))
+      Ok(Nil)
+    }
+    False -> {
+      let copy = join(root, ".copy-" <> unique())
+      use _ <- result.try(written(ensure_dir(join(copy, "x")), "make " <> copy))
+      use _ <- result.try(copy_tree(directory, copy))
+      // An edit while copying makes another tree than the one that booted.
+      case digest(copy) == Some(bundle) {
+        True -> {
+          case rename(copy, target) == ok() {
+            True -> Nil
+            // Another boot saved it first.
+            False -> {
+              let _ = del_dir_r(copy)
+              Nil
+            }
+          }
+          Ok(Nil)
+        }
+        False -> {
+          let _ = del_dir_r(copy)
+          Error(Changed)
+        }
+      }
+    }
+  }
+}
+
+fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
+  use names <- result.try(
+    file_info.list(from)
+    |> result.map_error(fn(reason) {
+      Failed("list " <> from <> ": " <> atom.to_string(reason))
+    }),
+  )
+  list.try_each(names, fn(name) {
+    let source = join(from, name)
+    let destination = join(to, name)
+    case name {
+      "__pycache__" | ".ruff_cache" -> Ok(Nil)
+      _ ->
+        case is_dir(source) {
+          True -> {
+            use _ <- result.try(written(
+              make_dir(destination),
+              "make " <> destination,
+            ))
+            copy_tree(source, destination)
+          }
+          False ->
+            case copy(source, destination) {
+              Ok(_) -> Ok(Nil)
+              Error(reason) ->
+                Error(Failed(
+                  "copy " <> source <> ": " <> string.inspect(reason),
+                ))
+            }
+        }
+    }
+  })
+}
+
+/// Saved trees beyond the newest few go. A kernel still running from one
+/// keeps the modules it imported.
+fn prune(root: String, keep: String) -> Result(Nil, Saved) {
+  use names <- result.try(
+    file_info.list(root)
+    |> result.map_error(fn(reason) {
+      Failed("list " <> root <> ": " <> atom.to_string(reason))
+    }),
+  )
+  names
+  |> list.filter(fn(name) {
+    text_scalars.length(name) == 64 && name != keep && is_dir(join(root, name))
+  })
+  |> list.map(fn(name) { #(modified(join(root, name)), name) })
+  |> list.sort(fn(a, b) {
+    case int.compare(b.0, a.0) {
+      order.Eq -> string.compare(b.1, a.1)
+      other -> other
+    }
+  })
+  |> list.drop(good_kept)
+  |> list.each(fn(old) { del_dir_r(join(root, old.1)) })
+  Ok(Nil)
+}
+
+fn modified(path: String) -> Int {
+  case file_info.read(path) {
+    Ok(info) -> info.mtime
+    Error(_) -> 0
+  }
+}
+
+fn written(answer: Dynamic, action: String) -> Result(Nil, Saved) {
+  case answer == ok() {
+    True -> Ok(Nil)
+    False -> Error(Failed(action <> ": " <> string.inspect(answer)))
+  }
+}
+
+fn unique() -> String {
+  int.to_string(unique_integer([Positive]))
+}
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
+
+fn join_all(root: String, parts: List(String)) -> String {
+  list.fold(parts, root, join)
+}
+
+type UniqueOption {
+  Positive
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer(options: List(UniqueOption)) -> Int
+
+@external(erlang, "filename", "join")
+fn join(directory: String, name: String) -> String
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
+
+@external(erlang, "filename", "absname")
+fn absname(path: String) -> String
+
+@external(erlang, "filelib", "is_dir")
+fn is_dir(path: String) -> Bool
+
+@external(erlang, "filelib", "ensure_dir")
+fn ensure_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "make_dir")
+fn make_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "copy")
+fn copy(source: String, destination: String) -> Result(Int, Dynamic)
+
+@external(erlang, "file", "rename")
+fn rename(from: String, to: String) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn file_write(path: String, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
+
+@external(erlang, "file", "change_time")
+fn change_time(
+  path: String,
+  time: #(#(Int, Int, Int), #(Int, Int, Int)),
+) -> Dynamic
