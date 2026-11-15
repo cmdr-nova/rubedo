@@ -9,7 +9,7 @@ import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -185,14 +185,14 @@ pub fn configured_extension() -> extension.Extension {
         prepare(
           preparation.owner,
           config,
-          preparation.ledger,
+          preparation.storage,
           preparation.session,
           preparation.workspace,
         )
       }),
     ],
-    extension.ledger_initialise(initialise_catalogues),
-    tables: [],
+    extension.storage_initialise(initialise_catalogues),
+    tables: tables,
   )
 }
 
@@ -281,12 +281,16 @@ fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {
   |> json.to_string
 }
 
+/// The table the configured MCP extension keeps. The editor extension
+/// shares the directory and keeps nothing.
+pub const tables = ["mcp_catalogues"]
+
 /// The last catalogue each server answered, under the fingerprint of the
 /// setup it answered for. A session opening reads it instead of waiting on
 /// the server; one row per server name, so it never outgrows the config.
-fn initialise_catalogues(ledger: store.Store) -> Result(Nil, String) {
-  store.query(ledger, fn(db) {
-    store.exec(
+fn initialise_catalogues(scope: storage.Storage) -> Result(Nil, String) {
+  storage.query(scope, fn(db) {
+    storage.exec(
       db,
       "CREATE TABLE IF NOT EXISTS mcp_catalogues(server TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,catalogue BLOB NOT NULL);",
     )
@@ -294,12 +298,12 @@ fn initialise_catalogues(ledger: store.Store) -> Result(Nil, String) {
 }
 
 fn saved_catalogue(
-  ledger: store.Store,
+  scope: storage.Storage,
   server: String,
   fingerprint: String,
 ) -> Option(BitArray) {
-  store.read(
-    ledger,
+  storage.read(
+    scope,
     "SELECT catalogue FROM mcp_catalogues WHERE server=? AND fingerprint=?",
     [sqlight.text(server), sqlight.text(fingerprint)],
     decode.at([0], decode.bit_array),
@@ -310,14 +314,14 @@ fn saved_catalogue(
 }
 
 fn save_catalogue(
-  ledger: store.Store,
+  scope: storage.Storage,
   server: String,
   fingerprint: String,
   catalogue: BitArray,
 ) -> Nil {
   let _ =
-    store.write(
-      ledger,
+    storage.write(
+      scope,
       "INSERT OR REPLACE INTO mcp_catalogues(server,fingerprint,catalogue) VALUES(?,?,?)",
       [sqlight.text(server), sqlight.text(fingerprint), sqlight.blob(catalogue)],
     )
@@ -327,17 +331,17 @@ fn save_catalogue(
 fn prepare(
   owner: extension.PreparationOwner,
   config: Config,
-  ledger: store.Store,
+  scope: storage.Storage,
   session: String,
   _workspace: String,
 ) -> Result(Option(extension.Owned), String) {
   use handle <- result.try(bundle.prepare(
     encode_config(config),
-    ledger,
+    scope,
     session,
-    fn(server, fingerprint) { saved_catalogue(ledger, server, fingerprint) },
+    fn(server, fingerprint) { saved_catalogue(scope, server, fingerprint) },
     fn(server, fingerprint, catalogue) {
-      save_catalogue(ledger, server, fingerprint, catalogue)
+      save_catalogue(scope, server, fingerprint, catalogue)
     },
     owner,
   ))

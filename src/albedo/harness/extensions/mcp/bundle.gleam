@@ -19,7 +19,7 @@ import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -60,7 +60,7 @@ const invalid_overlay = "editor MCP servers are invalid"
 /// nothing else can say what it offers.
 pub fn prepare(
   config: String,
-  ledger: store.Store,
+  scope: storage.Storage,
   session: String,
   lookup: Lookup,
   save: preparation.Save,
@@ -73,7 +73,7 @@ pub fn prepare(
   )
   let selection = case candidates {
     [] -> None
-    _ -> Some(#(ledger, session))
+    _ -> Some(#(storage.ledger(scope), session))
   }
   use preferences <- result.try(capabilities.load(settings.home(), selection))
   let seams = endpoint.seams()
