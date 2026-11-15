@@ -16,6 +16,7 @@ import albedo_lint/storage_baseline
 import glance
 import gleam/dict
 import gleam/list
+import gleam/option
 import gleam/result
 import gleam/string
 import glinter/rule
@@ -50,6 +51,7 @@ pub fn rule(index: Index) -> rule.Rule {
           }),
           declared(index, path, module, source),
           core_reads(index, path, module),
+          owned(index, path, module),
           missing_baseline(index, path),
         ])
       })
@@ -187,8 +189,9 @@ pub fn undeclared(
   })
 }
 
-/// Errors for each table a `pub const reads` list in `path` names that an
-/// extension creates: a core read names a table no extension creates.
+/// Errors for each table a `pub const reads` list in `path` names that is
+/// not a core table: one an extension creates, or one the extension also
+/// lists in `tables`.
 fn core_reads(
   index: Index,
   path: String,
@@ -196,13 +199,23 @@ fn core_reads(
 ) -> List(rule.RuleError) {
   case index.extension_of(path) {
     Error(_) -> []
-    Ok(extension) ->
+    Ok(extension) -> {
+      let own = index.declared_by(index, extension)
       index.declared_list(module, "reads")
       |> list.filter_map(fn(read) {
         let #(table, location) = read
-        case dict.get(index.table_owners, table) {
-          Error(_) -> Error(Nil)
-          Ok(owner) if owner == extension ->
+        case list.contains(own, table), dict.get(index.table_owners, table) {
+          True, _ ->
+            Ok(rule.error(
+              message: table
+                <> " is in both the tables and the reads of the "
+                <> extension
+                <> " extension",
+              details: "List a table the extension creates in `tables`, and a core table it only reads in `reads`.",
+              location:,
+            ))
+          False, Error(_) -> Error(Nil)
+          False, Ok(owner) if owner == extension ->
             Ok(rule.error(
               message: table
                 <> " is a table the "
@@ -211,13 +224,64 @@ fn core_reads(
               details: "Declare the extension's own tables in its `pub const tables`.",
               location:,
             ))
-          Ok(owner) ->
+          False, Ok(owner) ->
             Ok(rule.error(
               message: table
                 <> " belongs to the "
                 <> owner
                 <> " extension, not the core",
               details: "`reads` lists only core tables. Reach another extension's tables through its public feature, which runs its SQL under the owner's handle.",
+              location:,
+            ))
+        }
+      })
+    }
+  }
+}
+
+/// Tables an extension declares in `tables` without creating them, with
+/// the reason each is allowed. Keep this list short and explained.
+const adopted = [
+  #(
+    "links",
+    "workspace_links",
+    "src/albedo/harness/links.gleam owns the schema because core reads link groups for memory and work; the links extension initialises the table and is its only writer.",
+  ),
+  #(
+    "rolling",
+    "rolling_compaction_observation",
+    "a table rolling created in earlier releases; its observation migration drops it, and nothing creates it now.",
+  ),
+]
+
+/// Errors for each table a `pub const tables` list in `path` names that no
+/// module of the extension creates. `tables` lists only the extension's own
+/// tables, so it never makes a core table writable.
+fn owned(
+  index: Index,
+  path: String,
+  module: glance.Module,
+) -> List(rule.RuleError) {
+  case index.extension_of(path) {
+    Error(_) -> []
+    Ok(extension) ->
+      index.declared_list(module, "tables")
+      |> list.filter_map(fn(declared) {
+        let #(table, location) = declared
+        let allowed =
+          list.any(adopted, fn(entry) {
+            entry.0 == extension && entry.1 == table
+          })
+        case dict.get(index.table_owners, table), allowed {
+          Ok(owner), _ if owner == extension -> Error(Nil)
+          _, True -> Error(Nil)
+          _, False ->
+            Ok(rule.error(
+              message: table
+                <> " is not a table the "
+                <> extension
+                <> " extension creates",
+              details: "`tables` lists only tables a CREATE TABLE in the extension's own directory makes. Declare a core table it reads in `reads`, and change core tables through a typed core or SDK operation.",
               location:,
             ))
         }
@@ -236,17 +300,18 @@ fn exempt(table: String) -> Bool {
 /// with `<>`, that starts like a statement, and the literal table names given
 /// to `forget_session` and `add_columns`.
 pub fn references(module: glance.Module, source: String) -> List(Reference) {
+  let renamed = renamed_helpers(module)
   let schema =
     rule.new(name: "albedo_table_references")
     |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
-      candidates(expression, span)
+      candidates(expression, span, renamed)
     })
   let found =
     list.append(
       rule.visit_module(module:, schema:, source:).0,
       list.flat_map(module.constants, fn(constant) {
         let value = constant.definition.value
-        candidates(value, value.location)
+        candidates(value, value.location, renamed)
       }),
     )
   // A string inside a chain is visited again on its own: keep the chain.
@@ -285,6 +350,7 @@ fn contains(outer: glance.Span, inner: glance.Span) -> Bool {
 fn candidates(
   expression: glance.Expression,
   span: glance.Span,
+  renamed: dict.Dict(String, String),
 ) -> List(rule.RuleError) {
   case expression {
     glance.String(_, _) | glance.BinaryOperator(_, glance.Concatenate, _, _) ->
@@ -293,7 +359,7 @@ fn candidates(
         Error(_) -> []
       }
     glance.Call(_, function, arguments) ->
-      case called(function) {
+      case called(function, renamed) {
         Ok("forget_session") ->
           list.flat_map(arguments, fn(argument) {
             case argument {
@@ -328,14 +394,42 @@ fn literal(
   }
 }
 
-/// The name of the function a call calls, qualified or not.
-fn called(function: glance.Expression) -> Result(String, Nil) {
+/// The name of the function a call calls, qualified under any module alias
+/// or not, through the name an unqualified import gave it.
+fn called(
+  function: glance.Expression,
+  renamed: dict.Dict(String, String),
+) -> Result(String, Nil) {
   case function {
     glance.FieldAccess(_, _, label) -> Ok(label)
-    glance.Variable(_, name) -> Ok(name)
+    glance.Variable(_, name) ->
+      Ok(dict.get(renamed, name) |> result.unwrap(name))
     _ -> Error(Nil)
   }
 }
+
+/// The local names a module gives the storage helpers it imports
+/// unqualified under another name, such as `add_columns as grow`, to the
+/// helpers' own names.
+fn renamed_helpers(module: glance.Module) -> dict.Dict(String, String) {
+  list.flat_map(module.imports, fn(definition) {
+    let imported = definition.definition
+    case list.contains(helper_modules, imported.module) {
+      False -> []
+      True ->
+        list.filter_map(imported.unqualified_values, fn(value) {
+          case value.alias {
+            option.Some(alias) -> Ok(#(alias, value.name))
+            option.None -> Error(Nil)
+          }
+        })
+    }
+  })
+  |> dict.from_list
+}
+
+/// The modules whose `forget_session` and `add_columns` name tables.
+const helper_modules = ["albedo/harness/sdk/storage", "albedo/harness/sdk/store"]
 
 /// The text of a string or `<>` chain, with `?` for each part that is not a
 /// literal; an error when no part is a literal.

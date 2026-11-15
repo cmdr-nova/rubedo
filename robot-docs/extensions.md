@@ -322,13 +322,16 @@ check matches.
 
 ## Extension storage
 
-Each extension declares the tables it creates, reads, and writes in the `tables`
-field of its [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam).
-Write the list as a `pub const tables: List(String)` of string literals in a
-Gleam module under the extension's directory, and pass that constant to the
-constructor. The lint reads the constant, not the constructor call. Extensions
-in the same directory, such as `lcm` and `lcm-memory`, share the directory's
-declaration.
+Each extension declares the tables it creates in the `tables` field of its
+[`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Write the
+list as a `pub const tables: List(String)` of string literals in a Gleam module
+under the extension's directory, and pass that constant to the constructor. The
+lint reads the constant, not the constructor call. Extensions in the same
+directory, such as `lcm` and `lcm-memory`, share the directory's declaration.
+List only tables a `CREATE TABLE` in that directory makes: a core table in
+`tables` is a lint finding, not a way to write it. See
+[Gleam lint](gleam-lint.md#extension-storage-rules) for the two tables allowed
+explicitly.
 
 Core tables belong to the daemon, not to an extension: `sessions`,
 `session_family`, `mail`, `transcript`, `transfer_occurrences`,
@@ -395,8 +398,9 @@ code:
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
   functions, `json_each`, and `json_tree` are exempt. Core tables are not
   exempt. Read them through the SDK, or declare them in `reads`. The rule flags
-  SQL that writes a `reads` table, and a `reads` entry that names a table an
-  extension creates.
+  SQL that writes a `reads` table, a `reads` entry that names a table an
+  extension creates, a `tables` entry the extension does not create, and a table
+  listed in both.
 
 ### Public features own their tables
 

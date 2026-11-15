@@ -1,14 +1,17 @@
 //// A small SQL reader for the table rules: it splits SQL text into tokens and
 //// names the tables each statement reads, writes, or creates.
 ////
-//// The tokenizer skips `--` and `/* */` comments and string literals, reads
-//// `"quoted"`, `` `backtick` ``, and `[bracketed]` identifiers, and keeps the
-//// punctuation that shapes a statement. A table is the name after `FROM`,
-//// `JOIN`, `INTO`, `UPDATE`, or `TABLE`, each source of a comma-separated
-//// `FROM` list, and the last part of a schema-qualified name such as
-//// `main.items`. A name a statement's `WITH` clause defines is not a table in
-//// that statement. A foreign key's `REFERENCES` target and the table after
-//// `ON` in a trigger or index are not read.
+//// The tokenizer skips `--` and `/* */` comments, reads `"quoted"`,
+//// `` `backtick` ``, and `[bracketed]` identifiers, and keeps the punctuation
+//// that shapes a statement. A table is the name after `FROM`, `JOIN`,
+//// `INTO`, `UPDATE`, or `TABLE`, each source of a comma-separated `FROM`
+//// list, and the last part of a schema-qualified name such as `main.items`.
+//// A `'single-quoted'` string in one of those places is a table name too, as
+//// SQLite reads it; anywhere else a string literal is text. An unqualified
+//// name a statement reads is not a table when the statement's `WITH` clause
+//// defines it; a write target or a schema-qualified name always is. A
+//// foreign key's `REFERENCES` target and the table after `ON` in a trigger
+//// or index are not read.
 
 import gleam/list
 import gleam/string
@@ -19,8 +22,10 @@ pub type Token {
   /// A quoted identifier, lowercased like an unquoted one, because SQLite
   /// compares table names without case.
   Quoted(String)
-  /// A string literal. Its text is never a name.
-  Literal
+  /// A string literal, lowercased. SQLite reads one where a table name
+  /// belongs as that name, so `DELETE FROM 'items'` deletes from items;
+  /// anywhere else it is text.
+  Literal(String)
   /// `(`, `)`, `,`, `;`, or `.`.
   Punct(String)
   /// Anything else: numbers, operators, and parameters.
@@ -89,12 +94,25 @@ fn names(uses: List(#(String, Use))) -> List(String) {
   list.map(uses, fn(found) { found.0 }) |> list.unique
 }
 
+/// A table a statement names: how it uses it, and whether a schema
+/// qualifies it.
+type Named {
+  Named(table: String, how: Use, qualified: Bool)
+}
+
 fn uses_in(all: List(Token)) -> List(#(String, Use)) {
   statements(all, [], [])
   |> list.flat_map(fn(statement) {
     let local = common_names(statement)
     sources(statement, Other, [])
-    |> list.filter(fn(found) { !list.contains(local, found.0) })
+    // Only an unqualified read resolves to a name the statement's `WITH`
+    // defines. A write target or a schema-qualified name is a table.
+    |> list.filter(fn(found) {
+      found.how == Write
+      || found.qualified
+      || !list.contains(local, found.table)
+    })
+    |> list.map(fn(found) { #(found.table, found.how) })
   })
   |> list.unique
 }
@@ -112,8 +130,8 @@ fn lex(text: String, found: List(Token)) -> List(Token) {
     "--" <> rest -> lex(after(rest, "\n"), found)
     "/*" <> rest -> lex(after(rest, "*/"), found)
     "'" <> rest -> {
-      let #(_, rest) = enclosed(rest, "'", "")
-      lex(rest, [Literal, ..found])
+      let #(text, rest) = enclosed(rest, "'", "")
+      lex(rest, [Literal(string.lowercase(text)), ..found])
     }
     "\"" <> rest -> quoted(rest, "\"", found)
     "`" <> rest -> quoted(rest, "`", found)
@@ -218,8 +236,8 @@ fn statements(
 fn sources(
   all: List(Token),
   previous: Token,
-  found: List(#(String, Use)),
-) -> List(#(String, Use)) {
+  found: List(Named),
+) -> List(Named) {
   case all {
     [] -> list.reverse(found)
     [token, ..rest] -> {
@@ -240,8 +258,8 @@ fn sources(
   }
 }
 
-fn used(tables: List(String), how: Use) -> List(#(String, Use)) {
-  list.map(tables, fn(table) { #(table, how) })
+fn used(tables: List(#(String, Bool)), how: Use) -> List(Named) {
+  list.map(tables, fn(table) { Named(table.0, how, table.1) })
 }
 
 /// `UPDATE OR IGNORE items` updates items.
@@ -260,28 +278,36 @@ fn past_exists(all: List(Token)) -> List(Token) {
   }
 }
 
-fn one(all: List(Token)) -> List(String) {
+fn one(all: List(Token)) -> List(#(String, Bool)) {
   case table(all) {
-    Ok(#(name, _)) -> [name]
+    Ok(#(name, qualified, _)) -> [#(name, qualified)]
     Error(_) -> []
   }
 }
 
-/// A table name at the start of `all`, schema-qualified or not, and the
-/// tokens after it.
-fn table(all: List(Token)) -> Result(#(String, List(Token)), Nil) {
+/// A table name at the start of `all`, whether a schema qualifies it, and
+/// the tokens after it.
+fn table(all: List(Token)) -> Result(#(String, Bool, List(Token)), Nil) {
   case all {
     [first, Punct("."), second, ..rest] ->
-      case name(first), name(second) {
-        Ok(_), Ok(table) -> Ok(#(table, rest))
+      case table_name(first), table_name(second) {
+        Ok(_), Ok(table) -> Ok(#(table, True, rest))
         _, _ -> Error(Nil)
       }
     [first, ..rest] ->
-      case name(first) {
-        Ok(table) -> Ok(#(table, rest))
+      case table_name(first) {
+        Ok(table) -> Ok(#(table, False, rest))
         Error(_) -> Error(Nil)
       }
     [] -> Error(Nil)
+  }
+}
+
+/// A name where a table belongs, where a string literal is a name too.
+fn table_name(token: Token) -> Result(String, Nil) {
+  case token {
+    Literal(text) -> Ok(text)
+    _ -> name(token)
   }
 }
 
@@ -300,18 +326,21 @@ fn name(token: Token) -> Result(String, Nil) {
 /// The tables of a `FROM` list: each source, its arguments or alias skipped,
 /// up to the first that is not followed by a comma. A parenthesised source
 /// names none here: the scan reads its inside on its own.
-fn from_list(all: List(Token)) -> List(String) {
+fn from_list(all: List(Token)) -> List(#(String, Bool)) {
   case all {
     [Punct("("), ..rest] -> next_source(alias(closed(rest, 1)))
     _ ->
       case table(all) {
-        Ok(#(name, rest)) -> [name, ..next_source(alias(arguments(rest)))]
+        Ok(#(name, qualified, rest)) -> [
+          #(name, qualified),
+          ..next_source(alias(arguments(rest)))
+        ]
         Error(_) -> []
       }
   }
 }
 
-fn next_source(all: List(Token)) -> List(String) {
+fn next_source(all: List(Token)) -> List(#(String, Bool)) {
   case all {
     [Punct(","), ..rest] -> from_list(rest)
     _ -> []

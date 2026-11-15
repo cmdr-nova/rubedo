@@ -139,6 +139,29 @@ pub fn main() {
     sql.statement_uses(
       "SELECT * FROM own WHERE NOT EXISTS (SELECT 1 FROM sessions)",
     )
+  // A WITH name hides only an unqualified read: never a write target or a
+  // schema-qualified table.
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("WITH sessions AS (SELECT 1) DELETE FROM main.sessions")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses(
+      "WITH sessions AS (SELECT 1) INSERT INTO sessions SELECT * FROM sessions",
+    )
+  let assert [#("sessions", Read)] =
+    sql.statement_uses(
+      "WITH sessions AS (SELECT 1) SELECT * FROM main.sessions",
+    )
+  let assert [] =
+    sql.statement_uses("WITH sessions AS (SELECT 1) SELECT * FROM sessions")
+  // SQLite reads a single-quoted string where a table belongs as its name.
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("DELETE FROM 'sessions' WHERE id = 'x'")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("UPDATE 'Sessions' SET a = 'from ghost'")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("REPLACE INTO 'sessions' VALUES ('into ghost')")
+  let assert [#("x", Write), #("y", Read)] =
+    sql.statement_uses("INSERT INTO 'x' SELECT * FROM 'y' JOIN 'main'.'y' ON 1")
 
   let alpha = root <> "/src/albedo/harness/extensions/alpha"
   let assert Ok(_) = simplifile.create_directory_all(alpha)
@@ -200,7 +223,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     "delta/extension.gleam",
-    "pub const tables = [\"delta_items\"]\npub const reads = [\"sessions\", \"session_family\"]",
+    "pub const schema = \"CREATE TABLE IF NOT EXISTS delta_items(id)\"\npub const tables = [\"delta_items\"]\npub const reads = [\"sessions\", \"session_family\"]",
     0,
   )
   check(
@@ -223,6 +246,29 @@ pub fn main() {
     "delta/ledger.gleam",
     "pub fn clean(db, s) { storage.forget_session(db, [\"sessions\"], s) }\npub fn grow(db) { storage.add_columns(db, \"session_family\", []) }\npub fn drop(db) { storage.exec(db, \"DROP TABLE sessions\") }",
     3,
+  )
+  // A WITH name or a quoted name does not hide a write to a core read.
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "pub fn go(db) { storage.run(db, \"WITH sessions AS (SELECT 1) DELETE FROM main.sessions\", []) }\npub fn drop(db) { storage.run(db, \"DELETE FROM 'session_family'\", []) }",
+    2,
+  )
+  // The storage helpers name tables under any name they are imported as.
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "import albedo/harness/sdk/storage.{add_columns as grow, forget_session as forget}\npub fn g(db) { grow(db, \"sessions\", []) }\npub fn f(db, s) { forget(db, [\"session_family\"], s) }",
+    2,
+  )
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "import albedo/harness/sdk/storage as s\npub fn g(db) { s.add_columns(db, \"sessions\", []) }",
+    1,
   )
   // A core read does not declare a core table the extension does not list.
   check(
@@ -248,6 +294,43 @@ pub fn main() {
     "src/albedo/harness/extensions/delta/extension.gleam",
     "pub const tables = [\"delta_items\"]\npub const reads = [\"delta_items\"]",
     1,
+  )
+  // `tables` lists only tables the extension creates, so it never makes a
+  // core table writable, and no table is in both lists.
+  check_with(
+    root,
+    table_ownership.rule,
+    [],
+    "src/albedo/harness/extensions/delta/extension.gleam",
+    "pub const tables = [\"sessions\"]\npub const reads = [\"sessions\"]",
+    2,
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [schema_of("alpha", "alpha_items")],
+    "src/albedo/harness/extensions/delta/extension.gleam",
+    "pub const tables = [\"alpha_items\"]",
+    1,
+  )
+  // An extension directory shares its declarations, so any of its modules
+  // may create a table another declares.
+  check_with(
+    root,
+    table_ownership.rule,
+    [schema_of("delta", "delta_items")],
+    "src/albedo/harness/extensions/delta/extension.gleam",
+    "pub const tables = [\"delta_items\"]",
+    0,
+  )
+  // The links extension declares the core links schema it initialises.
+  check_with(
+    root,
+    table_ownership.rule,
+    [],
+    "src/albedo/harness/extensions/links/ledger.gleam",
+    "pub const tables = [\"workspace_links\"]",
+    0,
   )
 
   // Core code is not limited to an extension's declarations.

@@ -87,30 +87,45 @@ The index reads an extension's core reads from every `pub const reads` list of
 string literals under its directory in the same way. A `reads` table is declared
 for reading only: the rule flags a statement that writes it. It also flags each
 `reads` entry that names a table an extension creates, whether another
-extension's or the declaring extension's own.
+extension's or the declaring extension's own, and a table listed in both
+`tables` and `reads`.
+
+`tables` lists only tables the extension creates, so declaring a core table
+there cannot make it writable. The rule flags each `tables` entry that no
+`CREATE TABLE` in a module under the extension's directory makes. Extensions
+that share a directory share its created tables. Two entries are allowed
+explicitly, each with its reason in the rule's `adopted` list: `links` declares
+`workspace_links`, whose schema core
+[`harness/links`](../src/albedo/harness/links.gleam) owns because core reads
+link groups for memory and work, while the links extension initialises the table
+and is its only writer. `rolling` declares `rolling_compaction_observation`, a
+table it created in earlier releases, so that its migration may drop it.
 
 A [SQL tokenizer](../tools/lint/src/albedo_lint/sql.gleam) reads the text. It
-skips `--` and `/* */` comments and string literals. It reads `"quoted"`,
-`` `backtick` ``, and `[bracketed]` identifiers, and compares names without
-case. A string, or a chain of strings joined with `<>`, counts as SQL when its
-first token is `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`,
-`DROP`, `WITH`, `REPLACE`, or `PRAGMA`. A table is the name after `FROM`,
-`JOIN`, `INTO`, `UPDATE`, or `TABLE`, past `OR <conflict>` and
-`IF [NOT] EXISTS`. Each source of a comma-separated `FROM` list counts, past its
-alias or table-valued function arguments. A schema-qualified name such as
-`main.items` names `items`. A statement writes the table after `INTO`, after
-`UPDATE`, after `DELETE FROM`, and after `TABLE` in `CREATE`, `ALTER`, or
-`DROP`. It reads every other source, including a `FROM` list, a `JOIN`, a
-subquery, and an `EXISTS`. `IS [NOT] DISTINCT FROM` compares values and names no
-table. A foreign key names a table without using it, so a `REFERENCES` target
-needs no declaration. A name that a statement's `WITH` clause defines, as
-`name AS (` or `name(columns) AS (`, is not a table in that statement. String
-literals in the list passed to a `forget_session` call, and the table passed to
-an `add_columns` call, count as written tables too. The declaration check does
-not read a fragment that does not start like a statement. The check for another
-extension's created table reads each string literal on its own, fragments
-included. Neither reads a computed table name or the table after `ON` in a
-trigger or index.
+skips `--` and `/* */` comments. It reads `"quoted"`, `` `backtick` ``, and
+`[bracketed]` identifiers, and compares names without case. SQLite reads a
+`'single-quoted'` string where a table name belongs as that name, so the
+tokenizer does too; anywhere else a string literal is text. A string, or a chain
+of strings joined with `<>`, counts as SQL when its first token is `SELECT`,
+`INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `WITH`, `REPLACE`, or
+`PRAGMA`. A table is the name after `FROM`, `JOIN`, `INTO`, `UPDATE`, or
+`TABLE`, past `OR <conflict>` and `IF [NOT] EXISTS`. Each source of a
+comma-separated `FROM` list counts, past its alias or table-valued function
+arguments. A schema-qualified name such as `main.items` names `items`. A
+statement writes the table after `INTO`, after `UPDATE`, after `DELETE FROM`,
+and after `TABLE` in `CREATE`, `ALTER`, or `DROP`. It reads every other source,
+including a `FROM` list, a `JOIN`, a subquery, and an `EXISTS`.
+`IS [NOT] DISTINCT FROM` compares values and names no table. A foreign key names
+a table without using it, so a `REFERENCES` target needs no declaration. An
+unqualified name that a statement reads is not a table when that statement's
+`WITH` clause defines it, as `name AS (` or `name(columns) AS (`. A write target
+or a schema-qualified name is always a table. String literals in the list passed
+to a `forget_session` call, and the table passed to an `add_columns` call, count
+as written tables too, whether the call is qualified under any module alias or
+imported unqualified under another name. The declaration check does not read a
+fragment that does not start like a statement. The check for another extension's
+created table reads each string literal on its own, fragments included. Neither
+reads a computed table name or the table after `ON` in a trigger or index.
 
 The [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam) lists the
 findings from before extensions declared their tables. Both rules skip a listed
