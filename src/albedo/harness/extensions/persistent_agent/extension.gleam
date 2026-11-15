@@ -426,7 +426,7 @@ fn compact(
   use lcm.Saved(snapshot:, covered:, ..) <- result.try(lcm.saved(context))
   use rows <- result.try(
     conversation.fold_sources(
-      context.store,
+      storage.ledger(context.storage),
       snapshot,
       covered + 1,
       snapshot.upper,
@@ -744,7 +744,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     |> list.fold(0, fn(latest, span) { int.max(latest, span.1) })
   let since = newest - config.reform_days * 86_400_000
   use snapshot <- result.try(conversation.snapshot(
-    context.store,
+    storage.ledger(context.storage),
     context.session,
   ))
   use chosen <- result.try(
@@ -753,7 +753,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     |> list.filter(fn(entry) { reformable(entry.0, voices, spans, since) })
     |> list.try_map(fn(entry) {
       conversation.fold_sources(
-        context.store,
+        storage.ledger(context.storage),
         snapshot,
         entry.0.first_seq,
         entry.0.last_seq,
