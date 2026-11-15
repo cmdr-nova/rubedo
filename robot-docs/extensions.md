@@ -357,13 +357,13 @@ the shared store, the extension's name, and its declared tables.
 handle in a `storage` field, and none carries the raw store: `Setup`, `Startup`,
 `Daemon`, `Preparation`, `ModelContext`, the tool `Context`, `host.Context`,
 `compaction.Context`, `web_search.Query`, and `transfer.BindingsContext`.
-Callbacks that touch the store receive the handle too: `ScopedManagedPlugin` and
-`StartedScopedManaged`, `ScopedGlancePlugin`, `ScopedSchedulePlugin`,
-`ScopedDataMigration`, `ScopedFoldPlugin`, and `extension.storage_initialise`.
-No plugin variant hands an extension the raw store. Callbacks that receive a
-connection, such as `CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and
-`Due.advance`, need no handle. The transfer adapter's `disarm`, `occurrences`,
-and `refuse` take the handle.
+Callbacks that touch the store receive the handle too: `ManagedPlugin` and
+`StartedManaged`, `GlancePlugin`, `SchedulePlugin`, `DataMigration`,
+`FoldPlugin`, and `extension.storage_initialise`. No plugin variant hands an
+extension the raw store. Callbacks that receive a connection, such as
+`CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no
+handle. The transfer adapter's `disarm`, `occurrences`, and `refuse` take the
+handle.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no

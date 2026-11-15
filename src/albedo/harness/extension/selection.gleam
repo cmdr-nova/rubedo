@@ -499,7 +499,7 @@ pub fn glances(
       item.plugins
       |> list.filter_map(fn(plugin) {
         case plugin {
-          extension.ScopedGlancePlugin(read, resource_url) ->
+          extension.GlancePlugin(read, resource_url) ->
             Ok(#(
               item.name,
               fn(ledger, session, workspace) {
@@ -561,7 +561,7 @@ pub fn summaries(
           case plugin {
             extension.ContextPlugin(_)
             | extension.OwnedManagedPlugin(_)
-            | extension.ScopedManagedPlugin(_) -> True
+            | extension.ManagedPlugin(_) -> True
             _ -> False
           }
         }),
@@ -574,12 +574,12 @@ pub fn summaries(
           case plugin {
             extension.ContextPlugin(_) -> "context"
             extension.ToolPlugin(_, _, _, _) -> "tool"
-            extension.OwnedManagedPlugin(_)
-            | extension.ScopedManagedPlugin(_) -> "managed"
+            extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) ->
+              "managed"
             extension.CommandPlugin(_) -> "commands"
             extension.CompactionPlugin(_) -> "compaction"
             extension.NotesPlugin(_) -> "notes"
-            extension.ScopedFoldPlugin(_) -> "folds"
+            extension.FoldPlugin(_) -> "folds"
             extension.ModelsPlugin(_) -> "models"
             extension.ModelProviderPlugin(_) -> "model_provider"
             extension.CyberAccessPlugin(_) -> "cyber_access"
@@ -588,7 +588,7 @@ pub fn summaries(
             extension.LoginResolverPlugin(..) -> "login"
             extension.ServicePlugin(_) -> "service"
             extension.StartupPlugin(_) -> "startup"
-            extension.ScopedGlancePlugin(..) -> "glance"
+            extension.GlancePlugin(..) -> "glance"
             extension.ClientPlugin(_) -> "client"
             extension.MigrationPlugin(_) -> "migration"
             extension.CleanPlugin(_) -> "clean"
@@ -601,7 +601,7 @@ pub fn summaries(
             extension.ProfileModelPlugin(_) -> "profile_model"
             extension.KeyEnvironmentPlugin(_) -> "key_environment"
             extension.FollowPlugin(_) -> "follow"
-            extension.ScopedSchedulePlugin(_) -> "schedule"
+            extension.SchedulePlugin(_) -> "schedule"
             extension.McpServersPlugin(_) -> "mcp_servers"
             extension.EditorMcpPlugin(_) -> "editor_mcp"
             extension.FeaturePlugin(_) -> "feature"

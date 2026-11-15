@@ -47,7 +47,7 @@ fn bundle(
       harness_extension.CleanPlugin(graph.forget_session),
       // The graph's owner is lcm-memory, which this extension requires.
       harness_extension.FeaturePlugin(graph.owner()),
-      harness_extension.MigrationPlugin(harness_extension.ScopedDataMigration(
+      harness_extension.MigrationPlugin(harness_extension.DataMigration(
         "coding_lcm_name",
         rename_former,
       )),

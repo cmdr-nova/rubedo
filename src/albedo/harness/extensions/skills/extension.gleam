@@ -41,10 +41,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     ["python", "commands"],
     [
       harness_extension.TransferPlugin(transfer.adapter()),
-      harness_extension.ScopedGlancePlugin(
-        service.sidebar,
-        service.resource_url,
-      ),
+      harness_extension.GlancePlugin(service.sidebar, service.resource_url),
       harness_extension.ServicePlugin(http_service.json(
         65_536,
         service.dispatch,
@@ -52,7 +49,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
       harness_extension.CleanPlugin(fn(db, session) {
         storage.forget_session(db, ["skill_loads"], session)
       }),
-      harness_extension.ScopedManagedPlugin(fn(handle, session, workspace) {
+      harness_extension.ManagedPlugin(fn(handle, session, workspace) {
         prepare(home, handle, session, workspace)
       }),
     ],

@@ -219,7 +219,7 @@ pub type Folds {
   )
 }
 
-/// The folds an extension declares with `extension.ScopedFoldPlugin`: `apply`
+/// The folds an extension declares with `extension.FoldPlugin`: `apply`
 /// receives that extension's storage handle. `extension.folds` turns it into
 /// the host's `Folds`.
 pub type ScopedFolds {

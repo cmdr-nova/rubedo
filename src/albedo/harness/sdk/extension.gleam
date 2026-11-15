@@ -249,7 +249,7 @@ pub type Started {
   )
   StartedCommand(commands: List(command.Command))
   StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
-  StartedScopedManaged(
+  StartedManaged(
     prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
   )
   StartedService(service: Service)
@@ -555,7 +555,7 @@ pub type Plugin {
   /// callback releases its allocations. Use `OwnedManagedPlugin` for
   /// resources that must survive preparation handoff safely. `empty()`
   /// supplies no-op lifecycle callbacks.
-  ScopedManagedPlugin(
+  ManagedPlugin(
     prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
   )
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
@@ -565,7 +565,7 @@ pub type Plugin {
   NotesPlugin(notes: compaction.Notes)
   /// Stored folds any compaction strategy can read through its context. The
   /// folds' `apply` receives this extension's storage handle.
-  ScopedFoldPlugin(folds: compaction.ScopedFolds)
+  FoldPlugin(folds: compaction.ScopedFolds)
   /// This extension calls the public feature whose module declares `owner`.
   /// The host grants this extension's handle that owner, so the feature's
   /// functions run their SQL under the owner's handle (`storage.as_owner`).
@@ -612,7 +612,7 @@ pub type Plugin {
   StartupPlugin(start: fn(Startup) -> Result(List(Started), String))
   /// A bounded read-only sidebar, independent of command invocation. `read`
   /// receives this extension's storage handle.
-  ScopedGlancePlugin(
+  GlancePlugin(
     read: fn(storage.Storage, String, String) -> Result(page.Glance, String),
     resource_url: fn(String, String) -> String,
   )
@@ -654,9 +654,7 @@ pub type Plugin {
   /// every declared extension's `due`, quarantined ones included, on each
   /// tick and delivers what it returns. The extension owns its rows, timing, and repetition.
   /// `due` receives this extension's storage handle.
-  ScopedSchedulePlugin(
-    due: fn(storage.Storage, Int) -> Result(List(Due), String),
-  )
+  SchedulePlugin(due: fn(storage.Storage, Int) -> Result(List(Due), String))
   /// Checks for the daemon's `mcp` settings group, which saves configured
   /// MCP servers across extensions.json and creds.json.
   McpServersPlugin(servers: McpServers)
@@ -724,7 +722,7 @@ pub type Migration {
   /// Applied after core data upgrades, with the same pre-upgrade backup path.
   /// Returns the number of rows rewritten for startup reporting. `run`
   /// receives the owning extension's storage handle.
-  ScopedDataMigration(
+  DataMigration(
     name: String,
     run: fn(storage.Storage, String) -> Result(Int, String),
   )
@@ -1319,7 +1317,7 @@ fn started_plugin(started: Started) -> Plugin {
       ToolPlugin(instructions:, tools:, python_modules:, routes:)
     StartedCommand(commands) -> CommandPlugin(commands)
     StartedOwnedManaged(prepare) -> OwnedManagedPlugin(prepare)
-    StartedScopedManaged(prepare) -> ScopedManagedPlugin(prepare)
+    StartedManaged(prepare) -> ManagedPlugin(prepare)
     StartedService(service) -> ServicePlugin(service)
     StartedTransfer(adapter) -> TransferPlugin(adapter)
   }
@@ -1540,7 +1538,7 @@ pub fn migrate(
 ) -> Result(List(#(String, Int)), String) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      MigrationPlugin(ScopedDataMigration(name, run)) ->
+      MigrationPlugin(DataMigration(name, run)) ->
         Ok(
           #(name, fn(ledger, backup) {
             run(storage_of(extension, ledger), backup)
@@ -1796,7 +1794,7 @@ pub fn schedules(
 ) -> List(fn(store.Store, Int) -> Result(List(Due), String)) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      ScopedSchedulePlugin(due) ->
+      SchedulePlugin(due) ->
         Ok(fn(ledger, now) { due(storage_of(extension, ledger), now) })
       _ -> Error(Nil)
     }
@@ -1842,7 +1840,7 @@ fn scope_compaction(
 pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      ScopedFoldPlugin(compaction.ScopedFolds(name, owners, apply)) ->
+      FoldPlugin(compaction.ScopedFolds(name, owners, apply)) ->
         Ok(
           compaction.Folds(name, owners, fn(ledger, session, project, history) {
             apply(storage_of(extension, ledger), session, project, history)

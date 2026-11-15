@@ -14,7 +14,7 @@ command and settings example.
 
 `ContextPlugin` loads workspace context. `ToolPlugin` declares instructions,
 tools, Python modules, and routes without allocating resources or doing I/O in
-the declaration. `ScopedManagedPlugin` prepares a session contribution from the
+the declaration. `ManagedPlugin` prepares a session contribution from the
 extension's [storage handle](extensions.md#extension-storage), the session ID,
 and the workspace. `OwnedManagedPlugin` receives an `extension.Preparation` for
 resources that must survive handoff safely. It holds the preparation owner, the
@@ -24,8 +24,8 @@ editor overlay without allocating a client, and an `intake_port` callback that
 reads the webhook intake's current port. The agents extension uses it for a hook
 that reads `letters`, and the webhooks extension for routes and a command that
 show intake addresses. Both use the empty contribution's callbacks, because a
-`ScopedManagedPlugin` receives only the handle, session ID, and workspace.
-`letters`, `editor_overlay`, and `intake_port` are
+`ManagedPlugin` receives only the handle, session ID, and workspace. `letters`,
+`editor_overlay`, and `intake_port` are
 [capabilities](extensions.md#extension-capabilities): the host denies each one
 the preparing extension does not declare in `uses`. `CommandPlugin` contributes
 session commands. See
@@ -150,8 +150,8 @@ the changes your extension keeps nothing for. Core reads the list with
 `lcm-memory` follows forks and truncations for the LCM graph. `work` follows
 worktree removal for the work ledger.
 
-`ScopedSchedulePlugin` contributes a `due` callback, given the extension's
-storage handle, that returns the scheduled prompts due at a given time as
+`SchedulePlugin` contributes a `due` callback, given the extension's storage
+handle, that returns the scheduled prompts due at a given time as
 [`extension.Due`](../src/albedo/harness/sdk/extension.gleam) values. The
 registry's dispatcher calls every declared extension's callback on its tick,
 quarantined ones included, and posts each prompt. The extension owns the timing
@@ -173,15 +173,15 @@ another process-wide lookup.
 
 The callback returns
 [`extension.Started`](../src/albedo/harness/sdk/extension.gleam) values.
-`StartedTool`, `StartedCommand`, `StartedScopedManaged`, `StartedOwnedManaged`,
+`StartedTool`, `StartedCommand`, `StartedManaged`, `StartedOwnedManaged`,
 `StartedService`, and `StartedTransfer` carry the payloads of `ToolPlugin`,
-`CommandPlugin`, `ScopedManagedPlugin`, `OwnedManagedPlugin`, `ServicePlugin`,
-and `TransferPlugin`, and install converts each to that plugin. The host reads
-every other kind before startup or from the declarations, so the type has no
-variant for them and the compiler rejects returning one. Install checks the
-default selection again after startup, so a returned tool, command, route, or
-Python module that clashes quarantines its extension. Declarations that need no
-started resource stay in the static plugin list. The
+`CommandPlugin`, `ManagedPlugin`, `OwnedManagedPlugin`, `ServicePlugin`, and
+`TransferPlugin`, and install converts each to that plugin. The host reads every
+other kind before startup or from the declarations, so the type has no variant
+for them and the compiler rejects returning one. Install checks the default
+selection again after startup, so a returned tool, command, route, or Python
+module that clashes quarantines its extension. Declarations that need no started
+resource stay in the static plugin list. The
 [Discord extension](discord.md#bot-process) returns its routes, service, and
 transfer adapter this way. The
 [image generation extension](imagegen.md#cancellation-and-recovery) returns the

@@ -25,7 +25,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           }),
         ),
         extension.MigrationPlugin(
-          extension.ScopedDataMigration("owner-data", fn(scope, backup) {
+          extension.DataMigration("owner-data", fn(scope, backup) {
             let ledger = storage.ledger(scope)
             use _ <- result.try(store.read(
               ledger,
@@ -59,7 +59,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       [],
       [
         extension.MigrationPlugin(
-          extension.ScopedDataMigration("sibling-data", fn(scope, backup) {
+          extension.DataMigration("sibling-data", fn(scope, backup) {
             let ledger = storage.ledger(scope)
             store.write(
               ledger,

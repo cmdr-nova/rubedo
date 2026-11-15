@@ -394,7 +394,7 @@ pub fn memory() -> extension.Extension {
         ["transcript"],
         transcript.routes(),
       ),
-      extension.ScopedFoldPlugin(compaction.ScopedFolds(
+      extension.FoldPlugin(compaction.ScopedFolds(
         "snapcompact",
         ["snapcompact"],
         // The archive cut is counted in user messages, which no provider's

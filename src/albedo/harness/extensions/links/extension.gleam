@@ -60,7 +60,7 @@ pub fn extension() -> extension.Extension {
         ),
       ]),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.ScopedManagedPlugin(fn(handle, _, workspace) {
+      extension.ManagedPlugin(fn(handle, _, workspace) {
         Ok(
           extension.Managed(
             ..extension.empty(),

@@ -44,7 +44,7 @@ pub fn extension() -> extension.Extension {
         ["memory"],
         [],
       ),
-      extension.ScopedManagedPlugin(fn(scope, _, workspace) {
+      extension.ManagedPlugin(fn(scope, _, workspace) {
         let store = storage.ledger(scope)
         let own = links.origin(store, workspace)
         use context <- result.try(load(links.group(store, own)))

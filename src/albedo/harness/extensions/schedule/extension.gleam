@@ -41,14 +41,14 @@ pub fn extension() -> extension.Extension {
           ),
         ),
       ]),
-      extension.ScopedGlancePlugin(service.sidebar, service.resource_url),
+      extension.GlancePlugin(service.sidebar, service.resource_url),
       extension.MigrationPlugin(extension.SchemaMigration(revision.apply)),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.CleanPlugin(fn(db, session) {
         storage.forget_session(db, ["schedules"], session)
       }),
-      extension.ScopedSchedulePlugin(due),
-      extension.ScopedManagedPlugin(fn(db, session, _) {
+      extension.SchedulePlugin(due),
+      extension.ManagedPlugin(fn(db, session, _) {
         Ok(
           extension.Managed(..extension.empty(), commands: [
             command(db, session),

@@ -224,11 +224,11 @@ does. See
 
 Choose plugin types from the current `Plugin` definition instead of copying an
 old inventory. Use `ToolPlugin` for static instructions, tools, Python modules,
-and host routes. Use `ScopedManagedPlugin` when a contribution must be prepared
-before use. Use `OwnedManagedPlugin` when allocated resources must survive
-preparation handoff safely. If a route needs only the values on `host.Context`,
-keep the route in `ToolPlugin` and do not add a managed contribution that only
-returns routes.
+and host routes. Use `ManagedPlugin` when a contribution must be prepared before
+use. Use `OwnedManagedPlugin` when allocated resources must survive preparation
+handoff safely. If a route needs only the values on `host.Context`, keep the
+route in `ToolPlugin` and do not add a managed contribution that only returns
+routes.
 
 Keep schema, data migrations, deletion cleanup, and transfer behavior with the
 extension that owns the data. See [migrations](../robot-docs/migrations.md) and

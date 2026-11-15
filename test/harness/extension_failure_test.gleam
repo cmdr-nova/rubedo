@@ -162,11 +162,11 @@ pub fn a_failed_or_crashed_prepare_keeps_the_session_test() -> Nil {
     host([
       plugin_only(
         "sulky",
-        extension.ScopedManagedPlugin(fn(_, _, _) { Error("no server") }),
+        extension.ManagedPlugin(fn(_, _, _) { Error("no server") }),
       ),
       plugin_only(
         "exploding",
-        extension.ScopedManagedPlugin(fn(_, _, _) { panic as "bug" }),
+        extension.ManagedPlugin(fn(_, _, _) { panic as "bug" }),
       ),
       healthy("working"),
     ])
@@ -185,7 +185,7 @@ pub fn a_colliding_extension_loses_only_itself_test() -> Nil {
       healthy("echo"),
       plugin_only(
         "squatter",
-        extension.ScopedManagedPlugin(fn(_, _, _) {
+        extension.ManagedPlugin(fn(_, _, _) {
           Ok(extension.Managed(..extension.empty(), tools: [answering("echo")]))
         }),
       ),
@@ -241,7 +241,7 @@ pub fn a_crashing_observer_leaves_the_session_working_test() -> Nil {
     host([
       plugin_only(
         "exploding",
-        extension.ScopedManagedPlugin(fn(_, _, _) {
+        extension.ManagedPlugin(fn(_, _, _) {
           Ok(
             extension.Managed(..extension.empty(), observe: fn(_, _) {
               panic as "observer bug"
@@ -409,7 +409,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let closed = process.new_subject()
   let managed = fn(name) {
-    extension.ScopedManagedPlugin(fn(_, _, _) {
+    extension.ManagedPlugin(fn(_, _, _) {
       Ok(
         extension.Managed(
           ..extension.empty(),
@@ -447,7 +447,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       [
         extension.ToolPlugin("must disappear", [answering("static")], [], []),
         managed("prepared"),
-        extension.ScopedManagedPlugin(fn(_, _, _) { Error("prepare refused") }),
+        extension.ManagedPlugin(fn(_, _, _) { Error("prepare refused") }),
       ],
       extension.no_initialise,
       tables: [],
@@ -493,7 +493,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
           [],
           [
             extension.ContextPlugin(fn(_) { Error("context refused") }),
-            extension.ScopedManagedPlugin(fn(_, _, _) {
+            extension.ManagedPlugin(fn(_, _, _) {
               process.send(prepared, Nil)
               Ok(extension.empty())
             }),
@@ -523,7 +523,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
       [
         plugin_only(
           "first",
-          extension.ScopedManagedPlugin(fn(_, _, _) {
+          extension.ManagedPlugin(fn(_, _, _) {
             Ok(
               extension.Managed(..extension.empty(), tools: [
                 answering("claimed"),
@@ -542,7 +542,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
               [],
               [],
             ),
-            extension.ScopedManagedPlugin(fn(_, _, _) {
+            extension.ManagedPlugin(fn(_, _, _) {
               Ok(
                 extension.Managed(..extension.empty(), close: fn() {
                   process.send(closed, Nil)
@@ -791,7 +791,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   let flaky =
     plugin_only(
       "flaky",
-      extension.ScopedManagedPlugin(fn(scope, _, _) {
+      extension.ManagedPlugin(fn(scope, _, _) {
         let ledger = storage.ledger(scope)
         let refused =
           store.query(ledger, fn(db) {
@@ -820,7 +820,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   let partner =
     plugin_only(
       "partner",
-      extension.ScopedManagedPlugin(fn(_, _, _) {
+      extension.ManagedPlugin(fn(_, _, _) {
         Ok(
           extension.Managed(
             ..extension.empty(),
@@ -955,7 +955,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
         plugin_only("first", owned_plugin(allocated, adopted, "first")),
         plugin_only(
           "refuser",
-          extension.ScopedManagedPlugin(fn(_, _, _) {
+          extension.ManagedPlugin(fn(_, _, _) {
             Ok(
               extension.Managed(..extension.empty(), adopt: fn() {
                 process.send(adopted, "refuser")
@@ -1116,7 +1116,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
       [],
       [
         client_binding("/shared"),
-        extension.ScopedManagedPlugin(fn(_, _, _) {
+        extension.ManagedPlugin(fn(_, _, _) {
           Ok(
             extension.Managed(
               ..extension.empty(),
@@ -1138,7 +1138,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
       [],
       [
         client_binding("/prepared"),
-        extension.ScopedManagedPlugin(fn(_, _, _) {
+        extension.ManagedPlugin(fn(_, _, _) {
           Ok(
             extension.Managed(..extension.empty(), commands: [
               command.resource("/prepared", "prepared command", []),

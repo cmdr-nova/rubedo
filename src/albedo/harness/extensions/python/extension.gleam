@@ -260,7 +260,7 @@ pub fn extension() -> extension.Extension {
           #("user_shell_output", read_shell_output),
         ],
       ),
-      extension.ScopedManagedPlugin(fn(_, _, workspace) {
+      extension.ManagedPlugin(fn(_, _, workspace) {
         Ok(
           extension.Managed(..extension.empty(), routes: [
             #("session", fn(_, method, args) {

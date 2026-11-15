@@ -23,7 +23,7 @@ pub fn extension() -> extension.Extension {
     "Claude Code compatible command hooks from $ALBEDO_HOME/hooks.json",
     [],
     [
-      extension.ScopedManagedPlugin(fn(_, session, workspace) {
+      extension.ManagedPlugin(fn(_, session, workspace) {
         let config = settings.home() <> "/hooks.json"
         Ok(
           extension.Managed(

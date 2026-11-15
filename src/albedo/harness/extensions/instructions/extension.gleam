@@ -22,7 +22,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     "Autoload AGENTS.md, CLAUDE.md, and Markdown instructions from project and user agent directories, then albedo's built-in ones.",
     [],
     [
-      harness_extension.ScopedManagedPlugin(fn(scope, session, workspace) {
+      harness_extension.ManagedPlugin(fn(scope, session, workspace) {
         use #(context, warnings) <- result.try(
           instruction_files.load_selected(workspace, home(), #(
             storage.ledger(scope),

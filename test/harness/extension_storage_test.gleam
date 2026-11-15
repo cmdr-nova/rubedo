@@ -65,11 +65,11 @@ fn reporting(
           Ok(json.null())
         }),
       ]),
-      extension.ScopedManagedPlugin(fn(scope, _, _) {
+      extension.ManagedPlugin(fn(scope, _, _) {
         report("prepare", scope)
         Ok(extension.empty())
       }),
-      extension.ScopedSchedulePlugin(fn(scope, _) {
+      extension.SchedulePlugin(fn(scope, _) {
         report("schedule", scope)
         Ok([])
       }),

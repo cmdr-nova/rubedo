@@ -57,10 +57,7 @@ pub fn extension() -> harness_extension.Extension {
           ),
         ),
       ]),
-      harness_extension.ScopedGlancePlugin(
-        service.sidebar,
-        service.resource_url,
-      ),
+      harness_extension.GlancePlugin(service.sidebar, service.resource_url),
       harness_extension.ServicePlugin(http_service.json(
         65_536,
         service.dispatch,

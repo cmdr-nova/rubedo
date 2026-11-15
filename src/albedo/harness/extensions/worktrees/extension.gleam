@@ -35,7 +35,7 @@ pub fn extension() -> extension.Extension {
           )
         }),
       ]),
-      extension.ScopedManagedPlugin(fn(db, session, workspace) {
+      extension.ManagedPlugin(fn(db, session, workspace) {
         Ok(case worktree.for_session(storage.ledger(db), session, workspace) {
           Some(wt) ->
             extension.Managed(..extension.empty(), context: context(wt))
