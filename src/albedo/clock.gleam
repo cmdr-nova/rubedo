@@ -5,6 +5,7 @@ import gleam/int
 import gleam/string
 
 type Unit {
+  Microsecond
   Millisecond
   Second
 }
@@ -28,6 +29,11 @@ pub fn system_seconds() -> Int {
 
 pub fn monotonic_ms() -> Int {
   monotonic_time(Millisecond)
+}
+
+/// Elapsed time at microsecond resolution, for measurements.
+pub fn monotonic_us() -> Int {
+  monotonic_time(Microsecond)
 }
 
 /// Codex cache freshness retains its OS-clock source.
