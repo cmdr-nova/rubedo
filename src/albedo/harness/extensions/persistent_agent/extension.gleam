@@ -118,7 +118,7 @@ fn fold() -> settings.Setting(Int) {
     "foldTokens",
     "Fold at",
     "Fold older history into memories when a request reaches this many tokens (or 85% of the window, if lower). Until then every request only appends to the last, so the provider's cache covers it.",
-    250_000,
+    400_000,
     10_000,
     10_000_000,
   )
