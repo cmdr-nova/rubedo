@@ -46,9 +46,6 @@ pub const raw_store_imports: List(String) = [
   "src/albedo/harness/extensions/schedule/migrations/revision.gleam",
   "src/albedo/harness/extensions/schedule/service.gleam",
   "src/albedo/harness/extensions/schedule/transfer.gleam",
-  "src/albedo/harness/extensions/skills/extension.gleam",
-  "src/albedo/harness/extensions/skills/loads.gleam",
-  "src/albedo/harness/extensions/skills/service.gleam",
   "src/albedo/harness/extensions/snapcompact/extension.gleam",
   "src/albedo/harness/extensions/web_search/extension.gleam",
   "src/albedo/harness/extensions/webhooks/ledger.gleam",
@@ -126,8 +123,6 @@ pub const undeclared_tables: List(#(String, String)) = [
     "src/albedo/harness/extensions/schedule/migrations/revision.gleam",
     "schedules",
   ),
-  #("src/albedo/harness/extensions/skills/extension.gleam", "skill_loads"),
-  #("src/albedo/harness/extensions/skills/loads.gleam", "skill_loads"),
   #(
     "src/albedo/harness/extensions/snapcompact/extension.gleam",
     "snapcompact_archive",

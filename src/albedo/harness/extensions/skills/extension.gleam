@@ -15,7 +15,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog
 import gleam/dict
 import gleam/list
@@ -41,26 +41,29 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     ["python", "commands"],
     [
       harness_extension.TransferPlugin(transfer.adapter()),
-      harness_extension.GlancePlugin(service.sidebar, service.resource_url),
+      harness_extension.ScopedGlancePlugin(
+        service.sidebar,
+        service.resource_url,
+      ),
       harness_extension.ServicePlugin(http_service.json(
         65_536,
         service.dispatch,
       )),
       harness_extension.CleanPlugin(fn(db, session) {
-        store.forget_session(db, ["skill_loads"], session)
+        storage.forget_session(db, ["skill_loads"], session)
       }),
-      harness_extension.ManagedPlugin(fn(ledger, session, workspace) {
-        prepare(home, ledger, session, workspace)
+      harness_extension.ScopedManagedPlugin(fn(handle, session, workspace) {
+        prepare(home, handle, session, workspace)
       }),
     ],
-    harness_extension.ledger_initialise(loads.initialise),
-    tables: [],
+    harness_extension.storage_initialise(loads.initialise),
+    tables: loads.tables,
   )
 }
 
 fn prepare(
   home: fn() -> String,
-  ledger: store.Store,
+  handle: storage.Storage,
   session: String,
   workspace: String,
 ) -> Result(harness_extension.Managed, String) {
@@ -72,7 +75,7 @@ fn prepare(
   use preferences <- result.try(
     capabilities.load(settings.home(), case discovered.skills {
       [] -> None
-      _ -> Some(#(ledger, session))
+      _ -> Some(#(storage.ledger(handle), session))
     }),
   )
   use names <- result.try(
@@ -89,7 +92,7 @@ fn prepare(
     }),
   )
   let snapshot = catalog.only(discovered, names)
-  let loaded = fn(load) { record(ledger, session, load) }
+  let loaded = fn(load) { record(handle, session, load) }
   Ok(
     harness_extension.Managed(
       ..harness_extension.empty(),
@@ -112,8 +115,8 @@ fn prepare(
 
 /// A load that cannot be noted still loads: the model and the user get the
 /// skill either way, and only the session's list of loads misses it.
-fn record(ledger: store.Store, session: String, load: catalog.Load) -> Nil {
-  case loads.record(ledger, session, load) {
+fn record(handle: storage.Storage, session: String, load: catalog.Load) -> Nil {
+  case loads.record(handle, session, load) {
     Ok(Nil) | Error(_) -> Nil
   }
 }

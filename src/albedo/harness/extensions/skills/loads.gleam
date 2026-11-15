@@ -3,7 +3,7 @@
 //// load, so a session holds at most a few hundred rows.
 
 import albedo/clock
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog
 import gleam/dynamic/decode
 import gleam/json
@@ -27,20 +27,23 @@ CREATE TABLE IF NOT EXISTS skill_loads (
 ) WITHOUT ROWID;
 "
 
-pub fn initialise(db: store.Store) -> Result(Nil, String) {
-  store.query(db, store.exec(_, schema))
+/// The table skills keeps: each session's loaded skills.
+pub const tables = ["skill_loads"]
+
+pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
+  storage.query(handle, storage.exec(_, schema))
 }
 
 /// Notes one load; loading a skill again counts it and keeps where the
 /// newest load found it.
 pub fn record(
-  db: store.Store,
+  handle: storage.Storage,
   session: String,
   load: catalog.Load,
 ) -> Result(Nil, String) {
   let now = clock.system_seconds()
-  store.write(
-    db,
+  storage.write(
+    handle,
     "INSERT INTO skill_loads(session,name,scope,source,first_at,last_at) VALUES(?,?,?,?,?,?) ON CONFLICT(session,name) DO UPDATE SET count=count+1,scope=excluded.scope,source=excluded.source,last_at=excluded.last_at",
     [
       sqlight.text(session),
@@ -54,9 +57,12 @@ pub fn record(
 }
 
 /// The session's loaded skills in the order it first loaded them.
-pub fn list(db: store.Store, session: String) -> Result(List(Loaded), String) {
-  store.read(
-    db,
+pub fn list(
+  handle: storage.Storage,
+  session: String,
+) -> Result(List(Loaded), String) {
+  storage.read(
+    handle,
     "SELECT name,scope,source,count,first_at,last_at FROM skill_loads WHERE session=? ORDER BY first_at,name LIMIT 256",
     [sqlight.text(session)],
     {
