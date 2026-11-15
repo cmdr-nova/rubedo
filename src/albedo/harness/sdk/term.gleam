@@ -12,5 +12,14 @@ pub fn sort(values: List(a)) -> List(a)
 pub fn unique_sorted(values: List(a)) -> List(a)
 
 /// The JSON decoder's null term. This is distinct from Gleam's Nil on Erlang.
-@external(erlang, "albedo_openai_json", "null")
-pub fn json_null() -> Dynamic
+pub fn json_null() -> Dynamic {
+  coerce(Null)
+}
+
+// Compiles to the atom `null`, which OTP's `json` module reads and writes.
+type JsonNull {
+  Null
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b

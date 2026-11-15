@@ -2,66 +2,104 @@
 //// bookkeeping of `gleam/dynamic/decode`. Each returns `Error(Nil)` for any
 //// shape its decoder equivalent would not take as is, so a caller reads the
 //// common shape here and falls back to that decoder, which owns the verdict.
+////
+//// The parser's objects are Erlang maps with string keys, so a read is one
+//// map lookup and one runtime type test. Its strings are already valid UTF-8.
 
+import albedo/harness/sdk/term
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/option.{type Option}
-
-type Kind {
-  String
-  Int
-  Bool
-  List
-  Object
-}
+import gleam/dynamic/decode
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
 
 /// A parsed event and its `type` string, as
 /// `decode.field("type", decode.string)` reads it.
-@external(erlang, "albedo_openai_json", "event")
-pub fn event(data: String) -> Result(#(String, Dynamic), Nil)
+pub fn event(data: String) -> Result(#(String, Dynamic), Nil) {
+  case json.parse(data, decode.dynamic) {
+    Ok(event) ->
+      case string(event, "type") {
+        Ok(kind) -> Ok(#(kind, event))
+        Error(Nil) -> Error(Nil)
+      }
+    Error(_) -> Error(Nil)
+  }
+}
 
 /// `decode.field(key, decode.string)`.
-@external(erlang, "albedo_openai_json", "string_field")
-pub fn string(object: Dynamic, key: String) -> Result(String, Nil)
+pub fn string(object: Dynamic, key: String) -> Result(String, Nil) {
+  typed(object, key, is_binary)
+}
 
 /// `decode.at(path, decode.string)`.
-@external(erlang, "albedo_openai_json", "string_at")
-pub fn string_at(object: Dynamic, path: List(String)) -> Result(String, Nil)
+pub fn string_at(object: Dynamic, path: List(String)) -> Result(String, Nil) {
+  case path {
+    [] ->
+      case is_binary(object) {
+        True -> Ok(coerce(object))
+        False -> Error(Nil)
+      }
+    [key, ..path] ->
+      case get(object, key) {
+        Ok(value) -> string_at(value, path)
+        Error(Nil) -> Error(Nil)
+      }
+  }
+}
 
 /// `decode.field(key, decode.int)`.
-@external(erlang, "albedo_openai_json", "int_field")
-pub fn int(object: Dynamic, key: String) -> Result(Int, Nil)
+pub fn int(object: Dynamic, key: String) -> Result(Int, Nil) {
+  typed(object, key, is_integer)
+}
 
 /// `decode.optional_field(key, default, decode.int)`.
-@external(erlang, "albedo_openai_json", "int_field_or")
-pub fn int_or(object: Dynamic, key: String, default: Int) -> Result(Int, Nil)
+pub fn int_or(object: Dynamic, key: String, default: Int) -> Result(Int, Nil) {
+  field_or(object, key, is_integer, default)
+}
 
 /// `decode.optional_field(key, None, decode.optional(decode.string))`.
-@external(erlang, "albedo_openai_json", "optional_string_field")
 pub fn optional_string(
   object: Dynamic,
   key: String,
-) -> Result(Option(String), Nil)
+) -> Result(Option(String), Nil) {
+  optional(object, key, is_binary)
+}
 
 /// `decode.optional_field(key, None, decode.optional(decode.int))`.
-@external(erlang, "albedo_openai_json", "optional_int_field")
-pub fn optional_int(object: Dynamic, key: String) -> Result(Option(Int), Nil)
+pub fn optional_int(object: Dynamic, key: String) -> Result(Option(Int), Nil) {
+  optional(object, key, is_integer)
+}
 
 /// The elements of a list field.
-@external(erlang, "albedo_openai_json", "list_field")
-pub fn list(object: Dynamic, key: String) -> Result(List(Dynamic), Nil)
+pub fn list(object: Dynamic, key: String) -> Result(List(Dynamic), Nil) {
+  typed(object, key, is_list)
+}
 
 /// An object field.
-@external(erlang, "albedo_openai_json", "object_field")
-pub fn object(object: Dynamic, key: String) -> Result(Dynamic, Nil)
+pub fn object(object: Dynamic, key: String) -> Result(Dynamic, Nil) {
+  typed(object, key, is_map)
+}
 
 /// Whether a field is absent or null.
-@external(erlang, "albedo_openai_json", "missing")
-pub fn missing(object: Dynamic, key: String) -> Bool
+pub fn missing(object: Dynamic, key: String) -> Bool {
+  case get(object, key) {
+    Ok(value) -> value == term.json_null()
+    Error(Nil) -> True
+  }
+}
 
 /// Whether `object` is an object whose fields outside `keys` are all null
 /// or empty lists.
-@external(erlang, "albedo_openai_json", "empty_except")
-pub fn empty_except(object: Dynamic, keys: List(String)) -> Bool
+pub fn empty_except(object: Dynamic, keys: List(String)) -> Bool {
+  is_map(object)
+  && dict.fold(as_dict(object), True, fn(empty, key, value) {
+    case value == term.json_null() || value == dynamic.list([]) {
+      True -> empty
+      False -> empty && list.contains(keys, key)
+    }
+  })
+}
 
 /// `next()` when `condition` holds, else Error(Nil): a field reader's guard.
 pub fn require(
@@ -75,19 +113,9 @@ pub fn require(
 }
 
 /// Whether `object` is an object without `key`; a null field is present.
-@external(erlang, "albedo_openai_json", "absent")
-pub fn absent(object: Dynamic, key: String) -> Bool
-
-@external(erlang, "albedo_openai_json", "field_or")
-fn field_or(
-  object: Dynamic,
-  key: String,
-  kind: Kind,
-  default: a,
-) -> Result(a, Nil)
-
-@external(erlang, "albedo_openai_json", "present")
-fn present(object: Dynamic, key: String, kind: Kind) -> Result(Option(a), Nil)
+pub fn absent(object: Dynamic, key: String) -> Bool {
+  is_map(object) && !is_map_key(key, object)
+}
 
 /// `decode.optional_field(key, default, decode.string)`.
 pub fn string_or(
@@ -95,7 +123,7 @@ pub fn string_or(
   key: String,
   default: String,
 ) -> Result(String, Nil) {
-  field_or(object, key, String, default)
+  field_or(object, key, is_binary, default)
 }
 
 /// `decode.optional_field(key, default, decode.bool)`.
@@ -104,7 +132,7 @@ pub fn bool_or(
   key: String,
   default: Bool,
 ) -> Result(Bool, Nil) {
-  field_or(object, key, Bool, default)
+  field_or(object, key, is_boolean, default)
 }
 
 /// The elements of a list field, or none when it is absent.
@@ -112,7 +140,7 @@ pub fn list_or_empty(
   object: Dynamic,
   key: String,
 ) -> Result(List(Dynamic), Nil) {
-  field_or(object, key, List, [])
+  field_or(object, key, is_list, [])
 }
 
 /// A string field as an option that is None only when the key is absent:
@@ -121,12 +149,12 @@ pub fn present_string(
   object: Dynamic,
   key: String,
 ) -> Result(Option(String), Nil) {
-  present(object, key, String)
+  present(object, key, is_binary)
 }
 
 /// An int field as an option that is None only when the key is absent.
 pub fn present_int(object: Dynamic, key: String) -> Result(Option(Int), Nil) {
-  present(object, key, Int)
+  present(object, key, is_integer)
 }
 
 /// An object field as an option that is None only when the key is absent.
@@ -134,5 +162,152 @@ pub fn present_object(
   object: Dynamic,
   key: String,
 ) -> Result(Option(Dynamic), Nil) {
-  present(object, key, Object)
+  present(object, key, is_map)
 }
+
+/// Whether a decoded value is empty without decoding or copying its
+/// contents: null and its Erlang aliases, an empty string, list, tuple, or
+/// object.
+pub fn semantically_empty(value: Dynamic) -> Bool {
+  value == term.json_null()
+  || value == dynamic.nil()
+  || value == coerce(Undefined)
+  || value == dynamic.string("")
+  || value == dynamic.list([])
+  || value == coerce(#())
+  || { is_map(value) && map_size(value) == 0 }
+}
+
+/// The object's fields when every key is a string, keeping the original map
+/// and values. Anything else is an empty error.
+pub fn object_fields(
+  value: Dynamic,
+) -> Result(Dict(String, Dynamic), Dict(String, Dynamic)) {
+  let keys = fn() {
+    let map: Dict(Dynamic, Dynamic) = coerce(value)
+    dict.keys(map)
+  }
+  case is_map(value) && list.all(keys(), is_binary) {
+    True -> Ok(coerce(value))
+    False -> Error(dict.new())
+  }
+}
+
+// The decoder's map holds string keys; any other key is never looked up.
+fn get(object: Dynamic, key: String) -> Result(Dynamic, Nil) {
+  case is_map(object) {
+    True -> dict.get(as_dict(object), key)
+    False -> Error(Nil)
+  }
+}
+
+fn typed(
+  object: Dynamic,
+  key: String,
+  is_kind: fn(Dynamic) -> Bool,
+) -> Result(a, Nil) {
+  case get(object, key) {
+    Ok(value) ->
+      case is_kind(value) {
+        True -> Ok(coerce(value))
+        False -> Error(Nil)
+      }
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+// A field of a kind, or `default` when the object has no such key; null is a
+// value of no kind.
+fn field_or(
+  object: Dynamic,
+  key: String,
+  is_kind: fn(Dynamic) -> Bool,
+  default: a,
+) -> Result(a, Nil) {
+  case is_map(object) {
+    False -> Error(Nil)
+    True ->
+      case dict.get(as_dict(object), key) {
+        Error(Nil) -> Ok(default)
+        Ok(value) ->
+          case is_kind(value) {
+            True -> Ok(coerce(value))
+            False -> Error(Nil)
+          }
+      }
+  }
+}
+
+// A field of a kind as an option: None when the object has no such key.
+fn present(
+  object: Dynamic,
+  key: String,
+  is_kind: fn(Dynamic) -> Bool,
+) -> Result(Option(a), Nil) {
+  case is_map(object) {
+    False -> Error(Nil)
+    True ->
+      case dict.get(as_dict(object), key) {
+        Error(Nil) -> Ok(None)
+        Ok(value) ->
+          case is_kind(value) {
+            True -> Ok(Some(coerce(value)))
+            False -> Error(Nil)
+          }
+      }
+  }
+}
+
+// An absent or null field is None.
+fn optional(
+  object: Dynamic,
+  key: String,
+  is_kind: fn(Dynamic) -> Bool,
+) -> Result(Option(a), Nil) {
+  case is_map(object) {
+    False -> Error(Nil)
+    True ->
+      case dict.get(as_dict(object), key) {
+        Error(Nil) -> Ok(None)
+        Ok(value) ->
+          case value == term.json_null(), is_kind(value) {
+            True, _ -> Ok(None)
+            False, True -> Ok(Some(coerce(value)))
+            False, False -> Error(Nil)
+          }
+      }
+  }
+}
+
+// Erlang's `undefined`, which some foreign values use for null.
+type Undefined {
+  Undefined
+}
+
+fn as_dict(object: Dynamic) -> Dict(String, Dynamic) {
+  coerce(object)
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
+
+@external(erlang, "erlang", "is_binary")
+fn is_binary(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_integer")
+fn is_integer(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_boolean")
+fn is_boolean(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_list")
+fn is_list(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_map")
+fn is_map(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_map_key")
+fn is_map_key(key: String, map: Dynamic) -> Bool
+
+@external(erlang, "erlang", "map_size")
+fn map_size(map: Dynamic) -> Int

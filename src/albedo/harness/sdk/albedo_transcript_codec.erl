@@ -40,9 +40,9 @@ unpack(Bytes, Read) ->
         {1, {replay, {replay_item, responses, #{<<"type">> := Type} = Value}}} when
             is_binary(Type)
         ->
-            {ok, {replay, albedo_openai_json:replay_item(responses, Value)}};
+            {ok, {replay, 'albedo@openai_api@types':replay_item(responses, Value)}};
         {1, {replay, {replay_item, chat_completions, #{<<"role">> := <<"assistant">>} = Value}}} ->
-            {ok, {replay, albedo_openai_json:replay_item(chat_completions, Value)}};
+            {ok, {replay, 'albedo@openai_api@types':replay_item(chat_completions, Value)}};
         %% An image fit reads as its note everywhere but the history fold.
         {1, {image_fit, {user, Text}, Source, _}} when is_binary(Text), is_binary(Source) ->
             {ok, {user, Text}};

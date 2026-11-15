@@ -361,9 +361,26 @@ pub fn replay_decoder(protocol: Protocol) -> decode.Decoder(ReplayItem) {
 }
 
 /// A replay item for `value`, which it re-reads from its own JSON so that
-/// unescaped strings share those bytes instead of holding a second copy.
-@external(erlang, "albedo_openai_json", "replay_item")
-fn replay_item(protocol: Protocol, value: Dynamic) -> ReplayItem
+/// unescaped strings share those bytes instead of holding a second copy:
+/// OTP's `json:decode` returns unescaped strings as sub-binaries of its input.
+pub fn replay_item(protocol: Protocol, value: Dynamic) -> ReplayItem {
+  let json = iolist_to_string(json_encode(value))
+  ReplayItem(protocol, json_decode(json), json)
+}
+
+/// The item's decoded object.
+pub fn replay_value(item: ReplayItem) -> Dynamic {
+  item.value
+}
+
+@external(erlang, "json", "encode")
+fn json_encode(value: Dynamic) -> Json
+
+@external(erlang, "json", "decode")
+fn json_decode(json: String) -> Dynamic
+
+@external(erlang, "erlang", "iolist_to_binary")
+fn iolist_to_string(json: Json) -> String
 
 pub fn replay_json(item: ReplayItem) -> Json {
   preencoded(item.json)
@@ -376,8 +393,20 @@ pub fn replay_has(item: ReplayItem, field: String) -> Bool {
 
 /// The item's JSON with `field` added first, which the item must lack. The
 /// stored JSON is spliced in, not copied.
-@external(erlang, "albedo_openai_json", "prepend_field")
-pub fn replay_json_with(item: ReplayItem, field: String, value: Json) -> Json
+pub fn replay_json_with(item: ReplayItem, field: String, value: Json) -> Json {
+  case item.json {
+    "{" <> rest ->
+      iodata([
+        raw("{"),
+        json.string(field),
+        raw(":"),
+        value,
+        raw(","),
+        raw(rest),
+      ])
+    _ -> panic as "a replay item's JSON is an object"
+  }
+}
 
 /// The size of the item's JSON in bytes.
 pub fn replay_bytes(item: ReplayItem) -> Int {
@@ -398,12 +427,77 @@ pub fn inspect_item(
 
 /// A decoded JSON value re-encoded, unchanged, for the adapters that decode
 /// with `decode.dynamic` and must emit exactly what they read.
-@external(erlang, "albedo_openai_json", "encode")
-pub fn encode_value(value: Dynamic) -> Json
+pub fn encode_value(value: Dynamic) -> Json {
+  json_encode(value)
+}
 
 /// A base64 image payload as a JSON string; a stored payload reads lazily.
-@external(erlang, "albedo_openai_json", "base64_string")
-pub fn base64_string(data: ImageData) -> Json
+pub fn base64_string(data: ImageData) -> Json {
+  case data {
+    StoredData(size:, read:, ..) ->
+      iodata([raw("\""), stored_payload(size, read), raw("\"")])
+    InlineData(data) -> json.string(data)
+  }
+}
+
+/// A `data:` URL as a JSON string without concatenating the payload first.
+/// The base64 alphabet needs no JSON escaping, so clean data is emitted as
+/// is. A stored payload is always clean (see `stored_image`) and reads lazily.
+pub fn data_url(mime_type: String, data: ImageData) -> Json {
+  let prefix = raw("\"data:" <> mime_type <> ";base64,")
+  case data {
+    StoredData(size:, read:, ..) ->
+      iodata([prefix, stored_payload(size, read), raw("\"")])
+    InlineData(data) ->
+      case base64_clean(bit_array.from_string(data)) {
+        True -> iodata([prefix, raw(data), raw("\"")])
+        False -> json.string("data:" <> mime_type <> ";base64," <> data)
+      }
+  }
+}
+
+fn base64_clean(data: BitArray) -> Bool {
+  case data {
+    <<byte, rest:bytes>>
+      if byte >= 0x41
+      && byte <= 0x5A
+      || byte >= 0x61
+      && byte <= 0x7A
+      || byte >= 0x30
+      && byte <= 0x39
+      || byte == 0x2B
+      || byte == 0x2F
+      || byte == 0x3D
+    -> base64_clean(rest)
+    <<>> -> True
+    _ -> False
+  }
+}
+
+/// A body placeholder the streaming transport replaces with the payload
+/// `read` returns while it writes the request, so at most one image payload
+/// is held at a time. It compiles to `{albedo_image, Size, Read}`, the shape
+/// `albedo_openai_transport.erl` walks. Nothing else may serialize a body
+/// that holds one.
+type BodyPart {
+  AlbedoImage(size: Int, read: fn() -> Result(String, Nil))
+}
+
+fn stored_payload(size: Int, read: fn() -> Result(String, Nil)) -> Json {
+  coerce(AlbedoImage(size, read))
+}
+
+// Encoded JSON is iodata on Erlang, so text and JSON pieces join as a list.
+fn iodata(parts: List(Json)) -> Json {
+  coerce(parts)
+}
+
+fn raw(text: String) -> Json {
+  coerce(text)
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
 
 pub type ToolCall {
   ToolCall(id: String, name: String, arguments: String)

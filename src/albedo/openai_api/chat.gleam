@@ -1,3 +1,4 @@
+import albedo/harness/sdk/term
 import albedo/openai_api/cost
 import albedo/openai_api/fields
 import albedo/openai_api/reasoning
@@ -250,10 +251,11 @@ fn delta_decoder() -> decode.Decoder(Delta) {
   }
 }
 
-@external(erlang, "albedo_openai_json", "object_fields")
 fn object_fields(
   value: dynamic.Dynamic,
-) -> Result(Dict(String, dynamic.Dynamic), Dict(String, dynamic.Dynamic))
+) -> Result(Dict(String, dynamic.Dynamic), Dict(String, dynamic.Dynamic)) {
+  fields.object_fields(value)
+}
 
 fn non_empty_string() -> decode.Decoder(Option(String)) {
   decode.optional(decode.string) |> decode.map(non_empty)
@@ -295,7 +297,7 @@ fn unsupported_field(fields: Dict(String, dynamic.Dynamic)) -> Option(String) {
     case
       list.contains(replay.portable_fields, entry.0)
       || list.contains(opaque_delta_fields, entry.0)
-      || semantically_empty(entry.1)
+      || fields.semantically_empty(entry.1)
     {
       True -> Error(Nil)
       False -> Ok(entry.0)
@@ -303,9 +305,6 @@ fn unsupported_field(fields: Dict(String, dynamic.Dynamic)) -> Option(String) {
   })
   |> option.from_result
 }
-
-@external(erlang, "albedo_openai_json", "semantically_empty")
-fn semantically_empty(value: dynamic.Dynamic) -> Bool
 
 fn apply_chunk(
   state: State,
@@ -637,5 +636,6 @@ fn tool_dynamic(call: types.ToolCall) -> dynamic.Dynamic {
   ])
 }
 
-@external(erlang, "albedo_openai_json", "null")
-fn json_null() -> dynamic.Dynamic
+fn json_null() -> dynamic.Dynamic {
+  term.json_null()
+}

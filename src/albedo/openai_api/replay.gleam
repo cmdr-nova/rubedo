@@ -1,5 +1,6 @@
 //// Assistant replay messages, tool calls, and provider detail blocks.
 
+import albedo/openai_api/degenerate
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -119,9 +120,11 @@ pub fn message_decoder(
 
 /// Whether a python cell's source shows token-stream corruption: null bytes,
 /// repeated-line collapse, or newline-escape prefixes.
-@external(erlang, "albedo_openai_json", "degenerate_python_source")
-pub fn degenerate_python_source(code: String) -> Bool
+pub fn degenerate_python_source(code: String) -> Bool {
+  degenerate.python_source(code)
+}
 
 /// `item` with any degenerate python tool call source replaced by a short marker.
-@external(erlang, "albedo_openai_json", "elide_degenerate_item")
-pub fn elide_degenerate_item(item: types.ReplayItem) -> types.ReplayItem
+pub fn elide_degenerate_item(item: types.ReplayItem) -> types.ReplayItem {
+  degenerate.elide_item(item)
+}
