@@ -21,7 +21,6 @@ pub const raw_store_imports: List(String) = [
   "src/albedo/harness/extensions/discord/rpc.gleam",
   "src/albedo/harness/extensions/discord/service.gleam",
   "src/albedo/harness/extensions/discord/transfer.gleam",
-  "src/albedo/harness/extensions/imagegen/extension.gleam",
   "src/albedo/harness/extensions/mail/extension.gleam",
   "src/albedo/harness/extensions/models/extension.gleam",
   "src/albedo/harness/extensions/paperclips/ledger.gleam",
@@ -43,7 +42,6 @@ pub const raw_store_imports: List(String) = [
   "src/albedo/harness/extensions/webhooks/ledger.gleam",
   "src/albedo/harness/extensions/webhooks/rpc.gleam",
   "src/albedo/harness/extensions/webhooks/transfer.gleam",
-  "src/albedo/harness/extensions/worktrees/extension.gleam",
 ]
 
 /// `#(module path, table)`: tables a module's SQL names that its
@@ -75,7 +73,6 @@ pub const undeclared_tables: List(#(String, String)) = [
   #("src/albedo/harness/extensions/discord/ledger.gleam", "sessions"),
   #("src/albedo/harness/extensions/discord/refs.gleam", "discord_channel_refs"),
   #("src/albedo/harness/extensions/discord/refs.gleam", "discord_message_refs"),
-  #("src/albedo/harness/extensions/imagegen/extension.gleam", "transcript"),
   #("src/albedo/harness/extensions/paperclips/ledger.gleam", "paperclips"),
   #("src/albedo/harness/extensions/paperclips/ledger.gleam", "session_family"),
   #("src/albedo/harness/extensions/paperclips/ledger.gleam", "sessions"),
@@ -114,6 +111,4 @@ pub const undeclared_tables: List(#(String, String)) = [
     "src/albedo/harness/extensions/webhooks/ledger.gleam",
     "webhook_permissions",
   ),
-  #("src/albedo/harness/extensions/worktrees/extension.gleam", "session_family"),
-  #("src/albedo/harness/extensions/worktrees/extension.gleam", "sessions"),
 ]

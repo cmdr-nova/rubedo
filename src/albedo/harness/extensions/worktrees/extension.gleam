@@ -5,7 +5,7 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/worktree
 import gleam/dynamic/decode
 import gleam/json
@@ -25,7 +25,7 @@ pub fn extension() -> extension.Extension {
       extension.ToolPlugin(instructions, [], ["worktrees"], [
         #("worktrees", fn(context: host.Context, method, args) {
           handle(
-            context.store,
+            context.storage,
             context.worktrees,
             context.followers,
             context.session,
@@ -34,8 +34,8 @@ pub fn extension() -> extension.Extension {
           )
         }),
       ]),
-      extension.ManagedPlugin(fn(db, session, workspace) {
-        Ok(case worktree.for_session(db, session, workspace) {
+      extension.ScopedManagedPlugin(fn(db, session, workspace) {
+        Ok(case worktree.for_session(storage.ledger(db), session, workspace) {
           Some(wt) ->
             extension.Managed(..extension.empty(), context: context(wt))
           None -> extension.empty()
@@ -45,9 +45,13 @@ pub fn extension() -> extension.Extension {
     ],
     extension.ledger_initialise(worktree.initialise),
     tables: [],
-    reads: [],
+    reads:,
   )
 }
+
+/// The core tables this extension's SQL reads: a session's workspace, and
+/// the names of the sessions that own worktrees.
+pub const reads = ["sessions", "session_family"]
 
 const instructions =
   "await worktrees.create(name=None, revision=None, branch=None, kind=None, cwd=None) makes an isolated checkout of the repository enclosing cwd (default: your workspace) under ~/.albedo/wt/<repo-slug>/<name> with whichever version-control extension (jj, git, ...) owns the repository (kind=\"git\" or \"jj\" picks one when both do; jj wins by default), and returns a Worktree; without a name one is chosen. await worktrees.get(target, cwd=None) returns the Worktree for an id, name, or path (a Worktree is accepted too). await worktrees.list(query=\"\", repo=None, kind=None, session=None, all=False) returns a list of Worktrees and await worktrees.query(...) takes the same filters and returns a record with worktrees and count; query matches case-insensitively against id, name, path, workspace, repo, kind, revision, branch, and the owning session's name or id, `repo` is a repository path (or a substring of one), `kind` is \"jj\", \"git\", ..., `session` is \"self\", \"parent\", a name, a session id, or an agent handle and keeps the worktrees that session works in, and all=True looks across every repository instead of just yours. await worktrees.remove(target, force=False, cwd=None) deletes a worktree and returns True; it refuses while a session in it is mid-turn unless force=True. A Worktree has id, name, path, workspace (the directory inside it that matches your subdirectory), repo, origin, kind, revision, branch, session, exists, and await wt.remove(force=False). Pass one to agents.self.spawn(..., worktree=wt) or agents.start(..., worktree=wt), or worktree=True to make a fresh one for the agent, and its kernel runs there; worktrees are never deleted automatically, closing the agent keeps them, so remove them yourself when merged or abandoned. WorktreeError is raised when a call fails, such as when no enabled extension recognises the repository."
@@ -67,7 +71,7 @@ fn context(wt: worktree.Worktree) -> String {
 }
 
 fn handle(
-  db: store.Store,
+  db: storage.Storage,
   providers: List(worktree.Provider),
   followers: List(follow.Follower),
   session: String,
@@ -85,7 +89,7 @@ fn handle(
 }
 
 fn dispatch(
-  db: store.Store,
+  db: storage.Storage,
   providers: List(worktree.Provider),
   followers: List(follow.Follower),
   session: String,
@@ -109,7 +113,7 @@ fn dispatch(
       use origin <- result.try(effective_cwd(db, session, cwd))
       use chosen <- result.try(select_providers(providers, kind))
       worktree.create(
-        db,
+        storage.ledger(db),
         chosen,
         origin,
         name,
@@ -131,7 +135,7 @@ fn dispatch(
         "worktrees.get takes a target string and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.get(db, providers, origin, target)
+      worktree.get(storage.ledger(db), providers, origin, target)
       |> result.map(worktree.to_json)
     }
     "worktrees.list" -> {
@@ -147,7 +151,13 @@ fn dispatch(
         "worktrees.list takes optional cwd, repo, all, and to",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      use found <- result.try(worktree.list(db, providers, origin, repo, all))
+      use found <- result.try(worktree.list(
+        storage.ledger(db),
+        providers,
+        origin,
+        repo,
+        all,
+      ))
       use kept <- result.map(of_session(db, session, to, found))
       listed(db, kept)
     }
@@ -163,7 +173,14 @@ fn dispatch(
         "worktrees.remove takes a target string, an optional force bool, and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.remove(db, providers, followers, origin, target, force)
+      worktree.remove(
+        storage.ledger(db),
+        providers,
+        followers,
+        origin,
+        target,
+        force,
+      )
       |> result.map(json.bool)
     }
     _ -> Error("unknown host operation")
@@ -197,7 +214,7 @@ fn optional(
 }
 
 fn effective_cwd(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   cwd: Option(String),
 ) -> Result(String, String) {
@@ -212,8 +229,8 @@ fn effective_cwd(
   }
 }
 
-fn session_cwd(db: store.Store, session: String) -> Result(String, String) {
-  use rows <- result.try(store.read(
+fn session_cwd(db: storage.Storage, session: String) -> Result(String, String) {
+  use rows <- result.try(storage.read(
     db,
     "SELECT COALESCE(desired_workspace, cwd) FROM sessions WHERE id=?",
     [sqlight.text(session)],
@@ -223,7 +240,7 @@ fn session_cwd(db: store.Store, session: String) -> Result(String, String) {
 }
 
 fn of_session(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   to: Option(String),
   found: List(worktree.Worktree),
@@ -233,7 +250,7 @@ fn of_session(
       use id <- result.try(case target {
         "self" -> Ok(session)
         _ ->
-          family.resolve(db, session, target)
+          family.resolve(storage.ledger(db), session, target)
           |> result.map(fn(address) { address.session })
       })
       use cwd <- result.map(session_cwd(db, id))
@@ -248,13 +265,13 @@ fn of_session(
   }
 }
 
-fn listed(db: store.Store, found: List(worktree.Worktree)) -> json.Json {
+fn listed(db: storage.Storage, found: List(worktree.Worktree)) -> json.Json {
   let ids =
     list.filter_map(found, fn(wt) { option.to_result(wt.session, Nil) })
     |> list.unique
   let marks = list.map(ids, fn(_) { "?" }) |> string.join(",")
   let owners =
-    store.read(
+    storage.read(
       db,
       "SELECT s.id, COALESCE(f.name, NULLIF(s.name, ''), s.title), s.cwd FROM sessions s LEFT JOIN session_family f ON f.session = s.id WHERE s.id IN ("
         <> marks

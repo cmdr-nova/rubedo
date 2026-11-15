@@ -11,7 +11,7 @@ import albedo/harness/sdk/image
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/images
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bool
@@ -51,9 +51,13 @@ pub fn extension() -> extension.Extension {
     ],
     extension.no_initialise,
     tables: [],
-    reads: [],
+    reads:,
   )
 }
+
+/// The core tables imagegen's SQL reads: it pages a session's transcript
+/// rows to find their images.
+pub const reads = ["transcript"]
 
 /// One admission serves the daemon's store. Each prepared composition leases
 /// its session, so a call outlives a reload that keeps image generation, and
@@ -61,12 +65,12 @@ pub fn extension() -> extension.Extension {
 /// stops its calls.
 fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   use started <- result.try(
-    calls.start(store.owner(host.ledger))
+    calls.start(storage.owner(host.storage))
     |> result.replace_error("image generation admission did not start"),
   )
   let calls.Started(admission:, stop:) = started
   use _ <- result.map(
-    store.stop_before_close(host.ledger, stop)
+    storage.stop_before_close(host.storage, stop)
     |> result.map_error(fn(reason) {
       stop()
       "image generation admission shutdown registration failed: " <> reason
@@ -202,8 +206,8 @@ fn rows(
   after: Int,
   limit: Int,
 ) -> Result(List(transcript.SourcedEntry), String) {
-  use seqs <- result.try(store.read(
-    context.store,
+  use seqs <- result.try(storage.read(
+    context.storage,
     "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY seq LIMIT ?",
     [sqlight.text(context.session), sqlight.int(after), sqlight.int(limit)],
     decode.field(0, decode.int, decode.success),
@@ -212,7 +216,7 @@ fn rows(
     Error(_) -> Ok([])
     Ok(upper) ->
       conversation.fold_sources(
-        context.store,
+        storage.ledger(context.storage),
         transcript.Snapshot(context.session, upper, 0),
         after + 1,
         upper,
@@ -323,7 +327,7 @@ fn resolve_reference(
       )
       let #(mime, _, _, _) = types.image_meta(selected)
       use bytes <- result.try(
-        images.bytes(context.store, selected)
+        images.bytes(storage.ledger(context.storage), selected)
         |> result.replace_error("transcript image payload unavailable"),
       )
       Ok(#(mime, digest.base64(bytes)))
@@ -372,7 +376,10 @@ fn generate(
   use refs <- result.try(
     list.try_map(request.references, resolve_reference(context, _)),
   )
-  use session <- result.try(conversation.get(context.store, context.session))
+  use session <- result.try(conversation.get(
+    storage.ledger(context.storage),
+    context.session,
+  ))
   use output <- result.try(
     provider.generate(imagegen.Request(
       request.prompt,
