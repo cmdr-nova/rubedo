@@ -13,10 +13,12 @@
 //// A call of an SDK function that grants a capability's authority to a
 //// caller holding only a store counts as a read too.
 ////
-//// The capability names, the field mapping, and the function mapping are
-//// read from `sdk/capability`'s source (`table`), so the lint and the host
-//// gate share one table.
+//// The capability names, the field mapping, the function mapping, the
+//// context types, and the SDK's callback and route positions are read from
+//// the SDK's source (`albedo_lint/capability_table`), so the lint and the
+//// host gate share one table.
 
+import albedo_lint/capability_table.{type Table}
 import glance
 import gleam/dict.{type Dict}
 import gleam/list
@@ -34,139 +36,8 @@ pub type Read {
   )
 }
 
-/// What `sdk/capability` declares: its constructors, the context fields
-/// that carry each (`fields`), and the SDK functions that grant one
-/// (`functions`, keyed by module path and function name).
-pub type Table {
-  Table(
-    names: List(String),
-    fields: List(#(String, String, String)),
-    functions: List(#(String, String, String)),
-  )
-}
-
-/// Where `sdk/capability` lives under the project.
-pub const source = "src/albedo/harness/sdk/capability.gleam"
-
-/// The table `sdk/capability`'s source declares: the `Capability` type's
-/// constructors and the `fields` and `functions` constants.
-pub fn table(module: glance.Module) -> Table {
-  let names =
-    list.flat_map(module.custom_types, fn(definition) {
-      case definition.definition.name {
-        "Capability" ->
-          list.map(definition.definition.variants, fn(variant) { variant.name })
-        _ -> []
-      }
-    })
-  Table(
-    names:,
-    fields: triples(module, "fields"),
-    functions: triples(module, "functions"),
-  )
-}
-
-fn triples(
-  module: glance.Module,
-  constant: String,
-) -> List(#(String, String, String)) {
-  list.flat_map(module.constants, fn(definition) {
-    case definition.definition {
-      glance.Constant(name:, value: glance.List(_, elements, _), ..)
-        if name == constant
-      ->
-        list.filter_map(elements, fn(element) {
-          case element {
-            glance.Tuple(
-              _,
-              [glance.String(_, first), glance.String(_, second), capability],
-            ) ->
-              constructor(capability)
-              |> result.map(fn(capability) { #(first, second, capability) })
-            _ -> Error(Nil)
-          }
-        })
-      _ -> []
-    }
-  })
-}
-
-fn constructor(expression: glance.Expression) -> Result(String, Nil) {
-  case expression {
-    glance.Variable(_, name) -> Ok(name)
-    glance.FieldAccess(_, glance.Variable(..), name) -> Ok(name)
-    _ -> Error(Nil)
-  }
-}
-
-/// The context types: the module that defines each, the type's name (also
-/// its constructor's), and the name used in messages.
-const contexts = [
-  #("albedo/harness/sdk/host", "Context", "host.Context"),
-  #("albedo/harness/sdk/extension", "Daemon", "extension.Daemon"),
-  #("albedo/harness/sdk/extension", "Preparation", "extension.Preparation"),
-  #("albedo/harness/sdk/extension", "Startup", "extension.Startup"),
-  #("albedo/harness/sdk/extension", "Setup", "extension.Setup"),
-  #("albedo/transfer", "BindingsContext", "transfer.BindingsContext"),
-]
-
-/// Anonymous functions the SDK calls with a context: the module and name of
-/// the constructor or function they are passed to, the argument's position
-/// and label, and the context its first parameter receives.
-const callbacks = [
-  #("albedo/harness/sdk/extension", "Service", 1, "handle", "extension.Daemon"),
-  #("albedo/harness/sdk/service", "json", 1, "handle", "extension.Daemon"),
-  #(
-    "albedo/harness/sdk/extension",
-    "StartupPlugin",
-    0,
-    "start",
-    "extension.Startup",
-  ),
-  #(
-    "albedo/harness/sdk/extension",
-    "OwnedManagedPlugin",
-    0,
-    "prepare",
-    "extension.Preparation",
-  ),
-  #(
-    "albedo/harness/sdk/extension",
-    "StartedOwnedManaged",
-    0,
-    "prepare",
-    "extension.Preparation",
-  ),
-  #(
-    "albedo/harness/sdk/extension",
-    "Extension",
-    4,
-    "initialise",
-    "extension.Setup",
-  ),
-  #("albedo/transfer", "Adapter", -1, "bindings", "transfer.BindingsContext"),
-]
-
-/// Arguments that hold a list of host routes: the module and name of the
-/// constructor, the argument's position, and its label.
-const route_lists = [
-  #("albedo/harness/sdk/extension", "ToolPlugin", 3, "routes"),
-  #("albedo/harness/sdk/extension", "StartedTool", 3, "routes"),
-  #("albedo/harness/sdk/extension", "Managed", -1, "routes"),
-]
-
-/// What a module's imported names refer to.
-pub type Names {
-  Names(
-    /// Module aliases to module paths.
-    modules: Dict(String, String),
-    /// Unqualified type and value imports to their module and name.
-    unqualified: Dict(String, #(String, String)),
-  )
-}
-
 type Scope {
-  Scope(table: Table, names: Names)
+  Scope(table: Table, names: capability_table.Names)
 }
 
 /// Variables known to hold a context, to the context's message name.
@@ -183,7 +54,7 @@ pub fn function_reads_in(
   module: glance.Module,
   table: Table,
 ) -> List(#(String, List(Read))) {
-  let scope = Scope(table, names(module))
+  let scope = Scope(table, capability_table.names(module))
   list.map(module.functions, fn(definition) {
     let function = definition.definition
     let env =
@@ -191,27 +62,40 @@ pub fn function_reads_in(
         bind_name(env, parameter.name, annotated(scope, parameter.type_))
       })
     let env = case returns_routes(scope, function.return) {
-      True -> dict.insert(env, route_marker, "")
-      False -> env
+      Some(context) -> dict.insert(env, route_marker, context)
+      None -> env
     }
     #(function.name, statements(scope, env, function.body))
   })
 }
 
-/// An `Env` key, never a variable name, present while the walk is in a
-/// position that holds host routes.
+/// An `Env` key, never a variable name, bound to the context a route's
+/// handler receives while the walk is in a position that holds host
+/// routes.
 const route_marker = "$routes"
 
-/// Whether a function is annotated to return `host.Route` or
-/// `List(host.Route)`.
-fn returns_routes(scope: Scope, annotation: Option(glance.Type)) -> Bool {
+/// The context a route's handler receives, when a function is annotated to
+/// return an SDK route alias such as `host.Route`, or a list of one.
+fn returns_routes(
+  scope: Scope,
+  annotation: Option(glance.Type),
+) -> Option(String) {
   case annotation {
     Some(glance.NamedType(name: "List", module: None, parameters: [inner], ..)) ->
       returns_routes(scope, Some(inner))
-    Some(glance.NamedType(name: "Route", module:, ..)) ->
-      resolve(scope, module, "Route")
-      == Ok(#("albedo/harness/sdk/host", "Route"))
-    _ -> False
+    Some(glance.NamedType(name:, module:, ..)) ->
+      case resolve(scope, module, name) {
+        Ok(#(path, name)) ->
+          list.find_map(scope.table.routes, fn(entry) {
+            case entry.0 == path && entry.1 == name {
+              True -> Ok(entry.2)
+              False -> Error(Nil)
+            }
+          })
+          |> option.from_result
+        Error(Nil) -> None
+      }
+    _ -> None
   }
 }
 
@@ -229,56 +113,12 @@ pub fn capability_of(
   })
 }
 
-/// The module aliases and unqualified imports `module` declares.
-pub fn names(module: glance.Module) -> Names {
-  list.fold(module.imports, Names(dict.new(), dict.new()), fn(names, item) {
-    let imported = item.definition
-    let alias = case imported.alias {
-      Some(glance.Named(alias)) -> Ok(alias)
-      Some(glance.Discarded(_)) -> Error(Nil)
-      None ->
-        string.split(imported.module, "/")
-        |> list.last
-    }
-    let modules = case alias {
-      Ok(alias) -> dict.insert(names.modules, alias, imported.module)
-      Error(Nil) -> names.modules
-    }
-    let unqualified =
-      list.fold(
-        list.append(imported.unqualified_types, imported.unqualified_values),
-        names.unqualified,
-        fn(unqualified, name) {
-          dict.insert(unqualified, option.unwrap(name.alias, name.name), #(
-            imported.module,
-            name.name,
-          ))
-        },
-      )
-    Names(modules:, unqualified:)
-  })
-}
-
-/// The module and name a possibly qualified imported reference resolves
-/// to.
-pub fn lookup(
-  names: Names,
-  qualifier: Option(String),
-  name: String,
-) -> Result(#(String, String), Nil) {
-  case qualifier {
-    Some(alias) ->
-      dict.get(names.modules, alias) |> result.map(fn(path) { #(path, name) })
-    None -> dict.get(names.unqualified, name)
-  }
-}
-
 fn resolve(
   scope: Scope,
   qualifier: Option(String),
   name: String,
 ) -> Result(#(String, String), Nil) {
-  lookup(scope.names, qualifier, name)
+  capability_table.lookup(scope.names, qualifier, name)
 }
 
 /// The context a type or constructor names.
@@ -289,7 +129,7 @@ fn context_named(
 ) -> Option(String) {
   case resolve(scope, qualifier, name) {
     Ok(#(path, name)) ->
-      list.find_map(contexts, fn(entry) {
+      list.find_map(scope.table.contexts, fn(entry) {
         case entry.0 == path && entry.1 == name {
           True -> Ok(entry.2)
           False -> Error(Nil)
@@ -527,10 +367,12 @@ fn expression_reads(
     glance.Tuple(_, [glance.String(..), glance.Fn(..) as handler]) ->
       // A host route, `#(namespace, fn(context, method, arguments))`, where
       // a route list belongs.
-      case dict.has_key(env, route_marker) {
-        True -> function_reads(scope, env, handler, route(handler))
-        False -> function_reads(scope, env, handler, None)
-      }
+      function_reads(
+        scope,
+        env,
+        handler,
+        dict.get(env, route_marker) |> option.from_result,
+      )
     glance.Tuple(_, elements) -> list.flat_map(elements, walk)
     glance.List(_, elements, rest) ->
       list.append(
@@ -642,13 +484,26 @@ fn granting(
   }
 }
 
-/// The context a route handler's first parameter receives, when it takes
-/// three.
-fn route(handler: glance.Expression) -> Option(String) {
-  case handler {
-    glance.Fn(arguments: [_, _, _], ..) -> Some("host.Context")
-    _ -> None
-  }
+/// The context an SDK argument entry of `entries` gives the argument at
+/// `position` or with `label` of a call to `resolved`. A labelled argument
+/// matches by label only, and an unlabelled one by position.
+fn argument_context(
+  entries: List(#(String, String, Int, String, String)),
+  resolved: Result(#(String, String), Nil),
+  position: Int,
+  label: Option(String),
+) -> Option(String) {
+  list.find_map(entries, fn(entry) {
+    let at = case label {
+      Some(label) -> entry.3 == label
+      None -> position >= 0 && entry.2 == position
+    }
+    case Ok(#(entry.0, entry.1)) == resolved && at {
+      True -> Ok(entry.4)
+      False -> Error(Nil)
+    }
+  })
+  |> option.from_result
 }
 
 /// Reads in an argument at `position` or with `label` of a call to the
@@ -665,35 +520,18 @@ fn argument_reads(
 ) -> List(Read) {
   let resolved = resolve(scope, qualifier, name)
   let routes =
-    list.any(route_lists, fn(entry) {
-      Ok(#(entry.0, entry.1)) == resolved
-      && { { position >= 0 && entry.2 == position } || Some(entry.3) == label }
-    })
-  case item {
-    glance.List(..) if routes ->
-      expression_reads(scope, dict.insert(env, route_marker, ""), item)
-    glance.Fn(..) -> {
-      let context = case resolved {
-        Ok(#(path, name)) ->
-          list.find_map(callbacks, fn(entry) {
-            case
-              entry.0 == path
-              && entry.1 == name
-              && {
-                { position >= 0 && entry.2 == position }
-                || Some(entry.3) == label
-              }
-            {
-              True -> Ok(entry.4)
-              False -> Error(Nil)
-            }
-          })
-          |> option.from_result
-        Error(Nil) -> None
-      }
-      function_reads(scope, env, item, context)
-    }
-    _ -> expression_reads(scope, env, item)
+    argument_context(scope.table.route_lists, resolved, position, label)
+  case item, routes {
+    glance.List(..), Some(context) ->
+      expression_reads(scope, dict.insert(env, route_marker, context), item)
+    glance.Fn(..), _ ->
+      function_reads(
+        scope,
+        env,
+        item,
+        argument_context(scope.table.callbacks, resolved, position, label),
+      )
+    _, _ -> expression_reads(scope, env, item)
   }
 }
 

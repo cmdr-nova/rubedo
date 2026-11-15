@@ -486,6 +486,8 @@ Set `uses` only in the constructor. A record update such as
 The host gate denies exactly those fields, which
 [`extension_capability_test`](../test/harness/extension_capability_test.gleam)
 checks, and the lint rule reads the constant from source, so the three agree.
+The lint also reads the SDK's constructors from source to learn where the host
+calls extension code with a context.
 
 Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool

@@ -3,7 +3,7 @@
 //// may run it, a declared capability must be read, and only `[]` or a
 //// capability constant may name them.
 
-import albedo_lint/capabilities
+import albedo_lint/capability_table
 import albedo_lint/index
 import albedo_lint/rules/extension_capability
 import argv
@@ -38,13 +38,18 @@ fn build(function: String, name: String, plugins: String, uses: String) {
 pub fn main() {
   let assert [root] = argv.load().arguments
 
-  // The rule reads its table from the real `sdk/capability`, so the lint
-  // and the host gate cannot drift apart. Every capability carries at least
-  // one field or function, and every entry names a capability.
-  let assert Ok(sdk_source) = simplifile.read("../../" <> capabilities.source)
-  write(root, capabilities.source, sdk_source)
-  let assert Ok(sdk_module) = glance.module(sdk_source)
-  let table = capabilities.table(sdk_module)
+  // The rule reads its table from the real SDK, so the lint and the host
+  // gate cannot drift apart. Every capability carries at least one field or
+  // function, and every entry names a capability.
+  let assert Ok(paths) = simplifile.get_files("../../src")
+  let real =
+    list.filter_map(paths, fn(path) {
+      case string.ends_with(path, ".gleam"), simplifile.read(path) {
+        True, Ok(text) -> Ok(#(string.drop_start(path, 6), text))
+        _, _ -> Error(Nil)
+      }
+    })
+  let table = capability_table.load(real)
   let assert 13 = list.length(table.names)
   let entries = list.append(table.fields, table.functions)
   let assert True =
@@ -59,6 +64,63 @@ pub fn main() {
       "sessions",
       "Sessions",
     ))
+
+  // Every context `fields` names resolves to the type that defines it.
+  let assert True =
+    list.sort(list.map(table.contexts, fn(entry) { entry.2 }), string.compare)
+    == list.sort(
+      list.unique(list.map(table.fields, fn(entry) { entry.0 })),
+      string.compare,
+    )
+  // The SDK's constructors and functions say where the host calls extension
+  // code with a context. Each argument whose type passes a context to a
+  // function is a callback or a route list the rule follows, so a new plugin
+  // variant cannot escape it.
+  let assert [] = capability_table.uncovered(real, table)
+  let assert True =
+    list.all(
+      [
+        #("albedo/harness/sdk/extension", "StartupPlugin", "extension.Startup"),
+        #(
+          "albedo/harness/sdk/extension",
+          "OwnedManagedPlugin",
+          "extension.Preparation",
+        ),
+        #(
+          "albedo/harness/sdk/extension",
+          "StartedOwnedManaged",
+          "extension.Preparation",
+        ),
+        #("albedo/harness/sdk/extension", "Service", "extension.Daemon"),
+        #("albedo/harness/sdk/service", "json", "extension.Daemon"),
+        #("albedo/harness/sdk/extension", "Extension", "extension.Setup"),
+        #("albedo/transfer", "Adapter", "transfer.BindingsContext"),
+      ],
+      fn(expected) {
+        list.any(table.callbacks, fn(entry) {
+          #(entry.0, entry.1, entry.4) == expected
+        })
+      },
+    )
+  let assert True =
+    list.all(["ToolPlugin", "StartedTool", "Managed"], fn(name) {
+      list.any(table.route_lists, fn(entry) {
+        entry.0 == "albedo/harness/sdk/extension"
+        && entry.1 == name
+        && entry.4 == "host.Context"
+      })
+    })
+  let assert True =
+    list.contains(table.routes, #(
+      "albedo/harness/sdk/host",
+      "Route",
+      "host.Context",
+    ))
+  // The fixtures import the real SDK.
+  list.each(table.sources, fn(path) {
+    let assert Ok(text) = list.key_find(real, path)
+    write(root, path, text)
+  })
   let assert True = index.build(root).capabilities == table
 
   // An SDK function that grants a capability to a caller holding only a

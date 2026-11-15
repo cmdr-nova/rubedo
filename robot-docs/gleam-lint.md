@@ -169,30 +169,44 @@ but never accepts a read the host would deny. A local binding that shadows a
 module function still counts as an edge, which only shares more reads.
 
 [`capabilities.gleam`](../tools/lint/src/albedo_lint/capabilities.gleam) finds
-the reads. The index parses
+the reads.
+[`capability_table.gleam`](../tools/lint/src/albedo_lint/capability_table.gleam)
+reads what the rule knows about the SDK from the SDK's source, so the rule and
+the host gate read one table. It parses
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) for the
-`Capability` constructors and the `fields` and `functions` constants, so the
-rule and the host gate read one table. The fields cover `host.Context`,
-`extension.Daemon`, `extension.Preparation`, `extension.Startup`,
-`extension.Setup`, and `transfer.BindingsContext`. A read is a field access on a
-variable known to hold one of those contexts, a record pattern of one that names
-a capability field, or a reference to a `functions` entry, called, captured, or
-passed as a value, under any module alias or imported unqualified. A lint has no
-types, so a variable holds a context when:
+`Capability` constructors and the `fields` and `functions` constants. The
+context types are the types `fields` names, such as `host.Context`,
+`extension.Daemon`, and `transfer.BindingsContext`, resolved to the module that
+defines each. It then parses every module under `src/albedo/harness/sdk` and
+each context's module. A public constructor or function argument whose type is a
+function taking a context first is a callback position. One whose type is a list
+of `#(namespace, handler)` tuples, whose handler takes a context first, is a
+route list. Type aliases, such as `host.Route`, are expanded, and a public alias
+for one route tuple marks a function that returns routes. A new plugin variant
+or SDK function with a context callback is covered without editing the lint. The
+rule tests load the real SDK and fail when an argument passes a context to a
+function in a shape the table cannot follow, such as a context that is not the
+first parameter or a callback nested in an `Option`. A read is a field access on
+a variable known to hold one of those contexts, a record pattern of one that
+names a capability field, or a reference to a `functions` entry, called,
+captured, or passed as a value, under any module alias or imported unqualified.
+A lint has no types, so a variable holds a context when:
 
 - a function parameter, anonymous function parameter, `let`, or `use` binding
   annotates it with a context type, under any module alias or imported
   unqualified;
 - a `let` binds it to a variable that holds one;
-- it is the unannotated first parameter of an anonymous function passed where
-  the SDK calls it with a context: `extension.Service`'s and `service.json`'s
+- it is the unannotated first parameter of an anonymous function passed at a
+  callback position, such as `extension.Service`'s and `service.json`'s
   `handle`, `StartupPlugin`, `OwnedManagedPlugin`, `StartedOwnedManaged`,
-  `Extension`'s `initialise`, and a `transfer.Adapter` record's `bindings`;
-- it is the unannotated first parameter of a three-parameter anonymous function
-  in a `#("namespace", fn(...))` tuple where host routes belong: the `routes`
-  argument of `ToolPlugin`, `StartedTool`, or `extension.Managed`, or the body
-  of a function annotated to return `host.Route` or `List(host.Route)`. The same
-  tuple anywhere else is not a route.
+  `Extension`'s `initialise`, and a `transfer.Adapter` record's `bindings`. A
+  labelled argument matches by label, and an unlabelled one by position;
+- it is the unannotated first parameter of an anonymous function in a
+  `#("namespace", fn(...))` tuple where host routes belong: a route list, such
+  as the `routes` argument of `ToolPlugin`, `StartedTool`, `extension.Managed`,
+  or `rpc.handle`, or the body of a function annotated to return a route alias
+  such as `host.Route`, or a list of one. The same tuple anywhere else is not a
+  route.
 
 A later binding of the same name, including a `case` pattern, stops it holding
 the context. A field of the same name on another record is not a read. A context
@@ -205,8 +219,9 @@ shared read uses it, a declared name that is not a capability, and a capability
 constant no constructor passes. It also flags a `uses:` argument other than `[]`
 or a capability constant in the directory, and a record update of an `Extension`
 that sets `uses`. A read in a directory with no constructor is a finding too. It
-has no baseline. The rule tests also check that the real `sdk/capability` table
-parses and names every capability. The rule tests in
+has no baseline. The rule tests also check that the real SDK table parses, names
+every capability, resolves every context, and covers every context callback. The
+rule tests in
 [capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
 parse fixtures for each case.
 

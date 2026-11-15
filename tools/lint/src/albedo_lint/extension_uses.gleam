@@ -14,7 +14,8 @@
 //// extensions. Names a local binding shadows still count as edges, which
 //// only shares more.
 
-import albedo_lint/capabilities.{type Names, type Read, type Table}
+import albedo_lint/capabilities.{type Read}
+import albedo_lint/capability_table.{type Names, type Table}
 import glance
 import gleam/dict.{type Dict}
 import gleam/int
@@ -79,7 +80,7 @@ pub fn module_path(path: String) -> String {
 /// Every `extension.Extension(...)` call in `module`, which lives at module
 /// path `path`.
 pub fn constructors(module: glance.Module, path: String) -> List(Constructor) {
-  let names = capabilities.names(module)
+  let names = capability_table.names(module)
   list.flat_map(module.functions, fn(definition) {
     let function = definition.definition
     body_expressions(function.body)
@@ -178,12 +179,12 @@ fn uses_of(names: Names, path: String, item: glance.Expression) -> Uses {
   case item {
     glance.List(_, [], None) -> NoUses
     glance.Variable(_, name) ->
-      case capabilities.lookup(names, None, name) {
+      case capability_table.lookup(names, None, name) {
         Ok(#(module, name)) -> Constant(module, name)
         Error(Nil) -> Constant(path, name)
       }
     glance.FieldAccess(_, glance.Variable(_, alias), name) ->
-      case capabilities.lookup(names, Some(alias), name) {
+      case capability_table.lookup(names, Some(alias), name) {
         Ok(#(module, name)) -> Constant(module, name)
         Error(Nil) -> Unchecked
       }
@@ -195,7 +196,7 @@ fn uses_of(names: Names, path: String, item: glance.Expression) -> Uses {
 /// record update keeps its record's declaration, so only a constructor may
 /// set one.
 pub fn updated_uses(module: glance.Module) -> List(glance.Span) {
-  let names = capabilities.names(module)
+  let names = capability_table.names(module)
   list.flat_map(module.functions, fn(definition) {
     body_expressions(definition.definition.body)
     |> list.filter_map(fn(expression) {
@@ -208,7 +209,7 @@ pub fn updated_uses(module: glance.Module) -> List(glance.Span) {
           ..,
         ) ->
           case
-            capabilities.lookup(names, qualifier, constructor)
+            capability_table.lookup(names, qualifier, constructor)
             == Ok(#(sdk, "Extension"))
             && list.any(fields, fn(field) { field.label == "uses" })
           {
@@ -223,9 +224,9 @@ pub fn updated_uses(module: glance.Module) -> List(glance.Span) {
 
 fn is_sdk(names: Names, callee: glance.Expression, name: String) -> Bool {
   let found = case callee {
-    glance.Variable(_, local) -> capabilities.lookup(names, None, local)
+    glance.Variable(_, local) -> capability_table.lookup(names, None, local)
     glance.FieldAccess(_, glance.Variable(_, alias), local) ->
-      capabilities.lookup(names, Some(alias), local)
+      capability_table.lookup(names, Some(alias), local)
     _ -> Error(Nil)
   }
   found == Ok(#(sdk, name))
@@ -237,7 +238,7 @@ fn is_sdk(names: Names, callee: glance.Expression, name: String) -> Bool {
 pub fn capability_constants(
   module: glance.Module,
 ) -> List(#(String, List(#(String, glance.Span)))) {
-  let names = capabilities.names(module)
+  let names = capability_table.names(module)
   list.filter_map(module.constants, fn(definition) {
     case definition.definition {
       glance.Constant(name:, value: glance.List(_, elements, None), ..) -> {
@@ -250,7 +251,7 @@ pub fn capability_constants(
               _ -> Error(Nil)
             }
             use #(qualifier, local, location) <- result.try(reference)
-            case capabilities.lookup(names, qualifier, local) {
+            case capability_table.lookup(names, qualifier, local) {
               Ok(#(module, found)) if module == capability ->
                 Ok(#(found, location))
               _ -> Error(Nil)
@@ -266,7 +267,7 @@ pub fn capability_constants(
 /// The names `module` refers to in the module at module path `target`,
 /// qualified or imported unqualified.
 pub fn references(module: glance.Module, target: String) -> List(String) {
-  let names = capabilities.names(module)
+  let names = capability_table.names(module)
   let aliases =
     dict.to_list(names.modules)
     |> list.filter_map(fn(entry) {

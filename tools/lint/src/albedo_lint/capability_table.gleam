@@ -1,0 +1,485 @@
+//// What the capability lint knows about the SDK, read from the SDK's own
+//// source so the lint and the host gate cannot drift apart
+//// (robot-docs/gleam-lint.md, "Extension capability rule").
+////
+//// `sdk/capability` names the capabilities, the context fields that carry
+//// each (`fields`), and the SDK functions that grant one (`functions`).
+//// The context types are the types `fields` names. The SDK's public
+//// constructors and functions then say where the host calls extension
+//// code with a context: an argument whose type is a function taking a
+//// context first is a callback, and an argument whose type is a list of
+//// `#(namespace, handler)` route tuples, whose handler takes a context
+//// first, is a route list. Type aliases such as `host.Route` are expanded.
+
+import glance
+import gleam/dict.{type Dict}
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/set
+import gleam/string
+
+/// Where `sdk/capability` lives under the project.
+pub const source = "src/albedo/harness/sdk/capability.gleam"
+
+/// The directory whose modules make up the SDK.
+const sdk = "src/albedo/harness/sdk/"
+
+pub type Table {
+  Table(
+    /// The `Capability` type's constructors.
+    names: List(String),
+    /// Each gated context field: the context's message name, such as
+    /// `extension.Daemon`, the field, and its capability.
+    fields: List(#(String, String, String)),
+    /// Each SDK function that grants a capability: module path, function
+    /// name, capability.
+    functions: List(#(String, String, String)),
+    /// The context types: the module that defines each, the type's name
+    /// (also its constructor's), and the name `fields` uses.
+    contexts: List(#(String, String, String)),
+    /// Anonymous functions the SDK calls with a context: the module and
+    /// name of the constructor or function they are passed to, the
+    /// argument's position and label (`""` when it has none), and the
+    /// context its first parameter receives.
+    callbacks: List(#(String, String, Int, String, String)),
+    /// Arguments that hold a list of host routes, laid out as `callbacks`,
+    /// with the context each route's handler receives.
+    route_lists: List(#(String, String, Int, String, String)),
+    /// Type aliases for one host route: module path, alias name, and the
+    /// context its handler receives.
+    routes: List(#(String, String, String)),
+    /// The source paths the table was read from.
+    sources: List(String),
+  )
+}
+
+/// What a module's imported names refer to.
+pub type Names {
+  Names(
+    /// Module aliases to module paths.
+    modules: Dict(String, String),
+    /// Unqualified type and value imports to their module and name.
+    unqualified: Dict(String, #(String, String)),
+  )
+}
+
+/// The module aliases and unqualified imports `module` declares.
+pub fn names(module: glance.Module) -> Names {
+  list.fold(module.imports, Names(dict.new(), dict.new()), fn(names, item) {
+    let imported = item.definition
+    let alias = case imported.alias {
+      Some(glance.Named(alias)) -> Ok(alias)
+      Some(glance.Discarded(_)) -> Error(Nil)
+      None ->
+        string.split(imported.module, "/")
+        |> list.last
+    }
+    let modules = case alias {
+      Ok(alias) -> dict.insert(names.modules, alias, imported.module)
+      Error(Nil) -> names.modules
+    }
+    let unqualified =
+      list.fold(
+        list.append(imported.unqualified_types, imported.unqualified_values),
+        names.unqualified,
+        fn(unqualified, name) {
+          dict.insert(unqualified, option.unwrap(name.alias, name.name), #(
+            imported.module,
+            name.name,
+          ))
+        },
+      )
+    Names(modules:, unqualified:)
+  })
+}
+
+/// The module and name a possibly qualified imported reference resolves
+/// to.
+pub fn lookup(
+  names: Names,
+  qualifier: Option(String),
+  name: String,
+) -> Result(#(String, String), Nil) {
+  case qualifier {
+    Some(alias) ->
+      dict.get(names.modules, alias) |> result.map(fn(path) { #(path, name) })
+    None -> dict.get(names.unqualified, name)
+  }
+}
+
+/// The module path of a source path, `src/a/b.gleam` to `a/b`.
+fn module_path(path: String) -> String {
+  path
+  |> string.drop_start(4)
+  |> string.drop_end(6)
+}
+
+/// A parsed SDK module: its source path, module path, imports, and syntax.
+type Sdk {
+  Sdk(source: String, path: String, names: Names, module: glance.Module)
+}
+
+/// The table the SDK sources among `files` (source path and text) declare,
+/// or an empty one when `sdk/capability` is missing.
+pub fn load(files: List(#(String, String))) -> Table {
+  let parse = fn(path) {
+    list.key_find(files, path)
+    |> result.try(fn(text) { glance.module(text) |> result.replace_error(Nil) })
+    |> result.map(fn(module) {
+      Sdk(path, module_path(path), names(module), module)
+    })
+  }
+  case parse(source) {
+    Error(Nil) -> Table([], [], [], [], [], [], [], [])
+    Ok(capability) -> {
+      let fields = triples(capability.module, "fields")
+      let modules =
+        list.filter_map(files, fn(file) {
+          case
+            string.starts_with(file.0, sdk)
+            && string.ends_with(file.0, ".gleam")
+          {
+            True -> parse(file.0)
+            False -> Error(Nil)
+          }
+        })
+        |> list.sort(fn(a, b) { string.compare(a.source, b.source) })
+      let #(contexts, modules) = contexts_of(fields, modules, parse)
+      let found = Found(modules:, contexts:)
+      let routes = route_aliases(found)
+      Table(
+        names: list.flat_map(capability.module.custom_types, fn(definition) {
+          case definition.definition.name {
+            "Capability" ->
+              list.map(definition.definition.variants, fn(variant) {
+                variant.name
+              })
+            _ -> []
+          }
+        }),
+        fields:,
+        functions: triples(capability.module, "functions"),
+        contexts:,
+        callbacks: arguments(found, callback),
+        route_lists: arguments(found, route_list),
+        routes:,
+        sources: list.map(modules, fn(module) { module.source }),
+      )
+    }
+  }
+}
+
+fn triples(
+  module: glance.Module,
+  constant: String,
+) -> List(#(String, String, String)) {
+  list.flat_map(module.constants, fn(definition) {
+    case definition.definition {
+      glance.Constant(name:, value: glance.List(_, elements, _), ..)
+        if name == constant
+      ->
+        list.filter_map(elements, fn(element) {
+          case element {
+            glance.Tuple(
+              _,
+              [glance.String(_, first), glance.String(_, second), capability],
+            ) ->
+              constructor(capability)
+              |> result.map(fn(capability) { #(first, second, capability) })
+            _ -> Error(Nil)
+          }
+        })
+      _ -> []
+    }
+  })
+}
+
+fn constructor(expression: glance.Expression) -> Result(String, Nil) {
+  case expression {
+    glance.Variable(_, name) -> Ok(name)
+    glance.FieldAccess(_, glance.Variable(..), name) -> Ok(name)
+    _ -> Error(Nil)
+  }
+}
+
+/// The context types `fields` names, as `alias.Type`, resolved to the
+/// module that defines each: an SDK module of that last segment, or a
+/// module an SDK module imports under that alias. A context module outside
+/// the SDK directory joins the SDK modules.
+fn contexts_of(
+  fields: List(#(String, String, String)),
+  modules: List(Sdk),
+  parse: fn(String) -> Result(Sdk, Nil),
+) -> #(List(#(String, String, String)), List(Sdk)) {
+  let named = list.map(fields, fn(field) { field.0 }) |> list.unique
+  list.fold(named, #([], modules), fn(state, message) {
+    let #(found, modules) = state
+    case string.split_once(message, ".") {
+      Ok(#(alias, name)) -> {
+        let candidates =
+          list.append(
+            list.filter_map(modules, fn(module) {
+              case list.last(string.split(module.path, "/")) == Ok(alias) {
+                True -> Ok(module.path)
+                False -> Error(Nil)
+              }
+            }),
+            list.filter_map(modules, fn(module) {
+              dict.get(module.names.modules, alias)
+            }),
+          )
+          |> list.unique
+        let defining =
+          list.find_map(candidates, fn(path) {
+            let module = case list.find(modules, fn(m) { m.path == path }) {
+              Ok(module) -> Ok(module)
+              Error(Nil) -> parse("src/" <> path <> ".gleam")
+            }
+            use module <- result.try(module)
+            case defines(module.module, name) {
+              True -> Ok(module)
+              False -> Error(Nil)
+            }
+          })
+        case defining {
+          Ok(module) -> #(
+            [#(module.path, name, message), ..found],
+            case list.any(modules, fn(m) { m.path == module.path }) {
+              True -> modules
+              False -> list.append(modules, [module])
+            },
+          )
+          Error(Nil) -> state
+        }
+      }
+      Error(Nil) -> state
+    }
+  })
+  |> fn(state) { #(list.reverse(state.0), state.1) }
+}
+
+fn defines(module: glance.Module, name: String) -> Bool {
+  list.any(module.custom_types, fn(definition) {
+    definition.definition.name == name
+  })
+}
+
+/// The SDK modules and context types, for resolving SDK types.
+type Found {
+  Found(modules: List(Sdk), contexts: List(#(String, String, String)))
+}
+
+/// A type as written in an SDK module, with the module it is written in.
+type Written {
+  Written(module: Sdk, type_: glance.Type)
+}
+
+/// The module and name a named type refers to from `module`.
+fn resolve_type(
+  module: Sdk,
+  qualifier: Option(String),
+  name: String,
+) -> #(String, String) {
+  case lookup(module.names, qualifier, name), qualifier {
+    Ok(found), _ -> found
+    Error(Nil), None -> #(module.path, name)
+    Error(Nil), Some(alias) -> #(alias, name)
+  }
+}
+
+/// `written` with a type alias the SDK defines replaced by its value,
+/// repeatedly, at most `depth` times.
+fn expand(found: Found, written: Written, depth: Int) -> Written {
+  case written.type_, depth {
+    glance.NamedType(name:, module: qualifier, ..), _ if depth > 0 -> {
+      let #(path, name) = resolve_type(written.module, qualifier, name)
+      let aliased =
+        list.find_map(found.modules, fn(module) {
+          case module.path == path {
+            True ->
+              list.find_map(module.module.type_aliases, fn(definition) {
+                case definition.definition.name == name {
+                  True -> Ok(Written(module, definition.definition.aliased))
+                  False -> Error(Nil)
+                }
+              })
+            False -> Error(Nil)
+          }
+        })
+      case aliased {
+        Ok(aliased) -> expand(found, aliased, depth - 1)
+        Error(Nil) -> written
+      }
+    }
+    _, _ -> written
+  }
+}
+
+/// The context a type names, if it is one.
+fn context(found: Found, written: Written) -> Option(String) {
+  case expand(found, written, 8) {
+    Written(module, glance.NamedType(name:, module: qualifier, ..)) -> {
+      let #(path, name) = resolve_type(module, qualifier, name)
+      list.find_map(found.contexts, fn(entry) {
+        case entry.0 == path && entry.1 == name {
+          True -> Ok(entry.2)
+          False -> Error(Nil)
+        }
+      })
+      |> option.from_result
+    }
+    _ -> None
+  }
+}
+
+/// The context a function type's first parameter receives.
+fn callback(found: Found, written: Written) -> Option(String) {
+  case expand(found, written, 8) {
+    Written(module, glance.FunctionType(parameters: [first, ..], ..)) ->
+      context(found, Written(module, first))
+    _ -> None
+  }
+}
+
+/// The context a route tuple's handler receives.
+fn route(found: Found, written: Written) -> Option(String) {
+  case expand(found, written, 8) {
+    Written(module, glance.TupleType(elements: [_, handler], ..)) ->
+      callback(found, Written(module, handler))
+    _ -> None
+  }
+}
+
+/// The context the routes in a list type receive.
+fn route_list(found: Found, written: Written) -> Option(String) {
+  case expand(found, written, 8) {
+    Written(
+      module,
+      glance.NamedType(name: "List", module: None, parameters: [inner], ..),
+    ) -> route(found, Written(module, inner))
+    _ -> None
+  }
+}
+
+/// The SDK's public type aliases for one route.
+fn route_aliases(found: Found) -> List(#(String, String, String)) {
+  list.flat_map(found.modules, fn(module) {
+    list.filter_map(module.module.type_aliases, fn(definition) {
+      let alias = definition.definition
+      case alias.publicity {
+        glance.Public ->
+          route(found, Written(module, alias.aliased))
+          |> option.map(fn(context) { #(module.path, alias.name, context) })
+          |> option.to_result(Nil)
+        glance.Private -> Error(Nil)
+      }
+    })
+  })
+}
+
+/// Every argument of a public SDK constructor or function whose type
+/// `classify` gives a context: module, name, position, label, context.
+fn arguments(
+  found: Found,
+  classify: fn(Found, Written) -> Option(String),
+) -> List(#(String, String, Int, String, String)) {
+  list.flat_map(found.modules, fn(module) {
+    let entry = fn(name, position, label, type_) {
+      classify(found, Written(module, type_))
+      |> option.map(fn(context) {
+        #(module.path, name, position, label, context)
+      })
+      |> option.to_result(Nil)
+    }
+    list.append(
+      list.flat_map(module.module.custom_types, fn(definition) {
+        let custom = definition.definition
+        case custom.publicity, custom.opaque_ {
+          glance.Public, False ->
+            list.flat_map(custom.variants, fn(variant) {
+              list.index_map(variant.fields, fn(field, position) {
+                case field {
+                  glance.LabelledVariantField(item:, label:) ->
+                    entry(variant.name, position, label, item)
+                  glance.UnlabelledVariantField(item:) ->
+                    entry(variant.name, position, "", item)
+                }
+              })
+              |> result.values
+            })
+          _, _ -> []
+        }
+      }),
+      list.flat_map(module.module.functions, fn(definition) {
+        let function = definition.definition
+        case function.publicity {
+          glance.Public ->
+            list.index_map(function.parameters, fn(parameter, position) {
+              case parameter.type_ {
+                Some(type_) ->
+                  entry(
+                    function.name,
+                    position,
+                    option.unwrap(parameter.label, ""),
+                    type_,
+                  )
+                None -> Error(Nil)
+              }
+            })
+            |> result.values
+          glance.Private -> []
+        }
+      }),
+    )
+  })
+}
+
+/// The public SDK constructor and function arguments whose type mentions a
+/// context inside a function type, which `callbacks` and `route_lists` do
+/// not cover: module, name, and position. A new argument shape the lint
+/// cannot follow appears here, so its callbacks cannot escape the rule
+/// unnoticed.
+pub fn uncovered(
+  files: List(#(String, String)),
+  table: Table,
+) -> List(#(String, String, Int)) {
+  let modules =
+    list.filter_map(table.sources, fn(path) {
+      use text <- result.try(list.key_find(files, path))
+      use module <- result.map(glance.module(text) |> result.replace_error(Nil))
+      Sdk(path, module_path(path), names(module), module)
+    })
+  let found = Found(modules:, contexts: table.contexts)
+  let covered =
+    list.append(table.callbacks, table.route_lists)
+    |> list.map(fn(entry) { #(entry.0, entry.1, entry.2) })
+    |> set.from_list
+  arguments(found, fn(found, written) {
+    case mentions(found, written, False, 8) {
+      True -> Some("")
+      False -> None
+    }
+  })
+  |> list.map(fn(entry) { #(entry.0, entry.1, entry.2) })
+  |> list.unique
+  |> list.filter(fn(entry) { !set.contains(covered, entry) })
+}
+
+/// Whether a type names a context in a function type's parameters,
+/// anywhere inside it.
+fn mentions(found: Found, written: Written, inside: Bool, depth: Int) -> Bool {
+  let Written(module, type_) = expand(found, written, 8)
+  let deeper = fn(type_, inside) {
+    depth > 0 && mentions(found, Written(module, type_), inside, depth - 1)
+  }
+  case type_ {
+    glance.NamedType(parameters:, ..) ->
+      { inside && context(found, Written(module, type_)) != None }
+      || list.any(parameters, deeper(_, inside))
+    glance.TupleType(elements:, ..) -> list.any(elements, deeper(_, inside))
+    glance.FunctionType(parameters:, return:, ..) ->
+      list.any(parameters, deeper(_, True)) || deeper(return, inside)
+    glance.VariableType(..) | glance.HoleType(..) -> False
+  }
+}

@@ -4,6 +4,7 @@
 //// declares and which core tables it reads.
 
 import albedo_lint/capabilities
+import albedo_lint/capability_table
 import albedo_lint/extension_uses.{type Constructor, type Owner}
 import glance
 import gleam/dict.{type Dict}
@@ -37,8 +38,8 @@ pub type Index {
     /// Each extension module's definitions that another module of its
     /// directory references, by module path.
     external: Dict(String, List(String)),
-    /// The capability table `sdk/capability` declares.
-    capabilities: capabilities.Table,
+    /// The capability table the SDK's source declares.
+    capabilities: capability_table.Table,
     /// The capabilities each extension directory's modules read from the
     /// contexts the host passes (`albedo_lint/capabilities`), with the
     /// extensions each read runs under (`albedo_lint/extension_uses`).
@@ -60,15 +61,7 @@ pub fn build(root: String) -> Index {
         Error(_) -> Error(Nil)
       }
     })
-  let table =
-    list.find_map(files, fn(file) {
-      case file.0 == capabilities.source {
-        True -> glance.module(file.1) |> result.replace_error(Nil)
-        False -> Error(Nil)
-      }
-    })
-    |> result.map(capabilities.table)
-    |> result.unwrap(capabilities.Table([], [], []))
+  let table = capability_table.load(files)
   let parsed = extension_modules(files)
   let external = external_references(parsed)
   Index(
@@ -182,7 +175,7 @@ fn constructors(
 fn capability_reads(
   parsed: List(Parsed),
   external: Dict(String, List(String)),
-  table: capabilities.Table,
+  table: capability_table.Table,
 ) -> Dict(String, List(#(Owner, String))) {
   list.fold(parsed, dict.new(), fn(used, file) {
     let reads =
