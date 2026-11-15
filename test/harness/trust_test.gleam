@@ -5,10 +5,10 @@ import gleam/bit_array
 import gleam/erlang/atom
 import gleeunit/should
 
-@external(erlang, "albedo_trust", "without_blocked")
+@external(erlang, "albedo@harness@trust", "without_blocked")
 fn without_blocked(certs: List(a)) -> List(a)
 
-@external(erlang, "albedo_trust", "certificates")
+@external(erlang, "albedo@harness@trust", "certificates")
 fn certificates(pem: BitArray) -> List(BitArray)
 
 // emSign ECC Root CA - G3, which signed the leaked eMudhra intermediates.

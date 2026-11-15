@@ -519,7 +519,7 @@ fn keepalive(timeout_ms: Int) -> List(SocketOption) {
   ]
 }
 
-// Verified against albedo_trust's CAs with HTTPS hostname matching; SNI
+// Verified against harness/trust's CAs with HTTPS hostname matching; SNI
 // names the host unless it is an IP address.
 fn tls_options(transport: Transport, host: Charlist) -> List(TlsOption) {
   case transport {
@@ -1310,7 +1310,7 @@ fn parse_address(host: Charlist) -> Result(Dynamic, Dynamic)
 @external(erlang, "application", "ensure_all_started")
 fn ensure_all_started(application: Atom) -> Result(Dynamic, Dynamic)
 
-@external(erlang, "albedo_trust", "cacerts")
+@external(erlang, "albedo@harness@trust", "cacerts")
 fn cacerts() -> Dynamic
 
 @external(erlang, "public_key", "pkix_verify_hostname_match_fun")

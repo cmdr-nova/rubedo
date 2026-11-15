@@ -26,7 +26,7 @@ open_port(Env) ->
                             {args, ["-u", Script]},
                             {cd, filename:dirname(Script)},
                             {env,
-                                albedo_trust:environment() ++
+                                'albedo@harness@trust':environment() ++
                                     [{binary_to_list(K), binary_to_list(V)} || {K, V} <- Env]}
                         ]
                     )}
