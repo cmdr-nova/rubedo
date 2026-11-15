@@ -155,7 +155,7 @@ fn lock_key(home: String, name: String) -> LockKey {
   AlbedoSdkFile(absname(join(home, name)))
 }
 
-/// `albedo_lock:trans` answers `{ok, Value}` or `busy`.
+/// `harness/lock.trans` answers `{ok, Value}` or `busy`.
 fn granted(answer: Dynamic) -> Result(a, Nil) {
   case answer == atom.to_dynamic(atom.create("busy")) {
     True -> Error(Nil)
@@ -200,10 +200,10 @@ fn close_file(file: File) -> Dynamic
 @external(erlang, "file", "pread")
 fn pread(file: File, at: Int, size: Int) -> Dynamic
 
-@external(erlang, "albedo_lock", "trans")
+@external(erlang, "albedo@harness@lock", "trans")
 fn trans(key: LockKey, run: fn() -> a, timeout: Int) -> Dynamic
 
-@external(erlang, "albedo_lock", "trans")
+@external(erlang, "albedo@harness@lock", "trans")
 fn trans_forever(key: LockKey, run: fn() -> a, timeout: Forever) -> Dynamic
 
 @external(erlang, "erlang", "element")

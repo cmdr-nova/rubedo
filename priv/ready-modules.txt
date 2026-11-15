@@ -106,6 +106,7 @@ albedo_http_api
 albedo_inspect
 albedo@daemon@inspection
 albedo_lock
+albedo@harness@lock
 albedo_priv
 albedo_process
 albedo_protect

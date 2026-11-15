@@ -502,8 +502,8 @@ type TermOption {
   Safe
 }
 
-/// `albedo_lock:trans` answers `{ok, Value}` or `busy`.
-@external(erlang, "albedo_lock", "trans")
+/// `harness/lock.trans` answers `{ok, Value}` or `busy`.
+@external(erlang, "albedo@harness@lock", "trans")
 fn trans(key: LockKey, run: fn() -> a, timeout: Int) -> Dynamic
 
 /// Marks `key` held in this process while `run` runs, clearing it however
