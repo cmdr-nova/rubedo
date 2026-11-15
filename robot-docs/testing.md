@@ -13,6 +13,15 @@ launches suites concurrently. Its end-to-end selection and web checks depend on
 the changed paths or `--full`. See [test.sh](../test.sh) for that selection and
 [Gleam lint](gleam-lint.md) for lint profiles.
 
+The snapcompact tests in `gleam test` render frames through `albedo-render`. The
+daemon looks for it in `priv/bin`, then on `PATH`. The gate installs it with
+[native/render/install.sh](../native/render/install.sh) before its suites. When
+`gleam test` runs alone and finds no renderer, its entry point,
+[test/albedo_test.gleam](../test/albedo_test.gleam), runs that script first. The
+script needs `cargo` from `nix develop`. Run it again after changing
+`native/render`, because `gleam test` does not rebuild a renderer that is
+already installed.
+
 [test/resources.py](../test/resources.py) calculates concurrency limits from CPU
 and available memory. It reserves one quarter of memory and rejects a plan with
 less than 1 GiB available. `ALBEDO_TEST_*_JOBS` variables can override the
