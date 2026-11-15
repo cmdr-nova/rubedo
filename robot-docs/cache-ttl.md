@@ -25,20 +25,23 @@ endpoint host before lookup. The first matching entry wins.
 
 ## Layers
 
-[`albedo_cache_ttl.erl`](../src/albedo/harness/albedo_cache_ttl.erl) reads the
-shipped table, `$ALBEDO_HOME/cache-ttl-remote.json`, and
-`$ALBEDO_HOME/cache-ttl.json`, in that order. Later layers replace an entry with
-the same ID in place. New IDs precede earlier layers. Entries merge before full
-decoding, so an invalid override can shadow an earlier entry and then be
-skipped. Duplicate IDs invalidate a layer.
+[`cache_ttl.gleam`](../src/albedo/harness/cache_ttl.gleam) reads the shipped
+table, `$ALBEDO_HOME/cache-ttl-remote.json`, and `$ALBEDO_HOME/cache-ttl.json`,
+in that order. Later layers replace an entry with the same ID in place. New IDs
+precede earlier layers. Entries merge before full decoding, so an invalid
+override can shadow an earlier entry and then be skipped. Duplicate IDs
+invalidate a layer.
 
 ## Reload
 
-Files are limited to 1 MiB. The native reader caches parsed layers by size and
-modification time. A malformed revision retains the layer's last good entries
-and reports an error. Transient read errors are retried. A missing optional
-layer contributes no entries. See `resolve`, `parse`, and `accept` in
-[`albedo_cache_ttl.erl`](../src/albedo/harness/albedo_cache_ttl.erl).
+Files are limited to 1 MiB.
+[`layered_table`](../src/albedo/harness/layered_table.gleam) caches parsed
+layers by size and modification time. A malformed revision retains the layer's
+last good entries and reports an error. Transient read errors are retried. A
+missing optional layer contributes no entries. See `resolve` and `parse` in
+`layered_table`, and `accept` in
+[`cache_ttl.gleam`](../src/albedo/harness/cache_ttl.gleam). The context-limits
+table uses the same layer reader.
 
 `cacheTtl.url` in extension settings selects the remote source. `null` disables
 fetching. `refreshHours` defaults to 24, and zero disables background refresh.
