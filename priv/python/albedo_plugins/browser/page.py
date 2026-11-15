@@ -12,6 +12,7 @@ import math
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1307,10 +1308,27 @@ class Page:
             raise ValueError(
                 "Unsupported key; use named keys or raw Input.dispatchKeyEvent for chords"
             )
-        async with self._action("press", ref) as receipt:
+        return await self._keyboard("press", ref, lambda cdp: self._key(cdp, key))
+
+    @reported("browser.type", {"text": "text", "ref": "ref"})
+    async def type(self, text: str, *, ref: str | Node | None = None) -> JSON:
+        """Unlike fill, nothing is selected or replaced first, and the focused element may be any editable one, such as a canvas app's hidden textarea."""
+        if not isinstance(text, str) or not text:
+            raise ValueError("text must be a nonempty string")
+        return await self._keyboard(
+            "type", ref, lambda cdp: cdp.send("Input.insertText", {"text": text})
+        )
+
+    async def _keyboard(
+        self,
+        action: str,
+        ref: str | Node | None,
+        send: Callable[[CDPSession], Awaitable[object]],
+    ) -> JSON:
+        async with self._action(action, ref) as receipt:
             if ref is None:
                 receipt["may_have_executed"] = True
-                await self._key(self.cdp, key)
+                await send(self.cdp)
             else:
                 async with self._resolved(ref) as (refkey, record, state, obj, status):
                     if status["disabled"] or not status["visible"]:
@@ -1321,7 +1339,7 @@ class Page:
                     await state.cdp.send(
                         "DOM.focus", {"backendNodeId": record.backend_id}
                     )
-                    await self._key(state.cdp, key)
+                    await send(state.cdp)
         return copy.deepcopy(receipt)
 
     async def scroll(

@@ -7,10 +7,11 @@ import os
 import signal
 import threading
 import shutil
+import textwrap
 import time
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import Albedo, Provider, cell_result, exclusive, python, text
 
 
 @exclusive
@@ -256,3 +257,63 @@ finally:
             self.assertIn(
                 "document drag: 8 held-button moves, 2 releases; clicks: 2", history
             )
+
+
+# A canvas app draws its own text boxes. Typing reaches the hidden textarea
+# that a click on the canvas focuses.
+CANVAS = """<!doctype html><body style="margin:0">
+<canvas width=400 height=300></canvas>
+<textarea style="position:absolute;left:0;top:0;width:1px;height:1px;opacity:0"></textarea>
+<input aria-label="Name">
+<script>
+const area = document.querySelector('textarea');
+document.querySelector('canvas').onclick = () => area.focus();
+area.oninput = () => { window.drawn = area.value; };
+</script>"""
+
+
+class BrowserCanvasTests(unittest.TestCase):
+    def browse(self, code):
+        """Run code against a fresh page on CANVAS; it prints 'passed' when done."""
+        require_chrome(self)
+        cell = f"""
+import urllib.parse
+b = await browser.spawn()
+try:
+    page = await b.new_page()
+    await page.goto('data:text/html,' + urllib.parse.quote({CANVAS!r}))
+{textwrap.indent(code, "    ")}
+    print('passed')
+finally:
+    await b.close()
+"""
+
+        results = []
+
+        def reply(request):
+            last = request["messages"][-1]
+            if last.get("role") == "user":
+                return python(cell)
+            results.append(last["content"])
+            return text("done")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            session = app.session()
+            app.prompt(session, "drive the canvas").close()
+            app.idle(session)
+        result = cell_result(results[0])
+        self.assertEqual(
+            (result["status"], result["output"]), ("ok", "passed\n"), result
+        )
+
+    def test_type_inserts_at_the_focus_or_into_a_node(self):
+        self.browse("""
+await page.click((50, 50))
+await page.type('hi dawn')
+assert await page.evaluate('window.drawn') == 'hi dawn'
+field = browser.one(await page.observe(), role='textbox', name='Name')
+await page.type('mallow', ref=field)
+assert await page.evaluate("document.querySelector('input').value") == 'mallow'
+""")
