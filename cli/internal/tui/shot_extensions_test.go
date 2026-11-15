@@ -23,7 +23,7 @@ func init() {
 		shotState{"quarantined", extensionsShot(func(m *ExtensionPickerModel) { m.input.SetValue("mcp"); m.refilter("") })},
 		shotState{"own-choice", extensionsShot(func(m *ExtensionPickerModel) { m.input.SetValue("cua"); m.refilter("") })},
 		shotState{"folded-shelf", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("shelf:providers") })},
-		shotState{"builtins-open", extensionsShot(func(m *ExtensionPickerModel) { m.builtinsOpen = true; m.rebuildShelves(); m.refilter("python") })},
+		shotState{"builtins-open", extensionsShot(func(m *ExtensionPickerModel) { m.builtinsOpen = true; m.rebuildShelves(); m.refilter("run") })},
 		shotState{"confirm-memory", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("persistent-agent") }, shiftEnter)},
 		shotState{"confirm-global", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, enter)},
 		shotState{"confirm-session", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, shiftEnter)},
@@ -97,7 +97,6 @@ func extensionsModel(width, height int, setup func(*ExtensionPickerModel)) Exten
 		{Name: "claude", Shelf: "providers", Summary: "anthropic models", Enabled: true, GlobalEnabled: true},
 		{Name: "openai", Shelf: "providers", Summary: "openai models", Enabled: true, GlobalEnabled: true},
 		{Name: "vertex", Shelf: "providers", Summary: "google cloud models"},
-		{Name: "python", Shelf: "builtins", Summary: "the persistent python kernel", Enabled: true, GlobalEnabled: true},
 		{Name: "run", Shelf: "builtins", Summary: "run programs", Enabled: true, GlobalEnabled: true},
 		{Name: "files", Shelf: "builtins", Summary: "read and edit files", Enabled: true, GlobalEnabled: true},
 	}})

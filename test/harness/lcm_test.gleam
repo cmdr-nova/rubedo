@@ -16,6 +16,7 @@ import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
+import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/openai_api/types
@@ -617,7 +618,9 @@ fn archive() -> extension.Extension {
 }
 
 pub fn switching_to_lcm_points_at_the_archive_and_folds_the_live_rows_into_one_leaf_test() -> Nil {
-  let #(host, session) = host_with(2000, [archive()])
+  // The newest turn alone outweighs the 1% tail of a window grown by the
+  // python tool's text, so the tail is that turn and nothing before it.
+  let #(host, session) = host_with(2000 + python_pinned(), [archive()])
   let ledger = runtime.ledger(host)
   let history = [
     types.User("old one"),
@@ -628,7 +631,7 @@ pub fn switching_to_lcm_points_at_the_archive_and_folds_the_live_rows_into_one_l
     types.Assistant("live answer one"),
     types.User("live two"),
     types.Assistant("live answer two"),
-    types.User("tail"),
+    types.User("tail " <> string.repeat("t", 400)),
   ]
   save(host, history)
 
@@ -768,7 +771,7 @@ fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
   let installed = [
     memory.extension(),
     lcm_extension.configured_extension(lcm.Config(
-      Some(capacity),
+      Some(capacity + python_pinned()),
       Some(75),
       tail,
     )),
@@ -836,14 +839,16 @@ pub fn a_window_too_small_to_make_room_is_reported_not_folded_test() -> Nil {
     types.ToolOutput("call-1", string.repeat("r", 1400), []),
   ]
   save(host, history)
-  let assert Ok(prepared) = prepare_reported(host, session, history, 800)
+  let assert Ok(prepared) =
+    prepare_reported(host, session, history, 800 + python_pinned())
   prepared.compacted |> should.be_false
   let assert Some(observation) = prepared.observation
   observation.status |> should.equal("window_too_small")
   should.be_true(string.contains(observation.source, lcm.window_too_small))
   // At the window itself there is nothing left but to fold, which here
   // cannot fit either; it is attempted rather than sent as it is.
-  let assert Error(reason) = prepare_reported(host, session, history, 1000)
+  let assert Error(reason) =
+    prepare_reported(host, session, history, 1000 + python_pinned())
   should.be_true(string.contains(reason, "do not fit the context window"))
   runtime.stop(host)
 }
@@ -861,7 +866,8 @@ pub fn a_fold_that_can_make_room_still_runs_test() -> Nil {
     })
   ]
   save(host, history)
-  let assert Ok(prepared) = prepare_reported(host, session, history, 800)
+  let assert Ok(prepared) =
+    prepare_reported(host, session, history, 800 + python_pinned())
   prepared.compacted |> should.be_true
   runtime.stop(host)
 }
@@ -876,4 +882,13 @@ pub fn merges_keep_the_memory_sections_test() -> Nil {
 /// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
 fn lcm_storage(ledger: store.Store) -> storage.Storage {
   storage.new(ledger, "lcm-memory", graph.tables)
+}
+
+/// What the python tool, which every session has, adds to the pinned prompt.
+/// The windows above were sized for the extensions' own text, so they grow by
+/// this much.
+fn python_pinned() -> Int {
+  compaction.estimate_pinned(python_tool.instructions, [
+    python_tool.tool().definition,
+  ])
 }

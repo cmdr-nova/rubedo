@@ -49,7 +49,8 @@ and the [repository agent instructions](../AGENTS.md).
 
 ## Extensions and commands
 
-- [Extensions](extensions.md): installation, selection, and composition.
+- [Extensions](extensions.md): the harness base, installation, selection, and
+  composition.
 - [Write an extension](../docs/extensions.md): a Gleam command and settings
   example, registration, and an offline daemon scenario.
 - [Extension API reference](../docs/extension-api.md): function documentation,

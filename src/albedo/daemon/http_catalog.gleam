@@ -1,6 +1,7 @@
 //// Protocol 3 catalog encoding from native discovery facts.
 
 import albedo/harness/extension/shelves
+import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/client_api
@@ -224,6 +225,7 @@ pub fn native_commands(
   installed: List(extension.Extension),
   discovery: session_catalog.Snapshot,
 ) -> List(json.Json) {
+  // The harness base is in every session, whatever its selection.
   let bindings =
     installed
     |> list.filter(fn(item) {
@@ -235,6 +237,7 @@ pub fn native_commands(
         && candidate.effective_enabled
       })
     })
+    |> list.prepend(base.contribution())
     |> list.flat_map(fn(item) {
       item.plugins
       |> list.flat_map(fn(plugin) {

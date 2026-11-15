@@ -60,7 +60,7 @@ extension's `FollowPlugin` callbacks, enabled or quarantined or not. Pass them
 to core changes that take them, such as `worktree.remove`. Its `progress`,
 `read_shell_output`, and `send_mail` callbacks are bound to that session, as is
 its `session_state` command context. The `commands` route runs commands with
-that context, and the Python extension's `cells.no_reply` ends the turn quietly
+that context, and the harness base's `cells.no_reply` ends the turn quietly
 through it. `send_mail` sends an agent letter from the session through
 [`forwarding.send`](../src/albedo/daemon/forwarding.gleam). `ask_moved` relays a
 call to the daemon a session moved to through

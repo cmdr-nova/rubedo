@@ -1,6 +1,6 @@
 //// The SQL the rest of the daemon runs on the cell journal's `cells` and
 //// `cell_traces` tables: storage accounting, session deletion and image
-//// release. The python extension's session transfer and the storage report
+//// release. The kernel's transfer declaration (`kernel/transfer`) and the storage report
 //// also name these tables, so keep their SQL in step with this module.
 
 import albedo/harness/sdk/store

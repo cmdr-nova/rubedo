@@ -12,6 +12,7 @@ import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/extension/composition
 import albedo/harness/extensions
+import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -120,6 +121,8 @@ fn plugin_only(name: String, plugin: extension.Plugin) -> extension.Extension {
   )
 }
 
+/// The session's tools: python, which every session has whatever fails, then
+/// the extensions' own.
 fn tool_names(session: runtime.Session) -> List(String) {
   runtime.tools(runtime.prepared(session)) |> list.map(fn(tool) { tool.name })
 }
@@ -151,7 +154,7 @@ pub fn a_failed_or_crashed_context_load_keeps_the_session_test() -> Nil {
       plugin_only("exploding", extension.ContextPlugin(fn(_) { panic as "bug" })),
       healthy("working"),
     ])
-  tool_names(session) |> should.equal(["working"])
+  tool_names(session) |> should.equal(["python", "working"])
   warned_about(session, "sulky") |> should.be_true
   warned_about(session, "exploding") |> should.be_true
   runtime.stop(host)
@@ -170,7 +173,7 @@ pub fn a_failed_or_crashed_prepare_keeps_the_session_test() -> Nil {
       ),
       healthy("working"),
     ])
-  tool_names(session) |> should.equal(["working"])
+  tool_names(session) |> should.equal(["python", "working"])
   warned_about(session, "sulky") |> should.be_true
   warned_about(session, "exploding") |> should.be_true
   runtime.stop(host)
@@ -190,7 +193,7 @@ pub fn a_colliding_extension_loses_only_itself_test() -> Nil {
         }),
       ),
     ])
-  tool_names(session) |> should.equal(["echo"])
+  tool_names(session) |> should.equal(["python", "echo"])
   warned_about(session, "squatter") |> should.be_true
   answer(host, session, "echo") |> should.equal("answered")
   runtime.stop(host)
@@ -304,7 +307,7 @@ pub fn an_extension_that_cannot_install_is_quarantined_test() -> Nil {
       uninstallable("exploding", fn() { panic as "initialiser bug" }),
       healthy("working"),
     ])
-  tool_names(session) |> should.equal(["working"])
+  tool_names(session) |> should.equal(["python", "working"])
   let assert Ok(extension.Summary(quarantined: Some(reason), enabled: False, ..)) =
     summary(host, "sulky")
   string.contains(reason, "no tables") |> should.be_true
@@ -355,7 +358,7 @@ pub fn an_extension_that_misdeclares_its_settings_is_quarantined_test() -> Nil {
       misdeclared("subagents", "subagents", 5),
       misdeclared("working", "working", 5),
     ])
-  tool_names(session) |> should.equal(["working"])
+  tool_names(session) |> should.equal(["python", "working"])
   let assert Ok(extension.Summary(quarantined: Some(_), ..)) =
     summary(host, "unreachable")
   let assert Ok(extension.Summary(quarantined: Some(_), ..)) =
@@ -381,7 +384,7 @@ pub fn a_quarantined_requirement_takes_its_dependents_with_it_test() -> Nil {
       ),
       healthy("working"),
     ])
-  tool_names(session) |> should.equal(["working"])
+  tool_names(session) |> should.equal(["python", "working"])
   let assert Ok(extension.Summary(quarantined: Some(reason), ..)) =
     summary(host, "rider")
   string.contains(reason, "it requires engine") |> should.be_true
@@ -466,13 +469,16 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
     )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
-  |> should.equal(["working"])
+  |> should.equal(["python", "working"])
   composition.extensions(composed)
   |> list.map(fn(item) { item.name })
   |> should.equal(["working"])
   composition.requested(composed) |> list.length |> should.equal(4)
   composition.inactive(composed) |> list.length |> should.equal(3)
-  composition.instructions(composed) |> should.equal("")
+  // The broken bundle's instructions go with it; the python tool's stay.
+  let instructions = composition.instructions(composed)
+  string.contains(instructions, "must disappear") |> should.be_false
+  string.ends_with(instructions, python_tool.instructions) |> should.be_true
   process.receive(closed, 100) |> should.equal(Ok("prepared"))
   process.receive(closed, 100) |> should.equal(Ok("transitive"))
   process.receive(closed, 100) |> should.equal(Ok("dependent"))
@@ -563,7 +569,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
     )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
-  |> should.equal(["claimed"])
+  |> should.equal(["python", "claimed"])
   composition.extensions(composed)
   |> list.map(fn(item) { item.name })
   |> should.equal(["first"])
@@ -842,7 +848,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
       uses: [],
     )
   let #(host, session) = host([with_schema, partner, healthy("working")])
-  tool_names(session) |> should.equal(["working", "flaky", "partner"])
+  tool_names(session) |> should.equal(["python", "working", "flaky", "partner"])
   let ledger = runtime.ledger(host)
   store.query(ledger, fn(db) {
     store.exec(db, "INSERT INTO reload_flag VALUES(1)")
@@ -862,7 +868,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   // The saved selection still names flaky, so the retry prepares it again.
   let assert Ok(Some(retried)) =
     runtime.reload_desired(host, "broken-extension-test", "/tmp")
-  tool_names(retried) |> should.equal(["working", "flaky", "partner"])
+  tool_names(retried) |> should.equal(["python", "working", "flaky", "partner"])
   answer(host, retried, "flaky") |> should.equal("answered")
   // The successful retry replaces the loaded composition and closes it,
   // newest first.
@@ -1079,7 +1085,7 @@ pub fn malformed_client_commands_quarantine_the_owner_before_initialisation_test
       uses: [],
     )
   let #(host, session) = host([invalid, healthy("working")])
-  tool_names(session) |> should.equal(["working"])
+  tool_names(session) |> should.equal(["python", "working"])
   let assert Ok(extension.Summary(quarantined: Some(reason), enabled: False, ..)) =
     summary(host, "bad_form")
   string.contains(
@@ -1152,7 +1158,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
       uses: [],
     )
   let #(host, session) = host([peer, broken, dynamic])
-  tool_names(session) |> should.equal(["peer"])
+  tool_names(session) |> should.equal(["python", "peer"])
   runtime.warnings(session)
   |> list.any(fn(warning) {
     string.contains(warning, "broken") && string.contains(warning, "/shared")
@@ -1160,7 +1166,11 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
   |> should.be_true
   composition.client_commands(session.composition)
   |> list.map(fn(entry) { #(entry.0, entry.1.slash_name) })
-  |> should.equal([#("dynamic", "/prepared")])
+  |> should.equal([
+    #("python", "/kernel"),
+    #("python", "/kernel"),
+    #("dynamic", "/prepared"),
+  ])
   process.receive(closed, 1000) |> should.equal(Ok(Nil))
   runtime.stop(host)
 }

@@ -1,10 +1,12 @@
-//// One session's composed extensions: every selected extension's static
-//// contributions and prepared managed plugins, composed once and read as
-//// tools, context, instructions, commands, routes, observers, and hooks.
+//// One session's composed extensions: the harness base (`kernel/base`), then
+//// every selected extension's static contributions and prepared managed
+//// plugins, composed once and read as tools, context, instructions, commands,
+//// routes, observers, and hooks.
 
 import albedo/daemon/acp_overlay
 import albedo/daemon/mail
 import albedo/daemon/webhook_intake
+import albedo/harness/kernel/base
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -19,14 +21,17 @@ import gleam/option
 import gleam/result
 import gleam/string
 
-/// One session's extension state, composed from nothing: every selected
-/// extension's static contributions in registry order, then every prepared
-/// managed plugin. It is never mutated. A refresh or reload composes a
-/// replacement and closes whichever composition loses, so each contribution
-/// applies exactly once and a plugin that disappears takes its tools with it.
+/// One session's extension state, composed from nothing: the harness base and
+/// every selected extension's static contributions in registry order, then
+/// every prepared managed plugin. It is never mutated. A refresh or reload
+/// composes a replacement and closes whichever composition loses, so each
+/// contribution applies exactly once and a plugin that disappears takes its
+/// tools with it.
 pub opaque type Composition {
   Composition(
     requested: List(extension.Extension),
+    /// The base, then the active selected extensions: every owner whose
+    /// contributions this composition scopes.
     extensions: List(extension.Extension),
     /// Static contributions only; `contributions` appends the other two, so
     /// a composition copied to another process carries each plugin once.
@@ -40,9 +45,10 @@ pub opaque type Composition {
 }
 
 /// Compose one session's extensions: static contributions with their loaded
-/// context, then every prepared managed plugin. An extension that fails,
-/// crashes, or collides with another is left out with a warning; the session
-/// composes without it.
+/// context, then every prepared managed plugin. The harness base comes first
+/// whatever `selected` holds, so its python tool claims its names before any
+/// extension can. An extension that fails, crashes, or collides with another
+/// is left out with a warning; the session composes without it.
 pub fn compose(
   selected: List(extension.Extension),
   owner: extension.PreparationOwner,
@@ -52,7 +58,7 @@ pub fn compose(
 ) -> Composition {
   let empty = Composition(selected, [], [], [], [], ledger)
   let composed =
-    list.fold(selected, empty, fn(composed, candidate) {
+    list.fold([base.contribution(), ..selected], empty, fn(composed, candidate) {
       let #(static, load_failures) = split(loaded(candidate, workspace))
       let #(managed, prepare_failures) = case load_failures {
         [] -> split(prepare([candidate], owner, ledger, session, workspace))
@@ -316,8 +322,10 @@ pub fn requested(composition: Composition) -> List(extension.Extension) {
   composition.requested
 }
 
+/// The active selected extensions, in registry order. The harness base is
+/// not one of them.
 pub fn extensions(composition: Composition) -> List(extension.Extension) {
-  composition.extensions
+  list.filter(composition.extensions, fn(item) { item.name != base.name })
 }
 
 /// Nonempty context blocks, labelled by the extension that supplied them.
@@ -353,17 +361,13 @@ pub fn instructions(composition: Composition) -> String {
   |> string.join("\n")
 }
 
-/// Empty without the cell tool; a tool beside it is named, since its schema
-/// is the only place it is described.
+/// Every composition has the cell tool; a tool beside it is named, since its
+/// schema is the only place it is described.
 fn reach(tools: List(String)) -> String {
-  case
-    list.contains(tools, cell_tool.name),
-    list.filter(tools, fn(name) { name != cell_tool.name })
-  {
-    False, _ -> ""
-    True, [] ->
+  case list.filter(tools, fn(name) { name != cell_tool.name }) {
+    [] ->
       "python is your only tool: every capability this session has is a Python binding in its kernel, so call these names inside a python cell."
-    True, others ->
+    others ->
       "Every capability this session has is a Python binding in the python tool's kernel, except the tools "
       <> string.join(others, ", ")
       <> ", which their own schemas describe; call everything else inside a python cell."

@@ -35,7 +35,6 @@ import albedo/harness/extensions/paperclips/extension as paperclips
 import albedo/harness/extensions/perplexity/extension as perplexity
 import albedo/harness/extensions/persistent_agent/extension as persistent_agent
 import albedo/harness/extensions/proxy/extension as proxy
-import albedo/harness/extensions/python/extension as python
 import albedo/harness/extensions/remote/extension as remote
 import albedo/harness/extensions/rolling/extension as rolling
 import albedo/harness/extensions/run/extension as run
@@ -69,7 +68,6 @@ pub fn defaults() -> Config {
 pub fn declared() -> Config {
   Config(
     [
-      python.extension(),
       run.extension(),
       work.extension(),
       mail.extension(),
@@ -134,13 +132,13 @@ pub fn declared() -> Config {
       imagegen.extension(),
     ],
     [
-      "python", "run", "work", "mail", "jj", "git", "worktrees", "agents",
-      "schedule", "files", "memory", "links", "instructions", "commands",
-      "skills", "paperclips", "artifacts", "models", "openai", "codex",
-      "antigravity", "opencode-go", "opencode-zen", "bedrock", "claude",
-      "vertex", "rolling", "snapcompact-memory", "lcm-memory", "notes", "remote",
-      "browser", "warm", "exa", "perplexity", "mistral", "github-copilot",
-      "web-search", "editor-mcp", "anthropic-api",
+      "run", "work", "mail", "jj", "git", "worktrees", "agents", "schedule",
+      "files", "memory", "links", "instructions", "commands", "skills",
+      "paperclips", "artifacts", "models", "openai", "codex", "antigravity",
+      "opencode-go", "opencode-zen", "bedrock", "claude", "vertex", "rolling",
+      "snapcompact-memory", "lcm-memory", "notes", "remote", "browser", "warm",
+      "exa", "perplexity", "mistral", "github-copilot", "web-search",
+      "editor-mcp", "anthropic-api",
     ],
   )
 }

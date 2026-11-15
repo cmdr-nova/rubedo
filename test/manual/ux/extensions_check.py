@@ -111,15 +111,16 @@ async def check(ui: kit.Review) -> None:
         ] is True
         print("PASS stale writes refresh rather than overwrite global choices")
 
-        await ui.page.fill(await node("searchbox", "search extensions"), "python")
-        await click("python for all sessions")
+        await ui.page.fill(await node("searchbox", "search extensions"), "commands")
+        await click("commands for all sessions")
         await click("confirm")
-        await node("switch", "python for all sessions")
+        await node("switch", "commands for all sessions")
         assert await ui.js(
             "[...document.querySelectorAll('.extensions .error')].some(el => /requir|depend/i.test(el.textContent))"
         )
         assert (
-            "python" not in (await api("GET", "/settings?group=extensions"))["defaults"]
+            "commands"
+            not in (await api("GET", "/settings?group=extensions"))["defaults"]
         )
         print("PASS dependency refusal leaves the global selection unchanged")
         assert not await ui.errors(), await ui.errors()

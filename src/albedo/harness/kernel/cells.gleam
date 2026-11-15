@@ -1,3 +1,6 @@
+//// The kernel's `cells` and `session` host routes: saved cells, their notices,
+//// and the session facts plugins ask for at boot. `kernel/base` binds them.
+
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/command

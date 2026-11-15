@@ -497,7 +497,7 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
   let assert Ok(Ok(prepared)) = process.receive(reply, 10_000)
   runtime.tools(prepared)
   |> list.map(fn(item) { item.name })
-  |> should.equal(["first", "last"])
+  |> should.equal(["python", "first", "last"])
   process.is_alive(replacement_first) |> should.be_true
   process.is_alive(replacement_last) |> should.be_true
   runtime.stop(host)
@@ -551,13 +551,14 @@ pub fn killed_reload_application_publishes_the_candidate_test() -> Nil {
   let assert Ok(loaded) =
     runtime.observe_loaded(host, "applying", waiting: 5000)
   loaded.kernel |> should.equal(None)
-  // The loaded composition is the candidate: both tools, no kernel yet.
+  // The loaded composition is the candidate: both tools beside python, no
+  // kernel yet.
   let prepared_reply = process.new_subject()
   prepare_async(host, "applying", workspace, prepared_reply)
   let assert Ok(Ok(prepared)) = process.receive(prepared_reply, 10_000)
   runtime.tools(prepared)
   |> list.map(fn(tool) { tool.name })
-  |> should.equal(["owned-a", "owned-b"])
+  |> should.equal(["python", "owned-a", "owned-b"])
   // It boots a fresh kernel on the candidate instead of reviving the old.
   let assert Ok(reopened) = runtime.open_session(host, "applying", workspace)
   runtime.alive(reopened) |> should.be_true

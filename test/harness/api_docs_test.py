@@ -25,6 +25,7 @@ def model_text() -> str:
     sources = [
         *ROOT.glob("src/albedo/harness/extensions/*/extension.gleam"),
         ROOT / "src/albedo/harness/extensions/lcm/memory.gleam",
+        ROOT / "src/albedo/harness/kernel/python_tool.gleam",
         ROOT / "src/albedo/harness/sdk/command.gleam",
     ]
     literals = []

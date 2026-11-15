@@ -127,22 +127,21 @@
   "prompt_test.py",
 ]
 "src/albedo/harness/kernel/migrations/**" = ["migrations_test.py"]
-"src/albedo/harness/kernel/**" = [
-  "kernel_spare_test.py",
-  "kernel_pool_test.py",
-  "kernel_fallback_test.py",
-  "kernel_lazy_test.py",
-  "kernel_admission_test.py",
-  "kernel_stop_test.py",
-  "kernel_restart_test.py",
-  "kernel_reset_test.py",
-  "kernel_detach_test.py",
-  "execution_recovery_test.py",
-  "python_test.py",
-  "cell_limits_test.py",
-  "prompt_test.py",
+"src/albedo/harness/kernel/transfer.gleam" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
 ]
-"src/albedo/harness/extensions/python/**" = [
+"src/albedo/harness/kernel/base.gleam" = [
+  "extensions_test.py",
+  "prompt_test.py",
+  "python_test.py",
+  "kernel_restart_test.py",
+  "kernel_upgrade_test.py",
+]
+"src/albedo/harness/kernel/**" = [
   "kernel_spare_test.py",
   "kernel_pool_test.py",
   "kernel_fallback_test.py",

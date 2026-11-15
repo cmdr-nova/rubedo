@@ -9,6 +9,26 @@ contributions. See [plugins](plugins.md) for the host contracts,
 [extension API reference](../docs/extension-api.md) for function-level
 documentation and generated signatures.
 
+## The harness base
+
+Python is part of the harness, not an extension. Every session composes the
+[harness base](../src/albedo/harness/kernel/base.gleam) ahead of its selected
+extensions: the `python` tool, the kernel's `cells`, `user_shell_output`, and
+`session` host routes, the `/kernel` command and its client bindings, and the
+remote-place context. Every session also runs a kernel. No selection adds or
+removes them, so every extension may rely on the kernel and on the Python
+bindings that it and other extensions contribute. Do not declare a requirement
+on `python`.
+
+The base keeps the owner name `python`, which the python extension had in
+earlier releases. Client command ids such as `python:/kernel:kernelAction` and
+the kernel's transfer adapter keep that name. Extension install refuses an
+extension with that name. A saved choice that names `python`, in the global
+`enabled` section, a session's `session_extensions` rows, or a configuration or
+defaults patch from an older client, is accepted and changes nothing. See
+`selection.select` and `selection.change_defaults` in
+[selection.gleam](../src/albedo/harness/extension/selection.gleam).
+
 ## Installed and enabled
 
 Installation makes an extension known to the daemon. Session selection combines
@@ -22,8 +42,9 @@ capabilities. See
 ## Session composition
 
 [`composition.compose`](../src/albedo/harness/extension/composition.gleam) loads
-static contributions and prepares managed contributions for each selected
-extension. A failed load, failed preparation, module clash, or duplicate tool,
+static contributions and prepares managed contributions for the harness base and
+then each selected extension. `composition.extensions` lists only the selected
+extensions. A failed load, failed preparation, module clash, or duplicate tool,
 command, or route leaves that extension inactive and adds a warning. Dependents
 whose requirements are inactive are removed as well.
 
@@ -610,10 +631,10 @@ a connection and read a session's stored data are core's alone:
 `history.read_info` and `snapshot_in`, `request_history.last_turn_in`,
 `family.member_in`, and `journal.traces_in` and `session_hashes`. The
 `albedo_extension_raw_store` lint refuses them in extension code. Read through
-their handle-taking counterparts, such as `history.get`, `history.snapshot`,
-`request_history.last_turn`, or `journal.saved_trace`. A transfer export
-collects the images that the moved sessions' kernel cells name in core
-(`transfers.cell_images`), not in the python adapter.
+their handle-taking counterparts, such as `history.get`, `history.snapshot`, or
+`request_history.last_turn`. A transfer export collects the images that the
+moved sessions' kernel cells name in core (`transfers.cell_images`), not in the
+kernel's transfer adapter.
 
 `History` is separate from `Sessions` so that discovery does not imply reading.
 `links` and `worktrees` list sessions and their metadata but read no transcript.
@@ -828,8 +849,9 @@ the provider's image limits. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 Extensions can expose Python bindings, such as [MCP](mcp.md),
-[skills](skills.md), and [image generation](imagegen.md). A binding is an
-interface to its host routes, not a separate permission grant.
+[skills](skills.md), and [image generation](imagegen.md). Every session has the
+kernel these bindings load into, so a binding needs no requirement. A binding is
+an interface to its host routes, not a separate permission grant.
 
 An extension owns the tables it creates. Keep SQL that names those tables inside
 the owning extension and expose operations through its interfaces. Declare them

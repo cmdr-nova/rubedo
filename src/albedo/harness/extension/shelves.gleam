@@ -36,7 +36,6 @@ const built_in = [
   #("perplexity", #("providers", "perplexity models and search")),
   #("mistral", #("providers", "mistral's own api")),
   #("models", #("providers", "models.dev catalog of limits")),
-  #("python", #("builtins", "the persistent python kernel")),
   #("run", #("builtins", "start programs without a shell")),
   #("files", #("builtins", "read, search and edit files")),
   #("commands", #("builtins", "slash commands, shared with python")),

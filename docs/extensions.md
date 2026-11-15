@@ -12,6 +12,12 @@ when choosing shared helpers, daemon imports, and native bindings. The
 [extension API reference](extension-api.md) covers every public SDK function and
 explains how to build the searchable reference with exact signatures.
 
+Python is part of the harness, not an extension. Every session has the `python`
+tool and a kernel, whatever extensions it enables, so an extension may rely on
+the kernel and on the Python bindings it and other extensions contribute. List
+in `requires` only the extensions whose features you use, and never `python`.
+See [the harness base](../robot-docs/extensions.md#the-harness-base).
+
 ## Build a command extension
 
 This example adds `commands.greet(name)` to the model's Python namespace. It

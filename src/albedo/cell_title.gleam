@@ -1,4 +1,4 @@
-//// Shared python cell title extraction used by the daemon progress scanner and python extension.
+//// Shared python cell title extraction used by the daemon progress scanner and the python tool.
 
 import albedo/text_scalars
 import gleam/option.{type Option, None, Some}

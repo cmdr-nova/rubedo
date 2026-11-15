@@ -3,7 +3,6 @@
 //// admission, reference resolution and publication without loading Codex.
 
 import albedo/harness/extensions/imagegen/extension as imagegen_extension
-import albedo/harness/extensions/python/extension as python_extension
 import albedo/harness/kernel as python
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
@@ -53,7 +52,6 @@ fn fixture(
   let workspace = temporary_workspace()
   let assert Ok(host) =
     runtime.start_with_extensions(":memory:", [
-      python_extension.extension(),
       imagegen_extension.extension(),
       ..drivers
     ])

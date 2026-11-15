@@ -1,28 +1,32 @@
-//// The single model-facing tool. Host capabilities are ordinary Python functions.
+//// The python tool: the model's one tool, which runs a cell in the session's
+//// kernel. Host capabilities are ordinary Python functions in that kernel.
+//// Every session composes it, whatever its extension selection; see
+//// `kernel/base`.
 
-import albedo/harness/extensions/python/place
-import albedo/harness/extensions/python/rpc as cells
-import albedo/harness/extensions/python/transfer
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/tool as cell_tool
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
 import albedo/openai_api/replay
 import albedo/openai_api/types
-import gleam/dict
 import gleam/dynamic/decode
-import gleam/http.{Get, Post}
 import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+
+/// How to use the kernel's own bindings, sent with the tool.
+pub const instructions =
+  "Independent work starts together, not one after another: await parallel(a, b, ...) awaits several calls or run() handles at once and returns their results in order (return_exceptions=True keeps the successes). Await only when the next step needs the result. One cell can carry a whole chain: when you already know each next step, search, fetch, parse and check in the same cell instead of spending a tool call per step; split only where you need to read a result before deciding what to do. cells.read/info/trace and cells.run (saved-source repair) are async; output.read and output.list are synchronous, and awaiting them also works. cells.last_id is the id of the copy the latest cells.run saved, even when that run raised, and await cells.list(limit=20) lists this session's cells newest first with their status and first line, even after their output has rolled out. output.read(id, offset=0, limit=4000) reads a page of a cell's or job's retained output (at most 65536 bytes); offset and limit may be positional. output.list() names every retained channel, which is also how to find earlier cells: cells, background jobs, and 'native' for bytes written to fd 1/2 while no cell was running. show_image(source, *sources) is the default way to return PNG, JPEG, or WebP images (bytes or file paths) with this cell's result; at most 4 images and 5 MiB attach per cell. Overflow images that fit an empty cell are saved, and the returned Text names each path: use show_image(path) in another cell. A single image over 5 MiB raises; downscale or crop it. display(content, title='', description='') shows text, code, or diffs directly to the user in the transcript (folding long blocks); use display() to show any diffs, text, or files you want the user to see rather than repeating them in your reply, which saves tokens. When a turn needs no answer from you (a letter, a job or cell notice, an event), await no_reply(reason='') and end it with no text: albedo will not ask you for one, and the reason is only for you. Begin each python cell with a one-line # comment saying what the cell is for, in your own words, up to about 20 words. The user sees it as the cell's title. For example: `# find which go files label python cells and whether they skip comment lines`"
+
+/// The python tool, with the recovery that reports an interrupted call.
+pub fn tool() -> extension.Tool {
+  extension.Tool(definition(), invoke, recover)
+}
 
 const default_timeout_ms = 300_000
 
@@ -54,8 +58,9 @@ fn definition() -> types.Tool {
   )
 }
 
-/// A model can inspect only its session's user-command capture, never launch one.
-fn read_shell_output(
+/// The `user_shell_output` route. A model can inspect only its session's
+/// user-command capture, never launch one.
+pub fn read_shell_output(
   context: host.Context,
   method: String,
   args: decode.Dynamic,
@@ -177,159 +182,6 @@ fn invoke(
         True,
       ))
   }
-}
-
-pub fn extension() -> extension.Extension {
-  extension.Extension(
-    "python",
-    "A persistent Python namespace with saved cell recovery.",
-    [],
-    [
-      extension.TransferPlugin(transfer.adapter()),
-      extension.CommandPlugin([kernel_command()]),
-      extension.ClientPlugin([
-        client_api.Command(
-          "/kernel",
-          client_api.Read,
-          [],
-          client_api.Operation(
-            ..client_api.operation_defaults(
-              "getSession",
-              Get,
-              "/sessions/{session_id}",
-              200,
-            ),
-            path: [#("session_id", client_api.Session("/id"))],
-            query: [#("tail", client_api.Literal(json.int(0)))],
-            result_schema: json.object([
-              #("type", json.string("object")),
-              #("required", json.array(["kernel", "cursor"], json.string)),
-            ]),
-          ),
-        ),
-        // `{action}` names the route: kernel/upgrade or kernel/restart.
-        client_api.Command(
-          "/kernel",
-          client_api.Mutation,
-          [
-            client_api.Field(
-              ..client_api.choice_field("action", True, kernel_actions),
-              description: kernel_action_description,
-            ),
-          ],
-          client_api.Operation(
-            ..client_api.operation_defaults(
-              "kernelAction",
-              Post,
-              "/sessions/{session_id}/kernel/{action}",
-              200,
-            ),
-            path: [
-              #("session_id", client_api.Session("/id")),
-              #("action", client_api.Form("/action")),
-            ],
-            result_schema: json.object([
-              #("type", json.string("object")),
-              #("required", json.array(["old_kernel_id"], json.string)),
-            ]),
-          ),
-        ),
-      ]),
-      extension.ContextPlugin(place.context),
-      extension.ToolPlugin(
-        "Independent work starts together, not one after another: await parallel(a, b, ...) awaits several calls or run() handles at once and returns their results in order (return_exceptions=True keeps the successes). Await only when the next step needs the result. One cell can carry a whole chain: when you already know each next step, search, fetch, parse and check in the same cell instead of spending a tool call per step; split only where you need to read a result before deciding what to do. cells.read/info/trace and cells.run (saved-source repair) are async; output.read and output.list are synchronous, and awaiting them also works. cells.last_id is the id of the copy the latest cells.run saved, even when that run raised, and await cells.list(limit=20) lists this session's cells newest first with their status and first line, even after their output has rolled out. output.read(id, offset=0, limit=4000) reads a page of a cell's or job's retained output (at most 65536 bytes); offset and limit may be positional. output.list() names every retained channel, which is also how to find earlier cells: cells, background jobs, and 'native' for bytes written to fd 1/2 while no cell was running. show_image(source, *sources) is the default way to return PNG, JPEG, or WebP images (bytes or file paths) with this cell's result; at most 4 images and 5 MiB attach per cell. Overflow images that fit an empty cell are saved, and the returned Text names each path: use show_image(path) in another cell. A single image over 5 MiB raises; downscale or crop it. display(content, title='', description='') shows text, code, or diffs directly to the user in the transcript (folding long blocks); use display() to show any diffs, text, or files you want the user to see rather than repeating them in your reply, which saves tokens. When a turn needs no answer from you (a letter, a job or cell notice, an event), await no_reply(reason='') and end it with no text: albedo will not ask you for one, and the reason is only for you. Begin each python cell with a one-line # comment saying what the cell is for, in your own words, up to about 20 words. The user sees it as the cell's title. For example: `# find which go files label python cells and whether they skip comment lines`",
-        [extension.Tool(definition(), invoke, recover)],
-        [],
-        [
-          #("cells", fn(context: host.Context, method, args) {
-            cells.handle(
-              context.storage,
-              context.inbox,
-              context.session,
-              context.session_state,
-              method,
-              args,
-            )
-          }),
-          #("user_shell_output", read_shell_output),
-        ],
-      ),
-      extension.ManagedPlugin(fn(_, _, workspace) {
-        Ok(
-          extension.Managed(..extension.empty(), routes: [
-            #("session", fn(_, method, args) {
-              cells.session(workspace, method, args)
-            }),
-          ]),
-        )
-      }),
-    ],
-    // The kernel's tables, cleanup and startup reconciliation are the
-    // runtime's: a session without this tool still runs a kernel.
-    extension.no_initialise,
-    tables: [],
-    reads: [],
-    uses:,
-  )
-}
-
-const kernel_actions = ["upgrade", "restart"]
-
-const model_restart_only =
-  "the model may only restart a child's or peer's kernel: /kernel restart <session>"
-
-const kernel_action_description =
-  "upgrade keeps variables on current code; restart starts an empty kernel"
-
-/// `/kernel` shows whether the session's kernel runs older code than the
-/// daemon; `/kernel upgrade` swaps it now, past its live jobs, and
-/// `/kernel restart` replaces it with an empty one, or another session's when
-/// given one. The model may read the status and restart its own children's and
-/// peers' kernels, but not upgrade or restart its own.
-fn kernel_command() -> command.Command {
-  command.Command(
-    "/kernel",
-    "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end). restart <session> restarts another session's kernel; the model may show the status, and restart only its own children's and peers' kernels, e.g. a child whose kernel stopped answering.",
-    [
-      command.Argument(
-        "action",
-        kernel_action_description <> ", or omit to show",
-        False,
-        kernel_actions,
-      ),
-      command.Argument(
-        "session",
-        "with restart, the session whose kernel to restart: an id, or a child's or peer's name",
-        False,
-        [],
-      ),
-    ],
-    True,
-    False,
-    False,
-    None,
-    fn(ctx: command.Context, caller, args) {
-      let action = dict.get(args, "action") |> result.unwrap("")
-      let session = dict.get(args, "session") |> result.unwrap("")
-      case action, session, caller {
-        "restart", "", command.UserCall -> ctx.state(command.KernelRestart)
-        "restart", "", command.ModelCall -> Error(model_restart_only)
-        "restart", _, _ -> ctx.state(command.KernelRestartOf(session, caller))
-        "", "", _ -> ctx.state(command.KernelReport)
-        _, _, command.ModelCall -> Error(model_restart_only)
-        "upgrade", "", _ -> ctx.state(command.KernelUpgrade)
-        "", _, _ | "upgrade", _, _ -> Error("only restart takes a session")
-        other, _, _ ->
-          Error(
-            "unknown kernel action "
-            <> other
-            <> "; available: "
-            <> string.join(kernel_actions, ", "),
-          )
-      }
-      |> result.map(command.Data)
-    },
-  )
 }
 
 /// The cell's JSON result with its images beside it. An image the provider
@@ -502,11 +354,3 @@ fn recover(context: extension.Context) -> option.Option(extension.Output) {
       |> extension.text
   })
 }
-
-/// The host capabilities this extension uses: it posts kernel notices, reads
-/// and changes session state, and reads the session's shell output.
-pub const uses = [
-  capability.Inbox,
-  capability.SessionState,
-  capability.ShellOutput,
-]

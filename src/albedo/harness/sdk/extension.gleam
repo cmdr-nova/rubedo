@@ -804,6 +804,9 @@ pub type Extension {
   Extension(
     name: String,
     description: String,
+    /// The extensions this one needs enabled beside it. Every session has the
+    /// python tool, its kernel and their bindings, which are the harness's,
+    /// not an extension's, so never list `python`.
     requires: List(String),
     plugins: List(Plugin),
     /// Creates or upgrades the extension's tables when it is installed. It
@@ -1257,8 +1260,9 @@ fn gated_invalidate(
 }
 
 /// Declare an extension that loads one shipped Python module and instructions.
-/// `requires` names extension dependencies. This allocates no resources and
-/// registers no host routes or direct model tools.
+/// The module loads into the kernel every session has. `requires` names
+/// extension dependencies. This allocates no resources and registers no host
+/// routes or direct model tools.
 pub fn python_module(
   name: String,
   description: String,

@@ -1,10 +1,12 @@
 //// The daemon's own durable session state, declared for session transfer.
 ////
 //// Every table the daemon core creates appears here once, as a row set a
-//// transfer carries or as an exclusion with its reason. Extensions declare
-//// their own tables through `extension.TransferPlugin`.
+//// transfer carries or as an exclusion with its reason, except the kernel's,
+//// which `kernel/transfer` declares. Extensions declare their own tables
+//// through `extension.TransferPlugin`.
 
 import albedo/daemon/transfer_files
+import albedo/harness/kernel/transfer as kernel_transfer
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/transfer.{RowId, Shift, Transcript}
@@ -13,9 +15,13 @@ import gleam/list
 import gleam/result
 import gleam/string
 
-/// The core's declarations, then each installed extension's.
+/// The core's declarations, the kernel's, then each installed extension's.
 pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
-  [adapter(), ..extension.transfers(runtime.installed(host))]
+  [
+    adapter(),
+    kernel_transfer.adapter(),
+    ..extension.transfers(runtime.installed(host))
+  ]
 }
 
 pub fn adapter() -> transfer.Adapter {

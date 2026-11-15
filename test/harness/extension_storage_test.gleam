@@ -415,8 +415,12 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       heard_command(seen)
       |> should.equal(#(name <> " activation", wanted(session)))
     })
-    // The HTTP catalog reads the same commands through command_entries.
-    list.each(composition.command_entries(composed), fn(entry) {
+    // The HTTP catalog reads the same commands through command_entries, after
+    // the harness base's /kernel, which every composition has.
+    let assert [#("python", kernel), ..entries] =
+      composition.command_entries(composed)
+    kernel.name |> should.equal("/kernel")
+    list.each(entries, fn(entry) {
       let #(owner, item) = entry
       let assert Ok(wanted) = list.key_find(expected, owner)
       let assert Ok(_) = item.run(context, command.ModelCall, dict.new())

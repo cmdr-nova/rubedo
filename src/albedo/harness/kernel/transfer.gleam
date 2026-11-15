@@ -1,5 +1,10 @@
 //// Saved cells and durable kernel outcomes move with a session. Live kernel
 //// links and stages are excluded and stay on this daemon.
+////
+//// The adapter is core's, listed by `daemon/transfer.adapters` after the core
+//// adapter. Its owner name stays `python` and its table versions stay as the
+//// python extension declared them, because both are on the wire: a peer of any
+//// version stages and checks these segments under that owner.
 
 import albedo/transfer.{Excluded, Table}
 

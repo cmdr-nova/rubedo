@@ -9,13 +9,14 @@ snapshots are described in [Python kernel state](kernel-state.md).
 
 ## Ownership
 
-The kernel runtime is core harness code under
-[`src/albedo/harness/kernel`](../src/albedo/harness/kernel). Every session runs
-a kernel, whichever extensions it enables. The
-[python extension](../src/albedo/harness/extensions/python/extension.gleam)
-holds only the model-facing feature: the `python` tool, the `cells` and
-`user_shell_output` host routes, the `/kernel` command and its client bindings,
-the remote-place context, and the transfer declaration for the kernel tables.
+The kernel and its model-facing feature are core harness code under
+[`src/albedo/harness/kernel`](../src/albedo/harness/kernel). Python is not an
+extension. Every session runs a kernel and composes the
+[harness base](extensions.md#the-harness-base): the `python` tool, the `cells`,
+`user_shell_output`, and `session` host routes, the `/kernel` command and its
+client bindings, and the remote-place context. No extension selection removes
+them, so every extension may rely on the kernel and its bindings. The kernel
+tables' transfer declaration is core's too.
 
 The runtime owns the kernel's storage. Before it installs extensions,
 [`runtime.start_with_config`](../src/albedo/harness/runtime.gleam) creates the
@@ -43,6 +44,22 @@ The modules in that directory divide the work as follows:
   Core matches calls against `tool.name` for binding rewrites, progress,
   repetition, and the composed instructions. Do not spell the name as a literal
   in core.
+- [`kernel/base`](../src/albedo/harness/kernel/base.gleam) assembles the harness
+  base that `composition.compose` puts ahead of every selection. Its owner name
+  stays `python` for client command ids and saved selections.
+- [`kernel/python_tool`](../src/albedo/harness/kernel/python_tool.gleam) is the
+  `python` tool: its schema, its instructions, a call's journaled execution, and
+  the recovery of an interrupted call.
+- [`kernel/cells`](../src/albedo/harness/kernel/cells.gleam) serves the `cells`
+  and `session` host routes.
+- [`kernel/kernel_command`](../src/albedo/harness/kernel/kernel_command.gleam)
+  declares `/kernel` and its client bindings.
+- [`kernel/place`](../src/albedo/harness/kernel/place.gleam) tells the model
+  where a remote session's kernel runs.
+- [`kernel/transfer`](../src/albedo/harness/kernel/transfer.gleam) declares the
+  kernel tables for session transfer. `daemon/transfer.adapters` lists it after
+  the core adapter. Its owner name `python` and its table versions are on the
+  wire, so peers of any version stage its segments; do not rename them.
 - [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam) and
   [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam) serve job
   observation and recorded process ownership to the run and agents extensions.
