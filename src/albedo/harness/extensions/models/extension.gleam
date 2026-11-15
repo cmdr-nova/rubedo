@@ -3,7 +3,7 @@
 import albedo/harness/extensions/models/catalogue
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/erlang/process
 import gleam/option.{Some}
 
@@ -23,13 +23,13 @@ pub fn extension() -> extension.Extension {
       )),
       extension.KeyEnvironmentPlugin(catalogue.env_names),
     ],
-    extension.ledger_initialise(initialise),
+    extension.storage_initialise(initialise),
     tables: [],
     reads: [],
   )
 }
 
-fn initialise(_ledger: store.Store) -> Result(Nil, String) {
+fn initialise(_storage: storage.Storage) -> Result(Nil, String) {
   // Settings can wait on the home lock, so refresh outside the initializer ack.
   let _ = process.spawn_unlinked(catalogue.refresh)
   Ok(Nil)

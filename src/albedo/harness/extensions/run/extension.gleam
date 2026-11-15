@@ -10,7 +10,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}
@@ -31,7 +31,7 @@ pub fn extension() -> harness_extension.Extension {
       harness_extension.ServicePlugin(http_service.json(1024, service.dispatch)),
       harness_extension.ToolPlugin(instructions, [], ["run"], [
         #("jobs", fn(context: host.Context, method, args) {
-          route(context.store, context.inbox, context.session, method, args)
+          route(context.storage, context.inbox, context.session, method, args)
         }),
       ]),
       harness_extension.CommandPlugin([command()]),
@@ -68,12 +68,13 @@ fn command() -> command.Command {
 /// waits for a running turn to end, so the model never polls for completion.
 /// The kernel withdraws it by that key once the result is read.
 fn route(
-  store: store.Store,
+  storage: storage.Storage,
   inbox: input.Inbox,
   session: String,
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
+  let store = storage.ledger(storage)
   case method {
     "jobs.completed" ->
       case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {

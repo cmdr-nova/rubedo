@@ -11,7 +11,6 @@ import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import gleam/bool
 import gleam/dynamic/decode
@@ -30,7 +29,6 @@ pub fn extension() -> extension.Extension {
       extension.ToolPlugin(instructions, [], ["web_search"], [
         #("web_search", fn(context: host.Context, method, args) {
           handle(
-            context.store,
             context.storage,
             context.searches,
             context.session,
@@ -71,7 +69,6 @@ const instructions =
   "await web_search(query, limit=8) searches the web. It returns a record with answer (a written answer, possibly empty) and sources, each with title, url, snippet, and published; printing it shows both. Use it for anything that may have changed since you were trained: releases, docs, changelogs, errors other people hit. It is the way to search the web; use an MCP server for it only when asked or for what web_search does not do, such as reading a known page. Independent queries run together: await parallel(web_search(a), web_search(b))."
 
 fn handle(
-  ledger: store.Store,
   storage: storage.Storage,
   providers: List(web_search.Provider),
   session: String,
@@ -91,7 +88,7 @@ fn handle(
               text,
               limit,
               session,
-              ledger,
+              storage.ledger(storage),
               storage,
             ))
           }

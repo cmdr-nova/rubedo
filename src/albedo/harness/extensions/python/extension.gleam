@@ -237,7 +237,7 @@ pub fn extension() -> extension.Extension {
         [
           #("cells", fn(context: host.Context, method, args) {
             cells.handle(
-              context.store,
+              context.storage,
               context.inbox,
               context.session,
               context.session_state,

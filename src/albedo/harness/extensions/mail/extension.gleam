@@ -10,7 +10,7 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/queue as sdk_queue
 import albedo/harness/sdk/service
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}
@@ -34,7 +34,7 @@ pub fn extension() -> extension.Extension {
         [
           #("mail", fn(context: host.Context, method, args) {
             handle(
-              context.store,
+              context.storage,
               context.letters,
               context.session,
               context.send_mail,
@@ -45,7 +45,9 @@ pub fn extension() -> extension.Extension {
         ],
       ),
     ],
-    fn(setup: extension.Setup) { setup.inbox.initialise(setup.ledger) },
+    fn(setup: extension.Setup) {
+      setup.inbox.initialise(storage.ledger(setup.storage))
+    },
     tables: [],
     reads: [],
   )
@@ -73,7 +75,7 @@ fn queue_command() -> command.Command {
 }
 
 fn handle(
-  db: store.Store,
+  db: storage.Storage,
   letters: mail.Letters,
   session: String,
   send: fn(String, String, mail_value.Kind) ->
@@ -98,7 +100,7 @@ fn handle(
       }
     }
     "mail.open" ->
-      letters.open_json(db, session)
+      letters.open_json(storage.ledger(db), session)
       |> result.map_error(fn(m) { #("invalid", m) })
     "mail.submit" -> {
       let decoder = {
