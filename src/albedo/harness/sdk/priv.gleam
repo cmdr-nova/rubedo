@@ -20,6 +20,14 @@ pub fn path(parts: List(String)) -> String {
   string.join([root, ..parts], "/")
 }
 
+/// The priv directory, or an error when the application has none.
+pub fn directory() -> Result(String, Nil) {
+  case text.from_characters(native_dir()) {
+    Ok(Some(dir)) -> Ok(dir)
+    _ -> Error(Nil)
+  }
+}
+
 /// The bytes of the priv file at `parts`, or `cannot read PATH: REASON`
 /// naming the file error.
 pub fn read(parts: List(String)) -> Result(BitArray, String) {

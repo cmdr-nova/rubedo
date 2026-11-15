@@ -104,6 +104,33 @@ pub fn command_environment() -> Dynamic {
   |> to_dynamic
 }
 
+/// A native port environment: names to values, or to `false` to unset.
+pub type PortEnvironment
+
+/// The port environment for a child given exactly `given`, keeping only the
+/// daemon variables named in `keep`. A port applies its list in order, and a
+/// later unset undoes an earlier set, so the removals come first and never
+/// name a given variable. Names and values pass through as their bytes.
+pub fn exact_environment(
+  given: List(#(String, String)),
+  keep: List(String),
+) -> PortEnvironment {
+  let set =
+    list.map(given, fn(entry) {
+      #(binary_to_list(entry.0), to_dynamic(binary_to_list(entry.1)))
+    })
+  let names =
+    list.append(
+      list.map(set, fn(entry) { entry.0 }),
+      list.map(keep, binary_to_list),
+    )
+  let removed =
+    os_env()
+    |> list.filter(fn(entry) { !list.contains(names, entry.0) })
+    |> list.map(fn(entry) { #(entry.0, to_dynamic(False)) })
+  unsafe_environment(list.append(removed, set))
+}
+
 /// How a port run ended.
 pub type Exit {
   /// The child exited with `status` after writing `output`, cut at the cap.
@@ -130,6 +157,12 @@ fn os_env() -> List(#(Charlist, Charlist))
 
 @external(erlang, "os", "find_executable")
 fn find_executable(name: Charlist) -> Dynamic
+
+@external(erlang, "erlang", "binary_to_list")
+fn binary_to_list(text: String) -> Charlist
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_environment(entries: List(#(Charlist, Dynamic))) -> PortEnvironment
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool

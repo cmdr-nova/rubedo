@@ -14,6 +14,7 @@ import albedo/clock
 import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
+import albedo/harness/sdk/subprocess
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
@@ -81,7 +82,8 @@ pub type StartError {
 }
 
 /// An Erlang port environment: names to values, or to `false` to unset.
-pub type Environment
+pub type Environment =
+  subprocess.PortEnvironment
 
 pub type Failure {
   /// No answer within the request's timeout; the request was cancelled and

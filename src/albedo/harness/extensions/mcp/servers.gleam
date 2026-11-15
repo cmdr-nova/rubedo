@@ -6,7 +6,12 @@
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/oauth
 import albedo/harness/sdk/digest
+import albedo/harness/sdk/file
+import albedo/harness/sdk/file_status
+import albedo/harness/sdk/getenv
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/subprocess
 import albedo/harness/sdk/term
 import albedo/harness/sdk/term_codec
 import gleam/bit_array
@@ -462,20 +467,36 @@ fn member(value: Dynamic, key: String, default: Dynamic) -> Dynamic {
   decode.run(value, decode.at([key], decode.dynamic)) |> result.unwrap(default)
 }
 
-@external(erlang, "albedo_mcp_stdio", "variable")
-fn variable(name: String) -> Result(String, Nil)
+/// The daemon's value of variable `name`, when it is set.
+fn variable(name: String) -> Result(String, Nil) {
+  getenv.lookup(name) |> option.to_result(Nil)
+}
 
-@external(erlang, "albedo_mcp_stdio", "environment")
 fn stdio_environment(
   given: List(#(String, String)),
   keep: List(String),
-) -> client.Environment
+) -> client.Environment {
+  subprocess.exact_environment(given, keep)
+}
 
-@external(erlang, "albedo_mcp_stdio", "executable")
-fn executable(command: String) -> Result(String, Nil)
+/// An absolute path to a regular file as given, else the command found on
+/// PATH.
+fn executable(command: String) -> Result(String, Nil) {
+  case string.starts_with(command, "/") {
+    True ->
+      case file.is_regular(command) {
+        True -> Ok(command)
+        False -> Error(Nil)
+      }
+    False -> subprocess.on_path(command)
+  }
+}
 
-@external(erlang, "albedo_mcp_stdio", "launcher")
-fn launcher() -> Result(String, Nil)
+/// The Python script a stdio server is launched through.
+fn launcher() -> Result(String, Nil) {
+  use dir <- result.map(priv.directory())
+  file_status.join(file_status.join(dir, "python"), "mcp_stdio.py")
+}
 
 /// The configured servers in name order, and the retry interval, from the
 /// `mcp` section as JSON.

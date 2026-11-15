@@ -100,9 +100,12 @@ and cleanup mechanisms remain in
 [`albedo_mcp.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp.erl) and
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam).
 [`albedo_mcp_stdio.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_stdio.erl)
-owns the stdio port and the OS lookups a transport needs: daemon variables,
-executables, and the launcher path. A stdio server's port unsets every daemon
-variable except a short safe list, then sets the server's own.
+owns the stdio port.
+[`servers.gleam`](../src/albedo/harness/extensions/mcp/servers.gleam) resolves
+daemon variables, executables, and the launcher path. A stdio server's port
+unsets every daemon variable except a short safe list, then sets the server's
+own. See `exact_environment` in
+[`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam).
 
 ## Preparation and connection ownership
 
