@@ -112,8 +112,9 @@ turn posts `event` rows that `wait`. A resting session starts a turn for
 `schedule`, so it steers like a typed message. A heartbeat skips a busy session.
 
 The registry's dispatcher delivers scheduled prompts on its tick. It asks the
-`due` callback of every declared extension's `SchedulePlugin`, quarantined ones
-included, for occurrences due now. Core reads them with `runtime.schedules`. The
+`due` callback of every declared extension's `ScopedSchedulePlugin`, quarantined
+ones included, for occurrences due now. Core reads them with
+`runtime.schedules`. The
 [schedule extension](../src/albedo/harness/extensions/schedule/extension.gleam)
 answers from its own table. For each occurrence the dispatcher checks the
 session's move state and calls the occurrence's `advance` in the same

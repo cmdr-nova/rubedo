@@ -219,8 +219,9 @@ pub type Folds {
   )
 }
 
-/// `Folds` whose `apply` receives the store scoped to the extension that
-/// declares it. `extension.folds` turns it into `Folds`.
+/// The folds an extension declares with `extension.ScopedFoldPlugin`: `apply`
+/// receives that extension's storage handle. `extension.folds` turns it into
+/// the host's `Folds`.
 pub type ScopedFolds {
   ScopedFolds(
     name: String,

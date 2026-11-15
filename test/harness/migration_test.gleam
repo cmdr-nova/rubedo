@@ -4,6 +4,7 @@
 
 import albedo/daemon/mail
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/result
@@ -24,7 +25,8 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           }),
         ),
         extension.MigrationPlugin(
-          extension.DataMigration("owner-data", fn(ledger, backup) {
+          extension.ScopedDataMigration("owner-data", fn(scope, backup) {
+            let ledger = storage.ledger(scope)
             use _ <- result.try(store.read(
               ledger,
               "SELECT 1 FROM core_ready",
@@ -40,7 +42,8 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           }),
         ),
       ],
-      extension.ledger_initialise(fn(ledger) {
+      extension.storage_initialise(fn(scope) {
+        let ledger = storage.ledger(scope)
         store.query(ledger, store.exec(
           _,
           "CREATE TABLE owner(id INTEGER); CREATE TABLE applied(name TEXT,backup TEXT)",
@@ -55,7 +58,8 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       [],
       [
         extension.MigrationPlugin(
-          extension.DataMigration("sibling-data", fn(ledger, backup) {
+          extension.ScopedDataMigration("sibling-data", fn(scope, backup) {
+            let ledger = storage.ledger(scope)
             store.write(
               ledger,
               "INSERT INTO applied(name,backup) VALUES('sibling',?)",
@@ -65,7 +69,8 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           }),
         ),
       ],
-      extension.ledger_initialise(fn(ledger) {
+      extension.storage_initialise(fn(scope) {
+        let ledger = storage.ledger(scope)
         // This initialiser depends on the previous owner's schema upgrade.
         store.write(ledger, "INSERT INTO owner(revision) VALUES(2)", [])
       }),

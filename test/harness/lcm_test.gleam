@@ -601,8 +601,8 @@ fn archive() -> extension.Extension {
     "stand-in for another strategy's stored folds",
     [],
     [
-      extension.FoldPlugin(
-        compaction.Folds("archive", ["archive"], fn(_, _, _, history) {
+      extension.ScopedFoldPlugin(
+        compaction.ScopedFolds("archive", ["archive"], fn(_, _, _, history) {
           let assert Ok(#(_, rest)) =
             compaction.resume(history, compaction.cut_of(list.take(history, 4)))
           Ok(compaction.Prior([types.User("[archive pages]")], rest))
@@ -666,8 +666,8 @@ fn mismatched_archive() -> extension.Extension {
     "stand-in whose cut the transcript cannot place",
     [],
     [
-      extension.FoldPlugin(
-        compaction.Folds("archive", ["archive"], fn(_, _, _, history) {
+      extension.ScopedFoldPlugin(
+        compaction.ScopedFolds("archive", ["archive"], fn(_, _, _, history) {
           let assert Ok(#(_, [_, ..rest])) =
             compaction.resume(history, compaction.cut_of(list.take(history, 4)))
           Ok(

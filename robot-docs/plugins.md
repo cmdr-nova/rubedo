@@ -14,19 +14,18 @@ command and settings example.
 
 `ContextPlugin` loads workspace context. `ToolPlugin` declares instructions,
 tools, Python modules, and routes without allocating resources or doing I/O in
-the declaration. `ManagedPlugin` prepares a session contribution.
-`OwnedManagedPlugin` receives an `extension.Preparation` for resources that must
-survive handoff safely. It holds the preparation owner, store, the daemon's
-`letters`, session ID, and workspace, plus an `editor_overlay` callback that
-resolves the session's ACP editor overlay without allocating a client, and an
-`intake_port` callback that reads the webhook intake's current port. The agents
-extension uses it for a hook that reads `letters`, and the webhooks extension
-for routes and a command that show intake addresses. Both use the empty
-contribution's callbacks, because a `ManagedPlugin` receives only the store,
-session ID, and workspace. `ScopedManagedPlugin` is `ManagedPlugin` with the
-extension's [storage handle](extensions.md#extension-storage) in place of the
-shared store, and `Preparation.storage` carries the same handle. `CommandPlugin`
-contributes session commands. See
+the declaration. `ScopedManagedPlugin` prepares a session contribution from the
+extension's [storage handle](extensions.md#extension-storage), the session ID,
+and the workspace. `OwnedManagedPlugin` receives an `extension.Preparation` for
+resources that must survive handoff safely. It holds the preparation owner, the
+extension's storage handle in `storage`, the daemon's `letters`, session ID, and
+workspace, plus an `editor_overlay` callback that resolves the session's ACP
+editor overlay without allocating a client, and an `intake_port` callback that
+reads the webhook intake's current port. The agents extension uses it for a hook
+that reads `letters`, and the webhooks extension for routes and a command that
+show intake addresses. Both use the empty contribution's callbacks, because a
+`ScopedManagedPlugin` receives only the handle, session ID, and workspace.
+`CommandPlugin` contributes session commands. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)
@@ -143,8 +142,8 @@ the changes your extension keeps nothing for. Core reads the list with
 `lcm-memory` follows forks and truncations for the LCM graph. `work` follows
 worktree removal for the work ledger.
 
-`SchedulePlugin` contributes a `due` callback that returns the scheduled prompts
-due at a given time as
+`ScopedSchedulePlugin` contributes a `due` callback, given the extension's
+storage handle, that returns the scheduled prompts due at a given time as
 [`extension.Due`](../src/albedo/harness/sdk/extension.gleam) values. The
 registry's dispatcher calls every declared extension's callback on its tick,
 quarantined ones included, and posts each prompt. The extension owns the timing

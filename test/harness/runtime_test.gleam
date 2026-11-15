@@ -8,6 +8,7 @@ import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/erlang/process
 import gleam/int
@@ -181,7 +182,9 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
           hold_preparation(parent, workspace)
         }),
       ],
-      initialise: extension.ledger_initialise(store.query(_, link.apply)),
+      initialise: extension.storage_initialise(fn(scope) {
+        store.query(storage.ledger(scope), link.apply)
+      }),
       tables: [],
       reads: [],
     )

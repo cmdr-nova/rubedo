@@ -433,12 +433,6 @@ pub fn prepare(
     let scope = extension.storage_of(candidate, ledger)
     list.filter_map(candidate.plugins, fn(plugin) {
       case plugin {
-        extension.ManagedPlugin(run) ->
-          Ok(
-            #(name, fn() {
-              run(ledger, session, workspace) |> result.map(option.Some)
-            }),
-          )
         extension.ScopedManagedPlugin(run) ->
           Ok(
             #(name, fn() {

@@ -247,9 +247,6 @@ pub type Started {
     routes: List(Route),
   )
   StartedCommand(commands: List(command.Command))
-  StartedManaged(
-    prepare: fn(store.Store, String, String) -> Result(Managed, String),
-  )
   StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
   StartedScopedManaged(
     prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
@@ -544,14 +541,6 @@ pub type Plugin {
     python_modules: List(String),
     routes: List(Route),
   )
-  /// Prepares a session snapshot with the store, session ID, and workspace.
-  /// Legacy resource allocators have only returned-value cleanup: the host
-  /// closes returned values, and a failing callback releases its allocations.
-  /// Use `OwnedManagedPlugin` for resources that must survive preparation
-  /// handoff safely. `empty()` supplies no-op lifecycle callbacks.
-  ManagedPlugin(
-    prepare: fn(store.Store, String, String) -> Result(Managed, String),
-  )
   /// Allocates resources that watch both preparer and runtime before any
   /// observable work. Either owner dying ends the resource before adoption.
   /// Only the runtime may adopt it, through a bounded control call that drops
@@ -559,8 +548,12 @@ pub type Plugin {
   /// for adoption; repeated adoption by that runtime succeeds. Some attaches
   /// the lifecycle explicitly; None retains no resource or contribution.
   OwnedManagedPlugin(prepare: fn(Preparation) -> Result(Option(Owned), String))
-  /// `ManagedPlugin` with the store scoped to this extension instead of the
-  /// shared store.
+  /// Prepares a session snapshot with this extension's storage handle, the
+  /// session ID, and the workspace. Legacy resource allocators have only
+  /// returned-value cleanup: the host closes returned values, and a failing
+  /// callback releases its allocations. Use `OwnedManagedPlugin` for
+  /// resources that must survive preparation handoff safely. `empty()`
+  /// supplies no-op lifecycle callbacks.
   ScopedManagedPlugin(
     prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
   )
@@ -569,9 +562,8 @@ pub type Plugin {
   CompactionPlugin(strategy: compaction.Strategy)
   /// A layer over whichever compaction strategy is active.
   NotesPlugin(notes: compaction.Notes)
-  /// Stored folds any compaction strategy can read through its context.
-  FoldPlugin(folds: compaction.Folds)
-  /// `FoldPlugin` whose `apply` receives this extension's scoped store.
+  /// Stored folds any compaction strategy can read through its context. The
+  /// folds' `apply` receives this extension's storage handle.
   ScopedFoldPlugin(folds: compaction.ScopedFolds)
   /// This extension calls the public feature whose module declares `owner`.
   /// The host grants this extension's handle that owner, so the feature's
@@ -617,12 +609,8 @@ pub type Plugin {
   /// process-wide lookup. `Started` lists the kinds it may return. The
   /// default selection is checked again with the returned plugins in place.
   StartupPlugin(start: fn(Startup) -> Result(List(Started), String))
-  /// A bounded read-only sidebar, independent of command invocation.
-  GlancePlugin(
-    read: fn(store.Store, String, String) -> Result(page.Glance, String),
-    resource_url: fn(String, String) -> String,
-  )
-  /// `GlancePlugin` with the store scoped to this extension.
+  /// A bounded read-only sidebar, independent of command invocation. `read`
+  /// receives this extension's storage handle.
   ScopedGlancePlugin(
     read: fn(storage.Storage, String, String) -> Result(page.Glance, String),
     resource_url: fn(String, String) -> String,
@@ -664,8 +652,7 @@ pub type Plugin {
   /// Scheduled prompts this extension keeps. The registry's dispatcher asks
   /// every declared extension's `due`, quarantined ones included, on each
   /// tick and delivers what it returns. The extension owns its rows, timing, and repetition.
-  SchedulePlugin(due: fn(store.Store, Int) -> Result(List(Due), String))
-  /// `SchedulePlugin` with the store scoped to this extension.
+  /// `due` receives this extension's storage handle.
   ScopedSchedulePlugin(
     due: fn(storage.Storage, Int) -> Result(List(Due), String),
   )
@@ -734,12 +721,8 @@ pub type Migration {
   /// Applied immediately after the owning extension creates its tables.
   SchemaMigration(apply: fn(sqlight.Connection) -> Result(Nil, String))
   /// Applied after core data upgrades, with the same pre-upgrade backup path.
-  /// Returns the number of rows rewritten for startup reporting.
-  DataMigration(
-    name: String,
-    run: fn(store.Store, String) -> Result(Int, String),
-  )
-  /// `DataMigration` with the store scoped to the owning extension.
+  /// Returns the number of rows rewritten for startup reporting. `run`
+  /// receives the owning extension's storage handle.
   ScopedDataMigration(
     name: String,
     run: fn(storage.Storage, String) -> Result(Int, String),
@@ -883,13 +866,6 @@ pub type Quarantined {
 /// The initialiser of an extension that keeps no tables.
 pub fn no_initialise(_setup: Setup) -> Result(Nil, String) {
   Ok(Nil)
-}
-
-/// The initialiser of an extension whose tables need only the ledger.
-pub fn ledger_initialise(
-  initialise: fn(store.Store) -> Result(Nil, String),
-) -> fn(Setup) -> Result(Nil, String) {
-  fn(setup: Setup) { initialise(storage.ledger(setup.storage)) }
 }
 
 /// The initialiser of an extension whose tables need only its own scoped
@@ -1079,7 +1055,6 @@ fn started_plugin(started: Started) -> Plugin {
     StartedTool(instructions:, tools:, python_modules:, routes:) ->
       ToolPlugin(instructions:, tools:, python_modules:, routes:)
     StartedCommand(commands) -> CommandPlugin(commands)
-    StartedManaged(prepare) -> ManagedPlugin(prepare)
     StartedOwnedManaged(prepare) -> OwnedManagedPlugin(prepare)
     StartedScopedManaged(prepare) -> ScopedManagedPlugin(prepare)
     StartedService(service) -> ServicePlugin(service)
@@ -1301,7 +1276,6 @@ pub fn migrate(
 ) -> Result(List(#(String, Int)), String) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      MigrationPlugin(DataMigration(name, run)) -> Ok(#(name, run))
       MigrationPlugin(ScopedDataMigration(name, run)) ->
         Ok(
           #(name, fn(ledger, backup) {
@@ -1557,7 +1531,6 @@ pub fn schedules(
 ) -> List(fn(store.Store, Int) -> Result(List(Due), String)) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      SchedulePlugin(due) -> Ok(due)
       ScopedSchedulePlugin(due) ->
         Ok(fn(ledger, now) { due(storage_of(extension, ledger), now) })
       _ -> Error(Nil)
@@ -1604,7 +1577,6 @@ fn scope_compaction(
 pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      FoldPlugin(value) -> Ok(value)
       ScopedFoldPlugin(compaction.ScopedFolds(name, owners, apply)) ->
         Ok(
           compaction.Folds(name, owners, fn(ledger, session, project, history) {
