@@ -1,4 +1,11 @@
 -module(albedo_sse_bytes).
+
+%% Byte operations for the SSE parser on the streamed-response hot path, kept
+%% in Erlang. newline/1 answers a plain offset from two memchr searches, the
+%% second scoped, so Gleam need not decode binary:match results per line.
+%% compact/1 needs binary:referenced_byte_size, which no Gleam library
+%% exposes. utf8/1 validates in one runtime call, where bit_array.to_string
+%% checks one codepoint per Gleam call.
 -export([newline/1, compact/1, utf8/1]).
 
 %% Offset of the first LF or CR, or -1. Two single-byte searches: a one-byte
