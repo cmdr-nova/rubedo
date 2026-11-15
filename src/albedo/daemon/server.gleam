@@ -1,6 +1,6 @@
 import albedo/clock
 import albedo/daemon/acp_attachments
-import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/api_digest
 import albedo/daemon/boot_code
 import albedo/daemon/build_identity
@@ -101,7 +101,7 @@ pub fn start(
   )
   io.println("startup: starting services")
   let services_began = clock.monotonic_ms()
-  active_output.maintenance(config.home)
+  active_output_store.maintenance(config.home)
   let name = process.new_name("albedo_registry")
   use _ <- result.try(
     supervisor.new(supervisor.OneForOne)

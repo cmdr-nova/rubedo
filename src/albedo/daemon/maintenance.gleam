@@ -4,7 +4,7 @@ import albedo/daemon/host_memory
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
-import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/conversation
 import albedo/daemon/images
 import albedo/daemon/pastes
@@ -52,7 +52,7 @@ pub fn run(sweep: Sweep) -> Nil {
     Error(error) ->
       io.println_error("unused ACP session cleanup failed: " <> error)
   }
-  active_output.maintenance(sweep.home)
+  active_output_store.maintenance(sweep.home)
   let reports =
     list.filter_map(sweep.workers, fn(entry) {
       actor_call.try_call(entry.1, waiting: 5000, sending: session.Idle)

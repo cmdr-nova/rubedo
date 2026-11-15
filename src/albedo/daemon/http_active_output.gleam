@@ -1,6 +1,7 @@
 //// Cursor-bound reads of unfinished model output. The session owns writes.
 
 import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/harness/sdk/history
@@ -169,7 +170,7 @@ pub fn content(
         ))
     })
     use read <- result.try(
-      active_output.read(
+      active_output_store.read(
         config.home,
         session_id,
         content_id,

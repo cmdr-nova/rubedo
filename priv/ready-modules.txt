@@ -90,7 +90,7 @@ albedo@shared
 albedo@startup
 albedo_account_migration
 albedo_acp
-albedo_active_output
+albedo@daemon@active_output_store
 albedo_agents
 albedo_capabilities
 albedo_clock

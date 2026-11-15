@@ -1,5 +1,6 @@
 //// Session-owned provisional output, with bounded memory and leased spill files.
 
+import albedo/daemon/active_output_store
 import gleam/int
 import gleam/json
 import gleam/list
@@ -218,13 +219,20 @@ fn append_segment(
             ),
           ))
         False -> {
-          use content_id <- result.try(create(
+          use content_id <- result.try(active_output_store.create(
             projection.home,
             projection.session,
           ))
-          case append(projection.home, content_id, 0, segment.text <> text) {
+          case
+            active_output_store.append(
+              projection.home,
+              content_id,
+              0,
+              segment.text <> text,
+            )
+          {
             Error(reason) -> {
-              release(projection.home, content_id)
+              active_output_store.release(projection.home, content_id)
               Error(reason)
             }
             Ok(_) ->
@@ -254,7 +262,7 @@ fn flush(projection: Projection) -> Result(Projection, String) {
       case segment.content_id {
         None -> Ok(segment)
         Some(content_id) -> {
-          use _ <- result.try(append(
+          use _ <- result.try(active_output_store.append(
             projection.home,
             content_id,
             segment.bytes - string.byte_size(segment.pending),
@@ -283,7 +291,12 @@ fn capture_segments(projection: Projection) -> Result(List(Snapshot), String) {
   list.try_map(flushed.segments, fn(segment) {
     use _ <- result.try(case segment.content_id {
       None -> Ok(Nil)
-      Some(content_id) -> lease(projection.home, projection.session, content_id)
+      Some(content_id) ->
+        active_output_store.lease(
+          projection.home,
+          projection.session,
+          content_id,
+        )
     })
     Ok(Snapshot(
       segment.message_id,
@@ -327,7 +340,7 @@ fn read_whole(
   case offset < cutoff {
     False -> Ok(string_tree.to_string(read_so_far))
     True -> {
-      use #(text, next, done) <- result.try(read(
+      use #(text, next, done) <- result.try(active_output_store.read(
         projection.home,
         projection.session,
         content_id,
@@ -348,7 +361,8 @@ pub fn retire(projection: Projection) -> Projection {
   list.each(projection.segments, fn(segment) {
     case segment.content_id {
       None -> Nil
-      Some(content_id) -> release(projection.home, content_id)
+      Some(content_id) ->
+        active_output_store.release(projection.home, content_id)
     }
   })
   Projection(
@@ -364,40 +378,3 @@ pub fn retire(projection: Projection) -> Projection {
 pub fn retry(projection: Projection) -> Projection {
   Projection(..retire(projection), attempt: projection.attempt + 1)
 }
-
-@external(erlang, "albedo_active_output", "create")
-fn create(home: String, session: String) -> Result(String, String)
-
-@external(erlang, "albedo_active_output", "append")
-fn append(
-  home: String,
-  content_id: String,
-  offset: Int,
-  text: String,
-) -> Result(Nil, String)
-
-@external(erlang, "albedo_active_output", "lease")
-fn lease(
-  home: String,
-  session: String,
-  content_id: String,
-) -> Result(Nil, String)
-
-@external(erlang, "albedo_active_output", "release")
-fn release(home: String, content_id: String) -> Nil
-
-@external(erlang, "albedo_active_output", "read")
-pub fn read(
-  home: String,
-  session: String,
-  content_id: String,
-  offset: Int,
-  limit: Int,
-  cutoff: Int,
-) -> Result(#(String, Int, Bool), String)
-
-@external(erlang, "albedo_active_output", "maintenance")
-pub fn maintenance(home: String) -> Nil
-
-@external(erlang, "albedo_active_output", "revoke")
-pub fn revoke(home: String, session: String) -> Nil

@@ -14,6 +14,7 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/bus
 import albedo/daemon/child_failure
 import albedo/daemon/command_state
@@ -3164,7 +3165,7 @@ fn handle(
             Error(error),
           )
         Ok(_) -> {
-          active_output.revoke(state.home, state.info.id)
+          active_output_store.revoke(state.home, state.info.id)
           cleanup_registrations(state.info.id)
           wake_watchers(state)
           process.send(reply, Ok(Nil))
