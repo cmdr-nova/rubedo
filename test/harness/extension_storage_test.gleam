@@ -20,11 +20,14 @@ import albedo/harness/extensions/persistent_agent/extension as persistent_agent
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
+import albedo/harness/sdk/capability
+import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
+import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -278,5 +281,148 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
     )
   string.contains(string.inspect(quarantined), "FeaturePlugin")
   |> should.be_true
+  store.close(ledger)
+}
+
+/// What a command saw as its context's `storage`: the handle's extension
+/// and tables, whether it may call a `Sessions` function, and which of two
+/// sessions it may read without `History`; or no handle at all.
+type Saw {
+  Saw(
+    name: String,
+    tables: List(String),
+    sessions: Bool,
+    reads_s: Bool,
+    reads_t: Bool,
+  )
+  NoHandle
+}
+
+fn saw(context: command.Context) -> Saw {
+  case context.storage {
+    None -> NoHandle
+    Some(handle) ->
+      Saw(
+        storage.extension(handle),
+        storage.tables(handle),
+        storage.permit(handle, "albedo/harness/sdk/history", "sessions")
+          |> result.is_ok,
+        storage.permit_session(handle, "albedo/harness/sdk/history", "get", "s")
+          |> result.is_ok,
+        storage.permit_session(handle, "albedo/harness/sdk/history", "get", "t")
+          |> result.is_ok,
+      )
+  }
+}
+
+/// An extension whose one command reports, from `run` and from its skill
+/// activation, the handle its context carried.
+fn commanding(
+  name: String,
+  uses: List(capability.Capability),
+  seen: process.Subject(#(String, Saw)),
+) -> extension.Extension {
+  let item =
+    command.Command(
+      "/" <> name,
+      name,
+      command.skill_arguments(),
+      True,
+      True,
+      False,
+      Some(fn(context, _) {
+        process.send(seen, #(name <> " activation", saw(context)))
+        Error("reported")
+      }),
+      fn(context, _, _) {
+        process.send(seen, #(name <> " run", saw(context)))
+        Ok(command.Data(json.null()))
+      },
+    )
+  extension.Extension(
+    name,
+    name,
+    [],
+    [
+      extension.ManagedPlugin(fn(_, _, _) {
+        Ok(extension.Managed(..extension.empty(), commands: [item]))
+      }),
+    ],
+    fn(_) { Ok(Nil) },
+    tables: [name <> "_items"],
+    reads: [],
+    uses:,
+  )
+}
+
+fn heard_command(seen: process.Subject(#(String, Saw))) -> #(String, Saw) {
+  let assert Ok(value) = process.receive(seen, 1000)
+  value
+}
+
+/// A command and its skill activation run with their own extension's handle
+/// and capabilities, bound to the session that calls them, though the host
+/// passes every command the same context and that context carries no
+/// handle. Commands capture no handle (robot-docs/extensions.md), so one
+/// that reached its caller unscoped would see none, or another extension's.
+pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let seen = process.new_subject()
+  let assert Ok(#(installed, [])) =
+    extension.install(
+      [
+        commanding("alpha", [capability.Sessions], seen),
+        commanding("beta", [], seen),
+      ],
+      [],
+      [],
+      extension.Startup(
+        mail.inbox(),
+        fn(_, _, _) { Nil },
+        extension.unscoped(ledger),
+      ),
+    )
+  let composed =
+    composition.compose(
+      installed,
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
+  let expected = [
+    #("alpha", fn(session) {
+      Saw("alpha", ["alpha_items"], True, session == "s", session == "t")
+    }),
+    #("beta", fn(session) {
+      Saw("beta", ["beta_items"], False, session == "s", session == "t")
+    }),
+  ]
+  // The handle reads the session the command is called for, not the one
+  // the composition was prepared for.
+  list.each(["s", "t"], fn(session) {
+    let context = command_state.context(session)
+    saw(context) |> should.equal(NoHandle)
+    let commands = composition.commands(composed)
+    list.each(expected, fn(entry) {
+      let #(name, wanted) = entry
+      let assert Ok(item) =
+        list.find(commands, fn(item) { item.name == "/" <> name })
+      let assert Ok(_) = item.run(context, command.ModelCall, dict.new())
+      heard_command(seen) |> should.equal(#(name <> " run", wanted(session)))
+      let assert Some(activate) = item.skill_activation
+      let assert Error("reported") = activate(context, "")
+      heard_command(seen)
+      |> should.equal(#(name <> " activation", wanted(session)))
+    })
+    // The HTTP catalog reads the same commands through command_entries.
+    list.each(composition.command_entries(composed), fn(entry) {
+      let #(owner, item) = entry
+      let assert Ok(wanted) = list.key_find(expected, owner)
+      let assert Ok(_) = item.run(context, command.ModelCall, dict.new())
+      heard_command(seen) |> should.equal(#(owner <> " run", wanted(session)))
+    })
+  })
+  composition.close(composed)
   store.close(ledger)
 }
