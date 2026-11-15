@@ -42,7 +42,9 @@ reused_upstream_lanes() ->
                 Context =
                     {model_context, Ledger, unicode:characters_to_binary(Home),
                         <<"zen-lanes-session">>, Profile, <<"opencode-zen">>, Resolved,
-                        chat_completions, none, false, none},
+                        chat_completions, none, false, none,
+                        'albedo@harness@sdk@key_environment':empty(),
+                        'albedo@harness@sdk@extension':unscoped(Ledger)},
                 {ok, Upstream} = 'albedo@harness@sdk@extension':upstream(
                     ['albedo@harness@extensions@opencode_zen@extension':extension()], Context
                 ),

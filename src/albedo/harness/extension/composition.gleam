@@ -11,6 +11,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/io
 import gleam/list
@@ -55,6 +56,11 @@ pub fn compose(
         [] -> split(prepare([candidate], owner, ledger, session, workspace))
         _ -> #([], [])
       }
+      // Each route and tool sees its own extension's storage handle, though
+      // the host builds one context for the whole composition.
+      let scope = extension.storage_of(candidate, ledger)
+      let static = list.map(static, scoped(_, scope))
+      let managed = list.map(managed, scoped(_, scope))
       let failures = list.append(load_failures, prepare_failures)
       let claimed =
         list.flatten([composed.static, composed.managed, static, managed])
@@ -225,6 +231,13 @@ fn broken(name: String, reason: String) -> extension.Prepared {
       "extension " <> name <> " is inactive in this session: " <> reason,
     ]),
   )
+}
+
+fn scoped(
+  prepared: extension.Prepared,
+  scope: storage.Storage,
+) -> extension.Prepared {
+  extension.Prepared(..prepared, value: extension.scoped(prepared.value, scope))
 }
 
 pub fn value(prepared: extension.Prepared) -> extension.Managed {
@@ -415,33 +428,44 @@ pub fn prepare(
   session: String,
   workspace: String,
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
-  extension.plugin_values(installed, fn(name, plugin) {
-    case plugin {
-      extension.ManagedPlugin(run) ->
-        Ok(
-          #(name, fn() {
-            run(ledger, session, workspace) |> result.map(option.Some)
-          }),
-        )
-      extension.OwnedManagedPlugin(run) ->
-        Ok(
-          #(name, fn() {
-            use owned <- result.map(
-              run(extension.Preparation(
-                owner,
-                ledger,
-                mail.letters(),
-                session,
-                workspace,
-                fn() { acp_overlay.resolve(ledger, session) },
-                webhook_intake.port,
-              )),
-            )
-            option.map(owned, extension.owned_value)
-          }),
-        )
-      _ -> Error(Nil)
-    }
+  list.flat_map(installed, fn(candidate) {
+    let name = candidate.name
+    let scope = extension.storage_of(candidate, ledger)
+    list.filter_map(candidate.plugins, fn(plugin) {
+      case plugin {
+        extension.ManagedPlugin(run) ->
+          Ok(
+            #(name, fn() {
+              run(ledger, session, workspace) |> result.map(option.Some)
+            }),
+          )
+        extension.ScopedManagedPlugin(run) ->
+          Ok(
+            #(name, fn() {
+              run(scope, session, workspace) |> result.map(option.Some)
+            }),
+          )
+        extension.OwnedManagedPlugin(run) ->
+          Ok(
+            #(name, fn() {
+              use owned <- result.map(
+                run(extension.Preparation(
+                  owner,
+                  ledger,
+                  mail.letters(),
+                  session,
+                  workspace,
+                  fn() { acp_overlay.resolve(ledger, session) },
+                  webhook_intake.port,
+                  scope,
+                )),
+              )
+              option.map(owned, extension.owned_value)
+            }),
+          )
+        _ -> Error(Nil)
+      }
+    })
   })
   |> list.flat_map(fn(item) {
     let #(name, run) = item

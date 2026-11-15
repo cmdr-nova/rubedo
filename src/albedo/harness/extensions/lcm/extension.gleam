@@ -54,6 +54,7 @@ fn bundle(
       )),
     ],
     harness_extension.ledger_initialise(graph.initialise),
+    tables: [],
   )
 }
 

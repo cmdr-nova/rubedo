@@ -44,6 +44,7 @@ pub fn extension() -> extension.Extension {
       extension.CleanPlugin(worktree.forget_session),
     ],
     extension.ledger_initialise(worktree.initialise),
+    tables: [],
   )
 }
 

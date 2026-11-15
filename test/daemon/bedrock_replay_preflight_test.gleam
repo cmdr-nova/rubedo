@@ -134,6 +134,7 @@ fn fake_provider() -> extension.Extension {
       extension.ProfileModelPlugin(bedrock.profile_model()),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

@@ -521,6 +521,7 @@ pub fn reused_upstream_refreshes(
       False,
       None,
       key_environment.empty(),
+      harness_extension.unscoped(ledger),
     ))
   // Invalid model deliberately stops before HTTP, after authentication.
   let invalid = request("llama", [types.User("hello")])

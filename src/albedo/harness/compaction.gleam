@@ -2,6 +2,7 @@
 
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/note
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
@@ -167,6 +168,9 @@ pub type Context {
     /// cache instead of paying full price for the history it summarizes.
     /// `None` otherwise.
     current: Option(List(types.Input)),
+    /// The store scoped to the extension whose strategy or notes layer runs.
+    /// `extension.compaction` and `extension.notes` set it before each call.
+    storage: storage.Storage,
   )
 }
 
@@ -212,6 +216,17 @@ pub type Folds {
     /// is active.
     owners: List(String),
     apply: fn(store.Store, String, Project, List(types.Input)) ->
+      Result(Prior, String),
+  )
+}
+
+/// `Folds` whose `apply` receives the store scoped to the extension that
+/// declares it. `extension.folds` turns it into `Folds`.
+pub type ScopedFolds {
+  ScopedFolds(
+    name: String,
+    owners: List(String),
+    apply: fn(storage.Storage, String, Project, List(types.Input)) ->
       Result(Prior, String),
   )
 }

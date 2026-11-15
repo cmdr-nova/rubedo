@@ -37,6 +37,7 @@ pub fn extension() -> extension.Extension {
       extension.OwnedManagedPlugin(prepare),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

@@ -52,6 +52,7 @@ pub fn extension() -> extension.Extension {
       )),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -213,6 +214,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       False,
       None,
       key_environment.empty(),
+      query.storage,
     ),
     None,
   ))

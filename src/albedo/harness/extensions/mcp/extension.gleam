@@ -192,6 +192,7 @@ pub fn configured_extension() -> extension.Extension {
       }),
     ],
     extension.ledger_initialise(initialise_catalogues),
+    tables: [],
   )
 }
 
@@ -210,6 +211,7 @@ pub fn editor_extension() -> extension.Extension {
       extension.EditorMcpPlugin(probe_editor),
     ],
     fn(_) { Ok(Nil) },
+    tables: [],
   )
 }
 

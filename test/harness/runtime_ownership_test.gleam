@@ -128,6 +128,7 @@ fn owned(
       }),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -157,6 +158,7 @@ fn context_gate(
       }),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -169,6 +171,7 @@ fn broken(label: String) -> extension.Extension {
       extension.OwnedManagedPlugin(fn(_) { Error("prepare refused") }),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -448,6 +451,7 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
         }),
       ],
       extension.no_initialise,
+      tables: [],
     )
   let host =
     killable_host(

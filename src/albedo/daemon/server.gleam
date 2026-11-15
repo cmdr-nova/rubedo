@@ -723,6 +723,7 @@ fn daemon(
     command_state.context,
     session_control.call,
     webhook_intake.port,
+    extension.unscoped(runtime.ledger(host)),
   )
 }
 

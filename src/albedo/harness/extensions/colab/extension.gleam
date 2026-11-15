@@ -26,6 +26,7 @@ pub fn extension() -> extension.Extension {
       extension.LoginPlugin(login()),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

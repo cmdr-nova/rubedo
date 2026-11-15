@@ -38,6 +38,7 @@ pub fn extension() -> extension.Extension {
       extension.ServicePlugin(extension.Service(admission, handle)),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

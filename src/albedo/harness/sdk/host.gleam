@@ -8,6 +8,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/session_control
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import albedo/harness/worktree
@@ -55,6 +56,10 @@ pub type Context {
     /// The daemon's session coordinator. Pass it to the typed
     /// `sdk/session_control` functions.
     control: session_control.Control,
+    /// The store scoped to the extension whose route runs. The host builds
+    /// one context per composition, and the composition gives each
+    /// extension's routes their own handle before they run.
+    storage: storage.Storage,
   )
 }
 

@@ -67,6 +67,7 @@ pub fn extension() -> extension.Extension {
     ],
     // Its tables, whether or not the daemon made them first.
     extension.ledger_initialise(family.initialise),
+    tables: [],
   )
 }
 

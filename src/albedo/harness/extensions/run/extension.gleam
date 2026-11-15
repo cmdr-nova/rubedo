@@ -37,6 +37,7 @@ pub fn extension() -> harness_extension.Extension {
       harness_extension.CommandPlugin([command()]),
     ],
     harness_extension.no_initialise,
+    tables: [],
   )
 }
 

@@ -22,6 +22,7 @@ fn bundle(strategy: compaction.Strategy) -> extension.Extension {
       }),
     ],
     extension.ledger_initialise(rolling.initialise),
+    tables: [],
   )
 }
 

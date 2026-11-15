@@ -22,6 +22,7 @@ pub fn extension() -> extension.Extension {
       extension.CleanPlugin(ledger.forget),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.ledger, setup.inbox) },
+    tables: [],
   )
 }
 

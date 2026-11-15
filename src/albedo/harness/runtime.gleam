@@ -260,7 +260,12 @@ pub fn start_with_config(
           installed,
           default_enabled,
           core_settings.names(),
-          extension.Startup(ledger, mail.inbox(), bus.invalidate),
+          extension.Startup(
+            ledger,
+            mail.inbox(),
+            bus.invalidate,
+            extension.unscoped(ledger),
+          ),
         )
       })
       |> result.map_error(fn(error) {
@@ -1719,6 +1724,7 @@ fn tool_call(
         call.id,
         session.cwd,
         images,
+        extension.unscoped(runtime.ledger),
       ),
     )
   })
@@ -2191,6 +2197,7 @@ pub fn fast_mode(
           False,
           None,
           key_environment(runtime),
+          extension.unscoped(ledger(runtime)),
         ),
       )
   }
@@ -2221,6 +2228,7 @@ pub fn cyber_catalog(
       False,
       None,
       key_environment(runtime),
+      extension.unscoped(ledger(runtime)),
     ),
   )
 }
@@ -2250,6 +2258,7 @@ pub fn cyber_access(
       False,
       None,
       key_environment(runtime),
+      extension.unscoped(ledger(runtime)),
     ),
   )
 }
@@ -2415,6 +2424,7 @@ pub fn upstream(
       fast,
       cyber_access,
       key_environment(runtime),
+      extension.unscoped(ledger(runtime)),
     )
   use _ <- result.try(case fast {
     False -> Ok(Nil)
@@ -2642,6 +2652,7 @@ fn view_scoped(
           project,
           replayable,
           None,
+          extension.unscoped(runtime.ledger),
         )
       let layers = case strategy.notes {
         True -> extension.notes(enabled)

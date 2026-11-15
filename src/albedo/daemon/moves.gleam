@@ -19,6 +19,7 @@ import albedo/daemon/relays
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/daemon/webhook_intake
 import albedo/harness/location
+import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/input
@@ -1412,6 +1413,7 @@ fn armed(
       ledger,
       sessions,
       webhook_intake.url,
+      extension.unscoped(ledger),
     ))
     |> absent
     |> result.map(list.map(_, Binding(adapter.name, _, "pending", None)))

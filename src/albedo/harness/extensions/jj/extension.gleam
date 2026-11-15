@@ -22,6 +22,7 @@ pub fn extension() -> extension.Extension {
     [],
     [extension.WorktreePlugin(provider())],
     extension.no_initialise,
+    tables: [],
   )
 }
 

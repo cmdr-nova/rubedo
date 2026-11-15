@@ -74,6 +74,7 @@ fn healthy(name: String) -> extension.Extension {
     [],
     [extension.ToolPlugin("", [answering(name)], [], [])],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -97,11 +98,19 @@ fn tool_only(name: String, value: extension.Tool) -> extension.Extension {
     [],
     [extension.ToolPlugin("", [value], [], [])],
     extension.no_initialise,
+    tables: [],
   )
 }
 
 fn plugin_only(name: String, plugin: extension.Plugin) -> extension.Extension {
-  extension.Extension(name, "one plugin", [], [plugin], extension.no_initialise)
+  extension.Extension(
+    name,
+    "one plugin",
+    [],
+    [plugin],
+    extension.no_initialise,
+    tables: [],
+  )
 }
 
 fn tool_names(session: runtime.Session) -> List(String) {
@@ -266,6 +275,7 @@ fn uninstallable(name: String, fails: fn() -> Nil) -> extension.Extension {
       fails()
       Error("no tables")
     },
+    tables: [],
   )
 }
 
@@ -322,6 +332,7 @@ fn misdeclared(
       extension.ToolPlugin("", [answering(name)], [], []),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -353,6 +364,7 @@ pub fn a_quarantined_requirement_takes_its_dependents_with_it_test() -> Nil {
         ["engine"],
         [extension.ToolPlugin("", [answering("rider")], [], [])],
         extension.no_initialise,
+        tables: [],
       ),
       healthy("working"),
     ])
@@ -401,6 +413,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       ["broken"],
       [managed("dependent")],
       extension.no_initialise,
+      tables: [],
     ),
     extension.Extension(
       "transitive",
@@ -408,6 +421,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       ["dependent"],
       [managed("transitive")],
       extension.no_initialise,
+      tables: [],
     ),
     extension.Extension(
       "broken",
@@ -419,6 +433,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
         extension.ManagedPlugin(fn(_, _, _) { Error("prepare refused") }),
       ],
       extension.no_initialise,
+      tables: [],
     ),
     healthy("working"),
   ]
@@ -465,6 +480,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
             }),
           ],
           extension.no_initialise,
+          tables: [],
         ),
       ],
       extension.preparation_owner(process.self()),
@@ -514,6 +530,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
             }),
           ],
           extension.no_initialise,
+          tables: [],
         ),
       ],
       extension.preparation_owner(process.self()),
@@ -592,6 +609,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE worker_schema(value)"))
       }),
+      tables: [],
     )
   let failed =
     extension.Extension(
@@ -607,6 +625,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
           ))
         Error("schema failed")
       }),
+      tables: [],
     )
   let later =
     extension.Extension(
@@ -617,6 +636,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
       }),
+      tables: [],
     )
   let assert Ok(#(installed, quarantined)) =
     extension.install([worker, failed, later], [], [], startup(ledger))
@@ -658,6 +678,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE early_schema(value)"))
       }),
+      tables: [],
     )
   let broken =
     extension.Extension(
@@ -670,6 +691,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE broken_schema(value)"))
       }),
+      tables: [],
     )
   let dependent =
     extension.Extension(
@@ -684,6 +706,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
         }),
       ],
       extension.no_initialise,
+      tables: [],
     )
   let assert Ok(#(installed, quarantined)) =
     extension.install(
@@ -772,6 +795,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
       initialise: extension.ledger_initialise(fn(ledger) {
         store.query(ledger, store.exec(_, "CREATE TABLE reload_flag(value)"))
       }),
+      tables: [],
     )
   let #(host, session) = host([with_schema, partner, healthy("working")])
   tool_names(session) |> should.equal(["working", "flaky", "partner"])
@@ -860,6 +884,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
             extension.OwnedManagedPlugin(fn(_) { Error("refused") }),
           ],
           extension.no_initialise,
+          tables: [],
         ),
       ],
       extension.preparation_owner(process.self()),
@@ -966,6 +991,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
                 }),
               ],
               extension.no_initialise,
+              tables: [],
             ),
           ],
           extension.preparation_owner(runtime),
@@ -1000,6 +1026,7 @@ pub fn malformed_client_commands_quarantine_the_owner_before_initialisation_test
         ]),
       ],
       fn(_) { panic as "initializer must not run" },
+      tables: [],
     )
   let #(host, session) = host([invalid, healthy("working")])
   tool_names(session) |> should.equal(["working"])
@@ -1050,6 +1077,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
         }),
       ],
       extension.no_initialise,
+      tables: [],
     )
   let dynamic =
     extension.Extension(
@@ -1067,6 +1095,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
         }),
       ],
       extension.no_initialise,
+      tables: [],
     )
   let #(host, session) = host([peer, broken, dynamic])
   tool_names(session) |> should.equal(["peer"])
@@ -1095,6 +1124,7 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
       [],
       [extension.StartupPlugin(fn(_) { Ok(plugins) })],
       extension.no_initialise,
+      tables: [],
     )
   }
   let assert Ok(#(installed, quarantined)) =
@@ -1126,5 +1156,10 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
 
 /// A startup context whose notifications go nowhere.
 fn startup(ledger: store.Store) -> extension.Startup {
-  extension.Startup(ledger, mail.inbox(), fn(_, _, _) { Nil })
+  extension.Startup(
+    ledger,
+    mail.inbox(),
+    fn(_, _, _) { Nil },
+    extension.unscoped(ledger),
+  )
 }

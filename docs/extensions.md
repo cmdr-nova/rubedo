@@ -44,6 +44,7 @@ pub fn extension() -> extension.Extension {
       extension.CommandPlugin([greet()]),
     ],
     initialise: extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -194,18 +195,20 @@ its useful behavior and relevant failure or cleanup cases. Follow the
 
 ## Choose the contributions
 
-Declare the extension's name, description, requirements, plugins, and
-initializer with
+Declare the extension's name, description, requirements, plugins, initializer,
+and tables with
 [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Keep
 declarations free of I/O and environment capture. A sealed build caches them.
 
 The initializer is a `fn(extension.Setup) -> Result(Nil, String)`. It runs
 inside the installation transaction and creates or upgrades the extension's
-tables. `Setup` carries the `ledger` and the daemon's `inbox`. Use
-`extension.no_initialise` when there are no tables, and
-`extension.ledger_initialise(initialise)` for an initializer that needs only the
-ledger. An extension whose tables refer to the inbox calls
-`setup.inbox.initialise(setup.ledger)` first.
+tables. `Setup` carries the `ledger`, the daemon's `inbox`, and the extension's
+`storage` handle. Use `extension.no_initialise` when there are no tables, and
+`extension.storage_initialise(initialise)` for an initializer that needs only
+the handle. List the tables in a `pub const tables` and pass it as `tables`. See
+[extension storage](../robot-docs/extensions.md#extension-storage). An extension
+whose tables refer to the inbox calls `setup.inbox.initialise(setup.ledger)`
+first.
 
 Choose plugin types from the current `Plugin` definition instead of copying an
 old inventory. Use `ToolPlugin` for static instructions, tools, Python modules,

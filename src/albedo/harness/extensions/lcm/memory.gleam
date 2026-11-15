@@ -32,5 +32,6 @@ pub fn extension() -> extension.Extension {
       extension.FollowPlugin(graph.follow),
     ],
     extension.ledger_initialise(graph.initialise),
+    tables: [],
   )
 }

@@ -89,6 +89,7 @@ pub fn kernel_routes(
       daemon_family.correspondents(owner),
       command_state.context(id),
       session_control.call,
+      extension.unscoped(owner),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }
 }

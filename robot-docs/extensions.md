@@ -58,8 +58,9 @@ Use `albedo/harness/sdk/*` for shared extension helpers and contracts, and
 import modules within your own extension for feature behavior. Standard library
 and other declared dependency imports remain available.
 
-Extensions import nothing from `albedo/daemon/`. Storage is
-[`sdk/store`](../src/albedo/harness/sdk/store.gleam) and the HTTP contract is
+Extensions import nothing from `albedo/daemon/`. Storage is the scoped
+[`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
+[extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
 domain imports are `location`, `ssh`, `worktree`, `compaction`, `cache_ttl`,
 `capabilities`, `project_files`, `instruction_files`, `context_limits`, `links`,
@@ -87,6 +88,9 @@ The existing SDK modules are:
 - [`sdk/extension`](../src/albedo/harness/sdk/extension.gleam): Extension
   declarations, contributions, preparation and startup contexts, and preparation
   ownership.
+- [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam): An extension's
+  storage handle and the store operations it runs its own SQL through. See
+  [extension storage](#extension-storage).
 - [`sdk/service`](../src/albedo/harness/sdk/service.gleam): Buffered JSON
   extension HTTP services.
 - [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam): HTTP failures,
@@ -316,6 +320,73 @@ finding by passing a capability or handle in a context.
 [Gleam lint](gleam-lint.md#process-wide-registration-checks) describes what each
 check matches.
 
+## Extension storage
+
+Each extension declares the tables it creates, reads, and writes in the `tables`
+field of its [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam).
+Write the list as a `pub const tables: List(String)` of string literals in a
+Gleam module under the extension's directory, and pass that constant to the
+constructor. The lint reads the constant, not the constructor call. Extensions
+in the same directory, such as `lcm` and `lcm-memory`, share the directory's
+declaration.
+
+The host gives each extension a
+[`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
+the shared store, the extension's name, and its declared tables.
+`extension.storage_of` builds it. Contexts that also carry the raw store have a
+`storage` field: `Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`,
+the tool `Context`, `host.Context`, `compaction.Context`, `web_search.Query`,
+and `transfer.BindingsContext`. Callbacks that take the raw store have scoped
+variants that receive the handle instead: `ScopedManagedPlugin` and
+`StartedScopedManaged`, `ScopedGlancePlugin`, `ScopedSchedulePlugin`,
+`ScopedDataMigration`, `ScopedFoldPlugin`, and `extension.storage_initialise`.
+Callbacks that receive a connection, such as `CleanPlugin`, `SchemaMigration`,
+`FollowPlugin`, and `Due.advance`, need no handle. The transfer adapter's
+`disarm`, `occurrences`, and `refuse` still take the raw store.
+
+When the host builds one context before it knows which extension receives it, it
+fills `storage` with `extension.unscoped`, which names no extension and no
+tables. The host replaces it before an extension's callback runs:
+
+- `composition.compose` wraps each extension's tools and routes, so one
+  `host.Context` per composition reaches each route with its own extension's
+  handle.
+- `extension.service` scopes the `Daemon` its handler receives.
+- `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
+  the `ModelContext` for the provider they ask.
+- `extension.compaction` and `extension.notes` scope the `compaction.Context`.
+- `extension.searches` scopes each provider's `web_search.Query`.
+- `extension.transfers` scopes each adapter's `BindingsContext`.
+- `extension.install` builds each extension's `Setup` and `Startup`.
+
+Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
+operations match the `sdk/store` functions of the same names. Pass
+`storage.ledger(handle)` to typed core and SDK operations that take the shared
+store, such as `sdk/history`, `sdk/family`, `worktree`, or an `input.Inbox`
+callback. Do not call `storage.new` from an extension. Name the tables given to
+`storage.forget_session` and `storage.add_columns` as string literals so the
+lint can read them.
+
+Nothing checks the scope at run time. The connection a callback receives is the
+shared writer's or a reader's. Two lint rules enforce the contract in extension
+code:
+
+- `albedo_extension_raw_store` flags an import of `albedo/harness/sdk/store` and
+  any use of `storage.new`.
+- `albedo_table_ownership` flags SQL that names another extension's created
+  table. It also flags SQL that names a table the extension does not declare,
+  including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
+  functions, `json_each`, and `json_tree` are exempt. Core tables are not
+  exempt. Read them through the SDK.
+
+The extensions do not declare their tables yet. A shrink-only
+[baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam) lists the
+modules that import `sdk/store` and the undeclared tables each module names.
+Remove a module's entry when its finding is gone, because the rules also report
+stale entries. Do not add an entry for a new finding. See
+[Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match and
+how to regenerate the baseline.
+
 ## Session data and effects
 
 [`sdk/history`](../src/albedo/harness/sdk/history.gleam) owns read-only history
@@ -469,7 +540,8 @@ Extensions can expose Python bindings, such as [MCP](mcp.md),
 interface to its host routes, not a separate permission grant.
 
 An extension owns the tables it creates. Keep SQL that names those tables inside
-the owning extension and expose operations through its interfaces. The
+the owning extension and expose operations through its interfaces. Declare them
+as described in [extension storage](#extension-storage). The
 [`albedo_table_ownership` lint rule](../tools/lint/src/albedo_lint/rules/table_ownership.gleam)
 checks that boundary. Use migration and cleanup plugins for extension-owned
 storage. Follow the

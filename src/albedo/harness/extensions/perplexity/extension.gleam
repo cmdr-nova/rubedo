@@ -48,6 +48,7 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(settings.declaration(search.section())),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

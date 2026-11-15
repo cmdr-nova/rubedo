@@ -46,6 +46,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
           "CREATE TABLE owner(id INTEGER); CREATE TABLE applied(name TEXT,backup TEXT)",
         ))
       }),
+      tables: [],
     ),
     extension.Extension(
       "sibling",
@@ -67,6 +68,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
         // This initialiser depends on the previous owner's schema upgrade.
         store.write(ledger, "INSERT INTO owner(revision) VALUES(2)", [])
       }),
+      tables: [],
     ),
   ]
   // Neither extension is enabled for sessions, but both own durable tables.
@@ -75,7 +77,12 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       installed,
       [],
       [],
-      extension.Startup(ledger, mail.inbox(), fn(_, _, _) { Nil }),
+      extension.Startup(
+        ledger,
+        mail.inbox(),
+        fn(_, _, _) { Nil },
+        extension.unscoped(ledger),
+      ),
     )
   let assert Ok([2]) =
     store.read(

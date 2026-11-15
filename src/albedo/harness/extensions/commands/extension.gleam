@@ -47,6 +47,7 @@ pub fn extension() -> extension.Extension {
       extension.ToolPlugin(naming_instructions, [], ["commands"], []),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

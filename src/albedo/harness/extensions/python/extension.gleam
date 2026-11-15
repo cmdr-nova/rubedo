@@ -261,6 +261,7 @@ pub fn extension() -> extension.Extension {
     // The kernel's tables, cleanup and startup reconciliation are the
     // runtime's: a session without this tool still runs a kernel.
     extension.no_initialise,
+    tables: [],
   )
 }
 

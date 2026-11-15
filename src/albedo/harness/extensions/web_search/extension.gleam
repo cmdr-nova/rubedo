@@ -10,6 +10,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/web_search
 import gleam/bool
@@ -28,7 +29,14 @@ pub fn extension() -> extension.Extension {
     [
       extension.ToolPlugin(instructions, [], ["web_search"], [
         #("web_search", fn(context: host.Context, method, args) {
-          handle(context.store, context.searches, context.session, method, args)
+          handle(
+            context.store,
+            context.storage,
+            context.searches,
+            context.session,
+            method,
+            args,
+          )
         }),
       ]),
       extension.CommandPlugin([
@@ -54,6 +62,7 @@ pub fn extension() -> extension.Extension {
       extension.ServicePlugin(http_service.json(4096, service.dispatch)),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 
@@ -62,6 +71,7 @@ const instructions =
 
 fn handle(
   ledger: store.Store,
+  storage: storage.Storage,
   providers: List(web_search.Provider),
   session: String,
   method: String,
@@ -76,7 +86,13 @@ fn handle(
           let decoder = {
             use text <- decode.field("query", decode.string)
             use limit <- decode.optional_field("limit", 8, decode.int)
-            decode.success(web_search.Query(text, limit, session, ledger))
+            decode.success(web_search.Query(
+              text,
+              limit,
+              session,
+              ledger,
+              storage,
+            ))
           }
           use query <- result.try(
             rpc.args(args, decoder, #(

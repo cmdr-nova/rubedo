@@ -71,6 +71,7 @@ pub fn extension() -> extension.Extension {
       extension.QuotaPlugin(accounts.quota_source()),
     ],
     extension.ledger_initialise(counter.initialise),
+    tables: [],
   )
 }
 

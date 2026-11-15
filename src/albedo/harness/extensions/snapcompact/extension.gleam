@@ -363,6 +363,7 @@ pub fn extension() -> extension.Extension {
       ..compaction_plugins()
     ],
     extension.ledger_initialise(initialise),
+    tables: [],
   )
 }
 
@@ -400,6 +401,7 @@ pub fn memory() -> extension.Extension {
       )),
     ],
     extension.ledger_initialise(initialise),
+    tables: [],
   )
 }
 

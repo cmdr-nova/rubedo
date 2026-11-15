@@ -51,6 +51,7 @@ pub fn extension() -> extension.Extension {
       extension.ProfileModelPlugin(profile_model()),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

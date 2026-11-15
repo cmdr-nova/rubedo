@@ -41,6 +41,7 @@ fn driver(
       ),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

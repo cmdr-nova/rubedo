@@ -1,5 +1,6 @@
 //// Versioned owner declarations and bounded transfer segments.
 
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/option.{type Option, None}
 import sqlight
@@ -156,6 +157,9 @@ pub type BindingsContext {
     ledger: store.Store,
     sessions: List(String),
     intake_url: fn(String) -> Option(String),
+    /// The store scoped to the adapter's extension. `extension.transfers`
+    /// sets it before `bindings` runs.
+    storage: storage.Storage,
   )
 }
 

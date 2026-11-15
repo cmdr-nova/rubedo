@@ -92,6 +92,7 @@ pub fn extension() -> extension.Extension {
       extension.CleanPlugin(graph.forget_session),
     ],
     extension.ledger_initialise(graph.initialise),
+    tables: [],
   )
 }
 

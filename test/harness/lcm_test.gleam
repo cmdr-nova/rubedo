@@ -586,6 +586,7 @@ fn archive() -> extension.Extension {
       ),
     ],
     fn(_) { Ok(Nil) },
+    tables: [],
   )
 }
 
@@ -653,6 +654,7 @@ fn mismatched_archive() -> extension.Extension {
       ),
     ],
     fn(_) { Ok(Nil) },
+    tables: [],
   )
 }
 

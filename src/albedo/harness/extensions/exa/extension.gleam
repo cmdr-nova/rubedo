@@ -47,6 +47,7 @@ pub fn extension() -> extension.Extension {
       extension.SearchPlugin(web_search.Provider("exa", "Exa", search)),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

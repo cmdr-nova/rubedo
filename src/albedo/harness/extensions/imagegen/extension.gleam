@@ -50,6 +50,7 @@ pub fn extension() -> extension.Extension {
       extension.StartupPlugin(start),
     ],
     extension.no_initialise,
+    tables: [],
   )
 }
 

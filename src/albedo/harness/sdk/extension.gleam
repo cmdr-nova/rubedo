@@ -23,6 +23,7 @@ import albedo/harness/sdk/request_history
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
@@ -56,6 +57,9 @@ pub type Context {
     /// What the session's provider takes, so a tool never hands the model
     /// an image its next request would be refused for.
     images: types.ImageLimits,
+    /// The store scoped to the extension whose tool runs. The composition
+    /// sets it before the tool is invoked.
+    storage: storage.Storage,
   )
 }
 
@@ -211,6 +215,8 @@ pub type Preparation {
     /// has none. The port can disappear while the daemon runs, so read it
     /// each time an address is shown (`sdk/webhook_address`).
     intake_port: fn() -> Result(Int, Nil),
+    /// The store scoped to the extension that prepares.
+    storage: storage.Storage,
   )
 }
 
@@ -224,6 +230,9 @@ pub type Startup {
     /// Call it after the state change commits, never from a storage
     /// transaction. It does not write feature state.
     invalidate: fn(List(String), List(String), Bool) -> Nil,
+    /// The store scoped to the extension whose startup runs. `install` sets
+    /// it for each extension.
+    storage: storage.Storage,
   )
 }
 
@@ -244,6 +253,9 @@ pub type Started {
     prepare: fn(store.Store, String, String) -> Result(Managed, String),
   )
   StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
+  StartedScopedManaged(
+    prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
+  )
   StartedService(service: Service)
   StartedTransfer(adapter: transfer.Adapter)
 }
@@ -419,6 +431,9 @@ pub type ModelContext {
     cyber_access: Option(String),
     /// The runtime's key environment lookups, for key account readers.
     keys: KeyEnvironment,
+    /// The store scoped to the provider extension asked. The dispatchers in
+    /// this module set it before calling a provider's callback.
+    storage: storage.Storage,
   )
 }
 
@@ -547,6 +562,11 @@ pub type Plugin {
   /// for adoption; repeated adoption by that runtime succeeds. Some attaches
   /// the lifecycle explicitly; None retains no resource or contribution.
   OwnedManagedPlugin(prepare: fn(Preparation) -> Result(Option(Owned), String))
+  /// `ManagedPlugin` with the store scoped to this extension instead of the
+  /// shared store.
+  ScopedManagedPlugin(
+    prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
+  )
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
   CommandPlugin(commands: List(command.Command))
   CompactionPlugin(strategy: compaction.Strategy)
@@ -554,6 +574,8 @@ pub type Plugin {
   NotesPlugin(notes: compaction.Notes)
   /// Stored folds any compaction strategy can read through its context.
   FoldPlugin(folds: compaction.Folds)
+  /// `FoldPlugin` whose `apply` receives this extension's scoped store.
+  ScopedFoldPlugin(folds: compaction.ScopedFolds)
   /// A catalog answers only for models and providers it actually lists.
   ModelsPlugin(catalog: ModelCatalog)
   /// A provider turns one tagged saved profile into its upstream.
@@ -599,6 +621,11 @@ pub type Plugin {
     read: fn(store.Store, String, String) -> Result(page.Glance, String),
     resource_url: fn(String, String) -> String,
   )
+  /// `GlancePlugin` with the store scoped to this extension.
+  ScopedGlancePlugin(
+    read: fn(storage.Storage, String, String) -> Result(page.Glance, String),
+    resource_url: fn(String, String) -> String,
+  )
   /// Human client bindings for this extension's actual command catalog.
   ClientPlugin(commands: List(client_api.Command))
   /// SQLite upgrades owned by this extension, applied by the host at startup.
@@ -637,6 +664,10 @@ pub type Plugin {
   /// every declared extension's `due`, quarantined ones included, on each
   /// tick and delivers what it returns. The extension owns its rows, timing, and repetition.
   SchedulePlugin(due: fn(store.Store, Int) -> Result(List(Due), String))
+  /// `SchedulePlugin` with the store scoped to this extension.
+  ScopedSchedulePlugin(
+    due: fn(storage.Storage, Int) -> Result(List(Due), String),
+  )
   /// Checks for the daemon's `mcp` settings group, which saves configured
   /// MCP servers across extensions.json and creds.json.
   McpServersPlugin(servers: McpServers)
@@ -707,6 +738,11 @@ pub type Migration {
     name: String,
     run: fn(store.Store, String) -> Result(Int, String),
   )
+  /// `DataMigration` with the store scoped to the owning extension.
+  ScopedDataMigration(
+    name: String,
+    run: fn(storage.Storage, String) -> Result(Int, String),
+  )
 }
 
 /// Admission policy enforced by daemon ingress before reading the body.
@@ -776,6 +812,9 @@ pub type Daemon {
     /// Read the webhook intake listener's port now, as
     /// `Preparation.intake_port` does.
     intake_port: fn() -> Result(Int, Nil),
+    /// The store scoped to the extension whose service handles the request.
+    /// `service` sets it before calling the handler.
+    storage: storage.Storage,
   )
 }
 
@@ -788,6 +827,12 @@ pub type Extension {
     /// Creates or upgrades the extension's tables when it is installed. It
     /// runs inside the installation transaction, before any startup callback.
     initialise: fn(Setup) -> Result(Nil, String),
+    /// The tables this extension creates, reads, and writes. The host scopes
+    /// the extension's `storage.Storage` handle to them, and the table
+    /// ownership lint checks the extension's SQL against them. Declare them
+    /// in a `pub const tables` in the extension's directory and pass that
+    /// constant here (robot-docs/extensions.md).
+    tables: List(String),
   )
 }
 
@@ -799,6 +844,8 @@ pub type Setup {
     /// calls `inbox.initialise(ledger)` first, and one that moves old rows
     /// into the inbox posts them with `inbox.post_in`.
     inbox: input.Inbox,
+    /// The store scoped to the extension being installed.
+    storage: storage.Storage,
   )
 }
 
@@ -840,6 +887,58 @@ pub fn ledger_initialise(
   fn(setup: Setup) { initialise(setup.ledger) }
 }
 
+/// The initialiser of an extension whose tables need only its own scoped
+/// store.
+pub fn storage_initialise(
+  initialise: fn(storage.Storage) -> Result(Nil, String),
+) -> fn(Setup) -> Result(Nil, String) {
+  fn(setup: Setup) { initialise(setup.storage) }
+}
+
+/// The handle the host gives `extension`: the shared store scoped to its
+/// name and declared tables. Contexts the host builds before it knows which
+/// extension receives them are rescoped with this before the call.
+pub fn storage_of(
+  extension: Extension,
+  ledger: store.Store,
+) -> storage.Storage {
+  storage.new(ledger, extension.name, extension.tables)
+}
+
+/// The handle a host context carries before the host knows which extension
+/// receives it: no extension and no tables. The host replaces it with
+/// `storage_of` before an extension's callback runs.
+pub fn unscoped(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "", [])
+}
+
+/// A contribution whose tools and routes see `scope` as their context's
+/// `storage`. The composition applies it to each extension's contributions,
+/// so one shared host context reaches each route with its own extension's
+/// handle.
+pub fn scoped(value: Managed, scope: storage.Storage) -> Managed {
+  Managed(
+    ..value,
+    tools: list.map(value.tools, fn(tool) {
+      Tool(
+        ..tool,
+        invoke: fn(context, arguments) {
+          tool.invoke(Context(..context, storage: scope), arguments)
+        },
+        recover: fn(context) {
+          tool.recover(Context(..context, storage: scope))
+        },
+      )
+    }),
+    routes: list.map(value.routes, fn(route) {
+      let #(namespace, handle) = route
+      #(namespace, fn(context: host.Context, method, arguments) {
+        handle(host.Context(..context, storage: scope), method, arguments)
+      })
+    }),
+  )
+}
+
 /// Declare an extension that loads one shipped Python module and instructions.
 /// `requires` names extension dependencies. This allocates no resources and
 /// registers no host routes or direct model tools.
@@ -856,6 +955,7 @@ pub fn python_module(
     requires,
     [ToolPlugin(instructions, [], [module], [])],
     no_initialise,
+    tables: [],
   )
 }
 
@@ -883,8 +983,7 @@ pub fn install(
         }),
       )
       let #(installed, unnamed) = distinctly_named(installed, reserved)
-      let #(installed, unstarted) =
-        started(installed, Setup(ledger, host.inbox))
+      let #(installed, unstarted) = started(installed, ledger, host.inbox)
       let #(installed, unmet) = satisfied(installed)
       let #(installed, conflicting) = agreeable(installed, default_enabled)
       let #(installed, dependents) = satisfied(installed)
@@ -897,6 +996,7 @@ pub fn install(
   let #(installed, failed) =
     list.fold(installed, #([], []), fn(state, extension) {
       let #(kept, rejected) = state
+      let host = Startup(..host, storage: storage_of(extension, ledger))
       case protect.guarded(fn() { run_startups(extension, host) }) {
         Ok(plugins) -> #([Extension(..extension, plugins:), ..kept], rejected)
         Error(reason) -> #(kept, [quarantined(extension, reason), ..rejected])
@@ -939,6 +1039,7 @@ fn started_plugin(started: Started) -> Plugin {
     StartedCommand(commands) -> CommandPlugin(commands)
     StartedManaged(prepare) -> ManagedPlugin(prepare)
     StartedOwnedManaged(prepare) -> OwnedManagedPlugin(prepare)
+    StartedScopedManaged(prepare) -> ScopedManagedPlugin(prepare)
     StartedService(service) -> ServicePlugin(service)
     StartedTransfer(adapter) -> TransferPlugin(adapter)
   }
@@ -993,10 +1094,11 @@ fn distinctly_named(
 /// whose initialiser failed or raised.
 fn started(
   installed: List(Extension),
-  setup: Setup,
+  ledger: store.Store,
+  inbox: input.Inbox,
 ) -> #(List(Extension), List(Quarantined)) {
-  let ledger = setup.ledger
   sift(installed, fn(_, extension) {
+    let setup = Setup(ledger, inbox, storage_of(extension, ledger))
     store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
       use _ <- result.try(
@@ -1155,9 +1257,15 @@ pub fn migrate(
   ledger: store.Store,
   backup: String,
 ) -> Result(List(#(String, Int)), String) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
       MigrationPlugin(DataMigration(name, run)) -> Ok(#(name, run))
+      MigrationPlugin(ScopedDataMigration(name, run)) ->
+        Ok(
+          #(name, fn(ledger, backup) {
+            run(storage_of(extension, ledger), backup)
+          }),
+        )
       _ -> Error(Nil)
     }
   })
@@ -1168,10 +1276,23 @@ pub fn migrate(
 }
 
 /// Every installed owner's transfer declarations, regardless of selection.
+/// Each adapter's `bindings` receives its context with `storage` scoped to
+/// the adapter's extension.
 pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
-      TransferPlugin(adapter) -> Ok(adapter)
+      TransferPlugin(adapter) ->
+        Ok(
+          transfer.Adapter(
+            ..adapter,
+            bindings: fn(context: transfer.BindingsContext) {
+              let scope = storage_of(extension, context.ledger)
+              adapter.bindings(
+                transfer.BindingsContext(..context, storage: scope),
+              )
+            },
+          ),
+        )
       _ -> Error(Nil)
     }
   })
@@ -1195,6 +1316,19 @@ pub fn plugin_values(
   |> list.flat_map(fn(extension) {
     extension.plugins
     |> list.filter_map(fn(plugin) { pick(extension.name, plugin) })
+  })
+}
+
+/// `plugin_values` with the owning extension itself, for callbacks the host
+/// scopes to it.
+fn extension_values(
+  installed: List(Extension),
+  pick: fn(Extension, Plugin) -> Result(a, Nil),
+) -> List(a) {
+  installed
+  |> list.flat_map(fn(extension) {
+    extension.plugins
+    |> list.filter_map(fn(plugin) { pick(extension, plugin) })
   })
 }
 
@@ -1278,9 +1412,20 @@ pub fn duplicate_capabilities(values: List(Managed)) -> Bool {
 /// Host composition helper: return the first compaction strategy in the supplied
 /// extension order, or `None`. Pass the applicable enabled selection.
 pub fn compaction(installed: List(Extension)) -> Option(compaction.Strategy) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
-      CompactionPlugin(value) -> Ok(value)
+      CompactionPlugin(value) ->
+        Ok(
+          compaction.Strategy(
+            ..value,
+            project: fn(context, history) {
+              value.project(scope_compaction(context, extension), history)
+            },
+            compact: fn(context, history) {
+              value.compact(scope_compaction(context, extension), history)
+            },
+          ),
+        )
       _ -> Error(Nil)
     }
   })
@@ -1354,9 +1499,11 @@ pub fn followers(installed: List(Extension)) -> List(follow.Follower) {
 pub fn schedules(
   installed: List(Extension),
 ) -> List(fn(store.Store, Int) -> Result(List(Due), String)) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
       SchedulePlugin(due) -> Ok(due)
+      ScopedSchedulePlugin(due) ->
+        Ok(fn(ledger, now) { due(storage_of(extension, ledger), now) })
       _ -> Error(Nil)
     }
   })
@@ -1364,19 +1511,47 @@ pub fn schedules(
 
 /// Every enabled notes layer, in registry order.
 pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
-      NotesPlugin(value) -> Ok(value)
+      NotesPlugin(value) ->
+        Ok(
+          compaction.Notes(
+            ..value,
+            project: fn(context, history, prepared) {
+              let context = scope_compaction(context, extension)
+              value.project(context, history, prepared)
+            },
+            compact: fn(context, history, prepared) {
+              let context = scope_compaction(context, extension)
+              value.compact(context, history, prepared)
+            },
+          ),
+        )
       _ -> Error(Nil)
     }
   })
 }
 
+/// `context` with `storage` scoped to the extension whose strategy or notes
+/// layer it is given to.
+fn scope_compaction(
+  context: compaction.Context,
+  extension: Extension,
+) -> compaction.Context {
+  compaction.Context(..context, storage: storage_of(extension, context.store))
+}
+
 /// Every enabled fold provider, in registry order.
 pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
       FoldPlugin(value) -> Ok(value)
+      ScopedFoldPlugin(compaction.ScopedFolds(name, owners, apply)) ->
+        Ok(
+          compaction.Folds(name, owners, fn(ledger, session, project, history) {
+            apply(storage_of(extension, ledger), session, project, history)
+          }),
+        )
       _ -> Error(Nil)
     }
   })
@@ -1655,24 +1830,40 @@ pub fn clean_endpoint(endpoint: String) -> Option(String) {
   }
 }
 
-/// The service an enabled extension mounts, if any.
+/// The service an enabled extension mounts, if any. Its handler receives
+/// the `Daemon` with `storage` scoped to that extension.
 pub fn service(
   selected: List(Extension),
   name: String,
 ) -> Result(Service, Nil) {
-  plugin_payload(selected, name, fn(plugin) {
-    case plugin {
-      ServicePlugin(service) -> Ok(service)
-      _ -> Error(Nil)
-    }
+  use extension <- result.try(named(selected, name))
+  use service <- result.map(
+    list.find_map(extension.plugins, fn(plugin) {
+      case plugin {
+        ServicePlugin(service) -> Ok(service)
+        _ -> Error(Nil)
+      }
+    }),
+  )
+  Service(..service, handle: fn(daemon: Daemon, path, read, live) {
+    let scope = storage_of(extension, daemon.ledger)
+    service.handle(Daemon(..daemon, storage: scope), path, read, live)
   })
 }
 
 /// Every web search the extensions answer, in registry order.
+/// Each provider's `search` receives its query with `storage` scoped to the
+/// extension that answers it.
 pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
-      SearchPlugin(provider) -> Ok(provider)
+      SearchPlugin(provider) ->
+        Ok(
+          web_search.Provider(..provider, search: fn(query: web_search.Query) {
+            let scope = storage_of(extension, query.ledger)
+            provider.search(web_search.Query(..query, storage: scope))
+          }),
+        )
       _ -> Error(Nil)
     }
   })
@@ -1784,7 +1975,7 @@ pub fn fast_mode(
           case plugin {
             ModelProviderPlugin(provider) ->
               Ok(case provider.fast_mode {
-                Some(check) -> check(context)
+                Some(check) -> check(scope_model(context, extension))
                 None ->
                   FastUnavailable(
                     "provider extension does not implement fast mode",
@@ -1815,7 +2006,7 @@ pub fn cyber_catalog(
         item.plugins
         |> list.find_map(fn(plugin) {
           case plugin {
-            CyberCatalogPlugin(check) -> Ok(check(context))
+            CyberCatalogPlugin(check) -> Ok(check(scope_model(context, item)))
             _ -> Error(Nil)
           }
         })
@@ -1840,7 +2031,7 @@ pub fn cyber_access(
         item.plugins
         |> list.find_map(fn(plugin) {
           case plugin {
-            CyberAccessPlugin(check) -> Ok(check(context))
+            CyberAccessPlugin(check) -> Ok(check(scope_model(context, item)))
             _ -> Error(Nil)
           }
         })
@@ -1856,9 +2047,10 @@ pub fn upstream(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(Upstream, String) {
-  plugin_values(installed, fn(_, plugin) {
+  extension_values(installed, fn(extension, plugin) {
     case plugin {
-      ModelProviderPlugin(provider) -> Ok(provider.resolve)
+      ModelProviderPlugin(provider) ->
+        Ok(fn(context) { provider.resolve(scope_model(context, extension)) })
       _ -> Error(Nil)
     }
   })
@@ -1874,6 +2066,11 @@ pub fn upstream(
       }
     },
   )
+}
+
+/// `context` with `storage` scoped to the provider extension it is given to.
+fn scope_model(context: ModelContext, extension: Extension) -> ModelContext {
+  ModelContext(..context, storage: storage_of(extension, context.ledger))
 }
 
 /// Python modules more than one extension may name: a module name is its
