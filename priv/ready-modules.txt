@@ -106,6 +106,7 @@ albedo@daemon@port_program
 albedo_extension_cache
 albedo_http_api
 albedo_inspect
+albedo@daemon@inspection
 albedo_lock
 albedo_mailbox
 albedo_operations

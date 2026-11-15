@@ -25,6 +25,7 @@ import albedo/daemon/http_terminals
 import albedo/daemon/http_transcript
 import albedo/daemon/http_transfers
 import albedo/daemon/http_wire
+import albedo/daemon/inspection
 import albedo/daemon/lifecycle
 import albedo/daemon/listener
 import albedo/daemon/mail
@@ -939,7 +940,7 @@ pub fn main() -> Nil {
     Error(message) -> panic as message
   }
   // Before readiness, so a client that sees the daemon can already inspect it.
-  inspect(home)
+  inspection.start(home)
   watch_stalls()
   let _ = startup.measure("build digest", build_identity.build_digest)
   let assert Ok(_) =
@@ -994,9 +995,6 @@ pub fn claim_home(home: String) -> Result(Nil, sqlight.Error) {
     }
   }
 }
-
-@external(erlang, "albedo_inspect", "start")
-fn inspect(home: String) -> Nil
 
 @external(erlang, "albedo_stalls", "start")
 fn watch_stalls() -> process.Pid

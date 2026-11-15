@@ -1,19 +1,15 @@
-%% Opt-in memory inspection. With ALBEDO_INSPECT set (to anything but "" or
-%% "0") the daemon joins Erlang distribution as `albedo_<ospid>`, with a cookie
-%% kept in $ALBEDO_HOME/inspect.cookie, so an operator can attach and call
-%% report/0:
+%% Memory and CPU reports an operator runs over Erlang distribution.
+%% inspection.gleam joins distribution when ALBEDO_INSPECT is set, then:
 %%
 %%   erl -sname probe -setcookie "$(cat ~/.albedo/inspect.cookie)" -noshell \
 %%     -eval "io:put_chars(rpc:call('albedo_<ospid>@$(hostname -s)', albedo_inspect, report, [])), halt()."
 %%
-%% The daemon prints its node name at startup ("inspect: node ..."), and
-%% test/manual/inspect_daemon.py finds it and runs report, cpu or any expression.
-%%
-%% ALBEDO_INSPECT_EVERY=N also appends a report to $ALBEDO_HOME/inspect.log
-%% every N seconds. Unset, start/1 does nothing and nothing here runs.
+%% test/manual/inspect_daemon.py finds the node and runs report, cpu or any
+%% expression. These stay Erlang: they walk arbitrary terms (actor states,
+%% closures, allocator info) and format them with io_lib, and operators call
+%% them by this module name.
 -module(albedo_inspect).
 -export([
-    start/1,
     report/0, report/1,
     anatomy/1,
     peak/1,
@@ -24,80 +20,6 @@
 
 -define(MB(B), io_lib:format("~.1f MB", [(B) / 1048576])).
 -define(WORD, erlang:system_info(wordsize)).
--define(EPMD_WAIT_MS, 10000).
-
-start(Home) ->
-    case os:getenv("ALBEDO_INSPECT") of
-        V when V =:= false; V =:= ""; V =:= "0" -> nil;
-        _ ->
-            Cookie = cookie(filename:join(Home, <<"inspect.cookie">>)),
-            Name = list_to_atom("albedo_" ++ os:getpid()),
-            maybe
-                ok ?= epmd(),
-                {ok, _} ?= net_kernel:start(Name, #{name_domain => shortnames}),
-                erlang:set_cookie(Cookie),
-                io:format("inspect: node ~s~n", [node()])
-            else
-                {error, Reason} ->
-                    io:format("inspect: distribution unavailable: ~p~n", [Reason])
-            end,
-            case string:to_integer(os:getenv("ALBEDO_INSPECT_EVERY", "")) of
-                {Seconds, []} when Seconds > 0 ->
-                    Log = filename:join(Home, <<"inspect.log">>),
-                    spawn(fun() -> periodic(Log, Seconds * 1000) end);
-                _ ->
-                    ok
-            end,
-            nil
-    end.
-
-%% `epmd -daemon` returns once it has forked, and the forked epmd closes the
-%% pipe os:cmd waits on before it listens; registering in that gap is refused.
-%% Returns ok once epmd answers on the address net_kernel registers with.
-epmd() ->
-    case erl_epmd:names({127, 0, 0, 1}) of
-        {ok, _} ->
-            ok;
-        {error, _} ->
-            case os:cmd("epmd -daemon") of
-                "" -> await_epmd(erlang:monotonic_time(millisecond) + ?EPMD_WAIT_MS);
-                Output -> {error, {epmd, Output}}
-            end
-    end.
-
-await_epmd(Deadline) ->
-    case erl_epmd:names({127, 0, 0, 1}) of
-        {ok, _} ->
-            ok;
-        {error, _} ->
-            case erlang:monotonic_time(millisecond) < Deadline of
-                true -> receive
-                    after 10 -> await_epmd(Deadline)
-                    end;
-                false -> {error, epmd_not_listening}
-            end
-    end.
-
-cookie(Path) ->
-    binary_to_atom(
-        case file:read_file(Path) of
-            {ok, <<Existing:32/binary, _/binary>>} ->
-                Existing;
-            _ ->
-                Fresh = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
-                ok = file:write_file(Path, Fresh),
-                ok = file:change_mode(Path, 8#600),
-                Fresh
-        end
-    ).
-
-periodic(Log, Every) ->
-    receive
-    after Every -> ok
-    end,
-    Stamp = calendar:system_time_to_rfc3339(erlang:system_time(second)),
-    _ = file:write_file(Log, ["=== ", Stamp, "\n", report(), "\n"], [append]),
-    periodic(Log, Every).
 
 %% Names a process in reports. Cheap enough to call unconditionally.
 report() -> report(15).
