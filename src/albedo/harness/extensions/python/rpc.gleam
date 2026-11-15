@@ -31,7 +31,6 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  let store = storage.ledger(scope)
   rpc.serve(
     method,
     args,
@@ -42,16 +41,16 @@ pub fn handle(
             args,
             notice.posted_decoder(session, "cell"),
           ))
-          notice.post(inbox, store, posted)
+          notice.post(inbox, scope, posted)
         }
         "cells.withdraw" -> {
           use keys <- result.try(parse(args, notice.keys_decoder()))
-          notice.withdraw(inbox, store, session, keys)
+          notice.withdraw(inbox, scope, session, keys)
           |> result.replace(json.null())
         }
         "cells.waiting" -> {
           use keys <- result.try(parse(args, notice.keys_decoder()))
-          notice.waiting(inbox, store, session, keys)
+          notice.waiting(inbox, scope, session, keys)
         }
         "cells.list" -> {
           let limit =

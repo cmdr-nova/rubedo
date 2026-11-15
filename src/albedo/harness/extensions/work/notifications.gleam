@@ -12,7 +12,7 @@ pub fn queue(
   verb: String,
 ) -> Result(Bool, input.Refused) {
   inbox.post(
-    storage.ledger(scope),
+    scope,
     input.note(
       session,
       "work",

@@ -6,7 +6,6 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
-import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
@@ -293,7 +292,7 @@ fn change(
     list.fold(targets, #([], 0), fn(state, target) {
       let outcome =
         daemon.inbox.post(
-          storage.ledger(daemon.storage),
+          daemon.storage,
           input.note(
             target.0,
             "links",

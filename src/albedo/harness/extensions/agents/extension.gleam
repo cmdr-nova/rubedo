@@ -225,7 +225,7 @@ fn answered(
       }
     }
     hook.Stopping(held:, ..) ->
-      case letters.owed_requesters(storage.ledger(db), session) {
+      case letters.owed_requesters(db, session) {
         Ok([first, ..rest] as requesters) ->
           case requesters, family.get(db, session) {
             [parent], Ok(Some(member)) if member.parent == parent ->
@@ -764,10 +764,7 @@ fn dispatch(
       })
       use _ <- result.try(family.set_verifier(db, child, change.0))
       use _ <- result.try(
-        inbox.post(
-          storage.ledger(db),
-          input.note(child, "agents", change.1, change.1),
-        )
+        inbox.post(db, input.note(child, "agents", change.1, change.1))
         |> result.map_error(input.refused_text),
       )
       Ok(json.bool(True))
@@ -974,8 +971,7 @@ fn snapshot_fields(
   letters: mail.Letters,
   session: String,
 ) -> List(#(String, json.Json)) {
-  let owed =
-    letters.owed_requesters(storage.ledger(db), session) |> result.unwrap([])
+  let owed = letters.owed_requesters(db, session) |> result.unwrap([])
   let awaiting =
     storage.read(
       db,
@@ -985,7 +981,7 @@ fn snapshot_fields(
     )
     |> result.unwrap([])
     |> list.filter(fn(target) {
-      letters.owes_reply(storage.ledger(db), target, session) == Ok(True)
+      letters.owes_reply(db, target, session) == Ok(True)
     })
   let context_tokens =
     storage.read(

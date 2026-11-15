@@ -9,7 +9,7 @@
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -42,7 +42,7 @@ pub fn posted_decoder(
 /// Posts a decoded notice and answers its key.
 pub fn post(
   inbox: input.Inbox,
-  db: store.Store,
+  db: storage.Storage,
   notice: input.Input,
 ) -> Result(json.Json, String) {
   use _ <- result.map(
@@ -65,7 +65,7 @@ pub fn keys_decoder() -> decode.Decoder(List(String)) {
 /// Withdraws the notices posted under `keys` that still wait.
 pub fn withdraw(
   inbox: input.Inbox,
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   keys: List(String),
 ) -> Result(Nil, String) {
@@ -77,7 +77,7 @@ pub fn withdraw(
 /// Which of `keys` still wait, for a kernel that predates keys and asks.
 pub fn waiting(
   inbox: input.Inbox,
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   keys: List(String),
 ) -> Result(json.Json, String) {

@@ -280,20 +280,30 @@ fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
 /// The inbox the host hands extensions in their contexts (`sdk/input`).
 pub fn inbox() -> input.Inbox {
   input.Inbox(
-    initialise: initialise,
-    post: post_input,
+    initialise: fn(handle) { initialise(storage.ledger(handle)) },
+    post: fn(handle, posted) { post_input(storage.ledger(handle), posted) },
     post_in: post_input_in,
-    withdraw: withdraw,
-    waiting: still_waiting,
+    withdraw: fn(handle, session, key) {
+      withdraw(storage.ledger(handle), session, key)
+    },
+    waiting: fn(handle, session, keys) {
+      still_waiting(storage.ledger(handle), session, keys)
+    },
   )
 }
 
 /// The letter reads the host hands extensions in their contexts (`sdk/mail`).
 pub fn letters() -> sdk_mail.Letters {
   sdk_mail.Letters(
-    owed_requesters: owed_requesters,
-    owes_reply: owes_reply,
-    open_json: open_json,
+    owed_requesters: fn(handle, session) {
+      owed_requesters(storage.ledger(handle), session)
+    },
+    owes_reply: fn(handle, child, parent) {
+      owes_reply(storage.ledger(handle), child, parent)
+    },
+    open_json: fn(handle, session) {
+      open_json(storage.ledger(handle), session)
+    },
   )
 }
 

@@ -76,19 +76,18 @@ fn route(
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  let store = storage.ledger(scope)
   case method {
     "jobs.completed" ->
       case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {
         Ok(posted) ->
-          notice.post(inbox, store, posted)
+          notice.post(inbox, scope, posted)
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid jobs notice"))
       }
     "jobs.withdraw" ->
       case rpc.args(args, notice.keys_decoder(), Nil) {
         Ok(keys) ->
-          notice.withdraw(inbox, store, session, keys)
+          notice.withdraw(inbox, scope, session, keys)
           |> result.replace(json.null())
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid notice keys"))
@@ -96,7 +95,7 @@ fn route(
     "jobs.waiting" ->
       case rpc.args(args, notice.keys_decoder(), Nil) {
         Ok(keys) ->
-          notice.waiting(inbox, store, session, keys)
+          notice.waiting(inbox, scope, session, keys)
           |> result.map_error(fn(reason) { #("unavailable", reason) })
         Error(_) -> Error(#("invalid", "invalid notice keys"))
       }

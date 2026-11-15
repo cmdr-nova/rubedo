@@ -137,7 +137,7 @@ pub fn initialise(
   db: storage.Storage,
   inbox: input.Inbox,
 ) -> Result(Nil, String) {
-  use _ <- result.try(inbox.initialise(storage.ledger(db)))
+  use _ <- result.try(inbox.initialise(db))
   storage.query(db, fn(connection) {
     use _ <- result.try(storage.exec(connection, schema))
     use _ <- result.try(

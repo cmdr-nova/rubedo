@@ -8,7 +8,6 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
-import albedo/harness/sdk/storage
 import gleam/http.{Get, Post}
 import gleam/http/request
 import gleam/http/response
@@ -99,7 +98,7 @@ pub fn dispatch(
       )
       let _ =
         daemon.inbox.post(
-          storage.ledger(daemon.storage),
+          daemon.storage,
           input.note(
             id,
             "jobs",

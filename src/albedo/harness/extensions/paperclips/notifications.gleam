@@ -16,7 +16,7 @@ pub fn reply(
     None -> Error("the vent records no session to answer")
     Some(session) ->
       inbox.post(
-        storage.ledger(db),
+        db,
         input.note(
           session,
           "paperclips",

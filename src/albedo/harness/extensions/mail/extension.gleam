@@ -46,9 +46,7 @@ pub fn extension() -> extension.Extension {
         ],
       ),
     ],
-    fn(setup: extension.Setup) {
-      setup.inbox.initialise(storage.ledger(setup.storage))
-    },
+    fn(setup: extension.Setup) { setup.inbox.initialise(setup.storage) },
     tables: [],
     reads: [],
     uses:,
@@ -102,7 +100,7 @@ fn handle(
       }
     }
     "mail.open" ->
-      letters.open_json(storage.ledger(db), session)
+      letters.open_json(db, session)
       |> result.map_error(fn(m) { #("invalid", m) })
     "mail.submit" -> {
       let decoder = {

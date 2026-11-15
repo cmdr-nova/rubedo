@@ -8,7 +8,7 @@
 //// extension as an `Inbox` in the context of the call.
 
 import albedo/harness/sdk/letter.{type Delivery, type Kind}
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import sqlight
 
 pub type From {
@@ -85,16 +85,16 @@ pub fn note(
 /// each call that may post: `extension.Setup`, `extension.Startup`,
 /// `extension.Daemon`, `extension.Preparation` and `host.Context`. Only the
 /// daemon builds one. Call its operations as fields, for example
-/// `daemon.inbox.post(storage.ledger(daemon.storage), input)`.
+/// `daemon.inbox.post(daemon.storage, input)`.
 pub type Inbox {
   Inbox(
     /// Create or upgrade the daemon-owned inbox tables during installation,
     /// for an extension whose own tables refer to them. Database errors
     /// propagate.
-    initialise: fn(store.Store) -> Result(Nil, String),
+    initialise: fn(storage.Storage) -> Result(Nil, String),
     /// Posts an input in a transaction of its own; Ok(False) when a `Once`
     /// key was posted already.
-    post: fn(store.Store, Input) -> Result(Bool, Refused),
+    post: fn(storage.Storage, Input) -> Result(Bool, Refused),
     /// `post` inside the caller's transaction, so the input is stored with
     /// the caller's own records or not at all. The session hears of it once
     /// that transaction commits.
@@ -102,10 +102,10 @@ pub type Inbox {
     /// Takes the input posted under a key (the third argument) out of a
     /// session's (the second) queue while it still waits; Ok(False) when it
     /// was read or dropped already, or never posted.
-    withdraw: fn(store.Store, String, String) -> Result(Bool, String),
+    withdraw: fn(storage.Storage, String, String) -> Result(Bool, String),
     /// Which of the inputs posted under the given keys still wait in a
     /// session's queue.
-    waiting: fn(store.Store, String, List(String)) ->
+    waiting: fn(storage.Storage, String, List(String)) ->
       Result(List(String), String),
   )
 }

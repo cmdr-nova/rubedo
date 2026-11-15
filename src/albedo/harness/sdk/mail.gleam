@@ -7,7 +7,7 @@
 //// `host.Context`.
 
 import albedo/harness/sdk/ids
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/json
 
 /// Rows one recipient's inbox holds waiting.
@@ -21,14 +21,14 @@ pub type Letters {
     /// has not answered. A parent's ordinary message also requires a child
     /// reply. Per-sender lookup failures are omitted; failure to list
     /// candidate senders returns an error.
-    owed_requesters: fn(store.Store, String) -> Result(List(String), String),
+    owed_requesters: fn(storage.Storage, String) -> Result(List(String), String),
     /// Whether the child's (the second argument) latest reply predates the
     /// parent's (the third) latest delivered task, request, or
     /// parent-to-child message. No delivered request returns false.
-    owes_reply: fn(store.Store, String, String) -> Result(Bool, String),
+    owes_reply: fn(storage.Storage, String, String) -> Result(Bool, String),
     /// The session's sent and received open-request summary as JSON. Only
     /// delivered request letters contribute to the displayed request rows.
-    open_json: fn(store.Store, String) -> Result(json.Json, String),
+    open_json: fn(storage.Storage, String) -> Result(json.Json, String),
   )
 }
 
