@@ -62,11 +62,35 @@ pub type LocalParts {
   )
 }
 
-@external(erlang, "albedo_clock", "local_parts")
-pub fn local_parts(milliseconds: Int) -> LocalParts
+pub fn local_parts(milliseconds: Int) -> LocalParts {
+  let local = system_time_to_local_time(milliseconds, Millisecond)
+  let utc = system_time_to_universal_time(milliseconds, Millisecond)
+  let offset =
+    {
+      datetime_to_gregorian_seconds(local) - datetime_to_gregorian_seconds(utc)
+    }
+    / 60
+  LocalParts(local.0, local.1, day_of_the_week(local.0), offset)
+}
 
-@external(erlang, "albedo_clock", "utc_parts")
-pub fn utc_parts(seconds: Int) -> #(#(Int, Int, Int), #(Int, Int, Int))
+pub fn utc_parts(seconds: Int) -> DateTime {
+  system_time_to_universal_time(seconds, Second)
+}
+
+type DateTime =
+  #(#(Int, Int, Int), #(Int, Int, Int))
+
+@external(erlang, "calendar", "system_time_to_local_time")
+fn system_time_to_local_time(time: Int, unit: Unit) -> DateTime
+
+@external(erlang, "calendar", "system_time_to_universal_time")
+fn system_time_to_universal_time(time: Int, unit: Unit) -> DateTime
+
+@external(erlang, "calendar", "datetime_to_gregorian_seconds")
+fn datetime_to_gregorian_seconds(datetime: DateTime) -> Int
+
+@external(erlang, "calendar", "day_of_the_week")
+fn day_of_the_week(date: #(Int, Int, Int)) -> Int
 
 @external(erlang, "albedo_clock", "parse_rfc3339")
 pub fn parse_rfc3339(text: String) -> Result(Int, Nil)

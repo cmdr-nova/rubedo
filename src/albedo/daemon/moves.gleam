@@ -13,6 +13,7 @@
 
 import albedo/clock
 import albedo/daemon/forwarding
+import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers.{type Refusal, Refusal}
@@ -1514,7 +1515,13 @@ fn finished(
   use moved <- result.map(mark_moved(ledger, move, sessions) |> storage)
   // The live actors of these sessions refuse new input from now on.
   list.each(sessions, fn(session) {
-    registry_call(watchers(), session, 1, [moved], Nil, Nil)
+    keyed.call(
+      watchers(),
+      session,
+      fn(tell: fn(Moved) -> Nil) { tell(moved) },
+      missing: Nil,
+      crashed: Nil,
+    )
   })
 }
 
@@ -1691,36 +1698,16 @@ fn mark_moved(
 /// Called by a session actor as it starts, before it reads `moved`: `tell`
 /// hands it the record once a move of it finishes while it is live.
 pub fn watch(session: String, tell: fn(Moved) -> Nil) -> Nil {
-  registry_register(watchers(), session, tell)
+  keyed.register(watchers(), session, tell)
 }
 
 pub fn unwatch(session: String) -> Nil {
-  registry_forget(watchers(), session)
+  keyed.forget(watchers(), session)
 }
 
 fn watchers() -> atom.Atom {
   atom.create("albedo_session_moves")
 }
-
-@external(erlang, "albedo_registry", "register")
-fn registry_register(
-  table: atom.Atom,
-  session: String,
-  tell: fn(Moved) -> Nil,
-) -> Nil
-
-@external(erlang, "albedo_registry", "forget")
-fn registry_forget(table: atom.Atom, session: String) -> Nil
-
-@external(erlang, "albedo_registry", "call")
-fn registry_call(
-  table: atom.Atom,
-  session: String,
-  arity: Int,
-  arguments: List(Moved),
-  missing: Nil,
-  crashed: Nil,
-) -> Nil
 
 /// Calls `path` with the JSON `body` on the daemon `session` moved to,
 /// through a relay of its own, and answers what it said; None while the

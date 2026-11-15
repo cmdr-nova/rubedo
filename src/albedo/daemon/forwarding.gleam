@@ -18,6 +18,7 @@
 
 import albedo/clock
 import albedo/daemon/family as daemon_family
+import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers
@@ -244,7 +245,14 @@ fn direction(peer: String) -> String {
 fn wake(db: store.Store, peer: String) -> Nil {
   case direction(peer) {
     "push" -> push(db, peer)
-    _ -> registry_call(listeners(), peer, 0, [], Nil, Nil)
+    _ ->
+      keyed.call(
+        listeners(),
+        peer,
+        fn(tell: fn() -> Nil) { tell() },
+        missing: Nil,
+        crashed: Nil,
+      )
   }
 }
 
@@ -640,7 +648,7 @@ pub fn collect(
   case found {
     [] -> {
       let woken = process.new_subject()
-      registry_register(listeners(), peer, fn() { process.send(woken, Nil) })
+      keyed.register(listeners(), peer, fn() { process.send(woken, Nil) })
       let found = case waiting(db, "pull", peer) {
         Ok([]) -> {
           let _ = process.receive(woken, int.clamp(wait_ms, 0, collect_wait_ms))
@@ -648,7 +656,7 @@ pub fn collect(
         }
         other -> other
       }
-      registry_forget(listeners(), peer)
+      keyed.forget(listeners(), peer)
       found
     }
     found -> Ok(found)
@@ -887,19 +895,3 @@ fn unsafe_coerce(value: Dynamic) -> a
 
 @external(erlang, "inet", "gethostname")
 fn gethostname() -> Result(charlist.Charlist, Dynamic)
-
-@external(erlang, "albedo_registry", "register")
-fn registry_register(table: atom.Atom, key: String, tell: fn() -> Nil) -> Nil
-
-@external(erlang, "albedo_registry", "forget")
-fn registry_forget(table: atom.Atom, key: String) -> Nil
-
-@external(erlang, "albedo_registry", "call")
-fn registry_call(
-  table: atom.Atom,
-  key: String,
-  arity: Int,
-  arguments: List(Nil),
-  missing: Nil,
-  crashed: Nil,
-) -> Nil
