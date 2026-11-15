@@ -5,6 +5,7 @@
 //// it saved beside its state.
 
 import albedo/harness/kernel.{type Kernel}
+import albedo/harness/kernel/job_window
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
@@ -158,7 +159,7 @@ pub fn saved_read(
     |> result.replace_error(NoSuchJob),
   )
   case
-    window_read(
+    job_window.read(
       job.spill,
       job.spilled,
       job.record.bytes,
@@ -204,22 +205,12 @@ fn saved(home: String, session: String) -> Result(List(Saved), Failure) {
       }),
     ))
   }
-  json.parse(listing(state_path), decode.at(["jobs"], decode.list(job)))
+  json.parse(
+    job_window.listing(state_path),
+    decode.at(["jobs"], decode.list(job)),
+  )
   |> result.replace_error(Unavailable("the saved job book is unreadable"))
 }
-
-@external(erlang, "albedo_job_window", "listing")
-fn listing(state_path: String) -> String
-
-@external(erlang, "albedo_job_window", "read")
-fn window_read(
-  spill: Option(String),
-  spilled: Int,
-  seen: Int,
-  tail: Option(BitArray),
-  offset: Option(Int),
-  limit: Int,
-) -> Result(#(Int, Int, String), Nil)
 
 fn record() -> decode.Decoder(Record) {
   use id <- decode.field("id", decode.string)

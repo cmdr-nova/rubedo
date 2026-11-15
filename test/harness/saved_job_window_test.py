@@ -1,7 +1,7 @@
 """A released kernel's saved job output pages the same from disk as from a kernel.
 
 The run routes answer from the saved job book while no kernel is attached
-(robot-docs/kernel.md). Their Erlang paging must cut exactly where the kernel's
+(robot-docs/kernel.md). Their Gleam paging must cut exactly where the kernel's
 read_window cuts: a viewer switching between the two may neither lose nor
 repeat a byte. E2E reads one job; this pages every boundary through both.
 """
@@ -34,16 +34,18 @@ def erlang_windows(cases: list[dict]) -> list[object]:
         json.dump(cases, file)
     script = (
         f'{{ok, B}} = file:read_file("{file.name}"), '
-        "Out = [case albedo_job_window:window("
-        'maps:get(<<"spill">>, C), maps:get(<<"spilled">>, C), maps:get(<<"seen">>, C), '
-        'case maps:get(<<"tail">>, C) of null -> undefined; T -> base64:decode(T) end, '
-        'case maps:get(<<"offset">>, C) of null -> undefined; O -> O end, maps:get(<<"limit">>, C)) of '
+        "Opt = fun(null) -> none; (V) -> {some, V} end, "
+        "Out = [case 'albedo@harness@kernel@job_window':read("
+        'Opt(maps:get(<<"spill">>, C)), maps:get(<<"spilled">>, C), maps:get(<<"seen">>, C), '
+        'Opt(case maps:get(<<"tail">>, C) of null -> null; T -> base64:decode(T) end), '
+        'Opt(maps:get(<<"offset">>, C)), maps:get(<<"limit">>, C)) of '
         '{ok, {S, E, Text}} -> [S, E, Text]; {error, _} -> <<"lost">> end '
-        '|| C0 <- json:decode(B), C <- [C0#{<<"spill">> => case maps:get(<<"spill">>, C0) of null -> undefined; P -> P end}]], '
+        "|| C <- json:decode(B)], "
         "io:put_chars(json:encode(Out)), halt()."
     )
     result = subprocess.run(
-        ["erl", "-noshell", "-pa", str(EBIN), "-eval", script],
+        ["erl", "-noshell", "-pa", *map(str, EBIN.parent.parent.glob("*/ebin"))]
+        + ["-eval", script],
         capture_output=True,
         text=True,
         check=True,
@@ -63,7 +65,7 @@ class SavedJobWindowTest(unittest.TestCase):
     def setUp(self):
         if (
             shutil.which("erl") is None
-            or not (EBIN / "albedo_job_window.beam").exists()
+            or not (EBIN / "albedo@harness@kernel@job_window.beam").exists()
         ):
             self.skipTest("needs erl and a built daemon")
         self.spills = tempfile.mkdtemp(prefix="saved-window-")
