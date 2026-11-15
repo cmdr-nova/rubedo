@@ -3,6 +3,7 @@
 //// recorded kernels after a daemon restart.
 
 import albedo/clock
+import albedo/daemon/host_memory
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
 import albedo/harness/runtime/admission
@@ -901,13 +902,10 @@ fn retire_spares(
 /// and the runtime is not shutting down or detaching. Release does not wait
 /// for a ready spare, so a drained pool costs the next open a cold boot.
 pub fn pressed(state: runtime_state.State) -> Bool {
-  kernel_pressure(dict.size(state.sessions))
+  host_memory.live_kernel_pressure(dict.size(state.sessions))
   && state.shutdown == None
   && !state.detaching
 }
-
-@external(erlang, "albedo_daemon", "kernel_pressure")
-fn kernel_pressure(live: Int) -> Bool
 
 /// How long spares stay warm after the last wake.
 const spare_quiet_ms = 60_000

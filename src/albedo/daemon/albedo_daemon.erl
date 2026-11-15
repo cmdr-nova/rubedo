@@ -1,15 +1,9 @@
 %% The daemon's process and host helpers live in lifecycle.gleam,
-%% host_memory.gleam and build_identity.gleam. This module keeps the request
-%% guard, which catches an exception by class and stack, and two entry points
-%% that harness modules still bind by this name.
+%% host_memory.gleam and build_identity.gleam. This module keeps only the
+%% request guard, which stays Erlang because it catches an exception by class
+%% and re-raises others with their original stack.
 -module(albedo_daemon).
--export([env/1, kernel_pressure/1, http_request/1]).
-
-%% Bound by albedo_instruction_files and harness/runtime.gleam.
-env(Name) -> 'albedo@daemon@lifecycle':env(Name).
-
-%% Bound by harness/runtime/boot.gleam.
-kernel_pressure(Live) -> 'albedo@daemon@host_memory':live_kernel_pressure(Live).
+-export([http_request/1]).
 
 %% An admitted HTTP request can outlive the worker/store it was handed just
 %% before shutdown. Only that call transport failure becomes an unavailable

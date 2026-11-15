@@ -25,6 +25,7 @@ import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/getenv
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
@@ -2764,14 +2765,12 @@ pub fn want_spares(runtime: Runtime) -> Nil {
 }
 
 fn spare_target() -> Int {
-  env("ALBEDO_KERNEL_SPARES")
+  getenv.lookup("ALBEDO_KERNEL_SPARES")
+  |> option.unwrap("")
   |> int.parse
   |> result.map(int.clamp(_, 0, 32))
   |> result.unwrap(2)
 }
-
-@external(erlang, "albedo_daemon", "env")
-fn env(name: String) -> String
 
 /// Published live-cell and job count. Unknown observations retain the kernel.
 pub fn live_work(session: Session) -> Result(Int, Nil) {
