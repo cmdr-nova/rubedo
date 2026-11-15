@@ -25,7 +25,10 @@ reads the webhook intake's current port. The agents extension uses it for a hook
 that reads `letters`, and the webhooks extension for routes and a command that
 show intake addresses. Both use the empty contribution's callbacks, because a
 `ScopedManagedPlugin` receives only the handle, session ID, and workspace.
-`CommandPlugin` contributes session commands. See
+`letters`, `editor_overlay`, and `intake_port` are
+[capabilities](extensions.md#extension-capabilities): the host denies each one
+the preparing extension does not declare in `uses`. `CommandPlugin` contributes
+session commands. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)
@@ -45,7 +48,10 @@ responsibility.
 daemon's `inbox` and `letters`, session ID, workspace, and the loaded search,
 worktree, and image generation providers to kernel host routes. Its `storage` is
 the [storage handle](extensions.md#extension-storage) of the extension whose
-route runs. The composition sets it for each extension's routes. See
+route runs. The composition sets it for each extension's routes, and replaces
+each [capability](extensions.md#extension-capabilities) the extension does not
+declare in `uses` with a denying stand-in. Every field below except the session
+ID, workspace, `progress`, and `storage` is a capability. See
 [inbox](inbox.md#posting-an-input). Its `followers` are every declared
 extension's `FollowPlugin` callbacks, enabled or quarantined or not. Pass them
 to core changes that take them, such as `worktree.remove`. Its `progress`,
@@ -106,11 +112,13 @@ and a body limit for its routes. `MigrationPlugin` distinguishes schema
 migrations from data migrations. `CleanPlugin` runs for installed extensions
 when a session is deleted, including extensions that are disabled.
 `StartupPlugin` receives an `extension.Startup` with the store, the extension's
-[storage handle](extensions.md#extension-storage), and an `invalidate` callback.
-A background service that starts there keeps that callback to notify clients
-after it commits a change. The callback returns the plugins that reach what it
-started, described below. `extension.install` quarantines an extension named
-after a settings section that the daemon passes as reserved, which
+[storage handle](extensions.md#extension-storage), the daemon's `inbox`, and an
+`invalidate` callback. The inbox and `invalidate` are
+[capabilities](extensions.md#extension-capabilities) the extension declares in
+`uses`. A background service that starts there keeps that callback to notify
+clients after it commits a change. The callback returns the plugins that reach
+what it started, described below. `extension.install` quarantines an extension
+named after a settings section that the daemon passes as reserved, which
 [`core_settings.names`](../src/albedo/daemon/core_settings.gleam) lists.
 `FeaturePlugin` names the owner of a
 [public feature](extensions.md#public-feature-dependencies) the extension calls.
@@ -253,7 +261,10 @@ answers `session unavailable`. See the
 `Daemon.control` is the session coordinator, as `host.Context.control` is for
 kernel routes. `Daemon.storage` is the serving extension's
 [storage handle](extensions.md#extension-storage). `Daemon.intake_port` reads
-the webhook intake's current port.
+the webhook intake's current port. Every `Daemon` field except `home` and
+`storage` is a [capability](extensions.md#extension-capabilities).
+`extension.service` replaces each one the serving extension does not declare in
+`uses` with a denying stand-in.
 
 [`service.json(body_limit, handle)`](../src/albedo/harness/sdk/service.gleam)
 supplies daemon-token authentication and a fixed body limit. Its handler

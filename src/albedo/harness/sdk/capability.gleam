@@ -3,12 +3,19 @@
 //// extension's own session data: posting to sessions, controlling them,
 //// reaching other daemons, or calling other extensions' providers. An
 //// extension declares the capabilities it uses in the `uses` field of its
-//// `extension.Extension`, written as a `pub const uses` in its directory.
+//// `extension.Extension`, written as a `pub const uses` in its directory, and
+//// the host passes a denying stand-in for every one it does not declare
+//// (robot-docs/extensions.md, "Extension capabilities").
 ////
 //// Plain data, such as the session ID, the workspace, the daemon home, and
-//// the storage handle, is not a capability.
+//// the storage handle, is not a capability. The host always passes it.
 
-/// A capability, with the context fields that carry it.
+import albedo/harness/sdk/log
+import albedo/harness/sdk/memo
+import gleam/dynamic/decode
+
+/// A capability, with the context fields that carry it. The host gate in
+/// `sdk/extension` follows this mapping, so change both together.
 pub type Capability {
   /// `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`: post input
   /// to any session.
@@ -66,4 +73,32 @@ pub fn name(capability: Capability) -> String {
     Invalidate -> "invalidate"
     EditorOverlay -> "editor_overlay"
   }
+}
+
+/// How long a logged denial stays quiet for the same extension and
+/// capability.
+const quiet_ms = 3_600_000
+
+/// The error a denied capability's operation answers for `extension`. The
+/// first denial of each extension and capability within an hour is logged
+/// as a warning.
+pub fn refusal(extension: String, capability: Capability) -> String {
+  let message = extension <> " does not declare " <> name(capability)
+  let key = extension <> "/" <> name(capability)
+  case memo.get(logged(), key) {
+    Ok(_) -> Nil
+    Error(Nil) -> {
+      memo.put_for(logged(), key, True, for: quiet_ms)
+      log.warning(
+        "extension "
+        <> message
+        <> " in its `uses`; the host denied the call (robot-docs/extensions.md)",
+      )
+    }
+  }
+  message
+}
+
+fn logged() -> memo.Memo(Bool) {
+  memo.new("albedo/harness/sdk/capability/denials", decode.bool)
 }

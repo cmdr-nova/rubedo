@@ -824,8 +824,9 @@ pub type Extension {
     /// directory and pass that constant here, or `[]`.
     reads: List(String),
     /// The host capabilities this extension's code uses (`sdk/capability`).
-    /// Declare them in a `pub const uses` in the extension's directory and
-    /// pass that constant here, or `[]`.
+    /// The host replaces each capability it does not declare with a denying
+    /// stand-in in every context it passes the extension. Declare them in a `pub const uses` in the extension's
+    /// directory and pass that constant here, or `[]`.
     uses: List(Capability),
   )
 }
@@ -934,11 +935,17 @@ pub fn unscoped(ledger: store.Store) -> storage.Storage {
   storage.new(ledger, "", [])
 }
 
-/// A contribution whose tools and routes see `scope` as their context's
-/// `storage`. The composition applies it to each extension's contributions,
-/// so one shared host context reaches each route with its own extension's
-/// handle.
-pub fn scoped(value: Managed, scope: storage.Storage) -> Managed {
+/// A contribution of `extension` whose tools and routes see its storage
+/// handle as their context's `storage`, and whose routes see the
+/// capabilities it does not declare denied (`gate_host`). The composition
+/// applies it to each extension's contributions, so one shared host context
+/// reaches each route with its own extension's handle and capabilities.
+pub fn scoped(
+  value: Managed,
+  extension: Extension,
+  ledger: store.Store,
+) -> Managed {
+  let scope = storage_of(extension, ledger)
   Managed(
     ..value,
     tools: list.map(value.tools, fn(tool) {
@@ -955,10 +962,232 @@ pub fn scoped(value: Managed, scope: storage.Storage) -> Managed {
     routes: list.map(value.routes, fn(route) {
       let #(namespace, handle) = route
       #(namespace, fn(context: host.Context, method, arguments) {
-        handle(host.Context(..context, storage: scope), method, arguments)
+        let context =
+          gate_host(host.Context(..context, storage: scope), extension)
+        handle(context, method, arguments)
       })
     }),
   )
+}
+
+/// Whether `extension` declares `wanted` in its `uses`.
+pub fn declares(extension: Extension, wanted: Capability) -> Bool {
+  list.contains(extension.uses, wanted)
+}
+
+/// `value` when `extension` declares `wanted`, and otherwise what `denied`
+/// builds from the refusal its operations answer. The refusal is logged the
+/// first time a denied operation runs, not when the stand-in is built.
+fn gate(
+  extension: Extension,
+  wanted: Capability,
+  value: a,
+  denied: fn(fn() -> String) -> a,
+) -> a {
+  case declares(extension, wanted) {
+    True -> value
+    False -> denied(fn() { capability.refusal(extension.name, wanted) })
+  }
+}
+
+/// `context` with every capability `extension` does not declare replaced by
+/// a denying stand-in. Operations that answer a `Result` answer the refusal.
+/// The provider lists have no failing path, so a denied `Providers` empties
+/// them, and nothing is logged for it.
+pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
+  let providers = declares(extension, capability.Providers)
+  host.Context(
+    ..context,
+    inbox: gated_inbox(extension, context.inbox),
+    letters: gated_letters(extension, context.letters),
+    searches: case providers {
+      True -> context.searches
+      False -> []
+    },
+    worktrees: case providers {
+      True -> context.worktrees
+      False -> []
+    },
+    imagegens: case providers {
+      True -> context.imagegens
+      False -> []
+    },
+    followers: case providers {
+      True -> context.followers
+      False -> []
+    },
+    read_shell_output: {
+      use refusal <- gate(
+        extension,
+        capability.ShellOutput,
+        context.read_shell_output,
+      )
+      fn(_, _, _) { Error(refusal()) }
+    },
+    send_mail: {
+      use refusal <- gate(extension, capability.Mail, context.send_mail)
+      fn(_, _, _) { Error(refusal()) }
+    },
+    ask_moved: {
+      use refusal <- gate(extension, capability.Remote, context.ask_moved)
+      fn(_, _, _) { Error(refusal()) }
+    },
+    correspondents: {
+      use refusal <- gate(extension, capability.Remote, context.correspondents)
+      fn(_, _) { Error(refusal()) }
+    },
+    session_state: gated_state(extension, context.session_state),
+    control: gated_control(extension, context.control),
+  )
+}
+
+/// `daemon` with every capability `extension` does not declare replaced by
+/// a denying stand-in. `models`, `efforts`, and `sessions` answer an empty
+/// list, `invalidate` and `tell_refused` do nothing, and `hook_gone`
+/// answers the refusal as its description; each logs the refusal.
+pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
+  Daemon(
+    ..daemon,
+    inbox: gated_inbox(extension, daemon.inbox),
+    upstream: {
+      use refusal <- gate(extension, capability.Upstream, daemon.upstream)
+      fn(_, _, _) { Error(refusal()) }
+    },
+    models: {
+      use refusal <- gate(extension, capability.Models, daemon.models)
+      fn(_, _) {
+        let _ = refusal()
+        []
+      }
+    },
+    efforts: {
+      use refusal <- gate(extension, capability.Models, daemon.efforts)
+      fn(_, _) {
+        let _ = refusal()
+        []
+      }
+    },
+    sessions: {
+      use refusal <- gate(extension, capability.Sessions, daemon.sessions)
+      fn() {
+        let _ = refusal()
+        []
+      }
+    },
+    searches: {
+      use refusal <- gate(extension, capability.Providers, daemon.searches)
+      fn() { Error(refusal()) }
+    },
+    invalidate: gated_invalidate(extension, daemon.invalidate),
+    tell_refused: {
+      use refusal <- gate(extension, capability.Remote, daemon.tell_refused)
+      fn(_, _) {
+        let _ = refusal()
+        Nil
+      }
+    },
+    hook_gone: {
+      use refusal <- gate(extension, capability.Remote, daemon.hook_gone)
+      fn(_, _) { refusal() }
+    },
+    session_state: {
+      use refusal <- gate(
+        extension,
+        capability.SessionState,
+        daemon.session_state,
+      )
+      fn(_) { command.Context(state: fn(_) { Error(refusal()) }) }
+    },
+    control: gated_control(extension, daemon.control),
+    intake_port: gated_port(extension, daemon.intake_port),
+  )
+}
+
+/// `preparation` with every capability `extension` does not declare
+/// replaced by a denying stand-in.
+pub fn gate_preparation(
+  preparation: Preparation,
+  extension: Extension,
+) -> Preparation {
+  Preparation(
+    ..preparation,
+    letters: gated_letters(extension, preparation.letters),
+    editor_overlay: {
+      use refusal <- gate(
+        extension,
+        capability.EditorOverlay,
+        preparation.editor_overlay,
+      )
+      fn() { Error(refusal()) }
+    },
+    intake_port: gated_port(extension, preparation.intake_port),
+  )
+}
+
+fn gate_startup(startup: Startup, extension: Extension) -> Startup {
+  Startup(
+    ..startup,
+    inbox: gated_inbox(extension, startup.inbox),
+    invalidate: gated_invalidate(extension, startup.invalidate),
+  )
+}
+
+fn gated_inbox(extension: Extension, inbox: input.Inbox) -> input.Inbox {
+  use refusal <- gate(extension, capability.Inbox, inbox)
+  input.Inbox(
+    initialise: fn(_) { Error(refusal()) },
+    post: fn(_, _) { Error(input.Failed(refusal())) },
+    post_in: fn(_, _) { Error(input.Failed(refusal())) },
+    withdraw: fn(_, _, _) { Error(refusal()) },
+    waiting: fn(_, _, _) { Error(refusal()) },
+  )
+}
+
+fn gated_letters(extension: Extension, letters: mail.Letters) -> mail.Letters {
+  use refusal <- gate(extension, capability.Mail, letters)
+  mail.Letters(
+    owed_requesters: fn(_, _) { Error(refusal()) },
+    owes_reply: fn(_, _, _) { Error(refusal()) },
+    open_json: fn(_, _) { Error(refusal()) },
+  )
+}
+
+fn gated_state(
+  extension: Extension,
+  state: command.Context,
+) -> command.Context {
+  use refusal <- gate(extension, capability.SessionState, state)
+  command.Context(state: fn(_) { Error(refusal()) })
+}
+
+fn gated_control(
+  extension: Extension,
+  control: session_control.Control,
+) -> session_control.Control {
+  use refusal <- gate(extension, capability.SessionControl, control)
+  fn(_) { Error(refusal()) }
+}
+
+fn gated_port(
+  extension: Extension,
+  port: fn() -> Result(Int, Nil),
+) -> fn() -> Result(Int, Nil) {
+  use refusal <- gate(extension, capability.Intake, port)
+  fn() {
+    let _ = refusal()
+    Error(Nil)
+  }
+}
+
+fn gated_invalidate(
+  extension: Extension,
+  invalidate: fn(List(String), List(String), Bool) -> Nil,
+) -> fn(List(String), List(String), Bool) -> Nil {
+  use refusal <- gate(extension, capability.Invalidate, invalidate)
+  fn(_, _, _) {
+    let _ = refusal()
+    Nil
+  }
 }
 
 /// Declare an extension that loads one shipped Python module and instructions.
@@ -1020,7 +1249,11 @@ pub fn install(
   let #(installed, failed) =
     list.fold(installed, #([], []), fn(state, extension) {
       let #(kept, rejected) = state
-      let host = Startup(..host, storage: storage_of(extension, ledger))
+      let host =
+        gate_startup(
+          Startup(..host, storage: storage_of(extension, ledger)),
+          extension,
+        )
       case protect.guarded(fn() { run_startups(extension, host) }) {
         Ok(plugins) -> #([Extension(..extension, plugins:), ..kept], rejected)
         Error(reason) -> #(kept, [quarantined(extension, reason), ..rejected])
@@ -1121,7 +1354,8 @@ fn started(
   inbox: input.Inbox,
 ) -> #(List(Extension), List(Quarantined)) {
   sift(installed, fn(_, extension) {
-    let setup = Setup(inbox, storage_of(extension, ledger))
+    let setup =
+      Setup(gated_inbox(extension, inbox), storage_of(extension, ledger))
     store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
       use _ <- result.try(
@@ -1310,7 +1544,21 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
             bindings: fn(context: transfer.BindingsContext) {
               let scope = storage_of(extension, storage.ledger(context.storage))
               adapter.bindings(
-                transfer.BindingsContext(..context, storage: scope),
+                transfer.BindingsContext(
+                  ..context,
+                  intake_url: {
+                    use refusal <- gate(
+                      extension,
+                      capability.Intake,
+                      context.intake_url,
+                    )
+                    fn(_) {
+                      let _ = refusal()
+                      None
+                    }
+                  },
+                  storage: scope,
+                ),
               )
             },
             disarm: fn(unscoped, binding) {
@@ -1884,7 +2132,8 @@ pub fn service(
   )
   Service(..service, handle: fn(daemon: Daemon, path, read, live) {
     let scope = storage_of(extension, storage.ledger(daemon.storage))
-    service.handle(Daemon(..daemon, storage: scope), path, read, live)
+    let daemon = gate_daemon(Daemon(..daemon, storage: scope), extension)
+    service.handle(daemon, path, read, live)
   })
 }
 

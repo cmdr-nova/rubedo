@@ -16,8 +16,10 @@ supplied session callbacks to reach session behavior. Do not mutate a session's
 state from an extension. Resolve cross-extension dependencies from the
 applicable active selection, using
 [`host.Context`](../src/albedo/harness/sdk/host.gleam) or `extension.Daemon`
-rather than a captured installation registry. See [commands](commands.md) and
-[extensions](extensions.md).
+rather than a captured installation registry. Declare each context capability
+the extension reads in its `uses`, and only those, as
+[extension capabilities](extensions.md#extension-capabilities) describes. See
+[commands](commands.md) and [extensions](extensions.md).
 
 Add an actor when ordering, concurrency, or resource lifetime requires one. A
 plugin declaration alone does not require a process.

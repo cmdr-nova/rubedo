@@ -45,6 +45,8 @@ pub fn extension() -> extension.Extension {
     ],
     initialise: extension.no_initialise,
     tables: [],
+    reads: [],
+    uses: [],
   )
 }
 
@@ -196,7 +198,7 @@ its useful behavior and relevant failure or cleanup cases. Follow the
 ## Choose the contributions
 
 Declare the extension's name, description, requirements, plugins, initializer,
-and tables with
+tables, core reads, and capabilities with
 [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Keep
 declarations free of I/O and environment capture. A sealed build caches them.
 
@@ -208,7 +210,15 @@ handle. Use `extension.no_initialise` when there are no tables, and
 the handle. List the tables in a `pub const tables` and pass it as `tables`. See
 [extension storage](../robot-docs/extensions.md#extension-storage). An extension
 whose tables refer to the inbox calls
-`setup.inbox.initialise(storage.ledger(setup.storage))` first.
+`setup.inbox.initialise(storage.ledger(setup.storage))` first, and declares the
+`Inbox` capability.
+
+List the host capabilities the extension's code reads from its contexts, such as
+`inbox`, `control`, or `session_state`, in a `pub const uses` of
+`capability.Capability` constructors and pass it as `uses`. The host denies
+every capability an extension does not declare. An extension that reads none
+passes `uses: []`, as the greeting example does. See
+[extension capabilities](../robot-docs/extensions.md#extension-capabilities).
 
 Choose plugin types from the current `Plugin` definition instead of copying an
 old inventory. Use `ToolPlugin` for static instructions, tools, Python modules,
@@ -229,7 +239,10 @@ calls. A route receives `host.Context`, a method string, and dynamically typed
 arguments. It returns JSON or an error pair. The context supplies the
 extension's storage handle, the session ID, the loaded workspace, and the
 providers from the active composition. Use its supplied callbacks for progress
-and captured user-command output. Other session operations and durable
+and captured user-command output. The providers, the captured output, and the
+other authority-bearing fields are
+[capabilities](../robot-docs/extensions.md#extension-capabilities) the route's
+extension must declare in `uses`. Other session operations and durable
 observations use the
 [typed SDK APIs](../robot-docs/extensions.md#session-data-and-effects).
 

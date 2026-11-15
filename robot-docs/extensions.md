@@ -290,14 +290,15 @@ handler registries in `albedo_registry` tables through
 [`session_control`](../src/albedo/daemon/session_control.gleam) and the state
 closures in [`command_state`](../src/albedo/daemon/command_state.gleam).
 Extensions reach them only through capabilities in their context, such as
-`control` and `session_state`. Do not let the SDK or an extension find a
-process, handler, or callback that carries daemon or extension behavior through
-a process-wide registration, such as a registered name, a registry key, a
-persistent term, or a named table. Pass a capability or opaque handle in a
-context instead. Caches, single-flight claims, subscriptions, and locks may stay
-process-wide, because they hand out no behavior. The same rule covers a process
-an extension starts itself. Create its handle in the `StartupPlugin` callback
-and return the `extension.Started` contributions that use it, as described in
+`control` and `session_state`, that they [declare](#extension-capabilities). Do
+not let the SDK or an extension find a process, handler, or callback that
+carries daemon or extension behavior through a process-wide registration, such
+as a registered name, a registry key, a persistent term, or a named table. Pass
+a capability or opaque handle in a context instead. Caches, single-flight
+claims, subscriptions, and locks may stay process-wide, because they hand out no
+behavior. The same rule covers a process an extension starts itself. Create its
+handle in the `StartupPlugin` callback and return the `extension.Started`
+contributions that use it, as described in
 [startup plugins](plugins.md#daemon-contributions).
 
 The first four rules do not restrict SDK implementation imports or JavaScript
@@ -445,6 +446,68 @@ There is no baseline to add a finding to. Fix a new finding by declaring the
 table, by moving the SQL behind the handle, or by routing a core-table write
 through a typed core or SDK operation. See
 [Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match.
+
+## Extension capabilities
+
+Some context fields carry authority beyond an extension's own session data:
+posting to any session, controlling sessions, reaching other daemons, or calling
+other extensions' providers. These fields are capabilities. Each extension
+declares the capabilities its code uses in the `uses` field of its
+[`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Write the
+list as a `pub const uses` of
+[`capability.Capability`](../src/albedo/harness/sdk/capability.gleam)
+constructors in a Gleam module under the extension's directory, and pass that
+constant to the constructor. An extension that uses none passes `uses: []`.
+Extensions in the same directory share the declaration, as they share
+[`tables`](#extension-storage). One that reads none of it may pass `uses: []`
+instead, as `mcp` does while `editor-mcp` passes the directory's `uses`.
+
+| Capability       | Context fields                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| `Inbox`          | `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`                                    |
+| `Mail`           | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                    |
+| `SessionControl` | `control` on `Daemon` and `host.Context`                                                       |
+| `SessionState`   | `session_state` on `Daemon` and `host.Context`                                                 |
+| `Sessions`       | `Daemon.sessions`                                                                              |
+| `Remote`         | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`       |
+| `Intake`         | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`         |
+| `ShellOutput`    | `host.Context.read_shell_output`                                                               |
+| `Upstream`       | `Daemon.upstream`                                                                              |
+| `Models`         | `Daemon.models` and `Daemon.efforts`                                                           |
+| `Providers`      | `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`, and `Daemon.searches` |
+| `Invalidate`     | `invalidate` on `Startup` and `Daemon`                                                         |
+| `EditorOverlay`  | `Preparation.editor_overlay`                                                                   |
+
+Every other field is plain data that the host always passes: session IDs, the
+workspace, the daemon home, the storage handle, the preparation owner, the tool
+context's kernel and image limits, and `host.Context.progress`, which is bound
+to the calling session. `ModelContext`, `compaction.Context`,
+`web_search.Query`, and a command's own `command.Context` carry no capability.
+
+The host gates capabilities where it scopes `storage`. `composition.compose`
+gates each extension's routes, `extension.service` its `Daemon`,
+`composition.prepare` its `Preparation`, `extension.install` its `Setup` and
+`Startup`, and `extension.transfers` each adapter's `BindingsContext`. It
+replaces every capability the extension does not declare with a stand-in of the
+same type:
+
+- An operation that answers a `Result` answers
+  `Error("<extension> does not declare <capability>")`. The inbox's `post` and
+  `post_in` answer `input.Failed` with that text, and `intake_port` answers
+  `Error(Nil)`, as it does while the listener is down.
+- `Daemon.models`, `Daemon.efforts`, and `Daemon.sessions` answer an empty list.
+  `invalidate` and `tell_refused` do nothing. `hook_gone` answers the refusal
+  text as its description, and `intake_url` answers `None`.
+- The four provider lists on `host.Context` have no failing path, so a denied
+  `Providers` passes them empty.
+
+The first denied call of each extension and capability within an hour logs a
+warning that names both. A denied provider list logs nothing, because reading a
+list calls nothing. Extensions that declare what they use see the host's values
+unchanged.
+
+Declare only what the extension reads. Do not declare a capability to reserve it
+for later.
 
 ## Session data and effects
 

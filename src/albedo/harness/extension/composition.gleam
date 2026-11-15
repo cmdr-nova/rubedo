@@ -11,7 +11,6 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/protect
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/io
 import gleam/list
@@ -58,9 +57,8 @@ pub fn compose(
       }
       // Each route and tool sees its own extension's storage handle, though
       // the host builds one context for the whole composition.
-      let scope = extension.storage_of(candidate, ledger)
-      let static = list.map(static, scoped(_, scope))
-      let managed = list.map(managed, scoped(_, scope))
+      let static = list.map(static, scoped(_, candidate, ledger))
+      let managed = list.map(managed, scoped(_, candidate, ledger))
       let failures = list.append(load_failures, prepare_failures)
       let claimed =
         list.flatten([composed.static, composed.managed, static, managed])
@@ -235,9 +233,13 @@ fn broken(name: String, reason: String) -> extension.Prepared {
 
 fn scoped(
   prepared: extension.Prepared,
-  scope: storage.Storage,
+  candidate: extension.Extension,
+  ledger: store.Store,
 ) -> extension.Prepared {
-  extension.Prepared(..prepared, value: extension.scoped(prepared.value, scope))
+  extension.Prepared(
+    ..prepared,
+    value: extension.scoped(prepared.value, candidate, ledger),
+  )
 }
 
 pub fn value(prepared: extension.Prepared) -> extension.Managed {
@@ -443,14 +445,17 @@ pub fn prepare(
           Ok(
             #(name, fn() {
               use owned <- result.map(
-                run(extension.Preparation(
-                  owner,
-                  mail.letters(),
-                  session,
-                  workspace,
-                  fn() { acp_overlay.resolve(ledger, session) },
-                  webhook_intake.port,
-                  scope,
+                run(extension.gate_preparation(
+                  extension.Preparation(
+                    owner,
+                    mail.letters(),
+                    session,
+                    workspace,
+                    fn() { acp_overlay.resolve(ledger, session) },
+                    webhook_intake.port,
+                    scope,
+                  ),
+                  candidate,
                 )),
               )
               option.map(owned, extension.owned_value)

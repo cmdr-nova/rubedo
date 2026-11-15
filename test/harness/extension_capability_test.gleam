@@ -1,0 +1,241 @@
+//// The host passes an extension only the capabilities it declares in
+//// `uses`, even where it builds one context for every extension. A gate
+//// that let an undeclared capability through, or denied a declared one,
+//// would make the declaration meaningless or break the extension. No daemon
+//// scenario reaches the gate: every shipped extension declares what it
+//// uses, so only a fixture extension can be refused.
+
+import albedo/daemon/mail
+import albedo/harness/extension/composition
+import albedo/harness/sdk/capability
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/follow
+import albedo/harness/sdk/host
+import albedo/harness/sdk/session_control
+import albedo/harness/sdk/store
+import gleam/bytes_tree
+import gleam/dynamic
+import gleam/erlang/process
+import gleam/http
+import gleam/http/request
+import gleam/http/response
+import gleam/json
+import gleam/list
+import gleam/option.{None}
+import gleeunit/should
+import mist
+import sqlight
+
+/// What a fixture extension saw: the stage and what its capability answered.
+type Seen =
+  process.Subject(#(String, Result(String, String)))
+
+/// Every capability the fixture reads.
+const all = [
+  capability.SessionControl,
+  capability.SessionState,
+  capability.Providers,
+  capability.Invalidate,
+  capability.EditorOverlay,
+  capability.Upstream,
+]
+
+/// An extension whose startup, route, preparation, and service each read a
+/// capability and report what it answered, declaring only `uses`.
+fn reporting(
+  name: String,
+  uses: List(capability.Capability),
+  seen: Seen,
+) -> extension.Extension {
+  let report = fn(stage, outcome) {
+    process.send(seen, #(name <> " " <> stage, outcome))
+  }
+  let ran = fn(outcome: Result(a, String)) {
+    case outcome {
+      Ok(_) -> Ok("ran")
+      Error(reason) -> Error(reason)
+    }
+  }
+  extension.Extension(
+    name,
+    name,
+    [],
+    [
+      extension.StartupPlugin(fn(startup) {
+        startup.invalidate([name], [], False)
+        Ok([])
+      }),
+      extension.ToolPlugin("", [], [], [
+        #(name, fn(context: host.Context, _, _) {
+          report("control", ran(context.control(session_control.Running("s"))))
+          report("state", ran(context.session_state.state(command.Accounts)))
+          report(
+            "providers",
+            Ok(case context.followers {
+              [] -> "none"
+              _ -> "some"
+            }),
+          )
+          Ok(json.null())
+        }),
+      ]),
+      extension.OwnedManagedPlugin(fn(preparation) {
+        report("overlay", ran(preparation.editor_overlay()))
+        Ok(None)
+      }),
+      extension.ServicePlugin(
+        extension.Service(
+          fn(_, _) { extension.Admission(extension.DaemonToken, 0) },
+          fn(daemon, _, _, _) {
+            report("upstream", ran(daemon.upstream("p", "m", "s")))
+            response.new(204) |> response.set_body(mist.Bytes(bytes_tree.new()))
+          },
+        ),
+      ),
+    ],
+    extension.no_initialise,
+    tables: [],
+    reads: [],
+    uses:,
+  )
+}
+
+fn heard(seen: Seen) -> #(String, Result(String, String)) {
+  let assert Ok(value) = process.receive(seen, 1000)
+  value
+}
+
+pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let seen = process.new_subject()
+  let invalidated = process.new_subject()
+  let assert Ok(#(installed, [])) =
+    extension.install(
+      [reporting("open", all, seen), reporting("closed", [], seen)],
+      [],
+      [],
+      extension.Startup(
+        mail.inbox(),
+        fn(names, _, _) { process.send(invalidated, names) },
+        extension.unscoped(ledger),
+      ),
+    )
+  // Only the extension that declares Invalidate reaches the host's callback.
+  process.receive(invalidated, 1000) |> should.equal(Ok(["open"]))
+  process.receive(invalidated, 100) |> should.equal(Error(Nil))
+
+  let composed =
+    composition.compose(
+      installed,
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
+  let #(stage, overlay) = heard(seen)
+  stage |> should.equal("open overlay")
+  overlay |> should.not_equal(Error("open does not declare editor_overlay"))
+  heard(seen)
+  |> should.equal(#(
+    "closed overlay",
+    Error("closed does not declare editor_overlay"),
+  ))
+
+  // One context for the whole composition, as the kernel's routes get.
+  let context =
+    host.Context(
+      mail.inbox(),
+      mail.letters(),
+      "s",
+      "/tmp",
+      [],
+      [],
+      [],
+      [follower()],
+      fn(_) { Nil },
+      fn(_, _, _) { Error("no shell output") },
+      fn(_, _, _) { Error("no mail") },
+      fn(_, _, _) { Ok(None) },
+      fn(_, _) { Ok(None) },
+      command.Context(fn(_) { Ok(json.null()) }),
+      fn(_) { Ok(session_control.RunningState(True)) },
+      extension.unscoped(ledger),
+    )
+  let assert Ok(#(_, open)) = find_route(composition.routes(composed), "open")
+  let assert Ok(_) = open(context, "open.go", dynamic.nil())
+  heard(seen) |> should.equal(#("open control", Ok("ran")))
+  heard(seen) |> should.equal(#("open state", Ok("ran")))
+  heard(seen) |> should.equal(#("open providers", Ok("some")))
+  let assert Ok(#(_, closed)) =
+    find_route(composition.routes(composed), "closed")
+  let assert Ok(_) = closed(context, "closed.go", dynamic.nil())
+  heard(seen)
+  |> should.equal(#(
+    "closed control",
+    Error("closed does not declare session_control"),
+  ))
+  heard(seen)
+  |> should.equal(#(
+    "closed state",
+    Error("closed does not declare session_state"),
+  ))
+  // A list has no failing path, so a denied provider list is empty.
+  heard(seen) |> should.equal(#("closed providers", Ok("none")))
+
+  let daemon = daemon(ledger)
+  let request = request.new() |> request.set_method(http.Post)
+  let assert Ok(service) = extension.service(installed, "open")
+  service.handle(daemon, [], request |> request.set_body(<<>>), live())
+  heard(seen) |> should.equal(#("open upstream", Error("host upstream")))
+  let assert Ok(service) = extension.service(installed, "closed")
+  service.handle(daemon, [], request |> request.set_body(<<>>), live())
+  heard(seen)
+  |> should.equal(#(
+    "closed upstream",
+    Error("closed does not declare upstream"),
+  ))
+
+  composition.close(composed)
+  store.close(ledger)
+}
+
+fn follower() -> fn(sqlight.Connection, follow.Change) -> Result(Nil, String) {
+  fn(_, _) { Ok(Nil) }
+}
+
+fn find_route(
+  routes: List(host.Route),
+  name: String,
+) -> Result(host.Route, Nil) {
+  list.find(routes, fn(route) { route.0 == name })
+}
+
+/// A daemon whose capabilities all answer, so a refusal comes from the gate.
+fn daemon(ledger: store.Store) -> extension.Daemon {
+  extension.Daemon(
+    "/tmp",
+    mail.inbox(),
+    fn(_, _, _) { Error("host upstream") },
+    fn(_, _) { [] },
+    fn(_, _) { [] },
+    fn() { [] },
+    fn() { Ok([]) },
+    fn(_, _, _) { Nil },
+    fn(_, _) { Nil },
+    fn(_, _) { "" },
+    fn(_) { command.Context(fn(_) { Ok(json.null()) }) },
+    fn(_) { Ok(session_control.RunningState(True)) },
+    fn() { Error(Nil) },
+    extension.unscoped(ledger),
+  )
+}
+
+/// The live request a buffered service is also handed. The fixture service
+/// never reads it, and a test cannot open a mist connection.
+fn live() -> request.Request(mist.Connection) {
+  request.new() |> request.set_body(coerce(Nil))
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
