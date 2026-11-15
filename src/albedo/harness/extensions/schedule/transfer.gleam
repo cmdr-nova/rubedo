@@ -4,7 +4,6 @@
 import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/transfer.{RowId, Shift, Table}
 import gleam/int
 import gleam/list
@@ -22,8 +21,8 @@ pub fn adapter() -> transfer.Adapter {
     ),
     shifts: [Shift("schedules", "id", RowId("schedules"))],
     bindings:,
-    disarm: fn(db, binding) { disarm(storage.ledger(db), binding) },
-    refuse: fn(db, arrival) { refuse(storage.ledger(db), arrival) },
+    disarm:,
+    refuse:,
     remap:,
   )
 }
@@ -47,7 +46,10 @@ fn remap(
 fn bindings(
   context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
-  use jobs <- result.try(schedule.for_sessions(context.ledger, context.sessions))
+  use jobs <- result.try(schedule.for_sessions(
+    context.storage,
+    context.sessions,
+  ))
   Ok(list.map(jobs, binding))
 }
 
@@ -87,14 +89,17 @@ fn duration(seconds: Int) -> String {
 }
 
 /// Deletes the job; one already gone is fine.
-fn disarm(db: store.Store, binding: transfer.Binding) -> Result(Nil, String) {
+fn disarm(
+  db: storage.Storage,
+  binding: transfer.Binding,
+) -> Result(Nil, String) {
   use id <- result.try(job_id(binding.id))
   schedule.delete(db, binding.session, id) |> result.replace(Nil)
 }
 
 /// A job of a moved session that came due is deleted; named the first time.
 fn refuse(
-  db: store.Store,
+  db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(option.Option(String), String) {
   case arrival.kind == transfer.schedule {

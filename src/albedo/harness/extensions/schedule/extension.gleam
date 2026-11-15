@@ -5,7 +5,7 @@ import albedo/harness/sdk/command.{Argument, Command, Data}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
 import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/http
 import gleam/int
 import gleam/json
@@ -40,14 +40,14 @@ pub fn extension() -> extension.Extension {
           ),
         ),
       ]),
-      extension.GlancePlugin(service.sidebar, service.resource_url),
+      extension.ScopedGlancePlugin(service.sidebar, service.resource_url),
       extension.MigrationPlugin(extension.SchemaMigration(revision.apply)),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.CleanPlugin(fn(db, session) {
-        store.forget_session(db, ["schedules"], session)
+        storage.forget_session(db, ["schedules"], session)
       }),
-      extension.SchedulePlugin(due),
-      extension.ManagedPlugin(fn(db, session, _) {
+      extension.ScopedSchedulePlugin(due),
+      extension.ScopedManagedPlugin(fn(db, session, _) {
         Ok(
           extension.Managed(..extension.empty(), commands: [
             command(db, session),
@@ -55,15 +55,22 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    extension.ledger_initialise(ledger.initialise),
-    tables: [],
-    reads: [],
+    extension.storage_initialise(ledger.initialise),
+    tables:,
+    reads:,
   )
 }
 
+/// The table this extension keeps its jobs in.
+pub const tables = ["schedules"]
+
+/// The core table its SQL reads: due jobs skip sessions a transfer is
+/// still importing.
+pub const reads = ["sessions"]
+
 /// The registry's dispatcher delivers each due occurrence and advances it
 /// through the job it came from.
-fn due(db: store.Store, time: Int) -> Result(List(extension.Due), String) {
+fn due(db: storage.Storage, time: Int) -> Result(List(extension.Due), String) {
   use jobs <- result.map(ledger.due(db, time))
   list.map(jobs, fn(job) {
     extension.Due(
@@ -77,7 +84,7 @@ fn due(db: store.Store, time: Int) -> Result(List(extension.Due), String) {
   })
 }
 
-fn command(db: store.Store, session: String) -> command.Command {
+fn command(db: storage.Storage, session: String) -> command.Command {
   Command(
     "/schedule",
     "List or manage scheduled prompts in this session: add <in:seconds|every:seconds> <prompt>, heartbeat <every:seconds> <prompt>, edit <id> <in:seconds|every:seconds> <prompt>, delete <id>. Intervals are 60–31536000 seconds. Heartbeats skip busy sessions; recurring prompts queue behind a running turn.",

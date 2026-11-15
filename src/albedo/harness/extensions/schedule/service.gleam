@@ -5,7 +5,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
 import gleam/http/request
@@ -64,7 +64,7 @@ pub fn dispatch(
           |> result.try(identifier)
       })
       use items <- result.try(
-        ledger.page(daemon.ledger, session, after, limit)
+        ledger.page(daemon.storage, session, after, limit)
         |> result.map_error(failure),
       )
       let supplied = list.length(items)
@@ -114,7 +114,7 @@ pub fn dispatch(
         |> result.replace_error(api.invalid("invalid schedule candidate")),
       )
       use _ <- result.try(
-        conversation.get(daemon.ledger, fields.0)
+        conversation.get(storage.ledger(daemon.storage), fields.0)
         |> result.map_error(fn(error) {
           case error {
             "session not found" -> api.Failure(404, "not_found", error)
@@ -124,7 +124,7 @@ pub fn dispatch(
       )
       use item <- result.try(
         ledger.save(
-          daemon.ledger,
+          daemon.storage,
           fields.0,
           None,
           fields.1,
@@ -142,14 +142,14 @@ pub fn dispatch(
     Get, ["jobs", id] -> {
       use id <- result.try(identifier(id))
       use item <- result.try(
-        ledger.find(daemon.ledger, id) |> result.map_error(failure),
+        ledger.find(daemon.storage, id) |> result.map_error(failure),
       )
       Ok(api.reply(200, value(item)) |> response.set_header("etag", etag(item)))
     }
     Patch, ["jobs", id] -> {
       use id <- result.try(identifier(id))
       use current <- result.try(
-        ledger.find(daemon.ledger, id) |> result.map_error(failure),
+        ledger.find(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, etag(current)))
       use fields <- result.try(
@@ -183,7 +183,7 @@ pub fn dispatch(
       }
       use changed <- result.try(
         ledger.update_observed(
-          daemon.ledger,
+          daemon.storage,
           ledger.Job(
             ..current,
             kind: fields.0,
@@ -199,11 +199,11 @@ pub fn dispatch(
     Delete, ["jobs", id] -> {
       use id <- result.try(identifier(id))
       use current <- result.try(
-        ledger.find(daemon.ledger, id) |> result.map_error(failure),
+        ledger.find(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, etag(current)))
       use _ <- result.try(
-        ledger.delete_observed(daemon.ledger, id, current.revision)
+        ledger.delete_observed(daemon.storage, id, current.revision)
         |> result.map_error(failure),
       )
       daemon.invalidate(
@@ -270,7 +270,7 @@ fn change(daemon: extension.Daemon, item: ledger.Job) -> json.Json {
 /// The session's next 12 jobs for the chat sidebar, soonest first, each led
 /// by its timing: `in 4m`, `every 1h`, or `heartbeat 10m`.
 pub fn sidebar(
-  storage: store.Store,
+  storage: storage.Storage,
   session: String,
   _workspace: String,
 ) -> Result(page.Glance, String) {

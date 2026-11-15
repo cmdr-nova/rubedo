@@ -1,5 +1,5 @@
 import albedo/clock
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -41,8 +41,8 @@ CREATE INDEX IF NOT EXISTS schedules_due ON schedules(next_at);
 CREATE INDEX IF NOT EXISTS schedules_session ON schedules(session);
 "
 
-pub fn initialise(db: store.Store) -> Result(Nil, String) {
-  store.query(db, store.exec(_, schema))
+pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
+  storage.query(db, storage.exec(_, schema))
 }
 
 fn decoder() -> decode.Decoder(Job) {
@@ -73,11 +73,11 @@ const columns =
 
 /// The session's jobs, soonest first, at most `limit` of them.
 pub fn list(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   limit: Int,
 ) -> Result(List(Job), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT "
       <> columns
@@ -88,14 +88,18 @@ pub fn list(
 }
 
 fn one(
-  db: store.Store,
+  db: storage.Storage,
   sql: String,
   args: List(sqlight.Value),
 ) -> Result(Job, String) {
-  store.query(db, store.one(_, sql, args, decoder(), "schedule not found"))
+  storage.query(db, storage.one(_, sql, args, decoder(), "schedule not found"))
 }
 
-pub fn get(db: store.Store, session: String, id: Int) -> Result(Job, String) {
+pub fn get(
+  db: storage.Storage,
+  session: String,
+  id: Int,
+) -> Result(Job, String) {
   one(db, "SELECT " <> columns <> " FROM schedules WHERE id=? AND session=?", [
     sqlight.int(id),
     sqlight.text(session),
@@ -104,10 +108,10 @@ pub fn get(db: store.Store, session: String, id: Int) -> Result(Job, String) {
 
 /// Every job of `sessions`, oldest first.
 pub fn for_sessions(
-  db: store.Store,
+  db: storage.Storage,
   sessions: List(String),
 ) -> Result(List(Job), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT "
       <> columns
@@ -118,8 +122,8 @@ pub fn for_sessions(
 }
 
 /// Due jobs, leaving out sessions a transfer is still importing.
-pub fn due(db: store.Store, time: Int) -> Result(List(Job), String) {
-  store.read(
+pub fn due(db: storage.Storage, time: Int) -> Result(List(Job), String) {
+  storage.read(
     db,
     "SELECT "
       <> columns
@@ -155,7 +159,7 @@ pub fn validate(
 }
 
 pub fn save(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   id: Option(Int),
   kind: String,
@@ -187,12 +191,12 @@ pub fn save(
 }
 
 pub fn delete(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   id: Int,
 ) -> Result(Bool, String) {
-  store.query(db, fn(connection) {
-    store.rows(
+  storage.query(db, fn(connection) {
+    storage.rows(
       connection,
       "DELETE FROM schedules WHERE id=? AND session=? RETURNING 1",
       [sqlight.int(id), sqlight.text(session)],
@@ -203,8 +207,12 @@ pub fn delete(
 }
 
 /// Advance only the occurrence actually delivered. Downtime skips missed intervals.
-pub fn advance(db: store.Store, job: Job, time: Int) -> Result(Nil, String) {
-  store.query(db, advance_in(_, job, time)) |> result.replace(Nil)
+pub fn advance(
+  db: storage.Storage,
+  job: Job,
+  time: Int,
+) -> Result(Nil, String) {
+  storage.query(db, advance_in(_, job, time)) |> result.replace(Nil)
 }
 
 /// `advance` in the caller's transaction: False when another caller already
@@ -233,7 +241,7 @@ pub fn advance_in(
       )
     }
   }
-  store.rows(
+  storage.rows(
     connection,
     sql <> " RETURNING id",
     args,
@@ -252,19 +260,19 @@ pub fn to_json(job: Job) -> json.Json {
   ])
 }
 
-pub fn find(db: store.Store, id: Int) -> Result(Job, String) {
+pub fn find(db: storage.Storage, id: Int) -> Result(Job, String) {
   one(db, "SELECT " <> columns <> " FROM schedules WHERE id=?", [
     sqlight.int(id),
   ])
 }
 
 pub fn page(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   after: Int,
   limit: Int,
 ) -> Result(List(Job), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT "
       <> columns
@@ -274,7 +282,10 @@ pub fn page(
   )
 }
 
-pub fn update_observed(db: store.Store, candidate: Job) -> Result(Job, String) {
+pub fn update_observed(
+  db: storage.Storage,
+  candidate: Job,
+) -> Result(Job, String) {
   use _ <- result.try(validate(
     candidate.kind,
     candidate.prompt,
@@ -303,7 +314,7 @@ pub fn update_observed(db: store.Store, candidate: Job) -> Result(Job, String) {
 }
 
 pub fn delete_observed(
-  db: store.Store,
+  db: storage.Storage,
   id: Int,
   revision: Int,
 ) -> Result(Job, String) {

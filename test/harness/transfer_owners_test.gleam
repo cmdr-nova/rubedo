@@ -18,6 +18,7 @@ import albedo/harness/extensions/memory/files as memory_files
 import albedo/harness/extensions/paperclips/ledger as paperclips
 import albedo/harness/extensions/paperclips/transfer as paperclips_transfer
 import albedo/harness/extensions/python/transfer as python_transfer
+import albedo/harness/extensions/schedule/extension as schedule
 import albedo/harness/extensions/schedule/ledger as schedules
 import albedo/harness/extensions/schedule/transfer as schedule_transfer
 import albedo/harness/extensions/work/ledger as work
@@ -230,25 +231,53 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
 
 pub fn schedules_answer_by_shifted_id_and_wait_while_importing_test() -> Nil {
   let #(source_host, source) =
-    ledger([schedules.initialise], [#("moved", source_workspace)])
+    ledger([fn(ledger) { schedules.initialise(schedule_storage(ledger)) }], [
+      #("moved", source_workspace),
+    ])
   let #(target_host, target) =
-    ledger([schedules.initialise], [#("resident", destination)])
+    ledger([fn(ledger) { schedules.initialise(schedule_storage(ledger)) }], [
+      #("resident", destination),
+    ])
   let assert Ok(_) =
-    schedules.save(target, "resident", None, "once", "resident", 0, None)
+    schedules.save(
+      schedule_storage(target),
+      "resident",
+      None,
+      "once",
+      "resident",
+      0,
+      None,
+    )
   let assert Ok(_) =
-    schedules.save(target, "resident", None, "once", "resident", 0, None)
+    schedules.save(
+      schedule_storage(target),
+      "resident",
+      None,
+      "once",
+      "resident",
+      0,
+      None,
+    )
   let assert Ok(job) =
-    schedules.save(source, "moved", None, "once", "moved prompt", 0, None)
+    schedules.save(
+      schedule_storage(source),
+      "moved",
+      None,
+      "once",
+      "moved prompt",
+      0,
+      None,
+    )
   job.id |> should.equal(1)
   carry(source, target, [core_transfer.adapter(), schedule_transfer.adapter()], [
     "sessions",
     "schedules",
   ])
 
-  let assert Ok(moved) = schedules.get(target, "moved", 51)
+  let assert Ok(moved) = schedules.get(schedule_storage(target), "moved", 51)
   moved.prompt |> should.equal("moved prompt")
   let due = fn() {
-    let assert Ok(jobs) = schedules.due(target, 9_999_999_999)
+    let assert Ok(jobs) = schedules.due(schedule_storage(target), 9_999_999_999)
     list.map(jobs, fn(job) { job.id }) |> list.sort(int.compare)
   }
   exec(target, "UPDATE sessions SET stage='importing' WHERE id='moved'", [])
@@ -290,6 +319,10 @@ pub fn work_items_keep_their_parent_in_the_destination_test() -> Nil {
   resident.title |> should.equal("one")
   runtime.stop(source_host)
   runtime.stop(target_host)
+}
+
+fn schedule_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "schedule", schedule.tables)
 }
 
 fn work_storage(ledger: store.Store) -> storage.Storage {
