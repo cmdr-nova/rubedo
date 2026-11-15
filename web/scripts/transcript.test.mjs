@@ -911,3 +911,62 @@ test('user blocks keep mail sender metadata and do not carry user read receipts'
   assert.equal(agent.turnType, 'agent');
   assert.equal(transcript.receipt, null);
 });
+
+test('live stream notes render in place, ignore agent progress, and deduplicate by entry_id', async () => {
+  api.reset(conversation());
+  const transcript = new Transcript('session');
+  await transcript.load();
+  transcript.attach();
+  stream.emit({
+    generation: 'g1',
+    cursor: 1,
+    events: [
+      {
+        type: 'note',
+        sequence: 1,
+        data: { entry_id: 'n-agent', origin: 'agent', text: 'checking files' },
+      },
+      {
+        type: 'note',
+        sequence: 2,
+        data: {
+          entry_id: 'n-1',
+          origin: 'daemon',
+          text: 'python kernel reattached; its variables and jobs carried on',
+        },
+      },
+      {
+        type: 'note',
+        sequence: 3,
+        data: {
+          entry_id: 'n-1',
+          origin: 'daemon',
+          text: 'python kernel reattached; its variables and jobs carried on',
+        },
+      },
+    ],
+  });
+  assert.deepEqual(
+    transcript.blocks.map((b) => b.kind),
+    ['user', 'assistant', 'end', 'note'],
+  );
+  assert.equal(
+    transcript.blocks.at(-1).text,
+    'python kernel reattached; its variables and jobs carried on',
+  );
+  api.answerHistory(() =>
+    Promise.resolve({
+      items: [
+        message('user', 3, 3, 'next', 'model-two'),
+        message('assistant', 4, 4, 'done', 'model-two'),
+      ],
+      newer: null,
+    }),
+  );
+  await transcript.poll();
+  assert.deepEqual(
+    transcript.blocks.map((b) => b.kind),
+    ['user', 'assistant', 'end', 'note', 'user', 'assistant', 'end'],
+  );
+  transcript.detach();
+});
