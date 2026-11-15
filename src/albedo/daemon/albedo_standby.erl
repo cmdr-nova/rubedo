@@ -8,9 +8,7 @@
 
 -include_lib("kernel/include/file.hrl").
 
--define(MARK, <<0, "albedo-standby-flush ">>).
 -define(TOKEN_BYTES, 32).
--define(DEFAULT_IDLE_SECONDS, 600).
 -define(HANDOVER_MS, 5000).
 
 %% Returns at once unless ALBEDO_STANDBY_SERVE names a standby directory; then
@@ -48,7 +46,7 @@ serve(Base) ->
     load_code(),
     [erlang:garbage_collect(P) || P <- erlang:processes()],
     Listener = listen(maps:get(socket, Paths)),
-    case socket:accept(Listener, idle_ms()) of
+    case socket:accept(Listener, 'albedo@daemon@standby':idle_ms()) of
         {ok, Connection} ->
             _ = socket:close(Listener),
             forget(Paths),
@@ -160,14 +158,6 @@ write_record(Paths, Digest, Pid) ->
     ok = file:write_file(Temp, Body, [raw]),
     file:rename(Temp, Record).
 
-idle_ms() ->
-    Seconds =
-        case string:to_integer(os:getenv("ALBEDO_STANDBY_IDLE", "")) of
-            {N, []} when N > 0 -> N;
-            _ -> ?DEFAULT_IDLE_SECONDS
-        end,
-    Seconds * 1000.
-
 %% The socket and the record go once a CLI connects, so no second CLI can
 %% take this standby; the record stays when a newer standby replaced it.
 forget(#{record := Record, socket := Socket}) ->
@@ -197,15 +187,15 @@ leave() ->
 handover(Connection, Digest, Started, Launched, Watcher, Log) ->
     case receive_request(Connection) of
         {ok, Request, Fd} ->
-            case environment(Request, Digest, Started, Launched) of
-                {ok, Environment, Cwd} ->
+            case 'albedo@daemon@standby':environment(Request, Digest, Started, Launched) of
+                {ok, {Environment, Cwd}} ->
                     stop_watching(Watcher),
                     ok = socket:send(Connection, <<"ok\n">>),
                     case socket:recv(Connection, 3, ?HANDOVER_MS) of
                         {ok, <<"go\n">>} -> start(Connection, Environment, Cwd, Fd, Log);
                         _ -> leave()
                     end;
-                {refuse, Why} ->
+                {error, Why} ->
                     _ = socket:send(Connection, <<"refuse ", Why/binary, "\n">>),
                     leave()
             end;
@@ -239,103 +229,6 @@ rest(Connection, Partial) ->
     case socket:recv(Connection, 0, ?HANDOVER_MS) of
         {ok, More} -> rest(Connection, <<Partial/binary, More/binary>>);
         _ -> error
-    end.
-
-%% What the cold launch would have given the daemon, or why it differs in a
-%% way the started VM cannot follow.
-environment(
-    #{<<"digest">> := Digest, <<"max_fds">> := Fds, <<"env">> := Given, <<"cwd">> := Cwd},
-    Digest,
-    Started,
-    Launched
-) when
-    is_map(Given), is_binary(Cwd)
-->
-    case {proplists:get_value(max_fds, hd(erlang:system_info(check_io))), inspect_home(Given)} of
-        {_, false} ->
-            {refuse, <<"inspection needs the VM's -home">>};
-        {Fds, true} ->
-            Current = maps:from_list([
-                list_to_tuple([
-                    unicode:characters_to_binary(Part)
-                 || Part <- string:split(Entry, "=")
-                ])
-             || Entry <- Started, string:find(Entry, "=") =/= nomatch
-            ]),
-            merge(Given, Current, Launched, Cwd);
-        _ ->
-            {refuse, <<"open file limit differs">>}
-    end;
-environment(#{<<"digest">> := _}, _, _, _) ->
-    {refuse, <<"build differs">>};
-environment(_, _, _, _) ->
-    {refuse, <<"malformed request">>}.
-
-%% The VM fixed its -home argument at start, and distribution reads the
-%% cookie file there; inspection must find it under the daemon's own HOME.
-inspect_home(#{<<"ALBEDO_INSPECT">> := _} = Given) ->
-    Home = unicode:characters_to_list(maps:get(<<"HOME">>, Given, <<>>)),
-    init:get_argument(home) =:= {ok, [[Home]]};
-inspect_home(_) ->
-    true.
-
-merge(Given, Current, Launched, Cwd) ->
-    Keys = lists:usort(maps:keys(Given) ++ maps:keys(Current) ++ maps:keys(Launched)),
-    try
-        {ok, lists:filtermap(fun(Key) -> variable(Key, Given, Current, Launched) end, Keys), Cwd}
-    catch
-        throw:{refuse, Key} -> {refuse, <<"environment differs: ", Key/binary>>}
-    end.
-
-%% Given is the CLI's environment now, Launched the one it started this
-%% standby with, and Current what the launcher scripts made of Launched.
-variable(<<"ALBEDO_STANDBY_SERVE">>, _, _, _) ->
-    false;
-variable(<<"ALBEDO_STANDBY_ENV">>, _, _, _) ->
-    false;
-variable(<<"ERL_", _/binary>> = Key, Given, Current, Launched) ->
-    same(Key, Given, Launched) orelse throw({refuse, Key}),
-    keep(Key, Current);
-variable(Key, _Given, Current, _Launched) when
-    Key =:= <<"BINDIR">>; Key =:= <<"ROOTDIR">>; Key =:= <<"EMU">>; Key =:= <<"PROGNAME">>
-->
-    keep(Key, Current);
-variable(Key, Given, Current, Launched) ->
-    case {maps:find(Key, Launched), maps:find(Key, Current), maps:find(Key, Given)} of
-        {{ok, Value}, {ok, Value}, {ok, New}} ->
-            {true, {Key, New}};
-        {{ok, Value}, {ok, Value}, error} ->
-            false;
-        {{ok, Value}, {ok, Changed}, Wanted} ->
-            Prefix = byte_size(Changed) - byte_size(Value),
-            case
-                {
-                    Prefix > 0 andalso binary:part(Changed, Prefix, byte_size(Value)) =:= Value,
-                    Wanted
-                }
-            of
-                {true, {ok, New}} ->
-                    {true, {Key, <<(binary:part(Changed, 0, Prefix))/binary, New/binary>>}};
-                _ when Wanted =:= {ok, Value} -> {true, {Key, Changed}};
-                _ ->
-                    throw({refuse, Key})
-            end;
-        {{ok, _}, error, _} ->
-            false;
-        {error, {ok, Added}, error} ->
-            {true, {Key, Added}};
-        {error, {ok, _}, {ok, _}} ->
-            throw({refuse, Key});
-        {error, error, {ok, New}} ->
-            {true, {Key, New}}
-    end.
-
-same(Key, Given, Launched) -> maps:find(Key, Given) =:= maps:find(Key, Launched).
-
-keep(Key, Current) ->
-    case maps:find(Key, Current) of
-        {ok, Value} -> {true, {Key, Value}};
-        error -> false
     end.
 
 start(Connection, Environment, Cwd, Fd, Log) ->
@@ -464,41 +357,21 @@ relay_loop(Port, Sink, Held, Waiting) ->
     end.
 
 %% Writes everything up to a flush mark, answers the mark's waiter and goes on
-%% after it. A mark cut by a read boundary is held back for the next read.
+%% after it. standby.gleam finds the marks and holds back a cut one.
 deliver(Data, Sink, Waiting) ->
-    Size = byte_size(?MARK) + ?TOKEN_BYTES + 1,
-    case binary:match(Data, ?MARK) of
-        {At, _} when byte_size(Data) - At >= Size ->
-            write(Sink, binary:part(Data, 0, At)),
-            <<_:At/binary, _:(byte_size(?MARK))/binary, Token:?TOKEN_BYTES/binary, 0, Rest/binary>> =
-                Data,
-            {From, Waiting1} =
-                case maps:take(Token, Waiting) of
-                    {Pid, Left} -> {Pid, Left};
-                    error -> {none, Waiting}
-                end,
-            From =/= none andalso (From ! {flushed, Token}),
-            deliver(Rest, Sink, Waiting1);
-        {At, _} ->
-            write(Sink, binary:part(Data, 0, At)),
-            {binary:part(Data, At, byte_size(Data) - At), Waiting};
-        nomatch ->
-            Keep = partial_mark(Data),
-            write(Sink, binary:part(Data, 0, byte_size(Data) - Keep)),
-            {binary:part(Data, byte_size(Data) - Keep, Keep), Waiting}
-    end.
+    {Pieces, Held} = 'albedo@daemon@standby':split_marks(Data),
+    {Held, lists:foldl(fun(Piece, Left) -> piece(Piece, Sink, Left) end, Waiting, Pieces)}.
 
-%% How many trailing bytes could begin a mark.
-partial_mark(Data) ->
-    Mark = ?MARK,
-    Lengths = [
-        N
-     || N <- lists:seq(min(byte_size(Mark) - 1, byte_size(Data)), 1, -1),
-        binary:part(Data, byte_size(Data) - N, N) =:= binary:part(Mark, 0, N)
-    ],
-    case Lengths of
-        [N | _] -> N;
-        [] -> 0
+piece({output, Bytes}, Sink, Waiting) ->
+    write(Sink, Bytes),
+    Waiting;
+piece({mark, Token}, _Sink, Waiting) ->
+    case maps:take(Token, Waiting) of
+        {From, Left} ->
+            From ! {flushed, Token},
+            Left;
+        error ->
+            Waiting
     end.
 
 write({file, Log}, Bytes) ->
@@ -517,7 +390,8 @@ flush() ->
         Relay ->
             Token = binary:encode_hex(crypto:strong_rand_bytes(?TOKEN_BYTES div 2), lowercase),
             Relay ! {flush, Token, self()},
-            io:put_chars(standard_error, <<(?MARK)/binary, Token/binary, 0>>),
+            Mark = 'albedo@daemon@standby':mark(),
+            io:put_chars(standard_error, <<Mark/binary, Token/binary, 0>>),
             receive
                 {flushed, Token} -> nil
             after 1000 -> nil
