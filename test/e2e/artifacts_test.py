@@ -10,7 +10,7 @@ import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, prompt_text, python, text
+from harness import Albedo, Provider, fresh_prompt, python, text
 
 PAGE = (
     "<!doctype html><html><HEAD lang=en><title>timeline</title></HEAD>"
@@ -43,9 +43,8 @@ class ArtifactsTest(unittest.TestCase):
         self.artifact = ""
 
         def script(request):
-            last = request["messages"][-1]
-            prompt = prompt_text(request)
-            if last.get("role") == "user" and prompt in CELLS:
+            prompt = fresh_prompt(request)
+            if prompt in CELLS:
                 prelude = f"import json\nPAGE = {PAGE!r}\nID = {self.artifact!r}\n"
                 return python(prelude + CELLS[prompt])
             return text("done")

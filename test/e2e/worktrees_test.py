@@ -14,7 +14,7 @@ import subprocess
 import textwrap
 import unittest
 
-from harness import Albedo, Provider, operation_id, prompt_text, python, text
+from harness import Albedo, Provider, fresh_prompt, operation_id, python, text
 
 
 def run_git(cwd, *args):
@@ -69,8 +69,7 @@ class WorktreesTests(unittest.TestCase):
         answer = self.provider.script
 
         def dispatch(request):
-            messages = request.get("messages", request.get("input", []))
-            if messages[-1].get("role") == "user" and prompt_text(request) == marker:
+            if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
 
@@ -158,8 +157,7 @@ class WorktreesTests(unittest.TestCase):
         self.child_systems = []
 
         def dispatch(request):
-            messages = request.get("messages", request.get("input", []))
-            if messages[-1].get("role") == "user" and marker in prompt_text(request):
+            if marker in fresh_prompt(request):
                 self.child_systems.append(system_text(request))
                 return python(source)
             return answer(request)

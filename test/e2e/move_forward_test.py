@@ -28,9 +28,9 @@ from harness import (
     Albedo,
     Provider,
     exclusive_class,
+    fresh_prompt,
     operation_id,
     peer_daemon,
-    prompt_text,
     python,
     text,
 )
@@ -187,8 +187,7 @@ class Forwarding(unittest.TestCase):
         answer = self.provider.script
 
         def dispatch(request):
-            messages = request.get("messages", request.get("input", []))
-            if messages[-1].get("role") == "user" and prompt_text(request) == marker:
+            if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
 

@@ -22,8 +22,8 @@ from harness import (
     alive,
     error,
     exclusive,
+    fresh_prompt,
     latest_user,
-    prompt_text,
     operation_id,
     python,
     text,
@@ -210,10 +210,7 @@ class AgentsTests(unittest.TestCase):
         answer = self.provider.script
 
         def dispatch(request):
-            if (
-                request["messages"][-1].get("role") == "user"
-                and prompt_text(request) == marker
-            ):
+            if fresh_prompt(request) == marker:
                 return python(
                     "import json\n"
                     f"receipt = await mail.submit({target!r}, {body!r})\n"
@@ -245,8 +242,7 @@ class AgentsTests(unittest.TestCase):
         answer = self.provider.script
 
         def dispatch(request):
-            messages = request.get("messages", request.get("input", []))
-            if messages[-1].get("role") == "user" and prompt_text(request) == marker:
+            if fresh_prompt(request) == marker:
                 return python(source)
             return answer(request)
 
@@ -362,10 +358,7 @@ class AgentsTests(unittest.TestCase):
         marker = "blocked request before switch"
 
         def dispatch(request):
-            if (
-                prompt_text(request) == marker
-                and request["messages"][-1]["role"] == "user"
-            ):
+            if fresh_prompt(request) == marker:
                 entered.set()
                 if not release.wait(timeout=30):
                     raise AssertionError("test never released the old request")
@@ -424,10 +417,7 @@ class AgentsTests(unittest.TestCase):
         marker = "blocked cell before switch"
 
         def dispatch(request):
-            if (
-                prompt_text(request) == marker
-                and request["messages"][-1]["role"] == "user"
-            ):
+            if fresh_prompt(request) == marker:
                 return python(
                     f"Path({str(entered)!r}).touch()\n"
                     f"while not Path({str(release)!r}).exists():\n    await asyncio.sleep(0.05)\n"
@@ -467,7 +457,7 @@ class AgentsTests(unittest.TestCase):
         marker = "receive an opaque response before the switch"
 
         def dispatch(request):
-            if request["model"] == old_model and prompt_text(request) == marker:
+            if request["model"] == old_model and fresh_prompt(request) == marker:
                 entered.set()
                 if not release.wait(timeout=30):
                     raise AssertionError("test never released opaque response")
@@ -735,10 +725,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         marker = "report bounded progress"
 
         def progress(request):
-            if (
-                request["messages"][-1].get("role") == "user"
-                and prompt_text(request) == marker
-            ):
+            if fresh_prompt(request) == marker:
                 return python('await agents.progress("tracing delivery")')
             return answer(request)
 
@@ -1486,10 +1473,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         answer = self.provider.script
 
         def dispatch(request):
-            if (
-                request["messages"][-1].get("role") == "user"
-                and prompt_text(request) == marker
-            ):
+            if fresh_prompt(request) == marker:
                 return python(
                     "try:\n"
                     "    await mail.request('does-not-exist', 'body')\n"
@@ -1523,10 +1507,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         answer = self.provider.script
 
         def dispatch(request):
-            if (
-                request["messages"][-1].get("role") == "user"
-                and prompt_text(request) == marker
-            ):
+            if fresh_prompt(request) == marker:
                 return python(
                     "peer = await agents.start("
                     + repr("peer task")
@@ -1782,7 +1763,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 raise AssertionError("close did not release provider fixture")
 
         def hold(request):
-            if prompt_text(request) == marker:
+            if fresh_prompt(request) == marker:
                 return Reply("text", events=events())
             return answer(request)
 

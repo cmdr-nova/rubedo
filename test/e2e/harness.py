@@ -800,11 +800,24 @@ def prompt_text(request):
     )
 
 
+def fresh_prompt(request):
+    """prompt_text while the model has not answered it yet: only daemon notes
+    follow the prompt. Empty after a cell's result or the model's reply, so a
+    scripted reply keyed on the prompt runs once, even when a note sent on its
+    own wakes a later turn."""
+    messages = request.get("messages", request.get("input", []))
+    for item in reversed(messages):
+        if not is_note(item):
+            return prompt_text(request) if item.get("role") == "user" else ""
+    return ""
+
+
 def is_note(item):
     """Whether a request item is a daemon note or notice sent on its own."""
-    return item.get("role") == "user" and strip_timestamp(
-        str(item.get("content", ""))
-    ).startswith(("<system-note>", "<system-notice>"))
+    return (
+        item.get("role") == "user"
+        and _NOTE_OPEN.match(strip_timestamp(str(item.get("content", "")))) is not None
+    )
 
 
 def turn_notes(request):
@@ -824,11 +837,7 @@ def turn_notes(request):
         part
         for item in messages[start:]
         if item.get("role") == "user"
-        for part in re.findall(
-            r"<system-(?:note|notice)>.*?</system-(?:note|notice)>",
-            str(item.get("content", "")),
-            re.DOTALL,
-        )
+        for part in notes_in(str(item.get("content", "")))
     ]
 
 

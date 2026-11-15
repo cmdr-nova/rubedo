@@ -6,7 +6,7 @@ import os
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, prompt_text, python, text, wait_until
+from harness import Albedo, Provider, exclusive, fresh_prompt, python, text, wait_until
 from stream_support import StreamProbe
 
 from integration_support import IntegrationScenario
@@ -24,10 +24,9 @@ class CutOffCallTests(unittest.TestCase):
         gate="while not pathlib.Path('go').exists():\n    await asyncio.sleep(0.02)\n",
     ):
         def reply(request):
-            messages = request["messages"]
-            if messages[-1].get("role") != "user" or not prompt_text(request):
+            prompt = fresh_prompt(request)
+            if not prompt:
                 return text("done")
-            prompt = prompt_text(request)
             if prompt.startswith("earlier"):
                 return python(f"print({prompt!r})")
             if prompt.startswith("check "):
