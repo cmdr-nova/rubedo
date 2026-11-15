@@ -4,10 +4,18 @@
 //// model's own `remote.connect()` share the same control sockets.
 //// robot-docs/kernel.md has the remote section.
 
+import albedo/actor_call
+import albedo/clock
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/process.{type Subject}
 import gleam/json.{type Json}
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
 import gleam/result
+import gleam/string
 
 /// A host that is ready for a kernel.
 pub type Host {
@@ -230,22 +238,258 @@ fn exec(
   timeout_ms: Int,
 ) -> Result(String, String)
 
-@external(erlang, "albedo_ssh", "commands")
-fn local_commands(target: String, home: String) -> Result(String, Nil)
+// ---------------------------------------------------------------------------
+// The probe cache: what each host looked like when albedo last probed it,
+// and the probes in flight. A ready answer is kept for a minute and a failure
+// for five seconds. Asking again while a probe runs joins it instead of
+// starting another.
 
-@external(erlang, "albedo_ssh", "probe")
-fn probe(target: String, wait_ms: Int) -> Result(String, Nil)
+const ready_ms = 60_000
 
-@external(erlang, "albedo_ssh", "observe")
-fn observe_cached(target: String, refresh: Bool) -> Result(String, Bool)
+const failed_ms = 5000
 
-@external(erlang, "albedo_ssh", "config_hosts")
-fn config_hosts_json() -> Result(String, Nil)
+/// The helper's own probe and staging deadlines, and some.
+const helper_ms = 170_000
+
+/// How long a cache question other than `probe` waits for the cache.
+const call_ms = 5000
+
+type Message {
+  Probe(target: String, reply: Subject(String))
+  Peek(target: String, reply: Subject(Result(String, Nil)))
+  Observe(target: String, refresh: Bool, reply: Subject(Result(String, Bool)))
+  Step(target: String, reply: Subject(String))
+  Probed(target: String, answer: String)
+  Stepped(target: String, step: String)
+}
+
+type State {
+  State(
+    self: Subject(Message),
+    /// Each host's last answer and the monotonic time it expires.
+    hosts: Dict(String, #(String, Int)),
+    /// Each running probe's waiting callers.
+    running: Dict(String, List(Subject(String))),
+    /// What each running probe is doing past connecting.
+    steps: Dict(String, String),
+  )
+}
+
+/// A fresh answer, or the one a probe started (or joined) now gives within
+/// `wait_ms`. `Error(Nil)` means it is still warming.
+fn probe(target: String, wait_ms: Int) -> Result(String, Nil) {
+  actor_call.try_call(server(), wait_ms, Probe(target, _))
+  |> result.replace_error(Nil)
+}
+
+/// The cached answer, without waiting: a stale or missing one starts a probe
+/// and reads as still warming.
+fn peek(target: String) -> Result(String, Nil) {
+  process.call(server(), call_ms, Peek(target, _))
+}
+
+/// Cached facts and whether a probe is running. Only an explicit refresh
+/// starts or joins a probe, discarding the previous answer first.
+fn observe_cached(target: String, refresh: Bool) -> Result(String, Bool) {
+  process.call(server(), call_ms, Observe(target, refresh, _))
+}
 
 /// What a running probe is doing past connecting: `staging` while it copies
 /// albedo's bundle to the host, "" otherwise.
-@external(erlang, "albedo_ssh", "step")
-pub fn step(target: String) -> String
+pub fn step(target: String) -> String {
+  process.call(server(), call_ms, Step(target, _))
+}
 
-@external(erlang, "albedo_ssh", "peek")
-fn peek(target: String) -> Result(String, Nil)
+/// The `Host` names of ~/.ssh/config and its includes, as a JSON list.
+fn config_hosts_json() -> Result(String, Nil) {
+  helper(["hosts"], 15_000, None) |> result.replace_error(Nil)
+}
+
+/// The commands for a host whose home is known, built locally (no network).
+fn local_commands(target: String, home: String) -> Result(String, Nil) {
+  helper(["commands", target, home], 30_000, None)
+  |> result.replace_error(Nil)
+}
+
+/// The cache, started by whichever caller needs it first. It is unlinked,
+/// so it outlives that caller.
+fn server() -> Subject(Message) {
+  let name = server_name(atom.create("albedo_ssh"))
+  case process.named(name) {
+    Ok(_) -> Nil
+    Error(Nil) -> {
+      let started =
+        actor.new_with_initialiser(5000, fn(self) {
+          State(self, dict.new(), dict.new(), dict.new())
+          |> actor.initialised
+          |> actor.returning(self)
+          |> Ok
+        })
+        |> actor.on_message(handle)
+        |> actor.named(name)
+        |> actor.start
+      // A losing start finds the name taken; the winner serves.
+      case started {
+        Ok(actor.Started(pid:, ..)) -> process.unlink(pid)
+        Error(_) -> Nil
+      }
+    }
+  }
+  process.named_subject(name)
+}
+
+fn handle(state: State, message: Message) -> actor.Next(State, Message) {
+  case message {
+    Probe(target, reply) ->
+      case fresh(state, target) {
+        Ok(answer) -> {
+          process.send(reply, answer)
+          actor.continue(state)
+        }
+        Error(Nil) -> actor.continue(start(state, target, Some(reply)))
+      }
+    Peek(target, reply) ->
+      case fresh(state, target) {
+        Ok(answer) -> {
+          process.send(reply, Ok(answer))
+          actor.continue(state)
+        }
+        Error(Nil) -> {
+          process.send(reply, Error(Nil))
+          actor.continue(start(state, target, None))
+        }
+      }
+    Observe(target, refresh, reply) -> {
+      let state = case refresh {
+        True ->
+          start(
+            State(..state, hosts: dict.delete(state.hosts, target)),
+            target,
+            None,
+          )
+        False -> state
+      }
+      process.send(reply, case fresh(state, target) {
+        Ok(answer) -> Ok(answer)
+        Error(Nil) -> Error(dict.has_key(state.running, target))
+      })
+      actor.continue(state)
+    }
+    Step(target, reply) -> {
+      process.send(reply, dict.get(state.steps, target) |> result.unwrap(""))
+      actor.continue(state)
+    }
+    Probed(target, answer) -> {
+      dict.get(state.running, target)
+      |> result.unwrap([])
+      |> list.each(process.send(_, answer))
+      actor.continue(
+        State(
+          ..state,
+          hosts: dict.insert(state.hosts, target, #(
+            answer,
+            clock.monotonic_ms() + ttl(answer),
+          )),
+          running: dict.delete(state.running, target),
+          steps: dict.delete(state.steps, target),
+        ),
+      )
+    }
+    Stepped(target, step) ->
+      case dict.has_key(state.running, target) {
+        True ->
+          actor.continue(
+            State(..state, steps: dict.insert(state.steps, target, step)),
+          )
+        False -> actor.continue(state)
+      }
+  }
+}
+
+fn fresh(state: State, target: String) -> Result(String, Nil) {
+  case dict.get(state.hosts, target) {
+    Ok(#(answer, until)) ->
+      case until > clock.monotonic_ms() {
+        True -> Ok(answer)
+        False -> Error(Nil)
+      }
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// Join the running probe of `target`, or start one.
+fn start(
+  state: State,
+  target: String,
+  waiter: Option(Subject(String)),
+) -> State {
+  let waiters = option.values([waiter])
+  case dict.get(state.running, target) {
+    Ok(earlier) ->
+      State(
+        ..state,
+        running: dict.insert(
+          state.running,
+          target,
+          list.append(waiters, earlier),
+        ),
+      )
+    Error(Nil) -> {
+      let server = state.self
+      process.spawn_unlinked(fn() {
+        process.send(server, Probed(target, run(target, server)))
+      })
+      State(..state, running: dict.insert(state.running, target, waiters))
+    }
+  }
+}
+
+fn ttl(answer: String) -> Int {
+  let state = json.parse(answer, decode.at(["state"], decode.string))
+  case state {
+    Ok("ready") -> ready_ms
+    _ -> failed_ms
+  }
+}
+
+/// The probe's answer is its last line. A step line before it is passed on
+/// to the cache as it arrives.
+fn run(target: String, server: Subject(Message)) -> String {
+  let stepped = fn(line) {
+    case json.parse(line, decode.at(["step"], decode.string)) {
+      Ok(step) -> process.send(server, Stepped(target, step))
+      Error(_) -> Nil
+    }
+  }
+  case helper(["probe", target], helper_ms, Some(stepped)) {
+    Ok(output) ->
+      case
+        string.split(output, "\n")
+        |> list.filter(fn(line) { line != "" })
+        |> list.last
+      {
+        Ok(answer) -> answer
+        Error(Nil) -> failed("albedo_ssh.py answered nothing")
+      }
+    Error(why) -> failed(why)
+  }
+}
+
+fn failed(why: String) -> String {
+  json.object([
+    #("detail", json.string(why)),
+    #("state", json.string("unreachable")),
+  ])
+  |> json.to_string
+}
+
+@external(erlang, "albedo_ssh", "helper")
+fn helper(
+  args: List(String),
+  wait_ms: Int,
+  on_line: Option(fn(String) -> Nil),
+) -> Result(String, String)
+
+/// The cache's registered name, `albedo_ssh`, which every caller shares.
+@external(erlang, "gleam_stdlib", "identity")
+fn server_name(name: atom.Atom) -> process.Name(Message)
