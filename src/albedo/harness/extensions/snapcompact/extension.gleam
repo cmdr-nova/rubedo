@@ -17,7 +17,7 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/file_status
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -364,7 +364,7 @@ pub fn extension() -> extension.Extension {
       ..compaction_plugins()
     ],
     initialise,
-    tables: [],
+    tables: tables,
   )
 }
 
@@ -372,7 +372,7 @@ pub fn extension() -> extension.Extension {
 /// session, so they stay.
 fn clean_plugin() -> extension.Plugin {
   extension.CleanPlugin(fn(db, session) {
-    store.forget_session(db, ["snapcompact_archive"], session)
+    storage.forget_session(db, ["snapcompact_archive"], session)
   })
 }
 
@@ -392,29 +392,27 @@ pub fn memory() -> extension.Extension {
         ["transcript"],
         transcript.routes(),
       ),
-      extension.FoldPlugin(compaction.Folds(
+      extension.ScopedFoldPlugin(compaction.ScopedFolds(
         "snapcompact",
         ["snapcompact"],
         // The archive cut is counted in user messages, which no provider's
         // conversion changes.
-        fn(ledger, session, _, history) {
-          stored_prior(ledger, session, history)
-        },
+        fn(scope, session, _, history) { stored_prior(scope, session, history) },
       )),
     ],
     initialise,
-    tables: [],
+    tables: tables,
   )
 }
 
 /// The archive as folds for another strategy: readable text pages, oldest
 /// first, and the history after the archive's cut.
 fn stored_prior(
-  ledger: store.Store,
+  scope: storage.Storage,
   session: String,
   history: List(types.Input),
 ) -> Result(compaction.Prior, String) {
-  use saved <- result.try(load_archive(ledger, session))
+  use saved <- result.try(load_archive(scope, session))
   case
     option.then(saved, fn(archive) {
       compaction.resume(history, archive.cut)
@@ -475,15 +473,19 @@ fn strategy_with(
   )
 }
 
+/// The tables snapcompact and snapcompact-memory keep: frames cached by
+/// content, and each session's archive. Rolling's tables stay rolling's.
+pub const tables = ["snapcompact_frames", "snapcompact_archive"]
+
 /// The text fallback keeps its summary in rolling's tables, which rolling
 /// creates under its own handle.
 fn initialise(setup: extension.Setup) -> Result(Nil, String) {
   use _ <- result.try(rolling.initialise(setup.storage))
-  store.query(setup.ledger, fn(db) {
-    use _ <- result.try(store.exec(db, frame_schema <> archive_schema))
+  storage.query(setup.storage, fn(db) {
+    use _ <- result.try(storage.exec(db, frame_schema <> archive_schema))
     // A failed prune only costs disk space, never a turn.
     let _ =
-      store.exec(
+      storage.exec(
         db,
         "DELETE FROM snapcompact_frames WHERE created_at < "
           <> int.to_string(clock.system_ms() - frame_retention_ms),
@@ -543,7 +545,7 @@ fn survey(
   // Other strategies' folds are already summaries: they stay as text ahead
   // of the archive, so the frame budget only ever drops raw rows.
   use compaction.Prior(folds, folded) <- result.try(context.prior(history))
-  use saved <- result.try(load_archive(context.store, context.session))
+  use saved <- result.try(load_archive(context.storage, context.session))
   // An archive this history no longer matches is ignored until the next
   // compaction replaces it.
   let resumed =
@@ -563,7 +565,7 @@ fn survey(
   let #(previous, evicted, rest, current, status) = case resumed {
     None -> #(None, [], folded, folded, "not_needed")
     Some(#(archive, evicted, tail)) -> {
-      let #(viewed, status) = view(context.store, shape, limit, archive, tail)
+      let #(viewed, status) = view(context.storage, shape, limit, archive, tail)
       #(Some(archive), evicted, tail, viewed, status)
     }
   }
@@ -650,7 +652,11 @@ fn visual_compact(
           survey.evicted,
           newly_evicted,
         )
-      use _ <- result.try(save_archive(context.store, context.session, archive))
+      use _ <- result.try(save_archive(
+        context.storage,
+        context.session,
+        archive,
+      ))
       Ok(True)
     }
   }
@@ -681,7 +687,7 @@ fn extend(
 /// The archive as request inputs ahead of `tail`, and the view's status.
 /// Rendering failure degrades to a verbatim tail, never a lost turn.
 fn view(
-  ledger: store.Store,
+  scope: storage.Storage,
   shape: Shape,
   limit: Int,
   archive: Archive,
@@ -690,7 +696,7 @@ fn view(
   // A stack with a smaller budget than the archive was saved under reads
   // only what fits; the saved text keeps the rest for a larger one.
   let #(text, trimmed) = bound(shape, limit, archive.text)
-  case frames(ledger, shape, paginate(shape, text)) {
+  case frames(scope, shape, paginate(shape, text)) {
     Ok(images) -> #(
       list.append(archive_inputs(images, archive.dropped + trimmed), tail),
       "compacted",
@@ -1074,13 +1080,13 @@ pub fn bound(shape: Shape, limit: Int, text: String) -> #(String, Int) {
 /// subprocess; known rows serve metadata only and the payload reads lazily
 /// at request time.
 fn frames(
-  ledger: store.Store,
+  scope: storage.Storage,
   shape: Shape,
   chunks: List(String),
 ) -> Result(List(types.Image), String) {
   let keyed = list.map(chunks, fn(chunk) { #(chunk_key(shape, chunk), chunk) })
   let known =
-    store.query(ledger, fn(db) {
+    storage.query(scope, fn(db) {
       known_rows(db, list.map(keyed, fn(kv) { kv.0 }))
     })
   let missing = list.filter(keyed, fn(kv) { !dict.has_key(known, kv.0) })
@@ -1101,11 +1107,11 @@ fn frames(
     })
   // A failed cache write only costs a re-render next request.
   let _ =
-    store.query(ledger, fn(db) {
+    storage.query(scope, fn(db) {
       list.each(fresh, fn(cached) {
         let #(row, data) = cached
         let _ =
-          store.run(
+          storage.run(
             db,
             "INSERT OR IGNORE INTO snapcompact_frames(key,hash,data,width,height,bytes,created_at) VALUES(?,?,?,?,?,?,?)",
             [
@@ -1129,7 +1135,7 @@ fn frames(
     dict.get(rows, kv.0)
     |> result.replace_error("frame row missing after render"),
   )
-  frame_image(ledger, row)
+  frame_image(scope, row)
 }
 
 fn rows_by_key(rows: List(FrameRow)) -> Dict(String, FrameRow) {
@@ -1155,7 +1161,7 @@ fn known_rows(
 ) -> Dict(String, FrameRow) {
   keys
   |> list.filter_map(fn(key) {
-    store.one(
+    storage.one(
       db,
       "SELECT key,hash,width,height,bytes FROM snapcompact_frames WHERE key=?",
       [sqlight.text(key)],
@@ -1176,7 +1182,7 @@ fn frame_row_decoder() -> decode.Decoder(FrameRow) {
 }
 
 fn frame_image(
-  ledger: store.Store,
+  scope: storage.Storage,
   row: FrameRow,
 ) -> Result(types.Image, String) {
   types.stored_image(
@@ -1184,7 +1190,7 @@ fn frame_image(
     row.hash,
     // Padded base64 length derived from the decoded byte count.
     { row.bytes + 2 } / 3 * 4,
-    fn() { store.query(ledger, fn(db) { read_data(db, row.key) }) },
+    fn() { storage.query(scope, fn(db) { read_data(db, row.key) }) },
     row.width,
     row.height,
     row.bytes,
@@ -1193,7 +1199,7 @@ fn frame_image(
 }
 
 fn read_data(db: sqlight.Connection, key: String) -> Result(String, Nil) {
-  store.one(
+  storage.one(
     db,
     "SELECT data FROM snapcompact_frames WHERE key=?",
     [sqlight.text(key)],
@@ -1232,11 +1238,11 @@ fn archive_prompt(dropped: Int) -> String {
 }
 
 fn load_archive(
-  ledger: store.Store,
+  scope: storage.Storage,
   session: String,
 ) -> Result(Option(Archive), String) {
-  store.read(
-    ledger,
+  storage.read(
+    scope,
     "SELECT users,fingerprint,text,dropped FROM snapcompact_archive WHERE session=?",
     [sqlight.text(session)],
     {
@@ -1251,12 +1257,12 @@ fn load_archive(
 }
 
 fn save_archive(
-  ledger: store.Store,
+  scope: storage.Storage,
   session: String,
   archive: Archive,
 ) -> Result(Nil, String) {
-  store.write(
-    ledger,
+  storage.write(
+    scope,
     "INSERT INTO snapcompact_archive(session,users,fingerprint,text,dropped) VALUES(?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET users=excluded.users,fingerprint=excluded.fingerprint,text=excluded.text,dropped=excluded.dropped",
     [
       sqlight.text(session),
