@@ -8,6 +8,7 @@
 //// references that existed before declarations, and it may only shrink.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/sql
 import albedo_lint/storage_baseline
 import glance
 import gleam/dict
@@ -15,27 +16,6 @@ import gleam/list
 import gleam/result
 import gleam/string
 import glinter/rule
-
-const statements = ["from ", "join ", "into ", "update ", "references "]
-
-/// Keywords whose next identifier names a table the statement reads, writes,
-/// or creates. A foreign key `REFERENCES` a table without using it, so a
-/// reference to a core table such as `sessions` needs no declaration.
-const table_keywords = ["from ", "join ", "into ", "update ", "table "]
-
-/// How SQL text starts, after leading whitespace.
-const sql_starts = [
-  "select ", "insert ", "update ", "delete ", "create ", "alter ", "drop ",
-  "with ", "replace ", "pragma ",
-]
-
-/// Words that follow a table keyword without naming a table.
-const not_tables = [
-  "", "set", "select", "values", "where", "or", "ignore", "if", "exists", "not",
-  "of",
-]
-
-const word_characters = "abcdefghijklmnopqrstuvwxyz0123456789_."
 
 /// Table-valued functions SQL may read without declaring them.
 const functions = ["json_each", "json_tree"]
@@ -50,26 +30,25 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_table_ownership",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      let path = index.path_of(index, source)
-      case string.starts_with(path, "src/") {
-        False -> []
-        True -> {
-          let checked =
-            rule.new(name: "albedo_table_ownership")
-            |> rule.with_simple_expression_visitor(
-              visitor: fn(expression, span) {
-                on_expression(index, path, expression, span)
-              },
-            )
-          list.flatten([
-            rule.visit_module(module:, schema: checked, source:).0,
-            list.flat_map(module.constants, fn(constant) {
-              check_constant(index, path, constant.definition.value)
-            }),
-            declared(index, path, module, source),
-          ])
-        }
-      }
+      // Identical files share one source, so check it as each of them.
+      index.paths_of(index, source)
+      |> list.filter(string.starts_with(_, "src/"))
+      |> list.flat_map(fn(path) {
+        let checked =
+          rule.new(name: "albedo_table_ownership")
+          |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
+            on_expression(index, path, expression, span)
+          })
+        list.flatten([
+          rule.visit_module(module:, schema: checked, source:).0,
+          list.flat_map(module.constants, fn(constant) {
+            check_constant(index, path, constant.definition.value)
+          }),
+          declared(index, path, module, source),
+          missing_baseline(index, path),
+        ])
+      })
+      |> list.unique
     },
   )
 }
@@ -82,10 +61,10 @@ fn on_expression(
 ) -> List(rule.RuleError) {
   case expression {
     glance.String(_, text) -> {
-      let sql = normalise(text)
+      let named = sql.fragment_tables(unescape(text))
       dict.to_list(index.table_owners)
       |> list.filter(fn(table) { index.extension_of(path) != Ok(table.1) })
-      |> list.filter(fn(table) { names_table(sql, table.0) })
+      |> list.filter(fn(table) { list.contains(named, table.0) })
       |> list.map(fn(table) {
         rule.error(
           message: table.0 <> " belongs to the " <> table.1 <> " extension",
@@ -117,19 +96,6 @@ fn check_constant(
       list.flat_map(elements, check_constant(index, path, _))
     _ -> []
   }
-}
-
-/// Whether the SQL reads or writes the table after a statement keyword.
-fn names_table(sql: String, table: String) -> Bool {
-  list.any(statements, fn(keyword) {
-    case string.split(sql, keyword) {
-      [_, ..after] ->
-        list.any(after, fn(piece) {
-          index.identifier(string.trim_start(piece)) == table
-        })
-      [] -> False
-    }
-  })
 }
 
 /// Errors for the tables an extension module names without declaring them,
@@ -293,7 +259,7 @@ fn literal(
   expression: glance.Expression,
 ) -> Result(#(String, glance.Span), Nil) {
   case expression {
-    glance.String(location, table) -> Ok(#(table, location))
+    glance.String(location, table) -> Ok(#(unescape(table), location))
     _ -> Error(Nil)
   }
 }
@@ -323,88 +289,62 @@ fn chain(expression: glance.Expression) -> Result(String, Nil) {
 
 fn flatten(expression: glance.Expression) -> List(Result(String, Nil)) {
   case expression {
-    glance.String(_, text) -> [Ok(text)]
+    glance.String(_, text) -> [Ok(unescape(text))]
     glance.BinaryOperator(_, glance.Concatenate, left, right) ->
       list.append(flatten(left), flatten(right))
     _ -> [Error(Nil)]
   }
 }
 
-fn normalise(text: String) -> String {
-  string.lowercase(text)
-  |> string.replace("\n", " ")
-  |> string.replace("\t", " ")
-}
-
-/// The tables SQL text names after a table keyword, without the names its
-/// common table expressions define. Text that does not start like a
-/// statement names none.
-pub fn tables_named(text: String) -> List(String) {
-  let sql = normalise(text)
-  let start = string.trim_start(sql)
-  case list.any(sql_starts, string.starts_with(start, _)) {
-    False -> []
-    True -> {
-      let local = local_names(sql)
-      list.flat_map(table_keywords, fn(keyword) {
-        string.split(" " <> sql, keyword)
-        |> list.window_by_2
-        |> list.map(fn(pair) {
-          let #(before, after) = pair
-          // A keyword that ends a longer word, such as `datefrom `, is not one.
-          case string.last(before) {
-            Ok(character) ->
-              case string.contains(word_characters, character) {
-                True -> ""
-                False -> table_after(after)
-              }
-            Error(_) -> table_after(after)
-          }
-        })
-      })
-      |> list.filter(fn(table) {
-        !list.contains(not_tables, table)
-        && !list.contains(local, table)
-        && !starts_with_digit(table)
-      })
-      |> list.unique
-    }
+/// The text a Gleam string literal stands for: glance keeps its escapes, and
+/// SQL quotes identifiers with `\"`.
+fn unescape(text: String) -> String {
+  case string.contains(text, "\\") {
+    False -> text
+    True -> unescaped(text, "")
   }
 }
 
-/// The identifier after a table keyword, past `if [not] exists`.
-fn table_after(piece: String) -> String {
-  let piece = string.trim_start(piece)
-  let piece = case string.starts_with(piece, "if not exists ") {
-    True -> string.drop_start(piece, 14)
-    False ->
-      case string.starts_with(piece, "if exists ") {
-        True -> string.drop_start(piece, 10)
-        False -> piece
+fn unescaped(text: String, kept: String) -> String {
+  case text {
+    "" -> kept
+    "\\\"" <> rest -> unescaped(rest, kept <> "\"")
+    "\\\\" <> rest -> unescaped(rest, kept <> "\\")
+    "\\n" <> rest -> unescaped(rest, kept <> "\n")
+    "\\t" <> rest -> unescaped(rest, kept <> "\t")
+    "\\r" <> rest -> unescaped(rest, kept <> "\r")
+    "\\f" <> rest -> unescaped(rest, kept <> "\f")
+    _ ->
+      case string.pop_grapheme(text) {
+        Ok(#(character, rest)) -> unescaped(rest, kept <> character)
+        Error(_) -> kept
       }
   }
-  index.identifier(string.trim_start(piece))
 }
 
-/// The names a statement defines with `name AS (`, such as its common table
-/// expressions.
-fn local_names(sql: String) -> List(String) {
-  case string.split(sql, " as (") {
-    [] | [_] -> []
-    pieces ->
-      list.take(pieces, list.length(pieces) - 1)
-      |> list.map(fn(piece) {
-        string.trim_end(piece)
-        |> string.reverse
-        |> index.identifier
-        |> string.reverse
+/// The tables SQL text names, without the names its `WITH` clauses define.
+/// Text that does not start like a statement names none.
+pub fn tables_named(text: String) -> List(String) {
+  sql.statement_tables(text)
+}
+
+/// Baseline entries for paths the index no longer has, which no module
+/// check can see. They are reported once, on `sdk/storage`.
+fn missing_baseline(index: Index, path: String) -> List(rule.RuleError) {
+  case path == index.baseline_anchor {
+    False -> []
+    True ->
+      list.map(storage_baseline.undeclared_tables, fn(entry) { entry.0 })
+      |> list.unique
+      |> list.filter(fn(listed) { !index.has_path(index, listed) })
+      |> list.map(fn(listed) {
+        rule.error(
+          message: "the storage baseline lists tables for "
+            <> listed
+            <> ", which does not exist",
+          details: "Delete its entries from undeclared_tables in tools/lint/src/albedo_lint/storage_baseline.gleam; the baseline only shrinks.",
+          location: glance.Span(0, 0),
+        )
       })
-  }
-}
-
-fn starts_with_digit(text: String) -> Bool {
-  case string.first(text) {
-    Ok(character) -> string.contains("0123456789", character)
-    Error(_) -> False
   }
 }

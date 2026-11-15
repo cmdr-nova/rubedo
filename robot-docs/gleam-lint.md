@@ -76,22 +76,37 @@ extension creates, for any module outside that extension. In an extension
 module, it also flags each named table that the extension does not declare. It
 reads the declaration from every `pub const tables` list of string literals in a
 module under the extension's directory, through the
-[lint index](../tools/lint/src/albedo_lint/index.gleam). A string, or a chain of
-strings joined with `<>`, counts as SQL when it starts with `SELECT`, `INSERT`,
-`UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `WITH`, `REPLACE`, or `PRAGMA`.
-The table is the identifier after `FROM`, `JOIN`, `INTO`, `UPDATE`, or `TABLE`,
-past `IF [NOT] EXISTS`. A foreign key names a table without using it, so a
-`REFERENCES` target needs no declaration. A name defined with `name AS (`, such
-as a common table expression, is not a table. String literals in the list passed
-to a `forget_session` call, and the table passed to an `add_columns` call, count
-as tables too. The rule does not read a fragment that does not start like a
-statement, a computed table name, or the table after `ON` in a trigger or index.
+[lint index](../tools/lint/src/albedo_lint/index.gleam). Identical files share
+one source, so the rule checks that source once for each path and reports a
+shared finding once.
+
+A [SQL tokenizer](../tools/lint/src/albedo_lint/sql.gleam) reads the text. It
+skips `--` and `/* */` comments and string literals. It reads `"quoted"`,
+`` `backtick` ``, and `[bracketed]` identifiers, and compares names without
+case. A string, or a chain of strings joined with `<>`, counts as SQL when its
+first token is `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`,
+`DROP`, `WITH`, `REPLACE`, or `PRAGMA`. A table is the name after `FROM`,
+`JOIN`, `INTO`, `UPDATE`, or `TABLE`, past `OR <conflict>` and
+`IF [NOT] EXISTS`. Each source of a comma-separated `FROM` list counts, past its
+alias or table-valued function arguments. A schema-qualified name such as
+`main.items` names `items`. `IS [NOT] DISTINCT FROM` compares values and names
+no table. A foreign key names a table without using it, so a `REFERENCES` target
+needs no declaration. A name that a statement's `WITH` clause defines, as
+`name AS (` or `name(columns) AS (`, is not a table in that statement. String
+literals in the list passed to a `forget_session` call, and the table passed to
+an `add_columns` call, count as tables too. The declaration check does not read
+a fragment that does not start like a statement. The check for another
+extension's created table reads each string literal on its own, fragments
+included. Neither reads a computed table name or the table after `ON` in a
+trigger or index.
 
 The [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam) lists the
 findings from before extensions declared their tables. Both rules skip a listed
-finding and report a listed entry that no longer matches. Delete such an entry
-in the change that removes its finding. Do not add entries. Regenerate the file
-with:
+finding and report a listed entry that no longer matches. An entry whose module
+no longer exists cannot be checked with its module, so each rule reports those
+once, on [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam). Delete such
+an entry in the change that removes its finding. Do not add entries. Regenerate
+the file with:
 
 ```sh
 nix develop -c albedo-lint --storage-baseline --project . > tools/lint/src/albedo_lint/storage_baseline.gleam

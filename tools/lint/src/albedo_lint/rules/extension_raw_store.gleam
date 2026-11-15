@@ -20,11 +20,15 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_extension_raw_store",
     default_severity: rule.Warning,
     run: fn(module, source) {
+      let all = index.paths_of(index, source)
       let paths =
-        index.paths_of(index, source)
-        |> list.filter(fn(path) { index.extension_of(path) |> is_ok })
+        list.filter(all, fn(path) { index.extension_of(path) |> is_ok })
+      let missing = case list.contains(all, index.baseline_anchor) {
+        True -> missing_baseline(index)
+        False -> []
+      }
       case paths {
-        [] -> []
+        [] -> missing
         _ -> {
           let imports = raw_imports(module)
           let baselined =
@@ -54,11 +58,27 @@ pub fn rule(index: Index) -> rule.Rule {
             ]
             _, _ -> []
           }
-          list.flatten([new, stale, constructions(module, source)])
+          list.flatten([new, stale, constructions(module, source), missing])
         }
       }
     },
   )
+}
+
+/// Baseline entries for paths the index no longer has, which no module
+/// check can see. They are reported once, on `sdk/storage`.
+fn missing_baseline(index: Index) -> List(rule.RuleError) {
+  storage_baseline.raw_store_imports
+  |> list.filter(fn(listed) { !index.has_path(index, listed) })
+  |> list.map(fn(listed) {
+    rule.error(
+      message: "the storage baseline lists "
+        <> listed
+        <> ", which does not exist",
+      details: "Delete its path from raw_store_imports in tools/lint/src/albedo_lint/storage_baseline.gleam; the baseline only shrinks.",
+      location: glance.Span(0, 0),
+    )
+  })
 }
 
 fn is_ok(value: Result(a, b)) -> Bool {

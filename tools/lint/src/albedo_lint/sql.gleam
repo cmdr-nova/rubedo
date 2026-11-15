@@ -1,0 +1,375 @@
+//// A small SQL reader for the table rules: it splits SQL text into tokens and
+//// names the tables each statement reads, writes, or creates.
+////
+//// The tokenizer skips `--` and `/* */` comments and string literals, reads
+//// `"quoted"`, `` `backtick` ``, and `[bracketed]` identifiers, and keeps the
+//// punctuation that shapes a statement. A table is the name after `FROM`,
+//// `JOIN`, `INTO`, `UPDATE`, or `TABLE`, each source of a comma-separated
+//// `FROM` list, and the last part of a schema-qualified name such as
+//// `main.items`. A name a statement's `WITH` clause defines is not a table in
+//// that statement. A foreign key's `REFERENCES` target and the table after
+//// `ON` in a trigger or index are not read.
+
+import gleam/list
+import gleam/string
+
+pub type Token {
+  /// An unquoted identifier or keyword, lowercased.
+  Word(String)
+  /// A quoted identifier, lowercased like an unquoted one, because SQLite
+  /// compares table names without case.
+  Quoted(String)
+  /// A string literal. Its text is never a name.
+  Literal
+  /// `(`, `)`, `,`, `;`, or `.`.
+  Punct(String)
+  /// Anything else: numbers, operators, and parameters.
+  Other
+}
+
+/// The first words of text that reads as a statement.
+const statement_starts = [
+  "select", "insert", "update", "delete", "create", "alter", "drop", "with",
+  "replace", "pragma",
+]
+
+/// Words that never name a table where one could follow, and never alias a
+/// source in a `FROM` list.
+const reserved = [
+  "all", "and", "as", "asc", "begin", "between", "by", "case", "cross",
+  "default", "desc", "distinct", "do", "else", "end", "except", "exists", "from",
+  "full", "glob", "group", "having", "if", "ignore", "in", "indexed", "inner",
+  "intersect", "into", "is", "join", "left", "like", "limit", "natural", "not",
+  "null", "of", "offset", "on", "or", "order", "outer", "recursive", "replace",
+  "returning", "right", "select", "set", "then", "union", "using", "values",
+  "when", "where", "window", "with",
+]
+
+const word_characters =
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
+
+const digits = "0123456789"
+
+/// The tables `text` names, in order and without repeats, when its first
+/// token starts a statement. Prose and fragments that do not start like a
+/// statement name none.
+pub fn statement_tables(text: String) -> List(String) {
+  case tokens(text) {
+    [Word(first), ..] as all ->
+      case list.contains(statement_starts, first) {
+        True -> tables_in(all)
+        False -> []
+      }
+    _ -> []
+  }
+}
+
+/// The tables `text` names wherever it starts, for fragments of SQL.
+pub fn fragment_tables(text: String) -> List(String) {
+  tables_in(tokens(text))
+}
+
+fn tables_in(all: List(Token)) -> List(String) {
+  statements(all, [], [])
+  |> list.flat_map(fn(statement) {
+    let local = common_names(statement)
+    sources(statement, Other, [])
+    |> list.filter(fn(table) { !list.contains(local, table) })
+  })
+  |> list.unique
+}
+
+// Tokens.
+
+/// The tokens of `text`, without comments or whitespace.
+pub fn tokens(text: String) -> List(Token) {
+  lex(text, []) |> list.reverse
+}
+
+fn lex(text: String, found: List(Token)) -> List(Token) {
+  case text {
+    "" -> found
+    "--" <> rest -> lex(after(rest, "\n"), found)
+    "/*" <> rest -> lex(after(rest, "*/"), found)
+    "'" <> rest -> {
+      let #(_, rest) = enclosed(rest, "'", "")
+      lex(rest, [Literal, ..found])
+    }
+    "\"" <> rest -> quoted(rest, "\"", found)
+    "`" <> rest -> quoted(rest, "`", found)
+    "[" <> rest -> quoted(rest, "]", found)
+    "(" <> rest -> lex(rest, [Punct("("), ..found])
+    ")" <> rest -> lex(rest, [Punct(")"), ..found])
+    "," <> rest -> lex(rest, [Punct(","), ..found])
+    ";" <> rest -> lex(rest, [Punct(";"), ..found])
+    "." <> rest -> lex(rest, [Punct("."), ..found])
+    _ ->
+      case string.pop_grapheme(text) {
+        Error(_) -> found
+        Ok(#(character, rest)) ->
+          case is_space(character), is_word(character) {
+            True, _ -> lex(rest, found)
+            False, True -> {
+              let #(word, rest) = word(rest, character)
+              case string.contains(digits, character) {
+                // A number, such as `1` or `1e5`, is not a name.
+                True -> lex(rest, [Other, ..found])
+                False -> lex(rest, [Word(string.lowercase(word)), ..found])
+              }
+            }
+            False, False -> lex(rest, [Other, ..found])
+          }
+      }
+  }
+}
+
+fn quoted(text: String, close: String, found: List(Token)) -> List(Token) {
+  let #(name, rest) = enclosed(text, close, "")
+  lex(rest, [Quoted(string.lowercase(name)), ..found])
+}
+
+/// The text before `close`, and what follows it. A doubled `'`, `"`, or
+/// `` ` `` stands for one inside the quotes. Unclosed text runs to the end.
+fn enclosed(text: String, close: String, kept: String) -> #(String, String) {
+  case string.split_once(text, close) {
+    Error(_) -> #(kept <> text, "")
+    Ok(#(before, rest)) ->
+      case close != "]" && string.starts_with(rest, close) {
+        True ->
+          enclosed(
+            string.drop_start(rest, string.length(close)),
+            close,
+            kept <> before <> close,
+          )
+        False -> #(kept <> before, rest)
+      }
+  }
+}
+
+/// The text after the first `end`, or nothing when it never comes.
+fn after(text: String, end: String) -> String {
+  case string.split_once(text, end) {
+    Ok(#(_, rest)) -> rest
+    Error(_) -> ""
+  }
+}
+
+fn word(text: String, kept: String) -> #(String, String) {
+  case string.pop_grapheme(text) {
+    Ok(#(character, rest)) ->
+      case is_word(character) {
+        True -> word(rest, kept <> character)
+        False -> #(kept, text)
+      }
+    Error(_) -> #(kept, text)
+  }
+}
+
+fn is_word(character: String) -> Bool {
+  string.contains(word_characters, character) || string.byte_size(character) > 1
+}
+
+fn is_space(character: String) -> Bool {
+  character == " "
+  || character == "\n"
+  || character == "\t"
+  || character == "\r"
+  || character == "\f"
+}
+
+// Statements.
+
+/// The statements of a token list, split at `;`.
+fn statements(
+  all: List(Token),
+  current: List(Token),
+  done: List(List(Token)),
+) -> List(List(Token)) {
+  case all {
+    [] -> list.reverse([list.reverse(current), ..done])
+    [Punct(";"), ..rest] ->
+      statements(rest, [], [list.reverse(current), ..done])
+    [token, ..rest] -> statements(rest, [token, ..current], done)
+  }
+}
+
+/// The tables a statement names after a table keyword. `previous` is the
+/// token before `all`.
+fn sources(
+  all: List(Token),
+  previous: Token,
+  found: List(String),
+) -> List(String) {
+  case all {
+    [] -> list.reverse(found)
+    [token, ..rest] -> {
+      let named = case token {
+        // `IS [NOT] DISTINCT FROM` compares values.
+        Word("from") if previous != Word("distinct") -> from_list(rest)
+        Word("join") | Word("into") -> one(rest)
+        Word("update") -> one(past_conflict(rest))
+        Word("table") -> one(past_exists(rest))
+        _ -> []
+      }
+      sources(rest, token, list.append(list.reverse(named), found))
+    }
+  }
+}
+
+/// `UPDATE OR IGNORE items` updates items.
+fn past_conflict(all: List(Token)) -> List(Token) {
+  case all {
+    [Word("or"), _, ..rest] -> rest
+    _ -> all
+  }
+}
+
+fn past_exists(all: List(Token)) -> List(Token) {
+  case all {
+    [Word("if"), Word("not"), Word("exists"), ..rest] -> rest
+    [Word("if"), Word("exists"), ..rest] -> rest
+    _ -> all
+  }
+}
+
+fn one(all: List(Token)) -> List(String) {
+  case table(all) {
+    Ok(#(name, _)) -> [name]
+    Error(_) -> []
+  }
+}
+
+/// A table name at the start of `all`, schema-qualified or not, and the
+/// tokens after it.
+fn table(all: List(Token)) -> Result(#(String, List(Token)), Nil) {
+  case all {
+    [first, Punct("."), second, ..rest] ->
+      case name(first), name(second) {
+        Ok(_), Ok(table) -> Ok(#(table, rest))
+        _, _ -> Error(Nil)
+      }
+    [first, ..rest] ->
+      case name(first) {
+        Ok(table) -> Ok(#(table, rest))
+        Error(_) -> Error(Nil)
+      }
+    [] -> Error(Nil)
+  }
+}
+
+fn name(token: Token) -> Result(String, Nil) {
+  case token {
+    Quoted(name) -> Ok(name)
+    Word(word) ->
+      case list.contains(reserved, word) {
+        True -> Error(Nil)
+        False -> Ok(word)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+/// The tables of a `FROM` list: each source, its arguments or alias skipped,
+/// up to the first that is not followed by a comma. A parenthesised source
+/// names none here: the scan reads its inside on its own.
+fn from_list(all: List(Token)) -> List(String) {
+  case all {
+    [Punct("("), ..rest] -> next_source(alias(closed(rest, 1)))
+    _ ->
+      case table(all) {
+        Ok(#(name, rest)) -> [name, ..next_source(alias(arguments(rest)))]
+        Error(_) -> []
+      }
+  }
+}
+
+fn next_source(all: List(Token)) -> List(String) {
+  case all {
+    [Punct(","), ..rest] -> from_list(rest)
+    _ -> []
+  }
+}
+
+/// A table-valued function's arguments, such as `json_each(?)`.
+fn arguments(all: List(Token)) -> List(Token) {
+  case all {
+    [Punct("("), ..rest] -> closed(rest, 1)
+    _ -> all
+  }
+}
+
+fn alias(all: List(Token)) -> List(Token) {
+  let all = case all {
+    [Word("as"), ..rest] -> rest
+    _ -> all
+  }
+  case all {
+    [token, ..rest] ->
+      case name(token) {
+        Ok(_) -> rest
+        Error(_) -> all
+      }
+    [] -> all
+  }
+}
+
+/// The tokens after the `)` that closes `depth` open parentheses.
+fn closed(all: List(Token), depth: Int) -> List(Token) {
+  case all, depth {
+    _, 0 -> all
+    [], _ -> []
+    [Punct("("), ..rest], _ -> closed(rest, depth + 1)
+    [Punct(")"), ..rest], _ -> closed(rest, depth - 1)
+    [_, ..rest], _ -> closed(rest, depth)
+  }
+}
+
+// Common table expressions.
+
+/// The names the statement's `WITH` clauses define:
+/// `WITH [RECURSIVE] name [(columns)] AS [NOT] [MATERIALIZED] (...)`, each
+/// separated by a comma.
+fn common_names(statement: List(Token)) -> List(String) {
+  case statement {
+    [] -> []
+    [Word("with"), Word("recursive"), ..rest] | [Word("with"), ..rest] ->
+      list.append(definitions(rest), common_names(rest))
+    [_, ..rest] -> common_names(rest)
+  }
+}
+
+fn definitions(all: List(Token)) -> List(String) {
+  case all {
+    [first, ..rest] ->
+      case name(first) {
+        Error(_) -> []
+        Ok(defined) -> {
+          let rest = case rest {
+            [Punct("("), ..columns] -> closed(columns, 1)
+            _ -> rest
+          }
+          case rest {
+            [Word("as"), ..body] ->
+              case past_materialized(body) {
+                [Punct("("), ..body] ->
+                  case closed(body, 1) {
+                    [Punct(","), ..more] -> [defined, ..definitions(more)]
+                    _ -> [defined]
+                  }
+                _ -> []
+              }
+            _ -> []
+          }
+        }
+      }
+    [] -> []
+  }
+}
+
+fn past_materialized(all: List(Token)) -> List(Token) {
+  case all {
+    [Word("not"), Word("materialized"), ..rest] -> rest
+    [Word("materialized"), ..rest] -> rest
+    _ -> all
+  }
+}

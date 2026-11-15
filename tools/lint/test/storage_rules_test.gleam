@@ -5,8 +5,11 @@
 import albedo_lint/index
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/table_ownership
+import albedo_lint/storage_baseline
 import argv
 import glance
+import gleam/int
+import gleam/io
 import gleam/list
 import gleam/string
 import glinter/rule
@@ -32,6 +35,79 @@ pub fn main() {
     )
   let assert ["items"] =
     table_ownership.tables_named("CREATE TABLE IF NOT EXISTS items(id)")
+
+  // Quoted identifiers name tables in every SQLite quoting style.
+  let assert ["sessions"] =
+    table_ownership.tables_named("SELECT id FROM \"sessions\"")
+  let assert ["sessions"] =
+    table_ownership.tables_named("SELECT id FROM `sessions` WHERE 1")
+  let assert ["sessions"] =
+    table_ownership.tables_named("DELETE FROM [sessions] WHERE id = ?")
+  let assert ["odd name"] =
+    table_ownership.tables_named("UPDATE \"Odd Name\" SET a = 1")
+  // Every source of a comma-separated FROM list, aliased or not.
+  let assert ["own", "sessions"] =
+    table_ownership.tables_named("SELECT * FROM own, sessions")
+  let assert ["own", "sessions", "mail"] =
+    table_ownership.tables_named(
+      "SELECT * FROM own AS o, sessions s, \"mail\" WHERE o.id = s.id",
+    )
+  let assert ["sessions", "mail"] =
+    table_ownership.tables_named(
+      "SELECT * FROM (SELECT 1) AS a, sessions JOIN mail ON 1",
+    )
+  let assert ["json_each", "sessions"] =
+    table_ownership.tables_named(
+      "SELECT * FROM json_each(?) AS j, sessions WHERE 1",
+    )
+  // A statement may start with a comment, and a comment names nothing.
+  let assert ["own"] = table_ownership.tables_named("/* x */ SELECT * FROM own")
+  let assert ["own"] =
+    table_ownership.tables_named(
+      "-- from ghost\nSELECT * FROM own /* JOIN ghost */ -- , ghost",
+    )
+  let assert [] = table_ownership.tables_named("/* SELECT * FROM own */")
+  // A string literal is text, not SQL.
+  let assert ["own"] =
+    table_ownership.tables_named("SELECT 'from ghost' FROM own")
+  let assert ["own"] =
+    table_ownership.tables_named(
+      "SELECT 'it''s from ghost' FROM own WHERE a = 'join ghost'",
+    )
+  // Schema-qualified names name the table.
+  let assert ["items", "sessions"] =
+    table_ownership.tables_named(
+      "SELECT * FROM main.items JOIN \"main\".\"sessions\" ON 1",
+    )
+  let assert ["items"] =
+    table_ownership.tables_named("INSERT OR REPLACE INTO temp.items VALUES (1)")
+  // Comparisons and upserts are not table keywords.
+  let assert ["own"] =
+    table_ownership.tables_named(
+      "SELECT * FROM own WHERE a IS NOT DISTINCT FROM b",
+    )
+  let assert ["own"] =
+    table_ownership.tables_named(
+      "INSERT INTO own(id) VALUES (?) ON CONFLICT(id) DO UPDATE SET id = 1",
+    )
+
+  // A common table expression is local to its WITH clause's statement.
+  let assert ["sessions"] =
+    table_ownership.tables_named("SELECT * FROM sessions AS (s)")
+  let assert [] =
+    table_ownership.tables_named(
+      "WITH recent(id) AS (SELECT 1) SELECT * FROM recent",
+    )
+  let assert ["own"] =
+    table_ownership.tables_named(
+      "WITH RECURSIVE a AS (SELECT 1), b(x, y) AS MATERIALIZED (SELECT * FROM own) SELECT * FROM a JOIN b ON 1",
+    )
+  let assert ["recent"] =
+    table_ownership.tables_named(
+      "WITH recent AS (SELECT 1) SELECT * FROM recent; SELECT * FROM recent",
+    )
+  let assert ["recent"] =
+    table_ownership.tables_named("SELECT x AS (y) FROM recent")
 
   let alpha = root <> "/src/albedo/harness/extensions/alpha"
   let assert Ok(_) = simplifile.create_directory_all(alpha)
@@ -162,6 +238,144 @@ pub fn main() {
     "pub fn read(db) { store.rows(db, \"SELECT 1\", [], d) }",
     1,
   )
+
+  // Identical files are each checked as their own extension's module, and
+  // a finding they share is reported once.
+  let shared =
+    "pub fn read(db) { storage.rows(db, \"SELECT * FROM alpha_items\", [], d) }"
+  check_with(
+    root,
+    table_ownership.rule,
+    [#("src/albedo/harness/extensions/gamma/copy.gleam", shared)],
+    "src/albedo/harness/extensions/alpha/copy.gleam",
+    shared,
+    1,
+  )
+  let ghost =
+    "pub fn read(db) { storage.rows(db, \"SELECT * FROM \\\"ghost\\\"\", [], d) }"
+  check_with(
+    root,
+    table_ownership.rule,
+    [#("src/albedo/harness/extensions/alpha/twin.gleam", ghost)],
+    "src/albedo/harness/extensions/alpha/copy.gleam",
+    ghost,
+    1,
+  )
+  // Another extension's created table, however it is quoted, and not when
+  // only a string literal mentions it.
+  let schema = #(
+    "src/albedo/harness/extensions/alpha/schema.gleam",
+    "pub const schema = \"CREATE TABLE IF NOT EXISTS alpha_items(id)\"",
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [schema],
+    "src/albedo/daemon/reads.gleam",
+    "pub fn read(db) { store.rows(db, \"SELECT * FROM sessions, [alpha_items]\", [], d) }",
+    1,
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [schema],
+    "src/albedo/daemon/reads.gleam",
+    "pub fn read(db) { store.rows(db, \"SELECT 'from alpha_items' FROM sessions -- join alpha_items\", [], d) }",
+    0,
+  )
+  // A quoted, comma-listed, or commented table is still checked.
+  check(
+    root,
+    table_ownership.rule,
+    "alpha/ledger.gleam",
+    "pub fn read(db) { storage.rows(db, \"/* x */ SELECT * FROM alpha_items, `beta_things`\", [], d) }",
+    1,
+  )
+  check(
+    root,
+    table_ownership.rule,
+    "alpha/ledger.gleam",
+    "pub fn read(db) { storage.rows(db, \"SELECT 'from ghost' FROM alpha_items\", [], d) }",
+    0,
+  )
+
+  // Baseline entries whose module is gone are reported once, on sdk/storage.
+  let bare = root <> "/bare"
+  let assert Ok(_) = simplifile.create_directory_all(bare)
+  check_at(
+    bare,
+    table_ownership.rule,
+    index.baseline_anchor,
+    "pub const a = 1",
+    {
+      list.map(storage_baseline.undeclared_tables, fn(entry) { entry.0 })
+      |> list.unique
+      |> list.length
+    },
+  )
+  check_at(
+    bare,
+    extension_raw_store.rule,
+    index.baseline_anchor,
+    "pub const a = 1",
+    list.length(storage_baseline.raw_store_imports),
+  )
+  // Other modules do not repeat them.
+  check_at(
+    bare,
+    table_ownership.rule,
+    "src/albedo/daemon/other.gleam",
+    "pub const b = 1",
+    0,
+  )
+  let complete = root <> "/complete"
+  list.append(
+    storage_baseline.raw_store_imports,
+    list.map(storage_baseline.undeclared_tables, fn(entry) { entry.0 }),
+  )
+  |> list.unique
+  |> list.each(fn(path) { write(complete, path, "// " <> path) })
+  check_at(
+    complete,
+    table_ownership.rule,
+    index.baseline_anchor,
+    "pub const a = 1",
+    0,
+  )
+  check_at(
+    complete,
+    extension_raw_store.rule,
+    index.baseline_anchor,
+    "pub const a = 1",
+    0,
+  )
+}
+
+/// Check a source after writing other files beside it, then remove them.
+fn check_with(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  others: List(#(String, String)),
+  path: String,
+  source: String,
+  count: Int,
+) {
+  list.each(others, fn(other) { write(root, other.0, other.1) })
+  check_at(root, make_rule, path, source, count)
+  list.each(others, fn(other) {
+    let assert Ok(_) = simplifile.delete(root <> "/" <> other.0)
+  })
+  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
+  Nil
+}
+
+fn write(root: String, path: String, source: String) {
+  let file = root <> "/" <> path
+  let assert [_, ..parents] = list.reverse(string.split(file, "/"))
+  let assert Ok(_) =
+    simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
+  let assert Ok(_) = simplifile.write(file, source)
+  Nil
 }
 
 fn check(
@@ -188,13 +402,21 @@ fn check_at(
   source: String,
   count: Int,
 ) {
-  let file = root <> "/" <> path
-  let assert [_, ..parents] = list.reverse(string.split(file, "/"))
-  let assert Ok(_) =
-    simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
-  let assert Ok(_) = simplifile.write(file, source)
+  write(root, path, source)
   let indexed = index.build(root)
   let assert Ok(module) = glance.module(source)
   let errors = rule.run_on_module(make_rule(indexed), module, source)
-  let assert True = list.length(errors) == count
+  case list.length(errors) == count {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> int.to_string(count)
+        <> ", found "
+        <> string.inspect(list.map(errors, rule.error_message)),
+      )
+      panic as "unexpected finding count"
+    }
+  }
 }
