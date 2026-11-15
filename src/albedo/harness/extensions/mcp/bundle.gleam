@@ -3,6 +3,7 @@
 //// the composition adopts it from the runtime and closes it when the
 //// contribution closes. See robot-docs/mcp.md.
 
+import albedo/clock
 import albedo/harness/capabilities
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client
@@ -448,7 +449,7 @@ fn timed_dispatch(
     process.new_selector()
     |> process.select_map(results, Ok)
     |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive(operation.timeout + 250)
+    |> process.selector_receive(clock.delay_ms(operation.timeout + 250))
   case outcome {
     Ok(Ok(result)) -> {
       process.demonitor_process(monitor)
@@ -460,7 +461,7 @@ fn timed_dispatch(
       let _ =
         process.new_selector()
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
-        |> process.selector_receive(100)
+        |> process.selector_receive(clock.delay_ms(100))
       process.demonitor_process(monitor)
       let _ = process.receive(results, 0)
       endpoint.close(server)

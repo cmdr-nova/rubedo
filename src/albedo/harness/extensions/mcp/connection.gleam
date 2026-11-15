@@ -519,7 +519,11 @@ fn stop_refresh(refresh: connector.Refresh(Reference, #(Pid, Monitor))) -> Nil {
 fn stop_attempt(attempt: #(Pid, Monitor)) -> Nil {
   let #(pid, monitor) = attempt
   process.kill(pid)
-  owned.await_down(pid, monitor, clock.monotonic_ms() + endpoint.close_ms)
+  owned.await_down(
+    pid,
+    monitor,
+    clock.monotonic_ms() + clock.delay_ms(endpoint.close_ms),
+  )
 }
 
 /// Ending, this process drops the other queued messages: a waiting call

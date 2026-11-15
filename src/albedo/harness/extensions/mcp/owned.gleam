@@ -92,7 +92,7 @@ pub fn start(
     process.new_selector()
     |> process.select_map(started, Ok)
     |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive(start_ms)
+    |> process.selector_receive(clock.delay_ms(start_ms))
   case outcome {
     Ok(Ok(#(control, ready))) -> {
       process.demonitor_process(monitor)
@@ -104,7 +104,11 @@ pub fn start(
     }
     Error(Nil) -> {
       process.kill(pid)
-      await_down(pid, monitor, clock.monotonic_ms() + endpoint.close_ms)
+      await_down(
+        pid,
+        monitor,
+        clock.monotonic_ms() + clock.delay_ms(endpoint.close_ms),
+      )
       // Readiness precedes the DOWN just consumed, so this drain is final.
       let _ = process.receive(started, 0)
       Error(Nil)
@@ -171,7 +175,7 @@ pub fn acknowledge(
 pub fn adopt(handle: Handle) -> Result(Nil, String) {
   let caller = process.self()
   case
-    actor_call.try_call(handle.control, adopt_ms, fn(reply) {
+    actor_call.try_call(handle.control, clock.delay_ms(adopt_ms), fn(reply) {
       Adopt(caller, reply)
     })
   {
@@ -197,7 +201,8 @@ pub fn close(handles: List(Handle)) -> Nil {
   let stopping =
     list.map(handles, fn(handle) { #(handle, process.monitor(handle.pid)) })
   list.each(stopping, fn(entry) { stop(entry.0) })
-  let deadline = clock.monotonic_ms() + endpoint.close_ms + close_slack_ms
+  let deadline =
+    clock.monotonic_ms() + clock.delay_ms(endpoint.close_ms + close_slack_ms)
   list.each(stopping, fn(entry) {
     await_down({ entry.0 }.pid, entry.1, deadline)
   })
@@ -216,7 +221,7 @@ pub fn await_down(pid: Pid, monitor: Monitor, deadline: Int) -> Nil {
     Ok(Nil) -> Nil
     Error(Nil) -> {
       process.kill(pid)
-      case process.selector_receive(down, endpoint.close_ms) {
+      case process.selector_receive(down, clock.delay_ms(endpoint.close_ms)) {
         Ok(Nil) -> Nil
         Error(Nil) -> {
           log.error("MCP cleanup unconfirmed for " <> string.inspect(pid))

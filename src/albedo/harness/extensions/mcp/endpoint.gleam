@@ -2,6 +2,7 @@
 //// Preparation, dial attempts, watcher probes and settings checks open one
 //// here, and every owner closes it with the same bounded wait.
 
+import albedo/clock
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/secrets
@@ -162,11 +163,11 @@ pub fn close(endpoint: Endpoint) -> Nil {
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
   client.close(endpoint.client)
-  case process.selector_receive(down, close_ms) {
+  case process.selector_receive(down, clock.delay_ms(close_ms)) {
     Ok(Nil) -> Nil
     Error(Nil) -> {
       process.kill(pid)
-      case process.selector_receive(down, close_ms) {
+      case process.selector_receive(down, clock.delay_ms(close_ms)) {
         Ok(Nil) -> Nil
         Error(Nil) ->
           log.error(
