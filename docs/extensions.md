@@ -202,21 +202,21 @@ declarations free of I/O and environment capture. A sealed build caches them.
 
 The initializer is a `fn(extension.Setup) -> Result(Nil, String)`. It runs
 inside the installation transaction and creates or upgrades the extension's
-tables. `Setup` carries the `ledger`, the daemon's `inbox`, and the extension's
-`storage` handle. Use `extension.no_initialise` when there are no tables, and
+tables. `Setup` carries the daemon's `inbox` and the extension's `storage`
+handle. Use `extension.no_initialise` when there are no tables, and
 `extension.storage_initialise(initialise)` for an initializer that needs only
 the handle. List the tables in a `pub const tables` and pass it as `tables`. See
 [extension storage](../robot-docs/extensions.md#extension-storage). An extension
-whose tables refer to the inbox calls `setup.inbox.initialise(setup.ledger)`
-first.
+whose tables refer to the inbox calls
+`setup.inbox.initialise(storage.ledger(setup.storage))` first.
 
 Choose plugin types from the current `Plugin` definition instead of copying an
 old inventory. Use `ToolPlugin` for static instructions, tools, Python modules,
-and host routes. Use `ManagedPlugin` when a contribution must be prepared before
-use. Use `OwnedManagedPlugin` when allocated resources must survive preparation
-handoff safely. If a route needs only the values on `host.Context`, keep the
-route in `ToolPlugin` and do not add a managed contribution that only returns
-routes.
+and host routes. Use `ScopedManagedPlugin` when a contribution must be prepared
+before use. Use `OwnedManagedPlugin` when allocated resources must survive
+preparation handoff safely. If a route needs only the values on `host.Context`,
+keep the route in `ToolPlugin` and do not add a managed contribution that only
+returns routes.
 
 Keep schema, data migrations, deletion cleanup, and transfer behavior with the
 extension that owns the data. See [migrations](../robot-docs/migrations.md) and
@@ -226,15 +226,16 @@ extension that owns the data. See [migrations](../robot-docs/migrations.md) and
 
 Use [`host.Route`](../src/albedo/harness/sdk/host.gleam) for Python-to-host
 calls. A route receives `host.Context`, a method string, and dynamically typed
-arguments. It returns JSON or an error pair. The context supplies the store, the
-session ID, the loaded workspace, and the providers from the active composition.
-Use its supplied callbacks for progress and captured user-command output. Other
-session operations and durable observations use the
+arguments. It returns JSON or an error pair. The context supplies the
+extension's storage handle, the session ID, the loaded workspace, and the
+providers from the active composition. Use its supplied callbacks for progress
+and captured user-command output. Other session operations and durable
+observations use the
 [typed SDK APIs](../robot-docs/extensions.md#session-data-and-effects).
 
 Declare routes that need only context values in `ToolPlugin`. Follow the
 [work route](../src/albedo/harness/extensions/work/extension.gleam), which
-passes `context.store` and `context.workspace` to its handler.
+passes `context.storage` and `context.workspace` to its handler.
 [Paperclips](../src/albedo/harness/extensions/paperclips/extension.gleam) also
 passes `context.session`. Use this loaded workspace instead of querying session
 settings or reading the process working directory. See the

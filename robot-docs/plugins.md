@@ -165,15 +165,15 @@ another process-wide lookup.
 
 The callback returns
 [`extension.Started`](../src/albedo/harness/sdk/extension.gleam) values.
-`StartedTool`, `StartedCommand`, `StartedManaged`, `StartedOwnedManaged`,
+`StartedTool`, `StartedCommand`, `StartedScopedManaged`, `StartedOwnedManaged`,
 `StartedService`, and `StartedTransfer` carry the payloads of `ToolPlugin`,
-`CommandPlugin`, `ManagedPlugin`, `OwnedManagedPlugin`, `ServicePlugin`, and
-`TransferPlugin`, and install converts each to that plugin. The host reads every
-other kind before startup or from the declarations, so the type has no variant
-for them and the compiler rejects returning one. Install checks the default
-selection again after startup, so a returned tool, command, route, or Python
-module that clashes quarantines its extension. Declarations that need no started
-resource stay in the static plugin list. The
+`CommandPlugin`, `ScopedManagedPlugin`, `OwnedManagedPlugin`, `ServicePlugin`,
+and `TransferPlugin`, and install converts each to that plugin. The host reads
+every other kind before startup or from the declarations, so the type has no
+variant for them and the compiler rejects returning one. Install checks the
+default selection again after startup, so a returned tool, command, route, or
+Python module that clashes quarantines its extension. Declarations that need no
+started resource stay in the static plugin list. The
 [Discord extension](discord.md#bot-process) returns its routes, service, and
 transfer adapter this way. The
 [image generation extension](imagegen.md#cancellation-and-recovery) returns the
