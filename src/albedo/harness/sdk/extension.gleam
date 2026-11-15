@@ -837,6 +837,13 @@ pub type Extension {
     /// in a `pub const tables` in the extension's directory and pass that
     /// constant here (robot-docs/extensions.md).
     tables: List(String),
+    /// The core tables this extension's SQL reads but never writes: tables
+    /// the daemon creates, not an extension. The table ownership lint lets
+    /// the extension name them only in a read position, and refuses a table
+    /// an extension creates. Write a core table through a typed core or SDK
+    /// operation. Declare them in a `pub const reads` in the extension's
+    /// directory and pass that constant here, or `[]`.
+    reads: List(String),
   )
 }
 
@@ -968,6 +975,7 @@ pub fn python_module(
     [ToolPlugin(instructions, [], [module], [])],
     no_initialise,
     tables: [],
+    reads: [],
   )
 }
 

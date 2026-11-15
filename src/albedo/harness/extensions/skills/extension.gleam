@@ -58,6 +58,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     ],
     harness_extension.storage_initialise(loads.initialise),
     tables: loads.tables,
+    reads: [],
   )
 }
 

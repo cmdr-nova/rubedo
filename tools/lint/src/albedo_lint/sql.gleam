@@ -27,6 +27,15 @@ pub type Token {
   Other
 }
 
+/// How a statement uses a table it names.
+pub type Use {
+  /// The statement only reads the table.
+  Read
+  /// The statement inserts, replaces, updates, or deletes rows of the
+  /// table, or creates, alters, or drops it.
+  Write
+}
+
 /// The first words of text that reads as a statement.
 const statement_starts = [
   "select", "insert", "update", "delete", "create", "alter", "drop", "with",
@@ -54,10 +63,17 @@ const digits = "0123456789"
 /// token starts a statement. Prose and fragments that do not start like a
 /// statement name none.
 pub fn statement_tables(text: String) -> List(String) {
+  statement_uses(text) |> names
+}
+
+/// The tables `text` names and how it uses each, in order and without
+/// repeats, when its first token starts a statement. A table a statement
+/// both reads and writes appears once for each use.
+pub fn statement_uses(text: String) -> List(#(String, Use)) {
   case tokens(text) {
     [Word(first), ..] as all ->
       case list.contains(statement_starts, first) {
-        True -> tables_in(all)
+        True -> uses_in(all)
         False -> []
       }
     _ -> []
@@ -66,15 +82,19 @@ pub fn statement_tables(text: String) -> List(String) {
 
 /// The tables `text` names wherever it starts, for fragments of SQL.
 pub fn fragment_tables(text: String) -> List(String) {
-  tables_in(tokens(text))
+  uses_in(tokens(text)) |> names
 }
 
-fn tables_in(all: List(Token)) -> List(String) {
+fn names(uses: List(#(String, Use))) -> List(String) {
+  list.map(uses, fn(found) { found.0 }) |> list.unique
+}
+
+fn uses_in(all: List(Token)) -> List(#(String, Use)) {
   statements(all, [], [])
   |> list.flat_map(fn(statement) {
     let local = common_names(statement)
     sources(statement, Other, [])
-    |> list.filter(fn(table) { !list.contains(local, table) })
+    |> list.filter(fn(found) { !list.contains(local, found.0) })
   })
   |> list.unique
 }
@@ -193,27 +213,35 @@ fn statements(
   }
 }
 
-/// The tables a statement names after a table keyword. `previous` is the
-/// token before `all`.
+/// The tables a statement names after a table keyword, and how it uses
+/// them. `previous` is the token before `all`.
 fn sources(
   all: List(Token),
   previous: Token,
-  found: List(String),
-) -> List(String) {
+  found: List(#(String, Use)),
+) -> List(#(String, Use)) {
   case all {
     [] -> list.reverse(found)
     [token, ..rest] -> {
       let named = case token {
+        // `DELETE FROM items` deletes from items.
+        Word("from") if previous == Word("delete") -> one(rest) |> used(Write)
         // `IS [NOT] DISTINCT FROM` compares values.
-        Word("from") if previous != Word("distinct") -> from_list(rest)
-        Word("join") | Word("into") -> one(rest)
-        Word("update") -> one(past_conflict(rest))
-        Word("table") -> one(past_exists(rest))
+        Word("from") if previous != Word("distinct") ->
+          from_list(rest) |> used(Read)
+        Word("join") -> one(rest) |> used(Read)
+        Word("into") -> one(rest) |> used(Write)
+        Word("update") -> one(past_conflict(rest)) |> used(Write)
+        Word("table") -> one(past_exists(rest)) |> used(Write)
         _ -> []
       }
       sources(rest, token, list.append(list.reverse(named), found))
     }
   }
+}
+
+fn used(tables: List(String), how: Use) -> List(#(String, Use)) {
+  list.map(tables, fn(table) { #(table, how) })
 }
 
 /// `UPDATE OR IGNORE items` updates items.

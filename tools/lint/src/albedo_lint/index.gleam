@@ -1,7 +1,7 @@
 //// What the rules need to know about the checkout and glinter does not tell
 //// a module rule: which file a module came from, which extension created
 //// each table and owns each Erlang module, and which tables each extension
-//// declares.
+//// declares and which core tables it reads.
 
 import glance
 import gleam/dict.{type Dict}
@@ -25,6 +25,9 @@ pub type Index {
     /// Each extension directory's declared tables: the string elements of
     /// every `pub const tables` list in a Gleam module under it.
     declared: Dict(String, List(String)),
+    /// Each extension directory's declared core reads: the string elements
+    /// of every `pub const reads` list in a Gleam module under it.
+    reads: Dict(String, List(String)),
   )
 }
 
@@ -52,7 +55,8 @@ pub fn build(root: String) -> Index {
     table_owners: owned_tables(files),
     native_owners: owned_natives(prefix),
     daemon_natives: daemon_natives(prefix),
-    declared: declared_tables(files),
+    declared: declarations(files, "tables"),
+    reads: declarations(files, "reads"),
   )
 }
 
@@ -61,35 +65,26 @@ pub fn declared_by(index: Index, extension: String) -> List(String) {
   dict.get(index.declared, extension) |> result.unwrap([])
 }
 
-/// The string elements of each extension module's `pub const tables` list,
-/// collected per extension directory. A value that is not a list of string
-/// literals declares nothing, and the table ownership rule then reports the
-/// tables the extension uses.
-fn declared_tables(
+/// The core tables the extension named `extension` declares it reads.
+pub fn reads_by(index: Index, extension: String) -> List(String) {
+  dict.get(index.reads, extension) |> result.unwrap([])
+}
+
+/// The string elements of each extension module's `pub const <constant>`
+/// list, collected per extension directory. A value that is not a list of
+/// string literals declares nothing, and the table ownership rule then
+/// reports the tables the extension uses.
+fn declarations(
   files: List(#(String, String)),
+  constant: String,
 ) -> Dict(String, List(String)) {
   list.fold(files, dict.new(), fn(declared, file) {
-    case extension_of(file.0), string.contains(file.1, "const tables") {
+    case extension_of(file.0), string.contains(file.1, "const " <> constant) {
       Ok(extension), True -> {
         let tables = case glance.module(file.1) {
           Ok(module) ->
-            list.flat_map(module.constants, fn(constant) {
-              case constant.definition {
-                glance.Constant(
-                  name: "tables",
-                  publicity: glance.Public,
-                  value: glance.List(_, elements, _),
-                  ..,
-                ) ->
-                  list.filter_map(elements, fn(element) {
-                    case element {
-                      glance.String(_, table) -> Ok(table)
-                      _ -> Error(Nil)
-                    }
-                  })
-                _ -> []
-              }
-            })
+            declared_list(module, constant)
+            |> list.map(fn(element) { element.0 })
           Error(_) -> []
         }
         dict.insert(
@@ -99,6 +94,33 @@ fn declared_tables(
         )
       }
       _, _ -> declared
+    }
+  })
+}
+
+/// The string elements of `module`'s `pub const <constant>` list, with
+/// where each is written.
+pub fn declared_list(
+  module: glance.Module,
+  constant: String,
+) -> List(#(String, glance.Span)) {
+  list.flat_map(module.constants, fn(definition) {
+    case definition.definition {
+      glance.Constant(
+        name:,
+        publicity: glance.Public,
+        value: glance.List(_, elements, _),
+        ..,
+      )
+        if name == constant
+      ->
+        list.filter_map(elements, fn(element) {
+          case element {
+            glance.String(location, table) -> Ok(#(table, location))
+            _ -> Error(Nil)
+          }
+        })
+      _ -> []
     }
   })
 }

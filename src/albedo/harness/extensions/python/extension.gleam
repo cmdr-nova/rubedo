@@ -262,6 +262,7 @@ pub fn extension() -> extension.Extension {
     // runtime's: a session without this tool still runs a kernel.
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 

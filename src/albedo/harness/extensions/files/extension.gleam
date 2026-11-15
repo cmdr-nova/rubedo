@@ -19,6 +19,7 @@ pub fn extension() -> extension.Extension {
     [extension.ToolPlugin(instructions, [], ["files"], [#("files", image)])],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 

@@ -4,8 +4,11 @@
 ////
 //// SQL in an extension may also name only the tables the extension declares
 //// in a `pub const tables` list, plus SQLite's own schema tables and
-//// table-valued functions. `storage_baseline.undeclared_tables` lists the
-//// references that existed before declarations, and it may only shrink.
+//// table-valued functions. It may read, but not write, the core tables the
+//// extension declares in a `pub const reads` list, and that list may name
+//// only tables no extension creates. `storage_baseline.undeclared_tables`
+//// lists the references that existed before declarations, and it may only
+//// shrink.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/sql
@@ -20,9 +23,10 @@ import glinter/rule
 /// Table-valued functions SQL may read without declaring them.
 const functions = ["json_each", "json_tree"]
 
-/// A table an extension module's SQL names, and where.
+/// A table an extension module's SQL names, where, and whether the SQL
+/// writes it.
 pub type Reference {
-  Reference(table: String, location: glance.Span)
+  Reference(table: String, location: glance.Span, written: Bool)
 }
 
 pub fn rule(index: Index) -> rule.Rule {
@@ -45,6 +49,7 @@ pub fn rule(index: Index) -> rule.Rule {
             check_constant(index, path, constant.definition.value)
           }),
           declared(index, path, module, source),
+          core_reads(index, path, module),
           missing_baseline(index, path),
         ])
       })
@@ -109,6 +114,7 @@ fn declared(
   case index.extension_of(path) {
     Error(_) -> []
     Ok(extension) -> {
+      let reads = index.reads_by(index, extension)
       let found = undeclared(index, extension, module, source)
       let baselined =
         list.filter_map(storage_baseline.undeclared_tables, fn(entry) {
@@ -122,14 +128,27 @@ fn declared(
           !list.contains(baselined, reference.table)
         })
         |> list.map(fn(reference) {
-          rule.error(
-            message: reference.table
-              <> " is not a table the "
-              <> extension
-              <> " extension declares",
-            details: "Add it to the extension's `pub const tables` if the extension owns it, or reach it through the SDK or the owning extension.",
-            location: reference.location,
-          )
+          case list.contains(reads, reference.table) {
+            True ->
+              rule.error(
+                message: "the "
+                  <> extension
+                  <> " extension writes "
+                  <> reference.table
+                  <> ", a core table it only reads",
+                details: "Change a core table through a typed core or SDK operation, not extension SQL.",
+                location: reference.location,
+              )
+            False ->
+              rule.error(
+                message: reference.table
+                  <> " is not a table the "
+                  <> extension
+                  <> " extension declares",
+                details: "Add it to the extension's `pub const tables` if the extension owns it, to its `pub const reads` if it only reads a core table, or reach it through the SDK or the owning extension.",
+                location: reference.location,
+              )
+          }
         })
       let stale =
         list.filter(baselined, fn(table) {
@@ -150,7 +169,8 @@ fn declared(
   }
 }
 
-/// The references in `module` to tables `extension` does not declare.
+/// The references in `module` to tables `extension` does not declare, and
+/// the writes to core tables it declares only as reads.
 pub fn undeclared(
   index: Index,
   extension: String,
@@ -158,10 +178,51 @@ pub fn undeclared(
   source: String,
 ) -> List(Reference) {
   let own = index.declared_by(index, extension)
+  let reads = index.reads_by(index, extension)
   references(module, source)
   |> list.filter(fn(reference) {
-    !list.contains(own, reference.table) && !exempt(reference.table)
+    !list.contains(own, reference.table)
+    && !exempt(reference.table)
+    && !{ list.contains(reads, reference.table) && !reference.written }
   })
+}
+
+/// Errors for each table a `pub const reads` list in `path` names that an
+/// extension creates: a core read names a table no extension creates.
+fn core_reads(
+  index: Index,
+  path: String,
+  module: glance.Module,
+) -> List(rule.RuleError) {
+  case index.extension_of(path) {
+    Error(_) -> []
+    Ok(extension) ->
+      index.declared_list(module, "reads")
+      |> list.filter_map(fn(read) {
+        let #(table, location) = read
+        case dict.get(index.table_owners, table) {
+          Error(_) -> Error(Nil)
+          Ok(owner) if owner == extension ->
+            Ok(rule.error(
+              message: table
+                <> " is a table the "
+                <> extension
+                <> " extension creates, not a core table",
+              details: "Declare the extension's own tables in its `pub const tables`.",
+              location:,
+            ))
+          Ok(owner) ->
+            Ok(rule.error(
+              message: table
+                <> " belongs to the "
+                <> owner
+                <> " extension, not the core",
+              details: "`reads` lists only core tables. Reach another extension's tables through its public feature, which runs its SQL under the owner's handle.",
+              location:,
+            ))
+        }
+      })
+  }
 }
 
 /// SQLite's own schema tables, pragma functions, and table-valued functions.
@@ -201,11 +262,14 @@ pub fn references(module: glance.Module, source: String) -> List(Reference) {
     list.filter(found, fn(item) { rule.error_message(item) == "named" })
   list.append(
     list.flat_map(texts, fn(item) {
-      tables_named(rule.error_details(item))
-      |> list.map(Reference(_, rule.error_location(item)))
+      sql.statement_uses(rule.error_details(item))
+      |> list.map(fn(found) {
+        Reference(found.0, rule.error_location(item), found.1 == sql.Write)
+      })
     }),
+    // `forget_session` deletes rows and `add_columns` alters the table.
     list.map(named, fn(item) {
-      Reference(rule.error_details(item), rule.error_location(item))
+      Reference(rule.error_details(item), rule.error_location(item), True)
     }),
   )
   |> list.unique

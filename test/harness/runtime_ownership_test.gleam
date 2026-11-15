@@ -129,6 +129,7 @@ fn owned(
     ],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -159,6 +160,7 @@ fn context_gate(
     ],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -172,6 +174,7 @@ fn broken(label: String) -> extension.Extension {
     ],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -452,6 +455,7 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
       ],
       extension.no_initialise,
       tables: [],
+      reads: [],
     )
   let host =
     killable_host(

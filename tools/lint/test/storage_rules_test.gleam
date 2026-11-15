@@ -1,10 +1,12 @@
 //// Parses fixture extensions to check the storage handle and table
 //// declaration rules: SQL text recognition, declared tables read from
-//// `pub const tables`, `storage.new` refusal, and the shrink-only baseline.
+//// `pub const tables`, core reads declared in `pub const reads`,
+//// `storage.new` refusal, and the shrink-only baseline.
 
 import albedo_lint/index
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/table_ownership
+import albedo_lint/sql.{Read, Write}
 import albedo_lint/storage_baseline
 import argv
 import glance
@@ -109,6 +111,35 @@ pub fn main() {
   let assert ["recent"] =
     table_ownership.tables_named("SELECT x AS (y) FROM recent")
 
+  // A statement writes the target of INSERT, REPLACE, UPDATE, DELETE, and
+  // CREATE, ALTER, or DROP TABLE, and reads every other source.
+  let assert [#("own", Write), #("sessions", Read)] =
+    sql.statement_uses(
+      "INSERT OR REPLACE INTO own(id) SELECT id FROM sessions WHERE 1",
+    )
+  let assert [#("sessions", Write), #("own", Read)] =
+    sql.statement_uses(
+      "DELETE FROM sessions WHERE id IN (SELECT session FROM own)",
+    )
+  let assert [#("sessions", Write), #("mail", Read)] =
+    sql.statement_uses(
+      "UPDATE OR IGNORE main.sessions SET a = 1 WHERE EXISTS (SELECT 1 FROM mail)",
+    )
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("REPLACE INTO \"sessions\" VALUES (1)")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("ALTER TABLE sessions ADD COLUMN a TEXT")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("DROP TABLE IF EXISTS sessions")
+  let assert [#("own", Write), #("sessions", Read)] =
+    sql.statement_uses(
+      "CREATE TABLE IF NOT EXISTS own AS SELECT * FROM sessions JOIN sessions ON 1",
+    )
+  let assert [#("own", Read), #("sessions", Read)] =
+    sql.statement_uses(
+      "SELECT * FROM own WHERE NOT EXISTS (SELECT 1 FROM sessions)",
+    )
+
   let alpha = root <> "/src/albedo/harness/extensions/alpha"
   let assert Ok(_) = simplifile.create_directory_all(alpha)
   let assert Ok(_) =
@@ -163,6 +194,62 @@ pub fn main() {
     "pub fn read(db) { storage.rows(db, \"SELECT name FROM sqlite_master; SELECT value FROM json_each(?)\", [], d) }\npub fn say() { \"we could not read from the ledger\" }",
     0,
   )
+  // An extension reads the core tables it declares in `reads`, and writes
+  // them only through typed core or SDK operations.
+  check(
+    root,
+    table_ownership.rule,
+    "delta/extension.gleam",
+    "pub const tables = [\"delta_items\"]\npub const reads = [\"sessions\", \"session_family\"]",
+    0,
+  )
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "pub fn read(db) { storage.rows(db, \"SELECT * FROM delta_items JOIN sessions ON 1 WHERE EXISTS (SELECT 1 FROM session_family)\", [], d) }\npub fn copy(db) { storage.run(db, \"INSERT INTO delta_items SELECT id FROM sessions\", []) }",
+    0,
+  )
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "pub fn add(db) { storage.run(db, \"INSERT INTO sessions(id) VALUES (?)\", []) }\npub fn drop(db) { storage.run(db, \"DELETE FROM session_family WHERE child = ?\", []) }\npub fn set(db) { storage.run(db, \"UPDATE sessions SET a = 1\", []) }",
+    3,
+  )
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "pub fn clean(db, s) { storage.forget_session(db, [\"sessions\"], s) }\npub fn grow(db) { storage.add_columns(db, \"session_family\", []) }\npub fn drop(db) { storage.exec(db, \"DROP TABLE sessions\") }",
+    3,
+  )
+  // A core read does not declare a core table the extension does not list.
+  check(
+    root,
+    table_ownership.rule,
+    "delta/ledger.gleam",
+    "pub fn read(db) { storage.rows(db, \"SELECT * FROM mail\", [], d) }",
+    1,
+  )
+  // `reads` names only core tables: not another extension's, nor its own.
+  check_with(
+    root,
+    table_ownership.rule,
+    [schema_of("alpha", "alpha_items")],
+    "src/albedo/harness/extensions/delta/extension.gleam",
+    "pub const reads = [\"alpha_items\", \"sessions\"]",
+    1,
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [schema_of("delta", "delta_items")],
+    "src/albedo/harness/extensions/delta/extension.gleam",
+    "pub const tables = [\"delta_items\"]\npub const reads = [\"delta_items\"]",
+    1,
+  )
+
   // Core code is not limited to an extension's declarations.
   check_at(
     root,
@@ -393,6 +480,14 @@ pub fn main() {
     index.baseline_anchor,
     "pub const a = 1",
     0,
+  )
+}
+
+/// A module of `extension` whose schema creates `table`.
+fn schema_of(extension: String, table: String) -> #(String, String) {
+  #(
+    "src/albedo/harness/extensions/" <> extension <> "/schema.gleam",
+    "pub const schema = \"CREATE TABLE IF NOT EXISTS " <> table <> "(id)\"",
   )
 }
 

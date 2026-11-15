@@ -72,6 +72,7 @@ pub fn extension() -> extension.Extension {
     ],
     extension.storage_initialise(counter.initialise),
     tables: counter.tables,
+    reads: [],
   )
 }
 

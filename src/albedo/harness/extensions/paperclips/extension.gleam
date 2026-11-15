@@ -87,6 +87,7 @@ pub fn extension() -> harness_extension.Extension {
     ],
     harness_extension.ledger_initialise(paperclips.initialise),
     tables: [],
+    reads: [],
   )
 }
 

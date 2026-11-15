@@ -365,6 +365,7 @@ pub fn extension() -> extension.Extension {
     ],
     initialise,
     tables: tables,
+    reads: [],
   )
 }
 
@@ -402,6 +403,7 @@ pub fn memory() -> extension.Extension {
     ],
     initialise,
     tables: tables,
+    reads: [],
   )
 }
 

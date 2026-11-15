@@ -183,6 +183,7 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
       ],
       initialise: extension.ledger_initialise(store.query(_, link.apply)),
       tables: [],
+      reads: [],
     )
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [held])
   session_fixture.initialise(host)

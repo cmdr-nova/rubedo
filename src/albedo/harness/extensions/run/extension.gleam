@@ -38,6 +38,7 @@ pub fn extension() -> harness_extension.Extension {
     ],
     harness_extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 

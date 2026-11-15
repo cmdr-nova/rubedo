@@ -23,6 +23,7 @@ fn bundle(strategy: compaction.Strategy) -> extension.Extension {
     ],
     extension.storage_initialise(rolling.initialise),
     tables: rolling.tables,
+    reads: [],
   )
 }
 

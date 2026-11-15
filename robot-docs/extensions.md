@@ -330,6 +330,20 @@ constructor. The lint reads the constant, not the constructor call. Extensions
 in the same directory, such as `lcm` and `lcm-memory`, share the directory's
 declaration.
 
+Core tables belong to the daemon, not to an extension: `sessions`,
+`session_family`, `mail`, `transcript`, `transfer_occurrences`,
+`session_extensions`, and the other tables the daemon creates. An extension
+whose own SQL reads a core table declares it in the `reads` field of its
+`Extension`, written as a `pub const reads: List(String)` of string literals in
+its directory in the same way, or `[]` when it reads none. Its SQL may name a
+`reads` table only to read it, in a `SELECT`, `FROM` list, `JOIN`, subquery, or
+`EXISTS`. Change a core table through a typed core or SDK operation, never
+through extension SQL. List only core tables in `reads`. Reach another
+extension's tables through its
+[public feature](#public-features-own-their-tables). Prefer a typed SDK lookup,
+such as `sdk/session_info`, `sdk/family`, or `sdk/history`, to a core read when
+one answers the question.
+
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
 the shared store, the extension's name, and its declared tables.
@@ -378,7 +392,9 @@ code:
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
   functions, `json_each`, and `json_tree` are exempt. Core tables are not
-  exempt. Read them through the SDK.
+  exempt. Read them through the SDK, or declare them in `reads`. The rule flags
+  SQL that writes a `reads` table, and a `reads` entry that names a table an
+  extension creates.
 
 ### Public features own their tables
 

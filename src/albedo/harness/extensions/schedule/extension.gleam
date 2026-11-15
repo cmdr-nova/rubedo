@@ -57,6 +57,7 @@ pub fn extension() -> extension.Extension {
     ],
     extension.ledger_initialise(ledger.initialise),
     tables: [],
+    reads: [],
   )
 }
 

@@ -83,6 +83,12 @@ module under the extension's directory, through the
 one source, so the rule checks that source once for each path and reports a
 shared finding once.
 
+The index reads an extension's core reads from every `pub const reads` list of
+string literals under its directory in the same way. A `reads` table is declared
+for reading only: the rule flags a statement that writes it. It also flags each
+`reads` entry that names a table an extension creates, whether another
+extension's or the declaring extension's own.
+
 A [SQL tokenizer](../tools/lint/src/albedo_lint/sql.gleam) reads the text. It
 skips `--` and `/* */` comments and string literals. It reads `"quoted"`,
 `` `backtick` ``, and `[bracketed]` identifiers, and compares names without
@@ -92,13 +98,16 @@ first token is `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`,
 `JOIN`, `INTO`, `UPDATE`, or `TABLE`, past `OR <conflict>` and
 `IF [NOT] EXISTS`. Each source of a comma-separated `FROM` list counts, past its
 alias or table-valued function arguments. A schema-qualified name such as
-`main.items` names `items`. `IS [NOT] DISTINCT FROM` compares values and names
-no table. A foreign key names a table without using it, so a `REFERENCES` target
+`main.items` names `items`. A statement writes the table after `INTO`, after
+`UPDATE`, after `DELETE FROM`, and after `TABLE` in `CREATE`, `ALTER`, or
+`DROP`. It reads every other source, including a `FROM` list, a `JOIN`, a
+subquery, and an `EXISTS`. `IS [NOT] DISTINCT FROM` compares values and names no
+table. A foreign key names a table without using it, so a `REFERENCES` target
 needs no declaration. A name that a statement's `WITH` clause defines, as
 `name AS (` or `name(columns) AS (`, is not a table in that statement. String
 literals in the list passed to a `forget_session` call, and the table passed to
-an `add_columns` call, count as tables too. The declaration check does not read
-a fragment that does not start like a statement. The check for another
+an `add_columns` call, count as written tables too. The declaration check does
+not read a fragment that does not start like a statement. The check for another
 extension's created table reads each string literal on its own, fragments
 included. Neither reads a computed table name or the table after `ON` in a
 trigger or index.

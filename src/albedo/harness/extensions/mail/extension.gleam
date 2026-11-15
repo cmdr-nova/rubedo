@@ -47,6 +47,7 @@ pub fn extension() -> extension.Extension {
     ],
     fn(setup: extension.Setup) { setup.inbox.initialise(setup.ledger) },
     tables: [],
+    reads: [],
   )
 }
 

@@ -75,6 +75,7 @@ fn healthy(name: String) -> extension.Extension {
     [extension.ToolPlugin("", [answering(name)], [], [])],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -99,6 +100,7 @@ fn tool_only(name: String, value: extension.Tool) -> extension.Extension {
     [extension.ToolPlugin("", [value], [], [])],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -110,6 +112,7 @@ fn plugin_only(name: String, plugin: extension.Plugin) -> extension.Extension {
     [plugin],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -276,6 +279,7 @@ fn uninstallable(name: String, fails: fn() -> Nil) -> extension.Extension {
       Error("no tables")
     },
     tables: [],
+    reads: [],
   )
 }
 
@@ -333,6 +337,7 @@ fn misdeclared(
     ],
     extension.no_initialise,
     tables: [],
+    reads: [],
   )
 }
 
@@ -365,6 +370,7 @@ pub fn a_quarantined_requirement_takes_its_dependents_with_it_test() -> Nil {
         [extension.ToolPlugin("", [answering("rider")], [], [])],
         extension.no_initialise,
         tables: [],
+        reads: [],
       ),
       healthy("working"),
     ])
@@ -414,6 +420,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       [managed("dependent")],
       extension.no_initialise,
       tables: [],
+      reads: [],
     ),
     extension.Extension(
       "transitive",
@@ -422,6 +429,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       [managed("transitive")],
       extension.no_initialise,
       tables: [],
+      reads: [],
     ),
     extension.Extension(
       "broken",
@@ -434,6 +442,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       ],
       extension.no_initialise,
       tables: [],
+      reads: [],
     ),
     healthy("working"),
   ]
@@ -481,6 +490,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
           ],
           extension.no_initialise,
           tables: [],
+          reads: [],
         ),
       ],
       extension.preparation_owner(process.self()),
@@ -531,6 +541,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
           ],
           extension.no_initialise,
           tables: [],
+          reads: [],
         ),
       ],
       extension.preparation_owner(process.self()),
@@ -610,6 +621,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
         store.query(ledger, store.exec(_, "CREATE TABLE worker_schema(value)"))
       }),
       tables: [],
+      reads: [],
     )
   let failed =
     extension.Extension(
@@ -626,6 +638,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
         Error("schema failed")
       }),
       tables: [],
+      reads: [],
     )
   let later =
     extension.Extension(
@@ -637,6 +650,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
         store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
       }),
       tables: [],
+      reads: [],
     )
   let assert Ok(#(installed, quarantined)) =
     extension.install([worker, failed, later], [], [], startup(ledger))
@@ -679,6 +693,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
         store.query(ledger, store.exec(_, "CREATE TABLE early_schema(value)"))
       }),
       tables: [],
+      reads: [],
     )
   let broken =
     extension.Extension(
@@ -692,6 +707,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
         store.query(ledger, store.exec(_, "CREATE TABLE broken_schema(value)"))
       }),
       tables: [],
+      reads: [],
     )
   let dependent =
     extension.Extension(
@@ -707,6 +723,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       ],
       extension.no_initialise,
       tables: [],
+      reads: [],
     )
   let assert Ok(#(installed, quarantined)) =
     extension.install(
@@ -796,6 +813,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
         store.query(ledger, store.exec(_, "CREATE TABLE reload_flag(value)"))
       }),
       tables: [],
+      reads: [],
     )
   let #(host, session) = host([with_schema, partner, healthy("working")])
   tool_names(session) |> should.equal(["working", "flaky", "partner"])
@@ -885,6 +903,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
           ],
           extension.no_initialise,
           tables: [],
+          reads: [],
         ),
       ],
       extension.preparation_owner(process.self()),
@@ -992,6 +1011,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
               ],
               extension.no_initialise,
               tables: [],
+              reads: [],
             ),
           ],
           extension.preparation_owner(runtime),
@@ -1027,6 +1047,7 @@ pub fn malformed_client_commands_quarantine_the_owner_before_initialisation_test
       ],
       fn(_) { panic as "initializer must not run" },
       tables: [],
+      reads: [],
     )
   let #(host, session) = host([invalid, healthy("working")])
   tool_names(session) |> should.equal(["working"])
@@ -1078,6 +1099,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
       ],
       extension.no_initialise,
       tables: [],
+      reads: [],
     )
   let dynamic =
     extension.Extension(
@@ -1096,6 +1118,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
       ],
       extension.no_initialise,
       tables: [],
+      reads: [],
     )
   let #(host, session) = host([peer, broken, dynamic])
   tool_names(session) |> should.equal(["peer"])
@@ -1125,6 +1148,7 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
       [extension.StartupPlugin(fn(_) { Ok(plugins) })],
       extension.no_initialise,
       tables: [],
+      reads: [],
     )
   }
   let assert Ok(#(installed, quarantined)) =
