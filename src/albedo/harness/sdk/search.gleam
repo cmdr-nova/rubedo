@@ -54,6 +54,11 @@ pub fn fold(
   wants: fn(a, String) -> Bool,
   step: fn(a, Match) -> a,
 ) -> Result(a, String) {
+  use _ <- result.try(storage.permit(
+    ledger,
+    "albedo/harness/sdk/search",
+    "fold",
+  ))
   use #(low, high) <- result.try(bounds(ledger, scope))
   let scan =
     Scan(ledger, needle, probe(needle), scope, low, high, False, wants, step)

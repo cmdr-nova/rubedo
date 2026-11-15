@@ -5,15 +5,19 @@
 //// scenario reaches the gate: every shipped extension declares what it
 //// uses, so only a fixture extension can be refused.
 
+import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/extension/composition
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/history
 import albedo/harness/sdk/host
 import albedo/harness/sdk/session_control
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/transfer
 import gleam/bytes_tree
@@ -399,4 +403,32 @@ fn fixture(uses: List(capability.Capability)) -> extension.Extension {
     reads: [],
     uses:,
   )
+}
+
+/// The SDK functions `capability.functions` lists check the handle the host
+/// built for the calling extension, so holding a handle does not let an
+/// extension that does not declare their capability list sessions or change
+/// another session's family row. A host handle may call them all.
+pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_them_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let silent = extension.storage_of(fixture([]), ledger)
+  let declaring =
+    extension.storage_of(
+      fixture([capability.Sessions, capability.SessionControl]),
+      ledger,
+    )
+  let sessions = "fixture does not declare sessions"
+  let control = "fixture does not declare session_control"
+  history.sessions(silent, "") |> should.equal(Error(sessions))
+  family.children(silent, "s") |> should.equal(Error(sessions))
+  family.set_role(silent, "s", "lead") |> should.equal(Error(control))
+  family.set_verifier(silent, "s", "true") |> should.equal(Error(control))
+  history.sessions(declaring, "") |> should.equal(Ok([]))
+  family.children(declaring, "s") |> should.equal(Ok([]))
+  family.set_role(declaring, "s", "lead") |> should.equal(Ok(Nil))
+  family.set_verifier(declaring, "s", "true") |> should.equal(Ok(Nil))
+  history.sessions(storage.host(ledger), "") |> should.equal(Ok([]))
+  store.close(ledger)
 }

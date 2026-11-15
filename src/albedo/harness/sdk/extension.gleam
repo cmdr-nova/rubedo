@@ -912,8 +912,11 @@ pub fn rename_session_choices(
 }
 
 /// The handle the host gives `extension`: the shared store scoped to its
-/// name and declared tables, granted the owners its `FeaturePlugin`s name. Contexts the host builds before it knows which
-/// extension receives them are rescoped with this before the call.
+/// name and declared tables, granted the owners its `FeaturePlugin`s name,
+/// and limited to the capabilities it declares in `uses`, which the SDK
+/// functions `capability.functions` lists check. Contexts the host builds
+/// before it knows which extension receives them are rescoped with this
+/// before the call.
 pub fn storage_of(
   extension: Extension,
   ledger: store.Store,
@@ -927,13 +930,15 @@ pub fn storage_of(
       }
     }),
   )
+  |> storage.declare(extension.uses)
 }
 
 /// The handle a host context carries before the host knows which extension
-/// receives it: no extension and no tables. The host replaces it with
-/// `storage_of` before an extension's callback runs.
+/// receives it: no extension, no tables, and every capability, as
+/// `storage.host`. The host replaces it with `storage_of` before an
+/// extension's callback runs.
 pub fn unscoped(ledger: store.Store) -> storage.Storage {
-  storage.new(ledger, "", [])
+  storage.host(ledger)
 }
 
 /// A contribution of `extension` whose tools and routes see its storage

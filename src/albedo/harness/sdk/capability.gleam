@@ -13,6 +13,7 @@
 import albedo/harness/sdk/log
 import albedo/harness/sdk/memo
 import gleam/dynamic/decode
+import gleam/list
 
 /// A capability. `fields` lists the context fields that carry each one, and
 /// `functions` the SDK functions that grant its authority to a caller that
@@ -97,10 +98,10 @@ pub const fields = [
   #("transfer.BindingsContext", "intake_url", Intake),
 ]
 
-/// SDK functions that take only a store, through `storage.ledger`, yet act
-/// beyond the caller's own data: the module, the function, and the
-/// capability whose authority they grant. A function cannot learn its
-/// caller's declaration, so the host does not gate these; the
+/// SDK functions that take only a storage handle yet act beyond the
+/// caller's own data: the module, the function, and the capability whose
+/// authority they grant. Each one asks `storage.permit` first, which refuses
+/// a handle whose extension does not declare the capability, and the
 /// `albedo_extension_capability` lint rule counts a call as a read of the
 /// capability. Reads of one session's transcript or family row by ID are
 /// plain: finding another session's ID takes one of these.
@@ -111,6 +112,20 @@ pub const functions = [
   #("albedo/harness/sdk/family", "set_role", SessionControl),
   #("albedo/harness/sdk/family", "set_verifier", SessionControl),
 ]
+
+/// The capability `functions` lists for `function` of `module`.
+pub fn of_function(
+  module: String,
+  function: String,
+) -> Result(Capability, Nil) {
+  list.find_map(functions, fn(entry) {
+    case entry {
+      #(listed, name, wanted) if listed == module && name == function ->
+        Ok(wanted)
+      _ -> Error(Nil)
+    }
+  })
+}
 
 /// The capability's name in messages and documentation.
 pub fn name(capability: Capability) -> String {

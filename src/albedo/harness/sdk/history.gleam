@@ -110,6 +110,11 @@ pub fn sessions(
   ledger: storage.Storage,
   workspace: String,
 ) -> Result(List(#(Info, String)), String) {
+  use _ <- result.try(storage.permit(
+    ledger,
+    "albedo/harness/sdk/history",
+    "sessions",
+  ))
   storage.read(
     ledger,
     "SELECT "

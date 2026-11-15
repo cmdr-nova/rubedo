@@ -18,6 +18,9 @@ import gleam/result
 import gleam/string
 import sqlight
 
+/// This module's path, as `capability.functions` names it.
+const module = "albedo/harness/sdk/family"
+
 const schema =
   "
 CREATE TABLE IF NOT EXISTS session_family (
@@ -150,6 +153,7 @@ pub fn set_role(
   session: String,
   value: String,
 ) -> Result(Nil, String) {
+  use _ <- result.try(storage.permit(db, module, "set_role"))
   let value = string.trim(value)
   case text_scalars.length(value) <= 512 {
     False -> Error("role is at most 512 characters")
@@ -182,6 +186,7 @@ pub fn set_verifier(
   session: String,
   command: String,
 ) -> Result(Nil, String) {
+  use _ <- result.try(storage.permit(db, module, "set_verifier"))
   let command = string.trim(command)
   case text_scalars.length(command) <= 4096 {
     False -> Error("verifier is at most 4096 characters")
@@ -217,6 +222,7 @@ pub fn children(
   db: storage.Storage,
   parent: String,
 ) -> Result(List(identity.Member), String) {
+  use _ <- result.try(storage.permit(db, module, "children"))
   storage.read(
     db,
     members("WHERE parent=? ORDER BY created_at"),

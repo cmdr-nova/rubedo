@@ -517,15 +517,20 @@ warning that names both. A denied provider list logs nothing, because reading a
 list calls nothing. Extensions that declare what they use see the host's values
 unchanged.
 
-The storage handle reaches typed SDK operations through `storage.ledger`, and a
-few of them act beyond the caller's own data. `capability.functions` lists them
-with the capability whose authority they grant: `history.sessions`,
-`search.fold`, and `family.children` list sessions, so they need `Sessions`, and
-`family.set_role` and `family.set_verifier` change another session's family row,
-so they need `SessionControl`. A function that takes only a store cannot learn
-its caller's declaration, so the host does not gate these; only the lint
-enforces them. Reading one session's transcript or family row by ID stays plain
-data, because finding another session's ID takes a listing.
+Typed SDK operations take the storage handle, and a few of them act beyond the
+caller's own data. `capability.functions` lists them with the capability whose
+authority they grant: `history.sessions`, `search.fold`, and `family.children`
+list sessions, so they need `Sessions`, and `family.set_role` and
+`family.set_verifier` change another session's family row, so they need
+`SessionControl`. `extension.storage_of` records the extension's `uses` in its
+handle, and each listed function calls `storage.permit` before it acts. A handle
+whose extension does not declare the capability gets
+`Error("<extension> does not declare <capability>")`, logged as for a denied
+field, and a host handle (`storage.host` or `extension.unscoped`) may call them
+all. A handle `storage.as_owner` returns for a public feature keeps its caller's
+capabilities. `permit` refuses a function the list does not name, so a check
+cannot pass by a misspelt name. Reading one session's transcript or family row
+by ID stays plain data, because finding another session's ID takes a listing.
 
 The `albedo_extension_capability` lint rule checks the declaration in extension
 code. It flags a capability field read, or a call of a `capability.functions`

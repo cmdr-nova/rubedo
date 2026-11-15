@@ -17,10 +17,13 @@
 //// functions run their SQL under `as_owner(caller, owner)`, never under the
 //// caller's handle.
 ////
-//// Pass `ledger(storage)` to typed core and SDK operations that take the
-//// shared `store.Store`, such as `sdk/history`, `sdk/family`, or an
-//// `input.Inbox` callback. Those operations own the core tables they touch.
+//// Typed core and SDK operations, such as `sdk/history`, `sdk/family`, or an
+//// `input.Inbox` callback, take the handle too, and own the core tables they
+//// touch. The handle also carries the capabilities its extension declares in
+//// `uses`, so the SDK functions `capability.functions` lists refuse a handle
+//// whose extension does not declare their capability (`permit`).
 
+import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -34,7 +37,16 @@ pub opaque type Storage {
     extension: String,
     tables: List(String),
     granted: List(Owner),
+    uses: Uses,
   )
+}
+
+/// Which capabilities a handle's holder may use.
+type Uses {
+  /// A handle the host built for itself: every capability.
+  Host
+  /// A handle for the extension `by`, which declares `uses`.
+  Declared(by: String, uses: List(Capability))
 }
 
 /// The extension that owns a public feature's tables, and those tables.
@@ -59,12 +71,12 @@ pub fn new(
   extension: String,
   tables: List(String),
 ) -> Storage {
-  Storage(store:, extension:, tables:, granted: [])
+  Storage(store:, extension:, tables:, granted: [], uses: Host)
 }
 
 /// The handle core code passes to the typed SDK and core operations that
-/// take one: no extension and no tables. Only the host calls this, which
-/// the `albedo_extension_raw_store` lint rule checks.
+/// take one: no extension, no tables, and every capability. Only the host
+/// calls this, which the `albedo_extension_raw_store` lint rule checks.
 pub fn host(store: store.Store) -> Storage {
   new(store, "", [])
 }
@@ -75,10 +87,39 @@ pub fn grant(storage: Storage, owners: List(Owner)) -> Storage {
   Storage(..storage, granted: owners)
 }
 
+/// `storage` limited to the capabilities `uses`, which its extension
+/// declares. Only the host calls this.
+pub fn declare(storage: Storage, uses: List(Capability)) -> Storage {
+  Storage(..storage, uses: Declared(storage.extension, uses))
+}
+
+/// Ok when this handle may call `function` of `module`, an SDK function
+/// that `capability.functions` lists: always for a host handle, and for an
+/// extension's handle when its extension declares the capability the list
+/// names. Otherwise the refusal `capability.refusal` logs. A function the
+/// list does not name is refused, so a misspelt check fails closed.
+pub fn permit(
+  storage: Storage,
+  module: String,
+  function: String,
+) -> Result(Nil, String) {
+  case capability.of_function(module, function), storage.uses {
+    Error(Nil), _ ->
+      Error(module <> "." <> function <> " is not in capability.functions")
+    Ok(_), Host -> Ok(Nil)
+    Ok(wanted), Declared(by:, uses:) ->
+      case list.contains(uses, wanted) {
+        True -> Ok(Nil)
+        False -> Error(capability.refusal(by, wanted))
+      }
+  }
+}
+
 /// The handle a public feature runs its SQL under when `caller` calls it:
 /// the caller's own when its extension is the owner, and otherwise the
-/// owner's, scoped to the owner's tables. An error when the caller's
-/// extension does not declare the owner.
+/// owner's, scoped to the owner's tables and keeping the caller's
+/// capabilities. An error when the caller's extension does not declare the
+/// owner.
 pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
   case caller.extension == owner.extension {
     True -> Ok(caller)
@@ -86,7 +127,14 @@ pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
       case
         list.any(caller.granted, fn(held) { held.extension == owner.extension })
       {
-        True -> Ok(Storage(caller.store, owner.extension, owner.tables, []))
+        True ->
+          Ok(Storage(
+            caller.store,
+            owner.extension,
+            owner.tables,
+            [],
+            caller.uses,
+          ))
         False ->
           Error(
             caller.extension
@@ -108,8 +156,10 @@ pub fn tables(storage: Storage) -> List(String) {
   storage.tables
 }
 
-/// The shared store, for typed core and SDK operations that take one. Do not
-/// run the extension's own SQL through it: use this module's operations.
+/// The shared store, for the SDK and core modules that implement typed
+/// operations over it. Only the host calls this: extension code passes the
+/// handle itself, and the `albedo_extension_raw_store` lint rule refuses
+/// this call there.
 pub fn ledger(storage: Storage) -> store.Store {
   storage.store
 }
