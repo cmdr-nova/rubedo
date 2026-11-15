@@ -292,7 +292,10 @@ frame();
 </script>"""
 
 # A retro shader: a slowly swaying scene in 1-bit Bayer dither, so dither
-# crawls along every edge, and the bus is a dark patch of the same dither.
+# crawls along every edge, and the bus is a dark patch of the same dither. The
+# sway moves edges a few pixels: about 5% of pixels flip, yet no 8-pixel block's
+# mean moves much past the tolerance. A wider sway moves whole blocks, and its
+# 6 s cycle outlasts the two seconds of calibration, so it is motion, not dither.
 DITHER = """<!doctype html><body style="margin:0"><canvas width=400 height=300></canvas><script>
 const gl = document.querySelector('canvas').getContext('webgl');
 const shader = (kind, source) => { const s = gl.createShader(kind); gl.shaderSource(s, source); gl.compileShader(s); return s; };
@@ -310,7 +313,7 @@ float bayer(vec2 p) {
 }
 void main() {
   vec2 p = gl_FragCoord.xy;
-  float v = 0.5 + 0.4 * sin(p.x * 0.03 + 0.5 * sin(t * 4.0)) * cos(p.y * 0.025 + 0.5 * sin(t * 3.0));
+  float v = 0.5 + 0.4 * sin(p.x * 0.03 + 0.2 * sin(t * 4.0)) * cos(p.y * 0.025 + 0.2 * sin(t * 3.0));
   if (bus > 0.5 && p.x > 40.0 && p.x < 160.0 && p.y > 180.0 && p.y < 260.0) v = 0.1;
   gl_FragColor = vec4(vec3(v > bayer(p) ? 1.0 : 0.0), 1.0);
 }`));
