@@ -3,8 +3,8 @@
 //// extension's own session data: posting to sessions, controlling them,
 //// reaching other daemons, or calling other extensions' providers. An
 //// extension declares the capabilities it uses in the `uses` field of its
-//// `extension.Extension`, written as a `pub const uses` in its directory, and
-//// the host passes a denying stand-in for every one it does not declare
+//// `extension.Extension`, written as a constant in its directory, and the
+//// host passes a denying stand-in for every one it does not declare
 //// (robot-docs/extensions.md, "Extension capabilities").
 ////
 //// Plain data, such as the session ID, the workspace, the daemon home, and

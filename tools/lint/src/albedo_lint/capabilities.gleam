@@ -155,15 +155,18 @@ const route_lists = [
   #("albedo/harness/sdk/extension", "Managed", -1, "routes"),
 ]
 
-/// What a module's names refer to.
-type Scope {
-  Scope(
-    table: Table,
+/// What a module's imported names refer to.
+pub type Names {
+  Names(
     /// Module aliases to module paths.
     modules: Dict(String, String),
     /// Unqualified type and value imports to their module and name.
     unqualified: Dict(String, #(String, String)),
   )
+}
+
+type Scope {
+  Scope(table: Table, names: Names)
 }
 
 /// Variables known to hold a context, to the context's message name.
@@ -172,8 +175,16 @@ type Env =
 
 /// Every capability read in `module`.
 pub fn reads(module: glance.Module, table: Table) -> List(Read) {
-  let scope = scope_of(module, table)
-  list.flat_map(module.functions, fn(definition) {
+  function_reads_in(module, table) |> list.flat_map(fn(entry) { entry.1 })
+}
+
+/// The capability reads in each of `module`'s functions, by function name.
+pub fn function_reads_in(
+  module: glance.Module,
+  table: Table,
+) -> List(#(String, List(Read))) {
+  let scope = Scope(table, names(module))
+  list.map(module.functions, fn(definition) {
     let function = definition.definition
     let env =
       list.fold(function.parameters, dict.new(), fn(env, parameter) {
@@ -183,7 +194,7 @@ pub fn reads(module: glance.Module, table: Table) -> List(Read) {
       True -> dict.insert(env, route_marker, "")
       False -> env
     }
-    statements(scope, env, function.body)
+    #(function.name, statements(scope, env, function.body))
   })
 }
 
@@ -218,50 +229,56 @@ pub fn capability_of(
   })
 }
 
-fn scope_of(module: glance.Module, table: Table) -> Scope {
-  list.fold(
-    module.imports,
-    Scope(table, dict.new(), dict.new()),
-    fn(scope, item) {
-      let imported = item.definition
-      let alias = case imported.alias {
-        Some(glance.Named(alias)) -> Ok(alias)
-        Some(glance.Discarded(_)) -> Error(Nil)
-        None ->
-          string.split(imported.module, "/")
-          |> list.last
-      }
-      let modules = case alias {
-        Ok(alias) -> dict.insert(scope.modules, alias, imported.module)
-        Error(Nil) -> scope.modules
-      }
-      let unqualified =
-        list.fold(
-          list.append(imported.unqualified_types, imported.unqualified_values),
-          scope.unqualified,
-          fn(unqualified, name) {
-            dict.insert(unqualified, option.unwrap(name.alias, name.name), #(
-              imported.module,
-              name.name,
-            ))
-          },
-        )
-      Scope(..scope, modules:, unqualified:)
-    },
-  )
+/// The module aliases and unqualified imports `module` declares.
+pub fn names(module: glance.Module) -> Names {
+  list.fold(module.imports, Names(dict.new(), dict.new()), fn(names, item) {
+    let imported = item.definition
+    let alias = case imported.alias {
+      Some(glance.Named(alias)) -> Ok(alias)
+      Some(glance.Discarded(_)) -> Error(Nil)
+      None ->
+        string.split(imported.module, "/")
+        |> list.last
+    }
+    let modules = case alias {
+      Ok(alias) -> dict.insert(names.modules, alias, imported.module)
+      Error(Nil) -> names.modules
+    }
+    let unqualified =
+      list.fold(
+        list.append(imported.unqualified_types, imported.unqualified_values),
+        names.unqualified,
+        fn(unqualified, name) {
+          dict.insert(unqualified, option.unwrap(name.alias, name.name), #(
+            imported.module,
+            name.name,
+          ))
+        },
+      )
+    Names(modules:, unqualified:)
+  })
 }
 
-/// The module and name a possibly qualified reference resolves to.
-fn resolve(
-  scope: Scope,
+/// The module and name a possibly qualified imported reference resolves
+/// to.
+pub fn lookup(
+  names: Names,
   qualifier: Option(String),
   name: String,
 ) -> Result(#(String, String), Nil) {
   case qualifier {
     Some(alias) ->
-      dict.get(scope.modules, alias) |> result.map(fn(path) { #(path, name) })
-    None -> dict.get(scope.unqualified, name)
+      dict.get(names.modules, alias) |> result.map(fn(path) { #(path, name) })
+    None -> dict.get(names.unqualified, name)
   }
+}
+
+fn resolve(
+  scope: Scope,
+  qualifier: Option(String),
+  name: String,
+) -> Result(#(String, String), Nil) {
+  lookup(scope.names, qualifier, name)
 }
 
 /// The context a type or constructor names.
@@ -707,41 +724,4 @@ fn function_reads(
     }
     _ -> []
   }
-}
-
-/// Whether `module` has a `pub const <constant>`, whatever its value.
-pub fn has_constant(module: glance.Module, constant: String) -> Bool {
-  list.any(module.constants, fn(definition) {
-    definition.definition.name == constant
-    && definition.definition.publicity == glance.Public
-  })
-}
-
-/// The constructor names in a `pub const <constant>` list, written
-/// qualified or not, with where each is written.
-pub fn declared(
-  module: glance.Module,
-  constant: String,
-) -> List(#(String, glance.Span)) {
-  list.flat_map(module.constants, fn(definition) {
-    case definition.definition {
-      glance.Constant(
-        name:,
-        publicity: glance.Public,
-        value: glance.List(_, elements, _),
-        ..,
-      )
-        if name == constant
-      ->
-        list.filter_map(elements, fn(element) {
-          case element {
-            glance.Variable(location, name) -> Ok(#(name, location))
-            glance.FieldAccess(location, glance.Variable(..), name) ->
-              Ok(#(name, location))
-            _ -> Error(Nil)
-          }
-        })
-      _ -> []
-    }
-  })
 }

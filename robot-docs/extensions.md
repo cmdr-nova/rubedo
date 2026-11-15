@@ -454,14 +454,16 @@ posting to any session, controlling sessions, reaching other daemons, or calling
 other extensions' providers. These fields are capabilities. Each extension
 declares the capabilities its code uses in the `uses` field of its
 [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Write the
-list as a `pub const uses` of
+list as a constant of
 [`capability.Capability`](../src/albedo/harness/sdk/capability.gleam)
 constructors in a Gleam module under the extension's directory, and pass that
-constant to the constructor as `uses:`, `uses: uses`, or `uses: module.uses`. An
-extension whose directory declares no `uses` constant passes `uses: []`.
-Extensions in the same directory share the declaration, as they share
-[`tables`](#extension-storage): each passes the directory's constant, so `mcp`
-receives the `EditorOverlay` that `editor-mcp` reads.
+constant to the constructor as `uses:`, `uses: editor_uses`, or
+`uses: module.uses`. An extension that uses no capability passes `uses: []`.
+Each constructor has its own declaration, even where several extensions share a
+directory and its [`tables`](#extension-storage): `editor-mcp` passes
+`editor_uses`, which holds the `EditorOverlay` it reads, and `mcp` passes `[]`.
+Set `uses` only in the constructor. A record update such as
+`extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
 
 | Capability       | Context fields                                                                                 |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -525,17 +527,24 @@ family row by ID stays plain data, because finding another session's ID takes a
 listing.
 
 The `albedo_extension_capability` lint rule checks the declaration in extension
-code. It flags a capability field read from a context the directory does not
-declare, a call of a `capability.functions` entry the directory does not
-declare, a declared capability no module in the directory reads, a name that is
-not a capability, and a `uses:` argument that is not the directory's constant,
-or not `[]` in a directory without one. It reads field access on a variable
-whose type is a context and record patterns of a context. A variable's type
-comes from an annotation, an alias of a known variable, or the callback position
-of an anonymous function the SDK calls with a context, such as a `StartupPlugin`
-callback or a handler in a route list. Pass a context to a helper with an
-annotated parameter, and the helper's reads count. Every extension declares its
-capabilities, so the rule has no baseline. See
+code. It flags a capability field read, or a call of a `capability.functions`
+entry, that an extension which may run it does not declare. A read belongs to
+one extension when only that extension's constructor reaches the function that
+holds it, through calls or function references within the constructor's module.
+Every other read is shared: code in another module of the directory, a function
+two constructors reach, or a public function another module of the directory
+references may run under any of the directory's extensions, so each of them must
+declare the capability. Keep a read only one extension needs in a function only
+its constructor reaches. The rule also flags a declared capability the extension
+never reads, a name that is not a capability, a capability constant no extension
+passes, a `uses:` argument other than `[]` or a reference to a capability
+constant in the directory, and a record update that sets `uses`. It reads field
+access on a variable whose type is a context and record patterns of a context. A
+variable's type comes from an annotation, an alias of a known variable, or the
+callback position of an anonymous function the SDK calls with a context, such as
+a `StartupPlugin` callback or a handler in a route list. Pass a context to a
+helper with an annotated parameter, and the helper's reads count. Every
+extension declares its capabilities, so the rule has no baseline. See
 [Gleam lint](gleam-lint.md#extension-capability-rule) for what it matches.
 
 Declare only what the extension reads. Do not declare a capability to reserve it

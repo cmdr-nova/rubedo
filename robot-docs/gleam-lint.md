@@ -51,9 +51,10 @@ an exemption.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
 ownership of Erlang modules, the Erlang modules that live in the daemon, Gleam
-source paths, table ownership, declared tables, declared capabilities, and the
-capabilities each extension directory reads. Rule tests parse source fixtures
-and run the real visitors without a daemon. Run them with
+source paths, table ownership, declared tables, each extension constructor's
+declared capabilities, and the capabilities each extension directory reads with
+the extensions each read runs under. Rule tests parse source fixtures and run
+the real visitors without a daemon. Run them with
 `nix develop -c tools/lint/test.sh`.
 
 The boundary index retains every path with identical source text. A copied test
@@ -139,10 +140,33 @@ fixtures for both rules.
 [`albedo_extension_capability`](../tools/lint/src/albedo_lint/rules/extension_capability.gleam)
 enforces the [capability declaration](extensions.md#extension-capabilities). It
 is an error in the default and review profiles. It reads modules under
-`src/albedo/harness/extensions`, and the
+`src/albedo/harness/extensions`. The
 [lint index](../tools/lint/src/albedo_lint/index.gleam) collects each
-directory's declaration from every `pub const uses` list under it. An element is
-a capability constructor, qualified or not.
+directory's `extension.Extension` constructors and the capability constants
+their `uses:` arguments name. A capability constant is a list whose elements are
+capability constructors, qualified or imported unqualified. A `uses:` argument
+must be `[]` or a reference to such a constant in the same directory, written
+bare, as the `uses:` shorthand, or as `module.name`.
+
+[`extension_uses.gleam`](../tools/lint/src/albedo_lint/extension_uses.gleam)
+decides which extensions each read runs under. The host gates each `Extension`
+value by its own `uses`, so a read must be declared by every extension whose
+plugins can run it. Within the module that writes a constructor, the rule builds
+a call graph of the module's functions and constants. A reference is an edge
+whether it is a call, a capture, or a function passed as a value, such as
+`extension.OwnedManagedPlugin(prepare_editor)`. Each constructor roots the graph
+at the function that writes it. Each public definition another module of the
+directory references is also a root, because that module may run it under
+another extension. A function reachable from one constructor's root and from no
+other root runs only under that extension, and its reads must be in that
+extension's declaration. Every other read is shared and needs every extension in
+the directory to declare it: reads in modules that build no extension, in
+functions several constructors reach, in functions only a wrapper such as
+`extension.Extension(..bundled, plugins: ...)` reaches, and in public functions
+another module of the directory references. Treating them as shared is
+conservative: the lint may ask for a declaration the extension does not need,
+but never accepts a read the host would deny. A local binding that shadows a
+module function still counts as an edge, which only shares more reads.
 
 [`capabilities.gleam`](../tools/lint/src/albedo_lint/capabilities.gleam) finds
 the reads. The index parses
@@ -175,13 +199,14 @@ the context. A field of the same name on another record is not a read. A context
 stored in another record, or reached through a variable the rule cannot type,
 escapes the rule; the host gate still denies the capability at run time.
 
-The rule flags each read whose capability the directory does not declare, each
-declared capability no module in the directory reads, and a declared name that
-is not a capability. It also checks each `uses:` argument: in a directory with a
-`pub const uses`, it must be a reference to that constant (`uses:`,
-`uses: uses`, or `uses: module.uses`); in a directory without one, it must be
-`[]`. It has no baseline. The rule tests also check that the real
-`sdk/capability` table parses and names every capability. The rule tests in
+The rule flags each read whose capability an extension that may run it does not
+declare, a capability an extension declares when no read attributed to it and no
+shared read uses it, a declared name that is not a capability, and a capability
+constant no constructor passes. It also flags a `uses:` argument other than `[]`
+or a capability constant in the directory, and a record update of an `Extension`
+that sets `uses`. A read in a directory with no constructor is a finding too. It
+has no baseline. The rule tests also check that the real `sdk/capability` table
+parses and names every capability. The rule tests in
 [capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
 parse fixtures for each case.
 

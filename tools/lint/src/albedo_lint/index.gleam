@@ -4,6 +4,7 @@
 //// declares and which core tables it reads.
 
 import albedo_lint/capabilities
+import albedo_lint/extension_uses.{type Constructor, type Owner}
 import glance
 import gleam/dict.{type Dict}
 import gleam/list
@@ -29,15 +30,19 @@ pub type Index {
     /// Each extension directory's declared core reads: the string elements
     /// of every `pub const reads` list in a Gleam module under it.
     reads: Dict(String, List(String)),
-    /// Each extension directory with a `pub const uses`, to the constructor
-    /// names in every such list in a Gleam module under it. A directory
-    /// without one is absent.
-    uses: Dict(String, List(String)),
+    /// Each extension directory's `extension.Extension` constructors, with
+    /// the capabilities each declares in `uses`, or `Error(Nil)` when its
+    /// `uses` is neither `[]` nor a capability constant in the directory.
+    extensions: Dict(String, List(#(Constructor, Result(List(String), Nil)))),
+    /// Each extension module's definitions that another module of its
+    /// directory references, by module path.
+    external: Dict(String, List(String)),
     /// The capability table `sdk/capability` declares.
     capabilities: capabilities.Table,
     /// The capabilities each extension directory's modules read from the
-    /// contexts the host passes (`albedo_lint/capabilities`).
-    used: Dict(String, List(String)),
+    /// contexts the host passes (`albedo_lint/capabilities`), with the
+    /// extensions each read runs under (`albedo_lint/extension_uses`).
+    used: Dict(String, List(#(Owner, String))),
   )
 }
 
@@ -64,6 +69,8 @@ pub fn build(root: String) -> Index {
     })
     |> result.map(capabilities.table)
     |> result.unwrap(capabilities.Table([], [], []))
+  let parsed = extension_modules(files)
+  let external = external_references(parsed)
   Index(
     paths: list.fold(files, dict.new(), fn(paths, file) {
       dict.insert(paths, file.1, [
@@ -76,73 +83,124 @@ pub fn build(root: String) -> Index {
     daemon_natives: daemon_natives(prefix),
     declared: declarations(files, "tables"),
     reads: declarations(files, "reads"),
-    uses: used_declarations(files),
+    extensions: constructors(parsed),
+    external:,
     capabilities: table,
-    used: capability_reads(files, table),
+    used: capability_reads(parsed, external, table),
   )
 }
 
-/// Whether the extension named `extension` has a `pub const uses`.
-pub fn declares_uses(index: Index, extension: String) -> Bool {
-  dict.has_key(index.uses, extension)
+/// A parsed module in an extension directory: its directory, its module
+/// path, and its syntax.
+type Parsed {
+  Parsed(directory: String, path: String, module: glance.Module)
 }
 
-/// The capabilities the extension named `extension` declares it uses.
-pub fn uses_by(index: Index, extension: String) -> List(String) {
-  dict.get(index.uses, extension) |> result.unwrap([])
+fn extension_modules(files: List(#(String, String))) -> List(Parsed) {
+  list.filter_map(files, fn(file) {
+    use directory <- result.try(extension_of(file.0))
+    use module <- result.map(glance.module(file.1) |> result.replace_error(Nil))
+    Parsed(directory, extension_uses.module_path(file.0), module)
+  })
 }
 
-/// The capabilities the extension named `extension` reads anywhere in its
-/// directory.
-pub fn used_by(index: Index, extension: String) -> List(String) {
-  dict.get(index.used, extension) |> result.unwrap([])
+/// The constructors in the extension directory `directory`, with what each
+/// declares.
+pub fn extensions_in(
+  index: Index,
+  directory: String,
+) -> List(#(Constructor, Result(List(String), Nil))) {
+  dict.get(index.extensions, directory) |> result.unwrap([])
 }
 
-fn used_declarations(
-  files: List(#(String, String)),
-) -> Dict(String, List(String)) {
-  list.fold(files, dict.new(), fn(declared, file) {
-    case extension_of(file.0), string.contains(file.1, "const uses") {
-      Ok(extension), True ->
-        case glance.module(file.1) {
-          Ok(module) ->
-            case capabilities.has_constant(module, "uses") {
-              True ->
-                dict.insert(
-                  declared,
-                  extension,
-                  list.append(
-                    declared_by_dict(declared, extension),
-                    capabilities.declared(module, "uses")
-                      |> list.map(fn(element) { element.0 }),
-                  ),
-                )
-              False -> declared
-            }
-          Error(_) -> declared
+/// The definitions of the module at module path `path` that another module
+/// of its extension directory references.
+pub fn external_of(index: Index, path: String) -> List(String) {
+  dict.get(index.external, path) |> result.unwrap([])
+}
+
+/// The capabilities the modules of the extension directory `directory`
+/// read, with the extensions each read runs under.
+pub fn used_in(index: Index, directory: String) -> List(#(Owner, String)) {
+  dict.get(index.used, directory) |> result.unwrap([])
+}
+
+fn external_references(parsed: List(Parsed)) -> Dict(String, List(String)) {
+  list.map(parsed, fn(target) {
+    #(
+      target.path,
+      list.flat_map(parsed, fn(other) {
+        case other.directory == target.directory && other.path != target.path {
+          True -> extension_uses.references(other.module, target.path)
+          False -> []
         }
-      _, _ -> declared
-    }
+      })
+        |> list.unique,
+    )
+  })
+  |> dict.from_list
+}
+
+fn constructors(
+  parsed: List(Parsed),
+) -> Dict(String, List(#(Constructor, Result(List(String), Nil)))) {
+  let constants =
+    list.flat_map(parsed, fn(file) {
+      extension_uses.capability_constants(file.module)
+      |> list.map(fn(constant) {
+        #(#(file.path, constant.0), list.map(constant.1, fn(entry) { entry.0 }))
+      })
+    })
+    |> dict.from_list
+  list.fold(parsed, dict.new(), fn(found, file) {
+    let declared =
+      extension_uses.constructors(file.module, file.path)
+      |> list.map(fn(constructor) {
+        let capabilities = case constructor.uses {
+          extension_uses.NoUses -> Ok([])
+          extension_uses.Constant(module:, name:) ->
+            case extension_of("src/" <> module <> ".gleam") {
+              Ok(directory) if directory == file.directory ->
+                dict.get(constants, #(module, name))
+              _ -> Error(Nil)
+            }
+          extension_uses.Unchecked -> Error(Nil)
+        }
+        #(constructor, capabilities)
+      })
+    dict.insert(
+      found,
+      file.directory,
+      list.append(
+        dict.get(found, file.directory) |> result.unwrap([]),
+        declared,
+      ),
+    )
   })
 }
 
 fn capability_reads(
-  files: List(#(String, String)),
+  parsed: List(Parsed),
+  external: Dict(String, List(String)),
   table: capabilities.Table,
-) -> Dict(String, List(String)) {
-  list.fold(files, dict.new(), fn(used, file) {
-    case extension_of(file.0), glance.module(file.1) {
-      Ok(extension), Ok(module) ->
-        dict.insert(
-          used,
-          extension,
-          capabilities.reads(module, table)
-            |> list.map(fn(read) { read.capability })
-            |> list.append(declared_by_dict(used, extension), _)
-            |> list.unique,
-        )
-      _, _ -> used
-    }
+) -> Dict(String, List(#(Owner, String))) {
+  list.fold(parsed, dict.new(), fn(used, file) {
+    let reads =
+      extension_uses.attributed(
+        file.module,
+        table,
+        extension_uses.constructors(file.module, file.path),
+        dict.get(external, file.path) |> result.unwrap([]),
+      )
+      |> list.map(fn(entry: #(Owner, capabilities.Read)) {
+        #(entry.0, { entry.1 }.capability)
+      })
+    dict.insert(
+      used,
+      file.directory,
+      list.append(dict.get(used, file.directory) |> result.unwrap([]), reads)
+        |> list.unique,
+    )
   })
 }
 

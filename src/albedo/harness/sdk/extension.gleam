@@ -825,8 +825,9 @@ pub type Extension {
     /// The host replaces each capability it does not declare with a denying
     /// stand-in in every context it passes the extension, and the
     /// `albedo_extension_capability` lint checks the extension's field reads
-    /// against it. Declare them in a `pub const uses` in the extension's
-    /// directory and pass that constant here, or `[]`.
+    /// against it. Declare them in a constant in the extension's directory
+    /// and pass that constant here, or `[]`. Each extension in a directory
+    /// passes its own.
     uses: List(Capability),
   )
 }

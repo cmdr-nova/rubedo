@@ -1,7 +1,7 @@
 //// Parses fixture extensions to check the capability rule: a capability
-//// field read from a host context needs the directory's `pub const uses`,
-//// a declared capability must be read, and only the declared constant may
-//// name them.
+//// field read from a host context needs the `uses` of every extension that
+//// may run it, a declared capability must be read, and only `[]` or a
+//// capability constant may name them.
 
 import albedo_lint/capabilities
 import albedo_lint/index
@@ -20,6 +20,20 @@ const host = "import albedo/harness/sdk/host\n"
 const sdk = "import albedo/harness/sdk/extension\n"
 
 const declare = "import albedo/harness/sdk/capability\n"
+
+/// A function `function` that builds the extension `name` with `plugins`
+/// and the `uses` argument `uses`.
+fn build(function: String, name: String, plugins: String, uses: String) {
+  "pub fn "
+  <> function
+  <> "() { extension.Extension(\""
+  <> name
+  <> "\", \"\", [], ["
+  <> plugins
+  <> "], extension.no_initialise, tables: [], reads: [], "
+  <> uses
+  <> ") }\n"
+}
 
 pub fn main() {
   let assert [root] = argv.load().arguments
@@ -58,8 +72,10 @@ pub fn main() {
   check(
     root,
     "alpha/sessions.gleam",
-    declare
-      <> "import albedo/harness/sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }",
+    sdk
+      <> declare
+      <> "import albedo/harness/sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }\n"
+      <> build("alpha", "alpha", "", "uses:"),
     0,
   )
   check(
@@ -98,8 +114,8 @@ pub fn main() {
     1,
   )
 
-  // A constructor passes its directory's `uses` constant, or `[]` when the
-  // directory has none.
+  // A constructor passes `[]` or a capability constant of its directory. A
+  // constant no extension passes declares nothing.
   let reads_inbox =
     sdk <> "pub fn post(daemon: extension.Daemon) { daemon.inbox }"
   check_with(
@@ -158,8 +174,10 @@ pub fn main() {
     root,
     "alpha/route.gleam",
     host
+      <> sdk
       <> declare
-      <> "pub const uses = [capability.SessionControl]\npub fn route(context: host.Context, method, args) { context.control }",
+      <> "pub const uses = [capability.SessionControl]\npub fn route(context: host.Context, method, args) { context.control }\n"
+      <> build("alpha", "alpha", "", "uses:"),
     0,
   )
   // Plain data needs no declaration.
@@ -170,30 +188,166 @@ pub fn main() {
       <> "pub fn route(context: host.Context, method, args) { #(context.session, context.workspace, context.storage) }",
     0,
   )
-  // An extension directory shares one declaration.
+  // A read in a module that builds no extension may run under any
+  // extension of the directory, so every one of them declares it.
   check_with(
     root,
     [
       #(
         "src/albedo/harness/extensions/alpha/extension.gleam",
-        declare <> "pub const uses = [capability.Inbox]",
+        sdk
+          <> declare
+          <> "pub const uses = [capability.Inbox]\n"
+          <> build("alpha", "alpha", "", "uses:"),
       ),
     ],
     "src/albedo/harness/extensions/alpha/service.gleam",
     sdk <> "pub fn post(daemon: extension.Daemon) { daemon.inbox }",
     0,
   )
-  // A declared capability no module reads, and a name that is none.
+  check_with(
+    root,
+    [
+      #(
+        "src/albedo/harness/extensions/alpha/extension.gleam",
+        sdk
+          <> declare
+          <> "pub const uses = [capability.Inbox]\n"
+          <> build("alpha", "alpha", "", "uses:")
+          <> build("beta", "beta", "", "uses: []"),
+      ),
+    ],
+    "src/albedo/harness/extensions/alpha/service.gleam",
+    sdk <> "pub fn post(daemon: extension.Daemon) { daemon.inbox }",
+    1,
+  )
+  // A declared capability the extension never reads, a name that is none,
+  // and a constant no extension passes.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\n"
+      <> build("alpha", "alpha", "", "uses:"),
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Everything]\n"
+      <> build("alpha", "alpha", "", "uses:"),
+    1,
+  )
   check(
     root,
     "alpha/extension.gleam",
     declare <> "pub const uses = [capability.Inbox]",
     1,
   )
+
+  // Extensions built in one module each declare their own `uses`. A
+  // function only one constructor reaches, called or passed as a value,
+  // runs only under that extension.
+  let startup = "fn post(startup: extension.Startup) { startup.inbox }\n"
+  let prepare =
+    "fn prepare(preparation: extension.Preparation) { preparation.editor_overlay() }\n"
   check(
     root,
     "alpha/extension.gleam",
-    declare <> "pub const uses = [capability.Everything]",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\npub const editor_uses = [capability.EditorOverlay]\n"
+      <> build("alpha", "alpha", "extension.StartupPlugin(post)", "uses:")
+      <> build(
+      "beta",
+      "beta",
+      "extension.OwnedManagedPlugin(prepare)",
+      "uses: editor_uses",
+    )
+      <> startup
+      <> prepare,
+    0,
+  )
+  // A read attributed to an extension that does not declare it.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const editor_uses = [capability.EditorOverlay]\n"
+      <> build("alpha", "alpha", "extension.StartupPlugin(post)", "uses: []")
+      <> build(
+      "beta",
+      "beta",
+      "extension.OwnedManagedPlugin(prepare)",
+      "uses: editor_uses",
+    )
+      <> startup
+      <> prepare,
+    1,
+  )
+  // A function both constructors reach is shared, so both declare its
+  // capability.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\n"
+      <> build("alpha", "alpha", "extension.StartupPlugin(post)", "uses:")
+      <> build("beta", "beta", "extension.StartupPlugin(post)", "uses: []")
+      <> startup,
+    1,
+  )
+  // An extension declares a capability only the other one reads.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox, capability.EditorOverlay]\npub const editor_uses = [capability.EditorOverlay]\n"
+      <> build("alpha", "alpha", "extension.StartupPlugin(post)", "uses:")
+      <> build(
+      "beta",
+      "beta",
+      "extension.OwnedManagedPlugin(prepare)",
+      "uses: editor_uses",
+    )
+      <> startup
+      <> prepare,
+    1,
+  )
+  // A public function another module of the directory references may run
+  // under any of its extensions.
+  let public =
+    sdk
+    <> declare
+    <> "pub const uses = [capability.Inbox]\n"
+    <> build("alpha", "alpha", "extension.StartupPlugin(post)", "uses:")
+    <> build("beta", "beta", "", "uses: []")
+    <> "pub "
+    <> startup
+  check(root, "alpha/extension.gleam", public, 0)
+  check_with(
+    root,
+    [
+      #(
+        "src/albedo/harness/extensions/alpha/other.gleam",
+        "import albedo/harness/extensions/alpha/extension as alpha\npub fn go() { alpha.post }",
+      ),
+    ],
+    "src/albedo/harness/extensions/alpha/extension.gleam",
+    public,
+    1,
+  )
+  // A record update keeps its record's `uses`.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk <> "pub fn wrap(e) { extension.Extension(..e, uses: []) }",
     1,
   )
   // Only the declared constant names capabilities.

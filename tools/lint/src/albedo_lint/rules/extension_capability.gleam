@@ -1,18 +1,23 @@
 //// An extension reads a host capability from its contexts only when its
-//// directory declares it in a `pub const uses` list
-//// (robot-docs/extensions.md, "Extension capabilities"). The host denies an
-//// undeclared capability at run time; this rule finds the read before it
-//// fails. A call of an SDK function that grants a capability to a caller
-//// holding only a store counts as a read too. It also flags a declared
-//// capability no module in the directory reads, a name that is not a
-//// capability, and a `uses:` argument that is not the directory's `uses`
-//// constant, or `[]` in a directory without one.
+//// constructor declares it in `uses`, as `[]` or a reference to a constant
+//// of capabilities in the extension's directory (robot-docs/extensions.md,
+//// "Extension capabilities"). The host denies an undeclared capability at
+//// run time; this rule finds the read before it fails. A call of an SDK
+//// function that grants a capability to a caller holding only a store
+//// counts as a read too.
+////
+//// A read in code only one constructor reaches must be in that extension's
+//// declaration; every other read may run under any extension of the
+//// directory, so each of them must declare it (`albedo_lint/extension_uses`).
+//// The rule also flags a declared capability the extension never reads, a
+//// name that is not a capability, a capability constant no extension
+//// passes, a `uses:` argument it cannot read, and a record update that sets
+//// `uses`.
 
-import albedo_lint/capabilities
+import albedo_lint/extension_uses.{type Constructor, Constant, Only, Shared}
 import albedo_lint/index.{type Index}
 import glance
 import gleam/list
-import gleam/option.{None}
 import gleam/result
 import gleam/string
 import glinter/rule
@@ -28,7 +33,8 @@ pub fn rule(index: Index) -> rule.Rule {
       |> list.filter(string.starts_with(_, "src/"))
       |> list.flat_map(fn(path) {
         case index.extension_of(path) {
-          Ok(extension) -> check(index, extension, module, source)
+          Ok(directory) ->
+            check(index, directory, extension_uses.module_path(path), module)
           Error(Nil) -> []
         }
       })
@@ -39,115 +45,188 @@ pub fn rule(index: Index) -> rule.Rule {
 
 fn check(
   index: Index,
-  extension: String,
+  directory: String,
+  path: String,
   module: glance.Module,
-  source: String,
 ) -> List(rule.RuleError) {
-  let declared = index.uses_by(index, extension)
-  let used = index.used_by(index, extension)
-  let undeclared =
-    capabilities.reads(module, index.capabilities)
-    |> list.filter(fn(read) { !list.contains(declared, read.capability) })
-    |> list.map(fn(read) {
-      rule.error(
-        message: read.context
-          <> "."
-          <> read.field
-          <> " is the "
-          <> read.capability
-          <> " capability, which the "
-          <> extension
-          <> " extension does not declare",
-        details: "Add capability."
-          <> read.capability
-          <> " to the extension's `pub const uses`; the host denies a capability an extension does not declare.",
-        location: read.location,
-      )
-    })
-  let declarations =
-    capabilities.declared(module, "uses")
-    |> list.filter_map(fn(entry) {
-      let #(capability, location) = entry
-      case
-        list.contains(index.capabilities.names, capability),
-        list.contains(used, capability)
-      {
-        False, _ ->
-          Ok(rule.error(
-            message: capability <> " is not a host capability",
-            details: "Name a constructor of albedo/harness/sdk/capability.Capability.",
-            location:,
-          ))
-        True, False ->
-          Ok(rule.error(
-            message: "the "
-              <> extension
-              <> " extension declares "
-              <> capability
-              <> " but never reads it",
-            details: "Remove it from `pub const uses`, so the host denies what the extension does not need.",
-            location:,
-          ))
-        True, True -> Error(Nil)
-      }
-    })
+  let extensions = index.extensions_in(index, directory)
+  let own = extension_uses.constructors(module, path)
   list.flatten([
-    undeclared,
-    declarations,
-    passed(module, source, index.declares_uses(index, extension)),
+    reads(index, directory, path, module, own, extensions),
+    passed(own, extensions),
+    list.map(extension_uses.updated_uses(module), fn(location) {
+      rule.error(
+        message: "a record update sets an extension's uses",
+        details: "Set `uses` in the `extension.Extension` constructor; an update keeps its record's declaration.",
+        location:,
+      )
+    }),
+    constants(index, directory, path, module, extensions),
   ])
 }
 
-/// `uses:` arguments other than the directory's declaration: a reference
-/// to its `uses` constant when the directory has one, and `[]` when it has
-/// none. The lint reads only the constant, so anything else could hand the
-/// host a list the lint never checked.
-fn passed(
+/// Reads whose capability an extension that runs them does not declare.
+fn reads(
+  index: Index,
+  directory: String,
+  path: String,
   module: glance.Module,
-  source: String,
-  declared: Bool,
+  own: List(Constructor),
+  extensions: List(#(Constructor, Result(List(String), Nil))),
 ) -> List(rule.RuleError) {
-  let schema =
-    rule.new(name:)
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
-      case expression {
-        glance.Call(_, _, arguments) ->
-          list.filter_map(arguments, fn(argument) {
-            let found = case argument {
-              glance.ShorthandField(label: "uses", location:) ->
-                Ok(#(True, False, location))
-              glance.LabelledField(label: "uses", item:, ..) ->
-                case item {
-                  glance.Variable(location, "uses") ->
-                    Ok(#(True, False, location))
-                  glance.FieldAccess(location, glance.Variable(..), "uses") ->
-                    Ok(#(True, False, location))
-                  glance.List(location, [], None) ->
-                    Ok(#(False, True, location))
-                  _ -> Ok(#(False, False, span))
-                }
-              _ -> Error(Nil)
-            }
-            use #(constant, empty, location) <- result.try(found)
-            case declared, constant, empty {
-              True, True, _ -> Error(Nil)
-              False, _, True -> Error(Nil)
-              True, _, _ ->
-                Ok(rule.error(
-                  message: "uses is not the directory's `uses` constant",
-                  details: "Pass the `pub const uses` the extension's directory declares; extensions in one directory share it.",
-                  location:,
-                ))
-              False, _, _ ->
-                Ok(rule.error(
-                  message: "uses is not [] in a directory with no `pub const uses`",
-                  details: "Declare the capabilities in a `pub const uses` in the extension's directory and pass that constant, or pass [].",
-                  location:,
-                ))
-            }
-          })
-        _ -> []
-      }
-    })
-  rule.visit_module(module:, schema:, source:).0
+  extension_uses.attributed(
+    module,
+    index.capabilities,
+    own,
+    index.external_of(index, path),
+  )
+  |> list.filter_map(fn(entry) {
+    let #(owner, read) = entry
+    let runs = case owner {
+      Only(id) -> list.filter(extensions, fn(found) { { found.0 }.id == id })
+      Shared -> extensions
+    }
+    let missing =
+      list.filter(runs, fn(found) {
+        !list.contains(result.unwrap(found.1, []), read.capability)
+      })
+      |> list.map(fn(found) { { found.0 }.name })
+    let field = read.context <> "." <> read.field
+    let add =
+      "Add capability."
+      <> read.capability
+      <> " to the `uses` constant those extensions pass; the host denies a capability an extension does not declare."
+    case owner, runs, missing {
+      _, _, [] if runs != [] -> Error(Nil)
+      Only(_), _, _ ->
+        Ok(rule.error(
+          message: field
+            <> " is the "
+            <> read.capability
+            <> " capability, which the "
+            <> string.join(missing, ", ")
+            <> " extension does not declare",
+          details: add,
+          location: read.location,
+        ))
+      Shared, [], _ ->
+        Ok(rule.error(
+          message: field
+            <> " is the "
+            <> read.capability
+            <> " capability, and no extension in the "
+            <> directory
+            <> " directory declares it",
+          details: "Declare it in the `uses` of the directory's `extension.Extension` constructor.",
+          location: read.location,
+        ))
+      Shared, _, _ ->
+        Ok(rule.error(
+          message: field
+            <> " is the "
+            <> read.capability
+            <> " capability, which may run under any extension in the "
+            <> directory
+            <> " directory, and "
+            <> string.join(missing, ", ")
+            <> " does not declare it",
+          details: add
+            <> " A read outside the functions only one constructor reaches is shared, so every extension in the directory must declare it, or move the read into such a function.",
+          location: read.location,
+        ))
+    }
+  })
+}
+
+/// `uses:` arguments the lint cannot read: anything but `[]` or a
+/// reference to a capability constant in the extension's directory. The
+/// lint reads only such a constant, so anything else could hand the host
+/// a list the lint never checked.
+fn passed(
+  own: List(Constructor),
+  extensions: List(#(Constructor, Result(List(String), Nil))),
+) -> List(rule.RuleError) {
+  list.filter_map(own, fn(constructor) {
+    case list.find(extensions, fn(found) { { found.0 }.id == constructor.id }) {
+      Ok(#(_, Ok(_))) -> Error(Nil)
+      _ ->
+        Ok(rule.error(
+          message: "the "
+            <> constructor.name
+            <> " extension's uses is not [] or a capability constant in its directory",
+          details: "Pass [] or a reference to a constant of capability constructors in the extension's directory, such as `uses:` or `uses: module.editor_uses`.",
+          location: constructor.location,
+        ))
+    }
+  })
+}
+
+/// Findings on the capability constants `module` defines: a name that is
+/// not a capability, a constant no extension passes, and a capability an
+/// extension that passes it never reads.
+fn constants(
+  index: Index,
+  directory: String,
+  path: String,
+  module: glance.Module,
+  extensions: List(#(Constructor, Result(List(String), Nil))),
+) -> List(rule.RuleError) {
+  let used = index.used_in(index, directory)
+  extension_uses.capability_constants(module)
+  |> list.flat_map(fn(constant) {
+    let #(constant_name, elements) = constant
+    let passing =
+      list.filter_map(extensions, fn(found) {
+        case { found.0 }.uses == Constant(path, constant_name) {
+          True -> Ok(found.0)
+          False -> Error(Nil)
+        }
+      })
+    let unpassed = case passing, elements {
+      [], [#(_, location), ..] -> [
+        rule.error(
+          message: "no extension passes " <> constant_name <> " as its uses",
+          details: "Pass it as an `extension.Extension`'s `uses`, or remove it.",
+          location:,
+        ),
+      ]
+      _, _ -> []
+    }
+    list.append(
+      unpassed,
+      list.flat_map(elements, fn(element) {
+        let #(capability, location) = element
+        case list.contains(index.capabilities.names, capability) {
+          False -> [
+            rule.error(
+              message: capability <> " is not a host capability",
+              details: "Name a constructor of albedo/harness/sdk/capability.Capability.",
+              location:,
+            ),
+          ]
+          True ->
+            list.filter_map(passing, fn(constructor) {
+              let read =
+                list.any(used, fn(entry) {
+                  entry.1 == capability
+                  && { entry.0 == Shared || entry.0 == Only(constructor.id) }
+                })
+              case read {
+                True -> Error(Nil)
+                False ->
+                  Ok(rule.error(
+                    message: "the "
+                      <> constructor.name
+                      <> " extension declares "
+                      <> capability
+                      <> " but never reads it",
+                    details: "Remove it from the constant the extension passes as `uses`, or give the extension its own constant, so the host denies what the extension does not need.",
+                    location:,
+                  ))
+              }
+            })
+        }
+      }),
+    )
+  })
 }
