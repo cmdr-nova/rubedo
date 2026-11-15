@@ -86,6 +86,7 @@ fn parse_stage(name: String) -> session_info.Stage {
 
 /// Session metadata without allocating or waking a runtime.
 pub fn get(ledger: storage.Storage, session: String) -> Result(Info, String) {
+  use _ <- result.try(permitted(ledger, "get", session))
   storage.snapshot(ledger, read_info(_, session))
 }
 
@@ -137,6 +138,7 @@ pub fn acp_marker(
   ledger: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
+  use _ <- result.try(permitted(ledger, "acp_marker", session))
   storage.snapshot(ledger, fn(db) {
     store.rows(
       db,
@@ -172,6 +174,7 @@ pub fn snapshot(
   ledger: storage.Storage,
   session: String,
 ) -> Result(Snapshot, String) {
+  use _ <- result.try(permitted(ledger, "snapshot", session))
   storage.read(
     ledger,
     snapshot_sql,
@@ -206,6 +209,7 @@ pub fn source_stats(
   snapshot: Snapshot,
   covered: Int,
 ) -> Result(SourceStats, String) {
+  use _ <- result.try(permitted(ledger, "source_stats", snapshot.session))
   storage.snapshot(ledger, fn(db) {
     use latest <- result.try(store.one(
       db,
@@ -248,6 +252,7 @@ pub fn latest_user_seq(
   snapshot: Snapshot,
   nth: Int,
 ) -> Result(Option(Int), String) {
+  use _ <- result.try(permitted(ledger, "latest_user_seq", snapshot.session))
   storage.read(
     ledger,
     "SELECT seq FROM transcript WHERE session=? AND seq<=? AND row_class IN ('user','image_fit') ORDER BY seq DESC LIMIT 1 OFFSET ?",
@@ -269,6 +274,7 @@ pub fn rows_before(
   snapshot: Snapshot,
   seq: Int,
 ) -> Result(Option(#(Int, Int)), String) {
+  use _ <- result.try(permitted(ledger, "rows_before", snapshot.session))
   storage.read(
     ledger,
     "SELECT MIN(seq),MAX(seq) FROM transcript WHERE session=? AND seq<?",
@@ -300,6 +306,7 @@ pub fn fold_sources(
   acc: a,
   step: fn(a, transcript.SourcedEntry) -> FoldStep(a),
 ) -> Result(a, String) {
+  use _ <- result.try(permitted(ledger, "fold_sources", snapshot.session))
   use <- bool.guard(first > int.min(last, snapshot.upper), Ok(acc))
   let read = images.reader(ledger)
   use fits <- result.try(
@@ -451,6 +458,7 @@ pub fn uploaded_image(
   index: Int,
   before: Int,
 ) -> Result(UploadedImage, String) {
+  use _ <- result.try(permitted(ledger, "uploaded_image", session))
   use <- bool.guard(index < 0, Error("image index must be nonnegative"))
   case position {
     None -> latest_uploaded_images(ledger, session, before, index)
@@ -551,4 +559,19 @@ fn user_images(
     types.UserImage(_, [_, ..] as images) -> Ok(images)
     _ -> Error(Nil)
   }
+}
+
+/// `storage.permit_session` for this module's `function`, which reads
+/// `session`'s stored history (`capability.session_functions`).
+fn permitted(
+  ledger: storage.Storage,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  storage.permit_session(
+    ledger,
+    "albedo/harness/sdk/history",
+    function,
+    session,
+  )
 }

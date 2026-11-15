@@ -24,8 +24,10 @@ editor overlay without allocating a client, and an `intake_port` callback that
 reads the webhook intake's current port. The agents extension uses it for a hook
 that reads `letters`, and the webhooks extension for routes and a command that
 show intake addresses. Both use the empty contribution's callbacks, because a
-`ManagedPlugin` receives only the handle, session ID, and workspace. `letters`,
-`editor_overlay`, and `intake_port` are
+`ManagedPlugin` receives only the handle, session ID, and workspace. Both
+handles are bound to the prepared session, so they read its history without a
+capability (see [extension capabilities](extensions.md#extension-capabilities)).
+`letters`, `editor_overlay`, and `intake_port` are
 [capabilities](extensions.md#extension-capabilities): the host denies each one
 the preparing extension does not declare in `uses`. `CommandPlugin` contributes
 session commands. See
@@ -48,8 +50,9 @@ responsibility.
 daemon's `inbox` and `letters`, session ID, workspace, and the loaded search,
 worktree, and image generation providers to kernel host routes. Its `storage` is
 the [storage handle](extensions.md#extension-storage) of the extension whose
-route runs. The composition sets it for each extension's routes, and replaces
-each [capability](extensions.md#extension-capabilities) the extension does not
+route runs, bound to the calling session. The composition sets it for each
+extension's routes, and replaces each
+[capability](extensions.md#extension-capabilities) the extension does not
 declare in `uses` with a denying stand-in. Every field below except the session
 ID, workspace, `progress`, and `storage` is a capability. See
 [inbox](inbox.md#posting-an-input). Its `followers` are every declared
@@ -260,11 +263,13 @@ answers `session unavailable`. See the
 [session data and effects contract](extensions.md#session-data-and-effects).
 `Daemon.control` is the session coordinator, as `host.Context.control` is for
 kernel routes. `Daemon.storage` is the serving extension's
-[storage handle](extensions.md#extension-storage). `Daemon.intake_port` reads
-the webhook intake's current port. Every `Daemon` field except `home` and
-`storage` is a [capability](extensions.md#extension-capabilities).
-`extension.service` replaces each one the serving extension does not declare in
-`uses` with a denying stand-in.
+[storage handle](extensions.md#extension-storage). It is bound to no session, so
+a service reads the history of a session its path names only when its extension
+declares `History`. `Daemon.intake_port` reads the webhook intake's current
+port. Every `Daemon` field except `home` and `storage` is a
+[capability](extensions.md#extension-capabilities). `extension.service` replaces
+each one the serving extension does not declare in `uses` with a denying
+stand-in.
 
 [`service.json(body_limit, handle)`](../src/albedo/harness/sdk/service.gleam)
 supplies daemon-token authentication and a fixed body limit. Its handler

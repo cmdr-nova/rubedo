@@ -4,7 +4,10 @@
 //// "Extension capabilities"). The host denies an undeclared capability at
 //// run time; this rule finds the read before it fails. A call of an SDK
 //// function that grants a capability to a caller holding only a store
-//// counts as a read too.
+//// counts as a read too. A call of a function that reads a session's
+//// history counts as a read of its capability for the declared-but-unread
+//// check, and is flagged as undeclared only when its handle is the
+//// `storage` of a context that carries no session.
 ////
 //// A read in code only one constructor reaches must be in that extension's
 //// declaration; every other read may run under any extension of the
@@ -93,6 +96,9 @@ fn reads(
     index.outside_of(index, path),
     index.moved_in(index, directory),
   )
+  // An optional history read may read the session its handle is bound
+  // to, so only the declaration it uses is checked (`constants`).
+  |> list.filter(fn(entry) { !{ entry.1 }.optional })
   |> list.filter_map(fn(entry) {
     let #(owner, read) = entry
     let runs = case owner {

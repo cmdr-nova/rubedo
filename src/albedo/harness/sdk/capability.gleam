@@ -33,6 +33,10 @@ pub type Capability {
   SessionState
   /// `Daemon.sessions`: list every session's metadata.
   Sessions
+  /// No context field: the `session_functions`, which read a session's
+  /// stored history by its ID, read a session other than the one their
+  /// handle is bound to.
+  History
   /// `host.Context.correspondents`, `host.Context.ask_moved`, and
   /// `Daemon.tell_refused` and `Daemon.hook_gone`: find and reach sessions on
   /// other daemons, and answer for sessions that moved there.
@@ -103,7 +107,8 @@ pub const fields = [
 /// authority they grant. Each one asks `storage.permit` first, which refuses
 /// a handle whose extension does not declare the capability, and the
 /// `albedo_extension_capability` lint rule counts a call as a read of the
-/// capability. Every function that answers the ID of a session other than
+/// capability; a function listed more than once needs every capability
+/// listed for it. Every function that answers the ID of a session other than
 /// one its caller passed in is listed under `Sessions`: a listing, a name
 /// resolved to an ID, a parent or initiator, or the session a worktree
 /// records. A function that takes a session ID and answers only that
@@ -112,6 +117,7 @@ pub const fields = [
 pub const functions = [
   #("albedo/harness/sdk/history", "sessions", Sessions),
   #("albedo/harness/sdk/search", "fold", Sessions),
+  #("albedo/harness/sdk/search", "fold", History),
   #("albedo/harness/sdk/family", "children", Sessions),
   #("albedo/harness/sdk/family", "get", Sessions),
   #("albedo/harness/sdk/family", "started_by", Sessions),
@@ -129,12 +135,69 @@ pub const functions = [
   #("albedo/harness/sdk/family", "set_verifier", SessionControl),
 ]
 
-/// The capability `functions` lists for `function` of `module`.
-pub fn of_function(
+/// SDK functions that take a session ID, or a value that names one, and
+/// read that session's stored history: its metadata, transcript, uploads,
+/// request history, and kernel journal. Each one asks
+/// `storage.permit_session` first, which lets a handle read the session
+/// the host bound it to and refuses another session's unless the handle's
+/// extension declares the capability listed. A host handle may read any
+/// session. The `albedo_extension_capability` lint rule counts a call as a
+/// read of the capability, but flags a missing declaration only where the
+/// handle comes from a context that carries no session, since it cannot
+/// tell which session a variable names. Family facts, such as a role or a
+/// name, and image payloads read by content hash are not listed.
+pub const session_functions = [
+  #("albedo/harness/sdk/history", "get", History),
+  #("albedo/harness/sdk/history", "acp_marker", History),
+  #("albedo/harness/sdk/history", "snapshot", History),
+  #("albedo/harness/sdk/history", "source_stats", History),
+  #("albedo/harness/sdk/history", "latest_user_seq", History),
+  #("albedo/harness/sdk/history", "rows_before", History),
+  #("albedo/harness/sdk/history", "fold_sources", History),
+  #("albedo/harness/sdk/history", "uploaded_image", History),
+  #("albedo/harness/sdk/search", "page", History),
+  #("albedo/harness/sdk/search", "page_without", History),
+  #("albedo/harness/sdk/search", "running_call", History),
+  #("albedo/harness/sdk/search", "transcript_grep", History),
+  #("albedo/harness/sdk/tool", "transcript_read", History),
+  #("albedo/harness/sdk/tool", "source_page", History),
+  #("albedo/harness/sdk/request_history", "last_turn", History),
+  #("albedo/harness/kernel/journal", "get", History),
+  #("albedo/harness/kernel/journal", "find_call", History),
+  #("albedo/harness/kernel/journal", "draft", History),
+  #("albedo/harness/kernel/journal", "prepare", History),
+  #("albedo/harness/kernel/journal", "unfinished", History),
+  #("albedo/harness/kernel/journal", "recent", History),
+  #("albedo/harness/kernel/journal", "trace", History),
+  #("albedo/harness/kernel/journal", "saved_trace", History),
+]
+
+/// The capabilities `functions` lists for `function` of `module`, all of
+/// which a caller needs. Empty when the list does not name it.
+pub fn of_function(module: String, function: String) -> List(Capability) {
+  list.filter_map(functions, fn(entry) {
+    case entry {
+      #(listed, name, wanted) if listed == module && name == function ->
+        Ok(wanted)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The capability `session_functions` lists for `function` of `module`.
+pub fn of_session_function(
   module: String,
   function: String,
 ) -> Result(Capability, Nil) {
-  list.find_map(functions, fn(entry) {
+  find(session_functions, module, function)
+}
+
+fn find(
+  table: List(#(String, String, Capability)),
+  module: String,
+  function: String,
+) -> Result(Capability, Nil) {
+  list.find_map(table, fn(entry) {
     case entry {
       #(listed, name, wanted) if listed == module && name == function ->
         Ok(wanted)
@@ -151,6 +214,7 @@ pub fn name(capability: Capability) -> String {
     SessionControl -> "session_control"
     SessionState -> "session_state"
     Sessions -> "sessions"
+    History -> "history"
     Remote -> "remote"
     Intake -> "intake"
     ShellOutput -> "shell_output"

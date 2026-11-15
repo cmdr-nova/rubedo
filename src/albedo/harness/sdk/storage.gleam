@@ -22,7 +22,10 @@
 //// touch. The handle also carries the capabilities its extension declares in
 //// `uses`, so the SDK functions `capability.functions` lists refuse a handle
 //// whose extension does not declare their capability (`permit`). A handle
-//// the host gives for one session's work is bound to that session (`bind`).
+//// the host gives for one session's work is bound to that session (`bind`),
+//// and the SDK functions `capability.session_functions` lists read the
+//// bound session freely but another session's data only with the
+//// capability (`permit_session`).
 
 import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/store
@@ -98,26 +101,55 @@ pub fn declare(storage: Storage, uses: List(Capability)) -> Storage {
 }
 
 /// `storage` bound to `session`, the session the context that carries it
-/// works for. Only the host calls this, where it scopes a context that
-/// carries a session.
+/// works for, so the `capability.session_functions` read that session's
+/// data without a capability. Only the host calls this, where it scopes a
+/// context that carries a session.
 pub fn bind(storage: Storage, session: String) -> Storage {
   Storage(..storage, session: Some(session))
 }
 
 /// Ok when this handle may call `function` of `module`, an SDK function
 /// that `capability.functions` lists: always for a host handle, and for an
-/// extension's handle when its extension declares the capability the list
-/// names. Otherwise the refusal `capability.refusal` logs. A function the
-/// list does not name is refused, so a misspelt check fails closed.
+/// extension's handle when its extension declares every capability the
+/// list names for it. Otherwise the refusal `capability.refusal` logs for
+/// the first one missing. A function the list does not name is refused, so
+/// a misspelt check fails closed.
 pub fn permit(
   storage: Storage,
   module: String,
   function: String,
 ) -> Result(Nil, String) {
   case capability.of_function(module, function), storage.uses {
-    Error(Nil), _ ->
+    [], _ ->
       Error(module <> "." <> function <> " is not in capability.functions")
+    _, Host -> Ok(Nil)
+    wanted, Declared(by:, uses:) ->
+      case list.find(wanted, fn(each) { !list.contains(uses, each) }) {
+        Error(Nil) -> Ok(Nil)
+        Ok(missing) -> Error(capability.refusal(by, missing))
+      }
+  }
+}
+
+/// Ok when this handle may call `function` of `module`, an SDK function
+/// that `capability.session_functions` lists, to read the data of
+/// `session`: always for a host handle, when the handle is bound to
+/// `session`, and when its extension declares the capability the list
+/// names. Otherwise the refusal `capability.refusal` logs. A function the
+/// list does not name is refused, so a misspelt check fails closed.
+pub fn permit_session(
+  storage: Storage,
+  module: String,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  case capability.of_session_function(module, function), storage.uses {
+    Error(Nil), _ ->
+      Error(
+        module <> "." <> function <> " is not in capability.session_functions",
+      )
     Ok(_), Host -> Ok(Nil)
+    Ok(_), Declared(..) if storage.session == Some(session) -> Ok(Nil)
     Ok(wanted), Declared(by:, uses:) ->
       case list.contains(uses, wanted) {
         True -> Ok(Nil)

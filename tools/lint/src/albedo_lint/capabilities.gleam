@@ -11,7 +11,12 @@
 //// the helper's annotated parameter, so the helper's reads count as well.
 ////
 //// A call of an SDK function that grants a capability's authority to a
-//// caller holding only a store counts as a read too.
+//// caller holding only a store counts as a read too. A call of an SDK
+//// function that reads a session's history (`session_functions`) needs the
+//// capability only for a session its handle is not bound to, which the
+//// lint cannot tell from a variable, so it counts as an optional read: it
+//// uses a declaration, but its absence is a finding only when the handle
+//// passed is the `storage` of a context that carries no session.
 ////
 //// The capability names, the field mapping, the function mapping, the
 //// context types, and the SDK's callback and route positions are read from
@@ -33,6 +38,10 @@ pub type Read {
     field: String,
     context: String,
     location: glance.Span,
+    /// A history read through a handle that may be bound to the session it
+    /// reads: it counts as a use of a declaration, but a missing one is not
+    /// a finding.
+    optional: Bool,
   )
 }
 
@@ -306,7 +315,7 @@ fn pattern_reads(scope: Scope, pattern: glance.Pattern) -> List(Read) {
               context,
               label,
             ))
-            Read(capability, label, context, location)
+            Read(capability, label, context, location, False)
           })
         None -> []
       }
@@ -344,7 +353,9 @@ fn expression_reads(
       case dict.get(env, name) {
         Ok(context) ->
           case capability_of(scope.table, context, label) {
-            Ok(capability) -> [Read(capability, label, context, location)]
+            Ok(capability) -> [
+              Read(capability, label, context, location, False),
+            ]
             Error(Nil) -> []
           }
         Error(Nil) -> granting(scope, Some(name), label, location)
@@ -408,7 +419,7 @@ fn expression_reads(
         _ -> None
       }
       list.append(
-        walk(function),
+        walk(function) |> unbound(scope, env, target, arguments),
         list.index_map(arguments, fn(argument, position) {
           let #(label, item) = case argument {
             glance.LabelledField(label:, item:, ..) -> #(
@@ -470,18 +481,66 @@ fn granting(
   location: glance.Span,
 ) -> List(Read) {
   case resolve(scope, qualifier, name) {
-    Ok(#(path, name)) ->
-      list.filter_map(scope.table.functions, fn(entry) {
-        case entry.0 == path && entry.1 == name {
-          True -> {
-            let module =
-              string.split(path, "/") |> list.last |> result.unwrap(path)
-            Ok(Read(entry.2, name, "sdk/" <> module, location))
+    Ok(#(path, name)) -> {
+      let module = string.split(path, "/") |> list.last |> result.unwrap(path)
+      let found = fn(table, optional) {
+        list.filter_map(table, fn(entry: #(String, String, String)) {
+          case entry.0 == path && entry.1 == name {
+            True ->
+              Ok(Read(entry.2, name, "sdk/" <> module, location, optional))
+            False -> Error(Nil)
           }
-          False -> Error(Nil)
-        }
-      })
+        })
+      }
+      list.append(
+        found(scope.table.functions, False),
+        found(scope.table.session_functions, True),
+      )
+    }
     Error(Nil) -> []
+  }
+}
+
+/// `reads` of a call to `target` with `arguments`, where a history read is
+/// no longer optional when its handle, the first argument, is the
+/// `storage` of a context that carries no session: such a handle is bound
+/// to none, so every history read through it needs the capability.
+fn unbound(
+  reads: List(Read),
+  scope: Scope,
+  env: Env,
+  target: Option(#(Option(String), String)),
+  arguments: List(glance.Field(glance.Expression)),
+) -> List(Read) {
+  let sessionless = case arguments {
+    [
+      glance.UnlabelledField(glance.FieldAccess(
+        _,
+        glance.Variable(_, variable),
+        "storage",
+      )),
+      ..
+    ] ->
+      case dict.get(env, variable) {
+        Ok(context) -> list.contains(scope.table.sessionless, context)
+        Error(Nil) -> False
+      }
+    _ -> False
+  }
+  let session_function = case target {
+    Some(#(qualifier, name)) ->
+      case resolve(scope, qualifier, name) {
+        Ok(#(path, name)) ->
+          list.any(scope.table.session_functions, fn(entry) {
+            entry.0 == path && entry.1 == name
+          })
+        Error(Nil) -> False
+      }
+    None -> False
+  }
+  case sessionless && session_function {
+    True -> list.map(reads, fn(read) { Read(..read, optional: False) })
+    False -> reads
   }
 }
 

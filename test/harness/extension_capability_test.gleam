@@ -9,6 +9,7 @@ import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/extension/composition
 import albedo/harness/extensions/mcp/extension as mcp
+import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
@@ -17,11 +18,15 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
 import albedo/harness/sdk/host
+import albedo/harness/sdk/request_history as requests
+import albedo/harness/sdk/search
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/tool
+import albedo/harness/sdk/transcript
 import albedo/harness/worktree
 import albedo/openai_api/types
 import albedo/transfer
@@ -520,5 +525,223 @@ pub fn session_id_lookups_refuse_a_handle_without_sessions_test() -> Nil {
   family.owns(silent, "p", "c") |> should.be_true
   family.closed(silent, "c") |> should.equal(Ok(False))
   family.name_of(silent, "c") |> should.equal("scout")
+  store.close(ledger)
+}
+
+/// Each `capability.session_functions` read of `session` through `handle`,
+/// by name, with whether it ran or the refusal it answered.
+fn history_reads(
+  handle: storage.Storage,
+  session: String,
+) -> List(#(String, Result(Nil, String))) {
+  let ran = fn(outcome: Result(a, String)) {
+    case outcome {
+      Ok(_) -> Ok(Nil)
+      Error(reason) -> Error(reason)
+    }
+  }
+  let forged = transcript.Snapshot(session, 0, 0)
+  [
+    #("history.get", ran(history.get(handle, session))),
+    #("history.acp_marker", ran(history.acp_marker(handle, session))),
+    #("history.snapshot", ran(history.snapshot(handle, session))),
+    #("history.source_stats", ran(history.source_stats(handle, forged, 0))),
+    #(
+      "history.latest_user_seq",
+      ran(history.latest_user_seq(handle, forged, 1)),
+    ),
+    #("history.rows_before", ran(history.rows_before(handle, forged, 1))),
+    #(
+      "history.fold_sources",
+      ran(
+        history.fold_sources(handle, forged, 0, 0, Nil, fn(acc, _) {
+          transcript.Continue(acc)
+        }),
+      ),
+    ),
+    #(
+      "history.uploaded_image",
+      ran(history.uploaded_image(handle, session, Some(1), 0, 0)),
+    ),
+    #(
+      "tool.transcript_read",
+      ran(tool.transcript_read(handle, session, 0, None, 0, 10)),
+    ),
+    #(
+      "tool.source_page",
+      ran(tool.source_page(handle, forged, 0, 0, "row", 0, 10)),
+    ),
+    #(
+      "search.transcript_grep",
+      ran(search.transcript_grep(handle, session, "x", 5, 0, None, None, False)),
+    ),
+    #("search.running_call", ran(search.running_call(handle, session))),
+    #("request_history.last_turn", ran(requests.last_turn(handle, session))),
+    #("journal.recent", ran(journal.recent(handle, session, 5))),
+    #("journal.unfinished", ran(journal.unfinished(handle, session))),
+    #("journal.get", ran(journal.get(handle, session <> "/cell"))),
+  ]
+}
+
+/// The names of the `history_reads` that the gate refused.
+fn refused(reads: List(#(String, Result(Nil, String)))) -> List(String) {
+  list.filter_map(reads, fn(read) {
+    case read.1 {
+      Error(reason) ->
+        case string.contains(reason, "does not declare history") {
+          True -> Ok(read.0)
+          False -> Error(Nil)
+        }
+      Ok(_) -> Error(Nil)
+    }
+  })
+}
+
+/// Two sessions, `own` and `other`, each with one saved kernel cell.
+fn history_ledger() -> store.Store {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = journal.initialise(storage.host(ledger))
+  session(ledger, "own")
+  session(ledger, "other")
+  let assert Ok(_) =
+    store.write(
+      ledger,
+      "INSERT INTO cells(id,session,source,status) VALUES(?,?,'1','saved'),(?,?,'2','saved')",
+      [
+        sqlight.text("own/cell"),
+        sqlight.text("own"),
+        sqlight.text("other/cell"),
+        sqlight.text("other"),
+      ],
+    )
+  ledger
+}
+
+/// A handle the host binds to a session reads that session's stored
+/// history without a capability, but another session's only when its
+/// extension declares `History`. An unbound handle, such as a service's,
+/// reads none without it. A host handle reads any session.
+pub fn history_reads_of_another_session_need_history_test() -> Nil {
+  let ledger = history_ledger()
+  let bound = extension.session_storage_of(fixture([]), ledger, "own")
+  let declaring =
+    extension.session_storage_of(fixture([capability.History]), ledger, "own")
+  let unbound = extension.storage_of(fixture([]), ledger)
+  let everything =
+    list.map(history_reads(storage.host(ledger), "own"), fn(read) { read.0 })
+
+  refused(history_reads(bound, "own")) |> should.equal([])
+  refused(history_reads(bound, "other")) |> should.equal(everything)
+  refused(history_reads(unbound, "own")) |> should.equal(everything)
+  refused(history_reads(declaring, "other")) |> should.equal([])
+  refused(history_reads(storage.host(ledger), "other")) |> should.equal([])
+  // A trace is read by its cell's ID, so it answers nothing for another
+  // session's cell.
+  journal.saved_trace(bound, "other/cell") |> should.equal(None)
+  store.close(ledger)
+}
+
+/// Searching every session's messages both discovers other sessions and
+/// reads their transcripts, so `search.fold` needs `Sessions` and
+/// `History`.
+pub fn searching_every_session_needs_sessions_and_history_test() -> Nil {
+  let ledger = history_ledger()
+  let fold = fn(uses) {
+    search.fold(
+      extension.session_storage_of(fixture(uses), ledger, "own"),
+      search.Beyond("own", ""),
+      "x",
+      0,
+      fn(_, _) { True },
+      fn(count, _) { count + 1 },
+    )
+  }
+  fold([capability.Sessions])
+  |> should.equal(Error("fixture does not declare history"))
+  fold([capability.History])
+  |> should.equal(Error("fixture does not declare sessions"))
+  fold([capability.History, capability.Sessions]) |> should.equal(Ok(0))
+  store.close(ledger)
+}
+
+/// The host binds the handle a route receives to the calling session and
+/// leaves a service's handle unbound, so a route reads its own session
+/// without a capability and a service reads none.
+pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
+  let ledger = history_ledger()
+  let seen = process.new_subject()
+  let read = fn(handle, stage, session) {
+    process.send(
+      seen,
+      #(stage, case history.get(handle, session) {
+        Ok(_) -> Ok("ran")
+        Error(reason) -> Error(reason)
+      }),
+    )
+  }
+  let reader =
+    extension.Extension(..fixture([]), plugins: [
+      extension.ToolPlugin("", [], [], [
+        #("fixture", fn(context: host.Context, _, _) {
+          read(context.storage, "own", context.session)
+          read(context.storage, "other", "other")
+          Ok(json.null())
+        }),
+      ]),
+      extension.ServicePlugin(
+        extension.Service(
+          fn(_, _) { extension.Admission(extension.DaemonToken, 0) },
+          fn(daemon, _, _, _) {
+            read(daemon.storage, "service", "own")
+            response.new(204)
+            |> response.set_body(mist.Bytes(bytes_tree.new()))
+          },
+        ),
+      ),
+    ])
+  let composed =
+    composition.compose(
+      [reader],
+      extension.preparation_owner(process.self()),
+      ledger,
+      "own",
+      "/tmp",
+    )
+  let context =
+    host.Context(
+      mail.inbox(),
+      mail.letters(),
+      "own",
+      "/tmp",
+      [],
+      [],
+      [],
+      [],
+      fn(_) { Nil },
+      fn(_, _, _) { Error("no shell output") },
+      fn(_, _, _) { Error("no mail") },
+      fn(_, _, _) { Ok(None) },
+      fn(_, _) { Ok(None) },
+      command.Context(fn(_) { Ok(json.null()) }),
+      fn(_) { Ok(session_control.RunningState(True)) },
+      extension.unscoped(ledger),
+    )
+  let assert Ok(#(_, route)) =
+    find_route(composition.routes(composed), "fixture")
+  let assert Ok(_) = route(context, "fixture.go", dynamic.nil())
+  heard(seen) |> should.equal(#("own", Ok("ran")))
+  heard(seen)
+  |> should.equal(#("other", Error("fixture does not declare history")))
+  let assert Ok(service) = extension.service([reader], "fixture")
+  service.handle(
+    daemon(ledger),
+    [],
+    request.new() |> request.set_method(http.Post) |> request.set_body(<<>>),
+    live(),
+  )
+  heard(seen)
+  |> should.equal(#("service", Error("fixture does not declare history")))
+  composition.close(composed)
   store.close(ledger)
 }

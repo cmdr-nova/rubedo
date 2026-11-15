@@ -479,6 +479,7 @@ Set `uses` only in the constructor. A record update such as
 | `SessionControl` | `control` on `Daemon` and `host.Context`                                                       |
 | `SessionState`   | `session_state` on `Daemon` and `host.Context`                                                 |
 | `Sessions`       | `Daemon.sessions`                                                                              |
+| `History`        | none: the SDK reads of another session's history                                               |
 | `Remote`         | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`       |
 | `Intake`         | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`         |
 | `ShellOutput`    | `host.Context.read_shell_output`                                                               |
@@ -539,31 +540,90 @@ the ID of a session other than one its caller passed in needs it:
   `for_workspace`, `list`, `remove`, and `running_occupant`.
 
 `family.set_role` and `family.set_verifier` change another session's family row,
-so they need `SessionControl`. A function that takes a session ID and answers
-only that session's own data stays plain, such as its transcript, `family.role`,
-`family.closed`, `family.owns`, or `family.name_of`. Finding another session's
-ID therefore takes a gated function.
+so they need `SessionControl`. `search.fold` is listed under both `Sessions` and
+`History`, because it finds other sessions and reads their messages. A function
+listed more than once needs every capability listed for it.
+
+Holding another session's ID, from a letter, a webhook, or a tool argument the
+model supplied, does not let an extension read that session's history.
+`capability.session_functions` lists the SDK functions that take a session ID,
+or a `transcript.Snapshot` or kernel cell that names one, and read that
+session's stored history: its `sessions` row (`history.get`,
+`history.acp_marker`), its transcript (`history.snapshot`, `source_stats`,
+`latest_user_seq`, `rows_before`, `fold_sources`, `uploaded_image`,
+`tool.transcript_read`, `tool.source_page`, `search.page`, `page_without`,
+`running_call`, and `transcript_grep`), its request history
+(`request_history.last_turn`), and its kernel journal (`journal.get`,
+`find_call`, `draft`, `prepare`, `unfinished`, `recent`, `trace`, and
+`saved_trace`). Each one calls `storage.permit_session` with the session it
+reads. The rule is:
+
+- a host handle reads any session;
+- a handle bound to a session reads that session without a capability;
+- a handle reads any other session only when its extension declares `History`.
+
+The host binds a handle to the session of the context or callback that carries
+one, where it scopes `storage`: the tool `Context` and `host.Context` in
+`extension.scoped`, `Preparation` and the `ManagedPlugin` handle in
+`composition.prepare`, `compaction.Context` in `extension.compaction` and
+`notes`, `ModelContext` for each provider, `web_search.Query` in
+`extension.searches`, `FoldPlugin` folds, and the `GlancePlugin` read.
+`extension.session_storage_of` builds such a handle. `Setup`, `Startup`,
+`Daemon`, `transfer.BindingsContext`, `SchedulePlugin`, and `DataMigration`
+handles are bound to no session, so a service or a startup worker reads no
+session's history without `History`. `storage.as_owner` keeps the caller's bound
+session. Only the host calls `storage.bind`.
+
+Family facts, such as `family.role`, `family.closed`, `family.owns`, and
+`family.name_of`, stay plain: they address a session but do not read its
+history. `images.bytes` and `images.reader` stay plain too, because they read an
+image by its content hash, which only a transcript row names. Finding another
+session's ID still takes a `Sessions` function, and reading its history takes
+`History`.
+
+`History` is separate from `Sessions` so that discovery does not imply reading.
+`links` and `worktrees` list sessions and their metadata but read no transcript.
+`schedule` checks that the session a new schedule names exists, which needs
+`History` but not discovery. `agents` reads and searches other sessions'
+messages and declares both.
 
 `extension.storage_of` records the extension's `uses` in its handle, and each
 listed function calls `storage.permit` before it acts. A handle whose extension
 does not declare the capability gets
 `Error("<extension> does not declare <capability>")`, logged as for a denied
 field. `worktree.for_session`, `for_workspace`, and `running_occupant` answer an
-`Option`, so they answer `None`. A host handle (`storage.host` or
+`Option`, so they answer `None`, as `journal.trace` and `saved_trace` do.
+`permit_session` refuses the same way. A host handle (`storage.host` or
 `extension.unscoped`) may call them all. A handle `storage.as_owner` returns for
-a public feature keeps its caller's capabilities. `permit` refuses a function
-the list does not name, so a check cannot pass by a misspelt name.
+a public feature keeps its caller's capabilities. `permit` and `permit_session`
+refuse a function their list does not name, so a check cannot pass by a misspelt
+name.
+
+Extension SQL that reads a core table named in `reads` is not checked at run
+time, as [extension storage](#extension-storage) describes, so the session rule
+does not cover it. `imagegen` and `lcm/graph` read only `seq` and `timestamp`
+from `transcript`, and the other core reads are `sessions`, `session_family`,
+`mail`, and `transfer_occurrences` rows that their features join or check. A
+`reads` entry does not require a capability: requiring `History` for it would
+let those extensions read any session's history through the SDK, which none of
+them needs. Review a new core read for whose rows it reads. Read another
+session's transcript content through the SDK functions above.
 
 The `albedo_extension_capability` lint rule checks the declaration in extension
 code. It flags a capability field read, or a call of a `capability.functions`
-entry, that an extension which may run it does not declare. A read belongs to
-one extension when only that extension's constructor reaches the function that
-holds it, through calls or function references within the constructor's module.
-Every other read is shared: code in another module of the directory, a function
-two constructors reach, or a public function another module of the directory
-references may run under any of the directory's extensions, so each of them must
-declare the capability. Keep a read only one extension needs in a function only
-its constructor reaches. The rule also flags a declared capability the extension
+entry, that an extension which may run it does not declare. A call of a
+`capability.session_functions` entry may read the session its handle is bound
+to, which the lint cannot tell from a variable, so it counts as a use of its
+capability but is flagged as undeclared only when its handle is the `storage` of
+a context with no `session` field, such as `daemon.storage`. The host refuses
+the other cross-session reads at run time. A read belongs to one extension when
+only that extension's constructor reaches the function that holds it, through
+calls or function references within the constructor's module. Every other read
+is shared: code in another module of the directory, a function two constructors
+reach, or a public function another module of the directory references may run
+under any of the directory's extensions, so each of them must declare the
+capability. Keep a read only one extension needs in a function only its
+constructor reaches. The rule also flags a declared capability the extension
 never reads, a name that is not a capability, a capability constant no extension
 passes, a `uses:` argument other than `[]` or a reference to a capability
 constant in the directory, and a record update that sets `uses`. A directory

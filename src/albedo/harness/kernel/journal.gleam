@@ -236,6 +236,9 @@ pub fn find_call(
   get(ledger, id)
 }
 
+/// The cell `id`. Its session's journal is that session's history, so a
+/// handle bound to another session needs the capability
+/// (`capability.session_functions`).
 pub fn get(ledger: storage.Storage, id: String) -> Result(Cell, String) {
   let decoder = {
     use session <- decode.field(0, decode.string)
@@ -254,6 +257,7 @@ pub fn get(ledger: storage.Storage, id: String) -> Result(Cell, String) {
   use #(session, source, payload, started, parent) <- result.try(
     list.first(rows) |> result.replace_error("cell not found"),
   )
+  use _ <- result.try(permitted(ledger, "get", session))
   case payload {
     None -> Ok(Cell(id, session, source, started, parent, None))
     Some(payload) ->
@@ -271,6 +275,7 @@ pub fn unfinished(
   ledger: storage.Storage,
   session: String,
 ) -> Result(List(#(String, String)), String) {
+  use _ <- result.try(permitted(ledger, "unfinished", session))
   let decoder = {
     use id <- decode.field(0, decode.string)
     use source <- decode.field(1, decode.string)
@@ -290,6 +295,7 @@ pub fn recent(
   session: String,
   limit: Int,
 ) -> Result(List(Cell), String) {
+  use _ <- result.try(permitted(ledger, "recent", session))
   use ids <- result.try(storage.read(
     ledger,
     "SELECT id FROM cells WHERE session=? ORDER BY rowid DESC LIMIT ?",
@@ -430,17 +436,26 @@ pub fn trace(ledger: storage.Storage, id: String) -> Option(Json) {
   saved_trace(ledger, id) |> option.map(types.encode_value)
 }
 
-/// The trace saved for cell `id`, as the kernel sent it.
+/// The trace saved for cell `id`, as the kernel sent it. `None` as well
+/// when the handle may not read the cell's session.
 pub fn saved_trace(ledger: storage.Storage, id: String) -> Option(Dynamic) {
   storage.read(
     ledger,
-    "SELECT payload FROM cell_traces WHERE id=?",
+    "SELECT t.payload,c.session FROM cell_traces t JOIN cells c ON c.id=t.id WHERE t.id=?",
     [sqlight.text(id)],
-    decode.field(0, decode.bit_array, decode.success),
+    {
+      use payload <- decode.field(0, decode.bit_array)
+      use session <- decode.field(1, decode.string)
+      decode.success(#(payload, session))
+    },
   )
   |> result.replace_error(Nil)
   |> result.try(list.first)
-  |> result.try(cell_codec.unpack_trace)
+  |> result.try(fn(row) {
+    permitted(ledger, "saved_trace", row.1)
+    |> result.replace_error(Nil)
+    |> result.try(fn(_) { cell_codec.unpack_trace(row.0) })
+  })
   |> option.from_result
 }
 
@@ -487,4 +502,19 @@ pub fn traces_in(
       }
     }
   }
+}
+
+/// `storage.permit_session` for this module's `function`, which reads
+/// `session`'s stored history (`capability.session_functions`).
+fn permitted(
+  ledger: storage.Storage,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  storage.permit_session(
+    ledger,
+    "albedo/harness/kernel/journal",
+    function,
+    session,
+  )
 }

@@ -202,6 +202,7 @@ pub fn page(
   offset: Int,
   limit: Int,
 ) -> Result(Page, String) {
+  use _ <- result.try(permitted(ledger, "page", session))
   page_without(ledger, session, needle, first, last, offset, limit, None)
 }
 
@@ -216,6 +217,7 @@ pub fn page_without(
   limit: Int,
   skip: Option(Int),
 ) -> Result(Page, String) {
+  use _ <- result.try(permitted(ledger, "page_without", session))
   use snapshot <- result.try(history.snapshot(ledger, session))
   let scan =
     Scan(
@@ -248,6 +250,7 @@ pub fn running_call(
   ledger: storage.Storage,
   session: String,
 ) -> Result(Option(Int), String) {
+  use _ <- result.try(permitted(ledger, "running_call", session))
   use rows <- result.try(
     storage.read(
       ledger,
@@ -369,6 +372,7 @@ pub fn transcript_grep(
   before: Option(Int),
   own: Bool,
 ) -> Result(json.Json, String) {
+  use _ <- result.try(permitted(ledger, "transcript_grep", session))
   use needle <- result.try(needle(pattern))
   use _ <- result.try(compaction.require(
     offset >= 0,
@@ -409,4 +413,14 @@ pub fn transcript_grep(
       ),
     ]),
   )
+}
+
+/// `storage.permit_session` for this module's `function`, which reads
+/// `session`'s stored history (`capability.session_functions`).
+fn permitted(
+  ledger: storage.Storage,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  storage.permit_session(ledger, "albedo/harness/sdk/search", function, session)
 }

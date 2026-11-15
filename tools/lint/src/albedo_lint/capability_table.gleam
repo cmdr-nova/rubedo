@@ -3,7 +3,9 @@
 //// (robot-docs/gleam-lint.md, "Extension capability rule").
 ////
 //// `sdk/capability` names the capabilities, the context fields that carry
-//// each (`fields`), and the SDK functions that grant one (`functions`).
+//// each (`fields`), the SDK functions that grant one (`functions`), and
+//// the SDK functions that read a session's history, which a handle bound
+//// to that session may call without one (`session_functions`).
 //// The context types are the types `fields` names. The SDK's public
 //// constructors and functions then say where the host calls extension
 //// code with a context: an argument whose type is a function taking a
@@ -35,6 +37,13 @@ pub type Table {
     /// Each SDK function that grants a capability: module path, function
     /// name, capability.
     functions: List(#(String, String, String)),
+    /// Each SDK function that reads a session's history and needs a
+    /// capability only for a session its handle is not bound to: module
+    /// path, function name, capability.
+    session_functions: List(#(String, String, String)),
+    /// The context types, by the name `fields` uses, that carry no
+    /// `session` field. The host binds no session to their storage handle.
+    sessionless: List(String),
     /// The context types: the module that defines each, the type's name
     /// (also its constructor's), and the name `fields` uses.
     contexts: List(#(String, String, String)),
@@ -131,7 +140,7 @@ pub fn load(files: List(#(String, String))) -> Table {
     })
   }
   case parse(source) {
-    Error(Nil) -> Table([], [], [], [], [], [], [], [])
+    Error(Nil) -> Table([], [], [], [], [], [], [], [], [], [])
     Ok(capability) -> {
       let fields = triples(capability.module, "fields")
       let modules =
@@ -160,6 +169,8 @@ pub fn load(files: List(#(String, String))) -> Table {
         }),
         fields:,
         functions: triples(capability.module, "functions"),
+        session_functions: triples(capability.module, "session_functions"),
+        sessionless: sessionless(found),
         contexts:,
         callbacks: arguments(found, callback),
         route_lists: arguments(found, route_list),
@@ -257,6 +268,32 @@ fn contexts_of(
     }
   })
   |> fn(state) { #(list.reverse(state.0), state.1) }
+}
+
+/// The context types whose record has no `session` field.
+fn sessionless(found: Found) -> List(String) {
+  list.filter_map(found.contexts, fn(entry) {
+    let #(path, name, message) = entry
+    let has_session =
+      list.any(found.modules, fn(module) {
+        module.path == path
+        && list.any(module.module.custom_types, fn(definition) {
+          definition.definition.name == name
+          && list.any(definition.definition.variants, fn(variant) {
+            list.any(variant.fields, fn(field) {
+              case field {
+                glance.LabelledVariantField(label: "session", ..) -> True
+                _ -> False
+              }
+            })
+          })
+        })
+      })
+    case has_session {
+      True -> Error(Nil)
+      False -> Ok(message)
+    }
+  })
 }
 
 fn defines(module: glance.Module, name: String) -> Bool {

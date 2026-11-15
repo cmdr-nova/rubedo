@@ -35,6 +35,7 @@ pub fn last_turn(
   ledger: storage.Storage,
   session: String,
 ) -> Result(Option(LastTurn), String) {
+  use _ <- result.try(permitted(ledger, "last_turn", session))
   storage.snapshot(
     ledger,
     last_turn_in(_, session, "seq,head_hash,inputs", {
@@ -69,4 +70,19 @@ pub fn last_turn_in(
       [turn, ..] -> Some(turn)
     }
   })
+}
+
+/// `storage.permit_session` for this module's `function`, which reads
+/// `session`'s stored history (`capability.session_functions`).
+fn permitted(
+  ledger: storage.Storage,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  storage.permit_session(
+    ledger,
+    "albedo/harness/sdk/request_history",
+    function,
+    session,
+  )
 }

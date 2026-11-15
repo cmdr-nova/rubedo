@@ -170,5 +170,7 @@ fn parse(
   }
 }
 
-/// The host capabilities this extension uses: it announces schedule changes.
-pub const uses = [capability.Invalidate]
+/// The host capabilities this extension uses: it announces schedule changes,
+/// and its service reads the session a new schedule names to check that it
+/// exists.
+pub const uses = [capability.History, capability.Invalidate]

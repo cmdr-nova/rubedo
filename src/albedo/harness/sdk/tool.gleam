@@ -185,6 +185,7 @@ pub fn transcript_read(
   offset: Int,
   limit: Int,
 ) -> Result(json.Json, String) {
+  use _ <- result.try(permitted(ledger, "transcript_read", session))
   use _ <- result.try(compaction.require(
     offset >= 0,
     "transcript read offset must be nonnegative",
@@ -237,6 +238,7 @@ pub fn source_page(
   offset: Int,
   limit: Int,
 ) -> Result(#(String, Int, Bool), String) {
+  use _ <- result.try(permitted(ledger, "source_page", snapshot.session))
   let initial =
     TextPage(offset, int.clamp(limit, 1, 8000), 0, "", [], False, True)
   use page <- result.try(
@@ -301,4 +303,14 @@ fn keep_grapheme(page: TextPage, grapheme: String) -> TextPage {
         False -> TextPage(..page, more: True)
       }
   }
+}
+
+/// `storage.permit_session` for this module's `function`, which reads
+/// `session`'s stored history (`capability.session_functions`).
+fn permitted(
+  ledger: storage.Storage,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  storage.permit_session(ledger, "albedo/harness/sdk/tool", function, session)
 }

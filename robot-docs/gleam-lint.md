@@ -197,23 +197,29 @@ the reads.
 reads what the rule knows about the SDK from the SDK's source, so the rule and
 the host gate read one table. It parses
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) for the
-`Capability` constructors and the `fields` and `functions` constants. The
-context types are the types `fields` names, such as `host.Context`,
-`extension.Daemon`, and `transfer.BindingsContext`, resolved to the module that
-defines each. It then parses every module under `src/albedo/harness/sdk` and
-each context's module. A public constructor or function argument whose type is a
-function taking a context first is a callback position. One whose type is a list
-of `#(namespace, handler)` tuples, whose handler takes a context first, is a
-route list. Type aliases, such as `host.Route`, are expanded, and a public alias
-for one route tuple marks a function that returns routes. A new plugin variant
-or SDK function with a context callback is covered without editing the lint. The
-rule tests load the real SDK and fail when an argument passes a context to a
-function in a shape the table cannot follow, such as a context that is not the
-first parameter or a callback nested in an `Option`. A read is a field access on
-a variable known to hold one of those contexts, a record pattern of one that
-names a capability field, or a reference to a `functions` entry, called,
+`Capability` constructors and the `fields`, `functions`, and `session_functions`
+constants. The context types are the types `fields` names, such as
+`host.Context`, `extension.Daemon`, and `transfer.BindingsContext`, resolved to
+the module that defines each. It then parses every module under
+`src/albedo/harness/sdk` and each context's module. A public constructor or
+function argument whose type is a function taking a context first is a callback
+position. One whose type is a list of `#(namespace, handler)` tuples, whose
+handler takes a context first, is a route list. Type aliases, such as
+`host.Route`, are expanded, and a public alias for one route tuple marks a
+function that returns routes. A new plugin variant or SDK function with a
+context callback is covered without editing the lint. The rule tests load the
+real SDK and fail when an argument passes a context to a function in a shape the
+table cannot follow, such as a context that is not the first parameter or a
+callback nested in an `Option`. A read is a field access on a variable known to
+hold one of those contexts, a record pattern of one that names a capability
+field, or a reference to a `functions` or `session_functions` entry, called,
 captured, or passed as a value, under any module alias or imported unqualified.
-A lint has no types, so a variable holds a context when:
+A `session_functions` read may read the session its handle is bound to, so it is
+optional: it uses a declaration, but its absence is a finding only when the
+call's first argument is the `storage` field of a variable holding a context
+whose type has no `session` field. The table lists those contexts as
+`sessionless`, read from the context types. A lint has no types, so a variable
+holds a context when:
 
 - a function parameter, anonymous function parameter, `let`, or `use` binding
   annotates it with a context type, under any module alias or imported

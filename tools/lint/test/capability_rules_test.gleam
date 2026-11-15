@@ -50,8 +50,9 @@ pub fn main() {
       }
     })
   let table = capability_table.load(real)
-  let assert 13 = list.length(table.names)
-  let entries = list.append(table.fields, table.functions)
+  let assert 14 = list.length(table.names)
+  let entries =
+    list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =
     list.all(entries, fn(entry) { list.contains(table.names, entry.2) })
   let assert True =
@@ -64,6 +65,10 @@ pub fn main() {
       "sessions",
       "Sessions",
     ))
+
+  // The host binds no session to the handle of a context without one.
+  let assert True = list.contains(table.sessionless, "extension.Daemon")
+  let assert False = list.contains(table.sessionless, "host.Context")
 
   // Every context `fields` names resolves to the type that defines it.
   let assert True =
@@ -164,6 +169,44 @@ pub fn main() {
     root,
     "alpha/sessions.gleam",
     "import albedo/harness/worktree\npub fn go(db) { worktree.list(db, [], \"\", None, True) }",
+    1,
+  )
+
+  // A history read may read the session its handle is bound to, which the
+  // lint cannot tell from a variable, so it needs no declaration; through
+  // the handle of a context with no session it reads another session.
+  check(
+    root,
+    "alpha/history.gleam",
+    host
+      <> "import albedo/harness/sdk/history\npub fn go(context: host.Context, id) { history.get(context.storage, id) }",
+    0,
+  )
+  check(
+    root,
+    "alpha/history.gleam",
+    sdk
+      <> "import albedo/harness/sdk/history\npub fn go(daemon: extension.Daemon, id) { history.get(daemon.storage, id) }",
+    1,
+  )
+  // A history read still uses a History declaration.
+  check(
+    root,
+    "alpha/history.gleam",
+    sdk
+      <> declare
+      <> "import albedo/harness/sdk/tool\npub const uses = [capability.History]\npub fn go(db, id) { tool.transcript_read(db, id, 0, None, 0, 10) }\n"
+      <> build("alpha", "alpha", "", "uses:"),
+    0,
+  )
+  // Searching every session needs Sessions and History.
+  check(
+    root,
+    "alpha/history.gleam",
+    sdk
+      <> declare
+      <> "import albedo/harness/sdk/search\npub const uses = [capability.Sessions]\npub fn go(db) { search.fold(db, search.Beyond(\"\", \"\"), \"x\", 0, fn(_, _) { True }, fn(a, _) { a }) }\n"
+      <> build("alpha", "alpha", "", "uses:"),
     1,
   )
 

@@ -1007,8 +1007,9 @@ fn member_status(
 /// The host capabilities this extension uses: it spawns and controls sessions,
 /// posts and reads their mail, gives children worktrees, and reaches sessions
 /// that moved to another daemon. It lists every session and a session's
-/// children.
+/// children, and reads and searches other sessions' messages.
 pub const uses = [
+  capability.History,
   capability.Inbox,
   capability.Mail,
   capability.Providers,
