@@ -107,12 +107,13 @@ hold every image in memory at once and base64 images barely shrink. See
 `encode_body` in the
 [streaming transport](../src/albedo/openai_api/albedo_openai_transport.erl).
 
-Keep socket ownership and process cleanup in the
-[native adapter](../src/albedo/openai_api/albedo_connect.erl), and connection
-selection policy in the coordinator. Attempts must not send HTTP requests. Only
-the selected connection reaches the existing request guard and HTTP writer.
-Preserve certificate and hostname verification, pool ownership, and the rule
-that guarded requests never replay implicitly when changing this path.
+The coordinator owns the attempt processes, their cleanup, socket handoff, and
+connection selection policy. Keep only the socket and TLS calls in the
+[native adapter](../src/albedo/openai_api/albedo_connect.erl). Attempts must not
+send HTTP requests. Only the selected connection reaches the existing request
+guard and HTTP writer. Preserve certificate and hostname verification, pool
+ownership, and the rule that guarded requests never replay implicitly when
+changing this path.
 
 ## Antigravity metadata
 

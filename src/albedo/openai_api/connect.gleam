@@ -1,8 +1,19 @@
-//// Select a usable connection under one establishment deadline. Socket and
-//// process ownership stay in the native adapter; HTTP bytes are sent only by
-//// the transport after this function returns.
+//// Select a usable connection under one establishment deadline. HTTP bytes
+//// are sent only by the transport after this function returns.
+////
+//// A coordinator process starts one attempt process per address family and
+//// adopts the first socket that finishes connecting, and for HTTPS
+//// certificate verification. Only the coordinator receives attempt
+//// messages, so an attempt that finishes late cannot reach the caller. A
+//// guardian process ends the coordinator when the caller dies, including
+//// while it is inside a socket ownership operation. The socket and TLS calls
+//// themselves are in `albedo_connect.erl`.
 
 import albedo/clock
+import albedo/harness/sdk/protect
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/list
 
 pub type Transport {
@@ -25,29 +36,84 @@ pub type SocketOptions
 
 pub type Reason
 
-pub type Context
-
-pub type Attempt
-
 pub type Error {
   DeadlineExpired
   ConnectionFailed(reason: Reason)
 }
 
+// The atoms name the phase the native dial reports a failure in.
 type Phase {
   Connecting
   VerifyingTls
   Transferring
 }
 
+type Failure {
+  Failure(family: Family, phase: Phase, reason: Reason)
+}
+
+type Attempt {
+  Attempt(
+    pid: Pid,
+    monitor: Monitor,
+    family: Family,
+    transfers: Subject(Result(Nil, Reason)),
+  )
+}
+
+// What attempts tell the coordinator.
+type Report {
+  Ready(pid: Pid, socket: Socket, adopt: Subject(Nil))
+  Failed(pid: Pid, phase: Phase, reason: Reason)
+}
+
 type Event {
-  Ready(attempt: Attempt, socket: Socket)
-  Failed(attempt: Attempt, phase: Phase, reason: Reason)
+  Reported(Report)
+  AttemptDown(pid: Pid, monitor: Monitor, reason: Dynamic)
+  Ignored
   WaitExpired
 }
 
-type Failure {
-  Failure(family: Family, phase: Phase, reason: Reason)
+// The attempts that have not stopped yet, every attempt started, the ones
+// that already reported a failure, and the sockets the coordinator owns.
+type Coordinator {
+  Coordinator(
+    caller: Pid,
+    publishing: Subject(Socket),
+    reports: Subject(Report),
+    attempts: List(Attempt),
+    started: List(Attempt),
+    reported: List(Pid),
+    sockets: List(Socket),
+  )
+}
+
+type Outcome {
+  Finished(result: Result(Socket, Error), acknowledge: Subject(Nil))
+  Publishing(socket: Socket)
+  CoordinatorDown(reason: Dynamic)
+}
+
+// `{connector_exit, Reason}` and `{attempt_exit, Reason}`, as connection
+// failure reasons.
+type Exit {
+  ConnectorExit(reason: Dynamic)
+  AttemptExit(reason: Dynamic)
+}
+
+// Reasons this module tests for.
+type Known {
+  Timeout
+  Nxdomain
+  Eafnosupport
+  Enetunreach
+  Eaddrnotavail
+  Einval
+}
+
+type SpawnOption {
+  Link
+  Monitor
 }
 
 /// A fresh connection's budget covers DNS, TCP, TLS, and socket handoff. Cleanup
@@ -59,85 +125,124 @@ pub fn connect(
   timeout_ms: Int,
 ) -> Result(Socket, Error) {
   let deadline_ms = clock.monotonic_ms() + timeout_ms
-  with_coordinator(fn(context) {
+  with_coordinator(fn(coordinator) {
     let attempts =
       families(endpoint.host)
-      |> list.map(fn(family) {
-        #(
-          family,
-          start(context, endpoint, family, options, tls_options, deadline_ms),
-        )
-      })
-    let result = choose(context, attempts, [], deadline_ms)
-    cleanup(context)
+      |> list.map(start(
+        coordinator,
+        endpoint,
+        _,
+        options,
+        tls_options,
+        deadline_ms,
+      ))
+    let coordinator = Coordinator(..coordinator, attempts:, started: attempts)
+    let #(result, coordinator) = choose(coordinator, attempts, [], deadline_ms)
+    let coordinator = cleanup(coordinator)
     case result {
       Ok(socket) ->
-        case publish(context, socket, deadline_ms) {
-          Ok(socket) -> Ok(socket)
-          Error(reason) -> Error(connection_error(reason))
+        case publish(coordinator, socket, deadline_ms) {
+          #(Ok(socket), coordinator) -> #(Ok(socket), coordinator)
+          #(Error(reason), coordinator) -> #(
+            Error(connection_error(reason)),
+            coordinator,
+          )
         }
-      Error(error) -> Error(error)
+      Error(error) -> #(Error(error), coordinator)
     }
   })
 }
 
+// `pending` holds the attempts that have not failed yet. The coordinator's
+// own list keeps every attempt until its monitor reports that it stopped.
 fn choose(
-  context: Context,
-  pending: List(#(Family, Attempt)),
+  coordinator: Coordinator,
+  pending: List(Attempt),
   failures: List(Failure),
   deadline_ms: Int,
-) -> Result(Socket, Error) {
-  let remaining_ms = deadline_ms - clock.monotonic_ms()
-  case remaining_ms <= 0, pending {
-    True, _ -> Error(DeadlineExpired)
-    False, [] -> Error(choose_error(list.reverse(failures)))
-    False, _ ->
-      case receive_event(context, remaining_ms) {
-        Ready(attempt, socket) ->
-          case adopt(context, attempt, socket, deadline_ms) {
-            Ok(socket) -> Ok(socket)
-            Error(reason) ->
+) -> #(Result(Socket, Error), Coordinator) {
+  case remaining(deadline_ms), pending {
+    0, _ -> #(Error(DeadlineExpired), coordinator)
+    _, [] -> #(Error(choose_error(list.reverse(failures))), coordinator)
+    _, _ ->
+      case receive_event(coordinator, deadline_ms) {
+        #(Reported(Ready(pid, socket, adopt_subject)), coordinator) ->
+          case find(coordinator.attempts, pid) {
+            Ok(attempt) ->
+              case
+                adopt(coordinator, attempt, adopt_subject, socket, deadline_ms)
+              {
+                #(Ok(socket), coordinator) -> #(Ok(socket), coordinator)
+                #(Error(reason), coordinator) ->
+                  failed(
+                    coordinator,
+                    pending,
+                    failures,
+                    attempt,
+                    Transferring,
+                    reason,
+                    deadline_ms,
+                  )
+              }
+            Error(Nil) -> choose(coordinator, pending, failures, deadline_ms)
+          }
+        #(Reported(Failed(pid, phase, reason)), coordinator) ->
+          case find(coordinator.attempts, pid) {
+            Ok(attempt) ->
               failed(
-                context,
+                coordinator,
                 pending,
                 failures,
                 attempt,
-                Transferring,
+                phase,
                 reason,
                 deadline_ms,
               )
+            Error(Nil) -> choose(coordinator, pending, failures, deadline_ms)
           }
-        Failed(attempt, phase, reason) ->
-          failed(
-            context,
-            pending,
-            failures,
-            attempt,
-            phase,
-            reason,
-            deadline_ms,
-          )
-        WaitExpired -> Error(DeadlineExpired)
+        #(AttemptDown(pid, monitor, reason), coordinator) -> {
+          let attempt =
+            list.find(coordinator.attempts, fn(attempt) {
+              attempt.pid == pid && attempt.monitor == monitor
+            })
+          let coordinator = forget(coordinator, pid)
+          case attempt, list.contains(coordinator.reported, pid) {
+            Ok(attempt), False ->
+              failed(
+                coordinator,
+                pending,
+                failures,
+                attempt,
+                Connecting,
+                coerce(AttemptExit(reason)),
+                deadline_ms,
+              )
+            _, _ -> choose(coordinator, pending, failures, deadline_ms)
+          }
+        }
+        #(Ignored, coordinator) ->
+          choose(coordinator, pending, failures, deadline_ms)
+        #(WaitExpired, coordinator) -> #(Error(DeadlineExpired), coordinator)
       }
   }
 }
 
 fn failed(
-  context: Context,
-  pending: List(#(Family, Attempt)),
+  coordinator: Coordinator,
+  pending: List(Attempt),
   failures: List(Failure),
   attempt: Attempt,
   phase: Phase,
   reason: Reason,
   deadline_ms: Int,
-) -> Result(Socket, Error) {
-  let failures = case list.find(pending, fn(entry) { entry.1 == attempt }) {
-    Ok(#(family, _)) -> [Failure(family, phase, reason), ..failures]
-    Error(_) -> failures
+) -> #(Result(Socket, Error), Coordinator) {
+  let failures = case list.contains(pending, attempt) {
+    True -> [Failure(attempt.family, phase, reason), ..failures]
+    False -> failures
   }
   choose(
-    context,
-    list.filter(pending, fn(entry) { entry.1 != attempt }),
+    coordinator,
+    list.filter(pending, fn(entry) { entry != attempt }),
     failures,
     deadline_ms,
   )
@@ -175,53 +280,345 @@ fn choose_connection_error(failures: List(Failure)) -> Error {
 }
 
 fn connection_error(reason: Reason) -> Error {
-  case is_timeout(reason) {
+  case reason == coerce(Timeout) {
     True -> DeadlineExpired
     False -> ConnectionFailed(reason)
   }
 }
 
-@external(erlang, "albedo_connect", "with_coordinator")
+fn is_missing_family(reason: Reason) -> Bool {
+  list.contains(
+    [Nxdomain, Eafnosupport, Enetunreach, Eaddrnotavail, Einval],
+    coerce(reason),
+  )
+}
+
+// An IP literal uses only its own family; a hostname tries both.
+fn families(host: String) -> List(Family) {
+  case parse_address(charlist.from_string(host)) {
+    Ok(address) ->
+      case tuple_size(address) {
+        4 -> [Ipv4]
+        _ -> [Ipv6]
+      }
+    Error(_) -> [Ipv4, Ipv6]
+  }
+}
+
+// Runs `run` in a coordinator process and returns its result in the caller.
+// The coordinator announces a socket before handing it over, so the caller
+// can close it even when the coordinator dies before reporting its result.
 fn with_coordinator(
-  run: fn(Context) -> Result(Socket, Error),
-) -> Result(Socket, Error)
+  run: fn(Coordinator) -> #(Result(Socket, Error), Coordinator),
+) -> Result(Socket, Error) {
+  let caller = process.self()
+  let outcomes = process.new_subject()
+  let publishing = process.new_subject()
+  let #(pid, monitor) =
+    spawn_monitor(fn() { coordinate(caller, outcomes, publishing, run) })
+  process.spawn_unlinked(fn() { guard(caller, pid) })
+  let selector =
+    process.new_selector()
+    |> process.select(outcomes)
+    |> process.select_map(publishing, Publishing)
+    |> process.select_specific_monitor(monitor, fn(down) {
+      CoordinatorDown(exit_reason(down))
+    })
+  await_result(selector, monitor, Error(Nil))
+}
 
-@external(erlang, "albedo_connect", "families")
-fn families(host: String) -> List(Family)
+fn coordinate(
+  caller: Pid,
+  outcomes: Subject(Outcome),
+  publishing: Subject(Socket),
+  run: fn(Coordinator) -> #(Result(Socket, Error), Coordinator),
+) -> Nil {
+  process.trap_exits(True)
+  let coordinator =
+    Coordinator(
+      caller:,
+      publishing:,
+      reports: process.new_subject(),
+      attempts: [],
+      started: [],
+      reported: [],
+      sockets: [],
+    )
+  case protect.attempt(fn() { run(coordinator) }) {
+    Ok(#(result, coordinator)) -> {
+      close_retained(cleanup(coordinator))
+      let acknowledge = process.new_subject()
+      process.send(outcomes, Finished(result, acknowledge))
+      process.receive_forever(acknowledge)
+    }
+    // Every attempt is linked to the coordinator, so the attempts end with
+    // it. Retained sockets close with their owner.
+    Error(crash) -> panic as crash
+  }
+}
 
-@external(erlang, "albedo_connect", "start")
+fn await_result(
+  selector: process.Selector(Outcome),
+  monitor: Monitor,
+  published: Result(Socket, Nil),
+) -> Result(Socket, Error) {
+  case process.selector_receive_forever(selector) {
+    Publishing(socket) -> await_result(selector, monitor, Ok(socket))
+    Finished(result, acknowledge) -> {
+      process.send(acknowledge, Nil)
+      let _ =
+        process.new_selector()
+        |> process.select_specific_monitor(monitor, fn(_) { Nil })
+        |> process.selector_receive_forever
+      case result, published {
+        Error(_), Ok(socket) -> close_socket(socket)
+        _, _ -> Nil
+      }
+      result
+    }
+    CoordinatorDown(reason) -> {
+      case published {
+        Ok(socket) -> close_socket(socket)
+        Error(Nil) -> Nil
+      }
+      Error(ConnectionFailed(coerce(ConnectorExit(reason))))
+    }
+  }
+}
+
+fn guard(caller: Pid, coordinator: Pid) -> Nil {
+  let caller_monitor = process.monitor(caller)
+  let coordinator_monitor = process.monitor(coordinator)
+  let caller_died =
+    process.new_selector()
+    |> process.select_specific_monitor(caller_monitor, fn(_) { True })
+    |> process.select_specific_monitor(coordinator_monitor, fn(_) { False })
+    |> process.selector_receive_forever
+  case caller_died {
+    True -> process.kill(coordinator)
+    False -> Nil
+  }
+}
+
 fn start(
-  context: Context,
+  coordinator: Coordinator,
   endpoint: Endpoint,
   family: Family,
   options: SocketOptions,
   tls_options: SocketOptions,
   deadline_ms: Int,
-) -> Attempt
+) -> Attempt {
+  let owner = process.self()
+  let reports = coordinator.reports
+  let transfers = process.new_subject()
+  let #(pid, monitor) =
+    spawn_opt(
+      fn() {
+        let self = process.self()
+        case dial(endpoint, family, options, tls_options, deadline_ms) {
+          Ok(socket) -> {
+            let adopt = process.new_subject()
+            process.send(reports, Ready(self, socket, adopt))
+            process.receive_forever(adopt)
+            let transfer = controlling_process(socket, owner)
+            process.send(transfers, transfer)
+            case transfer {
+              Ok(Nil) -> Nil
+              Error(_) -> close_socket(socket)
+            }
+          }
+          Error(#(phase, reason)) ->
+            process.send(reports, Failed(self, phase, reason))
+        }
+      },
+      [Link, Monitor],
+    )
+  Attempt(pid:, monitor:, family:, transfers:)
+}
 
-@external(erlang, "albedo_connect", "receive_event")
-fn receive_event(context: Context, remaining_ms: Int) -> Event
+fn receive_event(
+  coordinator: Coordinator,
+  deadline_ms: Int,
+) -> #(Event, Coordinator) {
+  let event =
+    process.new_selector()
+    |> process.select_map(coordinator.reports, Reported)
+    |> process.select_monitors(fn(down) {
+      case down {
+        process.ProcessDown(monitor, pid, _) ->
+          AttemptDown(pid, monitor, exit_reason(down))
+        process.PortDown(..) -> Ignored
+      }
+    })
+    |> process.select_trapped_exits(fn(_) { Ignored })
+    |> process.selector_receive(remaining(deadline_ms))
+  case event {
+    Ok(Reported(Failed(pid, ..)) as event) -> #(
+      event,
+      Coordinator(..coordinator, reported: [pid, ..coordinator.reported]),
+    )
+    Ok(event) -> #(event, coordinator)
+    Error(Nil) -> #(WaitExpired, coordinator)
+  }
+}
 
-@external(erlang, "albedo_connect", "adopt")
 fn adopt(
-  context: Context,
+  coordinator: Coordinator,
   attempt: Attempt,
+  adopt_subject: Subject(Nil),
   socket: Socket,
   deadline_ms: Int,
-) -> Result(Socket, Reason)
+) -> #(Result(Socket, Reason), Coordinator) {
+  process.send(adopt_subject, Nil)
+  let transferred =
+    process.new_selector()
+    |> process.select_map(attempt.transfers, Ok)
+    |> process.select_specific_monitor(attempt.monitor, fn(down) {
+      Error(exit_reason(down))
+    })
+    |> process.selector_receive(remaining(deadline_ms))
+  case transferred {
+    Ok(Ok(Ok(Nil))) -> {
+      let coordinator =
+        Coordinator(..coordinator, sockets: [socket, ..coordinator.sockets])
+      case remaining(deadline_ms) {
+        0 -> #(Error(coerce(Timeout)), coordinator)
+        _ -> #(Ok(socket), coordinator)
+      }
+    }
+    Ok(Ok(Error(reason))) -> #(Error(reason), coordinator)
+    Ok(Error(reason)) -> #(
+      Error(coerce(AttemptExit(reason))),
+      forget(coordinator, attempt.pid),
+    )
+    Error(Nil) -> #(Error(coerce(Timeout)), coordinator)
+  }
+}
 
-@external(erlang, "albedo_connect", "cleanup")
-fn cleanup(context: Context) -> Nil
+// Kills every attempt still running and waits for each to stop. A monitor's
+// down message is an ordering barrier: every earlier message from that
+// attempt has arrived before it, so draining afterwards cannot miss a reply.
+fn cleanup(coordinator: Coordinator) -> Coordinator {
+  list.each(coordinator.attempts, fn(attempt) { process.kill(attempt.pid) })
+  list.each(coordinator.attempts, fn(attempt) {
+    process.new_selector()
+    |> process.select_specific_monitor(attempt.monitor, fn(_) { Nil })
+    |> process.selector_receive_forever
+  })
+  let drain =
+    list.fold(
+      coordinator.started,
+      process.new_selector()
+        |> process.select_map(coordinator.reports, fn(_) { Nil })
+        |> process.select_trapped_exits(fn(_) { Nil }),
+      fn(selector, attempt) {
+        process.select_map(selector, attempt.transfers, fn(_) { Nil })
+      },
+    )
+  drain_all(drain)
+  Coordinator(..coordinator, attempts: [])
+}
 
-@external(erlang, "albedo_connect", "publish")
+fn drain_all(selector: process.Selector(Nil)) -> Nil {
+  case process.selector_receive(selector, 0) {
+    Ok(Nil) -> drain_all(selector)
+    Error(Nil) -> Nil
+  }
+}
+
 fn publish(
-  context: Context,
+  coordinator: Coordinator,
   socket: Socket,
   deadline_ms: Int,
-) -> Result(Socket, Reason)
+) -> #(Result(Socket, Reason), Coordinator) {
+  case remaining(deadline_ms) {
+    0 -> #(Error(coerce(Timeout)), coordinator)
+    _ -> {
+      // Announce before transfer so the caller can close the socket even if
+      // the coordinator dies before publishing its terminal result.
+      process.send(coordinator.publishing, socket)
+      case controlling_process(socket, coordinator.caller) {
+        Ok(Nil) -> {
+          let coordinator =
+            Coordinator(
+              ..coordinator,
+              sockets: list.filter(coordinator.sockets, fn(kept) {
+                kept != socket
+              }),
+            )
+          case remaining(deadline_ms) {
+            0 -> {
+              close_socket(socket)
+              #(Error(coerce(Timeout)), coordinator)
+            }
+            _ -> #(Ok(socket), coordinator)
+          }
+        }
+        Error(reason) -> #(Error(reason), coordinator)
+      }
+    }
+  }
+}
 
-@external(erlang, "albedo_connect", "is_timeout")
-fn is_timeout(reason: Reason) -> Bool
+fn close_retained(coordinator: Coordinator) -> Nil {
+  list.each(coordinator.sockets, close_socket)
+}
 
-@external(erlang, "albedo_connect", "is_missing_family")
-fn is_missing_family(reason: Reason) -> Bool
+fn find(attempts: List(Attempt), pid: Pid) -> Result(Attempt, Nil) {
+  list.find(attempts, fn(attempt) { attempt.pid == pid })
+}
+
+fn forget(coordinator: Coordinator, pid: Pid) -> Coordinator {
+  Coordinator(
+    ..coordinator,
+    attempts: list.filter(coordinator.attempts, fn(attempt) {
+      attempt.pid != pid
+    }),
+  )
+}
+
+fn remaining(deadline_ms: Int) -> Int {
+  case deadline_ms - clock.monotonic_ms() {
+    left if left > 0 -> left
+    _ -> 0
+  }
+}
+
+// The raw exit reason, as Erlang reports it.
+fn exit_reason(down: process.Down) -> Dynamic {
+  case down.reason {
+    process.Normal -> coerce(process.Normal)
+    process.Killed -> coerce(process.Killed)
+    process.Abnormal(reason) -> reason
+  }
+}
+
+@external(erlang, "albedo_connect", "dial")
+fn dial(
+  endpoint: Endpoint,
+  family: Family,
+  options: SocketOptions,
+  tls_options: SocketOptions,
+  deadline_ms: Int,
+) -> Result(Socket, #(Phase, Reason))
+
+@external(erlang, "albedo_connect", "controlling_process")
+fn controlling_process(socket: Socket, owner: Pid) -> Result(Nil, Reason)
+
+@external(erlang, "albedo_connect", "close_socket")
+fn close_socket(socket: Socket) -> Nil
+
+@external(erlang, "inet", "parse_address")
+fn parse_address(host: Charlist) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "erlang", "tuple_size")
+fn tuple_size(tuple: Dynamic) -> Int
+
+@external(erlang, "erlang", "spawn_monitor")
+fn spawn_monitor(run: fn() -> Nil) -> #(Pid, Monitor)
+
+@external(erlang, "erlang", "spawn_opt")
+fn spawn_opt(run: fn() -> Nil, options: List(SpawnOption)) -> #(Pid, Monitor)
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
