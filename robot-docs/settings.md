@@ -9,11 +9,34 @@ session state.
 
 [`daemon/settings.gleam`](../src/albedo/daemon/settings.gleam) defines the
 groups `providers`, `mcp`, `extensions`, `extension_settings`, `capabilities`,
-`models`, and `ui`. Its `observe_group` and `patch_group` delegate to
-[`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl).
+`models`, and `ui`, and implements `observe_group` and `patch_group`. A patch
+holds the settings lock while it checks `If-Match`, builds a candidate of the
+saved documents, and validates it. It then publishes the changed documents with
+the group's next revision. A group's ETag covers its value and that revision.
 Conditional patches require `If-Match`. A missing precondition returns
-`428 precondition_required`. The `mcp` group checks servers through the
-installed `McpServersPlugin`. See [MCP](mcp.md#configure-servers).
+`428 precondition_required`, and a stale one returns `412 precondition_failed`.
+The `mcp` group checks servers through the installed `McpServersPlugin`. See
+[MCP](mcp.md#configure-servers).
+
+Saved documents and patches stay native JSON terms. Each patch value is checked
+where the candidate uses it, in a fixed order, so a patch with several faults
+reports the same one each time. Keep that order when changing a check. Failures
+fall into these classes:
+
+- `400 invalid_request` with `invalid settings candidate`: a malformed value, an
+  unknown field, a profile its owner rejects, or a crash in an MCP plugin
+  callback. Provider checks also answer `400` with `credential_conflict`,
+  `account_unknown`, `provider_unknown`, `account_ids must not be empty`, or
+  `two profiles cannot take one name`.
+- `409`: `invalid_default_profile`, `unknown_profile`, `profile_exists`,
+  `catalog_changed`, and `settings_capacity`.
+- `503 settings_unavailable` with the reason: a busy lock or a failed recovery.
+- `503 settings_unavailable` with `settings could not be published`: a saved
+  document that cannot be read, a saved section that is not an object, a patch
+  section such as `profiles` or `definitions` that is present but not an object,
+  a failed publication, or a failed MCP connection probe.
+- `503 mcp_unavailable`: an `mcp` patch that saves a server when no extension
+  checks MCP servers.
 
 ## Provider and extension settings
 

@@ -25,7 +25,7 @@ handle does not transfer domain ownership to the HTTP adapter.
 | Session configuration and workspace intent             | [`session_configuration.gleam`](../src/albedo/daemon/session_configuration.gleam)                                                                                                     | Desired state commits before runtime changes. A process that already stopped cannot be restored by rolling back a database write.                                                |
 | Session watch                                          | [Session actor](../src/albedo/daemon/session.gleam) and [`http_session_stream.gleam`](../src/albedo/daemon/http_session_stream.gleam)                                                 | A captured cursor belongs to one actor generation and its durable high-water mark.                                                                                               |
 | Collection watch                                       | [`bus.gleam`](../src/albedo/daemon/bus.gleam) and [`http_events.gleam`](../src/albedo/daemon/http_events.gleam)                                                                       | The bus bounds admission before subscriber mailboxes.                                                                                                                            |
-| Settings and credentials                               | [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) and [settings adapter](../src/albedo/daemon/albedo_settings_http.erl)                                          | The home lock coordinates participating readers and durable publication. Runtime application is separate.                                                                        |
+| Settings and credentials                               | [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) and [settings adapter](../src/albedo/daemon/settings.gleam)                                                    | The home lock coordinates participating readers and durable publication. Runtime application is separate.                                                                        |
 | Provider login                                         | [`oauth_flows.gleam`](../src/albedo/harness/sdk/oauth_flows.gleam)                                                                                                                    | Live listeners belong to the sign-in service, which the daemon passes to its handlers. Admission and terminal records are durable, but a restart does not recreate the listener. |
 | Prepared context                                       | [`context_snapshot.gleam`](../src/albedo/daemon/context_snapshot.gleam)                                                                                                               | Only the latest immutable prepared snapshot is retained. Observation does not prepare a request.                                                                                 |
 | Extension data                                         | [Owning extension](../robot-docs/extensions.md#boundaries-to-preserve)                                                                                                                | Each extension owns its validation, permissions, migrations, and deletion behavior.                                                                                              |
@@ -58,10 +58,9 @@ recovery sequence:
 
 1. Under the home lock, the owner recovers a prior committed replacement before
    reading or changing settings.
-2. The [settings adapter](../src/albedo/daemon/albedo_settings_http.erl) checks
-   `If-Match` and constructs the candidate while retaining unrelated sections.
-   It resolves secret-source conflicts and validates the candidate before
-   publication.
+2. The [settings adapter](../src/albedo/daemon/settings.gleam) checks `If-Match`
+   and constructs the candidate while retaining unrelated sections. It resolves
+   secret-source conflicts and validates the candidate before publication.
 3. The store encodes and validates destination documents. It writes their
    replacement bytes into the private `.settings-recovery` record, then syncs
    the home directory. This is the commit decision, before any destination

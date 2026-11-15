@@ -29,12 +29,11 @@ it is built.
 [`secrets.gleam`](../src/albedo/harness/extensions/mcp/secrets.gleam) reads a
 server's `creds.json` entry. It refuses a `creds.json` that is not a regular
 file, is larger than 1 MiB, or grants group or other permissions.
-[`albedo_settings_http`](../src/albedo/daemon/albedo_settings_http.erl) calls
-`validate` for each changed server and `check` when `validate_connection` is
-true. It calls `signed_out` when a patch sets `oauth` to null. These checks run
-while `mcp` is disabled. If no installed extension contributes the plugin, a
-patch that saves a server fails with `503 mcp_unavailable`. Removing a server
-still works.
+[`daemon/settings.gleam`](../src/albedo/daemon/settings.gleam) calls `validate`
+for each changed server and `check` when `validate_connection` is true. It calls
+`signed_out` when a patch sets `oauth` to null. These checks run while `mcp` is
+disabled. If no installed extension contributes the plugin, a patch that saves a
+server fails with `503 mcp_unavailable`. Removing a server still works.
 
 An HTTP server's OAuth sign-in comes from `sign_in.resolve`. Its `keep` callback
 writes the credential into the server's `creds.json` entry and keeps the

@@ -113,7 +113,7 @@ albedo_protect
 albedo_python
 albedo_registry
 albedo_sdk_http_api
-albedo_settings_http
+albedo@daemon@settings
 albedo_settings_lock
 albedo_settings_store
 albedo_standby
