@@ -1607,7 +1607,7 @@ pub fn named(
 
 /// Every plugin payload `pick` accepts across these extensions, in registry
 /// order, with the owning extension's name.
-pub fn plugin_values(
+fn plugin_values(
   installed: List(Extension),
   pick: fn(String, Plugin) -> Result(a, Nil),
 ) -> List(a) {
