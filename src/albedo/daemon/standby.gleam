@@ -1,8 +1,13 @@
-//// Standby policy: whether a CLI's handover request fits the started VM,
+//// Standby policy: the sealed build it serves, its advertisement record,
+//// the code it loads, whether a CLI's handover request fits the started VM,
 //// the environment the daemon then runs with, the idle timeout, and the
-//// flush marks in the relayed output. albedo_standby.erl owns the socket,
-//// the descriptor ports, the relay process and the halts.
+//// flush marks in the relayed output. albedo_standby.erl owns the order of
+//// those steps, the socket, the descriptor ports, the relay process and the
+//// halts.
 
+import albedo/clock
+import albedo/daemon/build_identity
+import albedo/daemon/port_program
 import albedo/harness/sdk/getenv
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -10,13 +15,147 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/port.{type Port}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
 const default_idle_seconds = 600
+
+/// The digest of this build, when the builder sealed it and the seal matches
+/// the tree. A standby serves only a sealed build.
+pub fn sealed_digest() -> Result(String, Nil) {
+  use app_dir <- result.try(build_identity.app_dir())
+  use sealed <- result.try(build_identity.read_seal(app_dir))
+  case build_identity.build_digest() == sealed {
+    True -> Ok(sealed)
+    False -> Error(Nil)
+  }
+}
+
+/// Only this user reaches the socket. The CLI made `base` 0700, and the
+/// standby checks it still is, owned by whoever owns `probe`, a file it
+/// wrote.
+pub fn owned(base: String, probe: String) -> Bool {
+  case read_link_info(base), read_file_info(probe) {
+    Ok(directory), Ok(file) ->
+      field(directory, 2) == atom.to_dynamic(atom.create("directory"))
+      && field(directory, 12) == field(file, 12)
+      && case decode.run(field(directory, 7), decode.int) {
+        Ok(mode) -> int.bitwise_and(mode, 0o077) == 0
+        Error(_) -> False
+      }
+    _, _ -> False
+  }
+}
+
+fn field(info: Dynamic, index: Int) -> Dynamic {
+  decode.run(info, decode.at([index], decode.dynamic))
+  |> result.unwrap(to_dynamic(Nil))
+}
+
+/// Whether another live standby already advertises this build in `record`.
+pub fn live_record(record: String) -> Bool {
+  case record_pid(record) {
+    Ok(pid) -> alive(pid)
+    Error(Nil) -> False
+  }
+}
+
+/// The `pid` an advertisement record names.
+pub fn record_pid(record: String) -> Result(Int, Nil) {
+  use bytes <- result.try(read_file(record) |> result.replace_error(Nil))
+  use text <- result.try(bit_array.to_string(bytes))
+  json.parse(text, decode.at(["pid"], decode.int))
+  |> result.replace_error(Nil)
+}
+
+fn alive(pid: Int) -> Bool {
+  let port =
+    port_program.open("/bin/sh", [
+      port_program.Args(["-c", "kill -0 " <> int.to_string(pid)]),
+      port_program.ExitStatus,
+      port_program.Hide,
+      port_program.StderrToStdout,
+    ])
+  await_status(port, clock.monotonic_ms() + 5000)
+}
+
+fn await_status(port: Port, deadline: Int) -> Bool {
+  case port_program.next(port, int.max(0, deadline - clock.monotonic_ms())) {
+    Ok(port_program.Exited(status)) -> status == 0
+    Ok(_) -> await_status(port, deadline)
+    Error(Nil) -> False
+  }
+}
+
+/// Advertise this standby: its pid, build and socket, written beside
+/// `record` and renamed into place.
+pub fn write_record(
+  record: String,
+  socket: String,
+  digest: String,
+  pid: String,
+) -> Result(Nil, Nil) {
+  let assert Ok(os_pid) = int.parse(pid) as "os pid is not a number"
+  let body =
+    json.object([
+      #("pid", json.int(os_pid)),
+      #("digest", json.string(digest)),
+      #("socket", json.string(socket)),
+    ])
+    |> json.to_string
+  let temporary = record <> "." <> pid
+  let assert True = write_file(temporary, body) == ok() as "record not written"
+  case rename(temporary, record) == ok() {
+    True -> Ok(Nil)
+    False -> Error(Nil)
+  }
+}
+
+/// Load the modules a ready daemon has loaded and those its post-ready warm
+/// loads, both recorded by test/manual/record_boot_modules.py, so the daemon
+/// that follows loads almost nothing before ready and ends up with the code a
+/// cold one has. Loading runs no module code that could capture the
+/// environment. Loading everything at once keeps about 30 MB more of the
+/// loader's peak, and batches of eight take as long.
+pub fn load_code() -> Nil {
+  ["ready-modules.txt", "boot-modules.txt"]
+  |> list.flat_map(manifest)
+  |> list.unique
+  |> list.sort(fn(left, right) {
+    string.compare(atom.to_string(left), atom.to_string(right))
+  })
+  |> load_batches
+}
+
+fn load_batches(modules: List(Atom)) -> Nil {
+  case modules {
+    [] -> Nil
+    _ -> {
+      let #(batch, rest) = list.split(modules, 8)
+      let _ = ensure_modules_loaded(batch)
+      load_batches(rest)
+    }
+  }
+}
+
+fn manifest(name: String) -> List(Atom) {
+  case read_manifest(priv_join(priv_dir(), charlist.from_string(name))) {
+    Ok(bytes) ->
+      split_lines(bytes, <<"\n">>, [atom.create("global")])
+      |> list.filter(fn(line) { line != <<>> })
+      |> list.map(binary_to_atom)
+    Error(_) -> []
+  }
+}
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
 
 /// How long a standby waits for a CLI, from `ALBEDO_STANDBY_IDLE` seconds.
 pub fn idle_ms() -> Int {
@@ -276,3 +415,40 @@ fn init_argument(name: Atom) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic
+
+@external(erlang, "file", "read_link_info")
+fn read_link_info(path: String) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "file", "read_file_info")
+fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Dynamic)
+
+@external(erlang, "file", "read_file")
+fn read_manifest(path: Charlist) -> Result(BitArray, Dynamic)
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, text: String) -> Dynamic
+
+@external(erlang, "file", "rename")
+fn rename(from: String, to: String) -> Dynamic
+
+@external(erlang, "albedo_priv", "dir")
+fn priv_dir() -> Charlist
+
+@external(erlang, "filename", "join")
+fn priv_join(directory: Charlist, name: Charlist) -> Charlist
+
+@external(erlang, "binary", "split")
+fn split_lines(
+  bytes: BitArray,
+  pattern: BitArray,
+  options: List(Atom),
+) -> List(BitArray)
+
+@external(erlang, "erlang", "binary_to_atom")
+fn binary_to_atom(name: BitArray) -> Atom
+
+@external(erlang, "code", "ensure_modules_loaded")
+fn ensure_modules_loaded(modules: List(Atom)) -> Dynamic

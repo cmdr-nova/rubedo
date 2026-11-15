@@ -2,11 +2,14 @@
 %% for a CLI to hand it a home. It holds nothing that depends on HOME or
 %% ALBEDO_HOME, opens no storage, binds no port and writes no daemon.json.
 %% After the handover it returns and the caller runs the ordinary daemon main.
-%% See robot-docs/runtime.md, "standby".
+%%
+%% standby.gleam owns the checks, the record, the code load, the environment
+%% merge and the flush marks. This module keeps the sequence of steps and what
+%% it is bound to: the unix socket handover, whose request carries a
+%% descriptor in SCM_RIGHTS, the fd ports and the registered relay process
+%% they are connected to with port_connect, and the halts.
 -module(albedo_standby).
 -export([wait/0, flush/0, exiting/1]).
-
--include_lib("kernel/include/file.hrl").
 
 -define(TOKEN_BYTES, 32).
 -define(HANDOVER_MS, 5000).
@@ -21,9 +24,9 @@ wait() ->
 
 serve(Base) ->
     Digest =
-        case sealed_digest() of
+        case 'albedo@daemon@standby':sealed_digest() of
             {ok, Sealed} -> Sealed;
-            error -> erlang:halt(0)
+            {error, nil} -> erlang:halt(0)
         end,
     Pid = list_to_binary(os:getpid()),
     Key = binary:part(Digest, 0, 16),
@@ -38,12 +41,14 @@ serve(Base) ->
     Started = os:getenv(),
     Launched = launch_environment(),
     Watcher = watch_parent(os:getenv("ALBEDO_PARENT_PID")),
-    owned(Base) orelse leave(),
-    live_record(maps:get(record, Paths)) andalso leave(),
+    'albedo@daemon@standby':owned(Base, maps:get(log, Paths)) orelse leave(),
+    'albedo@daemon@standby':live_record(maps:get(record, Paths)) andalso leave(),
     %% Advertised before loading, so a CLI arriving meanwhile starts no other;
     %% it finds no socket yet and boots cold.
-    ok = write_record(Paths, Digest, Pid),
-    load_code(),
+    {ok, nil} = 'albedo@daemon@standby':write_record(
+        maps:get(record, Paths), maps:get(socket, Paths), Digest, Pid
+    ),
+    'albedo@daemon@standby':load_code(),
     [erlang:garbage_collect(P) || P <- erlang:processes()],
     Listener = listen(maps:get(socket, Paths)),
     case socket:accept(Listener, 'albedo@daemon@standby':idle_ms()) of
@@ -55,91 +60,12 @@ serve(Base) ->
             leave()
     end.
 
-sealed_digest() ->
-    case code:lib_dir(albedo) of
-        {error, _} ->
-            error;
-        AppDir ->
-            case file:read_file(filename:join(AppDir, <<".build-digest">>), [raw]) of
-                {ok, <<Digest:64/binary, $\n>>} ->
-                    case 'albedo@daemon@build_identity':build_digest() of
-                        Digest -> {ok, Digest};
-                        _ -> error
-                    end;
-                _ ->
-                    error
-            end
-    end.
-
 %% The environment the CLI started this standby with, before the launcher
 %% scripts changed it.
 launch_environment() ->
     case os:getenv("ALBEDO_STANDBY_ENV") of
         false -> leave();
         Encoded -> json:decode(unicode:characters_to_binary(Encoded))
-    end.
-
-%% Only this user reaches the socket: the CLI made the directory 0700, and the
-%% standby checks it still is, owned by whoever owns the files it writes.
-owned(Base) ->
-    Probe = maps:get(log, persistent_term:get({?MODULE, paths})),
-    case {file:read_link_info(Base), file:read_file_info(Probe)} of
-        {{ok, #file_info{type = directory, mode = Mode, uid = Uid}}, {ok, #file_info{uid = Uid}}} ->
-            Mode band 8#077 =:= 0;
-        _ ->
-            false
-    end.
-
-%% Another live standby already advertises this build.
-live_record(Record) ->
-    case file:read_file(Record, [raw]) of
-        {ok, Bytes} ->
-            try json:decode(Bytes) of
-                #{<<"pid">> := Other} when is_integer(Other) -> alive(Other);
-                _ -> false
-            catch
-                _:_ -> false
-            end;
-        _ ->
-            false
-    end.
-
-alive(Pid) ->
-    Port = open_port(
-        {spawn_executable, "/bin/sh"},
-        [{args, ["-c", "kill -0 " ++ integer_to_list(Pid)]}, exit_status, hide, stderr_to_stdout]
-    ),
-    receive
-        {Port, {exit_status, Status}} -> Status =:= 0
-    after 5000 -> false
-    end.
-
-%% The modules a ready daemon has loaded and those its post-ready warm loads
-%% (both recorded by test/manual/record_boot_modules.py), so the daemon that
-%% follows loads almost nothing before ready and ends up with the code a cold
-%% one has. Loading runs no module code that could capture the environment.
-load_code() ->
-    Modules = lists:append([manifest(Name) || Name <- ["ready-modules.txt", "boot-modules.txt"]]),
-    load_batches(lists:usort(Modules)).
-
-%% Loading everything at once keeps ~30 MB more of the loader's peak; batches
-%% of eight take as long.
-load_batches([]) ->
-    ok;
-load_batches(Modules) ->
-    {Batch, Rest} = lists:split(min(8, length(Modules)), Modules),
-    _ = code:ensure_modules_loaded(Batch),
-    load_batches(Rest).
-
-manifest(Name) ->
-    case file:read_file(filename:join(albedo_priv:dir(), Name)) of
-        {ok, Bytes} ->
-            [
-                binary_to_atom(Module)
-             || Module <- binary:split(Bytes, <<"\n">>, [global]), Module =/= <<>>
-            ];
-        _ ->
-            []
     end.
 
 listen(Path) ->
@@ -149,30 +75,14 @@ listen(Path) ->
     ok = socket:listen(Socket, 4),
     Socket.
 
-write_record(Paths, Digest, Pid) ->
-    Record = maps:get(record, Paths),
-    Temp = <<Record/binary, ".", Pid/binary>>,
-    Body = json:encode(#{
-        pid => binary_to_integer(Pid), digest => Digest, socket => maps:get(socket, Paths)
-    }),
-    ok = file:write_file(Temp, Body, [raw]),
-    file:rename(Temp, Record).
-
 %% The socket and the record go once a CLI connects, so no second CLI can
 %% take this standby; the record stays when a newer standby replaced it.
 forget(#{record := Record, socket := Socket}) ->
     _ = file:delete(Socket),
     Own = list_to_integer(os:getpid()),
-    case file:read_file(Record, [raw]) of
-        {ok, Bytes} ->
-            try json:decode(Bytes) of
-                #{<<"pid">> := Own} -> _ = file:delete(Record);
-                _ -> ok
-            catch
-                _:_ -> ok
-            end;
-        _ ->
-            ok
+    case 'albedo@daemon@standby':record_pid(Record) of
+        {ok, Own} -> _ = file:delete(Record);
+        _ -> ok
     end,
     ok.
 
