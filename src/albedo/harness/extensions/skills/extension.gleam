@@ -74,7 +74,7 @@ fn prepare(
   use preferences <- result.try(
     capabilities.load(settings.home(), case discovered.skills {
       [] -> None
-      _ -> Some(#(storage.ledger(handle), session))
+      _ -> Some(#(handle, session))
     }),
   )
   use names <- result.try(

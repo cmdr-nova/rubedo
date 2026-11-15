@@ -9,7 +9,7 @@ import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/term_codec
 import albedo/harness/shipped
 import gleam/bit_array
@@ -261,7 +261,7 @@ pub fn home() -> String {
 pub fn load_selected(
   workspace: String,
   home: String,
-  scope: #(store.Store, String),
+  scope: #(storage.Storage, String),
 ) -> Result(#(String, List(String)), String) {
   let #(project, skipped) = project(workspace)
   use files <- result.try(discover_instructions(project, home))

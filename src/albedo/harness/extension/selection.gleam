@@ -10,6 +10,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dict
 import gleam/dynamic/decode
@@ -225,7 +226,7 @@ pub fn propose(
     extension.named(installed, name)
     |> result.replace_error("unknown extension: " <> name),
   )
-  use current <- result.try(overrides(ledger, session))
+  use current <- result.try(overrides(storage.host(ledger), session))
   let defaults = resolved_defaults(installed, default_enabled)
   use _ <- result.try(case change {
     SetSession(name, False) ->
@@ -533,7 +534,7 @@ pub fn summaries(
   session: String,
   composed: Option(composition.Composition),
 ) -> Result(List(extension.Summary), String) {
-  use chosen <- result.try(overrides(ledger, session))
+  use chosen <- result.try(overrides(storage.host(ledger), session))
   let defaults = resolved_defaults(installed, default_enabled)
   let selected = select(installed, defaults, chosen)
   use _ <- result.try(validate_selection(selected))
@@ -638,7 +639,7 @@ pub fn enabled(
   default_enabled: List(String),
   session: String,
 ) -> Result(List(extension.Extension), String) {
-  use overrides <- result.try(overrides(ledger, session))
+  use overrides <- result.try(overrides(storage.host(ledger), session))
   let selected =
     select(installed, resolved_defaults(installed, default_enabled), overrides)
   use _ <- result.try(validate_selection(selected))
@@ -646,10 +647,10 @@ pub fn enabled(
 }
 
 pub fn overrides(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
 ) -> Result(List(#(String, Bool)), String) {
-  store.read(
+  storage.read(
     ledger,
     "SELECT name,enabled FROM session_extensions WHERE session=?",
     [sqlight.text(session)],

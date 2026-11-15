@@ -78,9 +78,5 @@ fn rename_former(
     core.former_name,
     core.name,
   ))
-  harness_extension.rename_session_choices(
-    storage.ledger(handle),
-    core.former_name,
-    core.name,
-  )
+  harness_extension.rename_session_choices(handle, core.former_name, core.name)
 }

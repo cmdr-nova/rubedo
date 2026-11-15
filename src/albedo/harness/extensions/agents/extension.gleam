@@ -111,7 +111,7 @@ fn worktree_note(
   session: String,
   workspace: String,
 ) -> String {
-  case worktree.for_session(storage.ledger(db), session, workspace) {
+  case worktree.for_session(db, session, workspace) {
     Some(wt) ->
       " You are running in isolated "
       <> wt.kind
@@ -402,18 +402,12 @@ fn with_worktree(
   use wt <- result.try(case request {
     NoWorktree -> Ok(None)
     AutoWorktree ->
-      worktree.create_for_agent(
-        storage.ledger(db),
-        worktrees,
-        base,
-        name,
-        caller,
-      )
+      worktree.create_for_agent(db, worktrees, base, name, caller)
       |> result.map(Some)
     ExistingWorktree(id) ->
-      worktree.get(storage.ledger(db), worktrees, base, id)
+      worktree.get(db, worktrees, base, id)
       |> result.try(fn(wt) {
-        case worktree.running_occupant(storage.ledger(db), wt) {
+        case worktree.running_occupant(db, wt) {
           Some(occupant) ->
             Error(
               "worktree "
@@ -429,7 +423,7 @@ fn with_worktree(
   case start(option.map(wt, fn(w) { w.workspace }) |> option.unwrap(cwd)) {
     Ok(#(value, session)) -> {
       use _ <- result.try(case wt {
-        Some(w) -> worktree.attach_session(storage.ledger(db), w.id, session)
+        Some(w) -> worktree.attach_session(db, w.id, session)
         None -> Ok(Nil)
       })
       Ok(value)
@@ -441,14 +435,7 @@ fn with_worktree(
             True -> Nil
             False -> {
               let _ =
-                worktree.remove(
-                  storage.ledger(db),
-                  worktrees,
-                  followers,
-                  base,
-                  w.id,
-                  True,
-                )
+                worktree.remove(db, worktrees, followers, base, w.id, True)
               Nil
             }
           }
@@ -894,10 +881,7 @@ fn handle_fields(
     ),
     #(
       "worktree",
-      json.nullable(
-        worktree.for_session(storage.ledger(db), session, cwd),
-        worktree.to_json,
-      ),
+      json.nullable(worktree.for_session(db, session, cwd), worktree.to_json),
     ),
   ]
 }

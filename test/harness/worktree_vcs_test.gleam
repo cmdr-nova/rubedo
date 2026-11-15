@@ -73,7 +73,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
 
   let assert Ok(first) =
     worktree.create(
-      ledger,
+      storage.host(ledger),
       providers,
       sub,
       Some("one"),
@@ -97,7 +97,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
 
   let assert Ok(second) =
     worktree.create(
-      ledger,
+      storage.host(ledger),
       providers,
       first.workspace,
       Some("two"),
@@ -112,27 +112,51 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
   assert second.origin == worktree.join_path(repo, "sub")
   assert !string.starts_with(second.path, first.path <> "/")
 
-  let assert Ok(listed) = worktree.list(ledger, providers, repo, None, False)
+  let assert Ok(listed) =
+    worktree.list(storage.host(ledger), providers, repo, None, False)
   let names = list.map(listed, fn(wt) { wt.name })
   assert list.contains(names, "one")
   assert list.contains(names, "two")
 
-  let assert Ok(got) = worktree.get(ledger, providers, repo, "one")
+  let assert Ok(got) =
+    worktree.get(storage.host(ledger), providers, repo, "one")
   assert got.id == first.id
 
   run("touch", [worktree.join_path(first.workspace, "dirty")], first.path)
   let assert Error(_) =
-    worktree.remove(ledger, providers, followers(), repo, "one", False)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "one",
+      False,
+    )
   assert worktree.is_dir(first.path)
   let assert Ok(True) =
-    worktree.remove(ledger, providers, followers(), repo, "one", True)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "one",
+      True,
+    )
   assert !worktree.is_dir(first.path)
-  let assert Ok(after) = worktree.list(ledger, providers, repo, None, False)
+  let assert Ok(after) =
+    worktree.list(storage.host(ledger), providers, repo, None, False)
   let remaining = list.map(after, fn(wt) { wt.name })
   assert !list.contains(remaining, "one")
   assert list.contains(remaining, "two")
   let assert Ok(True) =
-    worktree.remove(ledger, providers, followers(), repo, "two", True)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "two",
+      True,
+    )
   assert !worktree.is_dir(second.path)
   Nil
 }
@@ -190,7 +214,7 @@ pub fn origin_keeps_the_symlinked_spelling_test() -> Nil {
   let ledger = new_ledger()
   let assert Ok(wt) =
     worktree.create(
-      ledger,
+      storage.host(ledger),
       [git.provider()],
       link,
       Some("linked"),
@@ -201,7 +225,14 @@ pub fn origin_keeps_the_symlinked_spelling_test() -> Nil {
     )
   assert wt.origin == link
   let assert Ok(True) =
-    worktree.remove(ledger, [git.provider()], followers(), repo, "linked", True)
+    worktree.remove(
+      storage.host(ledger),
+      [git.provider()],
+      followers(),
+      repo,
+      "linked",
+      True,
+    )
   Nil
 }
 
@@ -211,7 +242,7 @@ pub fn git_remove_protects_detached_commits_test() -> Nil {
   let ledger = new_ledger()
   let assert Ok(wt) =
     worktree.create(
-      ledger,
+      storage.host(ledger),
       providers,
       repo,
       Some("det"),
@@ -236,10 +267,24 @@ pub fn git_remove_protects_detached_commits_test() -> Nil {
     wt.path,
   )
   let assert Error(_) =
-    worktree.remove(ledger, providers, followers(), repo, "det", False)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "det",
+      False,
+    )
   assert worktree.is_dir(wt.path)
   let assert Ok(True) =
-    worktree.remove(ledger, providers, followers(), repo, "det", True)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "det",
+      True,
+    )
   assert !worktree.is_dir(wt.path)
   Nil
 }
@@ -249,15 +294,41 @@ pub fn an_agent_worktree_accepts_a_free_form_peer_name_test() -> Nil {
   let providers = [git.provider()]
   let ledger = new_ledger()
   let assert Ok(wt) =
-    worktree.create_for_agent(ledger, providers, repo, "My Peer.1", "tester")
+    worktree.create_for_agent(
+      storage.host(ledger),
+      providers,
+      repo,
+      "My Peer.1",
+      "tester",
+    )
   assert wt.name == "my-peer-1"
   let assert Ok(True) =
-    worktree.remove(ledger, providers, followers(), repo, "my-peer-1", True)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "my-peer-1",
+      True,
+    )
   let assert Ok(dotted) =
-    worktree.create_for_agent(ledger, providers, repo, ".My Peer.1", "tester")
+    worktree.create_for_agent(
+      storage.host(ledger),
+      providers,
+      repo,
+      ".My Peer.1",
+      "tester",
+    )
   assert dotted.name == "my-peer-1"
   assert worktree.sanitize_slug("...") == "repo"
   let assert Ok(True) =
-    worktree.remove(ledger, providers, followers(), repo, "my-peer-1", True)
+    worktree.remove(
+      storage.host(ledger),
+      providers,
+      followers(),
+      repo,
+      "my-peer-1",
+      True,
+    )
   Nil
 }

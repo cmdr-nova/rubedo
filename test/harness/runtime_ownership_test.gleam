@@ -17,6 +17,7 @@ import albedo/harness/runtime/kernels
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/worker
@@ -418,7 +419,7 @@ pub fn failed_reload_preparation_keeps_desired_and_loaded_test() -> Nil {
   await_down(candidate_resource)
   process.is_alive(loaded_resource) |> should.be_true
   let assert Ok(overrides) =
-    selection.overrides(runtime.ledger(host), "reloading")
+    selection.overrides(storage.host(runtime.ledger(host)), "reloading")
   list.contains(overrides, #("broken", True)) |> should.be_true
   // The loaded composition is the one already prepared, not a rebuild.
   let assert Ok(_) = runtime.peek_commands(host, "reloading", workspace)

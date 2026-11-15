@@ -11,7 +11,6 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/file
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
 import albedo/transfer
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -45,14 +44,12 @@ pub fn extension() -> extension.Extension {
         [],
       ),
       extension.ManagedPlugin(fn(scope, _, workspace) {
-        let store = storage.ledger(scope)
-        let own = links.origin(store, workspace)
-        use context <- result.try(load(links.group(store, own)))
+        let own = links.origin(scope, workspace)
+        use context <- result.try(load(links.group(scope, own)))
         Ok(
           extension.Managed(..extension.empty(), context: context, routes: [
             #("memory", fn(context: host.Context, method, args) {
-              let store = storage.ledger(context.storage)
-              handle(own, links.group(store, own), method, args)
+              handle(own, links.group(context.storage, own), method, args)
             }),
           ]),
         )

@@ -255,7 +255,7 @@ pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
 /// Whether the discord extension is enabled for sessions without their own
 /// choice, which is what mounts its service.
 fn globally_enabled(db: storage.Storage) -> Result(Bool, String) {
-  use overrides <- result.map(selection.overrides(storage.ledger(db), ""))
+  use overrides <- result.map(selection.overrides(db, ""))
   case list.key_find(overrides, "discord") {
     Ok(enabled) -> enabled
     Error(_) -> list.contains(selection.resolved_defaults([], []), "discord")

@@ -2,7 +2,7 @@
 //// Live records override staged records; a failed stage read contributes none.
 
 import albedo/harness/kernel/link
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json
@@ -16,7 +16,8 @@ pub type Kernel {
   Kernel(pid: Option(Int), pgid: Option(Int), groups: String)
 }
 
-pub fn recorded_kernels(db: store.Store) -> Dict(String, Kernel) {
+pub fn recorded_kernels(handle: storage.Storage) -> Dict(String, Kernel) {
+  let db = storage.ledger(handle)
   let staged =
     link.stages(db)
     |> result.unwrap([])

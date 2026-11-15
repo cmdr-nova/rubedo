@@ -15,7 +15,6 @@ import albedo/harness/sdk/capability
 import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/storage
 import gleam/list
 import gleam/string
 
@@ -64,10 +63,7 @@ pub fn extension() -> extension.Extension {
         Ok(
           extension.Managed(
             ..extension.empty(),
-            context: context(links.explicit_group(
-              storage.ledger(handle),
-              workspace,
-            )),
+            context: context(links.explicit_group(handle, workspace)),
           ),
         )
       }),

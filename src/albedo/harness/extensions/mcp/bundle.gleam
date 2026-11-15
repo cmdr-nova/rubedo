@@ -73,7 +73,7 @@ pub fn prepare(
   )
   let selection = case candidates {
     [] -> None
-    _ -> Some(#(storage.ledger(scope), session))
+    _ -> Some(#(scope, session))
   }
   use preferences <- result.try(capabilities.load(settings.home(), selection))
   let seams = endpoint.seams()

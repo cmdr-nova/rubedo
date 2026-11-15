@@ -5,6 +5,7 @@
 //// folder is gone stays until someone removes it. robot-docs/workspaces.md
 //// has the rules.
 
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
@@ -27,8 +28,11 @@ pub fn members(db: sqlight.Connection, workspace: String) -> List(String) {
   list.unique(list.flatten([base, [workspace], worktrees]))
 }
 
-pub fn explicit_group(storage: store.Store, workspace: String) -> List(String) {
-  store.query(storage, explicit_members(_, workspace))
+pub fn explicit_group(
+  ledger: storage.Storage,
+  workspace: String,
+) -> List(String) {
+  storage.query(ledger, explicit_members(_, workspace))
 }
 
 fn explicit_members(db: sqlight.Connection, workspace: String) -> List(String) {
@@ -44,8 +48,8 @@ fn explicit_members(db: sqlight.Connection, workspace: String) -> List(String) {
   [root, ..linked]
 }
 
-pub fn origin(storage: store.Store, workspace: String) -> String {
-  store.query(storage, origin_of(_, workspace))
+pub fn origin(ledger: storage.Storage, workspace: String) -> String {
+  storage.query(ledger, origin_of(_, workspace))
 }
 
 fn origin_of(db: sqlight.Connection, workspace: String) -> String {
@@ -75,6 +79,6 @@ fn worktree_members(
   })
 }
 
-pub fn group(storage: store.Store, workspace: String) -> List(String) {
-  store.query(storage, members(_, workspace))
+pub fn group(ledger: storage.Storage, workspace: String) -> List(String) {
+  storage.query(ledger, members(_, workspace))
 }

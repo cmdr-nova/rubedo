@@ -2,6 +2,7 @@
 //// E2E cannot deterministically replace preferences between two selection checks.
 
 import albedo/harness/capabilities
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/option.{None, Some}
 import gleeunit/should
@@ -29,7 +30,8 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
       "capabilities.json",
       "{\"global\":{\"skills\":{\"demo\":false}}}",
     )
-  let assert Ok(snapshot) = capabilities.load(home, Some(#(ledger, "session")))
+  let assert Ok(snapshot) =
+    capabilities.load(home, Some(#(storage.host(ledger), "session")))
   capabilities.enabled(snapshot, "skills", "demo") |> should.equal(Ok(False))
   let _ =
     write(
@@ -38,7 +40,8 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
       "{\"global\":{\"skills\":{\"demo\":true}}}",
     )
   capabilities.enabled(snapshot, "skills", "demo") |> should.equal(Ok(False))
-  let assert Ok(updated) = capabilities.load(home, Some(#(ledger, "session")))
+  let assert Ok(updated) =
+    capabilities.load(home, Some(#(storage.host(ledger), "session")))
   capabilities.enabled(updated, "skills", "demo") |> should.equal(Ok(True))
   let assert Ok(_) =
     store.write(ledger, "INSERT INTO session_selection VALUES(?,?,?,?)", [
@@ -49,7 +52,7 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
     ])
   capabilities.enabled(updated, "skills", "demo") |> should.equal(Ok(True))
   let assert Ok(overridden) =
-    capabilities.load(home, Some(#(ledger, "session")))
+    capabilities.load(home, Some(#(storage.host(ledger), "session")))
   capabilities.enabled(overridden, "skills", "demo") |> should.equal(Ok(False))
   let _ = write(home, "capabilities.json", "invalid json")
   let assert Ok(unscoped) = capabilities.load(home, None)

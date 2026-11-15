@@ -11,6 +11,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/term_codec
 import albedo/harness/settings/composition
@@ -251,7 +252,7 @@ pub fn inspect_with(
   use definitions <- result.try(composition.mcp_definitions(home))
   use preferences <- result.try(capabilities.load(
     home,
-    Some(#(inventory.ledger, id)),
+    Some(#(storage.host(inventory.ledger), id)),
   ))
   let extensions =
     list.map(summaries, fn(summary) {

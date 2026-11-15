@@ -889,11 +889,11 @@ pub fn storage_initialise(
 /// how many sessions' choices moved. Once renamed, nothing matches, so it is
 /// safe to run again.
 pub fn rename_session_choices(
-  ledger: store.Store,
+  ledger: storage.Storage,
   former: String,
   name: String,
 ) -> Result(Int, String) {
-  store.query(ledger, fn(db) {
+  storage.query(ledger, fn(db) {
     store.transaction(db, fn() {
       use renamed <- result.try(store.rows(
         db,

@@ -6,6 +6,7 @@ import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/text_scalars
 import gleam/bit_array
@@ -98,8 +99,8 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
   store.exec(db, schema)
 }
 
-pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
-  store.query(ledger, apply)
+pub fn initialise(ledger: storage.Storage) -> Result(Nil, String) {
+  storage.query(ledger, apply)
 }
 
 pub fn forget_session(
@@ -204,7 +205,7 @@ pub fn detect(
 }
 
 pub fn create(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
   origin_cwd: String,
   name: Option(String),
@@ -264,7 +265,7 @@ pub fn create(
 }
 
 pub fn create_for_agent(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
   origin_cwd: String,
   agent_name: String,
@@ -297,18 +298,18 @@ pub fn create_for_agent(
 }
 
 pub fn attach_session(
-  ledger: store.Store,
+  ledger: storage.Storage,
   id: String,
   session: String,
 ) -> Result(Nil, String) {
-  store.write(ledger, "UPDATE worktrees SET session=? WHERE id=?", [
+  storage.write(ledger, "UPDATE worktrees SET session=? WHERE id=?", [
     sqlight.text(session),
     sqlight.text(id),
   ])
 }
 
 pub fn get(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
   cwd: String,
   target: String,
@@ -338,7 +339,7 @@ pub fn get(
 }
 
 pub fn for_session(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
   cwd: String,
 ) -> Option(Worktree) {
@@ -358,7 +359,7 @@ pub fn for_session(
 }
 
 pub fn for_workspace(
-  ledger: store.Store,
+  ledger: storage.Storage,
   workspace: String,
 ) -> Option(Worktree) {
   let at = normalise(workspace)
@@ -371,7 +372,7 @@ pub fn for_workspace(
 }
 
 pub fn list(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
   cwd: String,
   repo_filter: Option(String),
@@ -392,7 +393,7 @@ pub fn list(
 /// Every declared extension's `follow.WorktreeRemoved` runs in the transaction
 /// that deletes the worktree's record, after its checkout is gone.
 pub fn remove(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
   followers: List(follow.Follower),
   cwd: String,
@@ -438,7 +439,7 @@ pub fn remove(
   // jj forget leaves the directory on disk.
   use _ <- result.try(delete_tree(wt.path))
   use _ <- result.try(
-    store.query(ledger, fn(db) {
+    storage.query(ledger, fn(db) {
       store.transaction(db, fn() {
         use _ <- result.try(follow.apply(
           followers,
@@ -452,7 +453,10 @@ pub fn remove(
   Ok(True)
 }
 
-pub fn running_occupant(ledger: store.Store, wt: Worktree) -> Option(String) {
+pub fn running_occupant(
+  ledger: storage.Storage,
+  wt: Worktree,
+) -> Option(String) {
   sessions_in(ledger, wt)
   |> result.unwrap([])
   |> list.find(bus.is_running)
@@ -460,10 +464,10 @@ pub fn running_occupant(ledger: store.Store, wt: Worktree) -> Option(String) {
 }
 
 fn sessions_in(
-  ledger: store.Store,
+  ledger: storage.Storage,
   wt: Worktree,
 ) -> Result(List(String), String) {
-  use ids <- result.map(store.read(
+  use ids <- result.map(storage.read(
     ledger,
     "SELECT id FROM sessions WHERE cwd=? OR cwd=? OR instr(cwd, ?) = 1 OR desired_workspace=? OR desired_workspace=? OR instr(desired_workspace, ?) = 1",
     [
@@ -508,11 +512,11 @@ fn normalise(path: String) -> String {
 }
 
 fn query_rows(
-  ledger: store.Store,
+  ledger: storage.Storage,
   clause: String,
   params: List(sqlight.Value),
 ) -> Result(List(Worktree), String) {
-  store.read(
+  storage.read(
     ledger,
     "SELECT " <> columns <> " FROM worktrees " <> clause,
     params,
@@ -521,7 +525,7 @@ fn query_rows(
 }
 
 fn first_row(
-  ledger: store.Store,
+  ledger: storage.Storage,
   clause: String,
   params: List(sqlight.Value),
 ) -> Result(Option(Worktree), String) {
@@ -556,11 +560,11 @@ fn row_decoder() -> decode.Decoder(Worktree) {
 }
 
 fn record(
-  ledger: store.Store,
+  ledger: storage.Storage,
   wt: Worktree,
   created_by: Option(String),
 ) -> Result(Nil, String) {
-  store.write(
+  storage.write(
     ledger,
     "INSERT INTO worktrees(id,name,path,workspace,repo,origin,kind,revision,branch,session,created_by,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
@@ -589,7 +593,7 @@ fn record(
   )
 }
 
-fn resolve_origin(ledger: store.Store, origin_dir: String) -> String {
+fn resolve_origin(ledger: storage.Storage, origin_dir: String) -> String {
   case for_workspace(ledger, origin_dir) {
     Some(existing) -> existing.origin
     None -> origin_dir
@@ -597,7 +601,7 @@ fn resolve_origin(ledger: store.Store, origin_dir: String) -> String {
 }
 
 fn choose_name(
-  ledger: store.Store,
+  ledger: storage.Storage,
   repo_root: String,
   given: Option(String),
 ) -> Result(String, String) {
@@ -630,7 +634,7 @@ fn choose_name(
 }
 
 fn find_recorded(
-  ledger: store.Store,
+  ledger: storage.Storage,
   key: String,
   repo_root: Option(String),
 ) -> Result(Option(Worktree), String) {
@@ -653,7 +657,7 @@ fn find_recorded(
 }
 
 fn list_for_repo(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
   cwd: String,
 ) -> Result(List(Worktree), String) {
@@ -694,7 +698,7 @@ fn list_for_repo(
 }
 
 fn list_all_recorded(
-  ledger: store.Store,
+  ledger: storage.Storage,
   providers: List(Provider),
 ) -> Result(List(Worktree), String) {
   use rows <- result.map(

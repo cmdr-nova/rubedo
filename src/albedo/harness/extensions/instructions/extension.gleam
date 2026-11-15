@@ -2,7 +2,6 @@
 
 import albedo/harness/instruction_files
 import albedo/harness/sdk/extension as harness_extension
-import albedo/harness/sdk/storage
 import gleam/result
 
 /// Reads the user's home when a session composes, so the declaration holds no
@@ -24,10 +23,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     [
       harness_extension.ManagedPlugin(fn(scope, session, workspace) {
         use #(context, warnings) <- result.try(
-          instruction_files.load_selected(workspace, home(), #(
-            storage.ledger(scope),
-            session,
-          )),
+          instruction_files.load_selected(workspace, home(), #(scope, session)),
         )
         Ok(
           harness_extension.Managed(

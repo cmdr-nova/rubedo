@@ -1,7 +1,7 @@
 //// Capability preferences: session choices override global defaults.
 
 import albedo/harness/sdk/settings_store
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -19,7 +19,7 @@ pub opaque type Preferences {
 /// Load one immutable snapshot for a selection operation.
 pub fn load(
   home: String,
-  scope: Option(#(store.Store, String)),
+  scope: Option(#(storage.Storage, String)),
 ) -> Result(Preferences, String) {
   case scope {
     None -> Ok(Unscoped)
@@ -30,7 +30,7 @@ pub fn load(
         |> result.replace_error("invalid capabilities.json"),
       )
       use choices <- result.try(
-        store.read(
+        storage.read(
           ledger,
           "SELECT kind,preference_key,enabled FROM session_selection WHERE session=?",
           [sqlight.text(session)],

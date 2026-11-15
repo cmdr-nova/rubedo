@@ -4,6 +4,7 @@ import albedo/harness/capabilities
 import albedo/harness/instruction_files
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/term_codec
 import albedo/harness/skills/catalog as skills
@@ -82,7 +83,7 @@ pub fn inspect(
   ))
   use preferences <- result.try(capabilities.load(
     home,
-    Some(#(ledger, session)),
+    Some(#(storage.host(ledger), session)),
   ))
   use _ <- result.try(capabilities.validate_preferences(preferences))
   use skill_rows <- result.try(

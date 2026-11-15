@@ -36,7 +36,7 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       extension.ManagedPlugin(fn(db, session, workspace) {
-        Ok(case worktree.for_session(storage.ledger(db), session, workspace) {
+        Ok(case worktree.for_session(db, session, workspace) {
           Some(wt) ->
             extension.Managed(..extension.empty(), context: context(wt))
           None -> extension.empty()
@@ -44,9 +44,7 @@ pub fn extension() -> extension.Extension {
       }),
       extension.CleanPlugin(worktree.forget_session),
     ],
-    extension.storage_initialise(fn(scope) {
-      worktree.initialise(storage.ledger(scope))
-    }),
+    extension.storage_initialise(fn(scope) { worktree.initialise(scope) }),
     tables: [],
     reads:,
     uses:,
@@ -117,7 +115,7 @@ fn dispatch(
       use origin <- result.try(effective_cwd(db, session, cwd))
       use chosen <- result.try(select_providers(providers, kind))
       worktree.create(
-        storage.ledger(db),
+        db,
         chosen,
         origin,
         name,
@@ -139,7 +137,7 @@ fn dispatch(
         "worktrees.get takes a target string and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.get(storage.ledger(db), providers, origin, target)
+      worktree.get(db, providers, origin, target)
       |> result.map(worktree.to_json)
     }
     "worktrees.list" -> {
@@ -155,13 +153,7 @@ fn dispatch(
         "worktrees.list takes optional cwd, repo, all, and to",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      use found <- result.try(worktree.list(
-        storage.ledger(db),
-        providers,
-        origin,
-        repo,
-        all,
-      ))
+      use found <- result.try(worktree.list(db, providers, origin, repo, all))
       use kept <- result.map(of_session(db, session, to, found))
       listed(db, kept)
     }
@@ -177,14 +169,7 @@ fn dispatch(
         "worktrees.remove takes a target string, an optional force bool, and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.remove(
-        storage.ledger(db),
-        providers,
-        followers,
-        origin,
-        target,
-        force,
-      )
+      worktree.remove(db, providers, followers, origin, target, force)
       |> result.map(json.bool)
     }
     _ -> Error("unknown host operation")

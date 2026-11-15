@@ -258,7 +258,8 @@ pub fn failed_publication_never_restores_a_dead_kernel_test() -> Nil {
     runtime.observe_loaded(host, "publication", waiting: 5000)
   loaded.loaded_revision |> should.equal(None)
   loaded.kernel |> should.equal(None)
-  let assert Ok(chosen) = selection.overrides(ledger, "publication")
+  let assert Ok(chosen) =
+    selection.overrides(storage.host(ledger), "publication")
   list.contains(chosen, #("module", False)) |> should.be_true
   let assert Ok(stages) = link.stages(ledger)
   stages |> should.equal([])
