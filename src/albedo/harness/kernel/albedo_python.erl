@@ -2593,7 +2593,7 @@ supervise_targets(S, Targets, TermMs, KillMs) ->
         _ ->
             case local_paths() of
                 {ok, {Python, Script}} ->
-                    case albedo_signals:request(Request, ?HELPER_WAIT) of
+                    case 'albedo@harness@kernel@signal_helper':request(Request, ?HELPER_WAIT) of
                         unavailable ->
                             Helper = filename:join(
                                 filename:dirname(Script), <<"albedo_signal.py">>
@@ -2605,9 +2605,9 @@ supervise_targets(S, Targets, TermMs, KillMs) ->
                                 ?HELPER_WAIT,
                                 []
                             );
-                        {error, _} = Failed ->
-                            Failed;
-                        Answer ->
+                        {failed, Reason} ->
+                            {error, Reason};
+                        {answered, Answer} ->
                             decode_answer(Answer)
                     end;
                 {error, Reason} ->
