@@ -352,18 +352,18 @@ one answers the question.
 
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
-the shared store, the extension's name, and its declared tables.
-`extension.storage_of` builds it. The contexts an extension receives carry the
-handle in a `storage` field, and none carries the raw store: `Setup`, `Startup`,
-`Daemon`, `Preparation`, `ModelContext`, the tool `Context`, `host.Context`,
-`compaction.Context`, `web_search.Query`, and `transfer.BindingsContext`.
-Callbacks that touch the store receive the handle too: `ManagedPlugin` and
-`StartedManaged`, `GlancePlugin`, `SchedulePlugin`, `DataMigration`,
-`FoldPlugin`, and `extension.storage_initialise`. No plugin variant hands an
-extension the raw store. Callbacks that receive a connection, such as
-`CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no
-handle. The transfer adapter's `disarm`, `occurrences`, and `refuse` take the
-handle.
+the shared store, the extension's name, its declared tables, and its declared
+capabilities. `extension.storage_of` builds it. The contexts an extension
+receives carry the handle in a `storage` field, and none carries the raw store:
+`Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`, the tool `Context`,
+`host.Context`, `compaction.Context`, `web_search.Query`, and
+`transfer.BindingsContext`. Callbacks that touch the store receive the handle
+too: `ManagedPlugin` and `StartedManaged`, `GlancePlugin`, `SchedulePlugin`,
+`DataMigration`, `FoldPlugin`, and `extension.storage_initialise`. No plugin
+variant hands an extension the raw store. Callbacks that receive a connection,
+such as `CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`,
+need no handle. The transfer adapter's `disarm`, `occurrences`, and `refuse`
+take the handle.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
@@ -383,20 +383,27 @@ tables. The host replaces it before an extension's callback runs:
 - `extension.install` builds each extension's `Setup` and `Startup`.
 
 Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
-operations match the `sdk/store` functions of the same names. Pass
-`storage.ledger(handle)` to typed core and SDK operations that take the shared
-store, such as `sdk/history`, `sdk/family`, `worktree`, or an `input.Inbox`
-callback. Do not call `storage.new` from an extension. Name the tables given to
+operations match the `sdk/store` functions of the same names. Typed core and SDK
+operations take the handle itself, such as `sdk/history`, `sdk/family`,
+`sdk/search`, `worktree`, `links`, `kernel/journal`, an `input.Inbox` callback,
+or a `mail.Letters` read. Pass them the handle from your context. Those
+operations own the core tables they touch, and the ones `capability.functions`
+lists check the handle's declared capabilities
+([extension capabilities](#extension-capabilities)). No extension code holds the
+raw store. Core code that holds the store passes `storage.host(store)`, a handle
+with no extension, no tables, and every capability. Do not call `storage.new`,
+`storage.host`, or `storage.ledger` from an extension. Name the tables given to
 `storage.forget_session` and `storage.add_columns` as string literals so the
 lint can read them.
 
-Nothing checks the scope at run time. The connection a callback receives is the
-shared writer's or a reader's. Two lint rules enforce the contract in extension
-code:
+Nothing checks the table scope at run time. The connection a callback receives
+is the shared writer's or a reader's. Two lint rules enforce the contract in
+extension code:
 
 - `albedo_extension_raw_store` flags an import of `albedo/harness/sdk/store` and
-  any use of `storage.new` or `storage.grant`. It also flags `storage.owned_by`
-  outside a public feature module.
+  any use of `storage.new`, `storage.host`, `storage.grant`, `storage.declare`,
+  or `storage.ledger`. It also flags `storage.owned_by` outside a public feature
+  module.
 - `albedo_table_ownership` flags SQL that names another extension's created
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`

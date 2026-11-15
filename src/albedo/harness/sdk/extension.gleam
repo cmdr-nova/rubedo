@@ -836,7 +836,7 @@ pub type Extension {
 pub type Setup {
   Setup(
     /// The daemon's inbox. An extension whose tables refer to the inbox's
-    /// calls `inbox.initialise(storage.ledger(storage))` first, and one that moves old rows
+    /// calls `inbox.initialise(storage)` first, and one that moves old rows
     /// into the inbox posts them with `inbox.post_in`.
     inbox: input.Inbox,
     /// The store scoped to the extension being installed.

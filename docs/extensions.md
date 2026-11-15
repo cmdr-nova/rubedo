@@ -209,9 +209,8 @@ handle. Use `extension.no_initialise` when there are no tables, and
 `extension.storage_initialise(initialise)` for an initializer that needs only
 the handle. List the tables in a `pub const tables` and pass it as `tables`. See
 [extension storage](../robot-docs/extensions.md#extension-storage). An extension
-whose tables refer to the inbox calls
-`setup.inbox.initialise(storage.ledger(setup.storage))` first, and declares the
-`Inbox` capability.
+whose tables refer to the inbox calls `setup.inbox.initialise(setup.storage)`
+first, and declares the `Inbox` capability.
 
 List the host capabilities the extension's code reads from its contexts, such as
 `inbox`, `control`, or `session_state`, in a `pub const uses` of

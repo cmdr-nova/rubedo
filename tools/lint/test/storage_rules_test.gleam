@@ -1,7 +1,8 @@
 //// Parses fixture extensions to check the storage handle and table
 //// declaration rules: SQL text recognition, declared tables read from
 //// `pub const tables`, core reads declared in `pub const reads`,
-//// and `storage.new` refusal.
+//// and the refusal of host-only `sdk/storage` functions such as `storage.new`
+//// and `storage.ledger`.
 
 import albedo_lint/index
 import albedo_lint/rules/extension_raw_store
@@ -353,7 +354,31 @@ pub fn main() {
     extension_raw_store.rule,
     "alpha/raw.gleam",
     "import albedo/harness/sdk/storage\npub fn go(s) { storage.ledger(s) }",
-    0,
+    1,
+  )
+  // The shared store does not leak through the handle, under an alias, as
+  // a function reference, or imported unqualified.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/storage as scoped\nimport albedo/harness/sdk/storage.{ledger}\npub fn go(s) { list.map(s, scoped.ledger) }",
+    2,
+  )
+  // Only the host builds a host handle or sets a handle's capabilities.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
+    2,
+  )
+  check(
+    root,
+    extension_raw_store.rule,
+    "rolling/strategy.gleam",
+    "import albedo/harness/sdk/storage\npub fn go(s) { storage.ledger(s) }",
+    1,
   )
   check(
     root,

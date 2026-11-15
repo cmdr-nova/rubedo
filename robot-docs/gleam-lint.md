@@ -70,9 +70,11 @@ profile.
 
 [`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
 reads modules under `src/albedo/harness/extensions`. It flags an import of
-`albedo/harness/sdk/store`. It also flags `new` and `grant` from
-`albedo/harness/sdk/storage`, qualified under any alias or imported unqualified.
-It flags `owned_by` from that module outside the public feature modules that
+`albedo/harness/sdk/store`. It also flags the host-only functions of
+`albedo/harness/sdk/storage`: `new`, `host`, `grant`, `declare`, and `ledger`,
+which returns the shared store. It finds them qualified under any alias,
+imported unqualified, or referenced as a value. It flags `owned_by` from that
+module outside the public feature modules that
 [`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
 lists.
 

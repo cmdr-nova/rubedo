@@ -1,8 +1,11 @@
 //// Extensions reach the daemon's store through their own `sdk/storage`
 //// handle, not the shared `sdk/store` (robot-docs/extensions.md). Only the
-//// host builds or grants a handle, so `storage.new` and `storage.grant` are
-//// refused in extension code, and only a public feature module declares its
-//// owner with `storage.owned_by`.
+//// host builds a handle, grants it feature owners, or declares its
+//// capabilities, so `storage.new`, `storage.host`, `storage.grant`, and
+//// `storage.declare` are refused in extension code. `storage.ledger` hands
+//// back the shared store, so it is refused too: SDK operations take the
+//// handle. Only a public feature module declares its owner with
+//// `storage.owned_by`.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/rules/extension_cross_import
@@ -15,6 +18,9 @@ import glinter/rule
 const store = "albedo/harness/sdk/store"
 
 const storage = "albedo/harness/sdk/storage"
+
+/// The `sdk/storage` functions only the host calls.
+const host_only = ["new", "host", "grant", "declare", "ledger"]
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
@@ -74,16 +80,16 @@ pub fn raw_imports(module: glance.Module) -> List(glance.Span) {
 }
 
 /// Every use of a host-only `sdk/storage` function, qualified under any
-/// alias or imported unqualified: `new` and `grant` everywhere, and
-/// `owned_by` outside a public feature module.
+/// alias or imported unqualified: `host_only` everywhere, and `owned_by`
+/// outside a public feature module.
 fn constructions(
   module: glance.Module,
   source: String,
   public: Bool,
 ) -> List(rule.RuleError) {
   let refused = case public {
-    True -> ["new", "grant"]
-    False -> ["new", "grant", "owned_by"]
+    True -> host_only
+    False -> ["owned_by", ..host_only]
   }
   let qualifiers =
     list.filter_map(module.imports, fn(definition) {
@@ -132,6 +138,18 @@ fn forged(function: String, location: glance.Span) -> rule.RuleError {
       rule.error(
         message: "storage.owned_by declares a feature owner outside a public feature module",
         details: "Only a public feature module (robot-docs/extensions.md) declares its owner. Declare the feature you call with extension.FeaturePlugin(feature.owner()).",
+        location:,
+      )
+    "ledger" ->
+      rule.error(
+        message: "storage.ledger gives an extension the shared store",
+        details: "Pass the storage.Storage handle itself: SDK and core operations take it, and the ones capability.functions lists check its declared capabilities.",
+        location:,
+      )
+    "declare" ->
+      rule.error(
+        message: "storage.declare sets a handle's capabilities outside the host",
+        details: "Declare capabilities in the extension's `uses`; the host records them in the handle it passes.",
         location:,
       )
     _ ->
