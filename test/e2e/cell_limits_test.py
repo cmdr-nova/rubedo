@@ -10,6 +10,7 @@ from harness import (
     alive,
     cell_result,
     exclusive_class,
+    is_note,
     latest_user,
     prompt_text,
     Provider,
@@ -268,7 +269,7 @@ class CellLimitsTests(unittest.TestCase):
                 self.results.append(cell_result(last["content"]))
                 return text("noted")
             user = latest_user(request)
-            if user.startswith("<system-note>"):
+            if is_note(last):
                 # A fresh kernel's notice comes after the prompt that picks the cell.
                 self.notes.append(user)
                 user = prompt_text(request)
