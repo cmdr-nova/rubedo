@@ -7,6 +7,7 @@
 
 import albedo/daemon/mail
 import albedo/harness/extension/composition
+import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -106,6 +107,16 @@ fn reporting(
 fn heard(seen: Seen) -> #(String, Result(String, String)) {
   let assert Ok(value) = process.receive(seen, 1000)
   value
+}
+
+/// Extensions that share a directory declare their own capabilities: only
+/// `editor-mcp` resolves an editor's overlay, so the gate denies it to
+/// `mcp`.
+pub fn extensions_in_one_directory_declare_their_own_capabilities_test() -> Nil {
+  extension.declares(mcp.configured_extension(), capability.EditorOverlay)
+  |> should.be_false
+  extension.declares(mcp.editor_extension(), capability.EditorOverlay)
+  |> should.be_true
 }
 
 pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil {
