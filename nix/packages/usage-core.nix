@@ -25,7 +25,7 @@ stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export HOME="$TMPDIR/home"
-    zig build --cache-dir "$TMPDIR/zig-cache" --global-cache-dir "$TMPDIR/zig-global-cache"
+    zig build -Dcpu=baseline --cache-dir "$TMPDIR/zig-cache" --global-cache-dir "$TMPDIR/zig-global-cache"
     runHook postBuild
   '';
   installPhase = ''

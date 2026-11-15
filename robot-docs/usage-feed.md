@@ -56,6 +56,9 @@ core is pinned in [`flake.nix`](../flake.nix) and built by
 [`usage-core.nix`](../nix/packages/usage-core.nix). Provider-specific semantics
 belong to that pinned dependency, not this page.
 
+Keep the package's `-Dcpu=baseline` build flag. Distributed binaries must not
+require the build host's CPU extensions.
+
 ## Related pages
 
 - [All topics](README.md)
