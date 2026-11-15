@@ -1,9 +1,12 @@
-//// MCP preparation sequencing. Clients and connectors remain native resource
-//// authorities; a prepared bundle is published only after composition adoption.
+//// MCP preparation sequencing: cached versus cold discovery, catalogue
+//// validation, and connector handoff. Clients and connectors own their
+//// resources; a prepared bundle is published only after composition adoption.
 
 import albedo/harness/capabilities
 import albedo/harness/extensions/mcp/catalogue
+import albedo/harness/extensions/mcp/endpoint.{type Endpoint, type Owners}
 import albedo/harness/extensions/mcp/servers
+import albedo/harness/sdk/protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
@@ -11,17 +14,11 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub type Server
-
-pub type Connector
-
-pub type Owners
-
 pub type Preferences =
   capabilities.Preferences
 
 pub type Catalogue =
-  #(List(catalogue.Operation), catalogue.Summary)
+  endpoint.Catalogue
 
 pub type Save =
   fn(String, String, BitArray) -> Nil
@@ -31,7 +28,7 @@ pub type Cache =
 
 pub type Start {
   Check(Catalogue, String, Save)
-  Connected(Server, String, Save)
+  Connected(Endpoint, String, Save)
 }
 
 pub type Joined =
@@ -55,7 +52,7 @@ pub fn join(
   cache: Cache,
   owners: Owners,
   connect: fn(String, Dynamic, Dynamic, Owners) ->
-    Result(#(Server, Catalogue), Failure),
+    Result(#(Endpoint, Catalogue), Failure),
 ) -> Result(Joined, Failure) {
   let fingerprint = servers.fingerprint(config, secrets)
   case catalogue.saved(cache.0(name, fingerprint)) {
@@ -118,13 +115,18 @@ pub fn overlay(
   }
 }
 
+/// Configured servers in order. An invalid one closes those already joined
+/// and fails the preparation; an unreachable one is offline.
 pub fn configured(
   candidates: List(#(String, Dynamic)),
   preferences: Preferences,
   cache: Cache,
   owners: Owners,
+  join: fn(String, Dynamic, Cache, Owners) -> Result(Joined, Failure),
 ) -> Result(#(List(Joined), List(Offline)), String) {
-  configured_loop(candidates, [], [], preferences, cache, owners)
+  configured_loop(candidates, [], [], preferences, fn(name, config) {
+    join(name, config, cache, owners)
+  })
 }
 
 fn configured_loop(
@@ -132,30 +134,20 @@ fn configured_loop(
   joined: List(Joined),
   offline: List(Offline),
   preferences: Preferences,
-  cache: Cache,
-  owners: Owners,
+  join: fn(String, Dynamic) -> Result(Joined, Failure),
 ) -> Result(#(List(Joined), List(Offline)), String) {
   case candidates {
     [] -> Ok(#(list.reverse(joined), list.reverse(offline)))
     [#(name, config), ..rest] -> {
       let attempt = case selected(name, config, preferences) {
         Ok(False) -> Ok(None)
-        Ok(True) ->
-          configured_join(name, config, cache, owners) |> result.map(Some)
+        Ok(True) -> join(name, config) |> result.map(Some)
         Error(reason) -> Error(Invalid(reason))
       }
       case attempt {
-        Ok(None) ->
-          configured_loop(rest, joined, offline, preferences, cache, owners)
+        Ok(None) -> configured_loop(rest, joined, offline, preferences, join)
         Ok(Some(server)) ->
-          configured_loop(
-            rest,
-            [server, ..joined],
-            offline,
-            preferences,
-            cache,
-            owners,
-          )
+          configured_loop(rest, [server, ..joined], offline, preferences, join)
         Error(Invalid(reason)) -> {
           close_joined(joined)
           Error(reason)
@@ -166,8 +158,7 @@ fn configured_loop(
             joined,
             [#(name, config, failure), ..offline],
             preferences,
-            cache,
-            owners,
+            join,
           )
       }
     }
@@ -232,18 +223,18 @@ pub fn describe(
 /// failure close those connectors and all clients still awaiting transfer.
 pub fn links(
   joined: List(Joined),
-  link: fn(Joined) -> Result(Connector, String),
-  close: fn(List(Connector)) -> Nil,
-) -> Result(List(Connector), String) {
+  link: fn(Joined) -> Result(connector, String),
+  close: fn(List(connector)) -> Nil,
+) -> Result(List(connector), String) {
   link_loop(joined, [], link, close)
 }
 
 fn link_loop(
   joined: List(Joined),
-  linked: List(Connector),
-  link: fn(Joined) -> Result(Connector, String),
-  close: fn(List(Connector)) -> Nil,
-) -> Result(List(Connector), String) {
+  linked: List(connector),
+  link: fn(Joined) -> Result(connector, String),
+  close: fn(List(connector)) -> Nil,
+) -> Result(List(connector), String) {
   case joined {
     [] -> Ok(list.reverse(linked))
     [server, ..rest] ->
@@ -258,22 +249,26 @@ fn link_loop(
   }
 }
 
-@external(erlang, "albedo_mcp", "preparation_save")
+/// A save that crashes closes the client it would have saved for.
 fn save_cold(
-  server: Server,
+  server: Endpoint,
   name: String,
   fingerprint: String,
   catalogue: Catalogue,
   save: Save,
-) -> Result(Nil, Failure)
-
-@external(erlang, "albedo_mcp", "preparation_configured_join")
-fn configured_join(
-  name: String,
-  config: Dynamic,
-  cache: Cache,
-  owners: Owners,
-) -> Result(Joined, Failure)
+) -> Result(Nil, Failure) {
+  case
+    protect.attempt(fn() {
+      save(name, fingerprint, catalogue.encode(catalogue))
+    })
+  {
+    Ok(Nil) -> Ok(Nil)
+    Error(_) -> {
+      endpoint.close(server)
+      Error(Invalid("MCP configuration is invalid"))
+    }
+  }
+}
 
 /// Whether a configured server joins this session: enabled in its settings
 /// and not turned off among the session's capability choices.
@@ -300,5 +295,12 @@ fn selected(
   }
 }
 
-@external(erlang, "albedo_mcp", "close_joined")
-fn close_joined(joined: List(Joined)) -> Nil
+/// Closes the cold clients no connector has acknowledged yet.
+pub fn close_joined(joined: List(Joined)) -> Nil {
+  list.each(joined, fn(server) {
+    case server.4 {
+      Connected(client, _, _) -> endpoint.close(client)
+      Check(..) -> Nil
+    }
+  })
+}

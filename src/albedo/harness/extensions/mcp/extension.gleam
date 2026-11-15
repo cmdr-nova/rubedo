@@ -1,8 +1,10 @@
 //// Session-owned MCP clients and dynamically discovered capabilities.
 
+import albedo/harness/extensions/mcp/bundle.{type Bundle}
 import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
+import albedo/harness/extensions/mcp/watcher
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rpc
@@ -12,7 +14,6 @@ import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/process.{type Pid}
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -21,7 +22,7 @@ import gleam/string
 import sqlight
 
 /// A stdio `env` or HTTP `headers` value: a literal string, or the name of a
-/// daemon environment variable that `albedo_mcp.erl` reads at connect time.
+/// daemon environment variable that `servers.transport` reads at connect time.
 type EnvValue {
   Literal(value: String)
   EnvRef(name: String)
@@ -55,8 +56,6 @@ type Server {
 type Config {
   Config(servers: Dict(String, Server), retry_ms: Int)
 }
-
-type Handle
 
 type Definition {
   Definition(
@@ -178,7 +177,7 @@ pub fn configured_extension() -> extension.Extension {
         fn(name, definition, secret) {
           servers.validate_settings(name, Some(definition), secret)
         },
-        native_check_candidate,
+        bundle.check_candidate,
         sign_in.signed_out,
       )),
       extension.OwnedManagedPlugin(fn(preparation) {
@@ -225,13 +224,6 @@ fn configured_names() -> Result(List(String), String) {
   |> result.map(fn(config) { dict.keys(config.servers) })
 }
 
-@external(erlang, "albedo_mcp", "check_candidate")
-fn native_check_candidate(
-  name: String,
-  definition: Dynamic,
-  secret: Dynamic,
-) -> Result(Nil, String)
-
 fn prepare_editor(
   preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
@@ -249,27 +241,20 @@ fn probe_editor(
   servers: List(editor_mcp.McpServer),
   workspace: String,
 ) -> Result(editor_mcp.Catalogues, String) {
-  native_probe_overlay(encode_editor(servers), workspace)
+  bundle.probe_overlay(encode_editor(servers), workspace)
 }
-
-@external(erlang, "albedo_mcp", "probe_overlay")
-fn native_probe_overlay(
-  servers: String,
-  workspace: String,
-) -> Result(editor_mcp.Catalogues, String)
 
 fn open_editor(
   owner: extension.PreparationOwner,
   overlay: editor_mcp.Overlay,
   workspace: String,
 ) -> Result(extension.Owned, String) {
-  use handle <- result.try(native_prepare_overlay(
+  use handle <- result.try(bundle.prepare_overlay(
     encode_editor(overlay.servers),
     workspace,
     overlay.lookup,
     overlay.save,
-    extension.preparer(owner),
-    extension.runtime_owner(owner),
+    owner,
   ))
   finish_preparation(handle, "editor_mcp", [], fn(_, _) { Nil })
 }
@@ -293,16 +278,6 @@ fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {
   })
   |> json.to_string
 }
-
-@external(erlang, "albedo_mcp", "prepare_overlay")
-fn native_prepare_overlay(
-  servers: String,
-  workspace: String,
-  lookup: fn(String, String) -> Option(BitArray),
-  save: fn(String, String, BitArray) -> Nil,
-  preparer: Pid,
-  runtime: Pid,
-) -> Result(Handle, String)
 
 /// The last catalogue each server answered, under the fingerprint of the
 /// setup it answered for. A session opening reads it instead of waiting on
@@ -354,7 +329,7 @@ fn prepare(
   session: String,
   _workspace: String,
 ) -> Result(Option(extension.Owned), String) {
-  use handle <- result.try(native_prepare(
+  use handle <- result.try(bundle.prepare(
     encode_config(config),
     ledger,
     session,
@@ -362,32 +337,31 @@ fn prepare(
     fn(server, fingerprint, catalogue) {
       save_catalogue(ledger, server, fingerprint, catalogue)
     },
-    extension.preparer(owner),
-    extension.runtime_owner(owner),
+    owner,
   ))
   let warnings =
     list.append(
-      list.map(native_offline(handle), fn(name) {
+      list.map(bundle.offline(handle), fn(name) {
         "MCP server '"
         <> name
         <> "' is unavailable; its tools join the session once it connects"
       }),
-      list.map(native_sign_in(handle), fn(name) {
+      list.map(bundle.sign_in(handle), fn(name) {
         "MCP server '"
         <> name
         <> "' needs you to sign in; sign in from /mcp and its tools join the session"
       }),
     )
-  let observer = native_observer(handle)
+  let observer = bundle.observer(handle)
   finish_preparation(
     handle,
     "mcp",
     warnings,
     fn(session: extension.Session, event) {
       case event {
-        extension.Stirred -> native_observe(observer, False, session.refresh)
+        extension.Stirred -> watcher.observe(observer, False, session.refresh)
         extension.TurnEnded(_) ->
-          native_observe(observer, True, session.refresh)
+          watcher.observe(observer, True, session.refresh)
         _ -> Nil
       }
     },
@@ -398,34 +372,34 @@ fn prepare(
 /// Validates the catalogue before exposing either MCP binding. Failed
 /// validation closes the handle; accepted contributions share its lifecycle.
 fn finish_preparation(
-  handle: Handle,
+  handle: Bundle,
   route_name: String,
   warnings: List(String),
   observe: fn(extension.Session, extension.SessionEvent) -> Nil,
 ) -> Result(extension.Owned, String) {
-  case decode_definitions(native_definitions(handle)) {
+  case decode_definitions(bundle.definitions(handle)) {
     Error(error) -> {
-      native_close(handle)
+      bundle.close(bundle.closer(handle))
       Error(error)
     }
     Ok(_) -> {
       // Lifecycle callbacks need only the process handles, not the catalogue.
-      let closer = native_closer(handle)
+      let closer = bundle.closer(handle)
       Ok(
         extension.owned(
           extension.Managed(
             ..extension.empty(),
             warnings:,
             observe:,
-            context: native_context(handle),
+            context: bundle.context(handle),
             instructions: binding_instructions,
             python_modules: ["mcp"],
             routes: [
               #(route_name, fn(_, method, args) { route(handle, method, args) }),
             ],
           ),
-          fn() { native_adopt(closer) },
-          fn() { native_close(closer) },
+          fn() { bundle.adopt(closer) },
+          fn() { bundle.close(closer) },
         ),
       )
     }
@@ -437,7 +411,7 @@ fn finish_preparation(
 /// catalogue, `<route>.call` one operation by advertised name or
 /// `server/tool`, answered with the server's result as JSON.
 fn route(
-  handle: Handle,
+  handle: Bundle,
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -447,7 +421,7 @@ fn route(
     fn(method, args) {
       case string.split_once(method, ".") {
         Ok(#(_, "list")) ->
-          json.parse(native_definitions(handle), decode.dynamic)
+          json.parse(bundle.definitions(handle), decode.dynamic)
           |> result.map(types.encode_value)
           |> result.replace_error(#("mcp", "MCP catalogue is invalid"))
         Ok(#(_, "call")) -> {
@@ -470,7 +444,7 @@ fn route(
             )),
           )
           use value <- result.try(
-            native_call(
+            bundle.call(
               handle,
               advertised,
               json.to_string(types.encode_value(arguments)),
@@ -490,9 +464,9 @@ fn route(
 
 /// The advertised name `name` means: itself, or the one operation
 /// `server/tool` names.
-fn resolve_name(handle: Handle, name: String) -> Result(String, Nil) {
+fn resolve_name(handle: Bundle, name: String) -> Result(String, Nil) {
   let definitions =
-    decode_definitions(native_definitions(handle)) |> result.unwrap([])
+    decode_definitions(bundle.definitions(handle)) |> result.unwrap([])
   let matches = case string.split(name, "/") {
     [server, tool] ->
       list.filter(definitions, fn(definition) {
@@ -590,52 +564,3 @@ fn encode_env_values(values: Dict(String, EnvValue)) -> Json {
   })
   |> json.object
 }
-
-@external(erlang, "albedo_mcp", "prepare")
-fn native_prepare(
-  config: String,
-  ledger: store.Store,
-  session: String,
-  saved: fn(String, String) -> Option(BitArray),
-  save: fn(String, String, BitArray) -> Nil,
-  preparer: Pid,
-  runtime: Pid,
-) -> Result(Handle, String)
-
-@external(erlang, "albedo_mcp", "definitions")
-fn native_definitions(handle: Handle) -> String
-
-@external(erlang, "albedo_mcp", "context")
-fn native_context(handle: Handle) -> String
-
-@external(erlang, "albedo_mcp", "offline")
-fn native_offline(handle: Handle) -> List(String)
-
-@external(erlang, "albedo_mcp", "sign_in")
-fn native_sign_in(handle: Handle) -> List(String)
-
-@external(erlang, "albedo_mcp", "observe")
-fn native_observe(
-  handle: Handle,
-  turn_ended: Bool,
-  refresh: fn(String) -> Nil,
-) -> Nil
-
-@external(erlang, "albedo_mcp", "observer")
-fn native_observer(handle: Handle) -> Handle
-
-@external(erlang, "albedo_mcp", "closer")
-fn native_closer(handle: Handle) -> Handle
-
-@external(erlang, "albedo_mcp", "call")
-fn native_call(
-  handle: Handle,
-  name: String,
-  arguments: String,
-) -> Result(String, String)
-
-@external(erlang, "albedo_mcp", "close")
-fn native_close(handle: Handle) -> Nil
-
-@external(erlang, "albedo_mcp", "adopt")
-fn native_adopt(handle: Handle) -> Result(Nil, String)

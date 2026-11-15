@@ -1,6 +1,6 @@
 //// One call to an advertised operation: the request its kind sends, the
 //// size limit on its result, and what a caller is told when it cannot run.
-//// The native lifecycle owns the worker that runs it and its deadline.
+//// `bundle.call` owns the worker that runs it and its deadline.
 
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client

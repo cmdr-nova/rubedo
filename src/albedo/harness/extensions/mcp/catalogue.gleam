@@ -1,5 +1,6 @@
-//// MCP catalogue policy and the versioned external-term cache. Native code
-//// owns connections; operations remain typed inside the runtime.
+//// MCP catalogue policy and the versioned external-term cache. The
+//// connection lifecycle owns clients; operations remain typed inside the
+//// runtime.
 
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/param_headers
@@ -535,8 +536,8 @@ fn invalid_annotation(server: String, tool: String) -> Nil {
   )
 }
 
-/// Discovery for the native connection lifecycle, which instruments this
-/// entrypoint. A crash on a malformed server value fails discovery.
+/// Discovery for the connection lifecycle (`endpoint.discover`). A crash on
+/// a malformed server value fails discovery.
 pub fn discover_guarded(
   name: String,
   connection: client.Client,

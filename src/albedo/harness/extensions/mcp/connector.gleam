@@ -1,5 +1,5 @@
-//// Connector policy, threaded by the native monitor and adoption loop.
-//// Native handles are carried unchanged; only the native owner operates them.
+//// Connector policy, threaded by the connector process in `connection.gleam`.
+//// Process handles are carried unchanged; only that process operates them.
 //// A dial remains pending until transport transfer and attempt acknowledgment.
 
 import gleam/option.{type Option, None, Some}
@@ -176,7 +176,7 @@ pub fn refresh_failed(
   State(..state, refresh: Idle)
 }
 
-/// Retain handles until the native owner has closed them.
+/// Retain handles until the connector process has closed them.
 pub fn closing(
   state: State(connection, identity, attempt, waiter),
 ) -> State(connection, identity, attempt, waiter) {

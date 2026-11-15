@@ -1,10 +1,14 @@
 //// Mailbox coalescing and clock-dependent recovery cannot be ordered through
 //// session E2E. These tests keep activity and turn-end boundaries deterministic.
 
+import albedo/harness/extensions/mcp/owned
 import albedo/harness/extensions/mcp/watcher
+import albedo/harness/sdk/extension
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
+import harness/mcp_owner_support
 
 pub fn failed_probes_back_off_from_completion_and_activity_is_required_test() -> Nil {
   let initial = watcher.new(100, 0)
@@ -44,9 +48,30 @@ pub fn recovery_waits_for_turn_end_and_repeats_until_replaced_test() -> Nil {
   |> should.equal(watcher.refresh_reason(pending, True))
 }
 
-@external(erlang, "albedo_mcp_watcher_test_support", "mailbox_and_owner_death")
-fn mailbox_and_owner_death() -> Bool
-
+/// Activity queued before adoption folds into one burst whose first
+/// callback runs, and the runtime's death ends the watcher normally.
 pub fn queued_turn_end_uses_first_callback_and_runtime_death_stops_watcher_test() -> Nil {
-  mailbox_and_owner_death() |> should.be_true
+  let runtime = mcp_owner_support.start_runtime()
+  let assert Ok(watching) =
+    watcher.start(extension.preparation_owner(runtime.pid), [], 100)
+  let refreshed = process.new_subject()
+  let wrong = process.new_subject()
+  let observer = watcher.observer(watching)
+  // Queued while the watcher waits for adoption.
+  watcher.report(watching, "a")
+  watcher.observe(observer, False, fn(reason) {
+    process.send(refreshed, reason)
+  })
+  watcher.observe(observer, True, fn(_) { process.send(wrong, Nil) })
+  watcher.observe(observer, False, fn(_) { process.send(wrong, Nil) })
+  let adopt = fn() { owned.adopt(watcher.handle(watching)) }
+  mcp_owner_support.on_runtime(runtime, adopt) |> should.equal(Ok(Nil))
+  process.receive(refreshed, 5000)
+  |> should.equal(Ok("MCP server a changed what it offers"))
+  // The same sender's next adoption is answered after the queued activity.
+  mcp_owner_support.on_runtime(runtime, adopt) |> should.equal(Ok(Nil))
+  process.receive(wrong, 0) |> should.equal(Error(Nil))
+  let monitor = process.monitor(owned.pid(watcher.handle(watching)))
+  mcp_owner_support.kill_wait(runtime.pid)
+  mcp_owner_support.down(monitor) |> should.equal(process.Normal)
 }
