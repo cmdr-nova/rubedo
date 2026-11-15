@@ -373,6 +373,15 @@ pub fn main() {
     "import albedo/harness/sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
     2,
   )
+  // Only the host binds a handle to a session: rebinding one would let it
+  // read another session's history as its own.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/storage\npub fn go(s) { storage.bind(s, \"other\") }",
+    1,
+  )
   check(
     root,
     extension_raw_store.rule,

@@ -1,8 +1,9 @@
 //// Extensions reach the daemon's store through their own `sdk/storage`
 //// handle, not the shared `sdk/store` (robot-docs/extensions.md). Only the
-//// host builds a handle, grants it feature owners, or declares its
-//// capabilities, so `storage.new`, `storage.host`, `storage.grant`, and
-//// `storage.declare` are refused in extension code. `storage.ledger` hands
+//// host builds a handle, grants it feature owners, declares its
+//// capabilities, or binds it to a session, so `storage.new`,
+//// `storage.host`, `storage.grant`, `storage.declare`, and `storage.bind`
+//// are refused in extension code. `storage.ledger` hands
 //// back the shared store, so it is refused too: SDK operations take the
 //// handle. Only a public feature module declares its owner with
 //// `storage.owned_by`.
@@ -20,7 +21,7 @@ const store = "albedo/harness/sdk/store"
 const storage = "albedo/harness/sdk/storage"
 
 /// The `sdk/storage` functions only the host calls.
-const host_only = ["new", "host", "grant", "declare", "ledger"]
+const host_only = ["new", "host", "grant", "declare", "bind", "ledger"]
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
@@ -150,6 +151,12 @@ fn forged(function: String, location: glance.Span) -> rule.RuleError {
       rule.error(
         message: "storage.declare sets a handle's capabilities outside the host",
         details: "Declare capabilities in the extension's `uses`; the host records them in the handle it passes.",
+        location:,
+      )
+    "bind" ->
+      rule.error(
+        message: "storage.bind binds a handle to a session outside the host",
+        details: "Use the handle the host passes in your context: one that carries a session is already bound to it.",
         location:,
       )
     _ ->

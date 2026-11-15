@@ -549,8 +549,8 @@ pub type Plugin {
   /// for adoption; repeated adoption by that runtime succeeds. Some attaches
   /// the lifecycle explicitly; None retains no resource or contribution.
   OwnedManagedPlugin(prepare: fn(Preparation) -> Result(Option(Owned), String))
-  /// Prepares a session snapshot with this extension's storage handle, the
-  /// session ID, and the workspace. Legacy resource allocators have only
+  /// Prepares a session snapshot with this extension's storage handle,
+  /// bound to the session, the session ID, and the workspace. Legacy resource allocators have only
   /// returned-value cleanup: the host closes returned values, and a failing
   /// callback releases its allocations. Use `OwnedManagedPlugin` for
   /// resources that must survive preparation handoff safely. `empty()`
@@ -611,7 +611,8 @@ pub type Plugin {
   /// default selection is checked again with the returned plugins in place.
   StartupPlugin(start: fn(Startup) -> Result(List(Started), String))
   /// A bounded read-only sidebar, independent of command invocation. `read`
-  /// receives this extension's storage handle.
+  /// receives this extension's storage handle, bound to the session it
+  /// reads for.
   GlancePlugin(
     read: fn(storage.Storage, String, String) -> Result(page.Glance, String),
     resource_url: fn(String, String) -> String,
@@ -933,6 +934,17 @@ pub fn storage_of(
   |> storage.declare(extension.uses)
 }
 
+/// `storage_of` bound to `session`, for a context or callback that works
+/// for that session: its `capability.session_functions` reads of that
+/// session need no capability (`storage.bind`).
+pub fn session_storage_of(
+  extension: Extension,
+  ledger: store.Store,
+  session: String,
+) -> storage.Storage {
+  storage_of(extension, ledger) |> storage.bind(session)
+}
+
 /// The handle a host context carries before the host knows which extension
 /// receives it: no extension, no tables, and every capability, as
 /// `storage.host`. The host replaces it with `storage_of` before an
@@ -942,7 +954,8 @@ pub fn unscoped(ledger: store.Store) -> storage.Storage {
 }
 
 /// A contribution of `extension` whose tools and routes see its storage
-/// handle as their context's `storage`, and whose routes see the
+/// handle, bound to their context's session, as their context's
+/// `storage`, and whose routes see the
 /// capabilities it does not declare denied (`gate_host`). The composition
 /// applies it to each extension's contributions, so one shared host context
 /// reaches each route with its own extension's handle and capabilities.
@@ -957,19 +970,21 @@ pub fn scoped(
     tools: list.map(value.tools, fn(tool) {
       Tool(
         ..tool,
-        invoke: fn(context, arguments) {
-          tool.invoke(Context(..context, storage: scope), arguments)
+        invoke: fn(context: Context, arguments) {
+          let storage = storage.bind(scope, context.session)
+          tool.invoke(Context(..context, storage:), arguments)
         },
-        recover: fn(context) {
-          tool.recover(Context(..context, storage: scope))
+        recover: fn(context: Context) {
+          let storage = storage.bind(scope, context.session)
+          tool.recover(Context(..context, storage:))
         },
       )
     }),
     routes: list.map(value.routes, fn(route) {
       let #(namespace, handle) = route
       #(namespace, fn(context: host.Context, method, arguments) {
-        let context =
-          gate_host(host.Context(..context, storage: scope), extension)
+        let storage = storage.bind(scope, context.session)
+        let context = gate_host(host.Context(..context, storage:), extension)
         handle(context, method, arguments)
       })
     }),
@@ -1831,14 +1846,18 @@ pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
 }
 
 /// `context` with `storage` scoped to the extension whose strategy or notes
-/// layer it is given to.
+/// layer it is given to, bound to the context's session.
 fn scope_compaction(
   context: compaction.Context,
   extension: Extension,
 ) -> compaction.Context {
   compaction.Context(
     ..context,
-    storage: storage_of(extension, storage.ledger(context.storage)),
+    storage: session_storage_of(
+      extension,
+      storage.ledger(context.storage),
+      context.session,
+    ),
   )
 }
 
@@ -1849,7 +1868,12 @@ pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
       FoldPlugin(compaction.ScopedFolds(name, owners, apply)) ->
         Ok(
           compaction.Folds(name, owners, fn(ledger, session, project, history) {
-            apply(storage_of(extension, ledger), session, project, history)
+            apply(
+              session_storage_of(extension, ledger, session),
+              session,
+              project,
+              history,
+            )
           }),
         )
       _ -> Error(Nil)
@@ -2161,7 +2185,12 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
       SearchPlugin(provider) ->
         Ok(
           web_search.Provider(..provider, search: fn(query: web_search.Query) {
-            let scope = storage_of(extension, storage.ledger(query.storage))
+            let scope =
+              session_storage_of(
+                extension,
+                storage.ledger(query.storage),
+                query.session,
+              )
             provider.search(web_search.Query(..query, storage: scope))
           }),
         )
@@ -2369,11 +2398,16 @@ pub fn upstream(
   )
 }
 
-/// `context` with `storage` scoped to the provider extension it is given to.
+/// `context` with `storage` scoped to the provider extension it is given
+/// to, bound to the context's session.
 fn scope_model(context: ModelContext, extension: Extension) -> ModelContext {
   ModelContext(
     ..context,
-    storage: storage_of(extension, storage.ledger(context.storage)),
+    storage: session_storage_of(
+      extension,
+      storage.ledger(context.storage),
+      context.session,
+    ),
   )
 }
 

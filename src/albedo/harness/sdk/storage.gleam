@@ -21,14 +21,15 @@
 //// `input.Inbox` callback, take the handle too, and own the core tables they
 //// touch. The handle also carries the capabilities its extension declares in
 //// `uses`, so the SDK functions `capability.functions` lists refuse a handle
-//// whose extension does not declare their capability (`permit`).
+//// whose extension does not declare their capability (`permit`). A handle
+//// the host gives for one session's work is bound to that session (`bind`).
 
 import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 import sqlight
 
 pub opaque type Storage {
@@ -38,6 +39,9 @@ pub opaque type Storage {
     tables: List(String),
     granted: List(Owner),
     uses: Uses,
+    /// The session the host gave this handle for, if any: a context that
+    /// carries a session binds its handle to it.
+    session: Option(String),
   )
 }
 
@@ -71,7 +75,7 @@ pub fn new(
   extension: String,
   tables: List(String),
 ) -> Storage {
-  Storage(store:, extension:, tables:, granted: [], uses: Host)
+  Storage(store:, extension:, tables:, granted: [], uses: Host, session: None)
 }
 
 /// The handle core code passes to the typed SDK and core operations that
@@ -91,6 +95,13 @@ pub fn grant(storage: Storage, owners: List(Owner)) -> Storage {
 /// declares. Only the host calls this.
 pub fn declare(storage: Storage, uses: List(Capability)) -> Storage {
   Storage(..storage, uses: Declared(storage.extension, uses))
+}
+
+/// `storage` bound to `session`, the session the context that carries it
+/// works for. Only the host calls this, where it scopes a context that
+/// carries a session.
+pub fn bind(storage: Storage, session: String) -> Storage {
+  Storage(..storage, session: Some(session))
 }
 
 /// Ok when this handle may call `function` of `module`, an SDK function
@@ -118,8 +129,8 @@ pub fn permit(
 /// The handle a public feature runs its SQL under when `caller` calls it:
 /// the caller's own when its extension is the owner, and otherwise the
 /// owner's, scoped to the owner's tables and keeping the caller's
-/// capabilities. An error when the caller's extension does not declare the
-/// owner.
+/// capabilities and bound session. An error when the caller's extension
+/// does not declare the owner.
 pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
   case caller.extension == owner.extension {
     True -> Ok(caller)
@@ -134,6 +145,7 @@ pub fn as_owner(caller: Storage, owner: Owner) -> Result(Storage, String) {
             owner.tables,
             [],
             caller.uses,
+            caller.session,
           ))
         False ->
           Error(

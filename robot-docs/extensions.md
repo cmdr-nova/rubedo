@@ -392,9 +392,9 @@ lists check the handle's declared capabilities
 ([extension capabilities](#extension-capabilities)). No extension code holds the
 raw store. Core code that holds the store passes `storage.host(store)`, a handle
 with no extension, no tables, and every capability. Do not call `storage.new`,
-`storage.host`, or `storage.ledger` from an extension. Name the tables given to
-`storage.forget_session` and `storage.add_columns` as string literals so the
-lint can read them.
+`storage.host`, `storage.bind`, or `storage.ledger` from an extension. Name the
+tables given to `storage.forget_session` and `storage.add_columns` as string
+literals so the lint can read them.
 
 Nothing checks the table scope at run time. The connection a callback receives
 is the shared writer's or a reader's. Two lint rules enforce the contract in
@@ -402,8 +402,8 @@ extension code:
 
 - `albedo_extension_raw_store` flags an import of `albedo/harness/sdk/store` and
   any use of `storage.new`, `storage.host`, `storage.grant`, `storage.declare`,
-  or `storage.ledger`. It also flags `storage.owned_by` outside a public feature
-  module.
+  `storage.bind`, or `storage.ledger`. It also flags `storage.owned_by` outside
+  a public feature module.
 - `albedo_table_ownership` flags SQL that names another extension's created
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`

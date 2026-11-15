@@ -432,7 +432,7 @@ pub fn prepare(
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
   list.flat_map(installed, fn(candidate) {
     let name = candidate.name
-    let scope = extension.storage_of(candidate, ledger)
+    let scope = extension.session_storage_of(candidate, ledger, session)
     list.filter_map(candidate.plugins, fn(plugin) {
       case plugin {
         extension.ManagedPlugin(run) ->

@@ -504,7 +504,11 @@ pub fn glances(
             Ok(#(
               item.name,
               fn(ledger, session, workspace) {
-                read(extension.storage_of(item, ledger), session, workspace)
+                read(
+                  extension.session_storage_of(item, ledger, session),
+                  session,
+                  workspace,
+                )
               },
               resource_url,
             ))
