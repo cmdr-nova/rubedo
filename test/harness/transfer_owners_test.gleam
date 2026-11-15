@@ -260,17 +260,26 @@ pub fn schedules_answer_by_shifted_id_and_wait_while_importing_test() -> Nil {
 }
 
 pub fn work_items_keep_their_parent_in_the_destination_test() -> Nil {
-  let #(source_host, source) = ledger([work.initialise], [])
-  let #(target_host, target) = ledger([work.initialise], [])
+  let initialise = fn(ledger) { work.initialise(work_storage(ledger)) }
+  let #(source_host, source) = ledger([initialise], [])
+  let #(target_host, target) = ledger([initialise], [])
   list.each(["one", "two", "three"], fn(title) {
-    let assert Ok(_) = work.create(target, destination, title, "", None)
+    let assert Ok(_) =
+      work.create(work_storage(target), destination, title, "", None)
   })
   let assert Ok(parent) =
-    work.create(source, source_workspace, "parent", "", None)
+    work.create(work_storage(source), source_workspace, "parent", "", None)
   let assert Ok(_) =
-    work.create(source, source_workspace, "child", "", Some(parent.id))
+    work.create(
+      work_storage(source),
+      source_workspace,
+      "child",
+      "",
+      Some(parent.id),
+    )
   carry(source, target, [work_transfer.adapter()], ["work"])
 
+  let target = work_storage(target)
   let assert Ok(child) = work.get(target, destination, 52)
   child.title |> should.equal("child")
   child.parent |> should.equal(Some(51))
@@ -281,6 +290,10 @@ pub fn work_items_keep_their_parent_in_the_destination_test() -> Nil {
   resident.title |> should.equal("one")
   runtime.stop(source_host)
   runtime.stop(target_host)
+}
+
+fn work_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "work", work.tables)
 }
 
 pub fn vents_answer_by_shifted_id_test() -> Nil {

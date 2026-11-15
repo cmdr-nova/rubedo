@@ -4,6 +4,7 @@
 
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/runtime
+import albedo/harness/sdk/storage
 import albedo/openai_api as openai
 import albedo/openai_api/cost
 import albedo/openai_api/types
@@ -60,7 +61,13 @@ pub fn main() -> Nil {
       let start = now()
       let result = run(client, request, host, session, 1, 0)
       let ledger =
-        work.list(runtime.ledger(host), workspace, 0, 50) |> result.unwrap([])
+        work.list(
+          storage.new(runtime.ledger(host), "work", work.tables),
+          workspace,
+          0,
+          50,
+        )
+        |> result.unwrap([])
       log([
         #("event", json.string("summary")),
         #("elapsed_ms", json.int(now() - start)),

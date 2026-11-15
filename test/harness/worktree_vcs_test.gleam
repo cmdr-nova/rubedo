@@ -8,6 +8,7 @@ import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/worktree
 import gleam/list
@@ -21,7 +22,7 @@ fn followers() -> List(follow.Follower) {
 
 fn new_ledger() -> store.Store {
   let assert Ok(ledger) = store.start(":memory:", "")
-  let assert Ok(Nil) = work.initialise(ledger)
+  let assert Ok(Nil) = work.initialise(storage.new(ledger, "work", work.tables))
   ledger
 }
 

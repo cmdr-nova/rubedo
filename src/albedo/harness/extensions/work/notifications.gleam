@@ -1,18 +1,18 @@
 import albedo/harness/extensions/work/ledger
 import albedo/harness/sdk/input
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/int
 
 /// Tells `session` the user changed one of its work items.
 pub fn queue(
-  db: store.Store,
+  scope: storage.Storage,
   inbox: input.Inbox,
   session: String,
   item: ledger.Item,
   verb: String,
 ) -> Result(Bool, input.Refused) {
   inbox.post(
-    db,
+    storage.ledger(scope),
     input.note(
       session,
       "work",

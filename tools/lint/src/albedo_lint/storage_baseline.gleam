@@ -45,12 +45,6 @@ pub const raw_store_imports: List(String) = [
   "src/albedo/harness/extensions/webhooks/ledger.gleam",
   "src/albedo/harness/extensions/webhooks/rpc.gleam",
   "src/albedo/harness/extensions/webhooks/transfer.gleam",
-  "src/albedo/harness/extensions/work/extension.gleam",
-  "src/albedo/harness/extensions/work/ledger.gleam",
-  "src/albedo/harness/extensions/work/migrations/cwd.gleam",
-  "src/albedo/harness/extensions/work/notifications.gleam",
-  "src/albedo/harness/extensions/work/rpc.gleam",
-  "src/albedo/harness/extensions/work/service.gleam",
   "src/albedo/harness/extensions/worktrees/extension.gleam",
 ]
 
@@ -124,9 +118,6 @@ pub const undeclared_tables: List(#(String, String)) = [
     "src/albedo/harness/extensions/webhooks/ledger.gleam",
     "webhook_permissions",
   ),
-  #("src/albedo/harness/extensions/work/extension.gleam", "work"),
-  #("src/albedo/harness/extensions/work/ledger.gleam", "work"),
-  #("src/albedo/harness/extensions/work/migrations/cwd.gleam", "work"),
   #("src/albedo/harness/extensions/worktrees/extension.gleam", "session_family"),
   #("src/albedo/harness/extensions/worktrees/extension.gleam", "sessions"),
 ]

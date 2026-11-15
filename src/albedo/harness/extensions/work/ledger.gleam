@@ -1,5 +1,5 @@
 import albedo/harness/links
-import albedo/harness/sdk/store as storage
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -190,7 +190,7 @@ fn one_or_conflict(items: List(Item)) -> Result(Item, Error) {
 
 /// Keyset pagination. No unbounded ledger dumps into a model context.
 pub fn list(
-  store: storage.Store,
+  store: storage.Storage,
   cwd: String,
   after: Int,
   limit: Int,
@@ -214,13 +214,17 @@ pub fn list(
   }
 }
 
-pub fn get(store: storage.Store, cwd: String, id: Int) -> Result(Item, Error) {
+pub fn get(
+  store: storage.Storage,
+  cwd: String,
+  id: Int,
+) -> Result(Item, Error) {
   use _ <- result.try(valid_cwd(cwd))
   storage.query(store, find(_, cwd, id)) |> result.try(one)
 }
 
 pub fn create(
-  store: storage.Store,
+  store: storage.Storage,
   cwd: String,
   title: String,
   notes: String,
@@ -230,7 +234,7 @@ pub fn create(
 }
 
 pub fn create_assigned(
-  store: storage.Store,
+  store: storage.Storage,
   cwd: String,
   title: String,
   notes: String,
@@ -264,7 +268,7 @@ pub fn create_assigned(
 }
 
 pub fn update(
-  store: storage.Store,
+  store: storage.Storage,
   cwd: String,
   item: Item,
 ) -> Result(Item, Error) {
@@ -303,7 +307,7 @@ pub fn update(
 /// Remove one item at the revision the caller last saw. An item with children
 /// stays: its sub-items would lose their parent.
 pub fn delete(
-  store: storage.Store,
+  store: storage.Storage,
   cwd: String,
   id: Int,
   revision: Int,
@@ -373,12 +377,18 @@ pub fn to_json(item: Item) -> json.Json {
   ])
 }
 
-pub fn initialise(store: storage.Store) -> Result(Nil, String) {
+/// The table work keeps: every work item.
+pub const tables = ["work"]
+
+pub fn initialise(store: storage.Storage) -> Result(Nil, String) {
   storage.query(store, storage.exec(_, schema))
 }
 
 /// The sidebar reads only the twelve active records it can display.
-pub fn active(store: storage.Store, cwd: String) -> Result(List(Item), Error) {
+pub fn active(
+  store: storage.Storage,
+  cwd: String,
+) -> Result(List(Item), Error) {
   use _ <- result.try(valid_cwd(cwd))
   storage.snapshot(store, fn(db) {
     use #(within, group) <- result.try(scope(db, cwd))

@@ -2,7 +2,7 @@
 
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -10,7 +10,7 @@ import gleam/option.{None}
 import gleam/result
 
 pub fn handle(
-  store: store.Store,
+  store: storage.Storage,
   cwd: String,
   method: String,
   args: dynamic.Dynamic,
@@ -47,7 +47,7 @@ fn id_decoder() -> decode.Decoder(Int) {
 }
 
 fn dispatch(
-  store: store.Store,
+  store: storage.Storage,
   cwd: String,
   method: String,
   args: dynamic.Dynamic,

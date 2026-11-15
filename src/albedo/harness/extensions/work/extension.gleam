@@ -7,7 +7,7 @@ import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/http
 
 import albedo/harness/extensions/work/service
@@ -56,7 +56,10 @@ pub fn extension() -> harness_extension.Extension {
           ),
         ),
       ]),
-      harness_extension.GlancePlugin(service.sidebar, service.resource_url),
+      harness_extension.ScopedGlancePlugin(
+        service.sidebar,
+        service.resource_url,
+      ),
       harness_extension.ServicePlugin(http_service.json(
         65_536,
         service.dispatch,
@@ -65,7 +68,7 @@ pub fn extension() -> harness_extension.Extension {
         cwd.apply,
       )),
       harness_extension.CleanPlugin(fn(db, session) {
-        store.forget_session(db, ["work"], session)
+        storage.forget_session(db, ["work"], session)
       }),
       harness_extension.FollowPlugin(fn(db, change) {
         case change {
@@ -80,12 +83,12 @@ pub fn extension() -> harness_extension.Extension {
         ["work"],
         [
           #("work", fn(context: host.Context, method, args) {
-            rpc.handle(context.store, context.workspace, method, args)
+            rpc.handle(context.storage, context.workspace, method, args)
           }),
         ],
       ),
     ],
-    harness_extension.ledger_initialise(work.initialise),
-    tables: [],
+    harness_extension.storage_initialise(work.initialise),
+    tables: work.tables,
   )
 }

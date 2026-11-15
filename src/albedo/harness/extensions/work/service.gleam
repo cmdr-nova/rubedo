@@ -4,7 +4,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
 import gleam/http/request
@@ -61,7 +61,7 @@ pub fn dispatch(
       })
       use after <- result.try(after(query, workspace, daemon.home))
       use items <- result.try(
-        work.list(daemon.ledger, workspace, after, limit)
+        work.list(daemon.storage, workspace, after, limit)
         |> result.map_error(failure),
       )
       let supplied = list.length(items)
@@ -133,7 +133,7 @@ pub fn dispatch(
       })
       use item <- result.try(
         work.create_assigned(
-          daemon.ledger,
+          daemon.storage,
           workspace,
           value.0,
           value.1,
@@ -155,14 +155,14 @@ pub fn dispatch(
     Get, ["items", id] -> {
       use id <- result.try(identifier(id))
       use item <- result.try(
-        work.get(daemon.ledger, workspace, id) |> result.map_error(failure),
+        work.get(daemon.storage, workspace, id) |> result.map_error(failure),
       )
       Ok(api.reply(200, value(item)) |> response.set_header("etag", etag(item)))
     }
     Patch, ["items", id] -> {
       use id <- result.try(identifier(id))
       use current <- result.try(
-        work.get(daemon.ledger, workspace, id) |> result.map_error(failure),
+        work.get(daemon.storage, workspace, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, etag(current)))
       use fields <- result.try(
@@ -217,7 +217,7 @@ pub fn dispatch(
       )
       use changed <- result.try(
         work.update(
-          daemon.ledger,
+          daemon.storage,
           workspace,
           work.Item(
             ..current,
@@ -248,14 +248,14 @@ pub fn dispatch(
     Delete, ["items", id] -> {
       use id <- result.try(identifier(id))
       use current <- result.try(
-        work.get(daemon.ledger, workspace, id) |> result.map_error(failure),
+        work.get(daemon.storage, workspace, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, etag(current)))
       let requested =
         list.key_find(query, "notify_session_id") |> option.from_result
       use _ <- result.try(identities([requested]))
       use deleted <- result.try(
-        work.delete(daemon.ledger, workspace, id, current.revision)
+        work.delete(daemon.storage, workspace, id, current.revision)
         |> result.map_error(failure),
       )
       daemon.invalidate(
@@ -383,7 +383,7 @@ fn notify(
     None -> api.NotRequested
     Some(session) ->
       case
-        notifications.queue(daemon.ledger, daemon.inbox, session, item, verb)
+        notifications.queue(daemon.storage, daemon.inbox, session, item, verb)
       {
         Ok(_) -> api.Queued
         Error(_) -> api.Failed("the session could not accept the work note")
@@ -576,12 +576,12 @@ fn identities(ids: List(Option(String))) -> Result(Nil, api.Failure) {
 
 /// Native composition uses this typed bounded read without executing a command.
 pub fn sidebar(
-  storage: store.Store,
+  scope: storage.Storage,
   _session: String,
   workspace: String,
 ) -> Result(page.Glance, String) {
   use items <- result.try(
-    work.active(storage, workspace)
+    work.active(scope, workspace)
     |> result.map_error(fn(error) { failure(error).detail }),
   )
   Ok(page.Glance(
