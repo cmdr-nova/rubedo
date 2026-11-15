@@ -99,9 +99,12 @@ fn collect_loop(
 /// The path of `name` on `PATH`, as `os:find_executable/1` finds it.
 pub fn find_executable(name: String) -> Result(String, Nil) {
   let found = find(charlist.from_string(name))
-  decode.run(found, decode.list(decode.int))
-  |> result.replace(charlist.to_string(unsafe_charlist(found)))
-  |> result.replace_error(Nil)
+  // `os:find_executable` answers `false` when nothing matches, so convert
+  // only after the result decodes as a charlist.
+  case decode.run(found, decode.list(decode.int)) {
+    Ok(_) -> Ok(charlist.to_string(unsafe_charlist(found)))
+    Error(_) -> Error(Nil)
+  }
 }
 
 /// The OS process id of a port's program.
