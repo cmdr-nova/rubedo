@@ -51,6 +51,7 @@ import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/transfer
@@ -466,7 +467,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
               1 -> "closing 1 session"
               count -> "closing " <> int.to_string(count) <> " sessions"
             },
-            fn() { list.each(workers, session.close) },
+            fn() { close_workers(workers) },
           )
           step("stopping terminals", fn() { terminals.stop_all() })
           step("stopping the runtime", fn() { runtime.stop(host) })
@@ -504,6 +505,22 @@ fn refuse(state: State, message: Message) -> Nil {
     | MailWaiting
     | Shutdown(..) -> Nil
   }
+}
+
+fn close_workers(workers: List(session.Session)) -> Nil {
+  let done = process.new_subject()
+  list.each(workers, fn(worker) {
+    let _ =
+      process.spawn_unlinked(fn() {
+        let _ = protect.guarded(fn() { Ok(session.close(worker)) })
+        process.send(done, Nil)
+      })
+    Nil
+  })
+  list.each(workers, fn(_) {
+    let _ = process.receive(done, 30_000)
+    Nil
+  })
 }
 
 fn workers(state: State) -> List(session.Session) {

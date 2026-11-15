@@ -38,6 +38,9 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
       #("role", "TEXT NOT NULL DEFAULT ''"),
       #("started_by", "TEXT"),
       #("peer_closed_at", "INTEGER"),
+      #("pending_switch_caller", "TEXT"),
+      #("pending_switch_provider", "TEXT"),
+      #("pending_switch_model", "TEXT"),
     ]),
   )
   use _ <- result.try(

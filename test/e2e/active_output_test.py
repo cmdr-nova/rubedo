@@ -12,7 +12,17 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, Reply, ROOT, exclusive, operation_id, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    ROOT,
+    exclusive,
+    operation_id,
+    python,
+    text,
+    wait_until,
+)
 from inspect_support import Inspection
 from tool_progress_test import current_progress, tool_events
 
@@ -445,3 +455,115 @@ class ActiveOutputFailureTest(unittest.TestCase):
                 if entry["kind"] == "assistant"
             ]
             self.assertTrue(assistant, snapshot)
+
+    def test_crashed_daemon_recovers_inline_draft_text_output(self):
+        provider = Provider(lambda _: Reply("text", value="unused"))
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            paused = PausedOutput(self, app, provider, ["inline crash prefix α🙂"])
+            draft = app.home / "active-output" / f"draft-{paused.session}.json"
+            wait_until(draft.exists, 10, "inline recovery draft was not written")
+            provider.script = lambda _: text("resumed reply")
+            app.restart(crash=True)
+            paused.release.set()
+            app.idle(paused.session)
+            history = json.dumps(app.history(paused.session), ensure_ascii=False)
+            self.assertIn("inline crash prefix α🙂", history)
+            self.assertFalse(draft.exists())
+
+    def test_crashed_daemon_recovers_spilled_text_output(self):
+        provider = Provider(lambda _: Reply("text", value="unused"))
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            prefix = "spilled crash prefix " * 4000
+            paused = PausedOutput(self, app, provider, [prefix])
+            wait_until(
+                lambda: list((app.home / "active-output").glob("*.data")),
+                10,
+                "spill file was not created",
+            )
+            provider.script = lambda _: text("resumed reply")
+            app.restart(crash=True)
+            paused.release.set()
+            app.idle(paused.session)
+            history = app.history(paused.session)
+            recovered = next(
+                item
+                for item in history["items"]
+                if item["kind"] == "assistant" and not item["content_complete"]
+            )
+            ref = recovered["content"][0]["reference"]
+            self.assertEqual(ref["bytes"], len(prefix.encode()))
+            with app.api(ref["url"]) as response:
+                body = json.load(response)
+            self.assertIn("spilled crash prefix ", json.dumps(body))
+            self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
+
+    def test_crashed_daemon_recovers_text_streamed_after_tool_call(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        step = 0
+
+        def after_tool_events():
+            yield delta("after tool prefix α🙂")
+            if not release.wait(30):
+                raise AssertionError("paused after-tool response was not released")
+            yield delta("FINAL")
+            yield {
+                "id": "fixture",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            }
+
+        def script(request):
+            nonlocal step
+            step += 1
+            if step == 1:
+                return python("print('tool ok')")
+            if step == 2:
+                return Reply("text", events=after_tool_events())
+            return text("resumed reply")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            session = app.session()
+            app.prompt(session, "run tool then stream").close()
+            draft = app.home / "active-output" / f"draft-{session}.json"
+            wait_until(draft.exists, 15, "post-tool recovery draft was not written")
+            app.restart(crash=True)
+            release.set()
+            app.idle(session)
+            history = json.dumps(app.history(session), ensure_ascii=False)
+            self.assertIn("after tool prefix α🙂", history)
+            self.assertFalse(draft.exists())
+
+    def test_spilled_text_with_tail_survives_graceful_stop_and_corrupt_meta(self):
+        provider = Provider(lambda _: Reply("text", value="unused"))
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            chunk1 = "spilled head " * 6000
+            chunk2 = "appended tail α🙂"
+            paused = PausedOutput(self, app, provider, [chunk1, chunk2])
+            wait_until(
+                lambda: list((app.home / "active-output").glob("*.data")),
+                10,
+                "spill file was not created",
+            )
+            (app.home / "active-output" / ("0" * 32 + ".meta")).write_bytes(b"\x83bad")
+            provider.script = lambda _: text("resumed reply")
+            app.restart(crash=False)
+            paused.release.set()
+            app.idle(paused.session)
+            history = app.history(paused.session)
+            recovered = next(
+                item
+                for item in history["items"]
+                if item["kind"] == "assistant" and not item["content_complete"]
+            )
+            ref = recovered["content"][0]["reference"]
+            with app.api(ref["url"]) as response:
+                body = json.load(response)
+            text_out = "".join(part["text"] for part in body["parts"])
+            self.assertIn("spilled head ", text_out)
+            self.assertIn("appended tail α🙂", text_out)
+            self.assertEqual(list((app.home / "active-output").glob("*.data")), [])

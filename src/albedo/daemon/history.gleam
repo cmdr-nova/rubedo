@@ -343,6 +343,7 @@ fn remove_tail(
     list.try_each(
       [
         "UPDATE shell_commands SET history_seq=0,delivery='detached' WHERE session=? AND history_seq>=?",
+        "DELETE FROM session_side_questions WHERE session=? AND checkpoint>=?",
         "DELETE FROM transcript_calls WHERE session=? AND seq>=?",
         "DELETE FROM transcript_quarantine WHERE session=? AND seq>=?",
         "DELETE FROM submission_events WHERE session=? AND seq>=?",

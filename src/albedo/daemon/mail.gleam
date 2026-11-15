@@ -134,6 +134,7 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
           #("dropped_at", "INTEGER"),
           #("deliver", "TEXT NOT NULL DEFAULT 'steer'"),
           #("key", "TEXT"),
+          #("held_until", "INTEGER"),
         ]),
       )
       use _ <- result.try(mail_kinds.apply(connection, schema))
@@ -831,7 +832,7 @@ pub fn receive(
   list.try_each(ids, fn(id) {
     store.rows(
       connection,
-      "UPDATE mail SET delivered_at=?,payload=NULL WHERE id=? AND recipient=? AND "
+      "UPDATE mail SET delivered_at=?,payload=NULL,held_until=NULL WHERE id=? AND recipient=? AND "
         <> waits
         <> " RETURNING id",
       [sqlight.int(now), sqlight.text(id), sqlight.text(recipient)],
@@ -858,7 +859,7 @@ pub fn drop_in(
   list.try_map(ids, fn(id) {
     store.rows(
       connection,
-      "UPDATE mail SET dropped_at=?,payload=NULL WHERE id=? AND recipient=? AND "
+      "UPDATE mail SET dropped_at=?,payload=NULL,held_until=NULL WHERE id=? AND recipient=? AND "
         <> waits
         <> " RETURNING id",
       [sqlight.int(now), sqlight.text(id), sqlight.text(recipient)],
@@ -880,7 +881,7 @@ pub fn replace_in(
 ) -> Result(Bool, String) {
   store.rows(
     connection,
-    "UPDATE mail SET body=?,display=?,payload=? WHERE id=? AND recipient=? AND kind='chat' AND "
+    "UPDATE mail SET body=?,display=?,payload=?,held_until=NULL WHERE id=? AND recipient=? AND kind='chat' AND "
       <> waits
       <> " RETURNING id",
     [
@@ -1349,6 +1350,52 @@ fn get_dispatcher(
   key: DispatcherKey,
   default: Result(fn() -> Nil, Nil),
 ) -> Result(fn() -> Nil, Nil)
+
+/// Marks a waiting message held until `until_ms` (Unix ms) while a user edits it.
+pub fn hold(
+  db: store.Store,
+  recipient: String,
+  id: String,
+  until_ms: Int,
+) -> Result(Nil, String) {
+  store.write(
+    db,
+    "UPDATE mail SET held_until=? WHERE id=? AND recipient=? AND " <> waits,
+    [sqlight.int(until_ms), sqlight.text(id), sqlight.text(recipient)],
+  )
+}
+
+/// Clears any active edit hold on `id`.
+pub fn release_hold(
+  db: store.Store,
+  recipient: String,
+  id: String,
+) -> Result(Nil, String) {
+  store.write(db, "UPDATE mail SET held_until=NULL WHERE id=? AND recipient=?", [
+    sqlight.text(id),
+    sqlight.text(recipient),
+  ])
+}
+
+/// Returns waiting held message ids and their Unix-ms expiry timestamps.
+pub fn active_holds(
+  db: store.Store,
+  recipient: String,
+  now_ms: Int,
+) -> Result(List(#(String, Int)), String) {
+  store.read(
+    db,
+    "SELECT id,held_until FROM mail WHERE recipient=? AND "
+      <> waits
+      <> " AND held_until>?",
+    [sqlight.text(recipient), sqlight.int(now_ms)],
+    {
+      use id <- decode.field(0, decode.string)
+      use until <- decode.field(1, decode.int)
+      decode.success(#(id, until))
+    },
+  )
+}
 
 pub fn new_id() -> String {
   sdk_mail.new_id()

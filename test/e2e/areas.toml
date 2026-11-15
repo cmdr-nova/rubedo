@@ -191,7 +191,15 @@
   "compaction_progress_test.py",
   "lifecycle_test.py",
 ]
-"src/albedo/daemon/mail.gleam" = ["agents_test.py"]
+"src/albedo/daemon/mail.gleam" = ["agents_test.py", "queue_test.py"]
+"src/albedo/daemon/active_output*" = ["active_output_test.py"]
+"src/albedo/daemon/session_naming.gleam" = ["session_name_test.py"]
+"src/albedo/daemon/migrations/session_titles.gleam" = [
+  "session_name_test.py",
+  "migrations_test.py",
+]
+"src/albedo/daemon/session_switch.gleam" = ["agents_test.py"]
+"src/albedo/daemon/session_side_question.gleam" = ["side_questions_test.py"]
 "src/albedo/daemon/keyed.gleam" = [
   "agents_test.py",
   "agents_python_test.py",

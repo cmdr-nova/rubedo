@@ -272,8 +272,8 @@ waits. The input resource has the routes (`…/inputs/{input_id}/hold` and
   starts the next one, and the order the person sent things in holds.
 - A hold lasts `session.hold_ms` and is renewed by asking again. One nobody
   renews lapses and the message is read as it was, so a client that went away
-  cannot keep the queue stopped. Holds live in the session actor and do not
-  survive a restart.
+  cannot keep the queue stopped. Holds persist in `mail.held_until`, survive a
+  restart, and restore a clamped timer for the remaining window.
 - An edit (`session.edit_input`) puts a new message body in place of the waiting
   one: same id, same receipt, same position. It releases the hold. Pasted text
   and files of the edit are saved under a key of their own, so an edit that

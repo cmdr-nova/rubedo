@@ -43,6 +43,16 @@ writing when the path and kernel change counter match and the file's
 modification time and size still match. This is an optimization, not a content
 integrity check. The kernel refuses a snapshot while cells are active or queued.
 
+Idle resting sessions also checkpoint their kernel namespace in the background
+`checkpoint_idle_ms` (2 s) after a turn settles (`CheckpointKernel` in
+[`session.gleam`](../src/albedo/daemon/session.gleam)), reusing the unchanged
+snapshot check above. While a checkpoint is in flight (`checkpointing`), new
+turns, `AcquireKernel`, and releases park behind it so the driver never rejects
+a cell with `Busy`. Note that this writes the state file on every settled rest
+whose namespace changed, and if a later turn crashes mid-cell before settling, a
+restarted kernel restores from that previous rest's checkpoint rather than the
+unsettled cells.
+
 ## State expiry
 
 [`state_expiry.expired`](../src/albedo/daemon/state_expiry.gleam) selects

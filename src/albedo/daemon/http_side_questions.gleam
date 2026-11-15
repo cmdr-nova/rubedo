@@ -5,6 +5,7 @@ import albedo/daemon/http_api
 import albedo/daemon/operations
 import albedo/daemon/registry
 import albedo/daemon/session
+import albedo/daemon/session_side_question
 import albedo/daemon/side_question
 import albedo/daemon/usage
 import albedo/harness/runtime
@@ -87,19 +88,29 @@ fn loaded(
   use host <- result.try(
     registry.host(registry) |> result.map_error(http_api.failure),
   )
+  let ledger = runtime.ledger(host)
   use _ <- result.try(
-    history.get(storage.host(runtime.ledger(host)), id)
-    |> result.map_error(http_api.failure),
+    history.get(storage.host(ledger), id) |> result.map_error(http_api.failure),
   )
   use worker <- result.try(loaded_actor(registry, id))
   case worker {
     Some(worker) -> Ok(worker)
-    None ->
-      Error(
-        failure(side_question.NoContext(
-          "send a message first to prepare conversation context",
-        )),
+    None -> {
+      use boundary <- result.try(
+        history.snapshot(storage.host(ledger), id)
+        |> result.map_error(http_api.failure),
       )
+      case boundary.upper > 0 {
+        True ->
+          registry.lookup(registry, id) |> result.map_error(http_api.failure)
+        False ->
+          Error(
+            failure(side_question.NoContext(
+              "send a message first to prepare conversation context",
+            )),
+          )
+      }
+    }
   }
 }
 
@@ -140,7 +151,23 @@ fn existing_worker(
   id: String,
 ) -> Result(session.Session, sdk_http_api.Failure) {
   use current <- result.try(loaded_actor(registry, id))
-  option.to_result(current, failure(side_question.NotFound))
+  case current {
+    Some(worker) -> Ok(worker)
+    None -> {
+      use host <- result.try(
+        registry.host(registry) |> result.map_error(http_api.failure),
+      )
+      use exists <- result.try(
+        session_side_question.has(runtime.ledger(host), id)
+        |> result.map_error(http_api.failure),
+      )
+      case exists {
+        True ->
+          registry.lookup(registry, id) |> result.map_error(http_api.failure)
+        False -> Error(failure(side_question.NotFound))
+      }
+    }
+  }
 }
 
 pub fn patch(

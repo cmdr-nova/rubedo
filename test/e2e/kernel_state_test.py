@@ -5,6 +5,8 @@ turn opens a new one, so these scenarios run through the real daemon: the
 restore path lives in the kernel and the notice in the daemon.
 """
 
+import os
+import signal
 import sqlite3
 import unittest
 
@@ -173,3 +175,92 @@ class KernelStateTests(unittest.TestCase):
                 "DECORATED 170 108 109",
                 self.provider.requests[-1]["request"]["input"][-1]["output"],
             )
+
+
+@exclusive
+class KernelCheckpointTests(unittest.TestCase):
+    def test_resting_kernel_checkpoints_state_before_release(self):
+        def script(request):
+            if request["input"][-1].get("role") == "user":
+                prompt = before_note(latest_user(request))
+                if prompt == "remember":
+                    return python("answer = 42")
+                if prompt == "recall":
+                    return python("print('GOT', answer)")
+            return text("ok")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(
+            provider,
+            protocol="responses",
+            prepare=lambda app: app.env.update(
+                ALBEDO_IDLE_SECONDS="600", ALBEDO_KERNEL_BUDGET_MB="1024"
+            ),
+        ) as app:
+            session = app.session()
+            app.prompt(session, "remember").close()
+            app.idle(session)
+            state_file = app.home / "kernels" / f"{session}.state"
+            wait_until(state_file.exists, 15, "resting kernel never checkpointed state")
+            with sqlite3.connect(app.home / "albedo.sqlite") as database:
+                row = database.execute(
+                    "SELECT pid FROM kernel_links WHERE session=?", (session,)
+                ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertTrue(alive(row[0]))
+            os.kill(row[0], signal.SIGKILL)
+            wait_until(lambda: not alive(row[0]), 10, "kernel did not die")
+            app.prompt(session, "recall").close()
+            app.idle(session)
+            output = "".join(
+                item.get("output", "")
+                for item in provider.requests[-1]["request"]["input"]
+            )
+            self.assertIn("GOT 42", output)
+
+    def test_cell_starting_during_resting_checkpoint_parks_instead_of_failing_busy(
+        self,
+    ):
+        def script(request):
+            if request["input"][-1].get("role") == "user":
+                prompt = before_note(latest_user(request))
+                if prompt == "define slow":
+                    return python(
+                        "class SlowState:\n"
+                        "    def __getstate__(self):\n"
+                        "        import pathlib, time\n"
+                        "        pathlib.Path('snap_started').write_text('1')\n"
+                        "        time.sleep(2.0)\n"
+                        "        return {}\n"
+                        "slow = SlowState()\n"
+                    )
+                if prompt == "run while saving":
+                    return python("print('CELL_RAN_OK')")
+            return text("ok")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(
+            provider,
+            protocol="responses",
+            prepare=lambda app: app.env.update(
+                ALBEDO_IDLE_SECONDS="600", ALBEDO_KERNEL_BUDGET_MB="1024"
+            ),
+        ) as app:
+            session = app.session()
+            app.prompt(session, "define slow").close()
+            app.idle(session)
+            wait_until(
+                (app.workspace / "snap_started").exists,
+                15,
+                "resting checkpoint never started",
+            )
+            app.prompt(session, "run while saving").close()
+            app.idle(session)
+            output = "".join(
+                item.get("output", "")
+                for item in provider.requests[-1]["request"]["input"]
+            )
+            self.assertIn("CELL_RAN_OK", output)
+            self.assertNotIn("already executing a cell", output)

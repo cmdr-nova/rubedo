@@ -443,9 +443,13 @@ Capability `side_questions: 2` provides
 and `POST /sessions/{session_id}/side-questions/{question_id}/cancel` with an
 empty body. All three return `{side_question}`. Identity is a client UUIDv7.
 Replay with the same question returns the current exchange. A changed question
-conflicts, and another running exchange is busy. An unprepared session refuses
-admission. `PATCH` records whether the exchange's card is dismissed across views
-and reloads. No GET is needed: session resources, reset snapshots and
+conflicts, and another running exchange is busy. An unprepared session with no
+transcript history refuses admission; an unloaded session with history loads on
+demand and prepares context. Exchanges persist in `session_side_questions`
+across restarts (an in-flight `running` exchange comes back `failed`, and
+rewinding past `checkpoint` or deleting a continuation clears stale state).
+`PATCH` records whether the exchange's card is dismissed across views and
+reloads. No GET is needed: session resources, reset snapshots and
 `side_question` events carry the exchange, including `dismissed` and nullable
 answer, error and continuation session id.
 

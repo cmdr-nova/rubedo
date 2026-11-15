@@ -17,6 +17,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -426,11 +427,14 @@ fn publish_committed(
   // This runs only after a durable commit; a failed projection read cannot
   // leave its provisional prefix beside the already committed history.
   let state = case replace_live {
-    True ->
+    True -> {
+      let _ = option.map(state.draft_timer, process.cancel_timer)
       session_state.State(
         ..state,
+        draft_timer: None,
         active_output: active_output.retire(state.active_output),
       )
+    }
     False -> state
   }
   case boundary {
@@ -440,6 +444,13 @@ fn publish_committed(
         view.Failure(None, "history_publication_failed", reason),
       )
     Ok(snapshot) -> {
+      let state =
+        session_state.State(..state, active_output: case replace_live {
+          True ->
+            active_output.set_high_water(state.active_output, snapshot.upper)
+          False ->
+            active_output.refresh_draft(state.active_output, snapshot.upper)
+        })
       let state = case publish_rows {
         True ->
           publish_range(state, snapshot, snapshot.upper - count, 0, True, live).0

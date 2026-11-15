@@ -73,6 +73,12 @@ pub fn adapter() -> transfer.Adapter {
           ["sessions"],
         ),
         transfer.Table(
+          "session_side_questions",
+          1,
+          "session IN (SELECT id FROM transfer_scope)",
+          ["sessions"],
+        ),
+        transfer.Table(
           "session_creation",
           1,
           "session_id IN (SELECT id FROM transfer_scope)",
@@ -236,6 +242,7 @@ fn shifts() -> List(transfer.Shift) {
     Shift("transcript_quarantine", "seq", Transcript),
     Shift("submission_events", "seq", Transcript),
     Shift("continuation_markers", "seq", Transcript),
+    Shift("session_side_questions", "checkpoint", Transcript),
     Shift("operations", "committed_seq", Transcript),
     Shift("pending_inputs", "seq", RowId("pending_inputs")),
     Shift("shell_commands", "history_seq", Transcript),

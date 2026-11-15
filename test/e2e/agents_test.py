@@ -523,6 +523,46 @@ else:
         self.assertIn("not portable", output)
         self.assertFalse([r for r in self.provider.requests if r["model"] == new_model])
 
+    @exclusive
+    def test_pending_switch_survives_daemon_crash(self):
+        parent = self.app.session()
+        old_model = f"fixture-alpha-{self.provider.route}"
+        new_model = f"fixture-beta-{self.provider.route}"
+        child = self.spawn(parent, model=f"{self.alpha}/{old_model}")["id"]
+        self.app.idle(child)
+        self.app.idle(parent)
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        answer = self.provider.script
+        marker = "crash during pending switch"
+
+        def dispatch(request):
+            if fresh_prompt(request) == marker:
+                entered.set()
+                if not release.wait(timeout=30):
+                    raise AssertionError("test never released the old request")
+                return text("unreachable")
+            if request["model"] == new_model:
+                return python("await mail.submit('parent', 'switched after crash')")
+            return answer(request)
+
+        self.provider.script = dispatch
+        self.send(child, marker)
+        self.assertTrue(entered.wait(timeout=10))
+        self.assertEqual(
+            self.switch(parent, child, f"{self.beta}/{new_model}"),
+            {"model": f"{self.beta}/{new_model}", "pending": True},
+        )
+        self.app.restart(crash=True)
+        release.set()
+        self.app.idle(child)
+        self.app.idle(parent)
+        self.assertEqual(self.snapshot(child)["model"], new_model)
+        self.assertTrue(
+            any(r["model"] == new_model for r in self.provider.requests),
+            self.provider.requests,
+        )
+
     def test_switch_refuses_unknown_models_and_non_children_without_changes(self):
         parent = self.app.session()
         child = self.spawn(parent)["id"]

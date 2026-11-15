@@ -13,9 +13,11 @@ import albedo/daemon/tool_progress
 import albedo/daemon/turn
 import albedo/harness/runtime
 import albedo/harness/sdk/projection
+import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/int
+import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -112,6 +114,49 @@ pub fn remember(
         boundary,
         None,
       )
+  }
+}
+
+/// Recovers any unretired provisional text for `info.id` at `high_water`
+/// into the transcript, clearing recovery files only once the commit lands.
+pub fn recover_crashed(
+  ledger: store.Store,
+  home: String,
+  info: conversation.Info,
+  high_water: Int,
+) -> Bool {
+  let found = active_output.recover(home, info.id, high_water)
+  case found.text {
+    "" -> {
+      active_output.finish_recovery(home, info.id, found.ids)
+      False
+    }
+    text ->
+      case partial([#("text", text, None)]) {
+        Error(reason) -> {
+          io.println_error("crash output recovery skipped: " <> reason)
+          False
+        }
+        Ok(inputs) ->
+          case
+            conversation.commit_from(
+              ledger,
+              info.id,
+              inputs,
+              info.stage,
+              Some(info.provider),
+            )
+          {
+            Ok(_) -> {
+              active_output.finish_recovery(home, info.id, found.ids)
+              True
+            }
+            Error(reason) -> {
+              io.println_error("crash output recovery failed: " <> reason)
+              False
+            }
+          }
+      }
   }
 }
 

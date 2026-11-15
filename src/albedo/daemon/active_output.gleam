@@ -1,6 +1,7 @@
 //// Session-owned provisional output, with bounded memory and leased spill files.
 
-import albedo/daemon/active_output_store
+import albedo/daemon/active_output_store.{Draft, DraftSegment, SegmentOrigin}
+import gleam/dict
 import gleam/int
 import gleam/json
 import gleam/list
@@ -22,6 +23,10 @@ pub opaque type Projection {
     total: Int,
     run_id: Option(String),
     failure: Option(String),
+    high_water: Int,
+    next_order: Int,
+    draft_dirty: Bool,
+    draft_written: Bool,
   )
 }
 
@@ -30,6 +35,7 @@ type Segment {
     message_id: String,
     run_id: String,
     kind: String,
+    order: Int,
     bytes: Int,
     elapsed_ms: Option(Int),
     text: String,
@@ -52,7 +58,43 @@ pub type Snapshot {
 }
 
 pub fn new(home: String, session: String, generation: String) -> Projection {
-  Projection(home, session, generation, 1, [], 0, 0, 0, 0, None, None)
+  Projection(
+    home,
+    session,
+    generation,
+    1,
+    [],
+    0,
+    0,
+    0,
+    0,
+    None,
+    None,
+    0,
+    0,
+    False,
+    False,
+  )
+}
+
+/// Sets the committed transcript high-water seq used to tag recovery drafts.
+pub fn set_high_water(projection: Projection, high_water: Int) -> Projection {
+  Projection(..projection, high_water: high_water)
+}
+
+/// Whether `projection` has unflushed text deltas waiting for a draft write.
+pub fn draft_dirty(projection: Projection) -> Bool {
+  projection.draft_dirty
+}
+
+/// Refreshes an active inline recovery draft when `high_water` advances
+/// without retiring the in-flight response.
+pub fn refresh_draft(projection: Projection, high_water: Int) -> Projection {
+  let projection = set_high_water(projection, high_water)
+  case projection.draft_written {
+    False -> projection
+    True -> flush_text(Projection(..projection, draft_dirty: True))
+  }
 }
 
 pub fn namespace(projection: Projection, message_id: String) -> String {
@@ -105,13 +147,30 @@ pub fn observe(
         let segment =
           result.unwrap(
             existing,
-            Segment(message_id, run_id, kind, 0, None, "", 2, None, ""),
+            Segment(
+              message_id,
+              run_id,
+              kind,
+              projection.next_order,
+              0,
+              None,
+              "",
+              2,
+              None,
+              "",
+            ),
           )
         let base =
           Projection(
             ..projection,
             total: total,
             run_id: Some(run_id),
+            next_order: case existing {
+              Error(_) -> projection.next_order + 1
+              Ok(_) -> projection.next_order
+            },
+            draft_dirty: projection.draft_dirty
+              || { kind == "text" && text != "" },
             encoded: case existing {
               Error(_) -> projection.encoded + 2
               Ok(_) -> projection.encoded
@@ -174,7 +233,18 @@ fn failed_segment(
   let segments = case !known && list.length(projection.segments) < 256 {
     True ->
       list.append(projection.segments, [
-        Segment(message_id, run_id, kind, 0, elapsed_ms, "", 0, None, ""),
+        Segment(
+          message_id,
+          run_id,
+          kind,
+          projection.next_order,
+          0,
+          elapsed_ms,
+          "",
+          0,
+          None,
+          "",
+        ),
       ])
     False -> projection.segments
   }
@@ -222,6 +292,14 @@ fn append_segment(
           use content_id <- result.try(active_output_store.create(
             projection.home,
             projection.session,
+            SegmentOrigin(
+              segment.run_id,
+              segment.message_id,
+              segment.kind,
+              segment.order,
+              projection.high_water,
+              segment.kind == "text",
+            ),
           ))
           case
             active_output_store.append(
@@ -357,7 +435,144 @@ fn read_whole(
   }
 }
 
+/// Flushes pending spilled `text` bytes and inline `text` segments for crash
+/// recovery; leaves `thinking` segments in memory until the 64 KiB cap.
+pub fn flush_text(projection: Projection) -> Projection {
+  case projection.draft_dirty, projection.run_id {
+    False, _ | _, None -> projection
+    True, Some(run_id) -> {
+      let #(segments, flushed_bytes, inline_texts) =
+        list.fold(projection.segments, #([], 0, []), fn(acc, segment) {
+          let #(rev_segments, flushed, inline) = acc
+          case segment.kind == "text", segment.content_id {
+            True, Some(content_id) if segment.pending != "" ->
+              case
+                active_output_store.append(
+                  projection.home,
+                  content_id,
+                  segment.bytes - string.byte_size(segment.pending),
+                  segment.pending,
+                )
+              {
+                Ok(_) -> #(
+                  [Segment(..segment, pending: ""), ..rev_segments],
+                  flushed + string.byte_size(segment.pending),
+                  inline,
+                )
+                Error(_) -> #([segment, ..rev_segments], flushed, inline)
+              }
+            True, None if segment.text != "" -> #(
+              [segment, ..rev_segments],
+              flushed,
+              [
+                DraftSegment(segment.message_id, segment.order, segment.text),
+                ..inline
+              ],
+            )
+            _, _ -> #([segment, ..rev_segments], flushed, inline)
+          }
+        })
+      let draft_written = case inline_texts {
+        [] -> {
+          case projection.draft_written {
+            True ->
+              active_output_store.clear_draft(
+                projection.home,
+                projection.session,
+              )
+            False -> Nil
+          }
+          False
+        }
+        items ->
+          active_output_store.save_draft(
+            projection.home,
+            projection.session,
+            Draft(run_id, projection.high_water, list.reverse(items)),
+          )
+          |> result.is_ok
+      }
+      Projection(
+        ..projection,
+        segments: list.reverse(segments),
+        pending: int.max(0, projection.pending - flushed_bytes),
+        draft_dirty: False,
+        draft_written: draft_written,
+      )
+    }
+  }
+}
+
+/// Unretired text recovered from disk for one session at `high_water`.
+pub type CrashRecovery {
+  CrashRecovery(run_id: String, text: String, ids: List(String))
+}
+
+/// Loads and merges inline draft and spilled `text` segments matching `high_water`.
+pub fn recover(
+  home: String,
+  session: String,
+  high_water: Int,
+) -> CrashRecovery {
+  let #(draft_run, draft_segments) = case
+    active_output_store.load_draft(home, session)
+  {
+    Some(Draft(run_id, hw, segments)) if hw == high_water -> #(run_id, segments)
+    _ -> #("", [])
+  }
+  let spill_segments =
+    active_output_store.list_session_metas(home, session)
+    |> list.filter_map(fn(meta) {
+      case
+        meta.recoverable && meta.kind == "text" && meta.high_water == high_water
+      {
+        False -> Error(Nil)
+        True ->
+          Ok(#(
+            meta.id,
+            meta.run_id,
+            meta.message_id,
+            meta.order,
+            active_output_store.read_all(home, meta.id),
+          ))
+      }
+    })
+  let run_id = case draft_run, spill_segments {
+    "", [#(_, id, _, _, _), ..] -> id
+    id, _ -> id
+  }
+  let ids = list.map(spill_segments, fn(item) { item.0 })
+  let by_id =
+    list.fold(draft_segments, dict.new(), fn(acc, segment) {
+      dict.insert(acc, segment.message_id, #(segment.order, segment.text))
+    })
+  let by_id =
+    list.fold(spill_segments, by_id, fn(acc, item) {
+      dict.insert(acc, item.2, #(item.3, item.4))
+    })
+  let text =
+    by_id
+    |> dict.values
+    |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+    |> list.map(fn(item) { item.1 })
+    |> string.concat
+  CrashRecovery(run_id, text, ids)
+}
+
+/// Releases recovery artifacts for `session` after recovery finishes or is unneeded.
+pub fn finish_recovery(
+  home: String,
+  session: String,
+  ids: List(String),
+) -> Nil {
+  active_output_store.finish_recovery(home, session, ids)
+}
+
 pub fn retire(projection: Projection) -> Projection {
+  case projection.draft_written {
+    True -> active_output_store.clear_draft(projection.home, projection.session)
+    False -> Nil
+  }
   list.each(projection.segments, fn(segment) {
     case segment.content_id {
       None -> Nil
@@ -372,6 +587,9 @@ pub fn retire(projection: Projection) -> Projection {
     encoded: 0,
     pending: 0,
     failure: None,
+    next_order: 0,
+    draft_dirty: False,
+    draft_written: False,
   )
 }
 

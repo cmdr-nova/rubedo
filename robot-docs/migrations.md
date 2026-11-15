@@ -17,11 +17,11 @@ the [inbox](inbox.md).
 
 After the core upgrades, `prepare_storage` runs the kernel's
 [`cell_images`](../src/albedo/harness/kernel/migrations/cell_images.gleam)
-upgrade and then the installed extensions' data migrations. `cell_images` moves
-inline cell screenshots into the shared image store. It records its completion
-as the `cell_images` row of the `migrations` table, so a home that already ran
-it skips it. Keep that name if the migration moves again. The kernel's schema is
-created by the [runtime](kernel.md#ownership), not by an extension.
+upgrade and then the installed extensions' data migrations. `session_titles` and
+`cell_images` record their completion in the `migrations` table so homes that
+already ran them skip them on later startups. Keep that name if the migration
+moves again. The kernel's schema is created by the
+[runtime](kernel.md#ownership), not by an extension.
 
 [Paperclips extension](../src/albedo/harness/extensions/paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned

@@ -1,5 +1,6 @@
 //// Parent-requested model changes, applied only between provider requests.
 
+import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/daemon/session_configure
 import albedo/daemon/session_history
@@ -27,9 +28,24 @@ pub fn queue(
       let pending = session_state.PendingSwitch(caller, provider, model)
       let state = session_state.State(..state, pending_switch: Some(pending))
       case turn.running(state.activity) != None || state.booting != None {
-        True -> #(state, Ok(True))
+        True -> {
+          let _ =
+            conversation.save_pending_switch(
+              runtime.ledger(state.host),
+              state.info.id,
+              caller,
+              provider,
+              model,
+            )
+          #(state, Ok(True))
+        }
         False -> {
           let #(state, applied) = apply(state, pending)
+          let _ =
+            conversation.clear_pending_switch(
+              runtime.ledger(state.host),
+              state.info.id,
+            )
           #(
             session_state.State(..state, pending_switch: None),
             result.replace(applied, False),
@@ -48,6 +64,11 @@ pub fn apply_pending(
     Some(pending) -> {
       let state = session_state.State(..state, pending_switch: None)
       let #(state, applied) = apply(state, pending)
+      let _ =
+        conversation.clear_pending_switch(
+          runtime.ledger(state.host),
+          state.info.id,
+        )
       case applied {
         Ok(selection) -> #(state, Some(selection))
         Error(error) -> {

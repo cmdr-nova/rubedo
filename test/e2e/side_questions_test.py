@@ -6,7 +6,16 @@ import threading
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, error, operation_id, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    error,
+    exclusive,
+    operation_id,
+    python,
+    text,
+    wait_until,
+)
 
 
 class SideQuestionTests(unittest.TestCase):
@@ -264,3 +273,118 @@ class SideQuestionTests(unittest.TestCase):
         with create(target) as response:
             self.assertEqual(json.load(response)["id"], target)
         self.addCleanup(self.app.delete_tree, target)
+
+
+@exclusive
+class SideQuestionRecoveryTests(unittest.TestCase):
+    def test_answered_and_running_side_questions_survive_daemon_crash(self):
+        hold = threading.Event()
+        started = threading.Event()
+        self.addCleanup(hold.set)
+
+        def script(request):
+            last = json.dumps(request["input"][-1])
+            if "hold side" in last:
+                started.set()
+                hold.wait(20)
+                return text("never reached")
+            if "quick side" in last:
+                return text("surviving side answer")
+            return text("parent answer")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "prepare context").close()
+            app.idle(session)
+
+            answered_id = operation_id()
+            app.api(
+                f"/sessions/{session}/side-questions/{answered_id}",
+                {"question": "quick side question"},
+                method="PUT",
+            ).close()
+            wait_until(
+                lambda: (
+                    (
+                        json.load(app.api(f"/sessions/{session}?tail=0"))[
+                            "side_question"
+                        ]
+                        or {}
+                    ).get("status")
+                    == "answered"
+                ),
+                10,
+                "side question did not answer",
+            )
+            app.restart(crash=True)
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                side = json.load(response)["side_question"]
+            self.assertEqual(side["id"], answered_id)
+            self.assertEqual(side["status"], "answered")
+            self.assertEqual(side["answer"], "surviving side answer")
+
+            running_id = operation_id()
+            app.api(
+                f"/sessions/{session}/side-questions/{running_id}",
+                {"question": "hold side question"},
+                method="PUT",
+            ).close()
+            self.assertTrue(started.wait(10))
+            app.restart(crash=True)
+            hold.set()
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                side = json.load(response)["side_question"]
+            self.assertEqual(side["id"], running_id)
+            self.assertEqual(side["status"], "failed")
+            self.assertIn("restart", side["error"])
+
+            followup_id = operation_id()
+            app.api(
+                f"/sessions/{session}/side-questions/{followup_id}",
+                {"question": "quick side after restart"},
+                method="PUT",
+            ).close()
+            wait_until(
+                lambda: (
+                    (
+                        json.load(app.api(f"/sessions/{session}?tail=0"))[
+                            "side_question"
+                        ]
+                        or {}
+                    ).get("status")
+                    == "answered"
+                ),
+                10,
+                "unloaded session did not accept side question after restart",
+            )
+            target = operation_id()
+            app.api(
+                f"/sessions/{target}",
+                {
+                    "kind": "side_question",
+                    "source_session_id": session,
+                    "side_question_id": followup_id,
+                    "name": None,
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            ).close()
+            app.delete_tree(target)
+            app.restart(crash=True)
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                side = json.load(response)["side_question"]
+            self.assertIsNone(side["continuation_session_id"])
+            checkpoint = next(
+                item["checkpoint_id"]
+                for item in app.history(session)["items"]
+                if item["kind"] == "user"
+            )
+            app.api(
+                f"/sessions/{session}/rewind",
+                {"checkpoint_id": checkpoint},
+                method="POST",
+            ).close()
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                self.assertIsNone(json.load(response)["side_question"])

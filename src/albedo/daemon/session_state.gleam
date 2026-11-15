@@ -120,6 +120,7 @@ pub type State(message) {
     /// A remote workspace readiness probe running outside the actor.
     workspace_probe: Option(String),
     releasing: Option(List(message)),
+    checkpointing: Option(List(message)),
     closing: Bool,
     /// What this session answers to new input once it moved to another
     /// daemon (`moves.watch`), or None while it lives here.
@@ -158,6 +159,8 @@ pub type State(message) {
     output_timer: Option(process.Timer),
     output_published_at: Int,
     publish_output: message,
+    draft_timer: Option(process.Timer),
+    flush_draft: message,
     /// Wraps what goes on after a write `write_then` queued.
     landed: fn(fn(State(message)) -> State(message)) -> message,
     /// Writes `write_then` queued whose `landed` step has not run yet, and
@@ -185,6 +188,9 @@ pub fn write_then(
 
 /// Deltas reach a client at most once a frame; a terminal draws no faster.
 const frame_ms = 16
+
+/// How long unflushed text deltas wait before writing a recovery draft.
+const draft_ms = 1000
 
 /// Streaming clients are woken as each event is published. A text or thinking
 /// delta after a quiet frame goes out at once; later ones wait for the frame
@@ -297,11 +303,10 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
           text,
           None,
         )
-      list.fold(
-        chunks(text),
-        announce_status(State(..state, active_output: output)),
-        fn(state, text) { publish(state, view.Text(run_id, message_id, text)) },
-      )
+      let state = arm_draft(State(..state, active_output: output))
+      list.fold(chunks(text), announce_status(state), fn(state, text) {
+        publish(state, view.Text(run_id, message_id, text))
+      })
     }
     view.Thinking(run_id, message_id, text, elapsed) -> {
       let output =
@@ -341,6 +346,21 @@ fn chunks(text: String) -> List(String) {
   case string.byte_size(text) <= 32_768 {
     True -> [text]
     False -> scalar_chunks(string.to_utf_codepoints(text), []) |> list.reverse
+  }
+}
+
+fn arm_draft(state: State(message)) -> State(message) {
+  case state.draft_timer, active_output.draft_dirty(state.active_output) {
+    None, True ->
+      State(
+        ..state,
+        draft_timer: Some(clock.send_after(
+          state.self,
+          draft_ms,
+          state.flush_draft,
+        )),
+      )
+    _, _ -> state
   }
 }
 

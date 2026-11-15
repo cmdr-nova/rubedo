@@ -392,6 +392,16 @@ pub type Message {
   ProgressFlush(Int)
   /// The frame's held text and thinking deltas are due.
   PublishOutput
+  /// Unflushed text deltas are due for crash-recovery draft persistence.
+  FlushDraft
+  /// A debounced background Python state checkpoint is due.
+  CheckpointKernel(Int)
+  /// The background Python state checkpoint completed.
+  Checkpointed
+  /// Apply a persisted pending model switch on reload when idle.
+  ApplyPendingSwitch
+  /// Retry an interrupted initial title generation after a crash.
+  ResumeTitle
   Commit(
     String,
     List(types.Input),
@@ -588,6 +598,61 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
+    let recovered = case info.stage {
+      session_info.Idle | session_info.Importing -> {
+        active_output.finish_recovery(home, info.id, [])
+        False
+      }
+      _ ->
+        session_salvage.recover_crashed(
+          runtime.ledger(host),
+          home,
+          info,
+          captured.history_high_water,
+        )
+    }
+    use captured <- result.try(case recovered {
+      True -> conversation.capture(runtime.ledger(host), info.id)
+      False -> Ok(captured)
+    })
+    let saved_switch = case
+      conversation.pending_switch(runtime.ledger(host), info.id)
+    {
+      Ok(found) -> found
+      Error(reason) -> {
+        io.println_error("pending switch load skipped: " <> reason)
+        None
+      }
+    }
+    let saved_side = case
+      session_side_question.load(runtime.ledger(host), info.id)
+    {
+      Ok(found) -> found
+      Error(reason) -> {
+        io.println_error("side question load skipped: " <> reason)
+        None
+      }
+    }
+    let now_sys = clock.system_ms()
+    let now_mono = clock.monotonic_ms()
+    let active_holds = case
+      mail.active_holds(runtime.ledger(host), info.id, now_sys)
+    {
+      Ok(rows) -> rows
+      Error(reason) -> {
+        io.println_error("active holds load skipped: " <> reason)
+        []
+      }
+    }
+    let max_hold = clock.delay_ms(hold_ms)
+    let held_map =
+      list.fold(active_holds, dict.new(), fn(acc, entry) {
+        let #(id, until) = entry
+        let remaining = int.clamp(until - now_sys, 1, max_hold)
+        let deadline = now_mono + remaining
+        let _ = process.send_after(self, remaining, HoldLapsed(id, deadline))
+        dict.insert(acc, id, deadline)
+      })
     use marker <- result.try(stored_history.acp_marker(
       storage.host(runtime.ledger(host)),
       info.id,
@@ -635,17 +700,28 @@ pub fn start(
       [],
       closed,
     ))
-    case turn.starts_turn(waiting) {
+    let unheld =
+      list.take_while(waiting, fn(row) { !dict.has_key(held_map, row.id) })
+    case turn.starts_turn(unheld) {
       False -> Nil
       True -> process.send(self, StartQueued)
+    }
+    case saved_switch, conversation.resumable(info.stage) {
+      Some(_), False -> process.send(self, ApplyPendingSwitch)
+      _, _ -> Nil
+    }
+    case captured.history_high_water > 0 {
+      True -> process.send(self, ResumeTitle)
+      False -> Nil
     }
     let generation = new_generation()
     let state =
       session_state.State(
         title_job: None,
         title_revision: 0,
-        active_output: active_output.new(home, info.id, generation),
-        side_question: None,
+        active_output: active_output.new(home, info.id, generation)
+          |> active_output.set_high_water(captured.history_high_water),
+        side_question: saved_side,
         shell_commands: shells,
         shell_worker: None,
         info: info,
@@ -662,7 +738,9 @@ pub fn start(
         latest_usage: latest_usage,
         spent: spent,
         activity: activity,
-        pending_switch: None,
+        pending_switch: option.map(saved_switch, fn(p) {
+          session_state.PendingSwitch(p.0, p.1, p.2)
+        }),
         admitting: 0,
         finishing: False,
         pending_agent_close: None,
@@ -684,11 +762,12 @@ pub fn start(
         workspace_reset: None,
         workspace_probe: None,
         releasing: None,
+        checkpointing: None,
         closing: False,
         blocked_until: 0,
         blocking: None,
         holding_failure: False,
-        held: dict.new(),
+        held: held_map,
         generation: generation,
         tool_progress: tool_progress_state.new(),
         progress_timer_token: 0,
@@ -707,6 +786,8 @@ pub fn start(
         output_timer: None,
         output_published_at: clock.monotonic_ms(),
         publish_output: PublishOutput,
+        draft_timer: None,
+        flush_draft: FlushDraft,
         landed: Landed,
         writing: 0,
         captures: [],
@@ -2155,7 +2236,7 @@ fn handle(
       }
     }
     Interrupt(reply) -> {
-      let state = session_naming.cancel(state)
+      let state = session_naming.cancel_initial(state)
       case operations.cancel(runtime.ledger(state.host), state.info.id) {
         Error(error) ->
           answer(session_state.emit(state, view.error(error)), reply, False)
@@ -2318,12 +2399,19 @@ fn handle(
     ClaimSideContinuation(id, target, reply) -> {
       case side_question.claim(state.side_question, id, target) {
         Error(reason) -> answer(state, reply, Error(reason))
-        Ok(#(exchange, promotion)) ->
+        Ok(#(exchange, promotion)) -> {
+          let _ =
+            session_side_question.save(
+              runtime.ledger(state.host),
+              state.info.id,
+              exchange,
+            )
           answer(
             session_state.State(..state, side_question: Some(exchange)),
             reply,
             Ok(promotion),
           )
+        }
       }
     }
     SettleSideContinuation(id, target, created) -> {
@@ -2561,6 +2649,60 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
+    FlushDraft ->
+      actor.continue(
+        session_state.State(
+          ..state,
+          draft_timer: None,
+          active_output: active_output.flush_text(state.active_output),
+        ),
+      )
+    CheckpointKernel(token) -> {
+      case
+        token == state.rest_token
+        && turn.running(state.activity) == None
+        && !uses_kernel_transition(state)
+        && state.booting == None
+        && !state.closing
+        && option.map(state.kernel, runtime.live_work) == Some(Ok(0)),
+        state.kernel
+      {
+        True, Some(kernel) -> {
+          let #(home, id, self) = #(state.home, state.info.id, state.self)
+          let _ =
+            process.spawn_unlinked(fn() {
+              let _ =
+                protect.attempt(fn() {
+                  session_namespace.save_state_within(
+                    home,
+                    id,
+                    kernel,
+                    session_namespace.close_state_timeout,
+                  )
+                })
+              process.send(self, Checkpointed)
+            })
+          actor.continue(session_state.State(..state, checkpointing: Some([])))
+        }
+        _, _ -> actor.continue(state)
+      }
+    }
+    Checkpointed -> {
+      let parked = option.unwrap(state.checkpointing, [])
+      list.each(parked, process.send(state.self, _))
+      actor.continue(session_state.State(..state, checkpointing: None))
+    }
+    ApplyPendingSwitch -> {
+      case turn.running(state.activity) != None || state.booting != None {
+        True -> actor.continue(state)
+        False -> {
+          let #(state, _) = session_switch.apply_pending(state)
+          actor.continue(state)
+        }
+      }
+    }
+    ResumeTitle ->
+      actor.continue(session_naming.resume_initial(state, TitleFinished))
     Commit(
       id,
       [],
@@ -3180,11 +3322,14 @@ fn handle(
       }
     }
     Close(reply) -> {
+      let _ = option.map(state.draft_timer, process.cancel_timer)
       let state = session_naming.cancel(state)
       cancel_side_worker(state)
       stop_shell_worker(state)
       case turn.running(state.activity) {
         Some(run) -> {
+          let state = session_state.flush_output(state)
+          let _ = active_output.flush_text(state.active_output)
           interrupt_kernel(state)
           kill(run.pid)
           forget(state)
@@ -4155,6 +4300,7 @@ fn refuse_acquires(state: State) -> State {
     ..state,
     booting: option.map(state.booting, fn(boot) { #(boot.0, refuse(boot.1)) }),
     releasing: option.map(state.releasing, refuse),
+    checkpointing: option.map(state.checkpointing, refuse),
   )
   |> withdraw_unused_boot
 }
@@ -4190,7 +4336,7 @@ fn uses_kernel(state: State) -> Bool {
 }
 
 fn uses_kernel_transition(state: State) -> Bool {
-  replacing_kernel(state) || state.closing
+  replacing_kernel(state) || state.closing || state.checkpointing != None
 }
 
 /// Whether a release or workspace reset is replacing the kernel. Each ends by
@@ -4207,16 +4353,27 @@ fn busy(state: State) -> Bool {
 
 /// Keep `work` for when the kernel is ready, asking for one if nobody has.
 fn park(state: State, work: Message) -> State {
-  case state.releasing {
+  case state.checkpointing {
     Some(parked) ->
       session_state.State(
         ..state,
-        releasing: Some(case list.contains(parked, work) {
+        checkpointing: Some(case list.contains(parked, work) {
           True -> parked
           False -> list.append(parked, [work])
         }),
       )
-    None -> park_workspace(state, work)
+    None ->
+      case state.releasing {
+        Some(parked) ->
+          session_state.State(
+            ..state,
+            releasing: Some(case list.contains(parked, work) {
+              True -> parked
+              False -> list.append(parked, [work])
+            }),
+          )
+        None -> park_workspace(state, work)
+      }
   }
 }
 
@@ -4390,6 +4547,10 @@ fn kernel_opened(
             }
             StartSummary(_, _, _, ack) -> {
               process.send(ack, Error(why))
+              state
+            }
+            AskSideQuestion(_, _, reply) -> {
+              process.send(reply, Error(side_question.NoContext(why)))
               state
             }
             _ -> state
@@ -5117,21 +5278,26 @@ fn when_release_allowed(state: State, answer: fn(Bool) -> Nil) -> Nil {
 /// agents holds none.
 const idle_release_ms = 120_000
 
-/// Releases a resting session's kernel once it goes `idle_release_ms`
-/// without a turn, cell or job, or at once when live kernels are near the
-/// memory budget; a client watching the session holds none. Runs when a turn
-/// ends and when the kernel reports changed facts (a job ended), each run
-/// restarting the wait; `begin_release` rechecks every condition.
+/// How long a resting session waits after settling before checkpointing its
+/// Python namespace in the background.
+const checkpoint_idle_ms = 2000
+
+/// Arms both a background namespace checkpoint after `checkpoint_idle_ms` and
+/// an idle release after `idle_release_ms` (or at once under memory pressure)
+/// when the kernel is resting with no live work.
 fn request_resting_release(state: State) -> State {
   case
     state.kernel,
     turn.running(state.activity),
     state.releasing == None
+    && state.checkpointing == None
     && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
   {
     Some(_), None, True -> {
       let token = state.rest_token + 1
       let self = state.self
+      let _ =
+        clock.send_after(self, checkpoint_idle_ms, CheckpointKernel(token))
       let _ = clock.send_after(self, idle_release_ms, IdleKernel(token))
       when_release_allowed(state, fn(available) {
         case available {
@@ -5870,8 +6036,7 @@ fn finish_workspace(
 /// Whether a message must bypass normal turn and workspace-move settlement.
 fn read_only(message: Message) -> Bool {
   case message {
-    AskSideQuestion(..)
-    | SideQuestionFinished(..)
+    SideQuestionFinished(..)
     | CancelSideQuestion(..)
     | DismissSideQuestion(..)
     | ClaimSideContinuation(..)
@@ -6504,6 +6669,13 @@ fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, String)) {
   case waiting_message(state, id) {
     Error(reason) -> #(state, Error(reason))
     Ok(Nil) -> {
+      let _ =
+        mail.hold(
+          runtime.ledger(state.host),
+          state.info.id,
+          id,
+          clock.system_ms() + clock.delay_ms(hold_ms),
+        )
       let deadline = clock.monotonic_ms() + hold_ms
       let _ = clock.send_after(state.self, hold_ms, HoldLapsed(id, deadline))
       #(
@@ -6519,6 +6691,7 @@ fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, String)) {
 }
 
 fn release_input_in(state: State, id: String) -> State {
+  let _ = mail.release_hold(runtime.ledger(state.host), state.info.id, id)
   session_state.State(..state, held: dict.delete(state.held, id))
   |> inbox_changed
 }
@@ -6701,11 +6874,18 @@ pub fn settle_side_continuation(
 fn publish_side(state: State, exchange: side_question.Exchange) -> State {
   case state.side_question == Some(exchange) {
     True -> state
-    False ->
+    False -> {
+      let _ =
+        session_side_question.save(
+          runtime.ledger(state.host),
+          state.info.id,
+          exchange,
+        )
       session_state.emit(
         session_state.State(..state, side_question: Some(exchange)),
         view.SideQuestion(exchange),
       )
+    }
   }
 }
 
@@ -6770,13 +6950,36 @@ fn ask_side(
     Ok(side_question.Admitted) ->
       case session_state.composition(state) {
         None ->
-          answer(
-            state,
-            reply,
-            Error(side_question.NoContext(
-              "send a message first to prepare conversation context",
-            )),
-          )
+          case
+            stored_history.snapshot(
+              storage.host(runtime.ledger(state.host)),
+              state.info.id,
+            )
+          {
+            Ok(transcript.Snapshot(upper: upper, ..)) if upper > 0 ->
+              case
+                option.is_none(state.booting) && !uses_kernel_transition(state)
+              {
+                True ->
+                  actor.continue(request_composition(
+                    state,
+                    AskSideQuestion(id, question, reply),
+                  ))
+                False ->
+                  actor.continue(park(
+                    state,
+                    AskSideQuestion(id, question, reply),
+                  ))
+              }
+            _ ->
+              answer(
+                state,
+                reply,
+                Error(side_question.NoContext(
+                  "send a message first to prepare conversation context",
+                )),
+              )
+          }
         Some(prepared) -> {
           let capture =
             session_side_question.Capture(

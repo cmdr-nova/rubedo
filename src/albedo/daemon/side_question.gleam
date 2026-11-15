@@ -1,4 +1,4 @@
-//// The session actor owns one transient exchange and serializes continuation claims.
+//// Side-question exchange transitions; persistence lives in `conversation`.
 
 import albedo/daemon/turn
 import gleam/erlang/process

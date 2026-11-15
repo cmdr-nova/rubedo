@@ -17,6 +17,7 @@ from harness import (
     cell_output,
     exclusive,
     latest_user,
+    operation_id,
     python,
     text,
     wait_until,
@@ -473,3 +474,98 @@ class GeneratedTitleTests(_NamingCase):
                 title_input(provider.title_requests[0]["request"])["message"],
                 "Explain upload retries",
             )
+
+    @exclusive
+    def test_interrupted_initial_title_retries_after_daemon_crash(self):
+        turn_started = threading.Event()
+        turn_release = threading.Event()
+        self.addCleanup(turn_release.set)
+        first = True
+
+        def main_script(_):
+            nonlocal first
+            if first:
+                first = False
+                turn_started.set()
+                turn_release.wait(20)
+            return text("Main answer")
+
+        provider, started, release = self.gated_provider("Recovered title", main_script)
+        with Albedo(provider) as app:
+            session = app.session()
+            app.prompt(session, "Explain upload retries").close()
+            self.assertTrue(started.wait(10), "title generation did not start")
+            self.assertTrue(turn_started.wait(10), "main turn did not start")
+            provider.title_script = lambda _: text("Recovered title")
+            app.restart(crash=True)
+            release.set()
+            turn_release.set()
+            wait_until(
+                lambda: self.snapshot(app, session)["name"] == "Recovered title",
+                15,
+                "interrupted initial title did not retry",
+            )
+
+    @exclusive
+    def test_fork_and_settled_failed_title_do_not_retrigger_on_reload(self):
+        provider = Provider(lambda _: text("ok"))
+        self.addCleanup(provider.close)
+        provider.title_script = lambda request: error(400, "title failed once")
+        with Albedo(
+            provider,
+            prepare=lambda app: app.env.update(ALBEDO_SCHEDULE_TICK_MS="50"),
+        ) as app:
+            session = app.session()
+            self.turn(app, session, "Explain upload retries")
+            wait_until(
+                lambda: len(provider.title_requests) == 1,
+                10,
+                "initial title request did not run",
+            )
+            wait_until(
+                lambda: any(
+                    r["kind"] == "title" and r["outcome"] == "failed"
+                    for r in json.load(
+                        app.api(f"/sessions/{session}/context?view=requests")
+                    )["items"]
+                ),
+                10,
+                "initial title request did not settle",
+            )
+            checkpoint = [
+                item["checkpoint_id"]
+                for item in app.history(session)["items"]
+                if item["kind"] == "assistant"
+            ][-1]
+            forked = operation_id()
+            app.api(
+                f"/sessions/{forked}",
+                {
+                    "kind": "fork",
+                    "source_session_id": session,
+                    "checkpoint_id": checkpoint,
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            ).close()
+            app.restart(crash=True)
+            self.turn(app, session, "second message")
+            app.api(
+                "/extensions/schedule/jobs",
+                {
+                    "session_id": forked,
+                    "kind": "once",
+                    "prompt": "scheduled on fork",
+                    "delay_seconds": 0,
+                },
+                method="POST",
+            ).close()
+            wait_until(
+                lambda: any(
+                    "scheduled on fork" in json.dumps(r) for r in provider.requests
+                ),
+                10,
+                "forked session did not run scheduled prompt",
+            )
+            app.idle(forked)
+            self.assertEqual(len(provider.title_requests), 1)

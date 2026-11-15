@@ -5,6 +5,7 @@ import albedo/daemon/requests
 import albedo/daemon/session_history
 import albedo/daemon/session_run
 import albedo/daemon/shell_commands
+import albedo/daemon/side_question
 import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/loop
@@ -14,13 +15,173 @@ import albedo/harness/sdk/ids
 import albedo/harness/sdk/note
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
+import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
+
+/// Whether `session` has a persisted side question row.
+pub fn has(ledger: store.Store, session: String) -> Result(Bool, String) {
+  store.read(
+    ledger,
+    "SELECT 1 FROM session_side_questions WHERE session=?",
+    [sqlight.text(session)],
+    decode.dynamic,
+  )
+  |> result.map(fn(rows) { rows != [] })
+}
+
+/// Persists `exchange` for `session` so a restart preserves its state.
+pub fn save(
+  ledger: store.Store,
+  session: String,
+  exchange: side_question.Exchange,
+) -> Result(Nil, String) {
+  let #(status, answer, checkpoint, failure, cont_status, cont_session) = case
+    exchange.progress
+  {
+    side_question.Running(..) -> #("running", None, None, None, None, None)
+    side_question.Cancelled -> #("cancelled", None, None, None, None, None)
+    side_question.Failed(reason) -> #(
+      "failed",
+      None,
+      None,
+      Some(reason),
+      None,
+      None,
+    )
+    side_question.Answered(text, cp, continuation) -> {
+      let #(cs, cid) = case continuation {
+        side_question.NotContinued -> #("none", None)
+        side_question.Continuing(target) -> #("continuing", Some(target))
+        side_question.Continued(target) -> #("continued", Some(target))
+      }
+      #("answered", Some(text), Some(cp), None, Some(cs), cid)
+    }
+  }
+  store.write(
+    ledger,
+    "INSERT INTO session_side_questions(session,id,question,asked_at,dismissed,status,answer,checkpoint,failure,continuation_status,continuation_session) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET id=excluded.id,question=excluded.question,asked_at=excluded.asked_at,dismissed=excluded.dismissed,status=excluded.status,answer=excluded.answer,checkpoint=excluded.checkpoint,failure=excluded.failure,continuation_status=excluded.continuation_status,continuation_session=excluded.continuation_session",
+    [
+      sqlight.text(session),
+      sqlight.text(exchange.id),
+      sqlight.text(exchange.question),
+      sqlight.int(exchange.asked_at),
+      sqlight.int(case exchange.dismissed {
+        True -> 1
+        False -> 0
+      }),
+      sqlight.text(status),
+      sqlight.nullable(sqlight.text, answer),
+      sqlight.nullable(sqlight.int, checkpoint),
+      sqlight.nullable(sqlight.text, failure),
+      sqlight.nullable(sqlight.text, cont_status),
+      sqlight.nullable(sqlight.text, cont_session),
+    ],
+  )
+}
+
+/// Loads the latest side question for `session`; marks an interrupted `running`
+/// row failed and clears continuations whose target session no longer exists.
+pub fn load(
+  ledger: store.Store,
+  session: String,
+) -> Result(Option(side_question.Exchange), String) {
+  use rows <- result.try(
+    store.read(
+      ledger,
+      "SELECT q.id,q.question,q.asked_at,q.dismissed,q.status,q.answer,q.checkpoint,q.failure,q.continuation_status,q.continuation_session,EXISTS(SELECT 1 FROM sessions s WHERE s.id=q.continuation_session) FROM session_side_questions q WHERE q.session=?",
+      [sqlight.text(session)],
+      {
+        use id <- decode.field(0, decode.string)
+        use question <- decode.field(1, decode.string)
+        use asked_at <- decode.field(2, decode.int)
+        use dismissed <- decode.field(3, sqlight.decode_bool())
+        use status <- decode.field(4, decode.string)
+        use answer <- decode.field(5, decode.optional(decode.string))
+        use checkpoint <- decode.field(6, decode.optional(decode.int))
+        use failure <- decode.field(7, decode.optional(decode.string))
+        use cont_status <- decode.field(8, decode.optional(decode.string))
+        use cont_session <- decode.field(9, decode.optional(decode.string))
+        use cont_exists <- decode.field(10, sqlight.decode_bool())
+        decode.success(#(
+          id,
+          question,
+          asked_at,
+          dismissed,
+          status,
+          answer,
+          checkpoint,
+          failure,
+          cont_status,
+          cont_session,
+          cont_exists,
+        ))
+      },
+    ),
+  )
+  case list.first(rows) {
+    Error(Nil) -> Ok(None)
+    Ok(#(
+      id,
+      question,
+      asked_at,
+      dismissed,
+      status,
+      answer,
+      checkpoint,
+      failure,
+      cont_status,
+      cont_session,
+      cont_exists,
+    )) -> {
+      let #(progress, repair) = case status, answer, checkpoint {
+        "running", _, _ -> #(
+          side_question.Failed("side question interrupted by daemon restart"),
+          True,
+        )
+        "cancelled", _, _ -> #(side_question.Cancelled, False)
+        "failed", _, _ -> #(
+          side_question.Failed(option.unwrap(failure, "side question failed")),
+          False,
+        )
+        "answered", Some(text), Some(cp) -> {
+          let #(cont, repair) = case cont_status, cont_session, cont_exists {
+            Some("continued"), Some(target), True -> #(
+              side_question.Continued(target),
+              False,
+            )
+            Some("continued"), _, False -> #(side_question.NotContinued, True)
+            Some("continuing"), Some(target), True -> #(
+              side_question.Continued(target),
+              True,
+            )
+            Some("continuing"), _, False -> #(side_question.NotContinued, True)
+            _, _, _ -> #(side_question.NotContinued, False)
+          }
+          #(side_question.Answered(text, cp, cont), repair)
+        }
+        _, _, _ -> #(side_question.Failed("side question unavailable"), True)
+      }
+      let exchange =
+        side_question.Exchange(id, question, asked_at, dismissed, progress)
+      case repair {
+        True -> {
+          let _ = save(ledger, session, exchange)
+          Nil
+        }
+        False -> Nil
+      }
+      Ok(Some(exchange))
+    }
+  }
+}
 
 pub type Capture {
   Capture(

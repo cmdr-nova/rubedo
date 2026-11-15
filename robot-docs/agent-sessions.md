@@ -38,8 +38,10 @@ directory.
 
 `agents.self` is the caller's handle. `agents.get` resolves another handle. A
 handle's `children` and `siblings` methods report family state, while `switch`,
-`close`, and `cancel` operate on an owned target. `agents.models` asks for
-available models. `agents.cancel_all` can include descendants. See the
+`close`, and `cancel` operate on an owned target. A deferred `switch` is stored
+on `sessions` (`pending_switch_*`), survives a restart, and clears once applied
+or replaced. `agents.models` asks for available models. `agents.cancel_all` can
+include descendants. See the
 [Python binding](../priv/python/albedo_plugins/agents.py) and
 [`service.act` and `stop_all`](../src/albedo/harness/extensions/agents/service.gleam).
 

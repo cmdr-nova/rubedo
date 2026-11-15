@@ -1,15 +1,13 @@
-//// Spill files for unfinished output under `<home>/active-output`: one
-//// append-only `.data` file and one `.meta` lease per content id, and a
-//// `usage.etf` total held under a 1 GiB disk budget.
+//// Spill files and recovery drafts under `<home>/active-output`: one
+//// append-only `.data` file and `.meta` lease per spilled segment, a
+//// `draft-<session>.json` for inline text, and `usage.etf` under a 1 GiB cap.
 ////
-//// `.meta` files and `usage.etf` are Erlang external terms. A `.meta` holds
-//// the map `#{session, owner, instance, expires}`, so files written by an
-//// earlier daemon stay readable. Writers serialize on a global lock per home.
-////
-//// Each step asserts what it needs. A failed step fails the whole call,
-//// which answers the storage error, as a crash inside the lock would.
+//// `.meta` files and `usage.etf` are Erlang external terms. `owner` is stored
+//// as an encoded term so dead distributed node atoms never trip `safe`
+//// decoding. Spill writers share one home lock; drafts lock per session.
 
 import albedo/clock
+import albedo/daemon/disk
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/protect
@@ -20,7 +18,9 @@ import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/int
+import gleam/json
 import gleam/list
+import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 
@@ -34,23 +34,50 @@ const meta_limit = 4096
 
 const unavailable = "active output storage is unavailable"
 
-/// Make a new content id for `session`, owned by the calling process.
-pub fn create(home: String, session: String) -> Result(String, String) {
+/// Segment identity and recovery metadata stored on a spilled `.meta` file.
+pub type SegmentOrigin {
+  SegmentOrigin(
+    run_id: String,
+    message_id: String,
+    kind: String,
+    order: Int,
+    high_water: Int,
+    recoverable: Bool,
+  )
+}
+
+/// Inline text segment persisted in a session recovery draft.
+pub type DraftSegment {
+  DraftSegment(message_id: String, order: Int, text: String)
+}
+
+/// Per-session recovery draft stored under `<home>/active-output`.
+pub type Draft {
+  Draft(run_id: String, high_water: Int, segments: List(DraftSegment))
+}
+
+/// Decoded metadata for an existing spill file belonging to a session.
+pub type SpillMeta {
+  SpillMeta(
+    id: String,
+    run_id: String,
+    message_id: String,
+    kind: String,
+    order: Int,
+    high_water: Int,
+    recoverable: Bool,
+  )
+}
+
+/// Make a new content id for `session` with its recovery origin.
+pub fn create(
+  home: String,
+  session: String,
+  origin: SegmentOrigin,
+) -> Result(String, String) {
   guarded(fn() {
     locked(home, fn() {
-      let directory = directory(home)
-      let made = make_dir(directory)
-      case made == ok(), error_reason(made) == atom.to_dynamic(atom("eexist")) {
-        True, _ -> {
-          let assert True = change_mode(directory, 0o700) == ok()
-          Nil
-        }
-        False, True -> {
-          let assert True = is_dir(directory)
-          Nil
-        }
-        False, False -> panic as "active output directory not made"
-      }
+      ensure_directory(home)
       case meta_count(home) < meta_limit {
         True -> Nil
         False -> {
@@ -62,7 +89,7 @@ pub fn create(home: String, session: String) -> Result(String, String) {
       let id = digest.hex(crypto.strong_random_bytes(16))
       save(
         meta_path(home, id),
-        new_meta(session, process.self(), instance(), 0),
+        new_meta(session, process.self(), instance(), 0, origin),
       )
       case
         write_file_modes(data_path(home, id), <<>>, [atom("exclusive")]) == ok()
@@ -78,6 +105,22 @@ pub fn create(home: String, session: String) -> Result(String, String) {
       }
     })
   })
+}
+
+fn ensure_directory(home: String) -> Nil {
+  let directory = directory(home)
+  let made = make_dir(directory)
+  case made == ok(), error_reason(made) == atom.to_dynamic(atom("eexist")) {
+    True, _ -> {
+      let assert True = change_mode(directory, 0o700) == ok()
+      Nil
+    }
+    False, True -> {
+      let assert True = is_dir(directory)
+      Nil
+    }
+    False, False -> panic as "active output directory not made"
+  }
 }
 
 fn meta_count(home: String) -> Int {
@@ -161,20 +204,22 @@ pub fn lease(home: String, session: String, id: String) -> Result(Nil, String) {
 /// Otherwise it goes now.
 pub fn release(home: String, id: String) -> Nil {
   let _ =
-    protect.attempt(fn() {
-      locked(home, fn() {
-        let meta = metadata(home, id)
-        case meta_expires(meta) > clock.system_ms() {
-          True ->
-            save(
-              meta_path(home, id),
-              map_put(atom("owner"), atom.to_dynamic(atom("none")), meta),
-            )
-          False -> delete_content(home, id)
-        }
-      })
-    })
+    protect.attempt(fn() { locked(home, fn() { release_unlocked(home, id) }) })
   Nil
+}
+
+fn release_unlocked(home: String, id: String) -> Nil {
+  let meta = metadata(home, id)
+  case meta_expires(meta) > clock.system_ms() {
+    True -> {
+      let updated =
+        meta
+        |> map_put(atom("owner"), atom.to_dynamic(atom("none")), _)
+        |> map_put(atom("recoverable"), False, _)
+      save(meta_path(home, id), updated)
+    }
+    False -> delete_content(home, id)
+  }
 }
 
 type ReadFailure {
@@ -241,9 +286,9 @@ pub fn read(
   }
 }
 
-/// The first sweep after start removes everything no live owner holds and
-/// recounts usage. Later sweeps find candidates outside the writer lock and
-/// recheck each while deleting, so a renewed lease wins the race.
+/// The first sweep after start removes unheld expired files (keeping
+/// recoverable spills within `lease_ms`) and recounts usage. Later sweeps
+/// filter outside the lock and recheck inside it.
 pub fn maintenance(home: String) -> Nil {
   let recovered = #(atom("albedo_active_output"), atom("recovered"), home)
   let _ =
@@ -279,24 +324,189 @@ pub fn maintenance(home: String) -> Nil {
   Nil
 }
 
-/// Remove every content of `session`.
-pub fn revoke(home: String, session: String) -> Nil {
+/// Writes `draft` to `<home>/active-output/draft-<session>.json` under the
+/// session's draft lock.
+pub fn save_draft(
+  home: String,
+  session: String,
+  draft: Draft,
+) -> Result(Nil, String) {
+  case valid_session(session) {
+    False -> Error(unavailable)
+    True ->
+      guarded(fn() {
+        draft_locked(home, session, fn() {
+          ensure_directory(home)
+          let encoded =
+            json.object([
+              #("run_id", json.string(draft.run_id)),
+              #("high_water", json.int(draft.high_water)),
+              #("created", json.int(clock.system_ms())),
+              #("instance", json.string(instance_hex())),
+              #("owner", json.string(pid_string(process.self()))),
+              #(
+                "segments",
+                json.array(draft.segments, fn(segment) {
+                  json.object([
+                    #("message_id", json.string(segment.message_id)),
+                    #("order", json.int(segment.order)),
+                    #("text", json.string(segment.text)),
+                  ])
+                }),
+              ),
+            ])
+            |> json.to_string
+          save_bytes(draft_path(home, session), bit_array.from_string(encoded))
+          Ok(Nil)
+        })
+      })
+  }
+}
+
+/// Reads the saved recovery draft for `session`, if present and valid.
+pub fn load_draft(home: String, session: String) -> Option(Draft) {
+  case valid_session(session) {
+    False -> None
+    True ->
+      protect.attempt(fn() {
+        draft_locked(home, session, fn() {
+          case read_file(draft_path(home, session)) {
+            Ok(bytes) -> decode_draft(bytes)
+            Error(_) -> None
+          }
+        })
+      })
+      |> result.unwrap(None)
+  }
+}
+
+/// Deletes any saved recovery draft for `session`.
+pub fn clear_draft(home: String, session: String) -> Nil {
+  let _ =
+    protect.attempt(fn() {
+      case valid_session(session) {
+        False -> Nil
+        True ->
+          draft_locked(home, session, fn() {
+            let _ = delete(draft_path(home, session))
+            Nil
+          })
+      }
+    })
+  Nil
+}
+
+/// Returns every decodable `.meta` belonging to `session`, skipping corrupt or
+/// foreign-node legacy files.
+pub fn list_session_metas(home: String, session: String) -> List(SpillMeta) {
+  protect.attempt(fn() {
+    locked(home, fn() {
+      case list_dir(directory(home)) {
+        Error(_) -> []
+        Ok(names) ->
+          list.filter_map(names, fn(name) {
+            case extension(name) == ".meta" {
+              False -> Error(Nil)
+              True -> read_spill_meta(home, rootname(name), session)
+            }
+          })
+      }
+    })
+  })
+  |> result.unwrap([])
+}
+
+fn read_spill_meta(
+  home: String,
+  id: String,
+  session: String,
+) -> Result(SpillMeta, Nil) {
+  case protect.attempt(fn() { metadata(home, id) }) {
+    Error(_) -> Error(Nil)
+    Ok(meta) ->
+      case meta_session(meta) == session {
+        False -> Error(Nil)
+        True ->
+          Ok(SpillMeta(
+            id: id,
+            run_id: meta_string(atom("run_id"), meta, ""),
+            message_id: meta_string(atom("message_id"), meta, id),
+            kind: meta_string(atom("kind"), meta, ""),
+            order: meta_int(atom("order"), meta, 0),
+            high_water: meta_int(atom("high_water"), meta, -1),
+            recoverable: meta_bool(atom("recoverable"), meta, False),
+          ))
+      }
+  }
+}
+
+/// Reads the whole `.data` file for `id`, trimming any torn trailing UTF-8 sequence.
+pub fn read_all(home: String, id: String) -> String {
+  protect.attempt(fn() {
+    locked(home, fn() {
+      case read_file(data_path(home, id)) {
+        Error(_) -> ""
+        Ok(bytes) -> decode_valid_utf8(bytes, 3)
+      }
+    })
+  })
+  |> result.unwrap("")
+}
+
+/// Clears the draft and releases `ids` plus any recoverable metas for `session`.
+pub fn finish_recovery(
+  home: String,
+  session: String,
+  ids: List(String),
+) -> Nil {
+  clear_draft(home, session)
+  let extra =
+    list_session_metas(home, session)
+    |> list.filter_map(fn(meta) {
+      case meta.recoverable {
+        True -> Ok(meta.id)
+        False -> Error(Nil)
+      }
+    })
   let _ =
     protect.attempt(fn() {
       locked(home, fn() {
-        let assert Ok(names) = list_dir(directory(home))
-        list.each(names, fn(name) {
-          case extension(name) == ".meta" {
-            True -> {
-              let id = rootname(name)
-              case meta_session(metadata(home, id)) == session {
-                True -> delete_content(home, id)
-                False -> Nil
-              }
-            }
-            False -> Nil
-          }
+        list.unique(list.append(ids, extra))
+        |> list.each(fn(id) {
+          let _ = protect.attempt(fn() { release_unlocked(home, id) })
+          Nil
         })
+      })
+    })
+  Nil
+}
+
+/// Remove every content of `session`.
+pub fn revoke(home: String, session: String) -> Nil {
+  clear_draft(home, session)
+  let _ =
+    protect.attempt(fn() {
+      locked(home, fn() {
+        case list_dir(directory(home)) {
+          Error(_) -> Nil
+          Ok(names) ->
+            list.each(names, fn(name) {
+              case extension(name) == ".meta" {
+                False -> Nil
+                True -> {
+                  let id = rootname(name)
+                  let _ =
+                    protect.attempt(fn() {
+                      case meta_session(metadata(home, id)) == session {
+                        True -> delete_content(home, id)
+                        False -> Nil
+                      }
+                    })
+                  Nil
+                }
+              }
+            })
+        }
       })
     })
   Nil
@@ -315,27 +525,50 @@ fn cleanup(home: String) -> Nil {
   }
 }
 
-/// Whether nothing holds `name`: a `.meta` whose owner is gone and whose lease
-/// has ended, a `.data` without its `.meta`, or a temporary file.
+/// Whether nothing holds `name`: an undecodable or expired `.meta`, a `.data`
+/// without its `.meta`, an expired unheld draft, or a temporary file.
 fn removable(home: String, name: String) -> Bool {
   case extension(name) {
     ".meta" -> {
-      let meta = metadata(home, rootname(name))
-      let owner = map_get_strict(atom("owner"), meta)
-      let alive =
-        map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
-        == instance()
-        && is_pid(owner)
-        && process.is_alive(unsafe_pid(owner))
-      !alive && meta_expires(meta) <= clock.system_ms()
+      let id = rootname(name)
+      case protect.attempt(fn() { metadata(home, id) }) {
+        Error(_) -> True
+        Ok(meta) -> {
+          let alive =
+            map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
+            == instance()
+            && owner_alive(map_get_strict(atom("owner"), meta))
+          let keep_recoverable =
+            meta_bool(atom("recoverable"), meta, False)
+            && spill_fresh(data_path(home, id), meta)
+          !alive && !keep_recoverable && meta_expires(meta) <= clock.system_ms()
+        }
+      }
     }
     ".data" -> {
       let id = rootname(name)
       let assert True = valid_id(id)
       !is_file(meta_path(home, id))
     }
+    ".json" ->
+      case string.starts_with(name, "draft-") {
+        False -> False
+        True ->
+          case read_file(join(directory(home), name)) {
+            Ok(bytes) -> draft_removable(bytes)
+            Error(_) -> True
+          }
+      }
     ".tmp" -> True
     _ -> False
+  }
+}
+
+fn spill_fresh(path: String, meta: Dynamic) -> Bool {
+  case disk.info(path) {
+    Ok(info) if info.size > 0 ->
+      info.modified_seconds + lease_ms / 1000 > clock.system_seconds()
+    _ -> meta_int(atom("created"), meta, 0) + lease_ms > clock.system_ms()
   }
 }
 
@@ -344,7 +577,7 @@ fn cleanup_file(home: String, name: String) -> Nil {
     False -> Nil
     True ->
       case extension(name) {
-        ".tmp" -> {
+        ".tmp" | ".json" -> {
           let _ = delete(join(directory(home), name))
           Nil
         }
@@ -417,12 +650,20 @@ fn new_meta(
   owner: Pid,
   instance: Dynamic,
   expires: Int,
+  origin: SegmentOrigin,
 ) -> Dynamic {
   empty_map()
   |> map_put(atom("session"), session, _)
-  |> map_put(atom("owner"), owner, _)
+  |> map_put(atom("owner"), term_to_binary(owner), _)
   |> map_put(atom("instance"), instance, _)
   |> map_put(atom("expires"), expires, _)
+  |> map_put(atom("created"), clock.system_ms(), _)
+  |> map_put(atom("recoverable"), origin.recoverable, _)
+  |> map_put(atom("run_id"), origin.run_id, _)
+  |> map_put(atom("message_id"), origin.message_id, _)
+  |> map_put(atom("kind"), origin.kind, _)
+  |> map_put(atom("order"), origin.order, _)
+  |> map_put(atom("high_water"), origin.high_water, _)
 }
 
 fn metadata(home: String, id: String) -> Dynamic {
@@ -454,12 +695,104 @@ fn meta_expires(meta: Dynamic) -> Int {
   expires
 }
 
+fn meta_bool(key: Atom, meta: Dynamic, default: Bool) -> Bool {
+  map_get(key, meta, to_dynamic(default))
+  |> decode.run(decode.bool)
+  |> result.unwrap(default)
+}
+
+fn meta_int(key: Atom, meta: Dynamic, default: Int) -> Int {
+  map_get(key, meta, to_dynamic(default))
+  |> decode.run(decode.int)
+  |> result.unwrap(default)
+}
+
+fn meta_string(key: Atom, meta: Dynamic, default: String) -> String {
+  map_get(key, meta, to_dynamic(default))
+  |> decode.run(decode.string)
+  |> result.unwrap(default)
+}
+
+/// Decodes `owner` only after the caller verified the same VM `instance`, so
+/// dead distributed node atoms are never passed to `binary_to_term([safe])`.
+fn owner_alive(raw: Dynamic) -> Bool {
+  let pid = case decode.run(raw, decode.bit_array) {
+    Ok(bytes) -> binary_to_term(bytes, [atom("safe")])
+    Error(_) -> raw
+  }
+  is_pid(pid) && process.is_alive(unsafe_pid(pid))
+}
+
+fn decode_valid_utf8(bytes: BitArray, attempts: Int) -> String {
+  case bit_array.to_string(bytes) {
+    Ok(text) -> text
+    Error(_) if attempts > 0 -> {
+      let size = bit_array.byte_size(bytes)
+      case size > 1 {
+        True ->
+          case bit_array.slice(bytes, 0, size - 1) {
+            Ok(prefix) -> decode_valid_utf8(prefix, attempts - 1)
+            Error(_) -> ""
+          }
+        False -> ""
+      }
+    }
+    Error(_) -> ""
+  }
+}
+
+fn decode_draft(bytes: BitArray) -> Option(Draft) {
+  let decoder = {
+    use run_id <- decode.field("run_id", decode.string)
+    use high_water <- decode.field("high_water", decode.int)
+    use segments <- decode.field(
+      "segments",
+      decode.list({
+        use message_id <- decode.field("message_id", decode.string)
+        use order <- decode.field("order", decode.int)
+        use text <- decode.field("text", decode.string)
+        decode.success(DraftSegment(message_id, order, text))
+      }),
+    )
+    decode.success(Draft(run_id, high_water, segments))
+  }
+  case bit_array.to_string(bytes) {
+    Error(_) -> None
+    Ok(raw) -> json.parse(raw, decoder) |> option.from_result
+  }
+}
+
+fn draft_removable(bytes: BitArray) -> Bool {
+  let decoder = {
+    use created <- decode.field("created", decode.int)
+    use inst <- decode.optional_field("instance", "", decode.string)
+    use owner <- decode.optional_field("owner", "", decode.string)
+    decode.success(#(created, inst, owner))
+  }
+  case bit_array.to_string(bytes) {
+    Error(_) -> True
+    Ok(raw) ->
+      case json.parse(raw, decoder) {
+        Error(_) -> True
+        Ok(#(created, inst, owner)) -> {
+          let alive =
+            inst != "" && inst == instance_hex() && pid_string_alive(owner)
+          !alive && created + lease_ms <= clock.system_ms()
+        }
+      }
+  }
+}
+
 /// Write `value` as an external term through a private temporary file.
 fn save(path: String, value: a) -> Nil {
+  save_bytes(path, term_to_binary(value))
+}
+
+fn save_bytes(path: String, bytes: BitArray) -> Nil {
   let temporary = path <> ".tmp"
   let assert True = write_file(temporary, <<>>) == ok()
   let assert True = change_mode(temporary, 0o600) == ok()
-  let assert True = write_file(temporary, term_to_binary(value)) == ok()
+  let assert True = write_file(temporary, bytes) == ok()
   let assert True = rename(temporary, path) == ok()
   Nil
 }
@@ -500,6 +833,35 @@ fn locked(home: String, run: fn() -> a) -> a {
   trans(#(#(atom("albedo_active_output"), home), process.self()), run)
 }
 
+fn draft_locked(home: String, session: String, run: fn() -> a) -> a {
+  trans(
+    #(#(atom("albedo_active_output_draft"), home, session), process.self()),
+    run,
+  )
+}
+
+fn instance_hex() -> String {
+  case decode.run(instance(), decode.bit_array) {
+    Ok(bytes) -> bit_array.base16_encode(bytes)
+    Error(_) -> ""
+  }
+}
+
+fn pid_string(pid: Pid) -> String {
+  charlist_to_binary(erl_pid_to_list(pid))
+}
+
+fn pid_string_alive(text: String) -> Bool {
+  case text == "" {
+    True -> False
+    False ->
+      case protect.attempt(fn() { erl_list_to_pid(binary_to_charlist(text)) }) {
+        Ok(pid) -> process.is_alive(pid)
+        Error(_) -> False
+      }
+  }
+}
+
 fn guarded(run: fn() -> Result(a, String)) -> Result(a, String) {
   case protect.attempt(run) {
     Ok(result) -> result
@@ -521,6 +883,16 @@ fn meta_path(home: String, id: String) -> String {
 
 fn usage_path(home: String) -> String {
   join(directory(home), "usage.etf")
+}
+
+fn draft_path(home: String, session: String) -> String {
+  join(directory(home), "draft-" <> session <> ".json")
+}
+
+fn valid_session(session: String) -> Bool {
+  session != ""
+  && !string.contains(session, "/")
+  && !string.contains(session, "..")
 }
 
 fn valid_id(id: String) -> Bool {
@@ -647,6 +1019,18 @@ fn map_get_strict(key: Atom, map: Dynamic) -> Dynamic
 
 @external(erlang, "erlang", "is_pid")
 fn is_pid(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "pid_to_list")
+fn erl_pid_to_list(pid: Pid) -> Dynamic
+
+@external(erlang, "erlang", "list_to_pid")
+fn erl_list_to_pid(text: Dynamic) -> Pid
+
+@external(erlang, "unicode", "characters_to_binary")
+fn charlist_to_binary(chars: Dynamic) -> String
+
+@external(erlang, "unicode", "characters_to_list")
+fn binary_to_charlist(text: String) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_pid(value: Dynamic) -> Pid

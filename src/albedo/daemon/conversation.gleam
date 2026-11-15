@@ -490,6 +490,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             <> "CREATE TABLE IF NOT EXISTS session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_profile_renames_session ON session_profile_renames(session);"
             <> "CREATE TABLE IF NOT EXISTS session_prompts(session TEXT NOT NULL REFERENCES sessions(id),kind TEXT NOT NULL CHECK(kind IN ('known','pinned')),instructions TEXT NOT NULL,context BLOB NOT NULL,tools TEXT,head INTEGER,PRIMARY KEY(session,kind));"
             <> "CREATE TABLE IF NOT EXISTS session_profiles(session TEXT NOT NULL REFERENCES sessions(id),provider TEXT NOT NULL,PRIMARY KEY(session,provider)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS session_profiles_provider ON session_profiles(provider);"
+            <> "CREATE TABLE IF NOT EXISTS session_side_questions(session TEXT PRIMARY KEY REFERENCES sessions(id),id TEXT NOT NULL,question TEXT NOT NULL,asked_at INTEGER NOT NULL,dismissed INTEGER NOT NULL DEFAULT 0 CHECK(dismissed IN (0,1)),status TEXT NOT NULL CHECK(status IN ('running','answered','failed','cancelled')),answer TEXT,checkpoint INTEGER,failure TEXT,continuation_status TEXT CHECK(continuation_status IN ('none','continuing','continued')),continuation_session TEXT);"
             <> creation_schema,
         ))
         use _ <- result.try(conversation_columns.apply(db))
@@ -1203,6 +1204,7 @@ fn delete_in(
         "session_profile_renames",
         "session_profiles",
         "session_prompts",
+        "session_side_questions",
       ],
       fn(table) {
         case list.contains(tables, table) {
@@ -2390,6 +2392,57 @@ pub fn save_prepared_head(
     sqlight.int(head),
     sqlight.text(id),
   ])
+}
+
+/// Returns the queued parent model switch for `id`, if one is stored.
+pub fn pending_switch(
+  store: store.Store,
+  id: String,
+) -> Result(Option(#(String, String, String)), String) {
+  store.read(
+    store,
+    "SELECT pending_switch_caller,pending_switch_provider,pending_switch_model FROM sessions WHERE id=? AND pending_switch_caller IS NOT NULL AND pending_switch_provider IS NOT NULL AND pending_switch_model IS NOT NULL",
+    [sqlight.text(id)],
+    {
+      use caller <- decode.field(0, decode.string)
+      use provider <- decode.field(1, decode.string)
+      use model <- decode.field(2, decode.string)
+      decode.success(#(caller, provider, model))
+    },
+  )
+  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+}
+
+/// Stores a deferred parent model switch on `id`.
+pub fn save_pending_switch(
+  store: store.Store,
+  id: String,
+  caller: String,
+  provider: String,
+  model: String,
+) -> Result(Nil, String) {
+  store.write(
+    store,
+    "UPDATE sessions SET pending_switch_caller=?,pending_switch_provider=?,pending_switch_model=? WHERE id=?",
+    [
+      sqlight.text(caller),
+      sqlight.text(provider),
+      sqlight.text(model),
+      sqlight.text(id),
+    ],
+  )
+}
+
+/// Clears any stored deferred parent model switch on `id`.
+pub fn clear_pending_switch(
+  store: store.Store,
+  id: String,
+) -> Result(Nil, String) {
+  store.write(
+    store,
+    "UPDATE sessions SET pending_switch_caller=NULL,pending_switch_provider=NULL,pending_switch_model=NULL WHERE id=?",
+    [sqlight.text(id)],
+  )
 }
 
 /// The entries inputs committed together become. A response's thinking time

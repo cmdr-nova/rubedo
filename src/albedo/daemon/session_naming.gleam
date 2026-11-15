@@ -184,9 +184,23 @@ pub fn cancel(state: State(m)) -> State(m) {
 
 pub fn cancel_through(state: State(m), through_order: Int) -> State(m) {
   case state.title_job {
-    Some(TitleJob(initial_order: Some(order), ..)) if order <= through_order ->
+    Some(TitleJob(initial_order: Some(order), ..)) if order <= through_order -> {
+      mark_attempted(state)
       cancel(state)
+    }
     _ -> state
+  }
+}
+
+/// Stops an in-flight initial automatic title attempt on an explicit user
+/// interrupt, marking the attempt settled so it is not retried.
+pub fn cancel_initial(state: State(m)) -> State(m) {
+  case state.title_job {
+    Some(TitleJob(initial_order: Some(_), ..)) -> {
+      mark_attempted(state)
+      cancel(state)
+    }
+    _ -> cancel(state)
   }
 }
 
@@ -214,6 +228,25 @@ pub fn maybe_start(
           )
         _, _, _ -> state
       }
+  }
+}
+
+/// Resumes an interrupted initial automatic title attempt (`auto_title_attempted=2`)
+/// after a daemon reload when no title job is running.
+pub fn resume_initial(
+  state: State(m),
+  on_done: fn(Int, Result(String, String)) -> m,
+) -> State(m) {
+  case state.closing || state.moved != None, resumable(state), state.title_job {
+    False, Ok(True), None ->
+      case context(runtime.ledger(state.host), state.info.id) {
+        Ok(text) -> start_job(state, Some(0), Some(text), on_done)
+        Error(_) -> {
+          mark_attempted(state)
+          state
+        }
+      }
+    _, _, _ -> state
   }
 }
 
@@ -257,6 +290,10 @@ pub fn finish(
         state.title_revision == revision
         && !state.closing
         && state.moved == None
+      case job.initial_order {
+        Some(_) -> mark_attempted(state)
+        None -> Nil
+      }
       let state = State(..state, title_job: None)
       let #(state, saved) = case outcome, fresh, job.initial_order {
         Error(e), _, _ -> #(state, Error(e))
@@ -288,11 +325,31 @@ pub fn finish(
 fn claim(state: State(m)) -> Result(Bool, String) {
   store.query(runtime.ledger(state.host), store.rows(
     _,
-    "UPDATE sessions SET auto_title_attempted=1 WHERE id=? AND auto_title_attempted=0 RETURNING COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id)",
+    "UPDATE sessions SET auto_title_attempted=2 WHERE id=? AND auto_title_attempted=0 RETURNING COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id)",
     [sqlight.text(state.info.id)],
     decode.field(0, sqlight.decode_bool(), decode.success),
   ))
   |> result.map(fn(rows) { rows == [True] })
+}
+
+fn resumable(state: State(m)) -> Result(Bool, String) {
+  store.read(
+    runtime.ledger(state.host),
+    "SELECT auto_title_attempted=2 AND COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id) FROM sessions WHERE id=?",
+    [sqlight.text(state.info.id)],
+    decode.field(0, sqlight.decode_bool(), decode.success),
+  )
+  |> result.map(fn(rows) { rows == [True] })
+}
+
+fn mark_attempted(state: State(m)) -> Nil {
+  let _ =
+    store.write(
+      runtime.ledger(state.host),
+      "UPDATE sessions SET auto_title_attempted=1 WHERE id=? AND auto_title_attempted!=1",
+      [sqlight.text(state.info.id)],
+    )
+  Nil
 }
 
 fn start_job(

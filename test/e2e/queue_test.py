@@ -8,7 +8,7 @@ import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, operation_id, python, text, wait_until
+from harness import Albedo, Provider, exclusive, operation_id, python, text, wait_until
 from image_limits_test import png
 
 
@@ -232,6 +232,111 @@ class QueueTests(unittest.TestCase):
         self.assertIsNone(self.input_action(session, waiting, "hold", method="DELETE"))
         self.app.idle(session)
         self.assertTrue(any("as it was" in said for said in self.said()))
+
+
+@exclusive
+class QueueRecoveryTests(unittest.TestCase):
+    def test_held_input_survives_daemon_crash(self):
+        gate = threading.Event()
+        started = threading.Event()
+        self.addCleanup(gate.set)
+        first = True
+
+        def reply(_):
+            nonlocal first
+            if first:
+                first = False
+                started.set()
+                gate.wait(20)
+            return text("done")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "hold the turn").close()
+            self.assertTrue(started.wait(10))
+            waiting = operation_id()
+            app.api(
+                f"/sessions/{session}/inputs/{waiting}",
+                {"kind": "message", "text": "held across crash"},
+                method="PUT",
+            ).close()
+            app.api(
+                f"/sessions/{session}/inputs/{waiting}/hold",
+                {},
+                method="POST",
+            ).close()
+            app.restart(crash=True)
+            gate.set()
+            wait_until(
+                lambda: (
+                    json.load(app.api(f"/sessions/{session}?tail=0"))["status"]["phase"]
+                    == "idle"
+                ),
+                20,
+                "session did not return to idle",
+            )
+            time.sleep(0.5)
+            self.assertFalse(
+                any("held across crash" in json.dumps(r) for r in provider.requests)
+            )
+            app.api(
+                f"/sessions/{session}/inputs/{waiting}/hold",
+                method="DELETE",
+            ).close()
+            wait_until(
+                lambda: any(
+                    "held across crash" in json.dumps(r) for r in provider.requests
+                ),
+                15,
+                "held input did not run after release",
+            )
+
+    def test_restored_hold_lapses_without_client_release(self):
+        gate = threading.Event()
+        started = threading.Event()
+        self.addCleanup(gate.set)
+        first = True
+
+        def reply(_):
+            nonlocal first
+            if first:
+                first = False
+                started.set()
+                gate.wait(20)
+            return text("done")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(
+            provider,
+            protocol="responses",
+            prepare=lambda app: app.env.update(ALBEDO_TEST_TIME_SCALE="10"),
+        ) as app:
+            session = app.session()
+            app.prompt(session, "hold the turn").close()
+            self.assertTrue(started.wait(10))
+            waiting = operation_id()
+            app.api(
+                f"/sessions/{session}/inputs/{waiting}",
+                {"kind": "message", "text": "lapses after crash"},
+                method="PUT",
+            ).close()
+            app.api(
+                f"/sessions/{session}/inputs/{waiting}/hold",
+                {},
+                method="POST",
+            ).close()
+            app.restart(crash=True)
+            gate.set()
+            wait_until(
+                lambda: any(
+                    "lapses after crash" in json.dumps(r) for r in provider.requests
+                ),
+                15,
+                "restored hold never lapsed on its own",
+            )
 
 
 if __name__ == "__main__":

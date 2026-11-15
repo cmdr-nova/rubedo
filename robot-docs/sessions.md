@@ -89,6 +89,15 @@ follower's error rolls back the fork or rewind. Callers pass
 for the session or not, and quarantined or not. Turn completion and salvage have
 separate paths in [`session.gleam`](../src/albedo/daemon/session.gleam) and
 [`session_salvage.gleam`](../src/albedo/daemon/session_salvage.gleam).
+[`active_output.gleam`](../src/albedo/daemon/active_output.gleam) and
+[`active_output_store.gleam`](../src/albedo/daemon/active_output_store.gleam)
+flush provisional `text` output every second (to
+`$ALBEDO_HOME/active-output/draft-<session>.json` while inline, and
+`.meta`/`.data` once spilled past 64 KiB) without eagerly flushing `thinking`
+deltas. On load of a non-idle session,
+[`session_salvage.recover_crashed`](../src/albedo/daemon/session_salvage.gleam)
+commits any recovered text matching the transcript's current `high_water` as an
+unfinished assistant row within the 15-minute `lease_ms` retention window.
 Persistence and recovery can fail, so callers must handle the returned results
 rather than infer success from a requested transition.
 
@@ -116,9 +125,12 @@ resource links, system context, or tool output.
 One title worker runs per session through
 [`session_run.supervised`](../src/albedo/daemon/session_run.gleam). Newer naming
 intent, including no-op names and model/profile switches, supersedes pending
-results. The generation is actor-local; only the initial-attempt marker is
-durable. Closing the session cancels its title worker. Stop cancels an initial
-title only within the captured input boundary. See [commands](commands.md).
+results. The generation is actor-local; `auto_title_attempted` is set to `2`
+when the first accepted human message claims an initial attempt and `1` when it
+settles or a user stop cancels it. On reload, `resume_initial` retries only
+sessions left at `2` (never forks, rewound archives, or settled attempts).
+Closing the session cancels its title worker. Stop cancels an initial title only
+within the captured input boundary. See [commands](commands.md).
 
 ## Related pages
 
