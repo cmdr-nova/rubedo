@@ -5,7 +5,7 @@
 //// deletes it from the gallery.
 
 import albedo/clock
-import albedo/harness/sdk/store as storage
+import albedo/harness/sdk/storage
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool
@@ -20,8 +20,19 @@ import gleam/result
 import gleam/string
 import sqlight
 
+/// The artifacts extension's storage handle.
 pub type Store =
-  storage.Store
+  storage.Storage
+
+/// The tables the artifacts extension creates.
+pub const tables = [
+  "artifacts", "artifact_versions", "artifact_files", "artifact_state",
+  "artifact_errors",
+]
+
+/// The core tables its SQL reads: the names of the sessions that made
+/// artifacts.
+pub const reads = ["sessions", "session_family"]
 
 pub type Error {
   Invalid(String)

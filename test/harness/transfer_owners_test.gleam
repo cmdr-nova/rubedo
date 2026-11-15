@@ -297,12 +297,20 @@ fn work_storage(ledger: store.Store) -> storage.Storage {
 }
 
 pub fn vents_answer_by_shifted_id_test() -> Nil {
-  let #(source_host, source) = ledger([paperclips.initialise], [])
-  let #(target_host, target) = ledger([paperclips.initialise], [])
+  let #(source_host, source) =
+    ledger(
+      [fn(ledger) { paperclips.initialise(paperclips_storage(ledger)) }],
+      [],
+    )
+  let #(target_host, target) =
+    ledger(
+      [fn(ledger) { paperclips.initialise(paperclips_storage(ledger)) }],
+      [],
+    )
   list.each(["first", "second"], fn(message) {
     let assert Ok(_) =
       paperclips.create(
-        target,
+        paperclips_storage(target),
         destination,
         paperclips.Other,
         "",
@@ -313,7 +321,7 @@ pub fn vents_answer_by_shifted_id_test() -> Nil {
   })
   let assert Ok(_) =
     paperclips.create(
-      source,
+      paperclips_storage(source),
       source_workspace,
       paperclips.Bug,
       "",
@@ -323,7 +331,7 @@ pub fn vents_answer_by_shifted_id_test() -> Nil {
     )
   carry(source, target, [paperclips_transfer.adapter()], ["paperclips"])
 
-  let assert Ok(vent) = paperclips.get(target, 51)
+  let assert Ok(vent) = paperclips.get(paperclips_storage(target), 51)
   vent.message |> should.equal("moved vent")
   vent.cwd |> should.equal(destination)
   vent.session |> should.equal(Some("moved"))
@@ -372,9 +380,13 @@ fn page_fixture(
 
 pub fn artifacts_keep_shared_files_and_failure_order_test() -> Nil {
   let #(source_host, source) =
-    ledger([artifacts.initialise], [#("moved", source_workspace)])
+    ledger([fn(ledger) { artifacts.initialise(artifacts_storage(ledger)) }], [
+      #("moved", source_workspace),
+    ])
   let #(target_host, target) =
-    ledger([artifacts.initialise], [#("resident", destination)])
+    ledger([fn(ledger) { artifacts.initialise(artifacts_storage(ledger)) }], [
+      #("resident", destination),
+    ])
   page_fixture(source, "moved-page", "moved", source_workspace)
   page_fixture(target, "resident-page", "resident", destination)
   carry(source, target, [artifacts_transfer.adapter()], [
@@ -385,14 +397,16 @@ pub fn artifacts_keep_shared_files_and_failure_order_test() -> Nil {
     "artifact_errors",
   ])
 
-  let assert Ok(page) = artifacts.get(target, "moved-page")
+  let assert Ok(page) = artifacts.get(artifacts_storage(target), "moved-page")
   page.workspace |> should.equal(destination)
-  let assert Ok(failures) = artifacts.failures(target, "moved-page")
+  let assert Ok(failures) =
+    artifacts.failures(artifacts_storage(target), "moved-page")
   list.map(failures, fn(failure) { failure.message })
   |> should.equal(["moved-page first", "moved-page second"])
-  artifacts.data(target, artifacts.hash(<<"hello">>))
+  artifacts.data(artifacts_storage(target), artifacts.hash(<<"hello">>))
   |> should.equal(Ok(<<"hello">>))
-  let assert Ok(failures) = artifacts.failures(target, "resident-page")
+  let assert Ok(failures) =
+    artifacts.failures(artifacts_storage(target), "resident-page")
   list.length(failures) |> should.equal(2)
   runtime.stop(source_host)
   runtime.stop(target_host)
@@ -505,6 +519,14 @@ fn save_memory(workspace: String, text: String) -> Result(String, String) {
 }
 
 /// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
+fn paperclips_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "paperclips", paperclips.tables)
+}
+
+fn artifacts_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "artifacts", artifacts.tables)
+}
+
 fn lcm_storage(ledger: store.Store) -> storage.Storage {
   storage.new(ledger, "lcm-memory", graph.tables)
 }

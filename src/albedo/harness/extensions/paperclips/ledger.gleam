@@ -5,7 +5,7 @@
 //// workspace that filed it, plus the reply the user answered it with and,
 //// when a model closed it, the note on what fixed it and the session that did.
 
-import albedo/harness/sdk/store as storage
+import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -58,7 +58,14 @@ pub type Error {
 }
 
 pub type Store =
-  storage.Store
+  storage.Storage
+
+/// The table the paperclips extension creates.
+pub const tables = ["paperclips"]
+
+/// The core tables its SQL reads: the names of the sessions that filed
+/// vents.
+pub const reads = ["sessions", "session_family"]
 
 /// Creates the table at install; the extension contributes its upgrades.
 pub fn initialise(ledger: Store) -> Result(Nil, String) {

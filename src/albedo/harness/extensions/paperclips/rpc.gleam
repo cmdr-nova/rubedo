@@ -4,7 +4,6 @@
 
 import albedo/harness/extensions/paperclips/ledger as paperclips
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -43,7 +42,7 @@ fn parse(
 }
 
 fn dispatch(
-  store: store.Store,
+  store: paperclips.Store,
   cwd: String,
   session: String,
   method: String,

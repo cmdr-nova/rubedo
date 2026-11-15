@@ -1,6 +1,6 @@
 //// Existing title-column upgrade for the paperclips ledger.
 
-import albedo/harness/sdk/store as storage
+import albedo/harness/sdk/storage
 import sqlight
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {

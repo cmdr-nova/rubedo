@@ -97,13 +97,13 @@ fn dispatch(
       use _ <- result.try(json_only(req))
       use id <- result.try(identifier(id))
       use artifact <- result.try(
-        ledger.get(daemon.ledger, id) |> result.map_error(failure),
+        ledger.get(daemon.storage, id) |> result.map_error(failure),
       )
       use history <- result.try(
-        ledger.history(daemon.ledger, id) |> result.map_error(failure),
+        ledger.history(daemon.storage, id) |> result.map_error(failure),
       )
       use labels <- result.try(
-        ledger.sessions(daemon.ledger, [artifact.session])
+        ledger.sessions(daemon.storage, [artifact.session])
         |> result.map_error(failure),
       )
       Ok(api.reply(
@@ -118,7 +118,7 @@ fn dispatch(
     Delete, ["items", id] -> {
       use id <- result.try(identifier(id))
       use _ <- result.try(
-        ledger.delete(daemon.ledger, id) |> result.map_error(failure),
+        ledger.delete(daemon.storage, id) |> result.map_error(failure),
       )
       waiting.changed(id)
       Ok(no_content())
@@ -135,7 +135,7 @@ fn dispatch(
         }),
       )
       use _ <- result.try(
-        ledger.set_state(daemon.ledger, artifact.id, state)
+        ledger.set_state(daemon.storage, artifact.id, state)
         |> result.map_error(failure),
       )
       Ok(no_content())
@@ -151,7 +151,7 @@ fn dispatch(
       )
       use _ <- result.try(
         ledger.record_failure(
-          daemon.ledger,
+          daemon.storage,
           artifact.id,
           ledger.Failure(..reported, at: clock.system_ms()),
         )
@@ -240,7 +240,7 @@ fn dispatch(
             )
           })
           use data <- result.try(
-            ledger.data(daemon.ledger, file.hash) |> result.map_error(failure),
+            ledger.data(daemon.storage, file.hash) |> result.map_error(failure),
           )
           Ok(
             response.new(200)
@@ -255,13 +255,13 @@ fn dispatch(
         }
         True -> {
           use data <- result.try(
-            ledger.data(daemon.ledger, file.hash) |> result.map_error(failure),
+            ledger.data(daemon.storage, file.hash) |> result.map_error(failure),
           )
           use source <- result.try(
             bridge() |> result.map_error(api.Failure(503, "bridge_missing", _)),
           )
           use state <- result.try(
-            ledger.state(daemon.ledger, artifact.id)
+            ledger.state(daemon.storage, artifact.id)
             |> result.map_error(failure),
           )
           let page =
@@ -313,7 +313,7 @@ fn newer(
 ) -> Result(Int, api.Failure) {
   use <- bool.guard(latest > after, Ok(latest))
   let read = fn() {
-    ledger.latest(daemon.ledger, id) |> result.map_error(failure)
+    ledger.latest(daemon.storage, id) |> result.map_error(failure)
   }
   let listening = waiting.listen(id)
   case read() {
@@ -369,7 +369,7 @@ fn framed(
     Ok(#(id, key)), Ok(version) ->
       case ledger.valid_id(id) {
         True ->
-          ledger.framed(daemon.ledger, id, key, version)
+          ledger.framed(daemon.storage, id, key, version)
           |> result.replace_error(not_found())
         False -> Error(not_found())
       }
@@ -416,12 +416,12 @@ fn gallery(
   })
   let session = list.key_find(query, "session") |> option.from_result
   use items <- result.try(
-    ledger.page(daemon.ledger, after, limit, session)
+    ledger.page(daemon.storage, after, limit, session)
     |> result.map_error(failure),
   )
   use labels <- result.try(
     ledger.sessions(
-      daemon.ledger,
+      daemon.storage,
       items |> list.map(fn(item) { item.session }) |> list.unique,
     )
     |> result.map_error(failure),

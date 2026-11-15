@@ -19,12 +19,12 @@ pub fn extension() -> extension.Extension {
       extension.ToolPlugin(instructions, [], ["artifacts"], []),
       // The prepared workspace records where an artifact was made; the
       // gallery itself is global, and outlives the session.
-      extension.ManagedPlugin(fn(_, _, workspace) {
+      extension.ScopedManagedPlugin(fn(_, _, workspace) {
         Ok(
           extension.Managed(..extension.empty(), routes: [
             #("artifacts", fn(context: host.Context, method, args) {
               rpc.handle(
-                context.store,
+                context.storage,
                 workspace,
                 context.session,
                 method,
@@ -35,9 +35,9 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    extension.ledger_initialise(ledger.initialise),
-    tables: [],
-    reads: [],
+    extension.storage_initialise(ledger.initialise),
+    tables: ledger.tables,
+    reads: ledger.reads,
   )
 }
 

@@ -55,11 +55,11 @@ pub fn dispatch(
           |> result.try(identifier)
       })
       use items <- result.try(
-        ledger.page(daemon.ledger, before, limit) |> result.map_error(failure),
+        ledger.page(daemon.storage, before, limit) |> result.map_error(failure),
       )
       use labels <- result.try(
         ledger.session_labels(
-          daemon.ledger,
+          daemon.storage,
           items
             |> list.flat_map(fn(item) {
               option.values([item.session, item.resolved_by])
@@ -131,7 +131,7 @@ pub fn dispatch(
       )
       use item <- result.try(
         ledger.create(
-          daemon.ledger,
+          daemon.storage,
           case fields.5 {
             None -> ""
             Some(value) -> value
@@ -152,14 +152,14 @@ pub fn dispatch(
     Get, ["items", id] -> {
       use id <- result.try(identifier(id))
       use item <- result.try(
-        ledger.get(daemon.ledger, id) |> result.map_error(failure),
+        ledger.get(daemon.storage, id) |> result.map_error(failure),
       )
       Ok(api.reply(200, value(item)) |> response.set_header("etag", etag(item)))
     }
     Patch, ["items", id] -> {
       use id <- result.try(identifier(id))
       use current <- result.try(
-        ledger.get(daemon.ledger, id) |> result.map_error(failure),
+        ledger.get(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, etag(current)))
       use fields <- result.try(
@@ -198,7 +198,7 @@ pub fn dispatch(
       }
       use changed <- result.try(
         ledger.patch(
-          daemon.ledger,
+          daemon.storage,
           ledger.Vent(
             ..current,
             status: status,
@@ -212,7 +212,7 @@ pub fn dispatch(
         None, _ -> api.NotRequested
         Some(reply), Some(_) ->
           case
-            notifications.reply(daemon.ledger, daemon.inbox, current, reply)
+            notifications.reply(daemon.storage, daemon.inbox, current, reply)
           {
             Ok(_) -> api.Queued
             Error(_) -> api.Failed("the session could not accept the reply")
@@ -225,11 +225,11 @@ pub fn dispatch(
     Delete, ["items", id] -> {
       use id <- result.try(identifier(id))
       use current <- result.try(
-        ledger.get(daemon.ledger, id) |> result.map_error(failure),
+        ledger.get(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, etag(current)))
       use _ <- result.try(
-        ledger.delete_observed(daemon.ledger, id, current.revision)
+        ledger.delete_observed(daemon.storage, id, current.revision)
         |> result.map_error(failure),
       )
       daemon.invalidate([url(id), "/extensions/paperclips/items"], [], True)

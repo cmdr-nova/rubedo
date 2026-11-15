@@ -76,7 +76,7 @@ pub fn extension() -> harness_extension.Extension {
       harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], [
         #("paperclips", fn(context: host.Context, method, args) {
           rpc.handle(
-            context.store,
+            context.storage,
             context.workspace,
             context.session,
             method,
@@ -85,9 +85,9 @@ pub fn extension() -> harness_extension.Extension {
         }),
       ]),
     ],
-    harness_extension.ledger_initialise(paperclips.initialise),
-    tables: [],
-    reads: [],
+    harness_extension.storage_initialise(paperclips.initialise),
+    tables: paperclips.tables,
+    reads: paperclips.reads,
   )
 }
 

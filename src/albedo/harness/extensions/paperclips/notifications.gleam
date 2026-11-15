@@ -1,13 +1,13 @@
 import albedo/harness/extensions/paperclips/ledger
 import albedo/harness/sdk/input
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/int
 import gleam/option.{None, Some}
 import gleam/result
 
 /// Persistence precedes this best-effort notification in both adapters.
 pub fn reply(
-  db: store.Store,
+  db: storage.Storage,
   inbox: input.Inbox,
   vent: ledger.Vent,
   answer: String,
@@ -16,7 +16,7 @@ pub fn reply(
     None -> Error("the vent records no session to answer")
     Some(session) ->
       inbox.post(
-        db,
+        storage.ledger(db),
         input.note(
           session,
           "paperclips",

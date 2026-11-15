@@ -2,7 +2,7 @@
 //// reply survives even when the session that filed the vent is gone and
 //// the note could not be delivered.
 
-import albedo/harness/sdk/store as storage
+import albedo/harness/sdk/storage
 import sqlight
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
