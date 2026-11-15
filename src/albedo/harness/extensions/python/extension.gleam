@@ -11,6 +11,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
+import albedo/harness/sdk/storage
 import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/dict
@@ -112,7 +113,12 @@ fn invoke(
   case json.parse(arguments, decoder) {
     Ok(#(code, timeout)) -> {
       use id <- result.try(
-        journal.name_call(context.store, context.session, context.call_id, code)
+        journal.name_call(
+          storage.ledger(context.storage),
+          context.session,
+          context.call_id,
+          code,
+        )
         |> result.map_error(extension.Fatal),
       )
       let ran = case timeout {
@@ -123,7 +129,12 @@ fn invoke(
             code,
             timeout_ms,
             context.images,
-            case conversation.acp_marker(context.store, context.session) {
+            case
+              conversation.acp_marker(
+                storage.ledger(context.storage),
+                context.session,
+              )
+            {
               Ok(Some(_)) -> True
               _ -> False
             },
@@ -154,7 +165,7 @@ fn invoke(
         })
       use _ <- result.try(
         journal.settle(
-          context.store,
+          storage.ledger(context.storage),
           id,
           outcome,
           traces,
@@ -248,7 +259,7 @@ pub fn extension() -> extension.Extension {
           #("user_shell_output", read_shell_output),
         ],
       ),
-      extension.ManagedPlugin(fn(_, _, workspace) {
+      extension.ScopedManagedPlugin(fn(_, _, workspace) {
         Ok(
           extension.Managed(..extension.empty(), routes: [
             #("session", fn(_, method, args) {
@@ -356,7 +367,7 @@ fn outcome_output(
   }
   let repair = case outcome {
     Ok(python.Outcome(status: python.Failed, ..)) ->
-      case journal.get(context.store, failed) {
+      case journal.get(storage.ledger(context.storage), failed) {
         Ok(cell) if cell.session == context.session ->
           case repair_note(cell) {
             Some(note) -> [#("repair", json.string(note))]
@@ -463,7 +474,8 @@ fn claimed(
   id: String,
   outcome: python.Outcome,
 ) -> Result(python.Outcome, python.Error) {
-  let _ = journal.settle(context.store, id, Ok(outcome), [], None)
+  let _ =
+    journal.settle(storage.ledger(context.storage), id, Ok(outcome), [], None)
   Ok(outcome)
 }
 
@@ -471,7 +483,7 @@ fn recover(context: extension.Context) -> option.Option(extension.Output) {
   // The id invoke saved the cell under: begin_call's session <> "/" <> call_id,
   // or qualified with a nonce when an upstream provider reuses call ids.
   let base_id = context.session <> "/" <> context.call_id
-  let cell = journal.find_call(context.store, base_id)
+  let cell = journal.find_call(storage.ledger(context.storage), base_id)
   let id = case cell {
     Ok(cell) -> cell.id
     Error(_) -> base_id

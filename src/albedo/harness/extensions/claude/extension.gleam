@@ -15,6 +15,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/openai_api/types
@@ -204,7 +205,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
   // Claude reads only its sign-in accounts, never a key account.
   use auth <- result.try(authenticate(
     extension.ModelContext(
-      query.ledger,
+      storage.ledger(query.storage),
       home,
       query.session,
       "",

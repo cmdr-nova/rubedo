@@ -68,13 +68,13 @@ fn command() -> command.Command {
 /// waits for a running turn to end, so the model never polls for completion.
 /// The kernel withdraws it by that key once the result is read.
 fn route(
-  storage: storage.Storage,
+  scope: storage.Storage,
   inbox: input.Inbox,
   session: String,
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  let store = storage.ledger(storage)
+  let store = storage.ledger(scope)
   case method {
     "jobs.completed" ->
       case rpc.args(args, notice.posted_decoder(session, "job"), Nil) {

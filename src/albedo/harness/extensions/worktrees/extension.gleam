@@ -43,7 +43,9 @@ pub fn extension() -> extension.Extension {
       }),
       extension.CleanPlugin(worktree.forget_session),
     ],
-    extension.ledger_initialise(worktree.initialise),
+    extension.storage_initialise(fn(scope) {
+      worktree.initialise(storage.ledger(scope))
+    }),
     tables: [],
     reads:,
   )

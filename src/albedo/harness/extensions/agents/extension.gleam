@@ -67,7 +67,9 @@ pub fn extension() -> extension.Extension {
       extension.OwnedManagedPlugin(prepare),
     ],
     // Its tables, whether or not the daemon made them first.
-    extension.ledger_initialise(family.initialise),
+    extension.storage_initialise(fn(scope) {
+      family.initialise(storage.ledger(scope))
+    }),
     tables: [],
     reads:,
   )

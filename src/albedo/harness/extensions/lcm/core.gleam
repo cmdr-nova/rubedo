@@ -302,7 +302,7 @@ pub fn compact(
   use Saved(snapshot:, covered:, frontier:, ..) <- result.try(saved(context))
   use uncovered <- result.try(
     conversation.fold_sources(
-      context.store,
+      storage.ledger(context.storage),
       snapshot,
       covered + 1,
       snapshot.upper,
@@ -572,7 +572,7 @@ pub fn seed(
   use compaction.Prior(folds, rest) <- result.try(context.prior(history))
   use <- bool.guard(folds == [], Ok(False))
   use cut <- result.try(conversation.latest_user_seq(
-    context.store,
+    storage.ledger(context.storage),
     snapshot,
     list.count(rest, compaction.is_user),
   ))
@@ -582,7 +582,7 @@ pub fn seed(
     None -> Ok(None)
     Some(cut) ->
       conversation.fold_sources(
-        context.store,
+        storage.ledger(context.storage),
         snapshot,
         cut,
         snapshot.upper,
@@ -600,7 +600,8 @@ pub fn seed(
       })
   })
   use archived <- result.try(case placed {
-    Some(cut) -> conversation.rows_before(context.store, snapshot, cut)
+    Some(cut) ->
+      conversation.rows_before(storage.ledger(context.storage), snapshot, cut)
     None -> Ok(None)
   })
   // A cut the transcript cannot place seeds nothing: the compaction folds
@@ -638,13 +639,13 @@ pub type Uncovered {
 
 pub fn saved(context: compaction.Context) -> Result(Saved, String) {
   use snapshot <- result.try(conversation.snapshot(
-    context.store,
+    storage.ledger(context.storage),
     context.session,
   ))
   use covered <- result.try(graph.last_seq(context.storage, context.session))
   use frontier <- result.try(graph.frontier(context.storage, context.session))
   use stats <- result.try(conversation.source_stats(
-    context.store,
+    storage.ledger(context.storage),
     snapshot,
     covered,
   ))

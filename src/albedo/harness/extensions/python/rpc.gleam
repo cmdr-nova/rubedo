@@ -24,14 +24,14 @@ pub fn session(
 }
 
 pub fn handle(
-  storage: storage.Storage,
+  scope: storage.Storage,
   inbox: input.Inbox,
   session: String,
   session_state: command.Context,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  let store = storage.ledger(storage)
+  let store = storage.ledger(scope)
   rpc.serve(
     method,
     args,
@@ -74,7 +74,7 @@ pub fn handle(
         | "cells.draft"
         | "cells.prepare"
         | "cells.started"
-        | "cells.finish" -> cells(storage, session, method, args)
+        | "cells.finish" -> cells(scope, session, method, args)
         _ -> Error("unknown cells operation")
       }
     },
@@ -138,12 +138,12 @@ fn replacements_decoder() -> decode.Decoder(List(#(String, String))) {
 }
 
 fn cells(
-  storage: storage.Storage,
+  scope: storage.Storage,
   session: String,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
-  let store = storage.ledger(storage)
+  let store = storage.ledger(scope)
   use id <- result.try(parse(
     args,
     decode.field("id", decode.string, decode.success),
