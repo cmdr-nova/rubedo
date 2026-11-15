@@ -33,6 +33,8 @@ pub opaque type Composition {
     managed: List(extension.Prepared),
     /// The warning-only contributions of the extensions that broke.
     failures: List(extension.Prepared),
+    /// The store `tools` and `routes` scope each extension's handle on.
+    ledger: store.Store,
   )
 }
 
@@ -47,7 +49,7 @@ pub fn compose(
   session: String,
   workspace: String,
 ) -> Composition {
-  let empty = Composition(selected, [], [], [], [])
+  let empty = Composition(selected, [], [], [], [], ledger)
   let composed =
     list.fold(selected, empty, fn(composed, candidate) {
       let #(static, load_failures) = split(loaded(candidate, workspace))
@@ -55,10 +57,6 @@ pub fn compose(
         [] -> split(prepare([candidate], owner, ledger, session, workspace))
         _ -> #([], [])
       }
-      // Each route and tool sees its own extension's storage handle, though
-      // the host builds one context for the whole composition.
-      let static = list.map(static, scoped(_, candidate, ledger))
-      let managed = list.map(managed, scoped(_, candidate, ledger))
       let failures = list.append(load_failures, prepare_failures)
       let claimed =
         list.flatten([composed.static, composed.managed, static, managed])
@@ -231,15 +229,26 @@ fn broken(name: String, reason: String) -> extension.Prepared {
   )
 }
 
-fn scoped(
-  prepared: extension.Prepared,
-  candidate: extension.Extension,
-  ledger: store.Store,
-) -> extension.Prepared {
-  extension.Prepared(
-    ..prepared,
-    value: extension.scoped(prepared.value, candidate, ledger),
-  )
+/// Every contribution's value with its tools and routes scoped to its own
+/// extension's storage handle and capabilities, though the host builds one
+/// context for the whole composition. Scoped when read, not when composed:
+/// the composition is copied from the preparing worker to the runtime and
+/// the session, a copy shares nothing, and so each wrapping closure carried
+/// its own copy of the handle. Stored that way it cost about 18 KB per idle
+/// session (idle_session_beam, robot-docs/perf.md).
+fn scoped(composition: Composition) -> List(extension.Managed) {
+  list.map(contributions(composition), fn(item) {
+    case
+      list.find(composition.extensions, fn(candidate) {
+        candidate.name == item.extension
+      })
+    {
+      Ok(candidate) ->
+        extension.scoped(item.value, candidate, composition.ledger)
+      // A broken extension contributes only its warnings.
+      Error(Nil) -> item.value
+    }
+  })
 }
 
 pub fn value(prepared: extension.Prepared) -> extension.Managed {
@@ -357,7 +366,7 @@ fn reach(tools: List(String)) -> String {
 }
 
 pub fn tools(composition: Composition) -> List(extension.Tool) {
-  list.flat_map(contributions(composition), fn(item) { item.value.tools })
+  list.flat_map(scoped(composition), fn(value) { value.tools })
 }
 
 /// With `hook` last when any extension hooks the session: it reports the
@@ -415,9 +424,7 @@ pub fn client_commands(
 }
 
 pub fn routes(composition: Composition) -> List(extension.Route) {
-  extension.contribution_routes(
-    list.map(contributions(composition), fn(item) { item.value }),
-  )
+  extension.contribution_routes(scoped(composition))
 }
 
 /// Prepare every session-owned plugin in registry order. A plugin that fails
