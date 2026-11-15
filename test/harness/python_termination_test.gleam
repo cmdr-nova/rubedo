@@ -2,6 +2,9 @@
 //// the signal helper return a partial response or duplicate a target identity.
 
 import albedo/harness/kernel/termination
+import gleam/dynamic
+import gleam/dynamic/decode
+import gleam/json
 
 pub fn missing_group_confirmation_retains_cleanup_test() -> Nil {
   let assert termination.UnconfirmedCleanup(_) =
@@ -47,4 +50,26 @@ fn cleanup_failures() -> Bool
 
 pub fn incomplete_native_cleanup_retains_jobs_and_spare_retry_authority_test() -> Nil {
   assert cleanup_failures()
+}
+
+fn verdict(text: String) -> dynamic.Dynamic {
+  let assert Ok(value) = json.parse(text, decode.dynamic)
+  value
+}
+
+pub fn a_surviving_group_is_described_and_a_malformed_verdict_confirms_nothing_test() -> Nil {
+  let assert termination.UnconfirmedCleanup(
+    "kernel: process group 12 survived TERM+KILL (a; b) (zombie)",
+  ) =
+    termination.judge(["kernel"], [
+      verdict(
+        "{\"label\":\"kernel\",\"gone\":false,\"pgid\":12,\"signals\":[\"TERM\",\"KILL\"],\"failures\":[\"a\",\"b\"],\"note\":\"zombie\"}",
+      ),
+    ])
+  let assert termination.UnconfirmedCleanup(
+    "termination helper returned an invalid target verdict",
+  ) = termination.judge([], [verdict("{\"label\":\"kernel\",\"gone\":\"no\"}")])
+  let assert Error("boom") =
+    termination.answer(verdict("{\"ok\":false,\"error\":\"boom\"}"))
+  Nil
 }

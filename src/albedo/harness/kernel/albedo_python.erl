@@ -2500,10 +2500,7 @@ decode_verdict(Buffer) ->
         _:Reason -> {error, detail({bad_verdict, Reason, Buffer})}
     end.
 
-decode_answer(#{<<"ok">> := true, <<"kernels">> := Kernels}) when is_list(Kernels) -> {ok, Kernels};
-decode_answer(#{<<"ok">> := true, <<"targets">> := Targets}) when is_list(Targets) -> {ok, Targets};
-decode_answer(#{<<"ok">> := false, <<"error">> := Error}) -> {error, Error};
-decode_answer(_) -> {error, <<"termination helper returned no verdict">>}.
+decode_answer(Answer) -> 'albedo@harness@kernel@termination':answer(Answer).
 
 verdict({unconfirmed_cleanup, Reason, _Verdicts}) ->
     {error, Reason};
@@ -2518,51 +2515,10 @@ verdict(Verdicts) when is_list(Verdicts) ->
         {unconfirmed_cleanup, Reason} -> {error, Reason}
     end.
 
-%% External terms stay at the native boundary. The typed owner decides whether
-%% these observations acknowledge complete termination, never just signal delivery.
+%% The typed owner decides whether these observations acknowledge complete
+%% termination, never just signal delivery.
 termination_outcome(Expected, Verdicts) ->
-    Observed = lists:map(
-        fun
-            (V = #{<<"label">> := Label, <<"gone">> := Gone}) when
-                is_binary(Label), is_boolean(Gone)
-            ->
-                {Label, Gone,
-                    case Gone of
-                        true -> <<>>;
-                        false -> termination_detail(V)
-                    end};
-            (_) ->
-                {<<>>, false, <<"termination helper returned an invalid target verdict">>}
-        end,
-        Verdicts
-    ),
-    'albedo@harness@kernel@termination':assess(Expected, Observed).
-
-%% Diagnostics are untrusted helper output too. A malformed explanation cannot
-%% turn a failed confirmation into a crashing cleanup owner.
-termination_detail(V) ->
-    try
-        iolist_to_binary(describe(V))
-    catch
-        _:_ -> <<"termination helper returned invalid target diagnostics">>
-    end.
-
-describe(V) ->
-    io_lib:format(
-        "~ts: process group ~p survived ~ts~ts~ts",
-        [
-            maps:get(<<"label">>, V, <<"target">>),
-            maps:get(<<"pgid">>, V, nil),
-            lists:join("+", maps:get(<<"signals">>, V, [])),
-            detail_text(maps:get(<<"failures">>, V, [])),
-            detail_text(maps:get(<<"note">>, V, <<>>))
-        ]
-    ).
-
-detail_text([]) -> "";
-detail_text(<<>>) -> "";
-detail_text(Detail) when is_list(Detail) -> io_lib:format(" (~ts)", [lists:join("; ", Detail)]);
-detail_text(Detail) -> io_lib:format(" (~ts)", [Detail]).
+    'albedo@harness@kernel@termination':judge(Expected, Verdicts).
 
 %% Identity the kernel declared for itself; a port's os_pid is trustworthy only
 %% while that port is alive.
