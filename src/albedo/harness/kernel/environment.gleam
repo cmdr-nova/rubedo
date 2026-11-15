@@ -2,6 +2,7 @@
 //// tool, and how long a kernel outlives its daemon.
 
 import albedo/harness/sdk/getenv
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/int
@@ -39,7 +40,29 @@ pub fn clean() -> List(#(Charlist, Dynamic)) {
         False -> Error(Nil)
       }
     })
-  list.append(trust_environment(), removed)
+  trust_environment()
+  |> list.map(fn(entry) { #(entry.0, charlist_to_dynamic(entry.1)) })
+  |> list.append(removed)
+}
+
+/// The whole environment a launched kernel gets, as `clean` leaves the
+/// daemon's: what a spare adopts, since it was started before the session
+/// it serves.
+pub fn adopted() -> Dict(String, String) {
+  let trusted =
+    list.map(trust_environment(), fn(entry) {
+      #(charlist.to_string(entry.0), charlist.to_string(entry.1))
+    })
+  let overridden = list.map(trusted, fn(entry) { entry.0 })
+  os_env()
+  |> list.map(fn(entry) {
+    #(charlist.to_string(entry.0), charlist.to_string(entry.1))
+  })
+  |> list.filter(fn(entry) {
+    !blocked(entry.0) && !list.contains(overridden, entry.0)
+  })
+  |> list.append(trusted)
+  |> dict.from_list
 }
 
 /// Whether a child must not inherit the variable `name`.
@@ -68,4 +91,7 @@ fn os_env() -> List(#(Charlist, Charlist))
 
 /// `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` naming the filtered CA bundle.
 @external(erlang, "albedo_trust", "environment")
-fn trust_environment() -> List(#(Charlist, Dynamic))
+fn trust_environment() -> List(#(Charlist, Charlist))
+
+@external(erlang, "gleam_stdlib", "identity")
+fn charlist_to_dynamic(value: Charlist) -> Dynamic

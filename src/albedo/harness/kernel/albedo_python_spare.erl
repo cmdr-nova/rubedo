@@ -160,22 +160,13 @@ spare_ready({ok, Chan}, Watch, Owner) ->
         end,
     case Line of
         {line, Text} ->
-            case
-                try
-                    json:decode(Text)
-                catch
-                    _:_ -> #{}
-                end
-            of
-                Ready = #{<<"ready">> := Bundle, <<"pid">> := Pid} when
-                    is_binary(Bundle), is_integer(Pid), Pid > 1
-                ->
+            case 'albedo@harness@kernel@launch':readiness(Text) of
+                {imported, Ready} ->
                     {ok, Chan, Ready};
-                %% A zygote whose bundle changed refuses the fork and exits.
-                #{<<"stale">> := _} ->
+                stale ->
                     chan_close(Chan),
                     stale;
-                _ ->
+                invalid ->
                     chan_close(Chan),
                     {error, {unavailable, <<"invalid spare readiness">>}}
             end;
@@ -321,19 +312,9 @@ adopt({spare, Pid}, Spec) ->
     end.
 
 %% The one line a spare adopts: the session's identity and the environment a
-%% launched kernel gets, the daemon's with clean_environment/0 applied.
+%% launched kernel gets.
 adoption(Spec) ->
-    Changes = 'albedo@harness@kernel@environment':clean(),
-    Inherited = [
-        {Name, Value}
-     || Entry <- os:getenv(),
-        [Name, Value] <- [string:split(Entry, "=")],
-        not lists:keymember(Name, 1, Changes)
-    ],
-    Environment = maps:from_list([
-        {unicode:characters_to_binary(Name), unicode:characters_to_binary(Value)}
-     || {Name, Value} <- Inherited ++ Changes, Value =/= false
-    ]),
+    Environment = 'albedo@harness@kernel@environment':adopted(),
     [json:encode(Spec#{environment => Environment}), $\n].
 
 %% A cold open can adopt a fork from the existing zygote. Cold fallback requires
@@ -385,18 +366,12 @@ forked_adopt(Path, Spec, Cleanup, Remember) ->
     end.
 
 %% The zygote: one interpreter per daemon that imported what a spare imports
-%% and forks a child per spare (albedo_zygote.py). Linux only unless
-%% ALBEDO_KERNEL_ZYGOTE=1; 0 turns it off. It serves the first runtime owner
-%% that asks, stops with that owner, and exits on its own once the bundle
-%% changes, so the next spare starts a fresh one. None means "use a port".
+%% and forks a child per spare (albedo_zygote.py), when launch.gleam enables
+%% it. It serves the first runtime owner that asks, stops with that owner,
+%% and exits on its own once the bundle changes, so the next spare starts a
+%% fresh one. None means "use a port".
 zygote_path(Owner) ->
-    Enabled =
-        case os:getenv("ALBEDO_KERNEL_ZYGOTE") of
-            "0" -> false;
-            "1" -> true;
-            _ -> os:type() =:= {unix, linux}
-        end,
-    case Enabled of
+    case 'albedo@harness@kernel@launch':zygote_enabled() of
         false ->
             none;
         true ->
