@@ -9107,7 +9107,7 @@ export interface operations {
                 host?: string;
                 model?: components["schemas"]["ID"];
                 provider_profile?: components["schemas"]["ID"];
-                /** @description Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account. */
+                /** @description Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account. Without initial, an unknown or deleted session returns 404 session_not_found. */
                 session?: components["schemas"]["ID"];
                 /** @description true permits preview with a new future session ID; requires provider_profile and session. Existing session IDs are rejected. */
                 initial?: "true";
@@ -9134,6 +9134,7 @@ export interface operations {
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];

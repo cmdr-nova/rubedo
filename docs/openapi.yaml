@@ -4066,6 +4066,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
         '405':
           $ref: '#/components/responses/Problem405'
         '406':
@@ -4117,7 +4119,8 @@ paths:
           description:
             Existing session whose selected account scopes Daybreak Blue
             support; with initial=true, a preallocated new session ID selects
-            its exact future account.
+            its exact future account. Without initial, an unknown or deleted
+            session returns 404 session_not_found.
           schema:
             $ref: '#/components/schemas/ID'
         - name: initial

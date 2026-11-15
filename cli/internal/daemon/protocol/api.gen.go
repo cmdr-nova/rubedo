@@ -4847,7 +4847,7 @@ type ListModelsParams struct {
 	Model           *ID     `form:"model,omitempty" json:"model,omitempty"`
 	ProviderProfile *ID     `form:"provider_profile,omitempty" json:"provider_profile,omitempty"`
 
-	// Session Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account.
+	// Session Existing session whose selected account scopes Daybreak Blue support; with initial=true, a preallocated new session ID selects its exact future account. Without initial, an unknown or deleted session returns 404 session_not_found.
 	Session *ID `form:"session,omitempty" json:"session,omitempty"`
 
 	// Initial true permits preview with a new future session ID; requires provider_profile and session. Existing session IDs are rejected.
