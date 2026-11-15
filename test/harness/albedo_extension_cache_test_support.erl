@@ -12,8 +12,14 @@ write_and_read() ->
     ),
     ok = filelib:ensure_path(Dir),
     try
-        case albedo_extension_cache:write(unicode:characters_to_binary(Dir), ?DIGEST) of
-            ok ->
+        case
+            'albedo@harness@extension_cache':write(
+                unicode:characters_to_binary(Dir),
+                ?DIGEST,
+                fun 'albedo@harness@extensions':declared/0
+            )
+        of
+            {ok, nil} ->
                 {ok, Bytes} = file:read_file(filename:join(Dir, ".extensions.etf")),
                 {?DIGEST, Config} = binary_to_term(Bytes),
                 {ok, Config};

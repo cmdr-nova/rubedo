@@ -101,7 +101,7 @@ albedo@daemon@build_identity
 albedo@daemon@host_memory
 albedo@daemon@lifecycle
 albedo@daemon@port_program
-albedo_extension_cache
+albedo@harness@extension_cache
 albedo_http_api
 albedo_inspect
 albedo@daemon@inspection

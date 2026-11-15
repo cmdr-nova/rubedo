@@ -1,3 +1,4 @@
+import albedo/harness/extension_cache
 import albedo/harness/extensions/agents/extension as agents
 import albedo/harness/extensions/anthropic_api/extension as anthropic_api
 import albedo/harness/extensions/antigravity/extension as antigravity
@@ -57,14 +58,11 @@ pub type Config {
 /// The installed extensions: a sealed build's cached declarations, or the
 /// constructors' result.
 pub fn defaults() -> Config {
-  case sealed() {
+  case extension_cache.load() {
     Ok(config) -> config
     Error(Nil) -> declared()
   }
 }
-
-@external(erlang, "albedo_extension_cache", "load")
-fn sealed() -> Result(Config, Nil)
 
 /// Calls every extension's constructor. Declarations must not capture the
 /// environment: a sealed build caches this value.

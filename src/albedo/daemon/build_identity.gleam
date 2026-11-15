@@ -5,6 +5,8 @@
 //// (cli/cmd/albedo/build_identity.go). The shared fixture in
 //// test/fixtures/build-digest pins the two implementations together.
 
+import albedo/harness/extension_cache
+import albedo/harness/extensions
 import albedo/harness/sdk/digest
 import gleam/bit_array
 import gleam/crypto
@@ -100,16 +102,16 @@ pub fn seal_build(app_dir: String) -> Result(Nil, String) {
         write_file(join(app_dir, seal_name), digest <> "\n")
         == atom.to_dynamic(atom.create("ok"))
         as "build digest not written"
-      let cached = write_extension_cache(app_dir, digest)
-      case cached == atom.to_dynamic(atom.create("ok")) {
-        True -> Nil
-        False ->
+      case extension_cache.write(app_dir, digest, extensions.declared) {
+        Ok(Nil) -> Nil
+        Error(extension_cache.EnvironmentDependent) ->
           io.println_error(
             "extension cache not written: "
-            <> string.inspect(
-              decode.run(cached, decode.at([1], decode.dynamic))
-              |> result.unwrap(cached),
-            ),
+            <> string.inspect(atom.create("environment_dependent")),
+          )
+        Error(extension_cache.NotWritten(reason)) ->
+          io.println_error(
+            "extension cache not written: " <> string.inspect(reason),
           )
       }
       Ok(Nil)
@@ -248,9 +250,6 @@ fn read_file_info(path: String) -> Result(Dynamic, Atom)
 
 @external(erlang, "file", "list_dir")
 fn list_dir(directory: String) -> Result(List(Dynamic), Dynamic)
-
-@external(erlang, "albedo_extension_cache", "write")
-fn write_extension_cache(app_dir: String, digest: String) -> Dynamic
 
 @external(erlang, "persistent_term", "get")
 fn get_term(key: Atom, default: String) -> String
