@@ -338,8 +338,10 @@ whose own SQL reads a core table declares it in the `reads` field of its
 its directory in the same way, or `[]` when it reads none. Its SQL may name a
 `reads` table only to read it, in a `SELECT`, `FROM` list, `JOIN`, subquery, or
 `EXISTS`. Change a core table through a typed core or SDK operation, never
-through extension SQL. List only core tables in `reads`. Reach another
-extension's tables through its
+through extension SQL. For example, an extension that was renamed moves
+sessions' choices of its former name with `extension.rename_session_choices`,
+which owns the write to `session_extensions`. List only core tables in `reads`.
+Reach another extension's tables through its
 [public feature](#public-features-own-their-tables). Prefer a typed SDK lookup,
 such as `sdk/session_info`, `sdk/family`, or `sdk/history`, to a core read when
 one answers the question.

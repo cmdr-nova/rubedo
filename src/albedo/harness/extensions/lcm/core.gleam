@@ -10,7 +10,6 @@ import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/bool
@@ -74,7 +73,7 @@ pub fn stored_prior(
         covered,
       ))
       use uncovered <- result.try(uncovered_of(
-        ledger,
+        caller,
         project,
         snapshot,
         covered,
@@ -662,7 +661,7 @@ pub fn shown(
     [] -> Ok(Uncovered([], None))
     _ ->
       uncovered_of(
-        context.store,
+        context.storage,
         context.project,
         saved.snapshot,
         saved.covered,
@@ -676,12 +675,13 @@ pub fn shown(
 /// a conversion may merge or split: these rows project to exactly the end of
 /// the history they belong to, whatever providers wrote it.
 fn uncovered_of(
-  ledger: store.Store,
+  handle: storage.Storage,
   project: compaction.Project,
   snapshot: conversation.Snapshot,
   covered: Int,
   stats: conversation.SourceStats,
 ) -> Result(Uncovered, String) {
+  let ledger = storage.ledger(handle)
   let rows = fn(first, last) {
     conversation.fold_sources(ledger, snapshot, first, last, [], fn(rows, item) {
       transcript.Continue([#(item.entry.provider, item.entry.input), ..rows])

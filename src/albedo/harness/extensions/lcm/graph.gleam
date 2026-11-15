@@ -39,6 +39,10 @@ pub const tables = [
   "lcm_pending_memory",
 ]
 
+/// The core tables LCM's SQL reads: it finds a session's transcript rows
+/// and their timestamps.
+pub const reads = ["transcript"]
+
 /// The owner of the LCM tables. This module's public functions run their
 /// SQL under the owner's handle, which `storage.as_owner` gives a caller
 /// that declares `extension.FeaturePlugin(graph.owner())`.

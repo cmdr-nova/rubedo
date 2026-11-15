@@ -35,6 +35,7 @@ import albedo/transfer
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request
@@ -904,6 +905,34 @@ pub fn storage_initialise(
   initialise: fn(storage.Storage) -> Result(Nil, String),
 ) -> fn(Setup) -> Result(Nil, String) {
   fn(setup: Setup) { initialise(setup.storage) }
+}
+
+/// Move every session's own choice of the extension named `former` to
+/// `name`, for an extension that was renamed. A session that already chose
+/// `name` keeps that choice, and its choice of `former` is dropped. Answers
+/// how many sessions' choices moved. Once renamed, nothing matches, so it is
+/// safe to run again.
+pub fn rename_session_choices(
+  ledger: store.Store,
+  former: String,
+  name: String,
+) -> Result(Int, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use renamed <- result.try(store.rows(
+        db,
+        "UPDATE OR IGNORE session_extensions SET name=?2 WHERE name=?1 RETURNING session",
+        [sqlight.text(former), sqlight.text(name)],
+        decode.field(0, decode.string, decode.success),
+      ))
+      use _ <- result.try(
+        store.run(db, "DELETE FROM session_extensions WHERE name=?", [
+          sqlight.text(former),
+        ]),
+      )
+      Ok(list.length(renamed))
+    })
+  })
 }
 
 /// The handle the host gives `extension`: the shared store scoped to its
