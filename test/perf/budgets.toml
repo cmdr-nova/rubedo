@@ -49,10 +49,18 @@ floor = 12_000
 # replaced turn_peak_tree_uss (23.8 / 23.1 / 23.4 MB), which was a cold
 # kernel's start (16.4 MB) plus the daemon's, plus lazy code loading.
 # 1.45 to 1.70 MB over five runs, MAD 94 KB (2b617ac4's tree).
+# Recalibrated from seven five-run CI batches on main, 2026-11-14 (df5f6ef to
+# 79c89f4): medians 1,613,824 to 2,105,344 B, largest MAD 167,936 B, median
+# spread 491,520 B. One commit (a5e4d1b) ran twice and gave 1,978,368 and
+# 1,687,552 B, so the spread is mostly run-to-run and not the code; three of
+# the seven batches crossed the old 1.9 MB ceiling. The ceiling is 10% above
+# the highest median; the floor covers the spread and three times MAD. These
+# are batches across commits, so a small rise from that day's rewrite is not
+# ruled out.
 [metrics.turn_peak_daemon_uss]
 kind = "memory"
-ceiling = 1_900_000
-floor = 300_000
+ceiling = 2_300_000
+floor = 510_000
 
 # Sum of allocator-instance high-water marks over the same turns. These maxima
 # need not coincide, so scheduling changes the upper bound without changing
