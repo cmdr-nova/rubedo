@@ -51,11 +51,21 @@ The modules in that directory divide the work as follows:
   daemons wrote.
 - [`kernel/job_window`](../src/albedo/harness/kernel/job_window.gleam) pages a
   released kernel's saved job output for the run routes.
-- [`kernel/launch`](../src/albedo/harness/kernel/launch.gleam),
-  [`kernel/recovery`](../src/albedo/harness/kernel/recovery.gleam),
+- [`kernel/driver`](../src/albedo/harness/kernel/driver.gleam) is the process
+  that owns one kernel: its connection, sequencing, job ownership, probes, and
+  cleanup.
+- [`kernel/supervision`](../src/albedo/harness/kernel/supervision.gleam) runs
+  checked process stops, recorded stops, and run-directory discovery.
+- [`kernel/spare`](../src/albedo/harness/kernel/spare.gleam) owns spare
+  custodians and the zygote.
+- [`kernel/launch`](../src/albedo/harness/kernel/launch.gleam) picks a spare,
+  the zygote, or a cold start, and holds the cold launcher and the socket relay.
+- [`kernel/native`](../src/albedo/harness/kernel/native.gleam) binds the ports,
+  local sockets, and OTP calls those owners share.
+- [`kernel/recovery`](../src/albedo/harness/kernel/recovery.gleam),
   [`kernel/termination`](../src/albedo/harness/kernel/termination.gleam), and
   [`kernel/wedge`](../src/albedo/harness/kernel/wedge.gleam) hold policy that
-  the native driver calls.
+  the driver calls.
 - [`kernel/wire`](../src/albedo/harness/kernel/wire.gleam) decodes and frames
   the link's messages.
 - [`kernel/process_probe`](../src/albedo/harness/kernel/process_probe.gleam)
@@ -68,9 +78,8 @@ The modules in that directory divide the work as follows:
 - [`kernel/signal_helper`](../src/albedo/harness/kernel/signal_helper.gleam)
   keeps one shared signal helper process running while stops keep coming.
 
-The native modules (`albedo_python.erl` and its helpers) live beside their Gleam
-owners in the same directory. Do not move kernel runtime code back into an
-extension, and do not add kernel housekeeping as extension plugins.
+Do not move kernel runtime code back into an extension, and do not add kernel
+housekeeping as extension plugins.
 
 ## Execution and results
 
@@ -163,12 +172,11 @@ to top-level if they outlive it. `live_job_count` counts top-level items.
 
 ## Unresponsive kernels
 
-While a kernel has work, the driver in
-[`albedo_python.erl`](../src/albedo/harness/kernel/albedo_python.erl) sends it a
-`{"ping": n}` every 5 seconds. Work means a cell someone waits for, cells the
-kernel reported live, backgrounded cells, or a hello still owed after a daemon
-restart. The link's reader thread answers with `{"pong": n}` whenever it can
-take the GIL. After three unanswered pings,
+While a kernel has work, the [driver](../src/albedo/harness/kernel/driver.gleam)
+sends it a `{"ping": n}` every 5 seconds. Work means a cell someone waits for,
+cells the kernel reported live, backgrounded cells, or a hello still owed after
+a daemon restart. The link's reader thread answers with `{"pong": n}` whenever
+it can take the GIL. After three unanswered pings,
 [`wedge.classify`](../src/albedo/harness/kernel/wedge.gleam) judges the process
 from two samples that
 [`process_probe`](../src/albedo/harness/kernel/process_probe.gleam) reads:
@@ -227,30 +235,41 @@ runtime operations for opening, staging, upgrading, stopping, and reconciling
 kernels. The Python interface exposes job inspection, interruption, stopping,
 and liveness operations in [`kernel.gleam`](../src/albedo/harness/kernel.gleam).
 
-## Native lifecycle boundaries
+## Lifecycle owners
 
 [`launch.gleam`](../src/albedo/harness/kernel/launch.gleam) selects
 reserved-spare adoption, current-tree zygote use, and cold fallback. It also
-decides whether the zygote runs and reads a spare's readiness line.
-[`albedo_python_spare.erl`](../src/albedo/harness/kernel/albedo_python_spare.erl)
-owns spare custodians and zygote mechanisms.
-[`albedo_python_launch.erl`](../src/albedo/harness/kernel/albedo_python_launch.erl)
-owns cold launcher ports and local socket relays. The existing driver in
-[`albedo_python.erl`](../src/albedo/harness/kernel/albedo_python.erl) retains
+decides whether the zygote runs, reads a spare's readiness line, and holds the
+cold launcher and the socket relay.
+[`spare.gleam`](../src/albedo/harness/kernel/spare.gleam) owns spare custodians
+and the zygote. The [driver](../src/albedo/harness/kernel/driver.gleam) owns
 protocol state, acknowledgments, job ownership, and checked cleanup. These
-module boundaries do not introduce additional processes or a second pool.
+owners do not introduce a second pool.
 
-The driver is still one Erlang process per kernel. It keeps the sequence
-numbers, timers, ports, relays, monitors, and the state map that the test
-supports under `test/harness` drive directly. It calls Gleam for each decision
-and encoding: [`wire.gleam`](../src/albedo/harness/kernel/wire.gleam) for link
-messages, [`wedge.gleam`](../src/albedo/harness/kernel/wedge.gleam) and
+The driver is one Gleam process per kernel, addressed by its pid. Callers send
+it a typed `Request` on the subject `driver.requests` names. Its own timers,
+host-call workers, and the launcher send it a `Tick` on the subject
+`driver.ticks` names. Each timer carries a reference, and the driver acts only
+on the one it armed last. The relay speaks as a bridge port would, so the driver
+selects one connection's messages the same way for either. The driver keeps its
+last observation in a protected ETS table, which `observation`, `job_count`,
+`live_work`, `os_pid`, and `bloated` read without waiting on it.
+
+The driver calls Gleam policy for each decision and encoding:
+[`wire.gleam`](../src/albedo/harness/kernel/wire.gleam) for link messages,
+[`wedge.gleam`](../src/albedo/harness/kernel/wedge.gleam) and
 [`process_probe.gleam`](../src/albedo/harness/kernel/process_probe.gleam) for
-liveness verdicts, and `recovery.gleam` and `termination.gleam` below. The spare
-custodian, the zygote holder, the cold launcher, and the socket relay stay in
-Erlang because they own ports, `gen_tcp` sockets in active mode, `atomics`, and
-a hibernating receive loop. Put new policy in a Gleam module and call it from
-these owners. Do not add decisions to the Erlang modules.
+liveness verdicts, and `recovery.gleam` and `termination.gleam` below.
+[`native.gleam`](../src/albedo/harness/kernel/native.gleam) holds the typed
+bindings for ports, local `gen_tcp` sockets in active mode, logging, and process
+labels. Put new policy in a Gleam policy module, and keep the bindings in
+`native.gleam` thin.
+
+The test supports under `test/harness` build a driver state with
+`driver.detached`, run it with `driver.serve`, and call `handle_frame`,
+`host_reply`, and `record_lost` directly. The e2e probes under `test/e2e` read
+the driver's mailbox for its `Stop` and `Rebind` requests. Update them with the
+request shapes.
 
 A launcher reaching EOF permits a socket connection attempt. Protocol readiness
 and runtime publication happen afterward. Request cancellation withdraws its
@@ -280,11 +299,11 @@ to the helper that
 [`signal_helper.gleam`](../src/albedo/harness/kernel/signal_helper.gleam) keeps
 running. That helper exits after a minute without requests, and is killed when a
 request outlives its wait with nothing else in flight. When no helper can start,
-the driver runs a one-shot helper. A remote kernel's helper runs on its host
-over ssh. A malformed verdict or diagnostic from the helper counts as an
-unconfirmed target. Incomplete confirmation or failed record forgetting retains
-cleanup ownership for another stop. Runtime failed-stop fencing and cleanup
-credits remain with
+[`supervision.gleam`](../src/albedo/harness/kernel/supervision.gleam) runs a
+one-shot helper. A remote kernel's helper runs on its host over ssh. A malformed
+verdict or diagnostic from the helper counts as an unconfirmed target.
+Incomplete confirmation or failed record forgetting retains cleanup ownership
+for another stop. Runtime failed-stop fencing and cleanup credits remain with
 [the runtime owner](runtime.md#admission-and-worker-lifetime).
 
 A spare handle retains its checked process identity and cleanup callback after
@@ -292,8 +311,8 @@ custodian death. A handle-local completion marker distinguishes acknowledged
 adoption or cleanup from disappearance. Failed adoption cleanup keeps the
 custodian available for stop, and a dead custodian's handle can retry checked
 cleanup. An uncertain direct zygote fork cannot trigger cold fallback. Before
-adoption, that fork reports its identity to the existing driver for startup
-cleanup and records it through the session link.
+adoption, that fork reports its identity to the driver for startup cleanup and
+records it through the session link.
 
 ## Fresh spare kernels
 
