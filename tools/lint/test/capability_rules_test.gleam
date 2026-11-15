@@ -149,8 +149,22 @@ pub fn main() {
   check(
     root,
     "alpha/sessions.gleam",
-    "import albedo/harness/sdk/family\npub fn go(db, id) { family.get(db, id) }",
+    "import albedo/harness/sdk/family\npub fn go(db, id) { family.role(db, id) }",
     0,
+  )
+  // A lookup that answers another session's ID is a Sessions read too,
+  // outside sdk/ as well.
+  check(
+    root,
+    "alpha/sessions.gleam",
+    "import albedo/harness/sdk/family\npub fn go(db, id) { family.resolve(db, id, \"scout\") }",
+    1,
+  )
+  check(
+    root,
+    "alpha/sessions.gleam",
+    "import albedo/harness/worktree\npub fn go(db) { worktree.list(db, [], \"\", None, True) }",
+    1,
   )
 
   // A local tuple of a name and a three-argument function is not a host
