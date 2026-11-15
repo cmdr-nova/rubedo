@@ -10,7 +10,7 @@ import albedo/harness/extensions/notes/transfer
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/note
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/int
@@ -87,16 +87,19 @@ pub fn extension() -> extension.Extension {
         ),
       ),
       extension.CleanPlugin(fn(db, session) {
-        store.forget_session(db, ["compaction_notes"], session)
+        storage.forget_session(db, ["compaction_notes"], session)
       }),
     ],
-    extension.ledger_initialise(initialise),
-    tables: [],
+    extension.storage_initialise(initialise),
+    tables: tables,
   )
 }
 
-pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
-  store.query(ledger, fn(db) { store.exec(db, schema) })
+/// The table notes keeps: one rewritten summary per session.
+pub const tables = ["compaction_notes"]
+
+pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
+  storage.query(handle, fn(db) { storage.exec(db, schema) })
 }
 
 /// Rewrites the notes when the strategy just compacted, then puts them right
@@ -111,7 +114,7 @@ fn apply(
   compacted: Bool,
 ) -> Result(compaction.Prepared, String) {
   use config <- result.try(load_config())
-  use saved <- result.try(load(context.store, context.session))
+  use saved <- result.try(load(context.storage, context.session))
   use #(saved, failure) <- result.try(case compacted {
     True -> refresh(config, context, history, prepared.inputs, saved)
     False -> Ok(#(saved, None))
@@ -156,7 +159,7 @@ fn refresh(
       case write_notes(config, context, previous, fresh, kept_from) {
         Ok(text) -> {
           let next = Saved(compaction.cut_of(evicted), text)
-          use _ <- result.try(save(context.store, context.session, next))
+          use _ <- result.try(save(context.storage, context.session, next))
           Ok(#(Some(next), None))
         }
         Error(reason) -> {
@@ -332,9 +335,12 @@ fn describe(
   compaction.Observation(..observation, source: observation.source <> detail)
 }
 
-fn load(ledger: store.Store, session: String) -> Result(Option(Saved), String) {
-  store.read(
-    ledger,
+fn load(
+  handle: storage.Storage,
+  session: String,
+) -> Result(Option(Saved), String) {
+  storage.read(
+    handle,
     "SELECT users,fingerprint,text FROM compaction_notes WHERE session=?",
     [sqlight.text(session)],
     {
@@ -348,12 +354,12 @@ fn load(ledger: store.Store, session: String) -> Result(Option(Saved), String) {
 }
 
 fn save(
-  ledger: store.Store,
+  handle: storage.Storage,
   session: String,
   saved: Saved,
 ) -> Result(Nil, String) {
-  store.write(
-    ledger,
+  storage.write(
+    handle,
     "INSERT INTO compaction_notes(session,users,fingerprint,text) VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET users=excluded.users,fingerprint=excluded.fingerprint,text=excluded.text",
     [
       sqlight.text(session),
