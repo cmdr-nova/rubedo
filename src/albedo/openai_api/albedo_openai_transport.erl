@@ -15,7 +15,6 @@
 %%   writer's catch, and with_connection's close before re-raising.
 
 -export([
-    destination/2,
     with_request_guard/2,
     request_guard/0,
     protect/1,
@@ -32,12 +31,6 @@
     compact/1,
     materialize/1
 ]).
-
-%% The URL a request goes to, which is URL itself. The offline Antigravity
-%% fixture (test/e2e/antigravity_support.py) recompiles this function in a
-%% private build to route its requests to a local server.
-destination(URL, _Headers) ->
-    URL.
 
 %% Only the calling process sees this scope. try/after restores nesting even
 %% when Run raises; the request captures its check before acquiring a socket.
@@ -172,14 +165,15 @@ body(Body) ->
 %% Invariants: nothing placeholder-bearing may follow {albedo_attest, ...},
 %% and Emit must return exactly byte_size(Placeholder). Each send returns once
 %% the socket has taken its segment, so at most one image payload is held at a
-%% time. Answers {error, {send_failed, Reason}} or {error, {body_failed, Why}}.
+%% time. Answers {error, {send_error, Reason}} or {error, {body_failed, Why}},
+%% transport.gleam's WriteFailure.
 write_body(Transport, Socket, {plain, Body}) ->
     sent(send(Transport, Socket, Body));
 write_body(Transport, Socket, {segments, Segments, Hasher}) ->
     write(fun(Data) -> sent(send(Transport, Socket, Data)) end, Segments, Hasher).
 
 sent({ok, nil}) -> {ok, nil};
-sent({error, Reason}) -> {error, {send_failed, Reason}}.
+sent({error, Reason}) -> {error, {send_error, Reason}}.
 
 write(_, [], _) ->
     {ok, nil};

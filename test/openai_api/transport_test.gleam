@@ -34,6 +34,7 @@ type Mode {
   KeepaliveComments
   SilentHead
   SilentBody
+  CloseAfterHeaders
 }
 
 @external(erlang, "albedo_openai_transport_test_server", "start")
@@ -82,6 +83,15 @@ fn gunzip(bytes: BitArray) -> BitArray
 
 @external(erlang, "albedo_openai_transport_test_server", "image_body")
 fn image_body() -> string_tree.StringTree
+
+// A stored image placeholder, `{albedo_image, Size, Read}`, which the
+// transport reads only while sending.
+type BodyPart {
+  AlbedoImage(size: Int, read: fn() -> Result(BitArray, Nil))
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
 
 pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
   let invalid = [
@@ -288,6 +298,21 @@ pub fn a_failed_exchange_closes_its_connection_test() -> Nil {
   first_chunk(url(fixture), fn(_) { Error(Nil) }) |> should.equal(Error(Nil))
   await_closed(fixture) |> should.be_true
   stop(fixture)
+}
+
+/// A server that hangs up while the body is still going out fails the send
+/// with its socket reason, which names the network fault for the caller.
+pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
+  let fixture = start(CloseAfterHeaders)
+  // Each stored image is its own send, and together they far exceed what
+  // loopback buffers hold, so a send after the hang-up fails.
+  let payload = bit_array.from_string(string.repeat("x", 1_048_576))
+  let body =
+    coerce(list.repeat(AlbedoImage(1_048_576, fn() { Ok(payload) }), 64))
+  let assert Error(transport.TransportError(reason)) =
+    transport.open(url(fixture), [], body, 10_000)
+  stop(fixture)
+  assert string.starts_with(reason, "request failed: ")
 }
 
 pub fn https_verifies_the_server_certificate_test() -> Nil {

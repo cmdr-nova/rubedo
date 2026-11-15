@@ -910,3 +910,17 @@ class PythonToolsTests(unittest.TestCase):
         projected_msgs = json.dumps(self.provider.requests[-1]["request"]["messages"])
         self.assertNotIn("MIN_WORDS", projected_msgs)
         self.assertIn("cell source elided", projected_msgs)
+
+    def test_degenerate_cell_whose_comment_cannot_be_cut_replays_unchanged(self):
+        # The first comment's 200-byte cut lands inside "é", and the NUL marks
+        # the source degenerate, so elision would send invalid UTF-8.
+        code = "#" + "a" * 198 + "é\nvalue = 1\x00\n"
+        session = self.app.session()
+        self.call({"code": code}, session)
+        followup = self.provider.requests[-1]["request"]["messages"]
+        sent = [
+            json.loads(call["function"]["arguments"])["code"]
+            for message in followup
+            for call in message.get("tool_calls") or []
+        ]
+        self.assertEqual(sent, [code])

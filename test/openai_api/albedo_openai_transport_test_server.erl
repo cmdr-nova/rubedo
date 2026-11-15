@@ -163,6 +163,12 @@ serve({gen_tcp, Listen} = Listener, Owner, header_probe) ->
     after
         close(Listener)
     end;
+serve({gen_tcp, _} = Listener, _Owner, close_after_headers) ->
+    {ok, {gen_tcp, Socket}} = accept(Listener),
+    close(Listener),
+    _ = read_headers(Socket, <<>>),
+    %% Unread body bytes make the close reset the connection.
+    gen_tcp:close(Socket);
 serve(Listen, Owner, drop_second) ->
     case accept(Listen) of
         {ok, First} ->

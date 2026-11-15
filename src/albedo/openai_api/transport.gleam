@@ -1182,6 +1182,13 @@ type Nomatch {
 @external(erlang, "binary", "match")
 fn binary_match(subject: String, pattern: String) -> Dynamic
 
+// The URL a request goes to, which is `url` itself. The offline Antigravity
+// fixture (test/e2e/antigravity_support.py) replaces this function in the
+// generated Erlang of a private build to route its requests to a local server.
+fn destination(url: String, _headers: List(#(String, String))) -> String {
+  url
+}
+
 fn load(ref: Reference) -> Option(State) {
   let value = get(AlbedoOpenaiTransport(ref))
   case value == coerce(Undefined) {
@@ -1202,9 +1209,6 @@ fn store(ref: Reference, state: State) -> Nil {
   put(AlbedoOpenaiTransport(ref), state)
   Nil
 }
-
-@external(erlang, "albedo_openai_transport", "destination")
-fn destination(url: String, headers: List(#(String, String))) -> String
 
 @external(erlang, "albedo_openai_transport", "request_guard")
 fn request_guard() -> Option(Guard)

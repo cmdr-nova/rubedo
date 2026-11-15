@@ -87,10 +87,12 @@ connections for the next request to the same host. Keep socket calls, the
 receive that waits on one socket, response head decoding, the request body
 codec, and exception handling in the
 [native transport adapter](../src/albedo/openai_api/albedo_openai_transport.erl).
-Its `destination` function returns the request URL unchanged. The offline
-Antigravity fixture in
-[`antigravity_support`](../test/e2e/antigravity_support.py) replaces it in a
-private build to route requests to a local server.
+The adapter's body writer reports a refused send as `send_error`, the
+transport's `WriteFailure`, so the error keeps the socket reason. The
+transport's `destination` function returns the request URL unchanged. The
+offline Antigravity fixture in
+[`antigravity_support`](../test/e2e/antigravity_support.py) replaces it in the
+generated Erlang of a private build to route requests to a local server.
 
 The streaming transport builds TLS options and loads trusted certificates only
 for HTTPS connections. Plain HTTP connections do not need that initialization.

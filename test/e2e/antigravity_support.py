@@ -1,7 +1,8 @@
 """Private, fail-closed transport build for real Antigravity adapter scenarios.
 
-The runner still owns startup and teardown. Only its copied native transport
-is redirected; production source, profiles and endpoint policy are unchanged.
+The runner still owns startup and teardown. Only its copied streaming
+transport is redirected; production source, profiles and endpoint policy are
+unchanged.
 """
 
 import json
@@ -20,6 +21,7 @@ SIGNATURE = "Zml4dHVyZS1zaWduYXR1cmU="
 GEMINI = "gemini-3-flash"
 CLAUDE = "claude-opus-5-5"
 GUARD = Path(__file__).with_name("albedo_antigravity_offline.erl")
+TRANSPORT = "albedo@openai_api@transport"
 
 # No inets entry point in the private build can contact a provider. Retain
 # the production exports so an added front door fails fixture setup.
@@ -31,24 +33,55 @@ request(_, _, _, _, _, _, _) -> {error, offline_fixture}.
 """
 
 
+# The streaming transport's routing seam, `destination` in transport.gleam,
+# as its generated Erlang: the identity on its first argument.
+SEAM = (
+    "[{function, _, destination, 2, Clauses}] = [F || {function, _, destination, 2, _} = F <- Forms], "
+    "[{clause, _, [{var, _, Url}, {var, _, '_'}], [], [{var, _, Url}]}] = Clauses"
+)
+
+
 def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
     """Compile replacements without touching the checkout or a running VM."""
     route = re.fullmatch(r"http://127\.0\.0\.1:([0-9]+)/t/[0-9]+", target)
     if not home.is_absolute() or route is None or not 0 < int(route[1]) < 65536:
         raise ValueError("offline fixture requires an absolute home and loopback route")
-    transport = (ROOT / "src/albedo/openai_api/albedo_openai_transport.erl").read_text()
-    marker = "destination(URL, _Headers) ->\n    URL."
-    if transport.count(marker) != 1:
-        raise AssertionError("stream transport interception point changed")
 
     def literal(value: str) -> str:
         return "<<" + ",".join(str(byte) for byte in value.encode()) + ">>"
 
-    routed = f"albedo_antigravity_offline:route(URL, Headers, {literal(target)}, {literal(str(home))})"
-    source.mkdir()
-    (source / "albedo_openai_transport.erl").write_text(
-        transport.replace(marker, f"destination(URL, Headers) ->\n    {routed}.")
+    def chars(value: str) -> str:
+        return f"unicode:characters_to_list({literal(value)})"
+
+    routed = (
+        "destination(Url, Headers) -> albedo_antigravity_offline:route("
+        f"Url, Headers, {literal(target)}, {literal(str(home))})."
     )
+    # Rewrite the build's generated Erlang for the transport, read back from
+    # its debug info, so only `destination` differs from production.
+    built = ROOT / f"build/dev/erlang/albedo/ebin/{TRANSPORT}.beam"
+    patch = f"""
+        {{ok, {{Module, [{{debug_info, {{debug_info_v1, Backend, Data}}}}]}}}} =
+            beam_lib:chunks({chars(str(built))}, [debug_info]),
+        {{ok, Forms}} = Backend:debug_info(erlang_v1, Module, Data, []),
+        Seam = try {SEAM}, ok catch error:_ -> changed end,
+        Seam =:= ok orelse begin
+            io:format(standard_error, "stream transport interception point changed~n", []),
+            halt(1)
+        end,
+        {{ok, Tokens, _}} = erl_scan:string({chars(routed)}),
+        {{ok, Routed}} = erl_parse:parse_form(Tokens),
+        Patched = [case F of {{function, _, destination, 2, _}} -> Routed; _ -> F end || F <- Forms],
+        {{ok, Module, Beam}} = compile:forms(Patched, [debug_info, binary, return_errors]),
+        ok = file:write_file({chars(str(ebin / (TRANSPORT + ".beam")))}, Beam),
+        halt().
+    """
+    patched = subprocess.run(
+        ["erl", "-noshell", "-eval", patch], capture_output=True, text=True
+    )
+    if patched.returncode != 0:
+        raise AssertionError(patched.stderr or patched.stdout)
+    source.mkdir()
     original = (ROOT / "src/albedo/harness/sdk/albedo_http.erl").read_text()
 
     def exports(text: str) -> set[str]:
@@ -81,7 +114,7 @@ def prepare(app: Albedo, provider: Provider) -> None:
     if app.daemon.concurrent or app.daemon.booted:
         raise AssertionError("Antigravity fixture requires a fresh exclusive daemon")
     original = Path(app.env["ALBEDO_DAEMON"]).parent
-    for module in ["albedo_openai_transport", "albedo_http"]:
+    for module in [TRANSPORT, "albedo_http"]:
         built = ROOT / f"build/dev/erlang/albedo/ebin/{module}.beam"
         if (original / f"albedo/ebin/{module}.beam").read_bytes() != built.read_bytes():
             raise AssertionError("snapshot differs from the current daemon build")
@@ -89,7 +122,7 @@ def prepare(app: Albedo, provider: Provider) -> None:
     shutil.copytree(original, snapshot)
     ebin = snapshot / "albedo/ebin"
     ebin.chmod(ebin.stat().st_mode | 0o200)
-    for module in ["albedo_openai_transport", "albedo_http"]:
+    for module in [TRANSPORT, "albedo_http"]:
         (ebin / f"{module}.beam").unlink()
     (app.home / ".antigravity-offline").write_text("offline fixture\n")
     compile_offline(ebin, app.root / "offline-source", app.home, provider.url)

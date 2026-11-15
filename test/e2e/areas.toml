@@ -391,6 +391,7 @@
   "context_test.py",
   "prompt_test.py",
 ]
+"src/albedo/openai_api/degenerate.gleam" = ["python_test.py"]
 "src/albedo/openai_api/pool.gleam" = [
   "antigravity_test.py",
   "provider_protocols_test.py",

@@ -6,6 +6,7 @@
 //// Lines split and trim by bytes and Unicode characters exactly as OTP's
 //// `binary` and `string` modules do, so the verdict matches across releases.
 
+import albedo/harness/sdk/protect
 import albedo/openai_api/fields
 import albedo/openai_api/types.{type ReplayItem}
 import gleam/dict.{type Dict}
@@ -234,8 +235,17 @@ fn elide_converse_block(block: Dynamic) -> Dynamic {
 }
 
 // Arguments that are a JSON object with degenerate string `code`, re-encoded
-// with that code elided.
+// with that code elided. Arguments that cannot be re-encoded stay as they
+// are: a first comment cut at 200 bytes can split a multibyte character, and
+// OTP's `json:encode` raises on the invalid UTF-8.
 fn elide_arguments(arguments: String) -> Result(String, Nil) {
+  case protect.attempt(fn() { elide_parsed_arguments(arguments) }) {
+    Ok(elided) -> elided
+    Error(_) -> Error(Nil)
+  }
+}
+
+fn elide_parsed_arguments(arguments: String) -> Result(String, Nil) {
   case json.parse(arguments, decode.dynamic) {
     Ok(object) -> {
       use code <- result.try(fields.string(object, "code"))
