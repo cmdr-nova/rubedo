@@ -47,10 +47,6 @@
 %% hibernate continuations
 -export([loop/1, relay_loop/3]).
 -export([start_spare/1, stop_spare/1, spare_current/1, live_work/1, bloated/1, discover/2]).
-%% pure, for test/harness/kernel_wedge_test.gleam
--export([classify/4, cpu_ms/1]).
-%% pure, for test/harness/cell_claim_test.gleam
--export([claim_wait/2, late_claim/1]).
 %% for test/harness/kernel_link_test.gleam
 -export([handle_frame/2, host_reply/3]).
 
@@ -687,21 +683,6 @@ job_read(Pid, Id, Offset, Limit) ->
 open_claims(Pid) -> call(Pid, open_claims).
 cell_claim(Pid, Id) -> ask(Pid, <<"cell_claim">>, #{cell => Id}, claims).
 
-%% How long a claim asked at Now may wait: what is left before ClaimsBy.
-claim_wait(ClaimsBy, Now) when ClaimsBy > Now -> {ok, ClaimsBy - Now};
-claim_wait(_, _) -> expired.
-
-%% The result a claim answered too late carries, when the cell had ended: a
-%% backgrounded one is journaled by the kernel's own cells.finish later.
-late_claim(#{
-    <<"type">> := <<"cell_claim">>, <<"done">> := #{<<"id">> := Id, <<"status">> := Status} = Done
-}) when
-    Status =/= <<"backgrounded">>
-->
-    {finish, Id, Done};
-late_claim(_) ->
-    none.
-
 ask(Pid, Kind, Fields) -> ask(Pid, Kind, Fields, ?ASK_TIMEOUT).
 
 ask(Pid, Kind, Fields, Timeout) ->
@@ -927,9 +908,13 @@ loop(S0) ->
             From ! {Ref, nil},
             loop(S#{claims_by => erlang:monotonic_time(millisecond) + ?CLAIM_TIMEOUT});
         {call, From, Ref, {ask, Kind, Fields, claims}} ->
-            case claim_wait(maps:get(claims_by, S, 0), erlang:monotonic_time(millisecond)) of
+            case
+                'albedo@harness@kernel@recovery':claim_wait(
+                    maps:get(claims_by, S, 0), erlang:monotonic_time(millisecond)
+                )
+            of
                 {ok, Left} -> self() ! {call, From, Ref, {ask, Kind, Fields, Left}};
-                expired -> From ! {Ref, {error, <<"the recovery's claim deadline passed">>}}
+                {error, nil} -> From ! {Ref, {error, <<"the recovery's claim deadline passed">>}}
             end,
             loop(S);
         {call, From, Ref, {ask, Kind, Fields, Timeout}} ->
@@ -1236,73 +1221,18 @@ no_hello(S = #{port := Port}) ->
 %% there is not gone: macOS refuses a connect once a kernel that stopped
 %% accepting has a full backlog, which Linux does not refuse.
 gone(#{remote := none, target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
-    'albedo@harness@kernel@recovery':confirmed_gone(local, process_state(Pid) =/= gone);
+    'albedo@harness@kernel@recovery':confirmed_gone(
+        local, 'albedo@harness@kernel@process_probe':exists(Pid)
+    );
 gone(_) ->
     true.
 
 %% What the recorded process is doing: gone, stopped (stopped or a zombie),
 %% or busy (anything else, including a state that could not be read).
 held_up(#{target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
-    case process_state(Pid) of
-        gone -> gone;
-        State when State =:= $T; State =:= $t; State =:= $Z -> stopped;
-        _ -> busy
-    end;
+    'albedo@harness@kernel@process_probe':reachability(Pid);
 held_up(_) ->
     busy.
-
-%% The process state letter, from /proc on Linux and ps elsewhere.
-process_state(Pid) ->
-    case file:read_file("/proc/" ++ integer_to_list(Pid) ++ "/stat") of
-        {ok, Stat} ->
-            %% The command name in parentheses may itself hold spaces or ")".
-            [_, After] = string:split(Stat, <<")">>, trailing),
-            case string:trim(After, leading) of
-                <<State, _/binary>> -> State;
-                _ -> unknown
-            end;
-        {error, enoent} ->
-            case filelib:is_dir("/proc/self") of
-                true -> gone;
-                false -> ps_state(Pid)
-            end;
-        {error, _} ->
-            unknown
-    end.
-
-ps_state(Pid) ->
-    case ps(["-o", "state=", "-p", integer_to_list(Pid)]) of
-        {ok, Output} ->
-            case string:trim(Output) of
-                <<State, _/binary>> -> State;
-                _ -> unknown
-            end;
-        Other ->
-            Other
-    end.
-
-%% ps's output for these arguments; gone when it lists no such process.
-ps(Args) ->
-    try
-        open_port(
-            {spawn_executable, "/bin/ps"},
-            [binary, exit_status, hide, stderr_to_stdout, {args, Args}]
-        )
-    of
-        Port -> ps_answer(Port, <<>>)
-    catch
-        _:_ -> unknown
-    end.
-
-ps_answer(Port, Output) ->
-    receive
-        {Port, {data, Data}} -> ps_answer(Port, <<Output/binary, Data/binary>>);
-        {Port, {exit_status, 0}} -> {ok, Output};
-        {Port, {exit_status, _}} -> gone
-    after ?HELPER_WAIT ->
-        close_port(Port),
-        unknown
-    end.
 
 %% A local kernel greets at once; one that does not is looked at again after
 %% the longest backoff. A remote attach waits on ssh.
@@ -1526,8 +1456,8 @@ handle_frame(#{<<"type">> := Kind, <<"id">> := Rid} = Message, S) when
         %% Answered after its deadline. The turn took the stand-in, so a
         %% result the claim carries goes to the journal, as an unclaimed done would.
         error ->
-            case late_claim(Message) of
-                {finish, Id, Done} ->
+            case 'albedo@harness@kernel@recovery':late_claim(Message) of
+                {some, {Id, Done}} ->
                     Host = maps:get(host, S),
                     spawn(fun() ->
                         host_call(Host, <<"cells.finish">>, #{<<"id">> => Id, <<"outcome">> => Done})
@@ -1985,37 +1915,19 @@ probe_missed(S = #{probe_misses := Misses0}) ->
     Misses = Misses0 + 1,
     Now = erlang:monotonic_time(millisecond),
     Sample = sample(S),
-    %% CPU time is compared across the window from the first miss.
-    First =
-        case {maps:get(probe_cpu, S), Sample} of
-            {none, {_, Cpu}} when is_integer(Cpu) -> {Now, Cpu};
-            {Kept, _} -> Kept
-        end,
+    First = 'albedo@harness@kernel@wedge':window(maps:get(probe_cpu, S), Sample, Now),
     S1 = S#{probe_misses => Misses, probe_cpu => First},
     case Misses >= ?PROBE_MISSES of
-        true -> judged(classify(maps:get(remote, S1) =/= none, Sample, First, Now), S1);
-        false -> S1
+        true ->
+            judged(
+                'albedo@harness@kernel@wedge':classify(
+                    maps:get(remote, S1) =/= none, Sample, First, Now
+                ),
+                S1
+            );
+        false ->
+            S1
     end.
-
-%% Why a kernel is not answering, from what its process is doing. A remote
-%% process cannot be looked at from here. Asleep: holding the interpreter
-%% without using the CPU (a C call that blocks with the GIL held), so nothing
-%% will come out of it. Spinning: native code computing with the GIL held (a
-%% C loop, catastrophic regex backtracking, a huge sort), which may finish,
-%% so only its deadline ends it.
-classify(true, _, _, _) ->
-    unresponsive;
-classify(_, gone, _, _) ->
-    gone;
-classify(_, {stopped, _}, _, _) ->
-    stopped;
-classify(_, {live, Cpu}, {Since, Cpu0}, Now) when is_integer(Cpu), is_integer(Cpu0), Now > Since ->
-    case (Cpu - Cpu0) * ?ASLEEP_CPU_DIVISOR < Now - Since of
-        true -> asleep;
-        false -> spinning
-    end;
-classify(_, _, _, _) ->
-    unresponsive.
 
 %% A verdict informs; a deadline ends. Native code holding the interpreter
 %% may still return (a C call that blocks for a while holds the GIL just as
@@ -2041,36 +1953,26 @@ judged(Verdict, S0) ->
                 S0
         end,
     S1 = S#{unresponsive => Verdict},
-    Idle =
-        (Verdict =:= asleep orelse Verdict =:= stopped) andalso unbounded(S1) andalso
-            silent_ms(S1) >= albedo_clock:delay(idle_limit_ms()),
-    case Idle of
+    case 'albedo@harness@kernel@wedge':idle(Verdict, unbounded(S1), silent_ms(S1)) of
         true -> wedged({idle, Verdict}, S1);
         false -> synthesize_background(Verdict, S1)
     end.
 
 unbounded(S) -> maps:get(active, S) =:= none andalso map_size(maps:get(running, S)) =:= 0.
 
-silent_ms(#{probe_cpu := {Since, _}}) -> erlang:monotonic_time(millisecond) - Since;
-silent_ms(_) -> 0.
-
-%% ALBEDO_IDLE_SECONDS as server.gleam reads it: 10 minutes, clamped to a week.
-idle_limit_ms() ->
-    Seconds =
-        case string:to_integer(os:getenv("ALBEDO_IDLE_SECONDS", "")) of
-            {Value, []} -> min(max(Value, 1), 604800);
-            _ -> 600
-        end,
-    Seconds * 1000.
+silent_ms(#{probe_cpu := Window}) ->
+    'albedo@harness@kernel@wedge':silent_ms(Window, erlang:monotonic_time(millisecond)).
 
 synthesize_background(Verdict, S = #{active := {From, Ref, Timer, Caller, Id}, started := Started}) ->
     Now = erlang:monotonic_time(millisecond),
-    Threshold = background_threshold(),
+    Threshold = 'albedo@harness@kernel@wedge':background_threshold_ms(),
     case maps:get(Id, Started, none) of
         {Timeout, At, _, _, _, _} = Entry when Now - At >= Threshold ->
             erlang:cancel_timer(Timer),
             demonitor(Caller, [flush]),
-            Note = unresponsive_note(Verdict, Id, Timeout, S),
+            Note = 'albedo@harness@kernel@wedge':unresponsive_note(
+                Verdict, Id, Timeout, silent_ms(S)
+            ),
             From ! {Ref, {ok, done_json(Id, <<"backgrounded">>, (Now - At) / 1000, Note)}},
             backgrounded(Id, Entry, true, S#{active => none});
         _ ->
@@ -2078,21 +1980,6 @@ synthesize_background(Verdict, S = #{active := {From, Ref, Timer, Caller, Id}, s
     end;
 synthesize_background(_, S) ->
     S.
-
-%% The kernel's own threshold (albedo_cells.BACKGROUND_SECONDS), in ms.
-background_threshold() ->
-    Raw = os:getenv("ALBEDO_CELL_BACKGROUND_SECONDS", ""),
-    Seconds =
-        case string:to_float(Raw) of
-            {F, []} ->
-                F;
-            _ ->
-                case string:to_integer(Raw) of
-                    {I, []} -> I;
-                    _ -> 60
-                end
-        end,
-    round(max(0.01, Seconds) * 1000).
 
 %% End a kernel past what bounded it: say so to whoever waits, journal the
 %% cells backgrounded here and wake the session for them, and end it with
@@ -2221,143 +2108,40 @@ done_map(Id, Status, Ran, Note) ->
 
 done_json(Id, Status, Ran, Note) -> iolist_to_binary(json:encode(done_map(Id, Status, Ran, Note))).
 
-probe_detail(S = #{probe_misses := Misses, probe_cpu := Cpu}) ->
-    Now = erlang:monotonic_time(millisecond),
+probe_detail(S = #{probe_misses := Misses, probe_cpu := Window}) ->
     #{
         misses => Misses,
-        silent_ms =>
-            case Cpu of
-                {Since, _} -> Now - Since;
-                none -> 0
-            end,
+        silent_ms => silent_ms(S),
         cpu_ms =>
-            case {Cpu, sample(S)} of
-                {{_, Cpu0}, {_, Cpu1}} when is_integer(Cpu1) -> Cpu1 - Cpu0;
-                _ -> unknown
+            case 'albedo@harness@kernel@wedge':cpu_used(Window, sample(S)) of
+                {some, Used} -> Used;
+                none -> unknown
             end,
         cells => maps:get(cells, S, 0),
         running => maps:keys(maps:get(running, S))
     }.
 
-silent_seconds(S) ->
-    #{silent_ms := Ms} = probe_detail(S),
-    integer_to_binary(max(1, Ms div 1000)).
-
-replaced() ->
-    <<" albedo ended the kernel and its jobs. the next cell starts a fresh kernel and restores the variables last saved to disk; check side effects before rerunning anything.]">>.
-
 wedged_note({idle, Verdict}, S) ->
-    <<"[the python kernel had not answered for ", (silent_seconds(S))/binary,
-        " s with nothing bounding it: ", (holding(Verdict))/binary, ".", (replaced())/binary>>;
+    'albedo@harness@kernel@wedge':idle_note(Verdict, silent_ms(S));
 wedged_note({deadline, Id}, S) ->
     Timeout =
         case {maps:get(running, S), maps:get(started, S)} of
-            {#{Id := #{timeout := Ms}}, _} -> integer_to_binary(Ms div 1000);
-            {_, #{Id := {Ms, _, _, _, _, _}}} -> integer_to_binary(Ms div 1000);
-            _ -> <<"its">>
+            {#{Id := #{timeout := Ms}}, _} -> {some, Ms};
+            {_, #{Id := {Ms, _, _, _, _, _}}} -> {some, Ms};
+            _ -> none
         end,
-    Why =
+    Verdict =
         case maps:get(unresponsive, S) of
-            false -> <<"an interrupt caught and ignored">>;
-            Verdict -> holding(Verdict)
+            false -> none;
+            Judged -> {some, Judged}
         end,
-    <<"[cell ", Id/binary, " ran past its deadline of ", Timeout/binary,
-        " s and did not stop when interrupted (", Why/binary, ").", (replaced())/binary>>.
+    'albedo@harness@kernel@wedge':deadline_note(Id, Timeout, Verdict).
 
-holding(asleep) ->
-    <<"native code was holding the interpreter while blocked, using no CPU (a C call waiting with the GIL held)">>;
-holding(stopped) ->
-    <<"the process was stopped (SIGSTOP, or a zombie)">>;
-holding(spinning) ->
-    <<"native code was holding the interpreter at full CPU (a C extension loop, catastrophic regex backtracking, a huge sort)">>;
-holding(_) ->
-    <<"native code was holding the interpreter">>.
-
-unresponsive_note(Verdict, Id, Timeout, S) ->
-    Doing =
-        case Verdict of
-            asleep ->
-                <<"using no CPU: native code is holding the interpreter while blocked (a C call waiting with the GIL held)">>;
-            _ ->
-                <<"native code is holding the interpreter (a C extension loop, catastrophic regex backtracking, a huge sort)">>
-        end,
-    <<"[cell ", Id/binary, " is still running, but the kernel has not answered for ",
-        (silent_seconds(S))/binary, " s, ", Doing/binary,
-        ", so it cannot report output, be interrupted, or "
-        "send its own background notice. it ends at its deadline (",
-        (integer_to_binary(Timeout div 1000))/binary,
-        " s), when albedo ends and replaces the kernel if it still has not answered; the user can "
-        "/kernel restart it sooner. give the user a short status report and end your turn; the session "
-        "wakes when the cell ends.]">>.
-
-%% {live | stopped, CpuMs | unknown} for a local kernel's process, `gone`, or
-%% `unknown`. From /proc on Linux, ps elsewhere.
+%% A local kernel's process, from /proc on Linux and ps elsewhere.
 sample(#{remote := none, target := #{pid := Pid}}) when is_integer(Pid), Pid > 1 ->
-    case file:read_file("/proc/" ++ integer_to_list(Pid) ++ "/stat") of
-        {ok, Stat} ->
-            stat_sample(Stat);
-        {error, enoent} ->
-            case filelib:is_dir("/proc/self") of
-                true -> gone;
-                false -> ps_sample(Pid)
-            end;
-        {error, _} ->
-            unknown
-    end;
+    'albedo@harness@kernel@process_probe':sample(Pid);
 sample(_) ->
-    unknown.
-
-%% After the command name: the state, then utime and stime (fields 14 and 15
-%% of the line) in clock ticks, 100 a second on every Linux that matters.
-stat_sample(Stat) ->
-    [_, After] = string:split(Stat, <<")">>, trailing),
-    case binary:split(string:trim(After, leading), <<" ">>, [global, trim_all]) of
-        [<<State, _/binary>> | Rest] when length(Rest) >= 12 ->
-            case {string:to_integer(lists:nth(11, Rest)), string:to_integer(lists:nth(12, Rest))} of
-                {{User, <<>>}, {System, <<>>}} -> {stated(State), (User + System) * 10};
-                _ -> {stated(State), unknown}
-            end;
-        _ ->
-            unknown
-    end.
-
-ps_sample(Pid) ->
-    case ps(["-o", "state=,time=", "-p", integer_to_list(Pid)]) of
-        {ok, Output} ->
-            case binary:split(string:trim(Output), <<" ">>, [global, trim_all]) of
-                [<<State, _/binary>>, Time | _] -> {stated(State), cpu_ms(Time)};
-                _ -> unknown
-            end;
-        Other ->
-            Other
-    end.
-
-stated(State) when State =:= $T; State =:= $t; State =:= $Z -> stopped;
-stated(_) -> live.
-
-%% ps's cumulative CPU time, [[hours:]minutes:]seconds[.hundredths], in ms.
-cpu_ms(Time) ->
-    try
-        Seconds = lists:foldl(
-            fun(Part, Acc) ->
-                Acc * 60 +
-                    case string:to_float(Part) of
-                        {F, <<>>} ->
-                            F;
-                        _ ->
-                            case string:to_integer(Part) of
-                                {I, <<>>} -> I;
-                                _ -> throw(invalid)
-                            end
-                    end
-            end,
-            0,
-            binary:split(Time, <<":">>, [global])
-        ),
-        round(Seconds * 1000)
-    catch
-        throw:invalid -> unknown
-    end.
+    unsampled.
 
 remove_stop_caller(Caller, S) ->
     Stopping = maps:get(stopping, S, #{}),

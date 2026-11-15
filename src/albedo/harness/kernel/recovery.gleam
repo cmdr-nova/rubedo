@@ -1,8 +1,12 @@
-//// Attachment policy only. The native driver owns connection identities,
-//// timers, protocol state and all effects. Times here are monotonic milliseconds.
+//// Attachment and recovery policy only. The native driver owns connection
+//// identities, timers, protocol state and all effects. Times here are
+//// monotonic milliseconds.
 
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/int
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 pub type Place {
   Local
@@ -111,4 +115,31 @@ pub fn accepts_timer(timer: ReattachTimer(identity), fired: identity) -> Bool {
     ReattachTimer(Some(armed), False) -> armed == fired
     _ -> False
   }
+}
+
+/// How long a cell claim asked at `now` may still wait: what is left before
+/// `claims_by`, the deadline the last `open_claims` set. A turn's opening
+/// waits on the claims for the calls a crash cut off, so they share it.
+pub fn claim_wait(claims_by: Int, now: Int) -> Result(Int, Nil) {
+  case claims_by > now {
+    True -> Ok(claims_by - now)
+    False -> Error(Nil)
+  }
+}
+
+/// The cell id and done frame a claim answered too late carries, when the
+/// cell had ended. A backgrounded cell is journaled by the kernel's own
+/// `cells.finish` later, so it carries nothing here.
+pub fn late_claim(frame: Dynamic) -> Option(#(String, Dynamic)) {
+  let claim = {
+    use kind <- decode.field("type", decode.string)
+    use done <- decode.field("done", decode.dynamic)
+    use id <- decode.subfield(["done", "id"], decode.string)
+    use status <- decode.subfield(["done", "status"], decode.dynamic)
+    case kind == "cell_claim" && status != dynamic.string("backgrounded") {
+      True -> decode.success(Some(#(id, done)))
+      False -> decode.success(None)
+    }
+  }
+  decode.run(frame, claim) |> result.unwrap(None)
 }
