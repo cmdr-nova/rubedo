@@ -15,7 +15,10 @@ names_the_process_with_a_large_heap_test() ->
         long_schedule => 3600000,
         busy_port => false,
         max_lines => 1000000,
-        report => fun(Line) -> Parent ! {stall, unicode:characters_to_list(Line)}, nil end
+        report => fun(Line) ->
+            Parent ! {stall, unicode:characters_to_list(Line)},
+            nil
+        end
     }),
     try
         spawn(fun() ->
@@ -40,7 +43,10 @@ a_burst_is_limited_to_the_window_budget_test() ->
     Monitor = start(#{
         large_heap => 10000,
         window_ms => 1000,
-        report => fun(Line) -> Parent ! {Ref, unicode:characters_to_list(Line)}, nil end
+        report => fun(Line) ->
+            Parent ! {Ref, unicode:characters_to_list(Line)},
+            nil
+        end
     }),
     try
         [

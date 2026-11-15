@@ -70,9 +70,9 @@ Successful state-file deletion also removes its jobs sidecar.
 Long pastes and uploaded chat files live under `$ALBEDO_HOME/pastes/<session>/`.
 [`maintenance.prune_pastes`](../src/albedo/daemon/maintenance.gleam) runs during
 the same expiry sweep and uses the same `ALBEDO_STATE_EXPIRY_SECONDS` retention.
-[`pastes.prune`](../src/albedo/daemon/pastes.gleam) deletes each
-regular file whose modification time is older than the retention, then removes
-empty session folders.
+[`pastes.prune`](../src/albedo/daemon/pastes.gleam) deletes each regular file
+whose modification time is older than the retention, then removes empty session
+folders.
 
 This policy uses file age, not session activity. An active conversation does not
 keep an old upload. A transcript can still name a file that has been deleted, so

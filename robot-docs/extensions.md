@@ -272,16 +272,15 @@ handler registries in `albedo_registry` tables through
 [`keyed`](../src/albedo/daemon/keyed.gleam), such as the coordinator in
 [`session_control`](../src/albedo/daemon/session_control.gleam) and the state
 closures in [`command_state`](../src/albedo/daemon/command_state.gleam).
-Extensions reach
-them only through capabilities in their context, such as `control` and
-`session_state`. Do not let the SDK or an extension find a process, handler, or
-callback that carries daemon or extension behavior through a process-wide
-registration, such as a registered name, a registry key, a persistent term, or a
-named table. Pass a capability or opaque handle in a context instead. Caches,
-single-flight claims, subscriptions, and locks may stay process-wide, because
-they hand out no behavior. The same rule covers a process an extension starts
-itself. Create its handle in the `StartupPlugin` callback and return the
-`extension.Started` contributions that use it, as described in
+Extensions reach them only through capabilities in their context, such as
+`control` and `session_state`. Do not let the SDK or an extension find a
+process, handler, or callback that carries daemon or extension behavior through
+a process-wide registration, such as a registered name, a registry key, a
+persistent term, or a named table. Pass a capability or opaque handle in a
+context instead. Caches, single-flight claims, subscriptions, and locks may stay
+process-wide, because they hand out no behavior. The same rule covers a process
+an extension starts itself. Create its handle in the `StartupPlugin` callback
+and return the `extension.Started` contributions that use it, as described in
 [startup plugins](plugins.md#daemon-contributions).
 
 The first four rules do not restrict SDK implementation imports or JavaScript
