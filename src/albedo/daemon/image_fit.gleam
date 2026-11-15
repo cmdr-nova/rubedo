@@ -15,18 +15,13 @@
 import albedo/harness/sdk/image
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/note
+import albedo/harness/sdk/renderer
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/int
 import gleam/list
 import gleam/option
 import gleam/result
-
-@external(erlang, "albedo_render", "fit")
-fn render_fit(
-  data: String,
-  edge: Int,
-) -> Result(#(String, String, Int, Int, Int), String)
 
 /// A fit for every distinct image in `inputs` over `limits`, oldest first.
 pub fn needed(
@@ -51,7 +46,7 @@ pub fn needed(
           )),
         )
         use image <- result.map(
-          render_fit(data, limits.max_edge)
+          renderer.fit(data, limits.max_edge)
           |> result.try(fn(fitted) {
             let #(mime, data, width, height, bytes) = fitted
             image.validate(mime, data, width, height, bytes)

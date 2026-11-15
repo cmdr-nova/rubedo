@@ -1,14 +1,23 @@
 //// The optional `albedo-render` binary built from `native/render`. It runs
 //// as a subprocess, so a crash is an error, never a daemon loss. Give each
 //// render its own scratch directory with `in_scratch`, so concurrent renders
-//// cannot collide.
+//// cannot collide. Snapcompact renders frames through it, and requests fit
+//// oversized images with `fit`.
 
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/subprocess
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
-import gleam/erlang/atom
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
+import gleam/int
+import gleam/list
 import gleam/result
+import gleam/string
+
+/// How long the renderer may run before its port is closed.
+const timeout_ms = 30_000
 
 /// One line of the renderer's report.
 pub type Line {
@@ -23,29 +32,99 @@ pub type Line {
 /// The renderer's stdout with stderr merged in, after it exits with status 0.
 /// The error says why it could not run, quotes its output when it failed,
 /// or reports that it timed out after 30 seconds.
-@external(erlang, "albedo_render", "run")
-pub fn run(args: List(String)) -> Result(BitArray, String)
+pub fn run(args: List(String)) -> Result(BitArray, String) {
+  case executable() {
+    Ok(path) -> run_port(path, args, timeout_ms)
+    Error(Nil) ->
+      Error("albedo-render is not built; run native/render/install.sh")
+  }
+}
+
+/// The built binary under priv, else `albedo-render` on PATH.
+fn executable() -> Result(String, Nil) {
+  let built = case priv.directory() {
+    Ok(directory) -> join(directory, "bin/albedo-render")
+    Error(Nil) -> ""
+  }
+  case is_file(built) {
+    True -> Ok(built)
+    False -> subprocess.on_path("albedo-render")
+  }
+}
 
 /// Reads one line of the renderer's report, without its newline.
 pub fn parse_line(line: BitArray) -> Line {
-  let parsed = parse_image_line(line)
-  let image = {
-    use tag <- decode.field(0, atom.decoder())
-    use path <- decode.field(1, decode.string)
-    use width <- decode.field(2, decode.int)
-    use height <- decode.field(3, decode.int)
-    case atom.to_string(tag) {
-      "ok" -> decode.success(Image(path:, width:, height:))
-      _ -> decode.failure(Unparseable, "image line")
-    }
-  }
-  case decode.run(parsed, image) {
-    Ok(image) -> image
-    Error(_) ->
-      case parsed == atom.to_dynamic(atom.create("skip")) {
-        True -> Blank
-        False -> Unparseable
+  case bit_array.to_string(line) {
+    Ok("") -> Blank
+    Ok("image " <> rest) ->
+      case list.reverse(string.split(rest, " ")) {
+        [dimensions, ..reversed_path] if reversed_path != [] ->
+          case string.split_once(dimensions, "x") {
+            Ok(#(width, height)) ->
+              case int.parse(width), int.parse(height) {
+                Ok(width), Ok(height) if width > 0 && height > 0 ->
+                  Image(
+                    path: string.join(list.reverse(reversed_path), " "),
+                    width:,
+                    height:,
+                  )
+                _, _ -> Unparseable
+              }
+            Error(Nil) -> Unparseable
+          }
+        _ -> Unparseable
       }
+    _ -> Unparseable
+  }
+}
+
+/// `data`, an image in base64, scaled so neither edge passes `edge`, as its
+/// MIME type, canonical base64, width, height, and decoded size.
+pub fn fit(
+  data: String,
+  edge: Int,
+) -> Result(#(String, String, Int, Int, Int), String) {
+  let crashed = "the image could not be fitted"
+  use scratch <- in_scratch("albedo-fit-", crashed)
+  let input = join(scratch, "in")
+  use bytes <- result.try(
+    bit_array.base64_decode(data) |> result.replace_error(crashed),
+  )
+  use Nil <- result.try(case write_bytes(input, bytes) == ok() {
+    True -> Ok(Nil)
+    False -> Error(crashed)
+  })
+  use output <- result.try(
+    run(["--fit", int.to_string(edge), input, "--out", scratch]),
+  )
+  case parse_line(first_line(output)) {
+    Image(path:, width:, height:) ->
+      case read_file(path) {
+        Ok(image) ->
+          Ok(#(
+            mime(path),
+            bit_array.base64_encode(image, True),
+            width,
+            height,
+            bit_array.byte_size(image),
+          ))
+        Error(_) -> Error(crashed)
+      }
+    _ -> Error("unparseable renderer output")
+  }
+}
+
+fn first_line(output: BitArray) -> BitArray {
+  case binary_split(output, <<"\n">>) {
+    [first, ..] -> first
+    [] -> output
+  }
+}
+
+fn mime(path: String) -> String {
+  case extension(path) {
+    ".jpg" -> "image/jpeg"
+    _ -> "image/png"
   }
 }
 
@@ -58,10 +137,10 @@ pub fn in_scratch(
   crashed: String,
   render: fn(String) -> Result(a, String),
 ) -> Result(a, String) {
-  let directory = scratch(charlist.from_string(prefix)) |> charlist.to_string
+  let directory = scratch(prefix)
   let outcome =
     protect.attempt(fn() {
-      case make_dir(directory) == atom.to_dynamic(atom.create("ok")) {
+      case make_dir(directory) == ok() {
         True -> render(directory)
         False -> Error(crashed)
       }
@@ -72,9 +151,24 @@ pub fn in_scratch(
   outcome
 }
 
+/// A unique path under `TMPDIR`, or `/tmp` when it is unset.
+fn scratch(prefix: String) -> String {
+  let temporary = case
+    os_getenv(charlist.from_string("TMPDIR"))
+    == atom.to_dynamic(atom.create("false"))
+  {
+    True -> "/tmp"
+    False -> characters_to_binary(os_getenv(charlist.from_string("TMPDIR")))
+  }
+  join(
+    temporary,
+    prefix <> int.to_string(unique_integer([atom.create("positive")])),
+  )
+}
+
 /// Makes the directory at `path`. Its parent must exist.
 pub fn make_directory(path: String) -> Result(Nil, Nil) {
-  case make_dir(path) == atom.to_dynamic(atom.create("ok")) {
+  case make_dir(path) == ok() {
     True -> Ok(Nil)
     False -> Error(Nil)
   }
@@ -87,11 +181,39 @@ pub fn write_input(path: String, text: String) -> Nil {
   Nil
 }
 
-@external(erlang, "albedo_render", "parse_image_line")
-fn parse_image_line(line: BitArray) -> Dynamic
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
 
-@external(erlang, "albedo_render", "scratch")
-fn scratch(prefix: Charlist) -> Charlist
+/// The port that runs the binary, which stays Erlang: Gleam has no port
+/// library.
+@external(erlang, "albedo_render", "run")
+fn run_port(
+  executable: String,
+  args: List(String),
+  timeout_ms: Int,
+) -> Result(BitArray, String)
+
+@external(erlang, "filename", "join")
+fn join(directory: String, name: String) -> String
+
+@external(erlang, "filename", "extension")
+fn extension(path: String) -> String
+
+@external(erlang, "filelib", "is_file")
+fn is_file(path: String) -> Bool
+
+@external(erlang, "binary", "split")
+fn binary_split(subject: BitArray, pattern: BitArray) -> List(BitArray)
+
+@external(erlang, "os", "getenv")
+fn os_getenv(name: Charlist) -> Dynamic
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(characters: Dynamic) -> String
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer(options: List(Atom)) -> Int
 
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
@@ -101,3 +223,9 @@ fn del_dir_r(path: String) -> Dynamic
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, text: String) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_bytes(path: String, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Dynamic)
