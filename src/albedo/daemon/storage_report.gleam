@@ -5,6 +5,7 @@ import albedo/clock
 import albedo/daemon/disk
 import albedo/harness/kernel/cell_storage
 import albedo/harness/sdk/store
+import albedo/text_scalars
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
@@ -176,7 +177,10 @@ fn eligible(kind: StorageKind, name: String, known: set.Set(String)) -> Bool {
   case kind {
     Kernel ->
       string.ends_with(name, ".state")
-      && !set.contains(known, string.drop_end(name, 6))
+      && !set.contains(
+        known,
+        text_scalars.take(name, text_scalars.length(name) - 6),
+      )
     Backup ->
       string.starts_with(name, "albedo-before-image-store-")
       && string.ends_with(name, ".sqlite")

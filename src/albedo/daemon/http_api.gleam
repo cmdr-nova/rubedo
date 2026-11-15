@@ -12,6 +12,7 @@ import albedo/harness/context_limits
 import albedo/harness/location
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -215,7 +216,7 @@ fn trailers(
 /// replaced, a single final newline is allowed.
 fn is_token(name: String) -> Bool {
   let name = case string.ends_with(name, "\n") {
-    True -> string.drop_end(name, 1)
+    True -> text_scalars.take(name, text_scalars.length(name) - 1)
     False -> name
   }
   name != "" && all_bytes(<<name:utf8>>, is_token_byte)
