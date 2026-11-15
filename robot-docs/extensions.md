@@ -414,7 +414,7 @@ and each extension that calls it declares a `FeaturePlugin`.
 
 ### Storage baseline
 
-Rolling and LCM declare their tables. The other extensions do not yet. A
+Some extensions do not yet declare their tables or use their handle. A
 shrink-only [baseline](../tools/lint/src/albedo_lint/storage_baseline.gleam)
 lists the modules that import `sdk/store` and the undeclared tables each module
 names. Remove a module's entry when its finding is gone, because the rules also

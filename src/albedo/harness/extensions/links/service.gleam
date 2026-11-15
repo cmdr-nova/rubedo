@@ -6,6 +6,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
+import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
@@ -60,7 +61,7 @@ pub fn dispatch(
     |> result.try(workspace),
   )
   use group <- result.try(
-    ledger.read(daemon.ledger, own) |> result.map_error(failure),
+    ledger.read(daemon.storage, own) |> result.map_error(failure),
   )
   case req.method, path {
     Get, ["groups"] -> {
@@ -81,7 +82,7 @@ pub fn dispatch(
           })
       })
       use group <- result.try(
-        ledger.page(daemon.ledger, own, group.revision, offset, limit)
+        ledger.page(daemon.storage, own, group.revision, offset, limit)
         |> result.map_error(failure),
       )
       let members =
@@ -170,7 +171,7 @@ pub fn dispatch(
         |> result.map_error(fn(failure) { api.invalid(failure.detail) }),
       )
       use changed <- result.try(
-        ledger.merge(daemon.ledger, own, ledger.etag(group), other, fields.1)
+        ledger.merge(daemon.storage, own, ledger.etag(group), other, fields.1)
         |> result.map_error(failure),
       )
       let notifications =
@@ -187,7 +188,7 @@ pub fn dispatch(
         |> result.try(workspace),
       )
       use changed <- result.try(
-        ledger.unlink(daemon.ledger, own, ledger.etag(group), member)
+        ledger.unlink(daemon.storage, own, ledger.etag(group), member)
         |> result.map_error(failure),
       )
       let rest = list.filter(changed.0.members, fn(value) { value != member })
@@ -292,7 +293,7 @@ fn change(
     list.fold(targets, #([], 0), fn(state, target) {
       let outcome =
         daemon.inbox.post(
-          daemon.ledger,
+          storage.ledger(daemon.storage),
           input.note(
             target.0,
             "links",

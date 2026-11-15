@@ -14,6 +14,7 @@ import albedo/harness/links
 import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/service as http_service
+import albedo/harness/sdk/storage
 import gleam/list
 import gleam/string
 
@@ -58,17 +59,20 @@ pub fn extension() -> extension.Extension {
         ),
       ]),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.ManagedPlugin(fn(storage, _, workspace) {
+      extension.ScopedManagedPlugin(fn(handle, _, workspace) {
         Ok(
           extension.Managed(
             ..extension.empty(),
-            context: context(links.explicit_group(storage, workspace)),
+            context: context(links.explicit_group(
+              storage.ledger(handle),
+              workspace,
+            )),
           ),
         )
       }),
     ],
-    extension.ledger_initialise(ledger.initialise),
-    tables: [],
+    extension.storage_initialise(ledger.initialise),
+    tables: ledger.tables,
   )
 }
 

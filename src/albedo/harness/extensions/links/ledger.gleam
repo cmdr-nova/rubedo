@@ -3,7 +3,7 @@
 
 import albedo/harness/links
 import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -21,10 +21,14 @@ pub type Group {
   )
 }
 
-pub fn initialise(storage: store.Store) -> Result(Nil, String) {
-  store.query(storage, fn(db) {
+/// The tables links keeps: the groups `albedo/harness/links` creates and
+/// reads, and the revisions that version them.
+pub const tables = ["workspace_links", "link_revision_clock", "link_revisions"]
+
+pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
+  storage.query(handle, fn(db) {
     use _ <- result.try(links.apply(db))
-    store.exec(
+    storage.exec(
       db,
       "CREATE TABLE IF NOT EXISTS link_revision_clock (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL); INSERT OR IGNORE INTO link_revision_clock VALUES(1,1); CREATE TABLE IF NOT EXISTS link_revisions (workspace TEXT PRIMARY KEY, revision INTEGER NOT NULL);
 CREATE TRIGGER IF NOT EXISTS link_revision_insert AFTER INSERT ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=NEW.grp; END;
@@ -38,20 +42,20 @@ fn metadata(
   db: sqlight.Connection,
   workspace: String,
 ) -> Result(Group, String) {
-  use revision <- result.try(store.one(
+  use revision <- result.try(storage.one(
     db,
     "SELECT coalesce((SELECT revision FROM link_revisions WHERE workspace=?),1)",
     [sqlight.text(workspace)],
     decode.field(0, decode.int, decode.success),
     "links revision missing",
   ))
-  use groups <- result.try(store.rows(
+  use groups <- result.try(storage.rows(
     db,
     "SELECT grp FROM workspace_links WHERE workspace=?",
     [sqlight.text(workspace)],
     decode.field(0, decode.int, decode.success),
   ))
-  use total <- result.try(store.one(
+  use total <- result.try(storage.one(
     db,
     "SELECT max(1,(SELECT count(*) FROM workspace_links WHERE grp=(SELECT grp FROM workspace_links WHERE workspace=?)))",
     [sqlight.text(workspace)],
@@ -67,7 +71,7 @@ fn metadata(
 
 fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
   use group <- result.try(metadata(db, workspace))
-  use linked <- result.try(store.rows(
+  use linked <- result.try(storage.rows(
     db,
     "SELECT workspace FROM workspace_links WHERE workspace<>?1 AND grp=(SELECT grp FROM workspace_links WHERE workspace=?1) ORDER BY linked_at,workspace",
     [sqlight.text(workspace)],
@@ -76,19 +80,22 @@ fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
   Ok(Group(..group, members: [workspace, ..linked]))
 }
 
-pub fn read(storage: store.Store, workspace: String) -> Result(Group, String) {
-  store.snapshot(storage, metadata(_, workspace))
+pub fn read(
+  handle: storage.Storage,
+  workspace: String,
+) -> Result(Group, String) {
+  storage.snapshot(handle, metadata(_, workspace))
 }
 
 /// Reads the bounded page and its metadata in one snapshot.
 pub fn page(
-  storage: store.Store,
+  handle: storage.Storage,
   workspace: String,
   revision: Int,
   offset: Int,
   limit: Int,
 ) -> Result(Group, String) {
-  store.snapshot(storage, fn(db) {
+  storage.snapshot(handle, fn(db) {
     use group <- result.try(metadata(db, workspace))
     use _ <- result.try(case group.revision == revision && offset >= 0 {
       True -> Ok(Nil)
@@ -97,7 +104,7 @@ pub fn page(
     use members <- result.try(case group.total {
       1 -> Ok(list.drop([workspace], offset) |> list.take(limit))
       _ ->
-        store.rows(
+        storage.rows(
           db,
           "SELECT workspace FROM workspace_links WHERE grp=(SELECT grp FROM workspace_links WHERE workspace=?1) ORDER BY workspace=?1 DESC,linked_at,workspace LIMIT ?2 OFFSET ?3",
           [sqlight.text(workspace), sqlight.int(limit), sqlight.int(offset)],
@@ -114,14 +121,14 @@ pub fn etag(group: Group) -> String {
 }
 
 pub fn merge(
-  storage: store.Store,
+  handle: storage.Storage,
   workspace: String,
   observed: String,
   other: String,
   other_observed: String,
 ) -> Result(#(Group, Group, Group), String) {
-  store.query(storage, fn(db) {
-    store.transaction(db, fn() {
+  storage.query(handle, fn(db) {
+    storage.transaction(db, fn() {
       use own <- result.try(capture(db, workspace))
       use theirs <- result.try(capture(db, other))
       use _ <- result.try(
@@ -136,7 +143,7 @@ pub fn merge(
           False -> Ok(Nil)
         },
       )
-      use groups <- result.try(store.rows(
+      use groups <- result.try(storage.rows(
         db,
         "SELECT grp FROM workspace_links WHERE workspace IN (?,?) ORDER BY workspace=? DESC",
         [sqlight.text(workspace), sqlight.text(other), sqlight.text(workspace)],
@@ -145,7 +152,7 @@ pub fn merge(
       use target <- result.try(case groups {
         [first, ..] -> Ok(first)
         [] ->
-          store.one(
+          storage.one(
             db,
             "SELECT coalesce(max(grp),0)+1 FROM workspace_links",
             [],
@@ -155,7 +162,7 @@ pub fn merge(
       })
       use _ <- result.try(
         list.try_each(list.drop(groups, 1), fn(old) {
-          store.run(db, "UPDATE workspace_links SET grp=? WHERE grp=?", [
+          storage.run(db, "UPDATE workspace_links SET grp=? WHERE grp=?", [
             sqlight.int(target),
             sqlight.int(old),
           ])
@@ -163,7 +170,7 @@ pub fn merge(
       )
       use _ <- result.try(
         list.try_each([workspace, other], fn(member) {
-          store.run(
+          storage.run(
             db,
             "INSERT INTO workspace_links(workspace,grp) VALUES(?,?) ON CONFLICT(workspace) DO NOTHING",
             [sqlight.text(member), sqlight.int(target)],
@@ -177,13 +184,13 @@ pub fn merge(
 }
 
 pub fn unlink(
-  storage: store.Store,
+  handle: storage.Storage,
   workspace: String,
   observed: String,
   member: String,
 ) -> Result(#(Group, Group), String) {
-  store.query(storage, fn(db) {
-    store.transaction(db, fn() {
+  storage.query(handle, fn(db) {
+    storage.transaction(db, fn() {
       use own <- result.try(capture(db, workspace))
       use _ <- result.try(case etag(own) == observed {
         True -> Ok(Nil)
@@ -198,12 +205,12 @@ pub fn unlink(
         },
       )
       use _ <- result.try(
-        store.run(db, "DELETE FROM workspace_links WHERE workspace=?", [
+        storage.run(db, "DELETE FROM workspace_links WHERE workspace=?", [
           sqlight.text(member),
         ]),
       )
       use _ <- result.try(
-        store.run(
+        storage.run(
           db,
           "DELETE FROM workspace_links WHERE grp IN (SELECT grp FROM workspace_links GROUP BY grp HAVING count(*)<2)",
           [],

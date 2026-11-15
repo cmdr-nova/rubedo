@@ -31,7 +31,9 @@ other members. Linking and unlinking are separate from creating a
 The links extension owns membership changes and session notifications. See its
 [service](../src/albedo/harness/extensions/links/service.gleam) and
 [ledger](../src/albedo/harness/extensions/links/ledger.gleam). Group reads also
-include managed worktrees of each origin, as `links.members` shows.
+include managed worktrees of each origin, as `links.members` shows. The ledger
+declares `workspace_links` with its revision tables, because the extension's
+initialiser creates it through `links.apply` and its ledger writes it.
 
 ## Moving a session
 
