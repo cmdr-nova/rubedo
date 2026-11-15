@@ -1126,7 +1126,29 @@ pub fn gate_preparation(
   )
 }
 
-fn gate_startup(startup: Startup, extension: Extension) -> Startup {
+/// `setup` with its inbox denied unless `extension` declares `Inbox`.
+pub fn gate_setup(setup: Setup, extension: Extension) -> Setup {
+  Setup(..setup, inbox: gated_inbox(extension, setup.inbox))
+}
+
+/// `context` with `intake_url` answering `None` unless `extension` declares
+/// `Intake`.
+pub fn gate_bindings(
+  context: transfer.BindingsContext,
+  extension: Extension,
+) -> transfer.BindingsContext {
+  transfer.BindingsContext(..context, intake_url: {
+    use refusal <- gate(extension, capability.Intake, context.intake_url)
+    fn(_) {
+      let _ = refusal()
+      None
+    }
+  })
+}
+
+/// `startup` with its inbox and `invalidate` denied unless `extension`
+/// declares them.
+pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
   Startup(
     ..startup,
     inbox: gated_inbox(extension, startup.inbox),
@@ -1357,7 +1379,7 @@ fn started(
 ) -> #(List(Extension), List(Quarantined)) {
   sift(installed, fn(_, extension) {
     let setup =
-      Setup(gated_inbox(extension, inbox), storage_of(extension, ledger))
+      gate_setup(Setup(inbox, storage_of(extension, ledger)), extension)
     store.initialise(ledger, fn() {
       use _ <- result.try(settings_declared(extension))
       use _ <- result.try(
@@ -1545,23 +1567,10 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
             ..adapter,
             bindings: fn(context: transfer.BindingsContext) {
               let scope = storage_of(extension, storage.ledger(context.storage))
-              adapter.bindings(
-                transfer.BindingsContext(
-                  ..context,
-                  intake_url: {
-                    use refusal <- gate(
-                      extension,
-                      capability.Intake,
-                      context.intake_url,
-                    )
-                    fn(_) {
-                      let _ = refusal()
-                      None
-                    }
-                  },
-                  storage: scope,
-                ),
-              )
+              adapter.bindings(gate_bindings(
+                transfer.BindingsContext(..context, storage: scope),
+                extension,
+              ))
             },
             disarm: fn(unscoped, binding) {
               adapter.disarm(rescope(extension, unscoped), binding)

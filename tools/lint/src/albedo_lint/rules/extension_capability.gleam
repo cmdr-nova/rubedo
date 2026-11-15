@@ -2,14 +2,18 @@
 //// directory declares it in a `pub const uses` list
 //// (robot-docs/extensions.md, "Extension capabilities"). The host denies an
 //// undeclared capability at run time; this rule finds the read before it
-//// fails. It also flags a declared capability no module in the directory
-//// reads, a name that is not a capability, and a `uses:` argument written
-//// as a non-empty list rather than the declared constant.
+//// fails. A call of an SDK function that grants a capability to a caller
+//// holding only a store counts as a read too. It also flags a declared
+//// capability no module in the directory reads, a name that is not a
+//// capability, and a `uses:` argument that is not the directory's `uses`
+//// constant, or `[]` in a directory without one.
 
 import albedo_lint/capabilities
 import albedo_lint/index.{type Index}
 import glance
 import gleam/list
+import gleam/option.{None}
+import gleam/result
 import gleam/string
 import glinter/rule
 
@@ -42,7 +46,7 @@ fn check(
   let declared = index.uses_by(index, extension)
   let used = index.used_by(index, extension)
   let undeclared =
-    capabilities.reads(module)
+    capabilities.reads(module, index.capabilities)
     |> list.filter(fn(read) { !list.contains(declared, read.capability) })
     |> list.map(fn(read) {
       rule.error(
@@ -65,7 +69,7 @@ fn check(
     |> list.filter_map(fn(entry) {
       let #(capability, location) = entry
       case
-        list.contains(capabilities.names, capability),
+        list.contains(index.capabilities.names, capability),
         list.contains(used, capability)
       {
         False, _ ->
@@ -87,30 +91,59 @@ fn check(
         True, True -> Error(Nil)
       }
     })
-  list.flatten([undeclared, declarations, inline(module, source)])
+  list.flatten([
+    undeclared,
+    declarations,
+    passed(module, source, index.declares_uses(index, extension)),
+  ])
 }
 
-/// `uses:` arguments written as a non-empty list: the lint reads only the
-/// `pub const uses` declaration, so an inline list would escape it.
-fn inline(module: glance.Module, source: String) -> List(rule.RuleError) {
+/// `uses:` arguments other than the directory's declaration: a reference
+/// to its `uses` constant when the directory has one, and `[]` when it has
+/// none. The lint reads only the constant, so anything else could hand the
+/// host a list the lint never checked.
+fn passed(
+  module: glance.Module,
+  source: String,
+  declared: Bool,
+) -> List(rule.RuleError) {
   let schema =
     rule.new(name:)
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, _) {
+    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
       case expression {
         glance.Call(_, _, arguments) ->
           list.filter_map(arguments, fn(argument) {
-            case argument {
-              glance.LabelledField(
-                label: "uses",
-                item: glance.List(location, [_, ..], _),
-                ..,
-              ) ->
+            let found = case argument {
+              glance.ShorthandField(label: "uses", location:) ->
+                Ok(#(True, False, location))
+              glance.LabelledField(label: "uses", item:, ..) ->
+                case item {
+                  glance.Variable(location, "uses") ->
+                    Ok(#(True, False, location))
+                  glance.FieldAccess(location, glance.Variable(..), "uses") ->
+                    Ok(#(True, False, location))
+                  glance.List(location, [], None) ->
+                    Ok(#(False, True, location))
+                  _ -> Ok(#(False, False, span))
+                }
+              _ -> Error(Nil)
+            }
+            use #(constant, empty, location) <- result.try(found)
+            case declared, constant, empty {
+              True, True, _ -> Error(Nil)
+              False, _, True -> Error(Nil)
+              True, _, _ ->
                 Ok(rule.error(
-                  message: "uses is written inline",
-                  details: "Declare the capabilities in a `pub const uses` in the extension's directory and pass that constant.",
+                  message: "uses is not the directory's `uses` constant",
+                  details: "Pass the `pub const uses` the extension's directory declares; extensions in one directory share it.",
                   location:,
                 ))
-              _ -> Error(Nil)
+              False, _, _ ->
+                Ok(rule.error(
+                  message: "uses is not [] in a directory with no `pub const uses`",
+                  details: "Declare the capabilities in a `pub const uses` in the extension's directory and pass that constant, or pass [].",
+                  location:,
+                ))
             }
           })
         _ -> []

@@ -14,6 +14,7 @@ import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/store
+import albedo/transfer
 import gleam/bytes_tree
 import gleam/dynamic
 import gleam/erlang/process
@@ -23,6 +24,7 @@ import gleam/http/response
 import gleam/json
 import gleam/list
 import gleam/option.{None}
+import gleam/string
 import gleeunit/should
 import mist
 import sqlight
@@ -239,3 +241,151 @@ fn live() -> request.Request(mist.Connection) {
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b
+
+@external(erlang, "erlang", "tuple_to_list")
+fn record_values(record: a) -> List(dynamic.Dynamic)
+
+/// The host gate denies exactly the fields `capability.fields` lists for
+/// each context, which the lint rule also reads, so the gate, the table,
+/// and the lint cannot disagree. Each context's field names are listed in
+/// declaration order; a new field fails here until it is classified.
+pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let scope = extension.unscoped(ledger)
+  let every =
+    list.append(capability.fields, capability.functions)
+    |> list.map(fn(entry) { entry.2 })
+    |> list.unique
+  let host_context =
+    host.Context(
+      mail.inbox(),
+      mail.letters(),
+      "s",
+      "/tmp",
+      [coerce(1)],
+      [coerce(2)],
+      [coerce(3)],
+      [follower()],
+      fn(_) { Nil },
+      fn(_, _, _) { Error("shell") },
+      fn(_, _, _) { Error("mail") },
+      fn(_, _, _) { Ok(None) },
+      fn(_, _) { Ok(None) },
+      command.Context(fn(_) { Ok(json.null()) }),
+      fn(_) { Ok(session_control.RunningState(True)) },
+      scope,
+    )
+  let daemon = daemon(ledger)
+  let preparation =
+    extension.Preparation(
+      extension.preparation_owner(process.self()),
+      mail.letters(),
+      "s",
+      "/tmp",
+      fn() { Ok(None) },
+      fn() { Ok(1) },
+      scope,
+    )
+  let startup = extension.Startup(mail.inbox(), fn(_, _, _) { Nil }, scope)
+  let setup = extension.Setup(mail.inbox(), scope)
+  let bindings =
+    transfer.BindingsContext(["s"], fn(_) { option.Some("url") }, scope)
+  let contexts = [
+    #(
+      "host.Context",
+      [
+        "inbox", "letters", "session", "workspace", "searches", "worktrees",
+        "imagegens", "followers", "progress", "read_shell_output", "send_mail",
+        "ask_moved", "correspondents", "session_state", "control", "storage",
+      ],
+      record_values(host_context),
+      fn(fixture) { record_values(extension.gate_host(host_context, fixture)) },
+    ),
+    #(
+      "extension.Daemon",
+      [
+        "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
+        "invalidate", "tell_refused", "hook_gone", "session_state", "control",
+        "intake_port", "storage",
+      ],
+      record_values(daemon),
+      fn(fixture) { record_values(extension.gate_daemon(daemon, fixture)) },
+    ),
+    #(
+      "extension.Preparation",
+      [
+        "owner", "letters", "session", "workspace", "editor_overlay",
+        "intake_port", "storage",
+      ],
+      record_values(preparation),
+      fn(fixture) {
+        record_values(extension.gate_preparation(preparation, fixture))
+      },
+    ),
+    #(
+      "extension.Startup",
+      ["inbox", "invalidate", "storage"],
+      record_values(startup),
+      fn(fixture) { record_values(extension.gate_startup(startup, fixture)) },
+    ),
+    #(
+      "extension.Setup",
+      ["inbox", "storage"],
+      record_values(setup),
+      fn(fixture) { record_values(extension.gate_setup(setup, fixture)) },
+    ),
+    #(
+      "transfer.BindingsContext",
+      ["sessions", "intake_url", "storage"],
+      record_values(bindings),
+      fn(fixture) { record_values(extension.gate_bindings(bindings, fixture)) },
+    ),
+  ]
+  list.each(contexts, fn(entry) {
+    let #(context, names, original, gated) = entry
+    let assert [_tag, ..values] = original
+    list.length(values) |> should.equal(list.length(names))
+    let changed = fn(uses) {
+      let assert [_tag, ..after] = gated(fixture(uses))
+      list.zip(names, list.zip(values, after))
+      |> list.filter_map(fn(field) {
+        case field.1.0 == field.1.1 {
+          True -> Error(Nil)
+          False -> Ok(field.0)
+        }
+      })
+    }
+    // Declaring everything changes nothing.
+    #(context, changed(every)) |> should.equal(#(context, []))
+    list.each(every, fn(wanted) {
+      let expected =
+        list.filter_map(capability.fields, fn(field) {
+          case field.0 == context && field.2 == wanted {
+            True -> Ok(field.1)
+            False -> Error(Nil)
+          }
+        })
+      let denied = changed(list.filter(every, fn(other) { other != wanted }))
+      #(context, capability.name(wanted), list.sort(denied, string.compare))
+      |> should.equal(#(
+        context,
+        capability.name(wanted),
+        list.sort(expected, string.compare),
+      ))
+    })
+  })
+  store.close(ledger)
+}
+
+fn fixture(uses: List(capability.Capability)) -> extension.Extension {
+  extension.Extension(
+    "fixture",
+    "fixture",
+    [],
+    [],
+    extension.no_initialise,
+    tables: [],
+    reads: [],
+    uses:,
+  )
+}

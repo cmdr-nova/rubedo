@@ -29,9 +29,12 @@ pub type Index {
     /// Each extension directory's declared core reads: the string elements
     /// of every `pub const reads` list in a Gleam module under it.
     reads: Dict(String, List(String)),
-    /// Each extension directory's declared capabilities: the constructor
-    /// names in every `pub const uses` list in a Gleam module under it.
+    /// Each extension directory with a `pub const uses`, to the constructor
+    /// names in every such list in a Gleam module under it. A directory
+    /// without one is absent.
     uses: Dict(String, List(String)),
+    /// The capability table `sdk/capability` declares.
+    capabilities: capabilities.Table,
     /// The capabilities each extension directory's modules read from the
     /// contexts the host passes (`albedo_lint/capabilities`).
     used: Dict(String, List(String)),
@@ -52,6 +55,15 @@ pub fn build(root: String) -> Index {
         Error(_) -> Error(Nil)
       }
     })
+  let table =
+    list.find_map(files, fn(file) {
+      case file.0 == capabilities.source {
+        True -> glance.module(file.1) |> result.replace_error(Nil)
+        False -> Error(Nil)
+      }
+    })
+    |> result.map(capabilities.table)
+    |> result.unwrap(capabilities.Table([], [], []))
   Index(
     paths: list.fold(files, dict.new(), fn(paths, file) {
       dict.insert(paths, file.1, [
@@ -65,8 +77,14 @@ pub fn build(root: String) -> Index {
     declared: declarations(files, "tables"),
     reads: declarations(files, "reads"),
     uses: used_declarations(files),
-    used: capability_reads(files),
+    capabilities: table,
+    used: capability_reads(files, table),
   )
+}
+
+/// Whether the extension named `extension` has a `pub const uses`.
+pub fn declares_uses(index: Index, extension: String) -> Bool {
+  dict.has_key(index.uses, extension)
 }
 
 /// The capabilities the extension named `extension` declares it uses.
@@ -85,19 +103,24 @@ fn used_declarations(
 ) -> Dict(String, List(String)) {
   list.fold(files, dict.new(), fn(declared, file) {
     case extension_of(file.0), string.contains(file.1, "const uses") {
-      Ok(extension), True -> {
-        let names = case glance.module(file.1) {
+      Ok(extension), True ->
+        case glance.module(file.1) {
           Ok(module) ->
-            capabilities.declared(module, "uses")
-            |> list.map(fn(element) { element.0 })
-          Error(_) -> []
+            case capabilities.has_constant(module, "uses") {
+              True ->
+                dict.insert(
+                  declared,
+                  extension,
+                  list.append(
+                    declared_by_dict(declared, extension),
+                    capabilities.declared(module, "uses")
+                      |> list.map(fn(element) { element.0 }),
+                  ),
+                )
+              False -> declared
+            }
+          Error(_) -> declared
         }
-        dict.insert(
-          declared,
-          extension,
-          list.append(declared_by_dict(declared, extension), names),
-        )
-      }
       _, _ -> declared
     }
   })
@@ -105,6 +128,7 @@ fn used_declarations(
 
 fn capability_reads(
   files: List(#(String, String)),
+  table: capabilities.Table,
 ) -> Dict(String, List(String)) {
   list.fold(files, dict.new(), fn(used, file) {
     case extension_of(file.0), glance.module(file.1) {
@@ -112,7 +136,7 @@ fn capability_reads(
         dict.insert(
           used,
           extension,
-          capabilities.reads(module)
+          capabilities.reads(module, table)
             |> list.map(fn(read) { read.capability })
             |> list.append(declared_by_dict(used, extension), _)
             |> list.unique,

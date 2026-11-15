@@ -14,9 +14,9 @@ import albedo/harness/sdk/log
 import albedo/harness/sdk/memo
 import gleam/dynamic/decode
 
-/// A capability, with the context fields that carry it. The host gate in
-/// `sdk/extension` and the `albedo_extension_capability` lint rule in
-/// `tools/lint` both follow this mapping, so change all three together.
+/// A capability. `fields` lists the context fields that carry each one, and
+/// `functions` the SDK functions that grant its authority to a caller that
+/// holds only a store.
 pub type Capability {
   /// `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`: post input
   /// to any session.
@@ -56,6 +56,62 @@ pub type Capability {
   /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay.
   EditorOverlay
 }
+
+/// Each context field that carries a capability: the context, written as
+/// the module and type an extension names it by, the field, and the
+/// capability. Every field not listed is plain data. The host gate in
+/// `sdk/extension` denies exactly these fields, which
+/// `test/harness/extension_capability_test` checks, and the
+/// `albedo_extension_capability` lint rule reads this constant from source.
+pub const fields = [
+  #("host.Context", "inbox", Inbox),
+  #("host.Context", "letters", Mail),
+  #("host.Context", "send_mail", Mail),
+  #("host.Context", "control", SessionControl),
+  #("host.Context", "session_state", SessionState),
+  #("host.Context", "correspondents", Remote),
+  #("host.Context", "ask_moved", Remote),
+  #("host.Context", "read_shell_output", ShellOutput),
+  #("host.Context", "searches", Providers),
+  #("host.Context", "worktrees", Providers),
+  #("host.Context", "imagegens", Providers),
+  #("host.Context", "followers", Providers),
+  #("extension.Daemon", "inbox", Inbox),
+  #("extension.Daemon", "upstream", Upstream),
+  #("extension.Daemon", "models", Models),
+  #("extension.Daemon", "efforts", Models),
+  #("extension.Daemon", "sessions", Sessions),
+  #("extension.Daemon", "searches", Providers),
+  #("extension.Daemon", "invalidate", Invalidate),
+  #("extension.Daemon", "tell_refused", Remote),
+  #("extension.Daemon", "hook_gone", Remote),
+  #("extension.Daemon", "session_state", SessionState),
+  #("extension.Daemon", "control", SessionControl),
+  #("extension.Daemon", "intake_port", Intake),
+  #("extension.Preparation", "letters", Mail),
+  #("extension.Preparation", "editor_overlay", EditorOverlay),
+  #("extension.Preparation", "intake_port", Intake),
+  #("extension.Startup", "inbox", Inbox),
+  #("extension.Startup", "invalidate", Invalidate),
+  #("extension.Setup", "inbox", Inbox),
+  #("transfer.BindingsContext", "intake_url", Intake),
+]
+
+/// SDK functions that take only a store, through `storage.ledger`, yet act
+/// beyond the caller's own data: the module, the function, and the
+/// capability whose authority they grant. A function cannot learn its
+/// caller's declaration, so the host does not gate these; the
+/// `albedo_extension_capability` lint rule counts a call as a read of the
+/// capability. Reads of one session's transcript or family row by ID are
+/// plain: finding another session's ID takes one of these.
+pub const functions = [
+  #("albedo/harness/sdk/history", "sessions", Sessions),
+  #("albedo/harness/sdk/search", "fold", Sessions),
+  #("albedo/harness/sdk/family", "children", Sessions),
+  #("albedo/harness/sdk/family", "children_in", Sessions),
+  #("albedo/harness/sdk/family", "set_role", SessionControl),
+  #("albedo/harness/sdk/family", "set_verifier", SessionControl),
+]
 
 /// The capability's name in messages and documentation.
 pub fn name(capability: Capability) -> String {

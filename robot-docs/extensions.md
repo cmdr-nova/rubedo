@@ -457,10 +457,11 @@ declares the capabilities its code uses in the `uses` field of its
 list as a `pub const uses` of
 [`capability.Capability`](../src/albedo/harness/sdk/capability.gleam)
 constructors in a Gleam module under the extension's directory, and pass that
-constant to the constructor. An extension that uses none passes `uses: []`.
+constant to the constructor as `uses:`, `uses: uses`, or `uses: module.uses`. An
+extension whose directory declares no `uses` constant passes `uses: []`.
 Extensions in the same directory share the declaration, as they share
-[`tables`](#extension-storage). One that reads none of it may pass `uses: []`
-instead, as `mcp` does while `editor-mcp` passes the directory's `uses`.
+[`tables`](#extension-storage): each passes the directory's constant, so `mcp`
+receives the `EditorOverlay` that `editor-mcp` reads.
 
 | Capability       | Context fields                                                                                 |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -477,6 +478,12 @@ instead, as `mcp` does while `editor-mcp` passes the directory's `uses`.
 | `Providers`      | `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`, and `Daemon.searches` |
 | `Invalidate`     | `invalidate` on `Startup` and `Daemon`                                                         |
 | `EditorOverlay`  | `Preparation.editor_overlay`                                                                   |
+
+`capability.fields` in
+[`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) holds this table.
+The host gate denies exactly those fields, which
+[`extension_capability_test`](../test/harness/extension_capability_test.gleam)
+checks, and the lint rule reads the constant from source, so the three agree.
 
 Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool
@@ -506,16 +513,29 @@ warning that names both. A denied provider list logs nothing, because reading a
 list calls nothing. Extensions that declare what they use see the host's values
 unchanged.
 
+The storage handle reaches typed SDK operations through `storage.ledger`, and a
+few of them act beyond the caller's own data. `capability.functions` lists them
+with the capability whose authority they grant: `history.sessions`,
+`search.fold`, `family.children`, and `family.children_in` list sessions, so
+they need `Sessions`, and `family.set_role` and `family.set_verifier` change
+another session's family row, so they need `SessionControl`. A function that
+takes only a store cannot learn its caller's declaration, so the host does not
+gate these; only the lint enforces them. Reading one session's transcript or
+family row by ID stays plain data, because finding another session's ID takes a
+listing.
+
 The `albedo_extension_capability` lint rule checks the declaration in extension
 code. It flags a capability field read from a context the directory does not
+declare, a call of a `capability.functions` entry the directory does not
 declare, a declared capability no module in the directory reads, a name that is
-not a capability, and a non-empty `uses:` list written inline instead of the
-constant. It reads field access on a variable whose type is a context and record
-patterns of a context. A variable's type comes from an annotation, an alias of a
-known variable, or the callback position of an anonymous function the SDK calls
-with a context, such as a `StartupPlugin` callback or a route handler. Pass a
-context to a helper with an annotated parameter, and the helper's reads count.
-Every extension declares its capabilities, so the rule has no baseline. See
+not a capability, and a `uses:` argument that is not the directory's constant,
+or not `[]` in a directory without one. It reads field access on a variable
+whose type is a context and record patterns of a context. A variable's type
+comes from an annotation, an alias of a known variable, or the callback position
+of an anonymous function the SDK calls with a context, such as a `StartupPlugin`
+callback or a handler in a route list. Pass a context to a helper with an
+annotated parameter, and the helper's reads count. Every extension declares its
+capabilities, so the rule has no baseline. See
 [Gleam lint](gleam-lint.md#extension-capability-rule) for what it matches.
 
 Declare only what the extension reads. Do not declare a capability to reserve it

@@ -195,7 +195,7 @@ pub fn configured_extension() -> extension.Extension {
     extension.storage_initialise(initialise_catalogues),
     tables: tables,
     reads: [],
-    uses: [],
+    uses:,
   )
 }
 
@@ -577,6 +577,6 @@ fn encode_env_values(values: Dict(String, EnvValue)) -> Json {
 }
 
 /// The host capabilities this directory's extensions use: `editor-mcp`
-/// resolves the session's editor MCP overlay. `mcp` uses none, so it passes
-/// `[]` and is denied the overlay.
+/// resolves the session's editor MCP overlay. `mcp` shares the declaration,
+/// as it shares the directory.
 pub const uses = [capability.EditorOverlay]

@@ -145,13 +145,16 @@ directory's declaration from every `pub const uses` list under it. An element is
 a capability constructor, qualified or not.
 
 [`capabilities.gleam`](../tools/lint/src/albedo_lint/capabilities.gleam) finds
-the reads. It holds the field-to-capability table that
-[`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) documents, for
-`host.Context`, `extension.Daemon`, `extension.Preparation`,
-`extension.Startup`, `extension.Setup`, and `transfer.BindingsContext`. A read
-is a field access on a variable known to hold one of those contexts, or a record
-pattern of one that names a capability field. A lint has no types, so a variable
-holds a context when:
+the reads. The index parses
+[`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) for the
+`Capability` constructors and the `fields` and `functions` constants, so the
+rule and the host gate read one table. The fields cover `host.Context`,
+`extension.Daemon`, `extension.Preparation`, `extension.Startup`,
+`extension.Setup`, and `transfer.BindingsContext`. A read is a field access on a
+variable known to hold one of those contexts, a record pattern of one that names
+a capability field, or a reference to a `functions` entry, called, captured, or
+passed as a value, under any module alias or imported unqualified. A lint has no
+types, so a variable holds a context when:
 
 - a function parameter, anonymous function parameter, `let`, or `use` binding
   annotates it with a context type, under any module alias or imported
@@ -161,8 +164,11 @@ holds a context when:
   the SDK calls it with a context: `extension.Service`'s and `service.json`'s
   `handle`, `StartupPlugin`, `OwnedManagedPlugin`, `StartedOwnedManaged`,
   `Extension`'s `initialise`, and a `transfer.Adapter` record's `bindings`;
-- it is the first parameter of a three-parameter anonymous function in a
-  `#("namespace", fn(...))` tuple, which is a host route.
+- it is the unannotated first parameter of a three-parameter anonymous function
+  in a `#("namespace", fn(...))` tuple where host routes belong: the `routes`
+  argument of `ToolPlugin`, `StartedTool`, or `extension.Managed`, or the body
+  of a function annotated to return `host.Route` or `List(host.Route)`. The same
+  tuple anywhere else is not a route.
 
 A later binding of the same name, including a `case` pattern, stops it holding
 the context. A field of the same name on another record is not a read. A context
@@ -170,9 +176,12 @@ stored in another record, or reached through a variable the rule cannot type,
 escapes the rule; the host gate still denies the capability at run time.
 
 The rule flags each read whose capability the directory does not declare, each
-declared capability no module in the directory reads, a declared name that is
-not a capability, and a non-empty list passed inline as `uses:`. It has no
-baseline. The rule tests in
+declared capability no module in the directory reads, and a declared name that
+is not a capability. It also checks each `uses:` argument: in a directory with a
+`pub const uses`, it must be a reference to that constant (`uses:`,
+`uses: uses`, or `uses: module.uses`); in a directory without one, it must be
+`[]`. It has no baseline. The rule tests also check that the real
+`sdk/capability` table parses and names every capability. The rule tests in
 [capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
 parse fixtures for each case.
 

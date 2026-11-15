@@ -3,6 +3,7 @@
 //// a declared capability must be read, and only the declared constant may
 //// name them.
 
+import albedo_lint/capabilities
 import albedo_lint/index
 import albedo_lint/rules/extension_capability
 import argv
@@ -22,6 +23,128 @@ const declare = "import albedo/harness/sdk/capability\n"
 
 pub fn main() {
   let assert [root] = argv.load().arguments
+
+  // The rule reads its table from the real `sdk/capability`, so the lint
+  // and the host gate cannot drift apart. Every capability carries at least
+  // one field or function, and every entry names a capability.
+  let assert Ok(sdk_source) = simplifile.read("../../" <> capabilities.source)
+  write(root, capabilities.source, sdk_source)
+  let assert Ok(sdk_module) = glance.module(sdk_source)
+  let table = capabilities.table(sdk_module)
+  let assert 13 = list.length(table.names)
+  let entries = list.append(table.fields, table.functions)
+  let assert True =
+    list.all(entries, fn(entry) { list.contains(table.names, entry.2) })
+  let assert True =
+    list.all(table.names, fn(name) {
+      list.any(entries, fn(entry) { entry.2 == name })
+    })
+  let assert True =
+    list.contains(table.functions, #(
+      "albedo/harness/sdk/history",
+      "sessions",
+      "Sessions",
+    ))
+  let assert True = index.build(root).capabilities == table
+
+  // An SDK function that grants a capability to a caller holding only a
+  // store, under any alias, called, captured, or passed as a value.
+  check(
+    root,
+    "alpha/sessions.gleam",
+    "import albedo/harness/sdk/history as conversation\npub fn go(db) { conversation.sessions(db, \"\") }",
+    1,
+  )
+  check(
+    root,
+    "alpha/sessions.gleam",
+    declare
+      <> "import albedo/harness/sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }",
+    0,
+  )
+  check(
+    root,
+    "alpha/sessions.gleam",
+    "import albedo/harness/sdk/family\npub fn go(db, ids) { list.map(ids, family.children(db, _)) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/sessions.gleam",
+    "import albedo/harness/sdk/family\npub fn go(db, id) { family.get(db, id) }",
+    0,
+  )
+
+  // A local tuple of a name and a three-argument function is not a host
+  // route; one in a route list, or returned as routes, is.
+  check(
+    root,
+    "alpha/local.gleam",
+    "pub fn go() { #(\"local\", fn(config, a, b) { config.inbox }) }",
+    0,
+  )
+  check(
+    root,
+    "alpha/local.gleam",
+    host
+      <> "pub fn routes() -> List(host.Route) { [#(\"alpha\", fn(context, method, args) { context.inbox })] }",
+    1,
+  )
+  check(
+    root,
+    "alpha/local.gleam",
+    sdk
+      <> "pub fn go() { extension.Managed(..extension.empty(), routes: [#(\"alpha\", fn(context, method, args) { context.control })]) }",
+    1,
+  )
+
+  // A constructor passes its directory's `uses` constant, or `[]` when the
+  // directory has none.
+  let reads_inbox =
+    sdk <> "pub fn post(daemon: extension.Daemon) { daemon.inbox }"
+  check_with(
+    root,
+    [
+      #("src/albedo/harness/extensions/alpha/service.gleam", reads_inbox),
+    ],
+    "src/albedo/harness/extensions/alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: []) }",
+    1,
+  )
+  check_with(
+    root,
+    [
+      #("src/albedo/harness/extensions/alpha/service.gleam", reads_inbox),
+    ],
+    "src/albedo/harness/extensions/alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\npub fn build() { #(extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses:), extension.Extension(\"beta\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: uses)) }",
+    0,
+  )
+  check_with(
+    root,
+    [
+      #(
+        "src/albedo/harness/extensions/alpha/declared.gleam",
+        declare <> "pub const uses = [capability.Inbox]",
+      ),
+      #("src/albedo/harness/extensions/alpha/service.gleam", reads_inbox),
+    ],
+    "src/albedo/harness/extensions/alpha/extension.gleam",
+    sdk
+      <> "import albedo/harness/extensions/alpha/declared\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: declared.uses) }",
+    0,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn build(other) { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: other) }",
+    1,
+  )
 
   // A route reads a capability field of its annotated context.
   check(
