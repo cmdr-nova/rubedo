@@ -362,9 +362,10 @@ pub fn ssh_command(
   #(executable, list.append(options, [command]), environment)
 }
 
-/// A kernel's run directory goes. A remote one goes with a short ssh
-/// command, and the kernel exits within a second of it disappearing, as a
-/// local one does.
+/// A kernel's run directory goes, and a local kernel's claim on a saved
+/// python tree with it. Call it only once the kernel and its jobs are
+/// confirmed gone. A remote one goes with a short ssh command, and the kernel
+/// exits within a second of it disappearing, as a local one does.
 pub fn remove_run_dir(remote: Option(Remote), run_dir: String) -> Nil {
   case remote {
     Some(Remote(commands, _)) -> {
@@ -382,7 +383,9 @@ pub fn remove_run_dir(remote: Option(Remote), run_dir: String) -> Nil {
     }
     None -> {
       let _ = native.delete_tree(run_dir)
-      Nil
+      // Callers have confirmed the kernel and its jobs gone, so nothing runs
+      // from the saved python tree it may have claimed.
+      python_tree.release(run_dir)
     }
   }
 }

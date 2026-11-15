@@ -8,10 +8,12 @@
 //// try that copy instead (`kernel.gleam`), so a broken tree never leaves a
 //// session without a kernel.
 ////
-//// A kernel booting from a saved copy claims it first: its run directory
-//// names the copy until the kernel ends and removes that directory. Pruning
-//// spares every claimed copy, and claims and pruning take the same lock, so a
-//// boot never starts from a copy that pruning is removing.
+//// A kernel booting from a saved copy claims it first, and the claim lasts
+//// until the daemon has confirmed the kernel and its jobs gone, which
+//// releases it (`supervision.remove_run_dir`). Jobs run the copy's shims and
+//// can outlive the kernel, so the kernel's own exit does not release it.
+//// Pruning spares every claimed copy, and claims and pruning take the same
+//// lock, so a boot never starts from a copy that pruning is removing.
 
 import albedo/clock
 import albedo/harness/file_info
@@ -37,9 +39,9 @@ import gleam/string
 /// Saved trees kept besides the newest and the claimed ones.
 const good_kept = 4
 
-/// The file in a local kernel's run directory that names the saved tree it
-/// runs from.
-const claim_file = "python-tree"
+/// The directory under the saved trees holding one claim per kernel, named
+/// by its run directory's name and naming the saved tree it runs from.
+const claims_dir = "claims"
 
 /// Why no local kernel can start. Erlang callers read it as
 /// `{unavailable, Reason}`.
@@ -81,10 +83,10 @@ pub fn fallback_paths() -> Result(#(String, String), Nil) {
   }
 }
 
-/// Claim the saved tree `bridge` is in for the kernel whose run directory is
-/// `run_dir`, before that kernel starts. Pruning spares the tree while the
-/// run directory names it. An error when the tree is gone or the claim cannot
-/// be written.
+/// Claim the saved tree `bridge` is in for the local kernel whose run
+/// directory is `run_dir`, before that kernel starts. Pruning spares the tree
+/// until `release` is called for the same run directory. An error when the
+/// tree is gone or the claim cannot be written.
 pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
   let tree = dirname(bridge)
   let claimed =
@@ -92,12 +94,11 @@ pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
       case file.is_regular(bridge) {
         False -> Error("the saved python tree " <> tree <> " is gone")
         True -> {
-          let marker = join(run_dir, claim_file)
+          let marker = claim_path(run_dir)
           use _ <- result.try(
-            written(ensure_dir(marker), "make " <> run_dir)
+            written(ensure_dir(marker), "make " <> dirname(marker))
             |> result.map_error(describe),
           )
-          let _ = change_mode(run_dir, 0o700)
           written(
             file_write(marker, bit_array.from_string(basename(tree))),
             "write " <> marker,
@@ -112,13 +113,24 @@ pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
   }
 }
 
-/// The saved trees local kernels' run directories claim.
+/// Release the claim of the local kernel whose run directory is `run_dir`,
+/// if it made one. Only the daemon's confirmation that the kernel and its
+/// jobs are gone may call this.
+pub fn release(run_dir: String) -> Nil {
+  file.delete(claim_path(run_dir))
+}
+
+fn claim_path(run_dir: String) -> String {
+  join_all(good_root(), [claims_dir, basename(run_dir)])
+}
+
+/// The saved trees that kernels claim.
 fn claimed() -> List(String) {
-  let runs = join(settings.home(), "run")
-  case file_info.list(runs) {
+  let claims = join(good_root(), claims_dir)
+  case file_info.list(claims) {
     Ok(names) ->
       list.filter_map(names, fn(name) {
-        use bytes <- result.try(file.read(join_all(runs, [name, claim_file])))
+        use bytes <- result.try(file.read(join(claims, name)))
         use text <- result.map(bit_array.to_string(bytes))
         string.trim(text)
       })
@@ -315,8 +327,8 @@ fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
   })
 }
 
-/// Saved trees beyond the newest few go, except those a live kernel claims:
-/// it may still import from its tree, and its jobs run its shims.
+/// Saved trees beyond the newest few go, except claimed ones: a live kernel
+/// may still import from its tree, and its jobs run its shims.
 fn prune(root: String, keep: String) -> Result(Nil, Saved) {
   let pruned = file.with_path_lock(root, fn() { prune_unclaimed(root, keep) })
   case pruned {
@@ -393,9 +405,6 @@ fn dirname(path: String) -> String
 
 @external(erlang, "filename", "basename")
 fn basename(path: String) -> String
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
 
 @external(erlang, "filename", "absname")
 fn absname(path: String) -> String
