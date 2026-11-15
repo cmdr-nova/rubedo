@@ -3,6 +3,9 @@
 import albedo/harness/sdk/env
 
 import albedo/harness/project_files
+import albedo/harness/shipped
+import albedo/harness/skills/files
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -27,19 +30,8 @@ pub type Catalog {
   Catalog(skills: List(Skill), diagnostics: List(String))
 }
 
-pub type Candidate {
-  Candidate(
-    id: String,
-    name: Option(String),
-    description: Option(String),
-    source: String,
-    resolved_source: Option(String),
-    valid: Bool,
-    diagnostic: Option(String),
-    eligible: Bool,
-    shadowed_by: Option(String),
-  )
-}
+pub type Candidate =
+  files.Candidate
 
 pub type Discovery {
   Discovery(
@@ -55,18 +47,16 @@ pub fn discover_at(
   home: String,
   builtin: String,
 ) -> Result(Discovery, String) {
-  native_discover(workspace, home, builtin)
-  |> result.map(fn(discovery) {
-    Discovery(discovery.0, discovery.1, discovery.2, discovery.3)
+  files.discover(workspace, home, builtin)
+  |> result.map(fn(found) {
+    Discovery(
+      found.candidates,
+      found.diagnostics,
+      found.truncated,
+      found.fingerprint,
+    )
   })
 }
-
-@external(erlang, "albedo_skills", "discover")
-fn native_discover(
-  workspace: String,
-  home: String,
-  builtin: String,
-) -> Result(#(List(Candidate), List(String), Bool, String), String)
 
 pub type Command {
   Command(name: String, description: String, command: String, source: String)
@@ -137,16 +127,20 @@ pub fn scan_at(
     Ok(dir) -> #(dir, [])
     Error(why) -> #("", ["project skills skipped: " <> why])
   }
-  use #(skills, diagnostics, _) <- result.try(native_catalog(
-    project,
-    home,
-    builtin,
-  ))
+  use selection <- result.try(files.select(project, home, builtin))
   Ok(Catalog(
-    list.map(skills, fn(v) {
-      Skill(v.0, v.1, v.2, v.3, v.4, v.5, scope(v.2, project, builtin))
+    list.map(selection.skills, fn(v) {
+      Skill(
+        v.name,
+        v.description,
+        v.source,
+        v.resolved_directory,
+        v.resolved_source,
+        v.selection_identity,
+        scope(v.source, project, builtin),
+      )
     }),
-    list.append(skipped, diagnostics),
+    list.append(skipped, selection.diagnostics),
   ))
 }
 
@@ -233,7 +227,7 @@ pub fn activate(
 ) -> Result(Activation, String) {
   use skill <- result.try(find(catalog, name))
   use #(loaded_name, loaded_description, source, instructions) <- result.try(
-    native_activate(skill),
+    files.activate(recorded(skill)),
   )
   Ok(Activation(
     loaded_name,
@@ -377,7 +371,7 @@ fn activation_fields(prompt: String) -> Option(#(Load, String)) {
 
 pub fn resources(catalog: Catalog, name: String) -> Result(Resources, String) {
   use skill <- result.try(find(catalog, name))
-  native_list(skill)
+  files.list_resources(recorded(skill))
   |> result.map(fn(v) { Resources(v.0, v.1, v.2) })
 }
 
@@ -389,8 +383,10 @@ pub fn read(
   limit: Int,
 ) -> Result(Page, String) {
   use skill <- result.try(find(catalog, name))
-  native_read(skill, resource, offset, limit)
-  |> result.map(fn(v) { Page(v.0, v.1, v.2, v.3, v.4, v.5) })
+  files.read_resource(recorded(skill), resource, offset, limit)
+  |> result.map(fn(v) {
+    Page(v.encoding, v.content, v.next_offset, v.truncated, v.size, v.path)
+  })
 }
 
 pub fn find_load(catalog: Catalog, name: String) -> Result(Load, String) {
@@ -407,36 +403,52 @@ pub fn native_home() -> String {
   env.get("HOME")
 }
 
-@external(erlang, "albedo_skills", "builtin_root")
-pub fn native_builtin() -> String
+/// Skills shipped with albedo live in priv/skills. The empty string, when
+/// there is no priv directory, ships none.
+pub fn native_builtin() -> String {
+  files.builtin_root(shipped.path("skills"))
+}
 
-@external(erlang, "albedo_skills", "catalog")
-fn native_catalog(
-  workspace: String,
-  home: String,
-  builtin: String,
-) -> Result(
-  #(List(#(String, String, String, String, String, String)), List(String), Int),
-  String,
-)
+fn recorded(skill: Skill) -> files.Recorded {
+  files.Recorded(
+    skill.name,
+    skill.description,
+    skill.path,
+    skill.resolved_directory,
+    skill.resolved_source,
+    skill.selection_identity,
+  )
+}
 
-@external(erlang, "albedo_skills", "activate_selected")
-fn native_activate(
-  skill: Skill,
-) -> Result(#(String, String, String, String), String)
-
-@external(erlang, "albedo_skills", "list_selected")
-fn native_list(
-  skill: Skill,
-) -> Result(#(List(String), Bool, List(String)), String)
-
-@external(erlang, "albedo_skills", "read_selected")
-fn native_read(
-  skill: Skill,
-  resource: String,
-  offset: Int,
-  limit: Int,
-) -> Result(#(String, String, Int, Bool, Int, String), String)
-
-@external(erlang, "albedo_skills", "xml_escape")
-fn xml_escape(value: String) -> String
+/// `value` with XML's five special characters escaped and every character
+/// XML 1.0 cannot hold replaced by U+FFFD.
+fn xml_escape(value: String) -> String {
+  case bit_array.to_string(bit_array.from_string(value)) {
+    Error(Nil) -> "[invalid text]"
+    Ok(_) ->
+      value
+      |> string.to_utf_codepoints
+      |> list.map(fn(codepoint) {
+        case string.utf_codepoint_to_int(codepoint) {
+          0x26 -> "&amp;"
+          0x3C -> "&lt;"
+          0x3E -> "&gt;"
+          0x22 -> "&quot;"
+          0x27 -> "&apos;"
+          scalar ->
+            case
+              scalar == 9
+              || scalar == 10
+              || scalar == 13
+              || { scalar >= 0x20 && scalar <= 0xD7FF }
+              || { scalar >= 0xE000 && scalar <= 0xFFFD }
+              || { scalar >= 0x10000 && scalar <= 0x10FFFF }
+            {
+              True -> string.from_utf_codepoints([codepoint])
+              False -> "\u{FFFD}"
+            }
+        }
+      })
+      |> string.concat
+  }
+}

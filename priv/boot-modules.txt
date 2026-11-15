@@ -104,7 +104,6 @@ albedo_actor_call
 albedo@daemon@bus_queues
 albedo_connect
 albedo_transcript_codec
-albedo_file_fingerprint
 albedo_image_codec
 albedo_memory
 albedo_models
@@ -113,8 +112,6 @@ albedo_openai_json
 albedo_openai_pool
 albedo_openai_transport
 albedo@harness@settings@composition
-albedo_skills
-albedo_skills_frontmatter
 albedo_sse_bytes
 base64
 dict

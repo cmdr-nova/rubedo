@@ -1,8 +1,13 @@
-//// Skill metadata policy. Native code only reads bounded bytes and adapts yamerl terms.
+//// Skill metadata policy: bounded frontmatter extraction, yamerl parsing, and
+//// the name and description rules.
 
 import albedo/harness/sdk/file
+import albedo/harness/sdk/protect
 import albedo/text_scalars
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -20,8 +25,68 @@ pub type Yaml {
   Other
 }
 
-@external(erlang, "albedo_skills_frontmatter", "parse_yaml")
-fn parse_yaml(yaml: BitArray) -> Result(List(Yaml), String)
+/// The YAML documents in `yaml`, parsed with yamerl's failsafe schema so every
+/// scalar stays a string. A parse failure raises inside yamerl, so it is
+/// caught here.
+fn parse_yaml(yaml: BitArray) -> Result(List(Yaml), String) {
+  let _ = ensure_all_started(atom.create("yamerl"))
+  let options = [
+    Schema(atom.create("failsafe")),
+    NodeMods([]),
+    KeepDuplicateKeys(True),
+    IgnoreUnrecognizedTags(False),
+  ]
+  protect.attempt(fn() { construct(yaml, options) })
+  |> result.map(list.map(_, yaml_node))
+  |> result.replace_error("invalid YAML frontmatter")
+}
+
+/// yamerl's failsafe terms: a list for a string, sequence or mapping, a
+/// two-element tuple for a mapping pair, an integer for a character.
+fn yaml_node(value: Dynamic) -> Yaml {
+  // `decode.list` also accepts tuples, so the list check is OTP's own.
+  case is_list(value) {
+    True -> Items(list.map(as_list(value), yaml_node))
+    False ->
+      case is_tuple(value) && tuple_size(value) == 2 {
+        True -> Pair(yaml_node(element(1, value)), yaml_node(element(2, value)))
+        False ->
+          case decode.run(value, decode.int) {
+            Ok(character) -> Character(character)
+            Error(_) -> Other
+          }
+      }
+  }
+}
+
+/// yamerl_constr options, spelled as its `{Name, Value}` tuples.
+type ConstructOption {
+  Schema(atom.Atom)
+  NodeMods(List(Dynamic))
+  KeepDuplicateKeys(Bool)
+  IgnoreUnrecognizedTags(Bool)
+}
+
+@external(erlang, "application", "ensure_all_started")
+fn ensure_all_started(application: atom.Atom) -> Dynamic
+
+@external(erlang, "yamerl_constr", "string")
+fn construct(yaml: BitArray, options: List(ConstructOption)) -> List(Dynamic)
+
+@external(erlang, "erlang", "is_list")
+fn is_list(value: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn as_list(value: Dynamic) -> List(Dynamic)
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "tuple_size")
+fn tuple_size(value: Dynamic) -> Int
+
+@external(erlang, "erlang", "element")
+fn element(position: Int, tuple: Dynamic) -> Dynamic
 
 /// Read one resolved instruction file, using the installed directory when name
 /// is absent. Both discovery and selected-skill revalidation use this policy.

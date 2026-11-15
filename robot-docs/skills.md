@@ -37,17 +37,16 @@ Each candidate needs a regular `SKILL.md`. Its declared name must match the
 installed directory name. Earlier valid candidates take precedence over later
 duplicates. Symlinks resolve before the file is read. Root order, filesystem
 discovery, and selection identity belong to
-[`albedo_skills`](../src/albedo/harness/skills/albedo_skills.erl).
+[`skills/files`](../src/albedo/harness/skills/files.gleam).
 
 [`frontmatter`](../src/albedo/harness/skills/frontmatter.gleam) owns frontmatter
 extraction and metadata validation for both discovery and selected-skill
 revalidation. The closing delimiter must fit within 65,536 bytes, including the
 delimiter lines and their counted newlines. CRLF delimiters are accepted. The
 shared [`file.read_prefix`](../src/albedo/harness/sdk/file.gleam) reads at most
-65,537 bytes and closes its descriptor on success or failure. The native
-[adapter](../src/albedo/harness/skills/albedo_skills_frontmatter.erl) decodes
-YAML with yamerl's failsafe schema while retaining duplicate keys. Do not move
-metadata policy into this adapter.
+65,537 bytes and closes its descriptor on success or failure. It decodes YAML with yamerl's failsafe schema while retaining duplicate keys,
+and adapts yamerl's terms in its `yaml_node` function. Keep metadata policy out
+of that adapter.
 
 A name uses 1 to 64 lowercase ASCII letters, digits, and single separating
 hyphens. For compatibility, a single trailing LF is also accepted in a name. An
@@ -64,14 +63,14 @@ bounded page with `content`, `next_offset`, and `truncated`. Failures raise
 `SkillsError`. See [skills.py](../priv/python/albedo_plugins/skills.py) and
 [catalog.gleam](../src/albedo/harness/skills/catalog.gleam).
 
-The native reader accepts at most 65,536 bytes per page and rejects resources
+The resource reader accepts at most 65,536 bytes per page and rejects resources
 larger than 16 MiB. After the existing selected-skill identity, path resolution,
 and regular-file checks, it uses
 [`file.read_range`](../src/albedo/harness/sdk/file.gleam) for bounded byte I/O.
 The shared helper does not replace those checks. A read error returns a resource
 error, and EOF returns empty bytes. The response includes its encoding and total
-size. See `read_selected` in
-[albedo_skills.erl](../src/albedo/harness/skills/albedo_skills.erl).
+size. See `read_resource` in
+[files.gleam](../src/albedo/harness/skills/files.gleam).
 
 Each cataloged skill has a slash command. A reserved command name uses
 `/skill:<name>`. A user invocation submits an activation as a turn. A model

@@ -1,0 +1,1054 @@
+//// Agent Skills on disk: discovery under the workspace, home, and built-in
+//// roots, the inputs that tell whether any of them changed, and the reads a
+//// selected skill makes once a session has chosen it. `catalog` owns the
+//// policy that turns these into catalogs and prompts.
+////
+//// Paths are resolved one component at a time, following symbolic links,
+//// so a skill is identified by where its files really are.
+
+import albedo/harness/file_fingerprint
+import albedo/harness/file_info
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/file
+import albedo/harness/sdk/protect
+import albedo/harness/sdk/term_codec
+import albedo/harness/skills/frontmatter
+import gleam/bit_array
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+const max_skills = 128
+
+const max_diagnostics = 64
+
+const max_skill_bytes = 1_048_576
+
+const max_resource_bytes = 16_777_216
+
+const max_resources = 512
+
+const max_resource_entries = 2048
+
+const max_resource_depth = 16
+
+const max_read_bytes = 65_536
+
+/// Lookups past this many symbolic links fail with `eloop`.
+const max_link_hops = 40
+
+pub type Candidate {
+  Candidate(
+    id: String,
+    name: Option(String),
+    description: Option(String),
+    source: String,
+    resolved_source: Option(String),
+    valid: Bool,
+    diagnostic: Option(String),
+    eligible: Bool,
+    shadowed_by: Option(String),
+  )
+}
+
+/// Every candidate, the diagnostics, whether the discovery limit cut it
+/// short, and a fingerprint of all of it and of the files behind it.
+pub type Discovery {
+  Discovery(
+    candidates: List(Candidate),
+    diagnostics: List(String),
+    truncated: Bool,
+    fingerprint: String,
+  )
+}
+
+/// A skill eligible for a session: the winner for its name.
+pub type Selected {
+  Selected(
+    name: String,
+    description: String,
+    source: String,
+    resolved_directory: String,
+    resolved_source: String,
+    selection_identity: String,
+  )
+}
+
+/// The skills a session may use, the diagnostics, and how many candidates
+/// discovery found.
+pub type Selection {
+  Selection(skills: List(Selected), diagnostics: List(String), count: Int)
+}
+
+/// A selected skill as the session recorded it, checked again before each
+/// read.
+pub type Recorded {
+  Recorded(
+    name: String,
+    description: String,
+    source: String,
+    directory: String,
+    instruction: String,
+    identity: String,
+  )
+}
+
+pub type Page {
+  Page(
+    encoding: String,
+    content: String,
+    next_offset: Int,
+    truncated: Bool,
+    size: Int,
+    path: String,
+  )
+}
+
+/// Where the skills shipped with albedo are; `""` disables them.
+pub fn builtin_root(priv_skills: Option(String)) -> String {
+  option.unwrap(priv_skills, "")
+}
+
+// ---------------------------------------------------------------------------
+// Discovery
+
+/// Every candidate under the roots. Built-in skills rank below every
+/// workspace and user skill, so a same-named skill replaces a built-in one
+/// silently instead of reporting a duplicate.
+pub fn discover(
+  workspace: String,
+  home: String,
+  builtin: String,
+) -> Result(Discovery, String) {
+  use <- with_link_memo
+  use scanned <- result.try(scan(workspace, home, builtin))
+  let #(candidates, diagnostics, limited) = scanned
+  let fingerprints =
+    list.map(candidates, fn(candidate) { bounded_fingerprint(candidate.source) })
+  let fingerprint =
+    term_codec.encode(#(candidates, diagnostics, limited, fingerprints))
+    |> digest.sha256
+    |> bit_array.base16_encode
+  Ok(Discovery(candidates, diagnostics, limited, fingerprint))
+}
+
+/// The skills a session may use: each name's winner, sorted by name.
+pub fn select(
+  workspace: String,
+  home: String,
+  builtin: String,
+) -> Result(Selection, String) {
+  use <- with_link_memo
+  use #(candidates, diagnostics, _) <- result.try(scan(workspace, home, builtin))
+  protect.attempt(fn() {
+    let skills =
+      list.filter_map(candidates, fn(candidate) {
+        case candidate {
+          Candidate(
+            name: Some(name),
+            description: Some(description),
+            resolved_source: Some(resolved),
+            valid: True,
+            eligible: True,
+            ..,
+          ) -> Ok(selected(name, description, candidate.source, resolved))
+          _ -> Error(Nil)
+        }
+      })
+      |> list.sort(fn(a, b) { string.compare(a.name, b.name) })
+    Selection(skills, diagnostics, list.length(candidates))
+  })
+  |> result.replace_error(
+    "skill catalog changed during discovery; retry loading skills",
+  )
+}
+
+/// A skill's resolved directory and selection identity. Either lookup
+/// failing means the files moved during discovery, which crashes into the
+/// caller's retry message.
+fn selected(
+  name: String,
+  description: String,
+  source: String,
+  resolved: String,
+) -> Selected {
+  let assert Ok(directory) = realpath(dirname(source))
+  let assert Ok(identity) = selection_identity(directory, resolved)
+  Selected(name, description, source, directory, resolved, identity)
+}
+
+type Scanned =
+  #(List(Candidate), List(String), Bool)
+
+/// The winner of each name so far: its candidate id and its `SKILL.md`.
+type Winners =
+  Dict(String, #(String, String))
+
+type Pass {
+  Pass(
+    winners: Winners,
+    candidates: List(Candidate),
+    diagnostics: List(String),
+    count: Int,
+    limited: Bool,
+  )
+}
+
+fn scan(
+  workspace: String,
+  home: String,
+  builtin: String,
+) -> Result(Scanned, String) {
+  protect.attempt(fn() {
+    let user =
+      scan_roots(roots(workspace, home), Pass(dict.new(), [], [], 0, False))
+    let shipped =
+      scan_roots(
+        builtin_roots(builtin),
+        Pass(dict.new(), [], user.diagnostics, user.count, user.limited),
+      )
+    let winners = dict.merge(shipped.winners, user.winners)
+    let candidates =
+      list.append(
+        list.reverse(user.candidates),
+        list.reverse(shipped.candidates),
+      )
+      |> unique
+      |> list.map(with_precedence(_, winners))
+    let diagnostics = case shipped.limited {
+      True -> [
+        "skill discovery limit reached; remaining entries ignored",
+        ..shipped.diagnostics
+      ]
+      False -> shipped.diagnostics
+    }
+    #(candidates, limit_diagnostics(list.reverse(diagnostics)), shipped.limited)
+  })
+  |> result.replace_error("skill discovery failed")
+}
+
+/// The first candidate of each id.
+fn unique(candidates: List(Candidate)) -> List(Candidate) {
+  let #(kept, _) =
+    list.fold(candidates, #([], dict.new()), fn(state, candidate) {
+      let #(kept, seen) = state
+      case dict.has_key(seen, candidate.id) {
+        True -> state
+        False -> #([candidate, ..kept], dict.insert(seen, candidate.id, Nil))
+      }
+    })
+  list.reverse(kept)
+}
+
+fn with_precedence(candidate: Candidate, winners: Winners) -> Candidate {
+  case candidate {
+    Candidate(name: Some(name), valid: True, ..) -> {
+      let assert Ok(#(winner, _)) = dict.get(winners, name)
+      let shadowed_by = case candidate.id == winner {
+        True -> None
+        False -> Some(winner)
+      }
+      Candidate(..candidate, eligible: candidate.id == winner, shadowed_by:)
+    }
+    _ -> candidate
+  }
+}
+
+/// An empty workspace has no project skills here: it is on another host. An
+/// empty home has no user skills.
+fn roots(workspace: String, home: String) -> List(String) {
+  let under = fn(base) {
+    case base {
+      "" -> []
+      _ -> [
+        join([base, ".albedo", "skills"]),
+        join([base, ".agents", "skills"]),
+      ]
+    }
+  }
+  list.append(under(workspace), under(home))
+}
+
+fn builtin_roots(builtin: String) -> List(String) {
+  case builtin {
+    "" -> []
+    root -> [root]
+  }
+}
+
+fn scan_roots(roots: List(String), pass: Pass) -> Pass {
+  case roots {
+    [] -> pass
+    [_, ..rest] if pass.count >= max_skills ->
+      scan_roots(rest, Pass(..pass, limited: True))
+    [root, ..rest] ->
+      case root_entries(root) {
+        RootEntries(lexical, entries) ->
+          scan_roots(rest, scan_entries(entries, lexical, pass))
+        RootFailed(message) ->
+          scan_roots(
+            rest,
+            Pass(..pass, diagnostics: [
+              diagnostic(root, message),
+              ..pass.diagnostics
+            ]),
+          )
+        RootMissing -> scan_roots(rest, pass)
+      }
+  }
+}
+
+type RootListing {
+  /// The root as given, made absolute, and its sorted entries.
+  RootEntries(lexical: String, entries: List(String))
+  /// A root that exists but cannot be listed, and why.
+  RootFailed(message: String)
+  /// No root at all, which is not worth a diagnostic.
+  RootMissing
+}
+
+fn root_entries(root: String) -> RootListing {
+  case realpath(root) {
+    Ok(resolved) ->
+      case file_info.list(resolved) {
+        Ok(entries) ->
+          RootEntries(absname(root), list.sort(entries, string.compare))
+        Error(reason) ->
+          case atom.to_string(reason) {
+            "enoent" -> RootMissing
+            "enotdir" -> RootFailed("is not a directory")
+            _ -> RootFailed("cannot be listed")
+          }
+      }
+    Error(reason) ->
+      case file_info.is(reason, "enoent") {
+        True -> RootMissing
+        False -> RootFailed("cannot be resolved")
+      }
+  }
+}
+
+fn scan_entries(entries: List(String), root: String, pass: Pass) -> Pass {
+  case entries {
+    [] -> pass
+    _ if pass.count >= max_skills -> Pass(..pass, limited: True)
+    [entry, ..rest] -> {
+      let path = join([root, entry])
+      let source = join([path, "SKILL.md"])
+      let id = "skills:" <> source
+      case candidate(path, entry) {
+        Skip -> scan_entries(rest, root, pass)
+        Invalid(message) ->
+          scan_entries(
+            rest,
+            root,
+            Pass(
+              ..pass,
+              candidates: [
+                Candidate(
+                  id,
+                  None,
+                  None,
+                  source,
+                  None,
+                  False,
+                  Some(message),
+                  False,
+                  None,
+                ),
+                ..pass.candidates
+              ],
+              diagnostics: [diagnostic(path, message), ..pass.diagnostics],
+              count: pass.count + 1,
+            ),
+          )
+        Found(name, description, skill_file) -> {
+          let found =
+            Candidate(
+              id,
+              Some(name),
+              Some(description),
+              source,
+              Some(skill_file),
+              True,
+              None,
+              False,
+              None,
+            )
+          let #(winners, diagnostics) = case dict.get(pass.winners, name) {
+            Error(Nil) -> #(
+              dict.insert(pass.winners, name, #(id, skill_file)),
+              pass.diagnostics,
+            )
+            Ok(#(_, winner)) -> #(pass.winners, [
+              diagnostic(
+                skill_file,
+                "duplicate skill " <> name <> " ignored; using " <> winner,
+              ),
+              ..pass.diagnostics
+            ])
+          }
+          scan_entries(
+            rest,
+            root,
+            Pass(
+              ..pass,
+              winners:,
+              candidates: [found, ..pass.candidates],
+              diagnostics:,
+              count: pass.count + 1,
+            ),
+          )
+        }
+      }
+    }
+  }
+}
+
+type Entry {
+  /// Not a skill directory at all.
+  Skip
+  /// A skill directory whose `SKILL.md` is unusable, and why.
+  Invalid(message: String)
+  /// A skill: its frontmatter name and description, and its resolved
+  /// `SKILL.md`.
+  Found(name: String, description: String, skill_file: String)
+}
+
+fn candidate(path: String, entry: String) -> Entry {
+  case link_info(path) {
+    Ok(file_info.Info(kind: file_info.Directory, ..))
+    | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
+      case realpath(path) {
+        Ok(directory) ->
+          case file_info.read(directory) {
+            Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+              parse_skill(join([directory, "SKILL.md"]), entry)
+            _ -> Skip
+          }
+        Error(_) -> Invalid("skill directory cannot be resolved")
+      }
+    Ok(_) -> Skip
+    Error(_) -> Invalid("cannot be inspected")
+  }
+}
+
+fn parse_skill(path: String, entry: String) -> Entry {
+  case realpath(path) {
+    Ok(skill_file) ->
+      case file_info.read(skill_file) {
+        Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+          if size > max_skill_bytes
+        -> Invalid("SKILL.md exceeds 1048576 bytes")
+        Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+          case frontmatter.read(skill_file, entry) {
+            Ok(#(name, description)) if name == entry ->
+              Found(name, description, skill_file)
+            Ok(_) -> Invalid("frontmatter name must match directory name")
+            Error(message) -> Invalid(message)
+          }
+        Ok(_) -> Invalid("SKILL.md is not a regular file")
+        Error(_) -> Invalid("SKILL.md cannot be inspected")
+      }
+    Error(reason) ->
+      case file_info.is(reason, "enoent") {
+        True -> Invalid("missing SKILL.md")
+        False -> Invalid("SKILL.md cannot be resolved")
+      }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Change detection
+
+/// What the runtime compares to tell whether any skill changed, without
+/// parsing YAML or building candidates. Contents are hashed as well as
+/// identities, so a same-length edit in place still shows.
+pub opaque type Inputs {
+  Inputs(sources: List(Source))
+}
+
+type Source {
+  /// A root or directory past the discovery limit.
+  Limited(path: String)
+  /// A root that could not be listed or is missing.
+  UnlistedRoot(path: String, listing: RootListing)
+  /// A skill directory and what its `SKILL.md` looked like.
+  SkillDirectory(path: String, fingerprint: Fingerprint)
+  /// An entry that could not be inspected.
+  Uninspected(path: String, reason: Atom)
+}
+
+pub fn inputs(workspace: String, home: String, builtin: String) -> Inputs {
+  use <- with_link_memo
+  let #(sources, _) =
+    input_roots(
+      list.append(roots(workspace, home), builtin_roots(builtin)),
+      [],
+      0,
+    )
+  Inputs(sources)
+}
+
+fn input_roots(
+  roots: List(String),
+  sources: List(Source),
+  count: Int,
+) -> #(List(Source), Int) {
+  case roots {
+    [] -> #(list.reverse(sources), count)
+    [root, ..rest] if count >= max_skills ->
+      input_roots(rest, [Limited(root), ..sources], count)
+    [root, ..rest] ->
+      case root_entries(root) {
+        RootEntries(lexical, entries) -> {
+          let #(sources, count) =
+            input_entries(entries, lexical, sources, count)
+          input_roots(rest, sources, count)
+        }
+        listing ->
+          input_roots(rest, [UnlistedRoot(root, listing), ..sources], count)
+      }
+  }
+}
+
+fn input_entries(
+  entries: List(String),
+  root: String,
+  sources: List(Source),
+  count: Int,
+) -> #(List(Source), Int) {
+  case entries {
+    [] -> #(sources, count)
+    _ if count >= max_skills -> #([Limited(root), ..sources], count)
+    [entry, ..rest] -> {
+      let path = join([root, entry])
+      case link_info(path) {
+        Ok(file_info.Info(kind: file_info.Directory, ..))
+        | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
+          case file_info.read(path) {
+            Ok(file_info.Info(kind: file_info.Directory, ..)) -> {
+              let fingerprint = bounded_fingerprint(join([path, "SKILL.md"]))
+              input_entries(
+                rest,
+                root,
+                [SkillDirectory(path, fingerprint), ..sources],
+                count + 1,
+              )
+            }
+            Ok(_) -> input_entries(rest, root, sources, count)
+            Error(reason) ->
+              input_entries(
+                rest,
+                root,
+                [Uninspected(path, reason), ..sources],
+                count + 1,
+              )
+          }
+        Ok(_) -> input_entries(rest, root, sources, count)
+        Error(reason) ->
+          input_entries(
+            rest,
+            root,
+            [Uninspected(path, reason), ..sources],
+            count + 1,
+          )
+      }
+    }
+  }
+}
+
+/// Where a `SKILL.md` and its directory really are, their selection
+/// identity, and the file's bounded contents hash.
+type Fingerprint {
+  Resolved(
+    directory: Result(String, Atom),
+    file: String,
+    identity: Result(String, Nil),
+    contents: file_fingerprint.Fingerprint,
+  )
+  Unresolved(directory: Result(String, Atom), reason: Atom)
+}
+
+fn bounded_fingerprint(path: String) -> Fingerprint {
+  let directory = realpath(dirname(path))
+  case realpath(path) {
+    Ok(actual) -> {
+      let identity = case directory {
+        Ok(actual_directory) -> selection_identity(actual_directory, actual)
+        Error(_) -> Error(Nil)
+      }
+      Resolved(
+        directory,
+        actual,
+        identity,
+        file_fingerprint.fingerprint(actual, max_skill_bytes),
+      )
+    }
+    Error(reason) -> Unresolved(directory, reason)
+  }
+}
+
+/// Which file system objects a selected skill's directory and `SKILL.md`
+/// are: their inodes and devices. Content edits keep it, and replacing
+/// either object changes it. Sessions keep it, so it hashes the same
+/// external term as before.
+fn selection_identity(
+  directory: String,
+  instruction: String,
+) -> Result(String, Nil) {
+  case file_info.read(directory), file_info.read(instruction) {
+    Ok(directory), Ok(instruction) ->
+      #(object(directory), object(instruction))
+      |> term_codec.encode
+      |> digest.sha256
+      |> bit_array.base16_encode
+      |> Ok
+    _, _ -> Error(Nil)
+  }
+}
+
+fn object(info: file_info.Info) -> #(Int, Int, Int) {
+  #(info.inode, info.major_device, info.minor_device)
+}
+
+// ---------------------------------------------------------------------------
+// A selected skill
+
+/// The name, description, source, and instructions of a recorded skill.
+pub fn activate(
+  skill: Recorded,
+) -> Result(#(String, String, String, String), String) {
+  protect.attempt(fn() {
+    use #(canonical, _) <- result.try(check_selected(skill))
+    case file.read_prefix(canonical, max_skill_bytes + 1) {
+      Ok(instructions) ->
+        case bit_array.byte_size(instructions) > max_skill_bytes {
+          True -> Error("SKILL.md exceeds 1048576 bytes")
+          False ->
+            case bit_array.to_string(instructions) {
+              Ok(text) ->
+                Ok(#(skill.name, skill.description, skill.source, text))
+              Error(Nil) -> Error("SKILL.md must be UTF-8 text")
+            }
+        }
+      Error(_) -> Error("SKILL.md cannot be read")
+    }
+  })
+  |> result.replace_error("skill activation failed")
+  |> result.flatten
+}
+
+/// The files bundled with a recorded skill, sorted, whether the listing was
+/// cut short, and its diagnostics.
+pub fn list_resources(
+  skill: Recorded,
+) -> Result(#(List(String), Bool, List(String)), String) {
+  protect.attempt(fn() {
+    use #(_, directory) <- result.try(check_selected(skill))
+    let walk =
+      walk_resources(directory, "", 0, Walk([], 0, [], 0, False), dict.new())
+    Ok(#(
+      list.sort(walk.files, string.compare),
+      walk.truncated,
+      limit_diagnostics(list.reverse(walk.diagnostics)),
+    ))
+  })
+  |> result.replace_error("resource listing failed")
+  |> result.flatten
+}
+
+/// One page of a recorded skill's bundled file.
+pub fn read_resource(
+  skill: Recorded,
+  relative: String,
+  offset: Int,
+  limit: Int,
+) -> Result(Page, String) {
+  case offset >= 0 && limit >= 1 && limit <= max_read_bytes {
+    False -> Error("offset must be nonnegative and limit must be 1..65536")
+    True ->
+      protect.attempt(fn() {
+        use #(_, directory) <- result.try(check_selected(skill))
+        read_selected_resource(directory, relative, offset, limit)
+      })
+      |> result.replace_error("resource read failed")
+      |> result.flatten
+  }
+}
+
+/// The resolved `SKILL.md` and directory of a recorded skill, once its
+/// files are still the ones the session selected and its frontmatter still
+/// says the same.
+fn check_selected(skill: Recorded) -> Result(#(String, String), String) {
+  case realpath(dirname(skill.source)), realpath(skill.source) {
+    Ok(directory), Ok(canonical) -> {
+      let same =
+        directory == skill.directory
+        && canonical == skill.instruction
+        && selection_identity(directory, canonical) == Ok(skill.identity)
+      case same {
+        False ->
+          Error("selected skill identity changed; reload the skills extension")
+        True ->
+          case file_info.read(canonical) {
+            Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+              if size > max_skill_bytes
+            -> Error("SKILL.md exceeds 1048576 bytes")
+            Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+              case frontmatter.read(canonical, skill.name) {
+                Ok(#(name, description))
+                  if name == skill.name && description == skill.description
+                -> Ok(#(canonical, directory))
+                Ok(_) ->
+                  Error(
+                    "SKILL.md metadata changed since this session opened; reload the skills extension",
+                  )
+                Error(message) -> Error(message)
+              }
+            _ -> Error("selected SKILL.md is unavailable")
+          }
+      }
+    }
+    _, _ -> Error("selected skill is unavailable; reload the skills extension")
+  }
+}
+
+type Walk {
+  Walk(
+    files: List(String),
+    file_count: Int,
+    diagnostics: List(String),
+    entries: Int,
+    truncated: Bool,
+  )
+}
+
+fn full(walk: Walk) -> Bool {
+  walk.file_count >= max_resources || walk.entries >= max_resource_entries
+}
+
+/// `seen` holds the directories above this one, so a link back up is
+/// skipped while the same directory reached twice by other paths is not.
+fn walk_resources(
+  directory: String,
+  relative: String,
+  depth: Int,
+  walk: Walk,
+  seen: Dict(String, Nil),
+) -> Walk {
+  case full(walk), depth > max_resource_depth, dict.has_key(seen, directory) {
+    True, _, _ -> Walk(..walk, truncated: True)
+    False, True, _ ->
+      Walk(
+        ..walk,
+        diagnostics: ["resource depth limit reached", ..walk.diagnostics],
+        truncated: True,
+      )
+    False, False, True ->
+      Walk(..walk, diagnostics: [
+        diagnostic(relative, "resource directory cycle skipped"),
+        ..walk.diagnostics
+      ])
+    False, False, False ->
+      case file_info.list(directory) {
+        Ok(names) ->
+          walk_entries(
+            list.sort(names, string.compare),
+            directory,
+            relative,
+            depth,
+            walk,
+            dict.insert(seen, directory, Nil),
+          )
+        Error(_) ->
+          Walk(
+            ..walk,
+            diagnostics: [
+              diagnostic(relative, "resource directory cannot be listed"),
+              ..walk.diagnostics
+            ],
+            entries: walk.entries + 1,
+          )
+      }
+  }
+}
+
+fn walk_entries(
+  names: List(String),
+  directory: String,
+  relative: String,
+  depth: Int,
+  walk: Walk,
+  seen: Dict(String, Nil),
+) -> Walk {
+  case names {
+    [] -> walk
+    _ ->
+      case full(walk) {
+        True -> Walk(..walk, truncated: True)
+        False -> {
+          let assert [name, ..rest] = names
+          let lexical = join([directory, name])
+          let path = case relative {
+            "" -> name
+            _ -> join([relative, name])
+          }
+          let counted = Walk(..walk, entries: walk.entries + 1)
+          let walk = case realpath(lexical) {
+            Ok(actual) ->
+              case file_info.read(actual) {
+                Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+                  walk_resources(actual, path, depth + 1, counted, seen)
+                Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+                  if size <= max_resource_bytes
+                ->
+                  Walk(
+                    ..counted,
+                    files: [path, ..walk.files],
+                    file_count: walk.file_count + 1,
+                  )
+                Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+                  Walk(..counted, diagnostics: [
+                    diagnostic(path, "resource exceeds 16777216 bytes"),
+                    ..walk.diagnostics
+                  ])
+                _ -> counted
+              }
+            Error(_) ->
+              Walk(..counted, diagnostics: [
+                diagnostic(path, "resource cannot be resolved"),
+                ..walk.diagnostics
+              ])
+          }
+          walk_entries(rest, directory, relative, depth, walk, seen)
+        }
+      }
+  }
+}
+
+fn read_selected_resource(
+  root: String,
+  relative: String,
+  offset: Int,
+  limit: Int,
+) -> Result(Page, String) {
+  case valid_relative(relative) {
+    False -> Error("resource must be a relative path without parent traversal")
+    True ->
+      case realpath(join([root, relative])) {
+        Ok(actual) -> read_page(actual, offset, limit)
+        Error(reason) ->
+          case file_info.is(reason, "enoent") {
+            True -> Error("resource does not exist")
+            False -> Error("resource cannot be resolved")
+          }
+      }
+  }
+}
+
+fn read_page(path: String, offset: Int, limit: Int) -> Result(Page, String) {
+  case file_info.read(path) {
+    Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+      if size > max_resource_bytes
+    -> Error("resource exceeds 16777216 bytes")
+    Ok(file_info.Info(kind: file_info.Regular, size:, ..)) if offset > size ->
+      Error("offset exceeds resource size")
+    Ok(file_info.Info(kind: file_info.Regular, size:, ..)) ->
+      case file.read_range(path, offset, limit) {
+        Ok(chunk) -> {
+          let next = offset + bit_array.byte_size(chunk)
+          let #(encoding, content) = case bit_array.to_string(chunk) {
+            Ok(text) -> #("utf-8", text)
+            Error(Nil) -> #("base64", bit_array.base64_encode(chunk, True))
+          }
+          Ok(Page(encoding, content, next, next < size, size, path))
+        }
+        Error(_) -> Error("resource cannot be read")
+      }
+    Ok(_) -> Error("resource is not a regular file")
+    Error(_) -> Error("resource cannot be inspected")
+  }
+}
+
+fn valid_relative(relative: String) -> Bool {
+  relative != ""
+  && pathtype(relative) == atom.create("relative")
+  && !string.contains(relative, "\u{0}")
+  && list.all(split(relative), fn(part) {
+    part != "" && part != "." && part != ".."
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+
+/// `path` made absolute with every symbolic link resolved, one component at
+/// a time.
+fn realpath(path: String) -> Result(String, Atom) {
+  resolve_path(absname(path), 0)
+}
+
+fn resolve_path(path: String, hops: Int) -> Result(String, Atom) {
+  case hops > max_link_hops {
+    True -> Error(atom.create("eloop"))
+    False -> {
+      let assert [root, ..parts] = split(absname(path))
+      resolve_parts(root, parts, hops)
+    }
+  }
+}
+
+fn resolve_parts(
+  current: String,
+  parts: List(String),
+  hops: Int,
+) -> Result(String, Atom) {
+  case parts {
+    [] ->
+      case link_info(current) {
+        Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
+          resolve_link(current, [], hops)
+        Ok(_) -> Ok(absname(current))
+        Error(reason) -> Error(reason)
+      }
+    [".", ..rest] -> resolve_parts(current, rest, hops)
+    ["..", ..rest] -> resolve_parts(dirname(current), rest, hops)
+    [part, ..rest] -> {
+      let next = join([current, part])
+      case link_info(next) {
+        Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
+          resolve_link(next, rest, hops)
+        Ok(_) -> resolve_parts(next, rest, hops)
+        Error(reason) -> Error(reason)
+      }
+    }
+  }
+}
+
+fn resolve_link(
+  link: String,
+  rest: List(String),
+  hops: Int,
+) -> Result(String, Atom) {
+  case read_link(link) {
+    Ok(target) -> {
+      let target = charlist.to_string(target)
+      let base = case pathtype(target) == atom.create("absolute") {
+        True -> target
+        False -> join([dirname(link), target])
+      }
+      resolve_path(join([base, ..rest]), hops + 1)
+    }
+    Error(reason) -> Error(reason)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Link lookups shared within one walk
+
+/// While a walk runs, every path component's link lookup is kept in the
+/// process dictionary, so one walk looks each shared prefix up once. On a
+/// machine starved of CPU every lookup is a wait, so the same facts are read
+/// in far fewer of them. Threading the memo through every resolution would
+/// change every signature here for a cache that lives for one call.
+fn with_link_memo(run: fn() -> a) -> a {
+  case memo_get(LinkMemo) == undefined() {
+    False -> run()
+    True -> {
+      let _ = memo_put(LinkMemo, dict.new())
+      let outcome = protect.attempt(run)
+      let _ = memo_erase(LinkMemo)
+      case outcome {
+        Ok(value) -> value
+        Error(crash) -> panic as crash
+      }
+    }
+  }
+}
+
+fn link_info(path: String) -> Result(file_info.Info, Atom) {
+  let memo = memo_get(LinkMemo)
+  case memo == undefined() {
+    True -> file_info.read_link(path)
+    False -> {
+      let memo: Dict(String, Result(file_info.Info, Atom)) = coerce(memo)
+      case dict.get(memo, path) {
+        Ok(known) -> known
+        Error(Nil) -> {
+          let fresh = file_info.read_link(path)
+          let _ = memo_put(LinkMemo, dict.insert(memo, path, fresh))
+          fresh
+        }
+      }
+    }
+  }
+}
+
+/// The process dictionary key, `albedo_skills_link_memo`.
+type MemoKey {
+  LinkMemo
+}
+
+fn undefined() -> Dynamic {
+  atom.to_dynamic(atom.create("undefined"))
+}
+
+@external(erlang, "erlang", "get")
+fn memo_get(key: MemoKey) -> Dynamic
+
+@external(erlang, "erlang", "put")
+fn memo_put(
+  key: MemoKey,
+  memo: Dict(String, Result(file_info.Info, Atom)),
+) -> Dynamic
+
+@external(erlang, "erlang", "erase")
+fn memo_erase(key: MemoKey) -> Dynamic
+
+/// The memo is only ever stored by `link_info` and `with_link_memo`.
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: Dynamic) -> a
+
+// ---------------------------------------------------------------------------
+// Text
+
+fn diagnostic(path: String, message: String) -> String {
+  path <> ": " <> message
+}
+
+fn limit_diagnostics(diagnostics: List(String)) -> List(String) {
+  let count = list.length(diagnostics)
+  case count <= max_diagnostics {
+    True -> diagnostics
+    False ->
+      list.append(list.take(diagnostics, max_diagnostics - 1), [
+        int.to_string(count - max_diagnostics + 1)
+        <> " additional skill diagnostics omitted",
+      ])
+  }
+}
+
+@external(erlang, "filename", "join")
+fn join(parts: List(String)) -> String
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
+
+@external(erlang, "filename", "absname")
+fn absname(path: String) -> String
+
+@external(erlang, "filename", "split")
+fn split(path: String) -> List(String)
+
+@external(erlang, "filename", "pathtype")
+fn pathtype(path: String) -> Atom
+
+@external(erlang, "file", "read_link")
+fn read_link(path: String) -> Result(Charlist, Atom)

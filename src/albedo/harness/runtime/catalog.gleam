@@ -15,6 +15,7 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/term_codec
 import albedo/harness/settings/composition
 import albedo/harness/skills/catalog as skills
+import albedo/harness/skills/files as skill_files
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -189,7 +190,7 @@ fn walk_sources(
   use saved <- result.try(saved |> result.replace_error(unavailable))
   protect.attempt(fn() {
     let files = #(
-      skills_inputs(workspace, sources_home, builtin),
+      skill_files.inputs(workspace, sources_home, builtin),
       instruction_files.inputs(workspace, sources_home),
     )
     let section = fn(file, key) {
@@ -213,9 +214,6 @@ fn walk_sources(
 fn term_fingerprint(term: a) -> String {
   term_codec.encode_deterministic(term) |> digest.sha256 |> digest.hex
 }
-
-@external(erlang, "albedo_skills", "inputs")
-fn skills_inputs(workspace: String, home: String, builtin: String) -> Dynamic
 
 pub fn inspect(
   home: String,
