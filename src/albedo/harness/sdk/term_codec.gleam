@@ -30,6 +30,35 @@ pub fn decode_safe(bytes: BitArray) -> Result(Dynamic, Nil) {
   |> result.replace_error(Nil)
 }
 
+/// The elements of a decoded tuple, in order, for shape checks that must
+/// match the tuple's size exactly. Any other value is an error.
+pub fn tuple(value: Dynamic) -> Result(List(Dynamic), Nil) {
+  case is_tuple(value) {
+    True -> Ok(tuple_to_list(value))
+    False -> Error(Nil)
+  }
+}
+
+/// A decoded binary. A bitstring whose size is not whole bytes is an error.
+pub fn binary(value: Dynamic) -> Result(BitArray, Nil) {
+  case is_binary(value) {
+    True -> Ok(unsafe_binary(value))
+    False -> Error(Nil)
+  }
+}
+
+@external(erlang, "erlang", "is_binary")
+fn is_binary(value: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_binary(value: Dynamic) -> BitArray
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "tuple_to_list")
+fn tuple_to_list(value: Dynamic) -> List(Dynamic)
+
 @external(erlang, "erlang", "term_to_binary")
 fn term_to_binary(value: a, options: List(EncodeOption)) -> BitArray
 

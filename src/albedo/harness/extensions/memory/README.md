@@ -85,9 +85,13 @@ interruption between operations, without a power-loss guarantee for directory
 metadata.
 
 The owner is [`files.gleam`](files.gleam). Its native
-[`albedo_memory.erl`](albedo_memory.erl) keeps the file, lock, and term-format
-primitives that no SDK helper provides. Supporting scenarios live in the
-[snapshot tests](../../../../../test/harness/memory_snapshot_test.erl) and
+[`albedo_memory.erl`](albedo_memory.erl) keeps the file and lock primitives that
+no SDK helper provides. `files.gleam` encodes import receipts and transfer
+digests in the external term format through
+[`sdk/term_codec`](../../sdk/term_codec.gleam). Supporting scenarios live in the
+[snapshot tests](../../../../../test/harness/memory_snapshot_test.erl),
+[receipt compatibility tests](../../../../../test/harness/memory_receipt_test.gleam),
+and
 [transfer-owner tests](../../../../../test/harness/transfer_owners_test.gleam).
 See [workspaces](../../../../../robot-docs/workspaces.md) for transfer ownership
 and linked-workspace behavior.

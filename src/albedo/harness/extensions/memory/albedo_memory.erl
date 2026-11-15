@@ -1,10 +1,9 @@
-%% File, lock, and term-format primitives for project memory. The memory
-%% policy, snapshots, and import recovery live in files.gleam.
+%% File and lock primitives for project memory. The memory policy,
+%% snapshots, import recovery, receipts, and digests live in files.gleam.
 %%
 %% This stays Erlang for what no SDK helper provides: file errors with their
 %% posix reason, appends, synced exclusive temporary files, directory
-%% listings, a global lock per workspace, and the external term format the
-%% import receipts and transfer digests have always used.
+%% listings, and a global lock per workspace.
 -module(albedo_memory).
 -export([
     join/1,
@@ -16,10 +15,7 @@
     ensure_dir/1,
     list_dir/1,
     journals/1,
-    with_lock/2,
-    term_digest/1,
-    encode_receipt/1,
-    decode_receipt/1
+    with_lock/2
 ]).
 -include_lib("kernel/include/file.hrl").
 
@@ -70,36 +66,6 @@ with_lock(Root, Fun) ->
     case global:trans({{?MODULE, Root}, self()}, Fun) of
         aborted -> {error, <<"memory workspace lock unavailable">>};
         Result -> Result
-    end.
-
-term_digest(Term) -> crypto:hash(sha256, term_to_binary(Term)).
-
-encode_receipt(State) -> term_to_binary({1, State}).
-
-%% {ok, {done, Sources}}, {ok, {pending, Sources, Before, After}}, or
-%% {error, Reason}.
-decode_receipt(Bytes) ->
-    try binary_to_term(Bytes, [safe]) of
-        {1, {done, Sources} = State} when is_list(Sources) ->
-            sources(State, Sources);
-        {1, {pending, Sources, Before, After} = State} when
-            is_list(Sources), is_binary(Before), is_binary(After)
-        ->
-            sources(State, Sources);
-        _ ->
-            {error, <<"invalid memory import receipt">>}
-    catch
-        error:badarg -> {error, <<"invalid memory import receipt">>}
-    end.
-
-sources(State, Sources) ->
-    Valid = fun
-        ({Key, Digest}) -> is_binary(Key) andalso is_binary(Digest);
-        (_) -> false
-    end,
-    case lists:all(Valid, Sources) of
-        true -> {ok, State};
-        false -> {error, <<"invalid memory import sources">>}
     end.
 
 atomic_write(Path, Bytes) ->

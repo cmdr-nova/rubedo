@@ -7,7 +7,11 @@
 
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/term_codec
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -46,7 +50,8 @@ type ListError {
 /// A file's `.imports` receipt: the committed sources, or an import whose
 /// payload replacement may not have happened yet. Each source pairs a hashed
 /// origin, transfer, and workspace identity with the imported bytes' digest.
-type Receipt {
+@internal
+pub type Receipt {
   Done(sources: List(#(BitArray, BitArray)))
   Pending(
     sources: List(#(BitArray, BitArray)),
@@ -677,12 +682,83 @@ fn journals(root: String) -> List(String)
 @external(erlang, "albedo_memory", "with_lock")
 fn with_lock(root: String, run: fn() -> Result(a, String)) -> Result(a, String)
 
-/// The SHA-256 of a value's external term format.
-@external(erlang, "albedo_memory", "term_digest")
-fn term_digest(term: a) -> BitArray
+/// The SHA-256 of a value's external term format, which import keys and
+/// transfer digests have always used.
+@internal
+pub fn term_digest(term: a) -> BitArray {
+  digest.sha256(term_codec.encode(term))
+}
 
-@external(erlang, "albedo_memory", "encode_receipt")
-fn encode_receipt(state: Receipt) -> BitArray
+/// An import receipt in the external term format earlier daemons wrote:
+/// `{1, {done, Sources}}` or `{1, {pending, Sources, Before, After}}`.
+@internal
+pub fn encode_receipt(state: Receipt) -> BitArray {
+  term_codec.encode(#(1, state))
+}
 
-@external(erlang, "albedo_memory", "decode_receipt")
-fn decode_receipt(bytes: BitArray) -> Result(Receipt, String)
+@internal
+pub fn decode_receipt(bytes: BitArray) -> Result(Receipt, String) {
+  let invalid = "invalid memory import receipt"
+  let shape = {
+    use term <- result.try(term_codec.decode_safe(bytes))
+    use versioned <- result.try(term_codec.tuple(term))
+    use state <- result.try(case versioned {
+      [version, state] ->
+        case decode.run(version, decode.int) {
+          Ok(1) -> term_codec.tuple(state)
+          _ -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    })
+    case state {
+      [tag, sources] ->
+        case tag_name(tag), list_of(sources) {
+          Ok("done"), Ok(sources) ->
+            Ok(#(sources, fn(sources) { Done(sources) }))
+          _, _ -> Error(Nil)
+        }
+      [tag, sources, before, after] ->
+        case
+          tag_name(tag),
+          list_of(sources),
+          term_codec.binary(before),
+          term_codec.binary(after)
+        {
+          Ok("pending"), Ok(sources), Ok(before), Ok(after) ->
+            Ok(#(sources, fn(sources) { Pending(sources, before, after) }))
+          _, _, _, _ -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
+  }
+  case shape {
+    Error(Nil) -> Error(invalid)
+    Ok(#(sources, receipt)) ->
+      case list.try_map(sources, source) {
+        Ok(sources) -> Ok(receipt(sources))
+        Error(Nil) -> Error("invalid memory import sources")
+      }
+  }
+}
+
+fn tag_name(tag: Dynamic) -> Result(String, Nil) {
+  decode.run(tag, atom.decoder())
+  |> result.map(atom.to_string)
+  |> result.replace_error(Nil)
+}
+
+fn list_of(value: Dynamic) -> Result(List(Dynamic), Nil) {
+  decode.run(value, decode.list(decode.dynamic)) |> result.replace_error(Nil)
+}
+
+/// One `{Key, Digest}` pair of binaries.
+fn source(value: Dynamic) -> Result(#(BitArray, BitArray), Nil) {
+  case term_codec.tuple(value) {
+    Ok([key, digest]) ->
+      case term_codec.binary(key), term_codec.binary(digest) {
+        Ok(key), Ok(digest) -> Ok(#(key, digest))
+        _, _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}

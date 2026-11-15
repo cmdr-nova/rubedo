@@ -191,8 +191,9 @@ The SDK also provides these helpers.
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
 - [`sdk/term_codec`](../src/albedo/harness/sdk/term_codec.gleam): The Erlang
   external term format for caches and fingerprints that earlier daemons wrote.
-  `decode_safe` refuses bytes that would create unknown atoms or functions. Use
-  JSON for new persisted data.
+  `decode_safe` refuses bytes that would create unknown atoms or functions.
+  `tuple` and `binary` check decoded shapes exactly. Use JSON for new persisted
+  data.
 - [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warning and debug messages
   for the daemon's log. Never include secrets or tokens.
 - [`sdk/process_flag`](../src/albedo/harness/sdk/process_flag.gleam): Flags in
