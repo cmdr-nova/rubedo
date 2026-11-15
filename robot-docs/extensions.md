@@ -369,11 +369,13 @@ When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
 tables. The host replaces it before an extension's callback runs:
 
-- `composition.tools` and `composition.routes` wrap each extension's tools and
-  routes, so one `host.Context` per composition reaches each route with its own
-  extension's handle. They wrap when read, not in `composition.compose`: the
-  composition is copied between processes, and a stored wrapper copied its
-  handle once per closure, about 18 KB per idle session.
+- `composition.tools`, `composition.tool`, and `composition.routes` wrap each
+  extension's tools and routes, so one `host.Context` per composition reaches
+  each route with its own extension's handle, bound to the calling session. They
+  wrap when read, not in `composition.compose`: the composition is copied
+  between processes, and a stored wrapper copied its handle once per closure,
+  about 18 KB per idle session. `composition.definitions` reads tool definitions
+  without wrapping, and `composition.tool` wraps only the tool a call names.
 - `extension.service` scopes the `Daemon` its handler receives.
 - `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
   the `ModelContext` for the provider they ask.

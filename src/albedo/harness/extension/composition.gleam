@@ -12,6 +12,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
+import albedo/openai_api/types
 import gleam/io
 import gleam/list
 import gleam/option
@@ -237,18 +238,22 @@ fn broken(name: String, reason: String) -> extension.Prepared {
 /// its own copy of the handle. Stored that way it cost about 18 KB per idle
 /// session (idle_session_beam, robot-docs/perf.md).
 fn scoped(composition: Composition) -> List(extension.Managed) {
-  list.map(contributions(composition), fn(item) {
-    case
-      list.find(composition.extensions, fn(candidate) {
-        candidate.name == item.extension
-      })
-    {
-      Ok(candidate) ->
-        extension.scoped(item.value, candidate, composition.ledger)
-      // A broken extension contributes only its warnings.
-      Error(Nil) -> item.value
-    }
-  })
+  list.map(contributions(composition), scope(composition, _))
+}
+
+fn scope(
+  composition: Composition,
+  item: extension.Prepared,
+) -> extension.Managed {
+  case
+    list.find(composition.extensions, fn(candidate) {
+      candidate.name == item.extension
+    })
+  {
+    Ok(candidate) -> extension.scoped(item.value, candidate, composition.ledger)
+    // A broken extension contributes only its warnings.
+    Error(Nil) -> item.value
+  }
 }
 
 pub fn value(prepared: extension.Prepared) -> extension.Managed {
@@ -367,6 +372,33 @@ fn reach(tools: List(String)) -> String {
 
 pub fn tools(composition: Composition) -> List(extension.Tool) {
   list.flat_map(scoped(composition), fn(value) { value.tools })
+}
+
+/// Every tool's definition, in `tools` order. Reading definitions wraps
+/// nothing, so the per-turn tool list costs no scoping.
+pub fn definitions(composition: Composition) -> List(types.Tool) {
+  list.flat_map(contributions(composition), fn(item) {
+    list.map(item.value.tools, fn(tool) { tool.definition })
+  })
+}
+
+/// The tool named `name`, scoped like `tools` returns it. Only that tool is
+/// wrapped, so a call costs one wrapper rather than every tool's.
+pub fn tool(
+  composition: Composition,
+  name: String,
+) -> Result(extension.Tool, Nil) {
+  list.find_map(contributions(composition), fn(item) {
+    use found <- result.try(
+      list.find(item.value.tools, fn(tool) { tool.definition.name == name }),
+    )
+    let single =
+      extension.Prepared(
+        ..item,
+        value: extension.Managed(..item.value, tools: [found], routes: []),
+      )
+    list.first(scope(composition, single).tools)
+  })
 }
 
 /// With `hook` last when any extension hooks the session: it reports the

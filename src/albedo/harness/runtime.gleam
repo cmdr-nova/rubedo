@@ -1712,8 +1712,7 @@ fn serve(
 }
 
 pub fn tools(prepared: Prepared) -> List(types.Tool) {
-  composition.tools(prepared.composition)
-  |> list.map(fn(tool) { tool.definition })
+  composition.definitions(prepared.composition)
 }
 
 fn tool_call(
@@ -1722,8 +1721,7 @@ fn tool_call(
   call: types.ToolCall,
   images: types.ImageLimits,
 ) -> Result(#(extension.Tool, extension.Context), Nil) {
-  composition.tools(session.composition)
-  |> list.find(fn(tool) { tool.definition.name == call.name })
+  composition.tool(session.composition, call.name)
   |> result.map(fn(tool) {
     #(
       tool,
@@ -1775,8 +1773,8 @@ pub fn invoke(
 /// call the bindings directly. Any other call comes back unchanged.
 pub fn as_cell(prepared: Prepared, call: types.ToolCall) -> types.ToolCall {
   let declared = fn(name) {
-    composition.tools(prepared.composition)
-    |> list.any(fn(tool) { tool.definition.name == name })
+    composition.definitions(prepared.composition)
+    |> list.any(fn(tool) { tool.name == name })
   }
   case !declared(call.name) && declared(cell_tool.name) && binding(call.name) {
     False -> call
