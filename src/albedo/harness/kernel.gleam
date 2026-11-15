@@ -758,7 +758,9 @@ fn open_inner(
 
 /// How to boot a local kernel from the last python tree a fresh kernel
 /// started cleanly from, for a fresh boot the current tree just failed. A
-/// remote kernel runs the bundle staged on its host, so it has none.
+/// remote kernel runs the bundle staged on its host, so it has none. The boot
+/// claims the saved tree before it starts, so pruning spares it while the
+/// kernel lives, and fails when pruning took it first.
 fn fallback_booter(
   store: store.Store,
   cwd: String,
@@ -776,8 +778,17 @@ fn fallback_booter(
     Ok(location.Remote(..)) -> Error(Nil)
     _ -> {
       use found <- result.try(fallback_paths())
-      booter_with_spare(store, cwd, host, modules, None, Ok(found))
-      |> result.replace_error(Nil)
+      use #(modules, runs, boot) <- result.map(
+        booter_with_spare(store, cwd, host, modules, None, Ok(found))
+        |> result.replace_error(Nil),
+      )
+      #(modules, runs, fn(record: link.Record, fresh) {
+        use _ <- result.try(
+          python_tree.claim(found.1, record.run_dir)
+          |> result.map_error(Unavailable),
+        )
+        boot(record, fresh)
+      })
     }
   }
 }

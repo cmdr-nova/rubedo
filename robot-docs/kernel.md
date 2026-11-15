@@ -224,6 +224,17 @@ successfully, after recorded cleanup of the failed launch succeeds. A remote
 kernel uses a staged bundle and does not have that local fallback. Opening with
 a spare also requires spare cleanup to succeed.
 
+[`python_tree`](../src/albedo/harness/kernel/python_tree.gleam) owns the saved
+trees under `kernel-bundles` in the home. Each fresh local kernel that starts
+cleanly from the daemon's tree saves a copy, and saving prunes all but the
+newest four besides the one just saved. A kernel booting from a saved copy first
+claims it with a `python-tree` file in its run directory, which lasts until the
+kernel ends and removes that directory. Pruning spares every claimed copy.
+Claims and pruning hold the same lock, so a boot either claims a copy before
+pruning reads the claims or finds it gone and fails. Do not delete or hand out
+saved trees anywhere else: a fallen-back kernel still imports plugin modules and
+runs job shims from its copy after startup.
+
 [`upgrade`](../src/albedo/harness/kernel.gleam) snapshots the old namespace,
 starts a replacement, and restores state before retiring the old kernel and its
 jobs. The returned `Carried` information records what survived and what did not.

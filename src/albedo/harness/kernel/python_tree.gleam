@@ -7,6 +7,11 @@
 //// bundle digest, and `good` names the newest. A fresh boot that fails can
 //// try that copy instead (`kernel.gleam`), so a broken tree never leaves a
 //// session without a kernel.
+////
+//// A kernel booting from a saved copy claims it first: its run directory
+//// names the copy until the kernel ends and removes that directory. Pruning
+//// spares every claimed copy, and claims and pruning take the same lock, so a
+//// boot never starts from a copy that pruning is removing.
 
 import albedo/clock
 import albedo/harness/file_info
@@ -29,8 +34,12 @@ import gleam/order.{type Order}
 import gleam/result
 import gleam/string
 
-/// Saved trees kept besides the newest.
+/// Saved trees kept besides the newest and the claimed ones.
 const good_kept = 4
+
+/// The file in a local kernel's run directory that names the saved tree it
+/// runs from.
+const claim_file = "python-tree"
 
 /// Why no local kernel can start. Erlang callers read it as
 /// `{unavailable, Reason}`.
@@ -69,6 +78,58 @@ pub fn fallback_paths() -> Result(#(String, String), Nil) {
   case file.is_regular(bridge) && digest(dirname(script)) != Some(saved) {
     True -> Ok(#(python, bridge))
     False -> Error(Nil)
+  }
+}
+
+/// Claim the saved tree `bridge` is in for the kernel whose run directory is
+/// `run_dir`, before that kernel starts. Pruning spares the tree while the
+/// run directory names it. An error when the tree is gone or the claim cannot
+/// be written.
+pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
+  let tree = dirname(bridge)
+  let claimed =
+    file.with_path_lock(good_root(), fn() {
+      case file.is_regular(bridge) {
+        False -> Error("the saved python tree " <> tree <> " is gone")
+        True -> {
+          let marker = join(run_dir, claim_file)
+          use _ <- result.try(
+            written(ensure_dir(marker), "make " <> run_dir)
+            |> result.map_error(describe),
+          )
+          let _ = change_mode(run_dir, 0o700)
+          written(
+            file_write(marker, bit_array.from_string(basename(tree))),
+            "write " <> marker,
+          )
+          |> result.map_error(describe)
+        }
+      }
+    })
+  case claimed {
+    Ok(answer) -> answer
+    Error(Nil) -> Error("the saved python trees' lock was not granted")
+  }
+}
+
+/// The saved trees local kernels' run directories claim.
+fn claimed() -> List(String) {
+  let runs = join(settings.home(), "run")
+  case file_info.list(runs) {
+    Ok(names) ->
+      list.filter_map(names, fn(name) {
+        use bytes <- result.try(file.read(join_all(runs, [name, claim_file])))
+        use text <- result.map(bit_array.to_string(bytes))
+        string.trim(text)
+      })
+    Error(_) -> []
+  }
+}
+
+fn describe(saved: Saved) -> String {
+  case saved {
+    Changed -> "the tree changed"
+    Failed(reason) -> reason
   }
 }
 
@@ -254,18 +315,30 @@ fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
   })
 }
 
-/// Saved trees beyond the newest few go. A kernel still running from one
-/// keeps the modules it imported.
+/// Saved trees beyond the newest few go, except those a live kernel claims:
+/// it may still import from its tree, and its jobs run its shims.
 fn prune(root: String, keep: String) -> Result(Nil, Saved) {
+  let pruned = file.with_path_lock(root, fn() { prune_unclaimed(root, keep) })
+  case pruned {
+    Ok(answer) -> answer
+    Error(Nil) -> Error(Failed("the saved python trees' lock was not granted"))
+  }
+}
+
+fn prune_unclaimed(root: String, keep: String) -> Result(Nil, Saved) {
   use names <- result.try(
     file_info.list(root)
     |> result.map_error(fn(reason) {
       Failed("list " <> root <> ": " <> atom.to_string(reason))
     }),
   )
+  let claimed = claimed()
   names
   |> list.filter(fn(name) {
-    text_scalars.length(name) == 64 && name != keep && is_dir(join(root, name))
+    text_scalars.length(name) == 64
+    && name != keep
+    && !list.contains(claimed, name)
+    && is_dir(join(root, name))
   })
   |> list.map(fn(name) { #(modified(join(root, name)), name) })
   |> list.sort(fn(a, b) {
@@ -317,6 +390,12 @@ fn join(directory: String, name: String) -> String
 
 @external(erlang, "filename", "dirname")
 fn dirname(path: String) -> String
+
+@external(erlang, "filename", "basename")
+fn basename(path: String) -> String
+
+@external(erlang, "file", "change_mode")
+fn change_mode(path: String, mode: Int) -> Dynamic
 
 @external(erlang, "filename", "absname")
 fn absname(path: String) -> String
