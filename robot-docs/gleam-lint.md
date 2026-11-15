@@ -19,10 +19,11 @@ addition to glinter's rules. The rule implementations cover
 [clock access](../tools/lint/src/albedo_lint/rules/clock.gleam),
 [text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
-[process-wide registrations](#process-wide-registration-checks), and
-[extension storage](#extension-storage-rules). Their configured severities and
-built-in rules are in `gleam.toml`. See [test execution](testing.md) for the
-full gate.
+[process-wide registrations](#process-wide-registration-checks),
+[extension storage](#extension-storage-rules), and
+[extension capabilities](#extension-capability-rule). Their configured
+severities and built-in rules are in `gleam.toml`. See
+[test execution](testing.md) for the full gate.
 
 ## Extension boundary review
 
@@ -50,8 +51,9 @@ an exemption.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
 ownership of Erlang modules, the Erlang modules that live in the daemon, Gleam
-source paths, table ownership, and declared tables. Rule tests parse source
-fixtures and run the real visitors without a daemon. Run them with
+source paths, table ownership, declared tables, declared capabilities, and the
+capabilities each extension directory reads. Rule tests parse source fixtures
+and run the real visitors without a daemon. Run them with
 `nix develop -c tools/lint/test.sh`.
 
 The boundary index retains every path with identical source text. A copied test
@@ -131,6 +133,48 @@ Neither rule has a baseline: every extension module is checked. Fix a finding in
 the code rather than exempting it. The rule tests in
 [storage_rules_test.gleam](../tools/lint/test/storage_rules_test.gleam) parse
 fixtures for both rules.
+
+## Extension capability rule
+
+[`albedo_extension_capability`](../tools/lint/src/albedo_lint/rules/extension_capability.gleam)
+enforces the [capability declaration](extensions.md#extension-capabilities). It
+is an error in the default and review profiles. It reads modules under
+`src/albedo/harness/extensions`, and the
+[lint index](../tools/lint/src/albedo_lint/index.gleam) collects each
+directory's declaration from every `pub const uses` list under it. An element is
+a capability constructor, qualified or not.
+
+[`capabilities.gleam`](../tools/lint/src/albedo_lint/capabilities.gleam) finds
+the reads. It holds the field-to-capability table that
+[`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) documents, for
+`host.Context`, `extension.Daemon`, `extension.Preparation`,
+`extension.Startup`, `extension.Setup`, and `transfer.BindingsContext`. A read
+is a field access on a variable known to hold one of those contexts, or a record
+pattern of one that names a capability field. A lint has no types, so a variable
+holds a context when:
+
+- a function parameter, anonymous function parameter, `let`, or `use` binding
+  annotates it with a context type, under any module alias or imported
+  unqualified;
+- a `let` binds it to a variable that holds one;
+- it is the unannotated first parameter of an anonymous function passed where
+  the SDK calls it with a context: `extension.Service`'s and `service.json`'s
+  `handle`, `StartupPlugin`, `OwnedManagedPlugin`, `StartedOwnedManaged`,
+  `Extension`'s `initialise`, and a `transfer.Adapter` record's `bindings`;
+- it is the first parameter of a three-parameter anonymous function in a
+  `#("namespace", fn(...))` tuple, which is a host route.
+
+A later binding of the same name, including a `case` pattern, stops it holding
+the context. A field of the same name on another record is not a read. A context
+stored in another record, or reached through a variable the rule cannot type,
+escapes the rule; the host gate still denies the capability at run time.
+
+The rule flags each read whose capability the directory does not declare, each
+declared capability no module in the directory reads, a declared name that is
+not a capability, and a non-empty list passed inline as `uses:`. It has no
+baseline. The rule tests in
+[capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
+parse fixtures for each case.
 
 ## Process-wide registration checks
 

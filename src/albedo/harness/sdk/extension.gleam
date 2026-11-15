@@ -825,7 +825,9 @@ pub type Extension {
     reads: List(String),
     /// The host capabilities this extension's code uses (`sdk/capability`).
     /// The host replaces each capability it does not declare with a denying
-    /// stand-in in every context it passes the extension. Declare them in a `pub const uses` in the extension's
+    /// stand-in in every context it passes the extension, and the
+    /// `albedo_extension_capability` lint checks the extension's field reads
+    /// against it. Declare them in a `pub const uses` in the extension's
     /// directory and pass that constant here, or `[]`.
     uses: List(Capability),
   )

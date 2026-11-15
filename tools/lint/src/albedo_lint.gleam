@@ -8,6 +8,7 @@ import albedo_lint/index
 import albedo_lint/registrations
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
@@ -41,6 +42,7 @@ pub fn main() -> Nil {
         process_registration.rule(index),
         extension_raw_store.rule(index),
         table_ownership.rule(index),
+        extension_capability.rule(index),
       ])
     }
   }

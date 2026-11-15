@@ -216,8 +216,10 @@ whose tables refer to the inbox calls
 List the host capabilities the extension's code reads from its contexts, such as
 `inbox`, `control`, or `session_state`, in a `pub const uses` of
 `capability.Capability` constructors and pass it as `uses`. The host denies
-every capability an extension does not declare. An extension that reads none
-passes `uses: []`, as the greeting example does. See
+every capability an extension does not declare, and the
+`albedo_extension_capability` lint rule flags a read the declaration does not
+cover. An extension that reads none passes `uses: []`, as the greeting example
+does. See
 [extension capabilities](../robot-docs/extensions.md#extension-capabilities).
 
 Choose plugin types from the current `Plugin` definition instead of copying an

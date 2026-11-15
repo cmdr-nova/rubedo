@@ -15,7 +15,8 @@ import albedo/harness/sdk/memo
 import gleam/dynamic/decode
 
 /// A capability, with the context fields that carry it. The host gate in
-/// `sdk/extension` follows this mapping, so change both together.
+/// `sdk/extension` and the `albedo_extension_capability` lint rule in
+/// `tools/lint` both follow this mapping, so change all three together.
 pub type Capability {
   /// `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`: post input
   /// to any session.

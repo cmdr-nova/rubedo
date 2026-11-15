@@ -12,6 +12,7 @@ albedo_core_extension_import = "error"
 albedo_sdk_daemon_import = "error"
 albedo_process_registration = "error"
 albedo_extension_raw_store = "error"
+albedo_extension_capability = "error"
 
 missing_type_annotation = "error"
 missing_labels = "error"

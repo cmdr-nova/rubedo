@@ -506,6 +506,18 @@ warning that names both. A denied provider list logs nothing, because reading a
 list calls nothing. Extensions that declare what they use see the host's values
 unchanged.
 
+The `albedo_extension_capability` lint rule checks the declaration in extension
+code. It flags a capability field read from a context the directory does not
+declare, a declared capability no module in the directory reads, a name that is
+not a capability, and a non-empty `uses:` list written inline instead of the
+constant. It reads field access on a variable whose type is a context and record
+patterns of a context. A variable's type comes from an annotation, an alias of a
+known variable, or the callback position of an anonymous function the SDK calls
+with a context, such as a `StartupPlugin` callback or a route handler. Pass a
+context to a helper with an annotated parameter, and the helper's reads count.
+Every extension declares its capabilities, so the rule has no baseline. See
+[Gleam lint](gleam-lint.md#extension-capability-rule) for what it matches.
+
 Declare only what the extension reads. Do not declare a capability to reserve it
 for later.
 

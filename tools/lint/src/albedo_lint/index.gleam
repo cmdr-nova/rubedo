@@ -3,6 +3,7 @@
 //// each table and owns each Erlang module, and which tables each extension
 //// declares and which core tables it reads.
 
+import albedo_lint/capabilities
 import glance
 import gleam/dict.{type Dict}
 import gleam/list
@@ -28,6 +29,12 @@ pub type Index {
     /// Each extension directory's declared core reads: the string elements
     /// of every `pub const reads` list in a Gleam module under it.
     reads: Dict(String, List(String)),
+    /// Each extension directory's declared capabilities: the constructor
+    /// names in every `pub const uses` list in a Gleam module under it.
+    uses: Dict(String, List(String)),
+    /// The capabilities each extension directory's modules read from the
+    /// contexts the host passes (`albedo_lint/capabilities`).
+    used: Dict(String, List(String)),
   )
 }
 
@@ -57,7 +64,62 @@ pub fn build(root: String) -> Index {
     daemon_natives: daemon_natives(prefix),
     declared: declarations(files, "tables"),
     reads: declarations(files, "reads"),
+    uses: used_declarations(files),
+    used: capability_reads(files),
   )
+}
+
+/// The capabilities the extension named `extension` declares it uses.
+pub fn uses_by(index: Index, extension: String) -> List(String) {
+  dict.get(index.uses, extension) |> result.unwrap([])
+}
+
+/// The capabilities the extension named `extension` reads anywhere in its
+/// directory.
+pub fn used_by(index: Index, extension: String) -> List(String) {
+  dict.get(index.used, extension) |> result.unwrap([])
+}
+
+fn used_declarations(
+  files: List(#(String, String)),
+) -> Dict(String, List(String)) {
+  list.fold(files, dict.new(), fn(declared, file) {
+    case extension_of(file.0), string.contains(file.1, "const uses") {
+      Ok(extension), True -> {
+        let names = case glance.module(file.1) {
+          Ok(module) ->
+            capabilities.declared(module, "uses")
+            |> list.map(fn(element) { element.0 })
+          Error(_) -> []
+        }
+        dict.insert(
+          declared,
+          extension,
+          list.append(declared_by_dict(declared, extension), names),
+        )
+      }
+      _, _ -> declared
+    }
+  })
+}
+
+fn capability_reads(
+  files: List(#(String, String)),
+) -> Dict(String, List(String)) {
+  list.fold(files, dict.new(), fn(used, file) {
+    case extension_of(file.0), glance.module(file.1) {
+      Ok(extension), Ok(module) ->
+        dict.insert(
+          used,
+          extension,
+          capabilities.reads(module)
+            |> list.map(fn(read) { read.capability })
+            |> list.append(declared_by_dict(used, extension), _)
+            |> list.unique,
+        )
+      _, _ -> used
+    }
+  })
 }
 
 /// The tables the extension named `extension` declares.
