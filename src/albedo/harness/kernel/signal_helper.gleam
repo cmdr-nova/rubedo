@@ -7,6 +7,7 @@
 //// running and sends it requests. The wait for an answer starts when the
 //// helper has the request, so interpreter start has its own, longer budget.
 
+import albedo/harness/process_name as python_name
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import gleam/bit_array
@@ -424,8 +425,9 @@ fn dirname(path: String) -> String
 @external(erlang, "albedo@harness@kernel@python_tree", "local_paths")
 fn local_paths() -> Result(#(String, String), Dynamic)
 
-@external(erlang, "albedo_process_name", "python")
-fn process_name(python: String, role: Charlist) -> String
+fn process_name(python: String, role: Charlist) -> String {
+  python_name.python(python, charlist.to_string(role))
+}
 
 @external(erlang, "albedo@harness@kernel@environment", "clean")
 fn clean_environment() -> List(#(Charlist, Dynamic))

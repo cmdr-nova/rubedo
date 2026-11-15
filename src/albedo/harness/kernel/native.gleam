@@ -5,6 +5,7 @@
 //// binding is the OTP call itself. A call that raises on a closed port or
 //// socket returns a value instead, so a dead peer never crashes its owner.
 
+import albedo/harness/process_name as python_name
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import gleam/bit_array
@@ -380,8 +381,9 @@ pub fn python(python: String, role: String) -> String {
   process_name(python, charlist.from_string(role))
 }
 
-@external(erlang, "albedo_process_name", "python")
-fn process_name(python: String, role: Charlist) -> String
+fn process_name(python: String, role: Charlist) -> String {
+  python_name.python(python, charlist.to_string(role))
+}
 
 /// The registered process, when there is one.
 pub fn whereis_pid(name: Atom) -> Option(Pid) {

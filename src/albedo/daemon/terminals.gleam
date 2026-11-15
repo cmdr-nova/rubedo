@@ -14,6 +14,7 @@ import albedo/clock
 import albedo/daemon/port_program
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
+import albedo/harness/process_name as python_name
 import albedo/harness/sdk/protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -994,8 +995,9 @@ fn process_info(pid: Pid, item: Atom) -> Dynamic
 @external(erlang, "logger", "error")
 fn logger_error(format: String, arguments: List(String)) -> Dynamic
 
-@external(erlang, "albedo_process_name", "python")
-fn process_name(python: String, role: Charlist) -> String
+fn process_name(python: String, role: Charlist) -> String {
+  python_name.python(python, charlist.to_string(role))
+}
 
 @external(erlang, "filename", "dirname")
 fn dirname(path: String) -> String

@@ -2,6 +2,7 @@
 //// tool, and how long a kernel outlives its daemon.
 
 import albedo/harness/sdk/getenv
+import albedo/harness/trust
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
@@ -90,8 +91,9 @@ pub fn grace() -> Int {
 fn os_env() -> List(#(Charlist, Charlist))
 
 /// `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` naming the filtered CA bundle.
-@external(erlang, "albedo_trust", "environment")
-fn trust_environment() -> List(#(Charlist, Charlist))
+fn trust_environment() -> List(#(Charlist, Charlist)) {
+  trust.environment()
+}
 
 @external(erlang, "gleam_stdlib", "identity")
 fn charlist_to_dynamic(value: Charlist) -> Dynamic
