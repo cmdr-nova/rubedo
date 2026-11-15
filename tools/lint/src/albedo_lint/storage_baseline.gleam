@@ -34,7 +34,6 @@ pub const raw_store_imports: List(String) = [
   "src/albedo/harness/extensions/paperclips/migrations/title.gleam",
   "src/albedo/harness/extensions/paperclips/notifications.gleam",
   "src/albedo/harness/extensions/paperclips/rpc.gleam",
-  "src/albedo/harness/extensions/persistent_agent/extension.gleam",
   "src/albedo/harness/extensions/python/rpc.gleam",
   "src/albedo/harness/extensions/run/extension.gleam",
   "src/albedo/harness/extensions/schedule/extension.gleam",

@@ -24,7 +24,6 @@ import albedo/harness/sdk/note
 import albedo/harness/sdk/request_history as requests
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/sdk/worker
 import albedo/openai_api/types
@@ -822,7 +821,6 @@ fn reformable(
 
 type Former {
   Former(
-    ledger: store.Store,
     /// This extension's handle, granted the LCM tables' owner.
     storage: storage.Storage,
     session: String,
@@ -841,11 +839,10 @@ type Heard {
 fn prepare_former(
   preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
-  let extension.Preparation(owner:, ledger:, session:, storage:, ..) =
-    preparation
+  let extension.Preparation(owner:, session:, storage:, ..) = preparation
   worker.observer(
     owner,
-    fn(running) { listen(running, Former(ledger, storage, session, None)) },
+    fn(running) { listen(running, Former(storage, session, None)) },
     Heard,
     5000,
   )
@@ -889,7 +886,10 @@ fn form(
   call: extension.SentCall,
 ) -> Result(Nil, String) {
   use config <- result.try(load_config())
-  use last <- result.try(requests.last_turn(former.ledger, former.session))
+  use last <- result.try(requests.last_turn(
+    storage.ledger(former.storage),
+    former.session,
+  ))
   case carried_through(last, call) {
     None -> Ok(Nil)
     Some(end) -> {
@@ -905,7 +905,7 @@ fn form(
         })
       use <- bool.guard(end <= after, Ok(Nil))
       use snapshot <- result.try(conversation.snapshot(
-        former.ledger,
+        storage.ledger(former.storage),
         former.session,
       ))
       // Rows committed while the call was out, such as a message that
@@ -913,7 +913,7 @@ fn form(
       // the next memory.
       use rows <- result.try(
         conversation.fold_sources(
-          former.ledger,
+          storage.ledger(former.storage),
           snapshot,
           after + 1,
           end,
