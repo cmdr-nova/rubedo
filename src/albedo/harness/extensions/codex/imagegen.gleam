@@ -3,6 +3,8 @@
 import albedo/harness/extensions/codex/imagegen_config
 import albedo/harness/extensions/codex/images
 import albedo/harness/sdk/imagegen
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/text_scalars
@@ -36,6 +38,8 @@ fn generate(
     Ok(provider) if provider.extension == "codex" -> provider.name
     _ -> ""
   }
+  use route <- result.try(network.resolve_model(profile, "codex"))
+  use <- network_context.with_route(route)
   use #(token, account) <- result.try(access(home, request.session, profile))
   let refs =
     list.map(request.references, fn(image) {

@@ -9309,11 +9309,13 @@ components:
           maxLength: 1024
         kind:
           type: string
-          enum: [integer, text, limit]
+          enum: [integer, text, limit, map]
           description:
             integer takes a whole number from minimum to maximum; text takes a
             non-empty string of at most 4096 bytes; limit takes a whole number
-            from minimum to maximum, or -1 for no limit.
+            from minimum to maximum, or -1 for no limit; map takes an object of
+            at most 64 names to text, each name 1 to 64 bytes without whitespace
+            or =, each value text, and unset reads as empty.
         default:
           anyOf:
             - type: integer
@@ -9327,16 +9329,20 @@ components:
           anyOf:
             - type: integer
             - type: 'null'
-          description: The smallest integer accepted; null for text.
+          description: The smallest integer accepted; null for text and map.
         maximum:
           anyOf:
             - type: integer
             - type: 'null'
-          description: The largest integer accepted; null for text.
+          description: The largest integer accepted; null for text and map.
         value:
           anyOf:
             - type: integer
             - type: string
+            - type: object
+              additionalProperties:
+                type: string
+              maxProperties: 64
             - type: 'null'
           description:
             The saved value, or null when nothing is saved and the default
@@ -9417,6 +9423,10 @@ components:
               anyOf:
                 - type: integer
                 - type: string
+                - type: object
+                  additionalProperties:
+                    type: string
+                  maxProperties: 64
                 - type: 'null'
       required: [values]
       additionalProperties: false

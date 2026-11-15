@@ -15,6 +15,8 @@
 
 import albedo/clock
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
@@ -72,7 +74,11 @@ fn clamped(settings: Settings) -> Settings {
 
 /// One account to poll, and the step its source runs after each report.
 pub opaque type Watched {
-  Watched(target: Target, heal: fn(String, String, List(Limit)) -> Nil)
+  Watched(
+    target: Target,
+    heal: fn(String, String, List(Limit)) -> Nil,
+    service: String,
+  )
 }
 
 /// The accounts this daemon can poll, with credentials refreshed the way
@@ -86,15 +92,24 @@ fn enumerate(
   let accounts =
     list.flat_map(sources, fn(entry) {
       let source = entry.1
-      list.map(source.accounts(home, keys), Watched(_, source.heal))
+      network_context.routed(entry.0, fn() { Ok(source.accounts(home, keys)) })
+      |> result.unwrap([])
+      |> list.map(Watched(_, source.heal, entry.0))
     })
   let profiles =
     configuration.providers(home)
     |> result.unwrap([])
     |> list.filter_map(fn(profile) {
       use source <- result.try(list.key_find(sources, profile.extension))
-      use target <- result.map(source.profile(home, profile.name, keys))
-      Watched(target, source.heal)
+      use route <- result.try(
+        network.resolve(profile.extension) |> result.replace_error(Nil),
+      )
+      use target <- result.map(
+        network_context.with_route(route, fn() {
+          source.profile(home, profile.name, keys)
+        }),
+      )
+      Watched(target, source.heal, profile.extension)
     })
   list.append(accounts, profiles)
 }
@@ -398,7 +413,11 @@ fn run(
 ) -> #(Bool, Bool) {
   let target = watched.target
   let now = clock.system_ms()
-  case fetch(target.provider, target.credential, now) {
+  case
+    network_context.routed(watched.service, fn() {
+      fetch(target.provider, target.credential, now)
+    })
+  {
     Ok(report) -> {
       record(database, target, report.plan, report.limits, report.error, now)
       watched.heal(home, target.label, report.limits)

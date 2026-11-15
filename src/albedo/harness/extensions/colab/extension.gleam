@@ -5,6 +5,8 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/host
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/settings
@@ -60,8 +62,14 @@ fn route(
     args,
     fn(method, _args) {
       case method {
+        "colab.route" ->
+          network.resolve("colab")
+          |> result.map(network.encode)
+          |> result.map_error(fn(message) { #("colab", message) })
         "colab.account" ->
-          accounts.signed_in(settings.home())
+          network_context.routed("colab", fn() {
+            accounts.signed_in(settings.home())
+          })
           |> result.map(fn(account) {
             json.object([
               #("access", json.string(account.0)),

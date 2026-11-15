@@ -11,6 +11,7 @@
 
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/once
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -41,10 +42,14 @@ pub fn refresh(
     False -> Nil
     True -> {
       let _ =
-        once.start(refreshes(), refresh_key, fn() {
-          let _ = fetch_commit(cache, url, what, accept, after)
-          Nil
-        })
+        once.start(
+          refreshes(),
+          refresh_key,
+          network_context.carried(fn() {
+            let _ = fetch_commit(cache, url, what, accept, after)
+            Nil
+          }),
+        )
       Nil
     }
   }
@@ -151,7 +156,10 @@ pub fn isolated(
   run: fn() -> Result(a, String),
 ) -> Result(a, String) {
   let reply = process.new_subject()
-  let worker = process.spawn_unlinked(fn() { process.send(reply, run()) })
+  let worker =
+    process.spawn_unlinked(
+      network_context.carried(fn() { process.send(reply, run()) }),
+    )
   let monitor = process.monitor(worker)
   let result =
     process.new_selector()

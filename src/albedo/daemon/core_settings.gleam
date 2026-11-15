@@ -5,6 +5,7 @@
 import albedo/daemon/family
 import albedo/harness/repetition
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/network
 import albedo/harness/sdk/settings
 import albedo/harness/settings/declared
 import gleam/list
@@ -18,6 +19,10 @@ pub fn declared() -> List(declared.Declared) {
     declared.Declared(
       "When the model is told it seems to repeat the same calls step after step.",
       settings.declaration(repetition.section()),
+    ),
+    declared.Declared(
+      "Where outbound connections go: directly, or through a SOCKS5 or HTTP proxy, for everything or per service.",
+      settings.declaration(network.section()),
     ),
   ]
 }

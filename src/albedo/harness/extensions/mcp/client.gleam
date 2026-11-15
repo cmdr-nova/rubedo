@@ -14,6 +14,8 @@ import albedo/clock
 import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/subprocess
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
@@ -246,9 +248,16 @@ fn start_with_owners(
   startup_ms: Int,
   owners: List(Pid),
 ) -> Result(Client, StartError) {
+  use route <- result.try(case transport {
+    Stdio(..) -> Ok(network.Direct)
+    Http(..) -> network.resolve("mcp") |> result.map_error(Unreachable)
+  })
   let started = process.new_subject()
   let pid =
-    process.spawn_unlinked(fn() { run(transport, startup_ms, started, owners) })
+    process.spawn_unlinked(fn() {
+      use <- network_context.with_route(route)
+      run(transport, startup_ms, started, owners)
+    })
   let monitor = process.monitor(pid)
   let outcome =
     process.new_selector()
@@ -748,7 +757,7 @@ fn send(
       let in_session = session != None
       let sink = sink(owner)
       let worker =
-        process.spawn(fn() {
+        spawn_routed(fn() {
           let posted =
             authorized(auth, headers, fn(headers) {
               http.post(
@@ -1278,7 +1287,7 @@ fn listen(state: State, failures: Int) -> State {
   let owner = state.subject
   let sink = sink(owner)
   let worker =
-    process.spawn(fn() {
+    spawn_routed(fn() {
       let headers = bearer(headers, current_token(auth))
       process.send(
         owner,
@@ -1286,6 +1295,11 @@ fn listen(state: State, failures: Int) -> State {
       )
     })
   State(..state, listener: Listening(worker, failures))
+}
+
+/// A linked worker on the client's route.
+fn spawn_routed(run: fn() -> Nil) -> Pid {
+  process.spawn(network_context.carried(run))
 }
 
 /// Reconnects a stream that dropped, after the wait the server asked for

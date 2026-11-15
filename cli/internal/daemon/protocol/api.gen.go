@@ -872,14 +872,14 @@ type DeclaredSetting struct {
 	// Key The key in the section of extensions.json.
 	Key string `json:"key"`
 
-	// Kind integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit.
+	// Kind integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit; map takes an object of at most 64 names to text, each name 1 to 64 bytes without whitespace or =, each value text, and unset reads as empty.
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 
-	// Maximum The largest integer accepted; null for text.
+	// Maximum The largest integer accepted; null for text and map.
 	Maximum *int64 `json:"maximum" nullable:"true"`
 
-	// Minimum The smallest integer accepted; null for text.
+	// Minimum The smallest integer accepted; null for text and map.
 	Minimum *int64 `json:"minimum" nullable:"true"`
 
 	// Value The saved value, or null when nothing is saved and the default applies. A saved value of the wrong kind reads as null, and the section's problem names it.

@@ -8,6 +8,7 @@
 //// dropped.
 
 import albedo/clock
+import albedo/harness/sdk/network.{type Route}
 import albedo/harness/sdk/term
 import albedo/openai_api/connect.{type Transport}
 import albedo/openai_api/framing.{type Framing}
@@ -36,9 +37,9 @@ const wait_ms = 50
 
 const call_ms = 1000
 
-/// The transport, host, and port a connection reaches.
+/// The transport, host, port, and route a connection reaches.
 pub type Key =
-  #(Transport, String, Int)
+  #(Transport, String, Int, Route)
 
 type Message {
   Checkout(reply: Subject(Result(Socket, Nil)), from: Pid, key: Key)

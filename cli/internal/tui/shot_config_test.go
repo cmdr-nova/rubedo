@@ -12,9 +12,9 @@ import (
 
 // gallerySections are the declared settings every config state starts from:
 // one extension with a saved value beside its defaults, one the daemon cannot
-// read, one whose only setting is text, and the daemon's own limits, one
-// saved as unlimited. The unreadable one is web search, so it heads the
-// screen.
+// read, one whose only setting is text, the daemon's own limits, one saved as
+// unlimited, and outbound routes as maps. The unreadable one is web search,
+// so it heads the screen.
 var gallerySections = []daemon.ExtensionSettingsSection{
 	{
 		Name:        "rolling",
@@ -45,6 +45,18 @@ var gallerySections = []daemon.ExtensionSettingsSection{
 		Fields: []daemon.ExtensionSetting{
 			{Key: "maxOpenChildren", Label: "Open children", Description: "Children one session may have open at once; closing one frees its place. -1 takes the cap away.", Kind: daemon.SettingLimit, Minimum: new(int64(1)), Maximum: new(int64(1000)), Default: daemon.SettingValue{Number: new(int64(12))}, Saved: daemon.SettingValue{Number: new(int64(daemon.SettingNoLimit))}},
 			{Key: "maxDepth", Label: "Nesting depth", Description: "Generations of agents below a root session; its children are depth 1.", Kind: daemon.SettingLimit, Minimum: new(int64(1)), Maximum: new(int64(1000)), Default: daemon.SettingValue{Number: new(int64(3))}},
+		},
+	},
+	{
+		Name:        "network",
+		Label:       "Outbound network",
+		Category:    daemon.SettingTools,
+		Description: "Where each service connects: directly, or through a proxy.",
+		Fields: []daemon.ExtensionSetting{
+			{Key: "proxies", Label: "Proxies", Description: "Named proxy URLs the routes below can use.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"work": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
+			{Key: "proxy", Label: "Proxy", Description: "The route every service takes unless its own says otherwise.", Kind: daemon.SettingText, Saved: daemon.SettingValue{Text: new("work")}},
+			{Key: "services", Label: "Services", Description: "Routes by service id: direct, a proxy name, or a proxy URL.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"codex": "direct", "discord": "lab", "exa": "socks5://10.0.0.2:9050"}}},
+			{Key: "profiles", Label: "Profiles", Description: "Routes by provider profile, ahead of the service's own.", Kind: daemon.SettingMap},
 		},
 	},
 }
@@ -98,6 +110,10 @@ func init() {
 		shotState{"form-invalid", configShot(nil, append([]tea.Msg{down, enter}, typed("lots")...)...)},
 		shotState{"form-saving", configShot(nil, down, enter, enter)},
 		shotState{"form-long-value", configShot(nil, append([]tea.Msg{enter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research")...)...)},
+		shotState{"list-map", configShot(nil, typed("services")...)},
+		shotState{"form-map", configShot(nil, append(typed("services"), enter)...)},
+		shotState{"form-map-empty", configShot(nil, append(typed("profiles"), enter)...)},
+		shotState{"form-map-invalid", configShot(nil, slices.Concat(typed("proxies"), []tea.Msg{enter}, typed(" home"))...)},
 		shotState{"form-changed-elsewhere", func(width, height int) string {
 			m := configModel(width, height, nil)
 			for _, key := range []tea.Msg{down, enter, enter} {

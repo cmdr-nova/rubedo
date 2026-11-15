@@ -69,6 +69,7 @@ and the [repository agent instructions](../AGENTS.md).
 - [Models](models.md): catalogs, model selection, and limits.
 - [Provider requests](provider-requests.md): transport, recorded attempts, and
   usage.
+- [Outbound proxies](network.md): direct or proxied outbound routes per service.
 - [Proxy](proxy.md): the OpenAI-compatible endpoint and request translation.
 - [Quota](quota.md): account readings and polling.
 - [Usage feed](usage-feed.md): the usage-core driver and consumers.

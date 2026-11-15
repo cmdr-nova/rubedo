@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"albedo/cli/internal/config"
@@ -397,20 +399,25 @@ func RecordOpen(ctx context.Context, conn *Connection, session string) (UIPrefer
 }
 
 // SettingKind is how a declared setting's value reads: a whole number, text
-// of at most SettingTextLimit bytes, or a limit, which is a whole number or
-// SettingNoLimit.
+// of at most SettingTextLimit bytes, a limit, which is a whole number or
+// SettingNoLimit, or a map of names to text.
 type SettingKind string
 
 const (
 	SettingInteger SettingKind = "integer"
 	SettingText    SettingKind = "text"
 	SettingLimit   SettingKind = "limit"
+	SettingMap     SettingKind = "map"
 
 	// SettingTextLimit is the most bytes a text setting holds; the daemon
 	// refuses more.
 	SettingTextLimit = 4096
 	// SettingNoLimit is the value a limit takes when it has no cap.
 	SettingNoLimit = -1
+	// SettingMapEntries is the most names a map setting holds, and
+	// SettingMapKeyLimit the most bytes in one name.
+	SettingMapEntries  = 64
+	SettingMapKeyLimit = 64
 )
 
 // SettingCategory is the part of /config a declared section belongs to.
@@ -425,23 +432,31 @@ const (
 )
 
 // SettingValue is a declared setting's value as its kind reads it: a whole
-// number or text, never both. Nothing set means nothing is saved, so the
-// setting's default applies.
+// number, text or a map, only one of them. Nothing set means nothing is
+// saved, so the setting's default applies.
 type SettingValue struct {
 	Number *int64
 	Text   *string
+	Map    map[string]string
 }
 
 // Set reports whether a value is there.
-func (v SettingValue) Set() bool { return v.Number != nil || v.Text != nil }
+func (v SettingValue) Set() bool { return v.Number != nil || v.Text != nil || v.Map != nil }
 
-// String renders the value, or "" when nothing is set.
+// String renders the value, a map as name=value pairs by name, or "" when
+// nothing is set.
 func (v SettingValue) String() string {
 	switch {
 	case v.Number != nil:
 		return strconv.FormatInt(*v.Number, 10)
 	case v.Text != nil:
 		return *v.Text
+	case v.Map != nil:
+		pairs := make([]string, 0, len(v.Map))
+		for _, name := range slices.Sorted(maps.Keys(v.Map)) {
+			pairs = append(pairs, name+"="+v.Map[name])
+		}
+		return strings.Join(pairs, ", ")
 	}
 	return ""
 }
@@ -528,7 +543,7 @@ func declaredSettings(wire protocol.DeclaredSettings) ([]ExtensionSettingsSectio
 		fields := make([]ExtensionSetting, 0, len(section.Fields))
 		for _, field := range section.Fields {
 			kind := SettingKind(field.Kind)
-			if kind != SettingInteger && kind != SettingText && kind != SettingLimit {
+			if kind != SettingInteger && kind != SettingText && kind != SettingLimit && kind != SettingMap {
 				return nil, fmtField(field.Key, fieldError("kind"))
 			}
 			declared, err := declaredValue(kind, field.Default)
@@ -551,6 +566,13 @@ func declaredSettings(wire protocol.DeclaredSettings) ([]ExtensionSettingsSectio
 func declaredValue(kind SettingKind, raw json.RawMessage) (SettingValue, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return SettingValue{}, nil
+	}
+	if kind == SettingMap {
+		var pairs map[string]string
+		if err := json.Unmarshal(raw, &pairs); err != nil {
+			return SettingValue{}, err
+		}
+		return SettingValue{Map: pairs}, nil
 	}
 	if kind == SettingText {
 		var text string

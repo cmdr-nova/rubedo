@@ -1,11 +1,16 @@
 //// Ordinary credential/service HTTP calls. Streaming stays with its protocol owner.
 ////
-//// Every request goes through the httpc binding in `albedo_http`, which owns
-//// TLS verification and the address-family fallback. This module owns method
+//// Direct requests go through the httpc binding in `albedo_http`, which owns
+//// TLS verification and the address-family fallback. Under a proxy route they
+//// go through the streaming transport instead. This module owns method
 //// validation, response conversion, error text, and redirect lookups.
 
 import albedo/clock
+import albedo/harness/sdk/network.{Direct, Proxy}
+import albedo/harness/sdk/network_context
+import albedo/openai_api/transport
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
@@ -14,7 +19,9 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
+import gleam/string_tree
 import gleam/uri
 
 pub type Timeouts {
@@ -100,7 +107,7 @@ pub fn get_with_headers(
       True,
     )
   {
-    Ok(#(status, headers, body)) -> Ok(#(status, text_headers(headers), body))
+    Ok(response) -> Ok(response)
     Error(reason) -> Error(unreachable(reason))
   }
 }
@@ -197,8 +204,7 @@ pub fn request(
           True,
         )
       {
-        Ok(#(status, headers, body)) ->
-          Ok(Response(status, text_headers(headers), body))
+        Ok(#(status, headers, body)) -> Ok(Response(status, headers, body))
         Error(reason) ->
           Error(
             characters_to_binary(format(charlist.from_string("~0p"), [reason])),
@@ -232,9 +238,11 @@ pub fn locations(urls: List(String), timeout_ms: Int) -> List(String) {
   |> list.map(fn(url) {
     let reply = process.new_subject()
     let asker =
-      process.spawn_unlinked(fn() {
-        process.send(reply, location(url, timeout_ms))
-      })
+      process.spawn_unlinked(
+        network_context.carried(fn() {
+          process.send(reply, location(url, timeout_ms))
+        }),
+      )
     #(url, asker, reply)
   })
   |> list.map(fn(ask) {
@@ -264,12 +272,7 @@ fn location(url: String, timeout_ms: Int) -> Result(String, Nil) {
     )
   {
     Ok(#(status, headers, _)) if status >= 300 && status < 400 ->
-      list.find_map(headers, fn(header) {
-        case charlist.to_string(header.0) {
-          "location" -> Ok(characters_to_binary(to_dynamic(header.1)))
-          _ -> Error(Nil)
-        }
-      })
+      list.key_find(headers, "location")
     _ -> Error(Nil)
   }
 }
@@ -294,10 +297,121 @@ fn no_body() -> Dynamic {
   atom.to_dynamic(atom.create("none"))
 }
 
+fn native_request(
+  method: Atom,
+  url: String,
+  headers: List(#(String, String)),
+  body: Dynamic,
+  timeout: Int,
+  connect: Int,
+  redirect: Bool,
+) -> Result(#(Int, List(#(String, String)), BitArray), Dynamic) {
+  case network_context.current() {
+    Direct ->
+      httpc_request(method, url, headers, body, timeout, connect, redirect)
+      |> result.map(fn(response) {
+        #(response.0, text_headers(response.1), response.2)
+      })
+    Proxy(..) -> {
+      let deadline = clock.monotonic_ms() + timeout
+      let redirects = case redirect {
+        True -> 5
+        False -> 0
+      }
+      routed(method, url, headers, body, deadline, redirects)
+      |> result.map_error(to_dynamic)
+    }
+  }
+}
+
+// One deadline covers connecting and the whole response. Redirects are
+// followed for GET and HEAD only; credentials stay with their origin, and an
+// HTTPS request never continues over plain HTTP.
+fn routed(
+  method: Atom,
+  url: String,
+  headers: List(#(String, String)),
+  body: Dynamic,
+  deadline: Int,
+  redirects: Int,
+) -> Result(#(Int, List(#(String, String)), BitArray), transport.Error) {
+  let name = string.uppercase(atom.to_string(method))
+  let #(sent, bytes) = case body == no_body() {
+    True -> #(headers, <<>>)
+    False -> {
+      let #(kind, bytes): #(String, BitArray) = coerce(body)
+      #([#("content-type", kind), ..headers], bytes)
+    }
+  }
+  let left = deadline - clock.monotonic_ms()
+  use <- bool.guard(left <= 0, Error(transport.TimedOut))
+  use connection <- result.try(transport.open_method(
+    name,
+    url,
+    sent,
+    string_tree.from_string(unchecked_text(bytes)),
+    left,
+  ))
+  let response = receive(connection, name == "HEAD", deadline, 0, [], [])
+  transport.close(connection)
+  use #(status, received, _) as response <- result.try(response)
+  let target = {
+    use location <- result.try(list.key_find(received, "location"))
+    use base <- result.try(uri.parse(url))
+    use relative <- result.try(uri.parse(location))
+    use target <- result.try(uri.merge(base, relative))
+    case base.scheme == Some("https") && target.scheme != Some("https") {
+      True -> Error(Nil)
+      False -> Ok(#(base, uri.Uri(..target, fragment: None)))
+    }
+  }
+  case
+    redirects > 0 && list.contains([301, 302, 303, 307, 308], status),
+    target
+  {
+    True, Ok(#(base, target)) if name == "GET" || name == "HEAD" -> {
+      let same =
+        base.scheme == target.scheme
+        && base.host == target.host
+        && base.port == target.port
+      let headers =
+        list.filter(headers, fn(header) {
+          let header = string.lowercase(header.0)
+          header != "host"
+          && { same || !list.contains(["authorization", "cookie"], header) }
+        })
+      let url = uri.to_string(target)
+      routed(method, url, headers, body, deadline, redirects - 1)
+    }
+    _, _ -> Ok(response)
+  }
+}
+
+fn receive(
+  connection: transport.Connection,
+  head: Bool,
+  deadline: Int,
+  status: Int,
+  headers: List(#(String, String)),
+  chunks: List(BitArray),
+) -> Result(#(Int, List(#(String, String)), BitArray), transport.Error) {
+  case transport.receive_until(connection, deadline) {
+    Ok(transport.Headers(status, headers, final)) if final || head ->
+      Ok(#(status, headers, <<>>))
+    Ok(transport.Headers(status, headers, _)) ->
+      receive(connection, head, deadline, status, headers, chunks)
+    Ok(transport.Data(bytes, False)) ->
+      receive(connection, head, deadline, status, headers, [bytes, ..chunks])
+    Ok(transport.Data(bytes, True)) ->
+      Ok(#(status, headers, bit_array.concat(list.reverse([bytes, ..chunks]))))
+    Error(error) -> Error(error)
+  }
+}
+
 /// `body` is `none` or `{ContentType, Payload}`. Headers in the response are
 /// httpc's character lists.
 @external(erlang, "albedo_http", "request")
-fn native_request(
+fn httpc_request(
   method: Atom,
   url: String,
   headers: List(#(String, String)),
@@ -321,3 +435,6 @@ fn unchecked_text(bytes: BitArray) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b

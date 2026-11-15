@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
+import albedo_proxy
 from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"
@@ -132,7 +133,8 @@ def multipart_body(boundary: str, payload: dict[str, Any], files: list[str]) -> 
 
 
 class Rest:
-    def __init__(self, base: str, token: str) -> None:
+    def __init__(self, base: str, token: str, proxy: albedo_proxy.Route | None) -> None:
+        self.proxy = proxy
         self.base = base.rstrip("/")
         self.token = token
 
@@ -156,7 +158,7 @@ class Rest:
         if data is not None:
             request.add_header("Content-Type", content_type)
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with albedo_proxy.urlopen(request, self.proxy, timeout=30) as response:
                 status, raw, headers = (
                     response.status,
                     response.read(),
@@ -251,8 +253,9 @@ class Cache:
 
 
 class Bot:
-    def __init__(self, token: str, api: str) -> None:
-        self.rest = Rest(api, token)
+    def __init__(self, token: str, api: str, proxy: albedo_proxy.Route | None) -> None:
+        self.proxy = proxy
+        self.rest = Rest(api, token, proxy)
         self.token = token
         self.cache = Cache()
         self.user: dict[str, Any] | None = None
@@ -309,7 +312,7 @@ class Bot:
                 if base is None:
                     base = await self.gateway_url()
                 ws = await SimpleWebSocketClient.connect(
-                    f"{base.rstrip('/')}/?v=10&encoding=json"
+                    f"{base.rstrip('/')}/?v=10&encoding=json", proxy=self.proxy
                 )
                 self.ws = ws
                 if await self.session(ws):
@@ -746,7 +749,12 @@ async def main_async() -> int:
         emit({"type": "fatal", "detail": "ALBEDO_DISCORD_TOKEN is not set"})
         return 2
     api = os.environ.get("ALBEDO_DISCORD_API") or DEFAULT_API
-    bot = Bot(token, api)
+    try:
+        proxy = albedo_proxy.from_env(os.environ.get("ALBEDO_OUTBOUND_PROXY"))
+    except ValueError as error:
+        emit({"type": "fatal", "detail": str(error)})
+        return 2
+    bot = Bot(token, api, proxy)
     tasks: set[asyncio.Task[None]] = set()
     gateway = asyncio.create_task(bot.run_gateway())
     stdin = asyncio.create_task(read_commands(bot, tasks))

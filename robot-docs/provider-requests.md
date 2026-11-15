@@ -129,6 +129,10 @@ guard and HTTP writer. Preserve certificate and hostname verification, pool
 ownership, and the rule that guarded requests never replay implicitly when
 changing this path.
 
+A provider's [outbound route](network.md) is its extension id's. Tunnel
+negotiation precedes destination TLS verification, and pool keys distinguish
+routes.
+
 ## Antigravity metadata
 
 The

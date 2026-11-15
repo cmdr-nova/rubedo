@@ -15,6 +15,8 @@ import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
 import albedo/harness/sdk/oauth_listener
 import albedo/harness/sdk/protect
@@ -480,7 +482,20 @@ fn create(
       }
       let pid =
         process.spawn_unlinked(fn() {
-          run_flow(owner_pid, owner.direct, id, login, save, ready)
+          let service = case provider {
+            "mcp:" <> _ -> "mcp"
+            name -> name
+          }
+          case network.resolve(service) {
+            Ok(route) ->
+              network_context.with_route(route, fn() {
+                run_flow(owner_pid, owner.direct, id, login, save, ready)
+              })
+            Error(reason) -> {
+              process.send(ready, StartFailed(reason))
+              report(owner_pid, owner.direct, id, Failed(reason))
+            }
+          }
         })
       process.monitor(pid)
       let started = case process.receive(ready, start_ms) {

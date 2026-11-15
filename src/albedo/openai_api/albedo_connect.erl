@@ -4,7 +4,7 @@
 %% coordinator processes and the selection policy. These stay Erlang because
 %% gen_tcp and ssl have no Gleam binding here, and a dial's options mix atoms,
 %% tuples, and raw socket options the caller builds for these calls.
--export([dial/5, controlling_process/2, close_socket/1]).
+-export([dial/5, upgrade/4, controlling_process/2, close_socket/1]).
 
 %% {ok, {tcp | tls, Socket}}, or {error, {Phase, Reason}} where Phase names
 %% connect.gleam's phase: connecting or verifying_tls.

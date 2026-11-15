@@ -5,6 +5,8 @@
 //// and the exact signed bytes, which daemon output cannot establish.
 
 import albedo/harness/extensions/mcp/http as mcp_http
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
@@ -263,6 +265,18 @@ pub fn plain_http_bodies_end_where_their_framing_says_test() -> Nil {
 pub fn a_finished_response_leaves_its_connection_for_the_next_request_test() -> Nil {
   let fixture = start(KeepAlive)
   get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  stop(fixture)
+}
+
+/// A kept connection is only reused on its own route: one that cannot reach
+/// its proxy fails instead of going direct.
+pub fn a_proxy_route_never_reuses_a_direct_connection_test() -> Nil {
+  let fixture = start(KeepAlive)
+  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  let unreachable = network.Proxy(network.Socks5h, "127.0.0.1", 1)
+  network_context.with_route(unreachable, fn() { opened(url(fixture), 5) })
+  |> should.be_error
   get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
   stop(fixture)
 }

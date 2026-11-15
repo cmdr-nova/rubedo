@@ -4,6 +4,7 @@
 //// code for tokens it keeps in creds.json.
 
 import albedo/harness/extensions/mcp/oauth as mcp_oauth
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
 import gleam/dynamic.{type Dynamic}
 import gleam/option.{type Option, None, Some}
@@ -42,7 +43,9 @@ pub fn signed_out(record: Dynamic) -> Dynamic {
 }
 
 fn login(home: String, name: String) -> Result(oauth.Login, String) {
-  use plan <- result.map(mcp_oauth.discover(home, name))
+  use plan <- result.map(
+    network_context.routed("mcp", fn() { mcp_oauth.discover(home, name) }),
+  )
   oauth.Login(
     "mcp:" <> name,
     "sign in to " <> name,

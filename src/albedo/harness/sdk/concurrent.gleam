@@ -4,6 +4,7 @@
 //// worker runs its items one at a time, so fan-outs that nest never put
 //// more calls in flight than the outer limit.
 
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -40,10 +41,12 @@ fn start(
   entry: #(Int, a),
 ) -> Nil {
   let #(index, item) = entry
-  process.spawn(fn() {
-    let _ = put(worker_key(), True)
-    process.send(answers, #(index, protect.guarded(fn() { run(item) })))
-  })
+  process.spawn(
+    network_context.carried(fn() {
+      let _ = put(worker_key(), True)
+      process.send(answers, #(index, protect.guarded(fn() { run(item) })))
+    }),
+  )
   Nil
 }
 

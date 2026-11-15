@@ -14,6 +14,7 @@ import urllib.error
 from discord_fake_support import FakeDiscord
 from harness import ROOT, Albedo, Provider, exclusive, python, text, wait_until
 from inspect_support import Inspection
+from network_support import TunnelProxy, patch_network
 
 
 def local_zone():
@@ -234,6 +235,29 @@ class DiscordTests(unittest.TestCase):
         return self.fake.post(channel, content, author=author, **extra)
 
     # -- scenarios ------------------------------------------------------
+
+    def test_rest_and_gateway_follow_the_discord_route_and_fail_closed(self):
+        targets = {"127.0.0.1": ("127.0.0.1", self.fake.port)}
+        socks = TunnelProxy(targets=targets)
+        self.addCleanup(socks.close)
+        patch_network(self.app, {"services": {"discord": socks.url}})
+        self.create_bot()
+        socks.wait_for_requests(2)
+        self.post(self.fake.dm_channel(OWNER), "proxied gateway event")
+        self.wait_seen("proxied gateway event")
+
+        refusing = TunnelProxy()
+        self.addCleanup(refusing.close)
+        patch_network(self.app, {"services": {"discord": refusing.url}})
+        refusing.wait_for_requests(1)
+        self.wait_state("reconnecting")
+        with self.assertRaises(urllib.error.HTTPError):
+            self.app.api(self.route + "/guilds")
+
+        patch_network(self.app, {"services": {"discord": "direct"}})
+        self.wait_state("online")
+        with self.app.api(self.route + "/guilds") as response:
+            self.assertEqual(json.load(response)["guilds"][0]["id"], GUILD)
 
     def test_a_message_that_needs_no_answer_ends_the_turn_quietly(self):
         self.create_bot()

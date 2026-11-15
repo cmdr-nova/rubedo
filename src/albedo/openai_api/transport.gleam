@@ -11,6 +11,8 @@
 
 import albedo/clock
 import albedo/harness/sdk/getenv
+import albedo/harness/sdk/network.{type Route}
+import albedo/harness/sdk/network_context
 import albedo/openai_api/connect.{type Transport, Tcp, Tls}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/pool
@@ -65,6 +67,7 @@ type Request {
     target: String,
     method: String,
     guard: Option(Guard),
+    route: Route,
   )
 }
 
@@ -464,6 +467,7 @@ fn connect_socket(
           coerce(options),
           coerce(tls_options(request.transport, host)),
           timeout_ms,
+          request.route,
         )
       {
         Ok(connected) -> {
@@ -703,7 +707,7 @@ fn host_header(request: Request) -> String {
 }
 
 fn key(request: Request) -> pool.Key {
-  #(request.transport, request.host, request.port)
+  #(request.transport, request.host, request.port, request.route)
 }
 
 /// Wait for the next response headers or body chunk. The open timeout bounds
@@ -1126,6 +1130,7 @@ fn validate_url(
             target: request_target(part("path"), part("query")),
             method:,
             guard: None,
+            route: network_context.current(),
           ))
         Error(Nil) -> Error(Nil)
       }

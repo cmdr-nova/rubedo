@@ -93,6 +93,9 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         account = patch.object(colab, "_account", AsyncMock(return_value=ACCOUNT))
         account.start()
         self.addCleanup(account.stop)
+        route = patch.object(colab, "_route", AsyncMock(return_value=None))
+        route.start()
+        self.addCleanup(route.stop)
         self.addCleanup(albedo_ssh.ALIASES.clear)
 
     async def test_account_comes_from_the_daemon_and_its_refusal_is_a_colab_error(self):
@@ -466,7 +469,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 local.write_bytes(b"abc")
                 with self.assertRaises(colab.ColabError) as caught:
                     await asyncio.to_thread(
-                        colab._pull, url + "?token=secret", local, True
+                        colab._pull, url + "?token=secret", local, True, None
                     )
                 self.assertEqual(local.read_bytes(), b"abc")
                 self.assertNotIn("secret", str(caught.exception))
@@ -476,7 +479,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             local = Path(self.home) / "download"
             local.write_bytes(b"abc")
             with self.assertRaisesRegex(colab.ColabError, "incomplete"):
-                await asyncio.to_thread(colab._pull, url, local, True)
+                await asyncio.to_thread(colab._pull, url, local, True, None)
             self.assertEqual(local.read_bytes(), b"abcd")
 
     async def test_pull_fresh_multichunk_file_replaces_local_when_resume_disabled(self):
@@ -488,6 +491,6 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
             local = Path(self.home) / "nested" / "download"
             local.parent.mkdir()
             local.write_bytes(b"old")
-            await asyncio.to_thread(colab._pull, url, local, False)
+            await asyncio.to_thread(colab._pull, url, local, False, None)
             self.assertEqual(local.read_bytes(), body)
             self.assertNotIn("Range", requests[0][1])

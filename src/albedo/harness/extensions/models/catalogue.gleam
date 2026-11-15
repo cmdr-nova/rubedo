@@ -6,6 +6,8 @@ import albedo/harness/extensions/models/catalog.{
 }
 import albedo/harness/extensions/models/catalog_cache
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import gleam/bit_array
@@ -81,7 +83,13 @@ fn load_config() -> Result(Config, String) {
 pub fn refresh() -> Nil {
   case load_config() {
     Ok(Config(url, hours)) if hours > 0 ->
-      native_refresh(path(), url, hours * 3_600_000)
+      case network.resolve("models") {
+        Error(_) -> Nil
+        Ok(route) ->
+          network_context.with_route(route, fn() {
+            native_refresh(path(), url, hours * 3_600_000)
+          })
+      }
     _ -> Nil
   }
 }
@@ -91,6 +99,7 @@ pub fn refresh() -> Nil {
 /// an explicit `/reload models` never claims stale data was refreshed.
 pub fn reload() -> Result(Nil, String) {
   use Config(url, _) <- result.try(load_config())
+  use <- network_context.routed("models")
   native_reload(path(), url)
 }
 

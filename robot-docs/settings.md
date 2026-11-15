@@ -43,7 +43,10 @@ fall into these classes:
 [`settings.projection`](../src/albedo/harness/settings/projection.gleam) builds
 read projections, including secret-presence information.
 [`settings.declared`](../src/albedo/harness/settings/declared.gleam) handles
-declared extension settings. Provider validation belongs to
+declared extension settings. A declared field takes a whole number, text, a
+limit, or a map of names to text (`settings.map`), where unset reads as empty.
+Field rules check only shape; what a map's names and values mean belongs to the
+section's `check`. Provider validation belongs to
 [SDK profile decoding](../src/albedo/harness/sdk/profiles.gleam). A saved
 profile without an `extension` field belongs to `profiles.default_extension()`,
 because profiles saved before the field existed were OpenAI-compatible. Read a

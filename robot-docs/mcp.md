@@ -182,6 +182,12 @@ calls an advertised name or `server/tool`. The binding also mints
 added later or whose names cannot be minted remain reachable through `call`. See
 [mcp.py](../priv/python/albedo_plugins/mcp.py).
 
+## Outbound routing
+
+The `mcp` [outbound route](network.md) applies to remote HTTP servers,
+discovery, and OAuth. A client resolves it when it starts and keeps it until it
+restarts. Stdio servers are not routed.
+
 ## Related pages
 
 - [All topics](README.md)

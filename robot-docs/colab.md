@@ -26,6 +26,14 @@ occupied SSH session. `stop` sends an unassign request and removes the alias. It
 is a runtime-management operation, not a connection retry. Recover needed files
 before requesting it.
 
+## Outbound routing
+
+The `colab` [outbound route](network.md) covers control and runtime HTTP calls,
+downloads, session probes, and the SSH websocket bridge. Each operation asks the
+daemon for the route; an SSH alias keeps the one `connect` saw. The proxy must
+be reachable from the kernel's machine, which for a remote kernel is not the
+daemon's.
+
 ## HTTP file access
 
 The same plugin provides `runtime_status`, `contents`, `read`, and `pull`

@@ -19,6 +19,8 @@ import struct
 import sys
 import urllib.parse
 
+import albedo_proxy
+
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 TEXT, BINARY, CLOSE, PING, PONG, CONTINUATION = 0x1, 0x2, 0x8, 0x9, 0xA, 0x0
 
@@ -83,17 +85,22 @@ class SimpleWebSocketClient:
         headers: dict[str, str] | None = None,
         timeout: float = 15,
         max_message_bytes: int = 16 * 1024 * 1024,
+        proxy: albedo_proxy.Route | None = None,
     ) -> SimpleWebSocketClient:
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme not in ("ws", "wss"):
             raise ValueError(f"Expected ws:// or wss:// URL, got: {url!r}")
         hostname = parsed.hostname or "127.0.0.1"
         port = parsed.port or (443 if parsed.scheme == "wss" else 80)
-        ssl_ctx = True if parsed.scheme == "wss" else None
 
         async with asyncio.timeout(timeout):
-            reader, writer = await asyncio.open_connection(
-                hostname, port, ssl=ssl_ctx, limit=max_message_bytes
+            reader, writer = await albedo_proxy.open_connection(
+                hostname,
+                port,
+                proxy,
+                tls=parsed.scheme == "wss",
+                timeout=timeout,
+                limit=max_message_bytes,
             )
             key = base64.b64encode(os.urandom(16)).decode("ascii")
             path = parsed.path or "/"
@@ -265,9 +272,11 @@ class SimpleWebSocketClient:
                 pass
 
 
-async def bridge(url: str, headers: dict[str, str]) -> None:
+async def bridge(
+    url: str, headers: dict[str, str], proxy: albedo_proxy.Route | None
+) -> None:
     """Copy stdin to the socket and the socket to stdout until either ends."""
-    socket = await SimpleWebSocketClient.connect(url, headers=headers)
+    socket = await SimpleWebSocketClient.connect(url, headers=headers, proxy=proxy)
     loop = asyncio.get_running_loop()
     stdin = asyncio.StreamReader()
     await loop.connect_read_pipe(
@@ -300,7 +309,8 @@ def main() -> int:
     try:
         url = os.environ["ALBEDO_WS_URL"]
         headers = json.loads(os.environ.get("ALBEDO_WS_HEADERS", "{}"))
-        asyncio.run(bridge(url, headers))
+        proxy = albedo_proxy.from_env(os.environ.get("ALBEDO_OUTBOUND_PROXY"))
+        asyncio.run(bridge(url, headers, proxy))
     except (KeyError, ValueError, OSError, ConnectionClosed) as error:
         sys.stderr.write(f"ws bridge: {error!r}\n")
         return 1

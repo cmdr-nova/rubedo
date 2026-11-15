@@ -10,11 +10,15 @@
 //// themselves are in `albedo_connect.erl`.
 
 import albedo/clock
+import albedo/harness/sdk/network.{type Route, Direct, Proxy}
 import albedo/harness/sdk/protect
+import albedo/openai_api/proxy
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/list
+import gleam/result
 
 pub type Transport {
   Tcp
@@ -116,18 +120,24 @@ type SpawnOption {
   Monitor
 }
 
-/// A fresh connection's budget covers DNS, TCP, TLS, and socket handoff. Cleanup
-/// confirms worker termination even when the deadline has already expired.
+/// A fresh connection's budget covers DNS, TCP, proxy negotiation, TLS, and
+/// socket handoff. Cleanup confirms worker termination even when the deadline
+/// has already expired.
 pub fn connect(
   endpoint: Endpoint,
   options: SocketOptions,
   tls_options: SocketOptions,
   timeout_ms: Int,
+  route: Route,
 ) -> Result(Socket, Error) {
   let deadline_ms = clock.monotonic_ms() + timeout_ms
+  let dialed = case route {
+    Direct -> endpoint.host
+    Proxy(host:, ..) -> host
+  }
   with_coordinator(fn(coordinator) {
     let attempts =
-      families(endpoint.host)
+      families(dialed)
       |> list.map(start(
         coordinator,
         endpoint,
@@ -135,6 +145,7 @@ pub fn connect(
         options,
         tls_options,
         deadline_ms,
+        route,
       ))
     let coordinator = Coordinator(..coordinator, attempts:, started: attempts)
     let #(result, coordinator) = choose(coordinator, attempts, [], deadline_ms)
@@ -407,6 +418,7 @@ fn start(
   options: SocketOptions,
   tls_options: SocketOptions,
   deadline_ms: Int,
+  route: Route,
 ) -> Attempt {
   let owner = process.self()
   let reports = coordinator.reports
@@ -415,7 +427,9 @@ fn start(
     spawn_opt(
       fn() {
         let self = process.self()
-        case dial(endpoint, family, options, tls_options, deadline_ms) {
+        case
+          tunnel(endpoint, family, options, tls_options, deadline_ms, route)
+        {
           Ok(socket) -> {
             let adopt = process.new_subject()
             process.send(reports, Ready(self, socket, adopt))
@@ -592,6 +606,61 @@ fn exit_reason(down: process.Down) -> Dynamic {
     process.Abnormal(reason) -> reason
   }
 }
+
+// Through a proxy, TCP reaches the proxy and TLS verifies the destination.
+fn tunnel(
+  endpoint: Endpoint,
+  family: Family,
+  options: SocketOptions,
+  tls_options: SocketOptions,
+  deadline_ms: Int,
+  route: Route,
+) -> Result(Socket, #(Phase, Reason)) {
+  case route {
+    Direct -> dial(endpoint, family, options, tls_options, deadline_ms)
+    Proxy(scheme, host, port) -> {
+      let via = Endpoint(Tcp, host, port)
+      use socket <- result.try(dial(
+        via,
+        family,
+        options,
+        tls_options,
+        deadline_ms,
+      ))
+      let #(_, tcp): #(Transport, proxy.Socket) = coerce(socket)
+      let target = endpoint.host
+      case
+        proxy.negotiate(tcp, scheme, target, endpoint.port, deadline_ms),
+        endpoint.transport
+      {
+        Error(Nil), _ -> {
+          close_socket(socket)
+          Error(#(Connecting, coerce(atom.create("proxy_refused"))))
+        }
+        Ok(Nil), Tcp -> Ok(socket)
+        Ok(Nil), Tls -> {
+          let address = case parse_address(binary_to_list(target)) {
+            Ok(ip) -> ip
+            Error(_) -> coerce(binary_to_list(target))
+          }
+          upgrade(tcp, address, tls_options, deadline_ms)
+          |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
+        }
+      }
+    }
+  }
+}
+
+@external(erlang, "albedo_connect", "upgrade")
+fn upgrade(
+  socket: proxy.Socket,
+  address: Dynamic,
+  options: SocketOptions,
+  deadline_ms: Int,
+) -> Result(Socket, Reason)
+
+@external(erlang, "erlang", "binary_to_list")
+fn binary_to_list(text: String) -> Charlist
 
 @external(erlang, "albedo_connect", "dial")
 fn dial(

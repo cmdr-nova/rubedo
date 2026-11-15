@@ -16,6 +16,7 @@ import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
 import albedo/harness/sdk/input
+import albedo/harness/sdk/network
 import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -66,6 +67,7 @@ pub opaque type Message {
 type Live {
   Live(
     token: String,
+    route: Result(network.Route, String),
     bot: Option(port.Bot),
     generation: Int,
     status: Status,
@@ -279,21 +281,27 @@ fn reconciled(state: State) -> State {
             }
           }
         })
+      let route = network.resolve("discord")
       list.fold(rows, state, fn(state, row) {
-        reconcile_bot(state, global, row)
+        reconcile_bot(state, global, route, row)
       })
     }
   }
 }
 
-fn reconcile_bot(state: State, global: Bool, row: ledger.Runnable) -> State {
+fn reconcile_bot(
+  state: State,
+  global: Bool,
+  route: Result(network.Route, String),
+  row: ledger.Runnable,
+) -> State {
   let live = case dict.get(state.bots, row.id) {
-    Ok(live) if live.token == row.token -> live
+    Ok(live) if live.token == row.token && live.route == route -> live
     Ok(live) -> {
       let _ = stop(live)
-      fresh(row.token)
+      fresh(row.token, route)
     }
-    Error(_) -> fresh(row.token)
+    Error(_) -> fresh(row.token, route)
   }
   case global, row.enabled {
     False, _ ->
@@ -320,17 +328,30 @@ fn reconcile_bot(state: State, global: Bool, row: ledger.Runnable) -> State {
         ),
       )
     True, True ->
-      case live.bot, live.fatal, clock.monotonic_ms() >= live.retry_at {
-        Some(_), _, _ | None, True, _ | None, False, False ->
-          put(state, row.id, live)
-        None, False, True -> launch(state, row.id, live)
+      case live.route {
+        Error(reason) -> put(state, row.id, disabled(stop(live), reason))
+        Ok(route) ->
+          case live.bot, live.fatal, clock.monotonic_ms() >= live.retry_at {
+            Some(_), _, _ | None, True, _ | None, False, False ->
+              put(state, row.id, live)
+            None, False, True -> launch(state, row.id, live, route)
+          }
       }
   }
 }
 
-fn fresh(token: String) -> Live {
+fn fresh(token: String, route: Result(network.Route, String)) -> Live {
   let now = clock.monotonic_ms()
-  Live(token, None, 0, Status("connecting", None, None, None), 0, now, False)
+  Live(
+    token,
+    route,
+    None,
+    0,
+    Status("connecting", None, None, None),
+    0,
+    now,
+    False,
+  )
 }
 
 fn disabled(live: Live, detail: String) -> Live {
@@ -350,14 +371,23 @@ fn stop(live: Live) -> Live {
   Live(..live, bot: None, generation: 0)
 }
 
-fn launch(state: State, bot: String, live: Live) -> State {
+fn launch(
+  state: State,
+  bot: String,
+  live: Live,
+  route: network.Route,
+) -> State {
   let generation = state.generation + 1
   let self = state.self
   let state = State(..state, generation: generation)
   case
-    port.open([#("ALBEDO_DISCORD_TOKEN", live.token)], fn(line) {
-      process.send(self, Line(bot, generation, line))
-    })
+    port.open(
+      [
+        #("ALBEDO_DISCORD_TOKEN", live.token),
+        #("ALBEDO_OUTBOUND_PROXY", json.to_string(network.encode(route))),
+      ],
+      fn(line) { process.send(self, Line(bot, generation, line)) },
+    )
   {
     Ok(helper) -> {
       let _ = process.monitor(port.pid(helper))

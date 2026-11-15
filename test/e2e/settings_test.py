@@ -658,6 +658,14 @@ class SettingsTest(unittest.TestCase):
         )
         self.assertEqual(self.declared("subagents", "maxOpenChildren")[1]["value"], -1)
 
+        # A map saves whole and reads back as an object; unset has no default.
+        proxies = {"home": "socks5://127.0.0.1:1080", "work": "http://10.0.0.1:3128"}
+        self.patch("extension_settings", {"values": {"network": {"proxies": proxies}}})
+        self.assertEqual(json.loads(path.read_text())["network"], {"proxies": proxies})
+        _, field = self.declared("network", "proxies")
+        self.assertEqual((field["kind"], field["default"]), ("map", None))
+        self.assertEqual(field["value"], proxies)
+
     # exclusive: refuses saves to extensions.json
     @exclusive
     def test_declared_settings_refuse_what_the_extension_cannot_use_and_save_nothing(
@@ -690,6 +698,23 @@ class SettingsTest(unittest.TestCase):
                 "maxOpenChildren",
             ),
             ({"subagents": {"maxDepth": -2}}, "invalid_settings", "maxDepth"),
+            *(
+                (
+                    {"network": {"proxies": proxies}},
+                    "invalid_settings",
+                    "proxies must be an object of at most 64 entries mapping names",
+                )
+                for proxies in [
+                    {"a=b": "socks5://127.0.0.1:1080"},
+                    {"a b": "socks5://127.0.0.1:1080"},
+                    {"": "socks5://127.0.0.1:1080"},
+                    {"a": " "},
+                    {"a": "socks5://127.0.0.1:1080\n"},
+                    {"a": 1},
+                    [],
+                    {f"p{n}": "socks5://127.0.0.1:1080" for n in range(65)},
+                ]
+            ),
             (
                 {"rolling": {"triggerPercent": 70}, "exa": {"endpoint": " "}},
                 "invalid_settings",

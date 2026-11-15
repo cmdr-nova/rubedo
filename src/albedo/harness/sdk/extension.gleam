@@ -16,6 +16,8 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/model_lists
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/page
 import albedo/harness/sdk/profiles
@@ -1913,10 +1915,19 @@ pub fn folds(installed: List(Extension)) -> List(compaction.Folds) {
 fn catalogs(installed: List(Extension)) -> List(#(String, ModelCatalog)) {
   plugin_values(installed, fn(name, plugin) {
     case plugin {
-      ModelsPlugin(catalog) -> Ok(#(name, catalog))
+      ModelsPlugin(catalog) -> Ok(#(name, routed_catalog(name, catalog)))
       _ -> Error(Nil)
     }
   })
+}
+
+fn routed_catalog(name: String, catalog: ModelCatalog) -> ModelCatalog {
+  ModelCatalog(
+    ..catalog,
+    reload: option.map(catalog.reload, fn(reload) {
+      fn() { network_context.routed(name, reload) }
+    }),
+  )
 }
 
 /// How long every catalog together may take to reload.
@@ -1932,12 +1943,10 @@ pub fn reload_catalogs(
   keys: KeyEnvironment,
 ) -> List(#(String, Result(Nil, String))) {
   let files =
-    plugin_values(installed, fn(name, plugin) {
-      case plugin {
-        ModelsPlugin(ModelCatalog(reload: Some(reload), ..)) ->
-          Ok(#(name, reload))
-        _ -> Error(Nil)
-      }
+    catalogs(installed)
+    |> list.filter_map(fn(entry) {
+      use reload <- result.map(option.to_result({ entry.1 }.reload, Nil))
+      #(entry.0, reload)
     })
   // Profiles sharing a list refetch it once.
   let lists =
@@ -2092,7 +2101,8 @@ pub fn listed(owner: String, listing: Listing) -> List(String) {
   case listing {
     Unlisted -> []
     Local(ids) -> ids
-    Remote(key, fetch, fallback) -> model_lists.ids(owner, key, fetch, fallback)
+    Remote(key, fetch, fallback) ->
+      model_lists.ids(owner, key, network_context.carried(fetch), fallback)
   }
 }
 
@@ -2103,16 +2113,21 @@ fn remote_listing(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
-  catalog_provider(installed, provider)
-  |> result.try(fn(catalog_provider) {
-    catalogs(installed)
-    |> list.find_map(fn(entry) {
-      case { entry.1 }.list(catalog_provider, endpoint, keys) {
-        Remote(key, fetch, _) -> Ok(#(entry.0, key, fetch))
-        _ -> Error(Nil)
-      }
-    })
-  })
+  case network.resolve(provider) {
+    Error(reason) -> Ok(#(provider, "network-route", fn() { Error(reason) }))
+    Ok(route) ->
+      network_context.with_route(route, fn() {
+        use catalog_provider <- result.try(catalog_provider(installed, provider))
+        catalogs(installed)
+        |> list.find_map(fn(entry) {
+          case { entry.1 }.list(catalog_provider, endpoint, keys) {
+            Remote(key, fetch, _) ->
+              Ok(#(entry.0, key, network_context.carried(fetch)))
+            _ -> Error(Nil)
+          }
+        })
+      })
+  }
 }
 
 /// The first plugin payload `pick` accepts in the extension named `name`.
@@ -2133,8 +2148,11 @@ pub fn provider_model_names(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> List(String) {
-  catalog_provider(installed, provider)
-  |> result.map(model_names(installed, _, endpoint, keys))
+  network_context.routed(provider, fn() {
+    catalog_provider(installed, provider)
+    |> result.map(model_names(installed, _, endpoint, keys))
+    |> result.replace_error("no catalog for this provider")
+  })
   |> result.unwrap([])
 }
 
@@ -2146,9 +2164,10 @@ pub fn provider_model_names_ready(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> Bool {
-  case catalog_provider(installed, provider) {
-    Error(Nil) -> True
-    Ok(catalog_provider) ->
+  case network.resolve(provider), catalog_provider(installed, provider) {
+    Error(_), _ | _, Error(Nil) -> True
+    Ok(route), Ok(catalog_provider) -> {
+      use <- network_context.with_route(route)
       catalogs(installed)
       |> list.find_map(fn(entry) {
         case { entry.1 }.list(catalog_provider, endpoint, keys) {
@@ -2158,6 +2177,7 @@ pub fn provider_model_names_ready(
         }
       })
       |> result.unwrap(True)
+    }
   }
 }
 
@@ -2219,6 +2239,7 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
                 storage.ledger(query.storage),
                 query.session,
               )
+            use <- network_context.routed(extension.name)
             provider.search(web_search.Query(..query, storage: scope))
           }),
         )
@@ -2323,6 +2344,19 @@ pub fn fast_mode(
   installed: List(Extension),
   context: ModelContext,
 ) -> FastMode {
+  case model_route(context) {
+    Error(reason) -> FastUnknown(reason)
+    Ok(route) ->
+      network_context.with_route(route, fn() {
+        check_fast_mode(installed, context)
+      })
+  }
+}
+
+fn check_fast_mode(
+  installed: List(Extension),
+  context: ModelContext,
+) -> FastMode {
   installed
   |> list.find_map(fn(extension) {
     case extension.name == context.provider {
@@ -2356,6 +2390,8 @@ pub fn cyber_catalog(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(List(#(String, Option(Bool))), String) {
+  use route <- result.try(model_route(context))
+  use <- network_context.with_route(route)
   installed
   |> list.find_map(fn(item) {
     case item.name == context.provider {
@@ -2381,6 +2417,8 @@ pub fn cyber_access(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(Bool, String) {
+  use route <- result.try(model_route(context))
+  use <- network_context.with_route(route)
   installed
   |> list.find_map(fn(item) {
     case item.name == context.provider {
@@ -2405,6 +2443,8 @@ pub fn upstream(
   installed: List(Extension),
   context: ModelContext,
 ) -> Result(Upstream, String) {
+  use route <- result.try(model_route(context))
+  use <- network_context.with_route(route)
   extension_values(installed, fn(extension, plugin) {
     case plugin {
       ModelProviderPlugin(provider) ->
@@ -2424,6 +2464,16 @@ pub fn upstream(
       }
     },
   )
+  |> result.map(fn(upstream) {
+    let stream = upstream.stream
+    Upstream(..upstream, stream: fn(request, on_event) {
+      network_context.with_route(route, fn() { stream(request, on_event) })
+    })
+  })
+}
+
+fn model_route(context: ModelContext) -> Result(network.Route, String) {
+  network.resolve_model(context.profile, context.provider)
 }
 
 /// `context` with `storage` scoped to the provider extension it is given

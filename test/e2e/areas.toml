@@ -1,6 +1,10 @@
 # Ordered path-to-E2E mapping for the local fast gate. First matching rule wins.
 # An unmapped daemon change uses the smoke set in test/e2e/e2e_select.py.
 [areas]
+"test/e2e/network_support.py" = ["network_test.py", "discord_test.py"]
+"src/albedo/harness/sdk/network*.gleam" = ["network_test.py", "discord_test.py"]
+"src/albedo/openai_api/proxy.gleam" = ["network_test.py"]
+"priv/python/albedo_proxy.py" = ["discord_test.py"]
 "src/albedo/transfer/**" = ["transfer_test.py", "transfer_activation_test.py"]
 "src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]

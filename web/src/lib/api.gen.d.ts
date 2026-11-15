@@ -2830,18 +2830,20 @@ export interface components {
             label: string;
             description: string;
             /**
-             * @description integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit.
+             * @description integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit; map takes an object of at most 64 names to text, each name 1 to 64 bytes without whitespace or =, each value text, and unset reads as empty.
              * @enum {string}
              */
-            kind: "integer" | "text" | "limit";
+            kind: "integer" | "text" | "limit" | "map";
             /** @description What the section's owner uses while nothing is saved. Null when leaving the setting unset has a meaning of its own, which the description gives. */
             default: number | string | null;
-            /** @description The smallest integer accepted; null for text. */
+            /** @description The smallest integer accepted; null for text and map. */
             minimum: number | null;
-            /** @description The largest integer accepted; null for text. */
+            /** @description The largest integer accepted; null for text and map. */
             maximum: number | null;
             /** @description The saved value, or null when nothing is saved and the default applies. A saved value of the wrong kind reads as null, and the section's problem names it. */
-            value: number | string | null;
+            value: number | string | {
+                [key: string]: string;
+            } | null;
         };
         DeclaredSettingsSection: {
             /** @description The section's key in extensions.json. The daemon's own sections take names no extension may have; every other section is named after the extension that declares it. */
@@ -2866,7 +2868,9 @@ export interface components {
             /** @description Section name to declared key to value. A value replaces the saved one; null removes it so the default applies. Unknown sections, undeclared keys, values outside the declaration, and a section its owner's own check rejects are refused, and nothing is saved. */
             values: {
                 [key: string]: {
-                    [key: string]: number | string | null;
+                    [key: string]: number | string | {
+                        [key: string]: string;
+                    } | null;
                 };
             };
         };

@@ -15,8 +15,8 @@ hold(Bot) ->
     {state, _Store, _Inbox, _Invalidate, _Subject, Bots, _ManagerGeneration} = sys:get_state(
         Manager
     ),
-    {live, _Token, {some, {bot, Reader, _Commands}}, _Generation, _Status, _Failures, _RetryAt,
-        _Fatal} = maps:get(
+    {live, _Token, _Route, {some, {bot, Reader, _Commands}}, _Generation, _Status, _Failures,
+        _RetryAt, _Fatal} = maps:get(
         Bot, Bots
     ),
     Parent = self(),

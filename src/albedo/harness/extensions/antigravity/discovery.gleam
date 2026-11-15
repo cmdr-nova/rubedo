@@ -7,6 +7,7 @@ import albedo/harness/extensions/antigravity/identity
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/file_status
 import albedo/harness/sdk/http
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/once
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/text
@@ -51,6 +52,7 @@ pub fn refresh(home: String) -> Nil {
 /// Fetches the offered models with the first usable account and replaces
 /// the cached catalog.
 pub fn reload(home: String) -> Result(Nil, String) {
+  use <- network_context.routed("antigravity")
   case protect.attempt(fn() { fetch(home) }) {
     Ok(result) -> result
     Error(_) -> Error("Antigravity model discovery failed")

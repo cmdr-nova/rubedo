@@ -4,6 +4,8 @@
 import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/sdk/env
 import albedo/harness/sdk/file
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/subprocess
 import albedo/text_scalars
 import gleam/bit_array
@@ -67,6 +69,11 @@ fn active_profile() -> String {
 }
 
 fn from_process(command: String) -> Result(sigv4.Credentials, String) {
+  use _ <- result.try(case network_context.current() {
+    network.Direct -> Ok(Nil)
+    network.Proxy(..) ->
+      Error("AWS credential_process cannot use a selected proxy route")
+  })
   use argv <- result.try(command_argv(command))
   case argv {
     [] -> Error("empty credential_process")

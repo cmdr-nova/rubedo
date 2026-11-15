@@ -40,6 +40,12 @@ path is a file. Host failures raise `DiscordError`.
 A message that needs no answer ends the turn with the core `no_reply()`; see
 [ending a turn without a reply](inbox.md#ending-a-turn-without-a-reply).
 
+## Outbound routing
+
+The `discord` [outbound route](network.md) applies to REST, uploads, and the
+gateway websocket. The manager resolves it on every reconciliation and restarts
+a bot whose route changed.
+
 ## Bot process
 
 [`manager.gleam`](../src/albedo/harness/extensions/discord/manager.gleam) owns

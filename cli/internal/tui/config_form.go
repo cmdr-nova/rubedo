@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -27,7 +30,11 @@ type configForm struct {
 
 func newConfigForm(section string, setting daemon.ExtensionSetting) *configForm {
 	f := &configForm{Section: section, Setting: setting, form: newForm([]string{configFieldValue})}
-	f.Inputs[configFieldValue].SetValue(setting.Saved.String())
+	input, value := f.Inputs[configFieldValue], setting.Saved.String()
+	if setting.Kind == daemon.SettingMap {
+		value, input.Placeholder = configPairsLine(setting.Saved.Map), "name=value name2=value"
+	}
+	input.SetValue(value)
 	f.focus(configFieldValue)
 	return f
 }
@@ -52,6 +59,12 @@ func (f *configForm) value() string { return f.form.value(configFieldValue) }
 // limits.
 func (f *configForm) problem() string {
 	text := f.value()
+	if f.Setting.Kind == daemon.SettingMap {
+		if _, err := configPairs(text); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
 	if f.Setting.Kind == daemon.SettingText {
 		switch {
 		case text == "":
@@ -76,14 +89,20 @@ func (f *configForm) withinRange(number int64) bool {
 }
 
 // encoded is the value to save: the text itself for a text setting, a whole
-// number for an integer or limit one. It refuses what the form can already
+// number for an integer or limit one, an object for a map one, where a blank
+// line unsets it. It refuses what the form can already
 // tell is wrong, so a typo never reaches the daemon.
 func (f *configForm) encoded() (json.RawMessage, error) {
 	if problem := f.problem(); problem != "" {
 		return nil, errors.New(problem)
 	}
-	if f.Setting.Kind == daemon.SettingText {
+	switch f.Setting.Kind {
+	case daemon.SettingText:
 		return json.Marshal(f.value())
+	case daemon.SettingMap:
+		// A blank line reads as a nil map, which marshals to null.
+		pairs, _ := configPairs(f.value())
+		return json.Marshal(pairs)
 	}
 	number, _ := strconv.ParseInt(f.value(), 10, 64)
 	return json.Marshal(number)
@@ -109,6 +128,9 @@ func configContext(setting daemon.ExtensionSetting) string {
 
 // configRule says what the setting accepts, as the end of a sentence.
 func configRule(setting daemon.ExtensionSetting) string {
+	if setting.Kind == daemon.SettingMap {
+		return "name=value pairs separated by spaces, or blank to unset"
+	}
 	if setting.Kind == daemon.SettingText {
 		return fmt.Sprintf("text of at most %d bytes", daemon.SettingTextLimit)
 	}
@@ -128,6 +150,9 @@ func configValue(setting daemon.ExtensionSetting, value daemon.SettingValue) str
 	if setting.Kind == daemon.SettingLimit && value.Number != nil && *value.Number == daemon.SettingNoLimit {
 		return "unlimited"
 	}
+	if setting.Kind == daemon.SettingMap && len(value.Map) == 0 {
+		return "empty"
+	}
 	return value.String()
 }
 
@@ -146,4 +171,42 @@ func configSaved(setting daemon.ExtensionSetting) string {
 		return "not saved"
 	}
 	return configValue(setting, setting.Saved)
+}
+
+// configPairs reads a map setting's line, split the way the MCP form splits
+// environment variables; a blank line is nil, which unsets the setting.
+func configPairs(line string) (map[string]string, error) {
+	entries, err := splitCommand(line)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > daemon.SettingMapEntries {
+		return nil, fmt.Errorf("at most %d pairs; this is %d", daemon.SettingMapEntries, len(entries))
+	}
+	var pairs map[string]string
+	for _, entry := range entries {
+		name, value, ok := strings.Cut(entry, "=")
+		switch {
+		case !ok || name == "":
+			return nil, fmt.Errorf("%s is not name=value", entry)
+		case strings.TrimSpace(value) == "":
+			return nil, fmt.Errorf("%s: enter a value after =", name)
+		case pairs[name] != "":
+			return nil, fmt.Errorf("%s appears twice", name)
+		}
+		if pairs == nil {
+			pairs = map[string]string{}
+		}
+		pairs[name] = value
+	}
+	return pairs, nil
+}
+
+// configPairsLine is a saved map as the line configPairs reads back.
+func configPairsLine(pairs map[string]string) string {
+	entries := make([]string, 0, len(pairs))
+	for _, name := range slices.Sorted(maps.Keys(pairs)) {
+		entries = append(entries, quoteArg(name+"="+pairs[name]))
+	}
+	return strings.Join(entries, " ")
 }

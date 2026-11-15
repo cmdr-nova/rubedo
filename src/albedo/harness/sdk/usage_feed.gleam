@@ -15,6 +15,8 @@
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/network
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/subprocess
 import albedo/harness/sdk/text
 import gleam/bit_array
@@ -305,7 +307,13 @@ fn answer(request: Request) -> json.Json {
     HttpRequest(method, url, headers, body) ->
       http_request(method, url, headers, body)
     CommandRequest(command, args, stdin, timeout_ms) ->
-      subprocess.execute(command, args, stdin, timeout_ms)
+      case network_context.current() {
+        network.Direct -> subprocess.execute(command, args, stdin, timeout_ms)
+        network.Proxy(..) -> #(
+          126,
+          "quota commands cannot use a selected proxy route",
+        )
+      }
   }
   json.object([
     #("status", json.int(status)),

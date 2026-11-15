@@ -5,7 +5,7 @@
 //// resulting section.
 
 import albedo/harness/sdk/settings.{
-  type Declaration, type Field, Capped, Text, Whole,
+  type Declaration, type Field, Capped, Pairs, Text, Whole,
 }
 import albedo/harness/sdk/settings_store
 import gleam/dict.{type Dict}
@@ -104,6 +104,19 @@ fn field_value(field: Field, values: Dict(String, Dynamic)) -> Dynamic {
       dynamic.int(minimum),
       dynamic.int(maximum),
       saved_as(saved, decode.int, dynamic.int),
+    )
+    Pairs -> #(
+      "map",
+      null(),
+      null(),
+      null(),
+      saved_as(saved, decode.dict(decode.string, decode.string), fn(pairs) {
+        object(
+          list.map(dict.to_list(pairs), fn(pair) {
+            #(pair.0, dynamic.string(pair.1))
+          }),
+        )
+      }),
     )
   }
   object([

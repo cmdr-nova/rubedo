@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import albedo_proc
+import albedo_proxy
 import albedo_ssh
 from albedo_api import PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote
@@ -128,15 +129,28 @@ async def _account() -> dict[str, str]:
         raise ColabError(str(error)) from error
 
 
+async def _route() -> albedo_proxy.Route | None:
+    try:
+        return albedo_proxy.Route.parse(await host_call("colab.route", {}))
+    except (HostErrorType, ValueError) as error:
+        raise ColabError(str(error)) from error
+
+
 def _send(
-    method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes | None,
+    timeout: float,
+    *,
+    route: albedo_proxy.Route | None,
 ) -> tuple[int, bytes]:
     import urllib.error
     import urllib.request
 
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with albedo_proxy.urlopen(request, route, timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
@@ -175,6 +189,7 @@ async def _request(
         },
         None,
         timeout,
+        route=await _route(),
     )
     text = _plain(body)
     if status in (200, 201, 204):
@@ -386,6 +401,7 @@ async def connect(
         "%", "%%"
     )
     host = _host(live.id)
+    route = await _route()
     albedo_ssh.alias(
         host,
         [
@@ -399,6 +415,7 @@ async def connect(
             "PYTHONPATH": str(PRIV),
             "ALBEDO_WS_URL": socket_url,
             "ALBEDO_WS_HEADERS": json.dumps({"X-Colab-Ssh-Pubkey": public}),
+            "ALBEDO_OUTBOUND_PROXY": route.json() if route else "null",
         },
     )
     try:
@@ -414,7 +431,7 @@ async def connect(
 
         try:
             occupied = await asyncio.to_thread(
-                _ssh_session_occupied, socket_url, public, min(timeout, 10.0)
+                _ssh_session_occupied, socket_url, public, min(timeout, 10.0), route
             )
         except (OSError, http.client.HTTPException):
             occupied = False
@@ -430,16 +447,16 @@ async def connect(
         raise
 
 
-def _ssh_session_occupied(url: str, public: str, timeout: float) -> bool:
-    import http.client
-
+def _ssh_session_occupied(
+    url: str, public: str, timeout: float, route: albedo_proxy.Route | None
+) -> bool:
     target = urllib.parse.urlsplit(url)
     transport = (
-        http.client.HTTPSConnection
+        albedo_proxy.HTTPSConnection
         if target.scheme == "wss"
-        else http.client.HTTPConnection
+        else albedo_proxy.HTTPConnection
     )
-    connection = transport(target.netloc, timeout=timeout)
+    connection = transport(target.netloc, timeout=timeout, route=route)
     try:
         connection.request(
             "GET",
@@ -476,7 +493,9 @@ async def _runtime_url(instance: str | ColabInstance, path: str, **query: str) -
     )
 
 
-def _runtime_open(url: str, headers: dict[str, str] | None = None) -> Any:
+def _runtime_open(
+    url: str, route: albedo_proxy.Route | None, headers: dict[str, str] | None = None
+) -> Any:
     import urllib.error
     import urllib.request
 
@@ -484,7 +503,7 @@ def _runtime_open(url: str, headers: dict[str, str] | None = None) -> Any:
         url, headers={"X-Colab-Client-Agent": "colab-cli", **(headers or {})}
     )
     try:
-        return urllib.request.urlopen(request, timeout=API_TIMEOUT)
+        return albedo_proxy.urlopen(request, route, API_TIMEOUT)
     except urllib.error.HTTPError as error:
         status = error.code
         error.close()
@@ -497,15 +516,15 @@ def _runtime_open(url: str, headers: dict[str, str] | None = None) -> Any:
         ) from None
 
 
-def _runtime_json(url: str) -> Any:
-    with _runtime_open(url) as response:
+def _runtime_json(url: str, route: albedo_proxy.Route | None) -> Any:
+    with _runtime_open(url, route) as response:
         return json.load(response)
 
 
 async def runtime_status(instance: str | ColabInstance) -> Record:
     """Jupyter liveness over HTTPS, independent of the ssh session slot."""
     url = await _runtime_url(instance, "/api/status")
-    return Record(await asyncio.to_thread(_runtime_json, url))
+    return Record(await asyncio.to_thread(_runtime_json, url, await _route()))
 
 
 async def contents(
@@ -520,7 +539,7 @@ async def contents(
     url = await _runtime_url(
         instance, route, content="1" if content else "0", format="text"
     )
-    return Record(await asyncio.to_thread(_runtime_json, url))
+    return Record(await asyncio.to_thread(_runtime_json, url, await _route()))
 
 
 async def read(instance: str | ColabInstance, path: str) -> str:
@@ -531,10 +550,12 @@ async def read(instance: str | ColabInstance, path: str) -> str:
     return result["content"]
 
 
-def _pull(url: str, local: Path, resume: bool) -> Path:
+def _pull(
+    url: str, local: Path, resume: bool, route: albedo_proxy.Route | None
+) -> Path:
     have = local.stat().st_size if resume and local.exists() else 0
     headers = {"Range": f"bytes={have}-"} if have else {}
-    with _runtime_open(url, headers) as response:
+    with _runtime_open(url, route, headers) as response:
         total = None
         if response.status == 206:
             match = re.fullmatch(
@@ -579,7 +600,9 @@ async def pull(
     """
     route = "/files/" + urllib.parse.quote(remote.lstrip("/"), safe="/")
     url = await _runtime_url(instance, route)
-    return await asyncio.to_thread(_pull, url, Path(local).expanduser(), resume)
+    return await asyncio.to_thread(
+        _pull, url, Path(local).expanduser(), resume, await _route()
+    )
 
 
 class Colab:

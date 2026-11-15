@@ -39,6 +39,7 @@
   let base = $state<{ etag: string; value: DeclaredSettings } | null>(null);
   let loadError = $state('');
   let drafts = $state<Record<string, string>>({});
+  let pairDrafts = $state<Record<string, Pair[]>>({});
   let saving = $state(false);
   $effect(() => onbusy?.(saving));
   let saveError = $state('');
@@ -52,6 +53,13 @@
     `${section.name}\u0000${field.key}`;
   const saved = (field: DeclaredSetting) =>
     field.value === null ? '' : String(field.value);
+  type Pair = { name: string; value: string };
+  const PARTS = ['name', 'value'] as const;
+  type Value = DeclaredSettingsPatch['values'][string][string];
+  const savedPairs = (field: DeclaredSetting): Pair[] =>
+    field.value !== null && typeof field.value === 'object'
+      ? Object.entries(field.value).map(([name, value]) => ({ name, value }))
+      : [];
   // Filtering only chooses what is shown; edits live in `drafts` and `entries` ignores it.
   const groups = $derived.by(() => {
     const needle = filter.trim().toLowerCase();
@@ -102,14 +110,65 @@
     return Number.isSafeInteger(number) ? number : undefined;
   }
 
+  // The daemon checks the limits; this only keeps a row from saving as
+  // something other than what it shows. Rows with neither part are ignored.
+  function pairProblem(rows: Pair[]): { row: number; text: string } | null {
+    const names = new Set<string>();
+    for (const [row, { name, value }] of rows.entries()) {
+      const text = !name
+        ? value.trim() && 'every value needs a name'
+        : /[\s=]/.test(name)
+          ? `“${name}” cannot hold spaces or “=”`
+          : names.has(name)
+            ? `“${name}” appears twice`
+            : !value.trim() && `“${name}” needs a value`;
+      if (text) return { row, text };
+      names.add(name);
+    }
+    return null;
+  }
+
+  function pairObject(rows: Pair[]): Record<string, string> | null {
+    const filled = rows.filter((row) => row.name);
+    return filled.length
+      ? Object.fromEntries(filled.map((row) => [row.name, row.value]))
+      : null;
+  }
+
+  const pairKey = (rows: Pair[]) =>
+    JSON.stringify(
+      Object.entries(pairObject(rows) ?? {}).sort(([a], [b]) =>
+        a < b ? -1 : 1,
+      ),
+    );
+
+  function editPairs(
+    key: string,
+    field: DeclaredSetting,
+    change: (rows: Pair[]) => Pair[],
+  ) {
+    pairDrafts[key] = change(pairDrafts[key] ?? savedPairs(field));
+  }
+
   const entries = $derived.by(() => {
     const out: {
       section: DeclaredSettingsSection;
       field: DeclaredSetting;
-      value: number | string | null | undefined;
+      value: Value | undefined;
     }[] = [];
     for (const section of base?.value.sections ?? []) {
       for (const field of section.fields) {
+        if (field.kind === 'map') {
+          const rows = pairDrafts[id(section, field)];
+          if (!rows) continue;
+          const value = pairProblem(rows) ? undefined : pairObject(rows);
+          if (
+            value === undefined ||
+            pairKey(rows) !== pairKey(savedPairs(field))
+          )
+            out.push({ section, field, value });
+          continue;
+        }
         const text = drafts[id(section, field)] ?? saved(field);
         if (text !== saved(field))
           out.push({ section, field, value: parse(field, text) });
@@ -130,6 +189,7 @@
   function adopt(next: { etag: string; value: DeclaredSettings }) {
     base = next;
     drafts = {};
+    pairDrafts = {};
   }
 
   async function load() {
@@ -159,8 +219,8 @@
     notice = [];
     const values: DeclaredSettingsPatch['values'] = {};
     for (const entry of entries)
-      (values[entry.section.name] ??= {})[entry.field.key] = entry.value as
-        number | string | null;
+      (values[entry.section.name] ??= {})[entry.field.key] =
+        entry.value as Value;
     try {
       const result = await patchSettingsGroup<DeclaredSettings>(
         'extension_settings',
@@ -319,38 +379,87 @@
               {#each section.fields as field (field.key)}
                 {@const key = id(section, field)}
                 {@const text = drafts[key] ?? saved(field)}
-                <div class="row">
-                  <label>
-                    <span>{field.label}</span>
-                    <input
-                      value={text}
-                      inputmode={field.kind === 'text' ||
-                      field.kind === 'limit' ||
-                      (field.minimum ?? 0) < 0
-                        ? 'text'
-                        : 'numeric'}
-                      placeholder={field.default === null
-                        ? 'unset'
-                        : `default ${field.default}`}
-                      spellcheck="false"
-                      aria-invalid={parse(field, text) === undefined}
-                      oninput={(event) =>
-                        (drafts[key] = event.currentTarget.value)}
-                    />
-                  </label>
-                  <button
-                    onclick={() => (drafts[key] = '')}
-                    disabled={text === ''}
-                    title="Use the default">Reset</button
-                  >
-                </div>
-                <p class="hint">
-                  {field.description}{range(field)
-                    ? ` (${range(field)})`
-                    : ''}{parse(field, text) === undefined
-                    ? ' — enter a whole number within safe range'
-                    : ''}
-                </p>
+                {#if field.kind === 'map'}
+                  {@const rows = pairDrafts[key] ?? savedPairs(field)}
+                  {@const problem = pairProblem(rows)}
+                  <div class="pairs" role="group" aria-label={field.label}>
+                    <span class="label">{field.label}</span>
+                    {#each rows as row, index (index)}
+                      <div class="pair">
+                        {#each PARTS as part}
+                          <input
+                            value={row[part]}
+                            placeholder={part}
+                            spellcheck="false"
+                            autocomplete="off"
+                            aria-label="{field.label} {part}"
+                            aria-invalid={problem?.row === index}
+                            oninput={(event) => {
+                              const text = event.currentTarget.value;
+                              editPairs(key, field, (rows) =>
+                                rows.with(index, { ...row, [part]: text }),
+                              );
+                            }}
+                          />
+                        {/each}
+                        <button
+                          class="icon"
+                          aria-label="Remove {row.name || index + 1}"
+                          onclick={() =>
+                            editPairs(key, field, (rows) =>
+                              rows.toSpliced(index, 1),
+                            )}>✕</button
+                        >
+                      </div>
+                    {:else}
+                      <p class="muted">None set.</p>
+                    {/each}
+                    <button
+                      class="link"
+                      onclick={() =>
+                        editPairs(key, field, (rows) => [
+                          ...rows,
+                          { name: '', value: '' },
+                        ])}>+ add an entry</button
+                    >
+                  </div>
+                  <p class="hint">
+                    {field.description}{problem ? ` — ${problem.text}` : ''}
+                  </p>
+                {:else}
+                  <div class="row">
+                    <label>
+                      <span>{field.label}</span>
+                      <input
+                        value={text}
+                        inputmode={field.kind === 'text' ||
+                        field.kind === 'limit' ||
+                        (field.minimum ?? 0) < 0
+                          ? 'text'
+                          : 'numeric'}
+                        placeholder={field.default === null
+                          ? 'unset'
+                          : `default ${field.default}`}
+                        spellcheck="false"
+                        aria-invalid={parse(field, text) === undefined}
+                        oninput={(event) =>
+                          (drafts[key] = event.currentTarget.value)}
+                      />
+                    </label>
+                    <button
+                      onclick={() => (drafts[key] = '')}
+                      disabled={text === ''}
+                      title="Use the default">Reset</button
+                    >
+                  </div>
+                  <p class="hint">
+                    {field.description}{range(field)
+                      ? ` (${range(field)})`
+                      : ''}{parse(field, text) === undefined
+                      ? ' — enter a whole number within safe range'
+                      : ''}
+                  </p>
+                {/if}
               {/each}
             </div>
           {/each}
@@ -392,6 +501,7 @@
       <button
         onclick={() => {
           drafts = {};
+          pairDrafts = {};
           notice = [];
         }}
         disabled={!dirty || saving || loading}>Revert</button
@@ -521,7 +631,19 @@
   .row > label {
     flex: 1 1 180px;
   }
-  label > span {
+  .pairs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+    gap: 6px;
+    align-items: center;
+  }
+  label > span,
+  .label {
     color: var(--muted);
     font-size: 0.9em;
   }
@@ -533,6 +655,9 @@
     padding: 5px 8px;
     font: inherit;
     min-width: 0;
+  }
+  input[aria-invalid='true'] {
+    border-color: var(--danger);
   }
   input:focus-visible,
   button:focus-visible {
@@ -556,6 +681,25 @@
   button:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  button.icon {
+    padding: 4px 8px;
+    background: none;
+    border-color: transparent;
+    color: var(--faint);
+  }
+  button.icon:hover:not(:disabled) {
+    color: var(--danger);
+    background: color-mix(in oklab, var(--danger) 12%, transparent);
+  }
+  button.link {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   /* A footer on the scroller's bottom edge: it covers the content's bottom
      padding and side padding, so nothing shows below or beside it. */

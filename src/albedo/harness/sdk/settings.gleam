@@ -23,6 +23,12 @@ import gleam/string
 /// The longest text setting, in bytes.
 pub const text_limit = 4096
 
+/// The most entries a map setting holds.
+pub const map_entries = 64
+
+/// The longest name in a map setting, in bytes.
+pub const map_key_limit = 64
+
 /// One setting as a person sees it: the key it is saved under in its
 /// section, a label, what it does, and what it accepts.
 pub type Field {
@@ -38,6 +44,10 @@ pub type Kind {
   Text(default: Option(String))
   /// A whole number from `minimum` to `maximum`, or `no_limit`.
   Capped(default: Limit, minimum: Int, maximum: Int)
+  /// Names to text, at most `map_entries` of them; unset is empty. A name
+  /// holds no whitespace or `=`, a value is text, neither holds control
+  /// characters.
+  Pairs
 }
 
 /// A cap on how many of something, or none at all.
@@ -133,6 +143,19 @@ pub fn optional_text(
     Field(key, label, description, Text(None)),
     decode.map(decode.string, Some),
     None,
+  )
+}
+
+/// Names to text that may stay unset, which reads as empty.
+pub fn map(
+  key: String,
+  label: String,
+  description: String,
+) -> Setting(Dict(String, String)) {
+  Setting(
+    Field(key, label, description, Pairs),
+    decode.dict(decode.string, decode.string),
+    dict.new(),
   )
 }
 
@@ -425,7 +448,35 @@ fn accepts(kind: Kind, saved: Dynamic) -> Bool {
     Capped(_, minimum, maximum) ->
       within(saved, minimum, maximum)
       || decode.run(saved, decode.int) == Ok(no_limit)
+    Pairs ->
+      case decode.run(saved, decode.dict(decode.string, decode.string)) {
+        Ok(pairs) ->
+          dict.size(pairs) <= map_entries
+          && list.all(dict.to_list(pairs), fn(pair) {
+            let #(name, text) = pair
+            name != ""
+            && string.byte_size(name) <= map_key_limit
+            && !string.contains(name, "=")
+            && !list.any(string.to_graphemes(name), fn(grapheme) {
+              string.trim(grapheme) == ""
+            })
+            && !controls(name)
+            && string.trim(text) != ""
+            && string.byte_size(text) <= text_limit
+            && !controls(text)
+          })
+        Error(_) -> False
+      }
   }
+}
+
+fn controls(text: String) -> Bool {
+  text
+  |> string.to_utf_codepoints
+  |> list.any(fn(codepoint) {
+    let value = string.utf_codepoint_to_int(codepoint)
+    value < 32 || value >= 127 && value < 160
+  })
 }
 
 fn within(saved: Dynamic, minimum: Int, maximum: Int) -> Bool {
@@ -463,6 +514,14 @@ pub fn rule(kind: Kind) -> String {
       <> ", or "
       <> int.to_string(no_limit)
       <> " for no limit"
+    Pairs ->
+      "an object of at most "
+      <> int.to_string(map_entries)
+      <> " entries mapping names (1 to "
+      <> int.to_string(map_key_limit)
+      <> " bytes, no whitespace or =) to nonblank text of at most "
+      <> int.to_string(text_limit)
+      <> " bytes, neither holding control characters"
   }
 }
 

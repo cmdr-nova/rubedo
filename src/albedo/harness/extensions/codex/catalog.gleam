@@ -10,6 +10,7 @@ import gleam/crypto
 
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/once
 import albedo/openai_api/types
 import gleam/dict
@@ -132,7 +133,10 @@ pub fn refresh_later(home: String, access: String, account: String) -> Nil {
   let _ =
     once.new("codex/model_refresh")
     |> once.start(account, fn() {
-      let _ = refresh_at(home, access, account, max_age_ms, now, fetch)
+      let _ =
+        network_context.routed("codex", fn() {
+          refresh_at(home, access, account, max_age_ms, now, fetch)
+        })
       Nil
     })
   Nil
