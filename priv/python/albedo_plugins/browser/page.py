@@ -20,7 +20,7 @@ from typing import Any, TYPE_CHECKING
 
 from albedo_plugins.hook import reported
 
-from . import hooks, javascript as js, paths
+from . import hooks, javascript as js, paths, pixels
 from .capture import CaptureLimits, FrameSession, Reference, capture_frames
 from .errors import (
     ActionOutcomeUnknown,
@@ -48,6 +48,12 @@ from .recovery import PageCDPSession
 if TYPE_CHECKING:
     from .session import Browser
 from .transport import CDPSession, JSON, positive
+
+
+# CALIBRATION frames learn how much each block moves on its own, then FLOOR frames measure the noise floor.
+CALIBRATION = 4
+FLOOR = 3
+CALIBRATION_STEP = 0.2
 
 
 def now() -> str:
@@ -871,6 +877,80 @@ class Page:
                 query=query,
                 state=state,
                 last_coverage=last_coverage,
+            ) from exc
+
+    async def wait_for_change(
+        self,
+        region: tuple[float, float, float, float] | None = None,
+        *,
+        min_change: float = 0.02,
+        timeout: float = 30,
+        interval: float = 0.5,
+        tolerance: float = 24,
+    ) -> JSON:
+        """Wait until min_change of region, a fraction of its area, looks different.
+
+        region is (x, y, width, height) in viewport coordinates, default the
+        whole viewport. The region is compared in blocks of 8 page pixels or
+        more, so dither and one-pixel shimmer average out. The first two
+        seconds measure how much of it moves on its own, and that noise floor is
+        added to min_change. Choose a region larger than what you wait for, so
+        the fraction is steady. Returns the seconds waited and the fraction
+        changed.
+        """
+        positive(timeout, "timeout")
+        positive(interval, "interval")
+        if not 0 < min_change < 1:
+            raise ValueError("min_change must be a fraction between 0 and 1")
+        if not 0 <= tolerance < 255:
+            raise ValueError("tolerance must be from 0 to 255")
+        self._check()
+        started = time.monotonic()
+        metrics = await self.cdp.send("Page.getLayoutMetrics")
+        viewport = metrics.get("cssLayoutViewport", metrics["layoutViewport"])
+        clip = self._region(region, viewport, 1)
+        clip["scale"] = pixels.scale(clip["width"], clip["height"])
+        params: JSON = {"format": "png", "fromSurface": True, "clip": clip}
+
+        async def capture() -> list[tuple[float, ...]]:
+            shot = await self.cdp.send("Page.captureScreenshot", params)
+            return pixels.blocks(base64.b64decode(shot["data"]))
+
+        def changed(blocks: list[tuple[float, ...]]) -> float:
+            moved = pixels.difference(first, blocks)
+            return sum(m > limit for m, limit in zip(moved, limits)) / len(moved)
+
+        most, floor = 0.0, None
+        try:
+            async with asyncio.timeout(timeout):
+                first = await capture()
+                noise = [0.0] * len(first)
+                for _ in range(CALIBRATION):
+                    await asyncio.sleep(CALIBRATION_STEP)
+                    moved = pixels.difference(first, await capture())
+                    noise = list(map(max, noise, moved))
+                limits = [n + tolerance for n in noise]
+                floor = 0.0
+                for _ in range(FLOOR):
+                    await asyncio.sleep(CALIBRATION_STEP)
+                    floor = max(floor, changed(await capture()))
+                while True:
+                    await asyncio.sleep(interval)
+                    fraction = changed(await capture())
+                    most = max(most, fraction)
+                    if fraction >= floor + min_change:
+                        return {
+                            "waited": round(time.monotonic() - started, 2),
+                            "changed": round(fraction, 4),
+                            "noise_floor": round(floor, 4),
+                        }
+        except TimeoutError as exc:
+            measured = "unmeasured" if floor is None else f"{floor:.1%}"
+            raise WaitTimeout(
+                f"Region did not change enough: max change {most:.1%},"
+                f" noise floor {measured}, wanted {min_change:.1%}.",
+                region=region,
+                timeout=timeout,
             ) from exc
 
     async def _hit(self, cdp: CDPSession, x: float, y: float, viewport: JSON) -> JSON:
