@@ -3,6 +3,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/mail
+import albedo/daemon/notice
 import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/turn
@@ -26,7 +27,7 @@ import gleam/string
 
 const lost_sentence = "The python kernel got reset and all variables are lost"
 
-pub const lost_notice = "<system-note>" <> lost_sentence <> "</system-note>"
+pub const lost_notice = "<system-notice>" <> lost_sentence <> "</system-notice>"
 
 const restarted_sentence =
   "restarted the python kernel with /kernel restart, so all variables are lost."
@@ -349,32 +350,33 @@ fn detailed_restored_notice(
   cells: List(#(String, String)),
   reason: Option(String),
 ) -> String {
-  "<system-note>The python kernel restarted"
-  <> because(reason)
-  <> ". These variables were restored from disk: "
-  <> names(saved.names)
-  <> case saved.defs {
-    [] -> ""
-    defs ->
-      ". Functions, classes, and imports re-run from source: " <> names(defs)
-  }
-  <> case saved.missed {
-    [] -> ""
-    missed -> ". These were not restored: " <> missed_names(missed)
-  }
-  <> case saved.largest {
-    [] -> ""
-    _ -> ". Largest saved variables: " <> largest(saved)
-  }
-  <> case saved.output_lost {
-    Some([_, ..] as lost) ->
-      ". Retained output or plugin state not restored: "
-      <> string.join(lost, ", ")
-    _ -> ""
-  }
-  <> "."
-  <> ended_clauses(jobs, cells, "the restart")
-  <> "</system-note>"
+  notice.wrap(
+    "The python kernel restarted"
+    <> because(reason)
+    <> ". These variables were restored from disk: "
+    <> names(saved.names)
+    <> case saved.defs {
+      [] -> ""
+      defs ->
+        ". Functions, classes, and imports re-run from source: " <> names(defs)
+    }
+    <> case saved.missed {
+      [] -> ""
+      missed -> ". These were not restored: " <> missed_names(missed)
+    }
+    <> case saved.largest {
+      [] -> ""
+      _ -> ". Largest saved variables: " <> largest(saved)
+    }
+    <> case saved.output_lost {
+      Some([_, ..] as lost) ->
+        ". Retained output or plugin state not restored: "
+        <> string.join(lost, ", ")
+      _ -> ""
+    }
+    <> "."
+    <> ended_clauses(jobs, cells, "the restart"),
+  )
 }
 
 /// What a replaced kernel took with it, as a notice says it: the jobs that
@@ -416,21 +418,24 @@ fn unreachable_notice(
   jobs: List(String),
   cells: List(#(String, String)),
 ) -> String {
-  "<system-note>The previous python kernel could not be reached, so this is a new one; its variables and jobs are not available in it."
-  <> case revived {
-    Ok(saved) if saved.names != [] ->
-      " These variables were restored from an earlier save on disk: "
-      <> names(saved.names)
-      <> "."
-    _ -> ""
-  }
-  <> case jobs {
-    [] -> ""
-    _ ->
-      " Jobs left in the unreachable kernel: " <> string.join(jobs, ", ") <> "."
-  }
-  <> ended_clauses([], cells, "the restart")
-  <> "</system-note>"
+  notice.wrap(
+    "The previous python kernel could not be reached, so this is a new one; its variables and jobs are not available in it."
+    <> case revived {
+      Ok(saved) if saved.names != [] ->
+        " These variables were restored from an earlier save on disk: "
+        <> names(saved.names)
+        <> "."
+      _ -> ""
+    }
+    <> case jobs {
+      [] -> ""
+      _ ->
+        " Jobs left in the unreachable kernel: "
+        <> string.join(jobs, ", ")
+        <> "."
+    }
+    <> ended_clauses([], cells, "the restart"),
+  )
 }
 
 const unreachable_text =
@@ -446,12 +451,12 @@ fn lost_notice_for(
   case jobs, cells, reason {
     [], [], None -> lost_notice
     _, _, _ ->
-      "<system-note>"
-      <> lost_sentence
-      <> because(reason)
-      <> "."
-      <> ended_clauses(jobs, cells, "the restart")
-      <> "</system-note>"
+      notice.wrap(
+        lost_sentence
+        <> because(reason)
+        <> "."
+        <> ended_clauses(jobs, cells, "the restart"),
+      )
   }
 }
 
@@ -472,12 +477,12 @@ pub fn restarted(
     Some(name) -> name <> ", which started you,"
   }
   let notice =
-    "<system-note>"
-    <> restarter
-    <> " "
-    <> restarted_sentence
-    <> ended_clauses(jobs, ended, "the restart")
-    <> "</system-note>"
+    notice.wrap(
+      restarter
+      <> " "
+      <> restarted_sentence
+      <> ended_clauses(jobs, ended, "the restart"),
+    )
   let state =
     set_notice(state, Some(notice))
     |> noted(Some(lost_text(jobs, ended, None)))
@@ -670,9 +675,11 @@ fn fallen_back(
     None -> state
     Some(reason) -> {
       let notice =
-        "<system-note>This python kernel runs the last albedo python code that started cleanly, because the current priv/python failed at startup: "
-        <> reason
-        <> ". Fix that code; the session's next new kernel uses it once it starts.</system-note>"
+        notice.wrap(
+          "This python kernel runs the last albedo python code that started cleanly, because the current priv/python failed at startup: "
+          <> reason
+          <> ". Fix that code; the session's next new kernel uses it once it starts.",
+        )
       set_notice(state, Some(option.unwrap(state.notice, "") <> notice))
       |> session_state.emit(view.note("daemon", fallback_text))
     }
@@ -731,14 +738,15 @@ fn clause(prefix: String, items: List(#(String, String))) -> String {
 }
 
 fn resumed_notice(running: Running) -> String {
-  "<system-note>The python kernel reattached; its variables and jobs carried on"
-  <> clause(". Jobs still running: ", running.jobs)
-  <> clause(". Background cells still running: ", running.cells)
-  <> case running {
-    Running([], []) -> ". Nothing was running.</system-note>"
-    _ ->
-      ". Anything without a result yet is still running, not lost.</system-note>"
-  }
+  notice.wrap(
+    "The python kernel reattached; its variables and jobs carried on"
+    <> clause(". Jobs still running: ", running.jobs)
+    <> clause(". Background cells still running: ", running.cells)
+    <> case running {
+      Running([], []) -> ". Nothing was running."
+      _ -> ". Anything without a result yet is still running, not lost."
+    },
+  )
 }
 
 fn resumed_text(running: Running) -> String {
@@ -843,24 +851,26 @@ fn upgraded_notice(
   ended: List(#(String, String)),
 ) -> String {
   let saved = carried.saved
-  "<system-note>The python kernel was upgraded to "
-  <> upgraded_to(carried.reason)
-  <> ". "
-  <> case saved.names {
-    [] -> "No variables were restored"
-    _ -> "Restored: " <> names(saved.names)
-  }
-  <> case saved.defs {
-    [] -> ""
-    defs ->
-      ". Functions, classes, and imports re-run from source: " <> names(defs)
-  }
-  <> case saved.missed {
-    [] -> "."
-    missed -> ". Not carried: " <> missed_names(missed) <> "."
-  }
-  <> ended_clauses(carried.stopped_jobs, ended, "the swap")
-  <> " Retained output from before the upgrade is gone; the cells journal keeps every cell's source and recorded result. Imports and definitions from earlier cells are gone unless named here.</system-note>"
+  notice.wrap(
+    "The python kernel was upgraded to "
+    <> upgraded_to(carried.reason)
+    <> ". "
+    <> case saved.names {
+      [] -> "No variables were restored"
+      _ -> "Restored: " <> names(saved.names)
+    }
+    <> case saved.defs {
+      [] -> ""
+      defs ->
+        ". Functions, classes, and imports re-run from source: " <> names(defs)
+    }
+    <> case saved.missed {
+      [] -> "."
+      missed -> ". Not carried: " <> missed_names(missed) <> "."
+    }
+    <> ended_clauses(carried.stopped_jobs, ended, "the swap")
+    <> " Retained output from before the upgrade is gone; the cells journal keeps every cell's source and recorded result. Imports and definitions from earlier cells are gone unless named here.",
+  )
 }
 
 fn upgraded_text(

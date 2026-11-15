@@ -225,7 +225,7 @@ class ProviderBindingTests(IntegrationScenario):
                 )
                 # The detached kernel outlives the crash: it reattached with
                 # its namespace, so the notice says that, not a reset.
-                self.assertIn("<system-note>The python kernel reattached", kernel)
+                self.assertIn("<system-notice>The python kernel reattached", kernel)
                 self.assertFalse(
                     any("The python kernel got reset" in text for text in users)
                 )

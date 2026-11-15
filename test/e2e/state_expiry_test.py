@@ -17,9 +17,7 @@ from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
 EXPIRY_SECONDS = 3
-LOST = (
-    "<system-note>The python kernel got reset and all variables are lost</system-note>"
-)
+LOST = "<system-notice>The python kernel got reset and all variables are lost</system-notice>"
 
 
 # exclusive: changes daemon idle/expiry sweep timing and tests startup cleanup

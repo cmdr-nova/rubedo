@@ -779,10 +779,10 @@ def prompt_text(request):
 
 
 def is_note(item):
-    """Whether a request item is a daemon note sent on its own."""
+    """Whether a request item is a daemon note or notice sent on its own."""
     return item.get("role") == "user" and strip_timestamp(
         str(item.get("content", ""))
-    ).startswith("<system-note>")
+    ).startswith(("<system-note>", "<system-notice>"))
 
 
 def turn_notes(request):
@@ -799,10 +799,14 @@ def turn_notes(request):
     while start > 0 and is_note(messages[start - 1]):
         start -= 1
     return [
-        "<system-note>" + part
+        part
         for item in messages[start:]
         if item.get("role") == "user"
-        for part in str(item.get("content", "")).split("<system-note>")[1:]
+        for part in re.findall(
+            r"<system-(?:note|notice)>.*?</system-(?:note|notice)>",
+            str(item.get("content", "")),
+            re.DOTALL,
+        )
     ]
 
 

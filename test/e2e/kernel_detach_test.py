@@ -427,7 +427,7 @@ class KernelDetachTests(unittest.TestCase):
         self.app.prompt(self.session, "run it").close()
         self.app.idle(self.session)
         prompt = self.last_prompt()
-        self.assertIn("<system-note>The python kernel reattached", prompt)
+        self.assertIn("<system-notice>The python kernel reattached", prompt)
         self.assertIn("Jobs still running: " + job, prompt)
         self.assertIn("sleep 120", prompt)
         self.assertEqual(self.cell("import os\nos.getpid()")["value"], str(int(kernel)))
@@ -471,7 +471,7 @@ class KernelDetachTests(unittest.TestCase):
         self.app.prompt(self.session, "run it").close()
         self.app.idle(self.session)
         prompt = self.last_prompt()
-        self.assertIn("<system-note>The python kernel restarted", prompt)
+        self.assertIn("<system-notice>The python kernel restarted", prompt)
         self.assertIn(f"Jobs stopped by the restart: {handle} (sleep 300)", prompt)
 
     @exclusive

@@ -5,6 +5,15 @@ import gleam/string
 
 const open = "<system-notice>"
 
+const close = "</system-notice>"
+
 pub fn is_notice(text: String) -> Bool {
   string.starts_with(text, open)
+}
+
+pub fn wrap(text: String) -> String {
+  case is_notice(text) {
+    True -> text
+    False -> open <> text <> close
+  }
 }

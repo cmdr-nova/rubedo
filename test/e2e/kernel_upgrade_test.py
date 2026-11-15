@@ -109,6 +109,17 @@ class KernelUpgradeTests(Swaps):
         # the restored names include `os`, re-imported from source
         self.assertRegex(prompt, r"Restored: [^.]*\bsurvivor\b")
         self.assertFalse(self.stale())
+        notes = [
+            part["text"]
+            for entry in self.app.history(self.session)["items"]
+            if entry["kind"] == "note"
+            for part in entry["content"]
+            if part["kind"] == "text"
+        ]
+        self.assertFalse(
+            any("The python kernel was upgraded" in note for note in notes),
+            notes,
+        )
 
     def test_a_live_job_holds_the_old_kernel_until_it_ends(self):
         gate, job = self.held_job()

@@ -2,6 +2,7 @@
 
 import albedo/daemon/child_failure
 import albedo/daemon/events as view
+import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/session_state
 import albedo/daemon/turn.{type Submission}
@@ -15,7 +16,11 @@ import gleam/result
 
 pub fn input(submission: Submission) -> types.Input {
   let text = case submission.source {
-    turn.Note(origin) -> note.wrap(origin, submission.text)
+    turn.Note(origin) ->
+      case notice.is_notice(submission.text) {
+        True -> submission.text
+        False -> note.wrap(origin, submission.text)
+      }
     _ -> submission.text
   }
   case submission.images {
