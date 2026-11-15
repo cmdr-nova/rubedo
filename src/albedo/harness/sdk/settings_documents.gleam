@@ -4,6 +4,7 @@
 //// together and recovers after a crash. Hold `with_lock` across a read and the
 //// commit that depends on it.
 
+import albedo/harness/sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -12,7 +13,7 @@ import gleam/result
 /// The JSON object saved as `file` under `home`, or an empty object when the
 /// file is absent. A file that is not a readable JSON object is an error.
 pub fn read(home: String, file: String) -> Result(Dynamic, String) {
-  guarded(fn() { Ok(native_read(home, file)) })
+  settings_store.load(home, file) |> result.map(dynamic_object)
 }
 
 /// The object under `key` in a document, or an empty one when it is absent.
@@ -31,20 +32,24 @@ pub fn object(
 
 /// Runs `run` while holding the settings lock of `home`. A nested call in the
 /// same process keeps the outer lock.
-@external(erlang, "albedo_settings_store", "with_lock")
 pub fn with_lock(
   home: String,
   run: fn() -> Result(a, String),
-) -> Result(a, String)
+) -> Result(a, String) {
+  settings_store.with_lock(home, run)
+}
 
 /// Replaces each named document with its JSON value, all together.
 pub fn commit_group(
   home: String,
   documents: Dict(String, Dynamic),
 ) -> Result(Nil, String) {
-  guarded(fn() {
-    native_commit_group(home, documents)
-    Ok(Nil)
+  settings_store.commit(home, documents)
+  |> result.map_error(fn(error) {
+    case error {
+      settings_store.Unavailable(reason) -> reason
+      settings_store.Refused -> "invalid settings"
+    }
   })
 }
 
@@ -54,14 +59,8 @@ pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
   native_mcp(home)
 }
 
-@external(erlang, "albedo_settings_store", "read")
-fn native_read(home: String, file: String) -> Dynamic
-
-@external(erlang, "albedo_settings_store", "commit_group")
-fn native_commit_group(home: String, documents: Dict(String, Dynamic)) -> a
-
-@external(erlang, "albedo_settings_store", "guarded")
-fn guarded(run: fn() -> Result(a, String)) -> Result(a, String)
+@external(erlang, "gleam_stdlib", "identity")
+fn dynamic_object(document: Dict(String, Dynamic)) -> Dynamic
 
 @external(erlang, "albedo_credentials", "mcp")
 fn native_mcp(home: String) -> Result(Dict(String, Dynamic), Dynamic)

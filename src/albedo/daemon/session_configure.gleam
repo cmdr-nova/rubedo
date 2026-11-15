@@ -15,6 +15,7 @@ import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
 import gleam/dict
 import gleam/list
@@ -190,7 +191,7 @@ pub fn change(
       || candidate.effort != current.effort
       || protocol != state.info.protocol
     use #(saved, renumbered) <- result.try(
-      with_settings_lock(
+      settings_store.lock(
         state.home,
         fn() {
           use _ <- result.try(case observed_provider {
@@ -232,7 +233,9 @@ pub fn change(
             ),
           ))
         },
-        fn() { Error("settings_unavailable") },
+        fn(failure) {
+          Error(settings_store.reason(failure, busy: "settings_unavailable"))
+        },
       ),
     )
     let naming_changed =
@@ -559,13 +562,6 @@ fn validate_model(
   )
   Ok(#(state, provider, candidate))
 }
-
-@external(erlang, "albedo_settings_lock", "with_lock")
-fn with_settings_lock(
-  home: String,
-  run: fn() -> Result(a, String),
-  busy: fn() -> Result(a, String),
-) -> Result(a, String)
 
 fn resolve_choices(
   state: session_state.State(message),

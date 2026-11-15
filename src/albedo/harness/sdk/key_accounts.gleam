@@ -481,7 +481,9 @@ fn resolve_values(
         }
       }
     },
-    fn() { Error("Credential store is busy") },
+    fn(failure) {
+      Error(settings_store.reason(failure, busy: "Credential store is busy"))
+    },
   )
 }
 
@@ -677,7 +679,9 @@ fn mark_selected(
       use _ <- result.try(marked)
       summary(home, store, profile, keys, account, lasting, until)
     },
-    fn() { Error("Credential store is busy") },
+    fn(failure) {
+      Error(settings_store.reason(failure, busy: "Credential store is busy"))
+    },
   )
 }
 

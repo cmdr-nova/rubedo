@@ -1,5 +1,6 @@
 //// Capability preferences: session choices override global defaults.
 
+import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -98,8 +99,9 @@ pub fn choices(
   }
 }
 
-@external(erlang, "albedo_capabilities", "read")
-fn read(home: String) -> Result(BitArray, String)
+fn read(home: String) -> Result(BitArray, String) {
+  settings_store.read_capabilities(home)
+}
 
 /// Validate every known capability group while allowing unrelated fields.
 pub fn validate(config: Dynamic) -> Result(Nil, String) {

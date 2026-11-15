@@ -501,8 +501,8 @@ pub fn home() -> String {
 }
 
 fn read(home: String) -> Result(BitArray, String) {
-  settings_store.lock(home, fn() { read_locked(home) }, fn() {
-    Error("settings store is busy")
+  settings_store.lock(home, fn() { read_locked(home) }, fn(failure) {
+    Error(settings_store.reason(failure, busy: "settings store is busy"))
   })
 }
 
@@ -560,7 +560,9 @@ pub fn rename_key(
       |> result.replace_error("extensions.json is not a valid settings object")
       |> result.flatten
     },
-    fn() { Error("settings store is busy") },
+    fn(failure) {
+      Error(settings_store.reason(failure, busy: "settings store is busy"))
+    },
   )
 }
 

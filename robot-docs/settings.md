@@ -81,13 +81,30 @@ provider resolution, and legacy null behavior.
 
 ## Persistence and recovery
 
-[`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl) uses
-a home lock and a durable `.settings-recovery` record for grouped changes. Lock
+[`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) uses a
+home lock and a durable `.settings-recovery` record for grouped changes. Lock
 holders recover a committed record before reading or writing settings. Recovery
 publishes destination files sequentially, then removes the record. The lock
 coordinates participating readers. It does not make the sequence atomic to
 external filesystem readers. Recovery errors report the failed step without
 exposing journal bytes, which can contain credentials.
+
+The store answers failures as values. `lock` passes a `LockFailure` to its
+`unavailable` callback: `Busy` when the lock stayed held for 20 seconds, or
+`Unrecovered(reason)` when recovery failed. Use `settings_store.reason` to keep
+a caller's own busy message and still report a recovery failure. `load`,
+`section`, and `commit` return `Result` values. `commit` refuses a group with
+`Refused` when a document is not publishable, and with `Unavailable(reason)`
+when it could not be recorded or published. `read_capabilities` reads
+`capabilities.json` under the lock, up to `capability_bytes`.
+
+The raising `read`, `object`, `commit_group`, and `check` remain for existing
+callers. They raise through
+[`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl), so
+call them only inside `guarded`. Use the result functions in new code. The
+lock's held mark lives in
+[`albedo_settings_lock`](../src/albedo/harness/albedo_settings_lock.erl), which
+clears it when a run crashes.
 
 The [HTTP settings contract](../docs/http-api-design.md#shared-settings) defines
 caller-visible updates.

@@ -701,8 +701,8 @@ fn with_credentials_lock(
   home: String,
   run: fn() -> Result(String, String),
 ) -> Result(String, String) {
-  settings_store.lock(credential_store.directory(home), run, fn() {
-    Error("credential store is busy")
+  settings_store.lock(credential_store.directory(home), run, fn(failure) {
+    Error(settings_store.reason(failure, busy: "credential store is busy"))
   })
 }
 

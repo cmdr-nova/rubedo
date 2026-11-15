@@ -18,6 +18,7 @@ import albedo/harness/sdk/ids
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
 import albedo/harness/sdk/oauth_listener
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/settings_store
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
@@ -1239,7 +1240,7 @@ fn to_map(fields: Dict(String, Dynamic)) -> Dynamic {
 // ---- storage ---------------------------------------------------------------
 
 fn locked(home: String, run: fn() -> Result(a, Failure)) -> Result(a, Failure) {
-  case with_lock(home, fn() { Ok(run()) }, fn() { Error(null()) }) {
+  case settings_store.lock(home, fn() { Ok(run()) }, fn(_) { Error(Nil) }) {
     Ok(result) -> result
     Error(_) -> Error(storage_unavailable)
   }
@@ -1417,13 +1418,6 @@ fn sync_directory(home: String) -> Bool {
 }
 
 // ---- natives ---------------------------------------------------------------
-
-@external(erlang, "albedo_settings_lock", "with_lock")
-fn with_lock(
-  home: String,
-  run: fn() -> Result(a, Dynamic),
-  busy: fn() -> Result(a, Dynamic),
-) -> Result(a, Dynamic)
 
 @external(erlang, "albedo_settings_store", "commit_group")
 fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Dynamic

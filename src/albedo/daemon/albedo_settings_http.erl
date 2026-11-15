@@ -400,9 +400,9 @@ candidate(_, <<"capabilities">>, Patch, Docs, Resolve, _, _, _, _) ->
         Resolved
     ),
     Updated = Caps#{<<"global">> => Next},
-    albedo_settings_store:validate_caps(Updated),
+    check('albedo@harness@capabilities':validate(Updated)),
     ensure(
-        byte_size(encode(Updated)) =< albedo_capabilities:max_bytes(),
+        byte_size(encode(Updated)) =< 1048576,
         409,
         <<"settings_capacity">>,
         <<"capability preferences exceed their saved byte limit">>
@@ -701,7 +701,7 @@ strings(Values, Max, Width) ->
 %% The store lock reports a busy store or an incomplete recovery as a bare
 %% reason; this boundary answers every failure as {Status, Code, Detail}.
 locked(Home, Run) ->
-    case albedo_settings_store:with_lock(Home, Run) of
+    case 'albedo@harness@sdk@settings_store':with_lock(Home, Run) of
         {error, Reason} when is_binary(Reason) ->
             {error, {503, <<"settings_unavailable">>, Reason}};
         Result ->

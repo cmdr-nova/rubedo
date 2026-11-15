@@ -59,7 +59,7 @@ pub fn read_json(path: String) -> Result(Dynamic, Atom) {
   let path = text_path(path)
   case list.contains(locked_files, basename(path)) {
     True ->
-      settings_store.lock(dirname(path), fn() { read_json_locked(path) }, fn() {
+      settings_store.lock(dirname(path), fn() { read_json_locked(path) }, fn(_) {
         Error(atom.create("busy"))
       })
     False -> read_json_locked(path)
@@ -265,7 +265,7 @@ pub fn mcp(home: String) -> Result(Object, Atom) {
 /// settings lock. A key still written in config.json is a hand edit newer
 /// than the saved one, so it wins until the next boot moves it.
 pub fn config(home: String) -> Result(Object, Atom) {
-  settings_store.lock(home, fn() { config_locked(home) }, fn() {
+  settings_store.lock(home, fn() { config_locked(home) }, fn(_) {
     Error(atom.create("busy"))
   })
 }
@@ -334,7 +334,9 @@ pub fn bound_values(
             Ok(config) -> bind(config, profile, values)
           }
         },
-        fn() { Error("Credential store is busy") },
+        fn(failure) {
+          Error(settings_store.reason(failure, busy: "Credential store is busy"))
+        },
       )
   }
 }
@@ -473,7 +475,9 @@ pub fn migrate(home: String, stamp: String) -> Result(List(String), String) {
       use _ <- result.map(run_account_migration(home))
       moved
     },
-    fn() { Error("credential store is busy") },
+    fn(failure) {
+      Error(settings_store.reason(failure, busy: "credential store is busy"))
+    },
   )
 }
 

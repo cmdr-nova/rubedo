@@ -295,7 +295,7 @@ fn heal_stored(
   settings_store.lock(
     credential_store.directory(home),
     fn() { heal_locked(credential_store.path(home), account, readings) },
-    fn() { Nil },
+    fn(_) { Nil },
   )
 }
 

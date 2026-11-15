@@ -92,7 +92,6 @@ albedo@shared
 albedo@startup
 albedo@daemon@active_output_store
 albedo@harness@account_migration
-albedo_capabilities
 albedo_clock
 albedo_code
 albedo@daemon@boot_code

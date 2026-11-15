@@ -293,7 +293,7 @@ fn stored_candidates(
         }
       }
     },
-    fn() { Error(credential_busy) },
+    fn(failure) { Error(settings_store.reason(failure, busy: credential_busy)) },
   )
 }
 
@@ -463,7 +463,7 @@ fn stored_accounts(
           }
       }
     },
-    fn() { Error(credential_busy) },
+    fn(failure) { Error(settings_store.reason(failure, busy: credential_busy)) },
   )
 }
 
@@ -558,7 +558,7 @@ fn stored_renew(
         _, _ -> Error("Credential patch is invalid")
       }
     },
-    fn() { Error(credential_busy) },
+    fn(failure) { Error(settings_store.reason(failure, busy: credential_busy)) },
   )
 }
 
@@ -656,7 +656,9 @@ fn stored_mark(
             until,
           )
         },
-        fn() { Error(credential_busy) },
+        fn(failure) {
+          Error(settings_store.reason(failure, busy: credential_busy))
+        },
       )
     SavedAccount(home, store, original) ->
       accounts.mark_exact(
@@ -713,7 +715,9 @@ fn stored_expire(account: NativeStored) -> Result(Nil, String) {
               }
           }
         },
-        fn() { Error(credential_busy) },
+        fn(failure) {
+          Error(settings_store.reason(failure, busy: credential_busy))
+        },
       )
     _ -> Ok(Nil)
   }

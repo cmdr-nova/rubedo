@@ -789,7 +789,7 @@ pub fn remove_account(
 fn locked(home: String, run: fn() -> Result(a, Failure)) -> Result(a, Failure) {
   case
     protect.attempt(fn() {
-      settings_store.lock(home, fn() { Ok(run()) }, fn() { Error(Nil) })
+      settings_store.lock(home, fn() { Ok(run()) }, fn(_) { Error(Nil) })
     })
   {
     Ok(Ok(result)) -> result

@@ -234,7 +234,9 @@ pub fn mark_exact(
         }
       }
     },
-    fn() { Error("credential store is busy") },
+    fn(failure) {
+      Error(settings_store.reason(failure, busy: "credential store is busy"))
+    },
   )
 }
 
