@@ -5,6 +5,7 @@ import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
 import albedo/harness/extensions/mcp/watcher
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rpc
@@ -194,6 +195,7 @@ pub fn configured_extension() -> extension.Extension {
     extension.storage_initialise(initialise_catalogues),
     tables: tables,
     reads: [],
+    uses: [],
   )
 }
 
@@ -214,6 +216,7 @@ pub fn editor_extension() -> extension.Extension {
     fn(_) { Ok(Nil) },
     tables: [],
     reads: [],
+    uses:,
   )
 }
 
@@ -572,3 +575,8 @@ fn encode_env_values(values: Dict(String, EnvValue)) -> Json {
   })
   |> json.object
 }
+
+/// The host capabilities this directory's extensions use: `editor-mcp`
+/// resolves the session's editor MCP overlay. `mcp` uses none, so it passes
+/// `[]` and is denied the overlay.
+pub const uses = [capability.EditorOverlay]

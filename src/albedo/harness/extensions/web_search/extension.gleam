@@ -4,6 +4,7 @@
 
 import albedo/harness/extensions/web_search/order
 import albedo/harness/extensions/web_search/service
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -62,6 +63,7 @@ pub fn extension() -> extension.Extension {
     extension.no_initialise,
     tables: [],
     reads: [],
+    uses:,
   )
 }
 
@@ -159,3 +161,7 @@ fn answered(answer: web_search.Answer) -> json.Json {
     ),
   ])
 }
+
+/// The host capabilities this extension uses: it calls the web search providers
+/// and announces search setting changes.
+pub const uses = [capability.Invalidate, capability.Providers]

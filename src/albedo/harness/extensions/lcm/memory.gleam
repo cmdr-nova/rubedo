@@ -34,5 +34,6 @@ pub fn extension() -> extension.Extension {
     extension.storage_initialise(graph.initialise),
     tables: graph.tables,
     reads: graph.reads,
+    uses: [],
   )
 }

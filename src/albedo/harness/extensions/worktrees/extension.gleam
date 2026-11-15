@@ -1,5 +1,6 @@
 import albedo/harness/extensions/worktrees/transfer
 import albedo/harness/location
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
@@ -48,6 +49,7 @@ pub fn extension() -> extension.Extension {
     }),
     tables: [],
     reads:,
+    uses:,
   )
 }
 
@@ -306,3 +308,7 @@ fn listed(db: storage.Storage, found: List(worktree.Worktree)) -> json.Json {
     ),
   ])
 }
+
+/// The host capabilities this extension uses: it uses the worktree providers
+/// and their followers.
+pub const uses = [capability.Providers]

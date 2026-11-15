@@ -187,6 +187,7 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
       }),
       tables: [],
       reads: [],
+      uses: [],
     )
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [held])
   session_fixture.initialise(host)

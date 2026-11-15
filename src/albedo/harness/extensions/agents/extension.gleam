@@ -7,6 +7,7 @@
 import albedo/harness/extensions/agents/resources
 import albedo/harness/extensions/agents/service
 import albedo/harness/extensions/agents/sessions
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
@@ -72,6 +73,7 @@ pub fn extension() -> extension.Extension {
     }),
     tables: [],
     reads:,
+    uses:,
   )
 }
 
@@ -1049,3 +1051,14 @@ fn member_status(
 ) -> json.Json {
   status_json(db, control, member.session, Some(member))
 }
+
+/// The host capabilities this extension uses: it spawns and controls sessions,
+/// posts and reads their mail, gives children worktrees, and reaches sessions
+/// that moved to another daemon.
+pub const uses = [
+  capability.Inbox,
+  capability.Mail,
+  capability.Providers,
+  capability.Remote,
+  capability.SessionControl,
+]

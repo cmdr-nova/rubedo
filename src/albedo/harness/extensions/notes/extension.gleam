@@ -93,6 +93,7 @@ pub fn extension() -> extension.Extension {
     extension.storage_initialise(initialise),
     tables: tables,
     reads: [],
+    uses: [],
   )
 }
 

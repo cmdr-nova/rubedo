@@ -1,0 +1,69 @@
+//// The host capabilities an extension may use. A capability is a field of a
+//// context the host hands an extension that carries authority beyond the
+//// extension's own session data: posting to sessions, controlling them,
+//// reaching other daemons, or calling other extensions' providers. An
+//// extension declares the capabilities it uses in the `uses` field of its
+//// `extension.Extension`, written as a `pub const uses` in its directory.
+////
+//// Plain data, such as the session ID, the workspace, the daemon home, and
+//// the storage handle, is not a capability.
+
+/// A capability, with the context fields that carry it.
+pub type Capability {
+  /// `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`: post input
+  /// to any session.
+  Inbox
+  /// `letters` on `Preparation` and `host.Context`, and
+  /// `host.Context.send_mail`: read agents' open requests and send letters.
+  Mail
+  /// `control` on `Daemon` and `host.Context`: spawn, start, stop, switch,
+  /// and close sessions through the coordinator.
+  SessionControl
+  /// `session_state` on `Daemon` and `host.Context`: run state operations on
+  /// a session through its actor.
+  SessionState
+  /// `Daemon.sessions`: list every session's metadata.
+  Sessions
+  /// `host.Context.correspondents`, `host.Context.ask_moved`, and
+  /// `Daemon.tell_refused` and `Daemon.hook_gone`: find and reach sessions on
+  /// other daemons, and answer for sessions that moved there.
+  Remote
+  /// `intake_port` on `Daemon` and `Preparation`, and the transfer
+  /// `BindingsContext.intake_url`: the webhook intake listener's address.
+  Intake
+  /// `host.Context.read_shell_output`: the session's captured user-command
+  /// output.
+  ShellOutput
+  /// `Daemon.upstream`: resolve a saved profile's upstream and send requests
+  /// on it.
+  Upstream
+  /// `Daemon.models` and `Daemon.efforts`: the catalogs' model ids and a
+  /// profile's reasoning efforts.
+  Models
+  /// `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`,
+  /// and `Daemon.searches`: other extensions' providers.
+  Providers
+  /// `invalidate` on `Startup` and `Daemon`: announce changes to clients.
+  Invalidate
+  /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay.
+  EditorOverlay
+}
+
+/// The capability's name in messages and documentation.
+pub fn name(capability: Capability) -> String {
+  case capability {
+    Inbox -> "inbox"
+    Mail -> "mail"
+    SessionControl -> "session_control"
+    SessionState -> "session_state"
+    Sessions -> "sessions"
+    Remote -> "remote"
+    Intake -> "intake"
+    ShellOutput -> "shell_output"
+    Upstream -> "upstream"
+    Models -> "models"
+    Providers -> "providers"
+    Invalidate -> "invalidate"
+    EditorOverlay -> "editor_overlay"
+  }
+}

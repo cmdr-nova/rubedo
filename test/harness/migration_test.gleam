@@ -51,6 +51,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       }),
       tables: [],
       reads: [],
+      uses: [],
     ),
     extension.Extension(
       "sibling",
@@ -76,6 +77,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       }),
       tables: [],
       reads: [],
+      uses: [],
     ),
   ]
   // Neither extension is enabled for sessions, but both own durable tables.

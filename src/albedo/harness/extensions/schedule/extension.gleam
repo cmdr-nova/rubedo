@@ -16,6 +16,7 @@ import gleam/string
 
 import albedo/harness/extensions/schedule/service
 import albedo/harness/extensions/schedule/transfer
+import albedo/harness/sdk/capability
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -58,6 +59,7 @@ pub fn extension() -> extension.Extension {
     extension.storage_initialise(ledger.initialise),
     tables:,
     reads:,
+    uses:,
   )
 }
 
@@ -167,3 +169,6 @@ fn parse(
       }
   }
 }
+
+/// The host capabilities this extension uses: it announces schedule changes.
+pub const uses = [capability.Invalidate]

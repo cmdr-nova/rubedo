@@ -4,6 +4,7 @@ import albedo/harness/extensions/discord/owner
 import albedo/harness/extensions/discord/rpc
 import albedo/harness/extensions/discord/service
 import albedo/harness/extensions/discord/transfer
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/storage
@@ -24,6 +25,7 @@ pub fn extension() -> extension.Extension {
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
     reads: ledger.reads,
+    uses:,
   )
 }
 
@@ -82,3 +84,7 @@ fn start_manager(
   )
   plugins(gateway)
 }
+
+/// The host capabilities this extension uses: it posts Discord messages to bot
+/// sessions and announces bot changes.
+pub const uses = [capability.Inbox, capability.Invalidate]

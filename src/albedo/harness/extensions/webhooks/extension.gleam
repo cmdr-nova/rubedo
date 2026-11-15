@@ -3,6 +3,7 @@ import albedo/harness/extensions/webhooks/ledger
 import albedo/harness/extensions/webhooks/rpc
 import albedo/harness/extensions/webhooks/service
 import albedo/harness/extensions/webhooks/transfer
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import gleam/option.{Some}
@@ -47,5 +48,15 @@ pub fn extension() -> extension.Extension {
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
     reads: ledger.reads,
+    uses:,
   )
 }
+
+/// The host capabilities this extension uses: it posts deliveries, shows intake
+/// addresses, announces hook changes, and answers for sessions that moved.
+pub const uses = [
+  capability.Inbox,
+  capability.Intake,
+  capability.Invalidate,
+  capability.Remote,
+]

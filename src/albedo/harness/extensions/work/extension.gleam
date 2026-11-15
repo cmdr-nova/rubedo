@@ -12,6 +12,7 @@ import gleam/http
 
 import albedo/harness/extensions/work/service
 import albedo/harness/extensions/work/transfer
+import albedo/harness/sdk/capability
 
 pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
@@ -91,5 +92,10 @@ pub fn extension() -> harness_extension.Extension {
     harness_extension.storage_initialise(work.initialise),
     tables: work.tables,
     reads: [],
+    uses:,
   )
 }
+
+/// The host capabilities this extension uses: it posts work notices to sessions
+/// and announces work changes.
+pub const uses = [capability.Inbox, capability.Invalidate]

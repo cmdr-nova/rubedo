@@ -5,6 +5,7 @@
 import albedo/clock
 
 import albedo/harness/extensions/proxy/chat
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/env
 import albedo/harness/sdk/extension
@@ -40,6 +41,7 @@ pub fn extension() -> extension.Extension {
     extension.no_initialise,
     tables: [],
     reads: [],
+    uses:,
   )
 }
 
@@ -368,3 +370,7 @@ pub fn conversation(seed: String) -> String {
   let assert <<head:bytes-size(12), _:bytes>> = digest.sha256(<<seed:utf8>>)
   "proxy-" <> digest.hex(head)
 }
+
+/// The host capabilities this extension uses: it lists models and efforts and
+/// forwards requests to a profile's upstream.
+pub const uses = [capability.Models, capability.Upstream]

@@ -11,6 +11,7 @@ import albedo/harness/extensions/links/presence.{type Presence, Gone}
 import albedo/harness/extensions/links/service
 import albedo/harness/extensions/links/transfer
 import albedo/harness/links
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/service as http_service
@@ -74,6 +75,7 @@ pub fn extension() -> extension.Extension {
     extension.storage_initialise(ledger.initialise),
     tables: ledger.tables,
     reads: [],
+    uses:,
   )
 }
 
@@ -101,3 +103,7 @@ fn describe(member: String, presence: Presence) -> String {
     _ -> member
   }
 }
+
+/// The host capabilities this extension uses: it lists sessions to link, tells
+/// linked sessions, and announces link changes.
+pub const uses = [capability.Inbox, capability.Invalidate, capability.Sessions]

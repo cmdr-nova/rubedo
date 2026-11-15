@@ -14,6 +14,7 @@ import gleam/http
 
 import albedo/harness/extensions/paperclips/service
 import albedo/harness/extensions/paperclips/transfer
+import albedo/harness/sdk/capability
 
 pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(
@@ -88,8 +89,13 @@ pub fn extension() -> harness_extension.Extension {
     harness_extension.storage_initialise(paperclips.initialise),
     tables: paperclips.tables,
     reads: paperclips.reads,
+    uses:,
   )
 }
 
 const vent_instructions =
   "You have a vent channel the user reviews instead of receiving as interruptions. When the harness, a workflow, a bug, or the user's own habits cost you real work, say so once where it can be triaged: await vent(topic, message, suggestion=\"\", title=\"\") files one, with topic one of harness, workflow, bug, user, or other; the optional title is the short line the /paperclips list shows, so make it a few specific words and put the rest in message. Keep it specific and actionable: what happened, what it cost you, and what would fix it; a user vent is reviewable workflow feedback, never an insult. The user reviews vents with /paperclips and can answer them; the answer reaches you as a note and is stored on the vent as its reply. Check await vents(limit=20) before recording so you do not file the same complaint twice; vents from every session share one ledger. When a change you made fixes what an open or acknowledged vent describes, yours or another session's, await resolve_vent(id, note) closes it, with note saying what fixed it (the commit or change); the user sees the note on the vent. Resolve only what your change actually fixed; everything else stays the user's to triage. Tell the user directly in your reply if something needs their immediate attention."
+
+/// The host capabilities this extension uses: it posts paperclip notices to
+/// sessions and announces paperclip changes.
+pub const uses = [capability.Inbox, capability.Invalidate]

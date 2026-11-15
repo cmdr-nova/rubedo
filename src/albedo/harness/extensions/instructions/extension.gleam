@@ -41,5 +41,6 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
     harness_extension.no_initialise,
     tables: [],
     reads: [],
+    uses: [],
   )
 }

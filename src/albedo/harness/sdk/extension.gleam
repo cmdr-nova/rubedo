@@ -4,6 +4,7 @@ import albedo/clock
 import albedo/harness/compaction
 import albedo/harness/context_limits
 import albedo/harness/kernel as python
+import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/editor_mcp
@@ -822,6 +823,10 @@ pub type Extension {
     /// operation. Declare them in a `pub const reads` in the extension's
     /// directory and pass that constant here, or `[]`.
     reads: List(String),
+    /// The host capabilities this extension's code uses (`sdk/capability`).
+    /// Declare them in a `pub const uses` in the extension's directory and
+    /// pass that constant here, or `[]`.
+    uses: List(Capability),
   )
 }
 
@@ -974,6 +979,7 @@ pub fn python_module(
     no_initialise,
     tables: [],
     reads: [],
+    uses: [],
   )
 }
 

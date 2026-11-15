@@ -80,6 +80,7 @@ fn reporting(
     },
     tables: [name <> "_items"],
     reads: [],
+    uses: [],
   )
 }
 
@@ -200,6 +201,7 @@ fn dependent(plugins: List(extension.Plugin)) -> extension.Extension {
     fn(setup: extension.Setup) { rolling.initialise(setup.storage) },
     tables: [],
     reads: [],
+    uses: [],
   )
 }
 

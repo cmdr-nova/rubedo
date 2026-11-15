@@ -2,6 +2,7 @@
 //// derives the sender from the calling session, so python never names one.
 
 import albedo/harness/extensions/mail/queue
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -50,6 +51,7 @@ pub fn extension() -> extension.Extension {
     },
     tables: [],
     reads: [],
+    uses:,
   )
 }
 
@@ -126,3 +128,7 @@ fn handle(
     _ -> Error(#("invalid", "mail.submit(to, body) takes two strings"))
   }
 }
+
+/// The host capabilities this extension uses: it sends letters, reads open
+/// requests, and queues input through a session's state.
+pub const uses = [capability.Inbox, capability.Mail, capability.SessionState]

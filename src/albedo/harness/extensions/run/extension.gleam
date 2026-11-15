@@ -2,6 +2,7 @@
 
 import albedo/harness/extensions/run/service
 import albedo/harness/kernel/jobs as kernel
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Data}
 import albedo/harness/sdk/extension as harness_extension
@@ -39,6 +40,7 @@ pub fn extension() -> harness_extension.Extension {
     harness_extension.no_initialise,
     tables: [],
     reads: [],
+    uses:,
   )
 }
 
@@ -101,3 +103,7 @@ fn route(
     _ -> Error(#("invalid", "unknown jobs operation"))
   }
 }
+
+/// The host capabilities this extension uses: it posts job notices and reads
+/// job state through the session.
+pub const uses = [capability.Inbox, capability.SessionState]

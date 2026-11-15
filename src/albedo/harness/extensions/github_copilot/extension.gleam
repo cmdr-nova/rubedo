@@ -46,6 +46,7 @@ pub fn extension() -> extension.Extension {
     extension.no_initialise,
     tables: [],
     reads: [],
+    uses: [],
   )
 }
 

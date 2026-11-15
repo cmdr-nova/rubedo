@@ -2,6 +2,7 @@
 //// generation request; references, admission and publication stay shared.
 
 import albedo/harness/extensions/imagegen/calls
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/digest
 
 import albedo/harness/sdk/extension
@@ -52,6 +53,7 @@ pub fn extension() -> extension.Extension {
     extension.no_initialise,
     tables: [],
     reads:,
+    uses:,
   )
 }
 
@@ -438,3 +440,7 @@ fn selected(
       )
   }
 }
+
+/// The host capabilities this extension uses: it calls the session's image
+/// generation providers.
+pub const uses = [capability.Providers]

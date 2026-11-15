@@ -6,6 +6,7 @@ import albedo/harness/extensions/python/transfer
 import albedo/harness/kernel as python
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/tool as cell_tool
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -274,6 +275,7 @@ pub fn extension() -> extension.Extension {
     extension.no_initialise,
     tables: [],
     reads: [],
+    uses:,
   )
 }
 
@@ -507,3 +509,11 @@ fn recover(context: extension.Context) -> option.Option(extension.Output) {
       |> extension.text
   })
 }
+
+/// The host capabilities this extension uses: it posts kernel notices, reads
+/// and changes session state, and reads the session's shell output.
+pub const uses = [
+  capability.Inbox,
+  capability.SessionState,
+  capability.ShellOutput,
+]
