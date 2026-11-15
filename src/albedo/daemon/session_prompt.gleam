@@ -11,6 +11,7 @@ import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/note
+import albedo/harness/sdk/storage
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -264,7 +265,7 @@ pub fn pin_changed_prompt(
       if old_instructions != instructions || old_context != context
     -> {
       use boundary <- result.try(history.snapshot(
-        runtime.ledger(state.host),
+        storage.host(runtime.ledger(state.host)),
         state.info.id,
       ))
       case boundary.upper > 0 {

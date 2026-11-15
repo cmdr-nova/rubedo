@@ -7,6 +7,7 @@ import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/history
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/bool
 import gleam/dict
@@ -23,7 +24,7 @@ pub fn resolve(
   ledger: store.Store,
   session: String,
 ) -> Result(Option(editor_mcp.Overlay), String) {
-  use marker <- result.try(history.acp_marker(ledger, session))
+  use marker <- result.try(history.acp_marker(storage.host(ledger), session))
   use <- bool.guard(option.is_none(marker), Ok(None))
   use overlay <- result.map(acp_session.resolve_overlay(marker, session, True))
   case overlay {

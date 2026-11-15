@@ -62,6 +62,13 @@ pub fn new(
   Storage(store:, extension:, tables:, granted: [])
 }
 
+/// The handle core code passes to the typed SDK and core operations that
+/// take one: no extension and no tables. Only the host calls this, which
+/// the `albedo_extension_raw_store` lint rule checks.
+pub fn host(store: store.Store) -> Storage {
+  new(store, "", [])
+}
+
 /// `storage` with the owners of the public features its extension declares
 /// with `extension.FeaturePlugin`. Only the host calls this.
 pub fn grant(storage: Storage, owners: List(Owner)) -> Storage {

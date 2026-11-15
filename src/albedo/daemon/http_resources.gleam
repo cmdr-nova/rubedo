@@ -20,6 +20,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import albedo/openai_api/types
 import gleam/bytes_tree
@@ -448,7 +449,7 @@ pub fn changes(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use info <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use workspace <- result.try(
@@ -582,7 +583,7 @@ pub fn file(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use info <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use workspace <- result.try(
@@ -819,11 +820,11 @@ pub fn models(
         use _ <- result.try(case initial, session {
           "", "" -> Ok(Nil)
           "", id ->
-            history.get(runtime.ledger(host), id)
+            history.get(storage.host(runtime.ledger(host)), id)
             |> result.map(fn(_) { Nil })
             |> result.map_error(http_api.failure)
           "true", id if id != "" && profile != None ->
-            case history.get(runtime.ledger(host), id) {
+            case history.get(storage.host(runtime.ledger(host)), id) {
               Ok(_) ->
                 Error(sdk_http_api.invalid(
                   "initial preview requires a new session ID",

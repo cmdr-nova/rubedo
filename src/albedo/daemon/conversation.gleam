@@ -24,6 +24,7 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info.{
   Idle, Importing, Info, Interrupted, Model, Tool,
 }
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{type FoldStep, Continue, Stop}
 import albedo/harness/sdk/transcript_codec.{type SourceRow} as codec
@@ -1407,7 +1408,7 @@ pub fn load_entries_through(
   )
   // Newest first, so each image fit reaches the rows before it as they are
   // decoded; prepending leaves the entries chronological.
-  let read = image_store.reader(store)
+  let read = image_store.reader(storage.host(store))
   list.try_fold(pages, #([], image_fit.replacements()), fn(acc, page) {
     list.try_fold(list.reverse(page), acc, fn(acc, row) {
       let #(entries, replacements) = acc
@@ -1553,7 +1554,7 @@ pub type Held {
 }
 
 pub fn held(ledger: store.Store, session: String) -> Result(Held, String) {
-  use boundary <- result.try(history.snapshot(ledger, session))
+  use boundary <- result.try(history.snapshot(storage.host(ledger), session))
   use <- bool.guard(boundary.upper == 0, Ok(Held(False, False)))
   scan_items(ledger, session, False, None, False, fn(_, input) {
     case input {
@@ -1690,7 +1691,7 @@ pub fn load_sources(
     }),
   )
   use pages <- result.try(source_pages(store, id, -1, upper, []))
-  let read = image_store.reader(store)
+  let read = image_store.reader(storage.host(store))
   pages
   |> list.reverse
   |> list.flatten
@@ -2336,7 +2337,7 @@ pub fn known_prompt(
   case rows {
     [#(instructions, context, tools)] ->
       Ok(
-        codec.unpack_list(context, image_store.reader(store))
+        codec.unpack_list(context, image_store.reader(storage.host(store)))
         |> result.map(fn(context) {
           #(PinnedPrompt(instructions, context), tools)
         })
@@ -2747,7 +2748,7 @@ fn commit_with_letters(
 ) -> Result(#(Int, Option(Int)), String) {
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
-  let read = image_store.reader(store)
+  let read = image_store.reader(storage.host(store))
   let shell_offsets = set.from_list(list.map(shells, fn(shell) { shell.0 }))
   let titled_inputs =
     inputs

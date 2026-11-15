@@ -10,6 +10,7 @@ import albedo/harness/sdk/image
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -206,7 +207,7 @@ pub fn migration_converts_text_images_without_changing_references_test() -> Nil 
     ])
   count(ledger, "SELECT count(*) FROM images WHERE typeof(data)='text'")
   |> should.equal(1)
-  images.reader(ledger)(hash) |> should.equal(Ok(png))
+  images.reader(storage.host(ledger))(hash) |> should.equal(Ok(png))
 
   let backup = path <> ".backup/before-blob.sqlite"
   image_store.run(ledger, backup) |> should.equal(Ok(0))

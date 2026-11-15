@@ -96,14 +96,7 @@ pub fn act(
         },
         "seq, offset and limit must be integers; through an integer or null",
       ))
-      tool.transcript_read(
-        storage.ledger(db),
-        target,
-        seq,
-        through,
-        offset,
-        limit,
-      )
+      tool.transcript_read(db, target, seq, through, offset, limit)
     }
     "search_messages" -> {
       use #(pattern, limit, offset, after, before) <- result.try(rpc.args(
@@ -119,7 +112,7 @@ pub fn act(
         "pattern must be a string; limit and offset integers; after_seq and before_seq integers or null",
       ))
       search.transcript_grep(
-        storage.ledger(db),
+        db,
         target,
         pattern,
         limit,

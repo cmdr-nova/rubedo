@@ -212,7 +212,8 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
       #(id, workspace)
     })
   session_fixture.create(host, "reader", home)
-  let assert Ok(info) = history.get(runtime.ledger(host), "reader")
+  let assert Ok(info) =
+    history.get(storage.host(runtime.ledger(host)), "reader")
   let assert Ok(reader) = session.start(host, info, home)
   let #(outcome, completed) = capture_during_preparation(host, reader, requests)
   session.close(reader)

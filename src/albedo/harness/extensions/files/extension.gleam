@@ -3,7 +3,6 @@ import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
 import albedo/harness/sdk/images
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import gleam/bit_array
 import gleam/dynamic
@@ -62,7 +61,7 @@ fn image(
       })
       use lookup <- result.try(
         conversation.uploaded_image(
-          storage.ledger(context.storage),
+          context.storage,
           context.session,
           position,
           index,
@@ -75,7 +74,7 @@ fn image(
           Ok(json.object([#("before", json.int(before))]))
         transcript.ImageFound(image) -> {
           use bytes <- result.try(
-            images.bytes(storage.ledger(context.storage), image)
+            images.bytes(context.storage, image)
             |> result.replace_error(#(
               "image_unavailable",
               "uploaded image bytes not found",

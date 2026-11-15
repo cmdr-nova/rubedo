@@ -8,7 +8,7 @@
 
 import albedo/harness/compaction
 import albedo/harness/sdk/history
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import albedo/text_scalars
 import gleam/bool
@@ -47,7 +47,7 @@ pub fn needle(pattern: String) -> Result(String, String) {
 /// first. A row of a session for which `wants(acc, session)` is False is
 /// passed over without being decoded.
 pub fn fold(
-  ledger: store.Store,
+  ledger: storage.Storage,
   scope: Scope,
   needle: String,
   acc: a,
@@ -62,7 +62,7 @@ pub fn fold(
 
 type Scan(a) {
   Scan(
-    ledger: store.Store,
+    ledger: storage.Storage,
     needle: String,
     probe: String,
     scope: Scope,
@@ -76,7 +76,10 @@ type Scan(a) {
 
 const window_rows = 2048
 
-fn bounds(ledger: store.Store, scope: Scope) -> Result(#(Int, Int), String) {
+fn bounds(
+  ledger: storage.Storage,
+  scope: Scope,
+) -> Result(#(Int, Int), String) {
   let #(sql, arguments) = case scope {
     Within(session) -> #(
       "SELECT (SELECT COALESCE(MIN(seq),1) FROM transcript WHERE session=?),(SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?)",
@@ -88,7 +91,7 @@ fn bounds(ledger: store.Store, scope: Scope) -> Result(#(Int, Int), String) {
     )
   }
   use rows <- result.try(
-    store.read(ledger, sql, arguments, {
+    storage.read(ledger, sql, arguments, {
       use low <- decode.field(0, decode.int)
       use high <- decode.field(1, decode.int)
       decode.success(#(low, high))
@@ -126,7 +129,7 @@ fn pages(scan: Scan(a), cursor: Int, acc: a) -> Result(a, String) {
     False -> #("<", "DESC", "MIN")
   }
   use rows <- result.try(
-    store.read(
+    storage.read(
       scan.ledger,
       "WITH page AS MATERIALIZED (SELECT t.session,t.seq,t.payload FROM transcript t WHERE "
         <> raw_scope
@@ -186,7 +189,7 @@ pub type Page {
 /// Count every confirmed match while retaining only the chronological page.
 /// Exact counts still require scanning every candidate inside the range.
 pub fn page(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
   needle: String,
   first: Int,
@@ -199,7 +202,7 @@ pub fn page(
 
 /// `page` that leaves row `skip` out of the matches and the count.
 pub fn page_without(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
   needle: String,
   first: Int,
@@ -237,11 +240,11 @@ pub fn page_without(
 /// committed before the call runs and only results follow it, so a search the
 /// session runs on itself would otherwise find the call that runs it.
 pub fn running_call(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
 ) -> Result(Option(Int), String) {
   use rows <- result.try(
-    store.read(
+    storage.read(
       ledger,
       "SELECT seq,payload FROM transcript WHERE session=? ORDER BY seq DESC LIMIT 32",
       [sqlight.text(session)],
@@ -352,7 +355,7 @@ pub fn preview(text: String, needle: String) -> String {
 /// A search of the session's own transcript (`own`) leaves out the call that
 /// runs it.
 pub fn transcript_grep(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
   pattern: String,
   limit: Int,

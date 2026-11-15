@@ -6,6 +6,7 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/journal as cells
 import albedo/harness/kernel/migrations/cell_images
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic
@@ -133,7 +134,7 @@ pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
   let path = temporary_database()
   let assert Ok(ledger) = store.start(path, images.schema)
   cell_images.run(ledger, path <> ".missing-backup") |> should.equal(Ok(0))
-  let assert Ok(_) = cells.initialise(ledger)
+  let assert Ok(_) = cells.initialise(storage.host(ledger))
   let assert Ok(_) =
     store.write(
       ledger,
@@ -143,7 +144,7 @@ pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
   let backup = path <> ".backup"
   cell_images.run(ledger, backup) |> should.equal(Ok(1))
   cell_images.run(ledger, backup) |> should.equal(Ok(0))
-  let assert Ok(cell) = cells.get(ledger, "cell")
+  let assert Ok(cell) = cells.get(storage.host(ledger), "cell")
   let assert Some(Ok(outcome)) = cell.outcome
   let assert [stored] = outcome.images
   let assert types.StoredData(read: read, ..) = types.image_data(stored)

@@ -7,6 +7,7 @@ import albedo/daemon/terminals
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/storage
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -82,7 +83,7 @@ fn resolve_cwd(
         Ok(session_id) if session_id != "" ->
           case registry.host(registry) {
             Ok(host) ->
-              case history.get(runtime.ledger(host), session_id) {
+              case history.get(storage.host(runtime.ledger(host)), session_id) {
                 Ok(info) -> info.cwd
                 Error(_) -> ""
               }

@@ -1,5 +1,6 @@
 //// Bounded transcript pages and content reads over durable session history.
 
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 
 import albedo/daemon/conversation
@@ -294,7 +295,8 @@ pub fn history(
     )
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use _ <- result.try(
-      history.get(ledger, id) |> result.map_error(http_api.failure),
+      history.get(storage.host(ledger), id)
+      |> result.map_error(http_api.failure),
     )
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Ok(token) -> {
@@ -322,7 +324,7 @@ pub fn history(
       }
       Error(_) -> {
         use snapshot <- result.try(
-          history.snapshot(ledger, id)
+          history.snapshot(storage.host(ledger), id)
           |> result.map_error(http_api.failure),
         )
         use position <- result.try(sdk_http_api.integer_parameter(
@@ -494,7 +496,8 @@ pub fn contents(
     )
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use _ <- result.try(
-      history.get(ledger, id) |> result.map_error(http_api.failure),
+      history.get(storage.host(ledger), id)
+      |> result.map_error(http_api.failure),
     )
     use ids <- result.try(content_entry_ids(parameters))
     // One continuation belongs to one set of entries.
@@ -717,7 +720,7 @@ pub fn image(
       )),
     )
     use bytes <- result.try(
-      images.bytes(ledger, image)
+      images.bytes(storage.host(ledger), image)
       |> result.replace_error(sdk_http_api.Failure(
         503,
         "content_unavailable",
@@ -740,10 +743,11 @@ fn history_entry(
   entry_id: String,
 ) -> Result(http_history.Entry, sdk_http_api.Failure) {
   use snapshot <- result.try(
-    history.snapshot(ledger, id) |> result.map_error(http_api.failure),
+    history.snapshot(storage.host(ledger), id)
+    |> result.map_error(http_api.failure),
   )
   use _ <- result.try(
-    history.get(ledger, id) |> result.map_error(http_api.failure),
+    history.get(storage.host(ledger), id) |> result.map_error(http_api.failure),
   )
   case entry_id {
     "continue-" <> input_id -> {

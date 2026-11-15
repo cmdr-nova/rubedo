@@ -33,14 +33,14 @@ pub fn find(
   query: String,
   cwd: String,
 ) -> Result(List(Found), String) {
-  use listed <- result.try(conversation.sessions(storage.ledger(db), cwd))
+  use listed <- result.try(conversation.sessions(db, cwd))
   case string.trim(query) {
     "" -> Ok(list.map(listed, fn(pair) { Found(pair.0, []) }))
     _ -> {
       use needle <- result.try(search.needle(query))
       use hits <- result.try(
         search.fold(
-          storage.ledger(db),
+          db,
           search.Beyond(caller, cwd),
           needle,
           dict.new(),

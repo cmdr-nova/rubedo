@@ -5,6 +5,7 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/images
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/bool
@@ -29,8 +30,8 @@ pub type Cell {
 }
 
 /// started is committed before evaluation. An unfinished started cell has unknown effects.
-pub fn initialise(storage: store.Store) -> Result(Nil, String) {
-  store.query(storage, fn(db) {
+pub fn initialise(ledger: storage.Storage) -> Result(Nil, String) {
+  storage.query(ledger, fn(db) {
     use _ <- result.try(store.exec(
       db,
       "CREATE TABLE IF NOT EXISTS cells (
@@ -48,34 +49,34 @@ pub fn initialise(storage: store.Store) -> Result(Nil, String) {
 }
 
 pub fn begin(
-  storage: store.Store,
+  ledger: storage.Storage,
   session: String,
   code: String,
 ) -> Result(String, String) {
-  begin_named(storage, ids.random_hex(16), session, code)
+  begin_named(ledger, ids.random_hex(16), session, code)
 }
 
 /// The id a tool call's cell is saved under, without saving it: the cell is
 /// written with the frame that executes it, or by `settle` when it never ran.
 pub fn name_call(
-  storage: store.Store,
+  ledger: storage.Storage,
   session: String,
   call_id: String,
   code: String,
 ) -> Result(String, String) {
   use _ <- result.try(within_limit(code))
   let primary = session <> "/" <> call_id
-  case exists(storage, primary) {
+  case exists(ledger, primary) {
     True -> Ok(primary <> "-" <> ids.random_hex(16))
     False -> Ok(primary)
   }
 }
 
 /// Whether a cell with this id already exists in storage.
-fn exists(storage: store.Store, id: String) -> Bool {
+fn exists(ledger: storage.Storage, id: String) -> Bool {
   case
-    store.read(
-      storage,
+    storage.read(
+      ledger,
       "SELECT 1 FROM cells WHERE id=?",
       [sqlight.text(id)],
       decode.field(0, decode.int, decode.success),
@@ -87,14 +88,14 @@ fn exists(storage: store.Store, id: String) -> Bool {
 }
 
 fn begin_named(
-  storage: store.Store,
+  ledger: storage.Storage,
   id: String,
   session: String,
   code: String,
 ) -> Result(String, String) {
   use _ <- result.try(within_limit(code))
-  store.write(
-    storage,
+  storage.write(
+    ledger,
     "INSERT INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
     [sqlight.text(id), sqlight.text(session), sqlight.text(code)],
   )
@@ -104,13 +105,13 @@ fn begin_named(
 /// One update that must claim exactly one still-saved cell; `lost` names
 /// what the claim found instead.
 fn claim(
-  storage: store.Store,
+  ledger: storage.Storage,
   update: String,
   values: List(sqlight.Value),
   lost: String,
 ) -> Result(Nil, String) {
   use rows <- result.try(
-    store.query(storage, fn(db) {
+    storage.query(ledger, fn(db) {
       store.rows(db, update, values, decode.dynamic)
     }),
   )
@@ -121,11 +122,11 @@ fn claim(
 }
 
 pub fn finish(
-  storage: store.Store,
+  ledger: storage.Storage,
   id: String,
   outcome: Result(python.Outcome, python.Error),
 ) -> Result(Nil, String) {
-  store.query(storage, fn(db) {
+  storage.query(ledger, fn(db) {
     store.transaction(db, fn() { finish_in(db, id, outcome) })
   })
 }
@@ -164,7 +165,7 @@ pub const already_finished = "cell already finished or missing"
 /// trace) are saved in the same commit, and so is the cell itself (session,
 /// source) when `unsaved` names one that may not have reached the kernel.
 pub fn settle(
-  storage: store.Store,
+  ledger: storage.Storage,
   id: String,
   outcome: Result(python.Outcome, python.Error),
   traces: List(#(String, Dynamic)),
@@ -176,7 +177,7 @@ pub fn settle(
     _ -> True
   }
   use <- bool.guard(!finished && traces == [] && unsaved == None, Ok(Nil))
-  store.query(storage, fn(db) {
+  storage.query(ledger, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(case unsaved {
         Some(#(session, source)) ->
@@ -215,11 +216,11 @@ pub fn session_hashes(
 /// Finds the newest cell for a tool call: exact base id, or the newest
 /// suffixed cell when a provider reuses tool call ids across turns.
 pub fn find_call(
-  storage: store.Store,
+  ledger: storage.Storage,
   base_id: String,
 ) -> Result(Cell, String) {
-  use rows <- result.try(store.read(
-    storage,
+  use rows <- result.try(storage.read(
+    ledger,
     // A range, not LIKE, so the primary key finds the suffixed cells.
     "SELECT id FROM cells WHERE id=? OR (id>=? AND id<?) ORDER BY rowid DESC LIMIT 1",
     [
@@ -232,10 +233,10 @@ pub fn find_call(
   use id <- result.try(
     list.first(rows) |> result.replace_error("cell not found"),
   )
-  get(storage, id)
+  get(ledger, id)
 }
 
-pub fn get(storage: store.Store, id: String) -> Result(Cell, String) {
+pub fn get(ledger: storage.Storage, id: String) -> Result(Cell, String) {
   let decoder = {
     use session <- decode.field(0, decode.string)
     use source <- decode.field(1, decode.string)
@@ -244,8 +245,8 @@ pub fn get(storage: store.Store, id: String) -> Result(Cell, String) {
     use parent <- decode.field(4, decode.optional(decode.string))
     decode.success(#(session, source, payload, started, parent))
   }
-  use rows <- result.try(store.read(
-    storage,
+  use rows <- result.try(storage.read(
+    ledger,
     "SELECT session,source,payload,started,parent FROM cells WHERE id=?",
     [sqlight.text(id)],
     decoder,
@@ -256,7 +257,7 @@ pub fn get(storage: store.Store, id: String) -> Result(Cell, String) {
   case payload {
     None -> Ok(Cell(id, session, source, started, parent, None))
     Some(payload) ->
-      cell_codec.unpack(payload, images.reader(storage))
+      cell_codec.unpack(payload, images.reader(ledger))
       |> result.replace_error("invalid or unsupported cell payload")
       |> result.map(fn(outcome) {
         Cell(id, session, source, started, parent, Some(outcome))
@@ -267,7 +268,7 @@ pub fn get(storage: store.Store, id: String) -> Result(Cell, String) {
 /// This session's started cells that never recorded an end: still running,
 /// or ended with their kernel. Newest first, as `(id, source)`.
 pub fn unfinished(
-  storage: store.Store,
+  ledger: storage.Storage,
   session: String,
 ) -> Result(List(#(String, String)), String) {
   let decoder = {
@@ -275,8 +276,8 @@ pub fn unfinished(
     use source <- decode.field(1, decode.string)
     decode.success(#(id, source))
   }
-  store.read(
-    storage,
+  storage.read(
+    ledger,
     "SELECT id,source FROM cells WHERE session=? AND status='saved' AND started=1 ORDER BY rowid DESC",
     [sqlight.text(session)],
     decoder,
@@ -285,17 +286,17 @@ pub fn unfinished(
 
 /// This session's cells, newest first, at most `limit` of them.
 pub fn recent(
-  storage: store.Store,
+  ledger: storage.Storage,
   session: String,
   limit: Int,
 ) -> Result(List(Cell), String) {
-  use ids <- result.try(store.read(
-    storage,
+  use ids <- result.try(storage.read(
+    ledger,
     "SELECT id FROM cells WHERE session=? ORDER BY rowid DESC LIMIT ?",
     [sqlight.text(session), sqlight.int(limit)],
     decode.field(0, decode.string, decode.success),
   ))
-  list.try_map(ids, get(storage, _))
+  list.try_map(ids, get(ledger, _))
 }
 
 /// The cell's title comment or first nonempty code line, cut to 120 graphemes.
@@ -308,12 +309,12 @@ pub fn first_line(source: String) -> String {
 /// restart) is answered again; any other start of a started cell is refused,
 /// so a cell's code never runs twice.
 pub fn mark_started(
-  storage: store.Store,
+  ledger: storage.Storage,
   id: String,
   call: Option(String),
 ) -> Result(Nil, String) {
   claim(
-    storage,
+    ledger,
     "UPDATE cells SET started=1,start_call=?2 WHERE id=?1 AND status='saved' AND (started=0 OR (?2 IS NOT NULL AND start_call=?2)) RETURNING id",
     [sqlight.text(id), sqlight.nullable(sqlight.text, call)],
     "cell already started or unavailable",
@@ -374,22 +375,22 @@ fn squash(text: String) -> String {
 
 /// The rewritten source of a dry run: nothing is saved and nothing may execute.
 pub fn draft(
-  storage: store.Store,
+  ledger: storage.Storage,
   id: String,
   replacements: List(#(String, String)),
 ) -> Result(String, String) {
-  use original <- result.try(get(storage, id))
+  use original <- result.try(get(ledger, id))
   rewritten(original, replacements)
 }
 
 /// Exact sequential replacements produce a new immutable cell, never change the original.
 pub fn prepare(
-  storage: store.Store,
+  ledger: storage.Storage,
   id: String,
   replacements: List(#(String, String)),
   allow_partial: Bool,
 ) -> Result(Cell, String) {
-  use original <- result.try(get(storage, id))
+  use original <- result.try(get(ledger, id))
   use _ <- result.try(case original.started && !allow_partial {
     True ->
       Error(
@@ -400,8 +401,8 @@ pub fn prepare(
   use source <- result.try(rewritten(original, replacements))
   let new_id = ids.random_hex(16)
   use _ <- result.try(
-    store.write(
-      storage,
+    storage.write(
+      ledger,
       "INSERT INTO cells(id,session,source,status,parent) VALUES(?,?,?,'saved',?)",
       [
         sqlight.text(new_id),
@@ -425,14 +426,14 @@ fn save_trace_in(
   ])
 }
 
-pub fn trace(storage: store.Store, id: String) -> Option(Json) {
-  saved_trace(storage, id) |> option.map(types.encode_value)
+pub fn trace(ledger: storage.Storage, id: String) -> Option(Json) {
+  saved_trace(ledger, id) |> option.map(types.encode_value)
 }
 
 /// The trace saved for cell `id`, as the kernel sent it.
-pub fn saved_trace(storage: store.Store, id: String) -> Option(Dynamic) {
-  store.read(
-    storage,
+pub fn saved_trace(ledger: storage.Storage, id: String) -> Option(Dynamic) {
+  storage.read(
+    ledger,
     "SELECT payload FROM cell_traces WHERE id=?",
     [sqlight.text(id)],
     decode.field(0, decode.bit_array, decode.success),

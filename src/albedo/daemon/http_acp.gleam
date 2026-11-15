@@ -17,6 +17,7 @@ import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -67,7 +68,7 @@ pub fn guard(
   id: String,
 ) -> Result(Nil, sdk_http_api.Failure) {
   use ledger <- result.try(ledger(registry))
-  case history.acp_marker(ledger, id) {
+  case history.acp_marker(storage.host(ledger), id) {
     Ok(Some(_)) -> Error(owned())
     Ok(None) -> Ok(Nil)
     Error(reason) -> Error(http_api.failure(reason))
@@ -145,10 +146,10 @@ fn marked(
   ledger: store.Store,
   id: String,
 ) -> Result(String, sdk_http_api.Failure) {
-  case history.acp_marker(ledger, id) {
+  case history.acp_marker(storage.host(ledger), id) {
     Ok(Some(identities)) -> Ok(identities)
     Ok(None) ->
-      case history.get(ledger, id) {
+      case history.get(storage.host(ledger), id) {
         Ok(_) -> Error(not_acp())
         Error(_) -> Error(http_api.failure("session not found"))
       }
@@ -260,7 +261,8 @@ pub fn attach(
     use identities <- result.try(marked(ledger, id))
     use attach <- result.try(http_api.acp_attach(req))
     use info <- result.try(
-      history.get(ledger, id) |> result.map_error(http_api.failure),
+      history.get(storage.host(ledger), id)
+      |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
       case

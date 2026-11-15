@@ -219,9 +219,17 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
   graph.pending(lcm_storage(target), "moved")
   |> should.equal(Ok([graph.Pending(51, 103, 104, "pending")]))
   // lcm.expand reads the node's range from the transcript.
-  let assert Ok(snapshot) = history.snapshot(target, "moved")
+  let assert Ok(snapshot) = history.snapshot(storage.host(target), "moved")
   let assert Ok(#(page, _, _)) =
-    tool.source_page(target, snapshot, 101, 104, "source", 0, 8000)
+    tool.source_page(
+      storage.host(target),
+      snapshot,
+      101,
+      104,
+      "source",
+      0,
+      8000,
+    )
   should.be_true(string.contains(page, "moved row 1"))
   should.be_true(string.contains(page, "moved row 4"))
   should.be_false(string.contains(page, "resident"))
@@ -463,7 +471,10 @@ fn cell_payload(hash: String) -> BitArray {
 
 pub fn python_names_only_the_moved_sessions_cell_images_test() -> Nil {
   let #(host, source) =
-    ledger([cells.initialise], [#("moved", source_workspace), #("other", "/x")])
+    ledger([fn(db) { cells.initialise(storage.host(db)) }], [
+      #("moved", source_workspace),
+      #("other", "/x"),
+    ])
   list.each(
     [#("a", "moved", "moved-hash"), #("b", "other", "other-hash")],
     fn(cell) {

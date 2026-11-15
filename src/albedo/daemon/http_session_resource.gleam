@@ -18,6 +18,7 @@ import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dict
 import gleam/int
@@ -31,7 +32,7 @@ pub fn acp_field(
   ledger: store.Store,
   id: String,
 ) -> List(#(String, json.Json)) {
-  case history.acp_marker(ledger, id) {
+  case history.acp_marker(storage.host(ledger), id) {
     Ok(Some(_)) -> http_acp.state_field(id)
     _ -> []
   }

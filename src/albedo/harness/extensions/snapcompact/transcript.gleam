@@ -4,7 +4,6 @@
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/search
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import gleam/dynamic/decode
 import gleam/option.{None}
@@ -37,7 +36,7 @@ pub fn routes() -> List(host.Route) {
             "transcript.grep takes a pattern string, integer limit and offset, and integer or None after_seq and before_seq",
           ))
           search.transcript_grep(
-            storage.ledger(context.storage),
+            context.storage,
             context.session,
             pattern,
             limit,
@@ -64,7 +63,7 @@ pub fn routes() -> List(host.Route) {
             "transcript.read takes an integer seq, integer or None through, and integer offset and limit",
           ))
           tool.transcript_read(
-            storage.ledger(context.storage),
+            context.storage,
             context.session,
             seq,
             through,

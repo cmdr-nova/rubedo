@@ -56,7 +56,6 @@ pub fn stored_prior(
   project: compaction.Project,
   history: List(types.Input),
 ) -> Result(compaction.Prior, String) {
-  let ledger = storage.ledger(caller)
   use available <- result.try(graph.storage_available(caller))
   use frontier <- result.try(case available {
     False -> Ok([])
@@ -66,9 +65,9 @@ pub fn stored_prior(
     [] -> compaction.no_prior(history)
     _ -> {
       use covered <- result.try(graph.last_seq(caller, session))
-      use snapshot <- result.try(conversation.snapshot(ledger, session))
+      use snapshot <- result.try(conversation.snapshot(caller, session))
       use stats <- result.try(conversation.source_stats(
-        ledger,
+        caller,
         snapshot,
         covered,
       ))
@@ -302,7 +301,7 @@ pub fn compact(
   use Saved(snapshot:, covered:, frontier:, ..) <- result.try(saved(context))
   use uncovered <- result.try(
     conversation.fold_sources(
-      storage.ledger(context.storage),
+      context.storage,
       snapshot,
       covered + 1,
       snapshot.upper,
@@ -572,7 +571,7 @@ pub fn seed(
   use compaction.Prior(folds, rest) <- result.try(context.prior(history))
   use <- bool.guard(folds == [], Ok(False))
   use cut <- result.try(conversation.latest_user_seq(
-    storage.ledger(context.storage),
+    context.storage,
     snapshot,
     list.count(rest, compaction.is_user),
   ))
@@ -582,7 +581,7 @@ pub fn seed(
     None -> Ok(None)
     Some(cut) ->
       conversation.fold_sources(
-        storage.ledger(context.storage),
+        context.storage,
         snapshot,
         cut,
         snapshot.upper,
@@ -600,8 +599,7 @@ pub fn seed(
       })
   })
   use archived <- result.try(case placed {
-    Some(cut) ->
-      conversation.rows_before(storage.ledger(context.storage), snapshot, cut)
+    Some(cut) -> conversation.rows_before(context.storage, snapshot, cut)
     None -> Ok(None)
   })
   // A cut the transcript cannot place seeds nothing: the compaction folds
@@ -639,13 +637,13 @@ pub type Uncovered {
 
 pub fn saved(context: compaction.Context) -> Result(Saved, String) {
   use snapshot <- result.try(conversation.snapshot(
-    storage.ledger(context.storage),
+    context.storage,
     context.session,
   ))
   use covered <- result.try(graph.last_seq(context.storage, context.session))
   use frontier <- result.try(graph.frontier(context.storage, context.session))
   use stats <- result.try(conversation.source_stats(
-    storage.ledger(context.storage),
+    context.storage,
     snapshot,
     covered,
   ))
@@ -682,9 +680,8 @@ fn uncovered_of(
   covered: Int,
   stats: conversation.SourceStats,
 ) -> Result(Uncovered, String) {
-  let ledger = storage.ledger(handle)
   let rows = fn(first, last) {
-    conversation.fold_sources(ledger, snapshot, first, last, [], fn(rows, item) {
+    conversation.fold_sources(handle, snapshot, first, last, [], fn(rows, item) {
       transcript.Continue([#(item.entry.provider, item.entry.input), ..rows])
     })
     |> result.try(fn(rows) { project(list.reverse(rows)) })

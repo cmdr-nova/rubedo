@@ -8,7 +8,7 @@ import albedo/harness/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -178,7 +178,7 @@ pub fn next_offset(next: Int, more: Bool) -> json.Json {
 /// One text page of `session`'s durable transcript rows from `seq` on, or
 /// through `through` when given.
 pub fn transcript_read(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
   seq: Int,
   through: Option(Int),
@@ -229,7 +229,7 @@ type TextPage {
 /// Carry the final grapheme across fragments, since a trailing CR combines
 /// with the next row's newline separator.
 pub fn source_page(
-  ledger: store.Store,
+  ledger: storage.Storage,
   snapshot: transcript.Snapshot,
   first: Int,
   last: Int,

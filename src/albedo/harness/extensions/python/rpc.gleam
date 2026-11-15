@@ -63,7 +63,7 @@ pub fn handle(
           case limit < 1 || limit > 200 {
             True -> Error("1 <= limit <= 200 required")
             False ->
-              journal.recent(store, session, limit)
+              journal.recent(scope, session, limit)
               |> result.map(json.array(_, summary_json))
           }
         }
@@ -143,12 +143,11 @@ fn cells(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
-  let store = storage.ledger(scope)
   use id <- result.try(parse(
     args,
     decode.field("id", decode.string, decode.success),
   ))
-  use cell <- result.try(journal.get(store, id))
+  use cell <- result.try(journal.get(scope, id))
   use _ <- result.try(case cell.session == session {
     True -> Ok(Nil)
     False -> Error("cell belongs to another session")
@@ -156,7 +155,7 @@ fn cells(
   case method {
     "cells.read" -> Ok(to_json(cell))
     "cells.trace" ->
-      journal.trace(store, id)
+      journal.trace(scope, id)
       |> option.to_result(
         "no trace for that cell; a trace is recorded when the cell finishes",
       )
@@ -170,7 +169,7 @@ fn cells(
           decode.success,
         ),
       ))
-      journal.mark_started(store, id, call) |> result.replace(json.null())
+      journal.mark_started(scope, id, call) |> result.replace(json.null())
     }
     "cells.finish" -> {
       use outcome <- result.try(parse(
@@ -179,14 +178,14 @@ fn cells(
       ))
       case outcome.id == id {
         True ->
-          journal.settle(store, id, Ok(outcome), [], None)
+          journal.settle(scope, id, Ok(outcome), [], None)
           |> result.replace(json.null())
         False -> Error("cell result id differs")
       }
     }
     "cells.draft" -> {
       use replacements <- result.try(parse(args, replacements_decoder()))
-      journal.draft(store, id, replacements) |> result.map(json.string)
+      journal.draft(scope, id, replacements) |> result.map(json.string)
     }
     "cells.prepare" -> {
       let decoder = {
@@ -195,7 +194,7 @@ fn cells(
         decode.success(#(replacements, allow))
       }
       use #(replacements, allow) <- result.try(parse(args, decoder))
-      journal.prepare(store, id, replacements, allow) |> result.map(to_json)
+      journal.prepare(scope, id, replacements, allow) |> result.map(to_json)
     }
     _ -> Error("unknown cell operation")
   }

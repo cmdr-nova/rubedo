@@ -428,7 +428,7 @@ fn compact(
   use lcm.Saved(snapshot:, covered:, ..) <- result.try(lcm.saved(context))
   use rows <- result.try(
     conversation.fold_sources(
-      storage.ledger(context.storage),
+      context.storage,
       snapshot,
       covered + 1,
       snapshot.upper,
@@ -746,7 +746,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     |> list.fold(0, fn(latest, span) { int.max(latest, span.1) })
   let since = newest - config.reform_days * 86_400_000
   use snapshot <- result.try(conversation.snapshot(
-    storage.ledger(context.storage),
+    context.storage,
     context.session,
   ))
   use chosen <- result.try(
@@ -755,7 +755,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     |> list.filter(fn(entry) { reformable(entry.0, voices, spans, since) })
     |> list.try_map(fn(entry) {
       conversation.fold_sources(
-        storage.ledger(context.storage),
+        context.storage,
         snapshot,
         entry.0.first_seq,
         entry.0.last_seq,
@@ -888,10 +888,7 @@ fn form(
   call: extension.SentCall,
 ) -> Result(Nil, String) {
   use config <- result.try(load_config())
-  use last <- result.try(requests.last_turn(
-    storage.ledger(former.storage),
-    former.session,
-  ))
+  use last <- result.try(requests.last_turn(former.storage, former.session))
   case carried_through(last, call) {
     None -> Ok(Nil)
     Some(end) -> {
@@ -907,7 +904,7 @@ fn form(
         })
       use <- bool.guard(end <= after, Ok(Nil))
       use snapshot <- result.try(conversation.snapshot(
-        storage.ledger(former.storage),
+        former.storage,
         former.session,
       ))
       // Rows committed while the call was out, such as a message that
@@ -915,7 +912,7 @@ fn form(
       // the next memory.
       use rows <- result.try(
         conversation.fold_sources(
-          storage.ledger(former.storage),
+          former.storage,
           snapshot,
           after + 1,
           end,

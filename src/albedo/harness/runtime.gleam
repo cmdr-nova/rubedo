@@ -32,6 +32,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/shared
@@ -366,7 +367,7 @@ pub fn ledger(runtime: Runtime) -> store.Store {
 fn prepare_kernel_storage(ledger: store.Store) -> Result(Nil, String) {
   use _ <- result.try(
     store.initialise(ledger, fn() {
-      use _ <- result.try(journal.initialise(ledger))
+      use _ <- result.try(journal.initialise(storage.host(ledger)))
       store.query(ledger, link.apply)
     }),
   )
@@ -918,7 +919,11 @@ pub fn execute(
   timeout_ms: Int,
 ) -> Result(Execution, String) {
   use _ <- result.try(owned_by(runtime, session.owner))
-  use id <- result.try(journal.begin(runtime.ledger, session.id, code))
+  use id <- result.try(journal.begin(
+    storage.host(runtime.ledger),
+    session.id,
+    code,
+  ))
   let outcome =
     python.execute_saved(
       session.kernel,
@@ -930,12 +935,18 @@ pub fn execute(
       False,
     )
     |> result.map(fn(ran) { ran.0 })
-  use _ <- result.try(journal.settle(runtime.ledger, id, outcome, [], None))
+  use _ <- result.try(journal.settle(
+    storage.host(runtime.ledger),
+    id,
+    outcome,
+    [],
+    None,
+  ))
   Ok(Execution(id, outcome))
 }
 
 pub fn cell(runtime: Runtime, id: String) -> Result(journal.Cell, String) {
-  journal.get(runtime.ledger, id)
+  journal.get(storage.host(runtime.ledger), id)
 }
 
 fn owned_by(runtime: Runtime, owner: store.Store) -> Result(Nil, String) {

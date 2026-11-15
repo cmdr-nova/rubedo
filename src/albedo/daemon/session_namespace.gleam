@@ -14,6 +14,7 @@ import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import albedo/text_scalars
 import gleam/bool
@@ -714,7 +715,7 @@ fn still_running(
     })
     |> result.unwrap([])
   let cells =
-    journal.unfinished(runtime.ledger(state.host), state.info.id)
+    journal.unfinished(storage.host(runtime.ledger(state.host)), state.info.id)
     |> result.map(fn(cells) {
       list.map(cells, fn(cell) { #(cell.0, short(journal.first_line(cell.1))) })
     })
@@ -790,9 +791,9 @@ const interrupted_text =
 fn end_unfinished(
   state: session_state.State(message),
 ) -> #(session_state.State(message), List(#(String, String))) {
-  let storage = runtime.ledger(state.host)
+  let ledger = storage.host(runtime.ledger(state.host))
   let unfinished =
-    journal.unfinished(storage, state.info.id) |> result.unwrap([])
+    journal.unfinished(ledger, state.info.id) |> result.unwrap([])
   let #(state, ended) =
     list.fold(unfinished, #(state, []), fn(acc, cell) {
       let #(state, ended) = acc
@@ -808,7 +809,7 @@ fn end_unfinished(
           [],
           None,
         )
-      let state = case journal.finish(storage, id, Ok(outcome)) {
+      let state = case journal.finish(ledger, id, Ok(outcome)) {
         Ok(_) -> state
         Error(reason) ->
           session_state.emit(

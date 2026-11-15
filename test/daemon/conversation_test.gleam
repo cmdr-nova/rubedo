@@ -4,6 +4,7 @@ import albedo/daemon/migrations/session_titles
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
@@ -206,7 +207,8 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   conversation.load(ledger, "timestamped")
   |> should.equal(Ok([types.User("legacy"), ..new_inputs]))
 
-  let assert Ok(snapshot) = history.snapshot(ledger, "timestamped")
+  let assert Ok(snapshot) =
+    history.snapshot(storage.host(ledger), "timestamped")
   let range = conversation.Range(snapshot, conversation.After(0), 100, 0)
   let assert Ok(page) = conversation.read_range(ledger, range)
   list.map(page.entries, fn(sourced) { sourced.entry })

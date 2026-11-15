@@ -114,7 +114,7 @@ pub fn dispatch(
         |> result.replace_error(api.invalid("invalid schedule candidate")),
       )
       use _ <- result.try(
-        conversation.get(storage.ledger(daemon.storage), fields.0)
+        conversation.get(daemon.storage, fields.0)
         |> result.map_error(fn(error) {
           case error {
             "session not found" -> api.Failure(404, "not_found", error)

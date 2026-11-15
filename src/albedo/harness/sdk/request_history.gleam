@@ -1,6 +1,7 @@
 //// Request identities and the observation needed to bound a memory to the
 //// completed model call. The daemon records provider request rows.
 
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
@@ -31,10 +32,10 @@ pub type LastTurn {
 /// The latest successful turn attached to the transcript, with its exact input
 /// identity. Background pings do not change which turn is returned.
 pub fn last_turn(
-  ledger: store.Store,
+  ledger: storage.Storage,
   session: String,
 ) -> Result(Option(LastTurn), String) {
-  store.snapshot(
+  storage.snapshot(
     ledger,
     last_turn_in(_, session, "seq,head_hash,inputs", {
       use seq <- decode.field(0, decode.optional(decode.int))

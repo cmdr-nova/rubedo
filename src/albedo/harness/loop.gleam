@@ -24,6 +24,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/note
 import albedo/harness/sdk/projection
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
@@ -876,7 +877,10 @@ fn saved_trace(state: Loop, output: types.Input) -> Option(Dynamic) {
     types.ToolOutput(_, body, _) ->
       json.parse(body, decode.field("cell_id", decode.string, decode.success))
       |> option.from_result
-      |> option.then(journal.saved_trace(runtime.ledger(state.host), _))
+      |> option.then(journal.saved_trace(
+        storage.host(runtime.ledger(state.host)),
+        _,
+      ))
     _ -> None
   }
 }

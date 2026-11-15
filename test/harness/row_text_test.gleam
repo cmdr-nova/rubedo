@@ -8,6 +8,7 @@ import albedo/harness/kernel/result_view as python_view
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
@@ -141,9 +142,9 @@ pub fn source_page_includes_utc_timestamp_in_header_test() -> Nil {
       [types.User("earlier message")],
       session_info.Idle,
     )
-  let assert Ok(snapshot) = history.snapshot(ledger, "s1")
+  let assert Ok(snapshot) = history.snapshot(storage.host(ledger), "s1")
   let assert Ok(#(page, _, False)) =
-    tool.source_page(ledger, snapshot, 1, 1, "row", 0, 8000)
+    tool.source_page(storage.host(ledger), snapshot, 1, 1, "row", 0, 8000)
   string.starts_with(page, "[row #1 · ") |> should.be_true
   string.contains(page, "Z]\n[user]\nearlier message") |> should.be_true
   runtime.stop(host)

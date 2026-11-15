@@ -22,6 +22,7 @@ import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/types
@@ -449,7 +450,7 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
   )
   let replies =
     rows
-    |> list.filter_map(history.read_input(ledger, _))
+    |> list.filter_map(history.read_input(storage.host(ledger), _))
     |> list.filter_map(fn(in) {
       option.to_result(message_content.visible_assistant_text(in), Nil)
     })

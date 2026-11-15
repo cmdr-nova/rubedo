@@ -6,6 +6,7 @@ import albedo/daemon/http_api
 import albedo/daemon/registry
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/http/request
@@ -133,7 +134,7 @@ pub fn content(
     use boundary <- result.try(captured_boundary(config.token, req.path, token))
     use ledger <- result.try(storage |> result.map_error(http_api.failure))
     use _ <- result.try(
-      history.get(ledger, session_id)
+      history.get(storage.host(ledger), session_id)
       |> result.map_error(fn(error) {
         case error {
           "session not found" ->

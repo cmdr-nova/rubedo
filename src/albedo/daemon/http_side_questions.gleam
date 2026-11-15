@@ -10,6 +10,7 @@ import albedo/daemon/usage
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -87,7 +88,7 @@ fn loaded(
     registry.host(registry) |> result.map_error(http_api.failure),
   )
   use _ <- result.try(
-    history.get(runtime.ledger(host), id)
+    history.get(storage.host(runtime.ledger(host)), id)
     |> result.map_error(http_api.failure),
   )
   use worker <- result.try(loaded_actor(registry, id))

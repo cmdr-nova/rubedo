@@ -504,7 +504,7 @@ fn dispatch(
     "agents.self" -> {
       use me <- result.try(family.get(storage.ledger(db), session))
       let provider =
-        conversation.get(storage.ledger(db), session)
+        conversation.get(db, session)
         |> result.map(fn(info) { info.provider })
         |> result.unwrap("")
       Ok(

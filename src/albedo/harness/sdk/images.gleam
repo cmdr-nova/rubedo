@@ -5,6 +5,7 @@
 //// elision stay with the daemon.
 
 import albedo/harness/sdk/image_codec
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -13,8 +14,8 @@ import gleam/result
 import sqlight
 
 /// Fetch each payload in a separate snapshot. Do not call inside a store callback.
-pub fn reader(ledger: store.Store) -> fn(String) -> Result(String, Nil) {
-  fn(hash) { store.snapshot(ledger, fn(db) { read(db, hash) }) }
+pub fn reader(ledger: storage.Storage) -> fn(String) -> Result(String, Nil) {
+  fn(hash) { storage.snapshot(ledger, fn(db) { read(db, hash) }) }
 }
 
 /// Fetch a stored payload on the caller's connection.
@@ -46,15 +47,21 @@ pub fn read(db: sqlight.Connection, hash: String) -> Result(String, Nil) {
 }
 
 /// Decode an inline or stored image. Do not call inside a store callback.
-pub fn bytes(ledger: store.Store, image: types.Image) -> Result(BitArray, Nil) {
+pub fn bytes(
+  ledger: storage.Storage,
+  image: types.Image,
+) -> Result(BitArray, Nil) {
   case types.image_data(image) {
     types.InlineData(data) -> image_codec.decode_legacy_base64(data)
     types.StoredData(hash: hash, ..) -> stored_bytes(ledger, hash)
   }
 }
 
-fn stored_bytes(ledger: store.Store, hash: String) -> Result(BitArray, Nil) {
-  store.snapshot(ledger, fn(db) {
+fn stored_bytes(
+  ledger: storage.Storage,
+  hash: String,
+) -> Result(BitArray, Nil) {
+  storage.snapshot(ledger, fn(db) {
     case
       store.rows(
         db,

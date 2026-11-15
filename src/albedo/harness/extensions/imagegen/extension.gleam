@@ -218,7 +218,7 @@ fn rows(
     Error(_) -> Ok([])
     Ok(upper) ->
       conversation.fold_sources(
-        storage.ledger(context.storage),
+        context.storage,
         transcript.Snapshot(context.session, upper, 0),
         after + 1,
         upper,
@@ -329,7 +329,7 @@ fn resolve_reference(
       )
       let #(mime, _, _, _) = types.image_meta(selected)
       use bytes <- result.try(
-        images.bytes(storage.ledger(context.storage), selected)
+        images.bytes(context.storage, selected)
         |> result.replace_error("transcript image payload unavailable"),
       )
       Ok(#(mime, digest.base64(bytes)))
@@ -378,10 +378,7 @@ fn generate(
   use refs <- result.try(
     list.try_map(request.references, resolve_reference(context, _)),
   )
-  use session <- result.try(conversation.get(
-    storage.ledger(context.storage),
-    context.session,
-  ))
+  use session <- result.try(conversation.get(context.storage, context.session))
   use output <- result.try(
     provider.generate(imagegen.Request(
       request.prompt,

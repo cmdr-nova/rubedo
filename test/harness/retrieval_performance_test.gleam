@@ -84,7 +84,7 @@ pub fn sparse_scoped_search_advances_by_rows_not_global_sequence_gaps_test() -> 
   insert(ledger, "wanted", 600_000, "needle newer")
   let #(result, counts) =
     measure(store.owner(ledger), fn() {
-      search.page(ledger, "wanted", "needle", 0, 700_000, 0, 20)
+      search.page(storage.host(ledger), "wanted", "needle", 0, 700_000, 0, 20)
     })
   let assert Ok(page) = result
   page.count |> should.equal(2)
@@ -95,7 +95,7 @@ pub fn sparse_scoped_search_advances_by_rows_not_global_sequence_gaps_test() -> 
   let #(result, counts) =
     measure(store.owner(ledger), fn() {
       search.fold(
-        ledger,
+        storage.host(ledger),
         search.Beyond("other", "/tmp"),
         "needle",
         [],
@@ -118,7 +118,7 @@ pub fn exact_search_count_keeps_only_requested_twenty_matches_test() -> Nil {
     )
   let #(result, counts) =
     measure(store.owner(ledger), fn() {
-      search.page(ledger, "wanted", "needle", 0, 3000, 30, 20)
+      search.page(storage.host(ledger), "wanted", "needle", 0, 3000, 30, 20)
     })
   let assert Ok(page) = result
   page.count |> should.equal(2200)
@@ -167,16 +167,16 @@ pub fn node_listing_decodes_only_page_and_source_read_stops_after_page_test() ->
   let assert Ok(page) = page
   page.total |> should.equal(45)
   counts.nodes |> should.equal(7)
-  let assert Ok(snapshot) = history.snapshot(ledger, "wanted")
+  let assert Ok(snapshot) = history.snapshot(storage.host(ledger), "wanted")
   let #(page, counts) =
     measure(store.owner(ledger), fn() {
-      tool.source_page(ledger, snapshot, 200, 300, "row", 0, 1)
+      tool.source_page(storage.host(ledger), snapshot, 200, 300, "row", 0, 1)
     })
   let assert Ok(#("[", 1, True)) = page
   should.be_true(counts.sources <= 101)
   let #(page, counts) =
     measure(store.owner(ledger), fn() {
-      tool.source_page(ledger, snapshot, 1, 300, "row", 0, 1)
+      tool.source_page(storage.host(ledger), snapshot, 1, 300, "row", 0, 1)
     })
   let assert Ok(#("[", 1, True)) = page
   should.be_true(counts.sources > 0 && counts.sources < 300)
@@ -194,7 +194,7 @@ pub fn excluded_global_rows_advance_cross_session_cursor_without_decoding_test()
   let #(result, counts) =
     measure(store.owner(ledger), fn() {
       search.fold(
-        ledger,
+        storage.host(ledger),
         search.Beyond("other", "/tmp"),
         "needle",
         [],

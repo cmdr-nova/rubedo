@@ -41,6 +41,7 @@ import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/skills/catalog as skills
 import albedo/harness/skills/mentions
@@ -138,7 +139,7 @@ fn blue_creation_preflight(
       case prior {
         Some(_) -> Ok(Nil)
         None ->
-          case history.get(ledger, id) {
+          case history.get(storage.host(ledger), id) {
             Ok(_) -> Ok(Nil)
             Error("session not found") -> {
               use provider <- result.try(
@@ -204,7 +205,7 @@ pub fn create(
     // endpoint. A missing parent is left for the registry to report.
     let choice = case submitted {
       session_creation.ChildSession(parent, _, _, _, _, model, _) ->
-        history.get(ledger, parent)
+        history.get(storage.host(ledger), parent)
         |> result.map(child_models.resolve(
           host,
           config.home,
@@ -321,7 +322,7 @@ fn acp_creation(
         acp.identities(config.home, servers)
         |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
       )
-      let fresh = case history.get(ledger, id) {
+      let fresh = case history.get(storage.host(ledger), id) {
         Ok(_) -> None
         Error(_) -> Some(digest)
       }
@@ -804,7 +805,7 @@ pub fn input(
           Error(reason) -> Error(sdk_http_api.Failure(500, "storage", reason))
         })
         use marker <- result.try(
-          history.acp_marker(ledger, id)
+          history.acp_marker(storage.host(ledger), id)
           |> result.map_error(http_api.failure),
         )
         use _ <- result.try(case marker, input {
@@ -1419,7 +1420,7 @@ pub fn context(
           registry.host(registry) |> result.map_error(http_api.failure),
         )
         use _ <- result.try(
-          history.get(runtime.ledger(host), id)
+          history.get(storage.host(runtime.ledger(host)), id)
           |> result.map_error(http_api.failure),
         )
         use limit <- result.try(http_api.limit_parameter(parameters, 50))
@@ -1921,7 +1922,7 @@ pub fn context_window(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
@@ -1977,7 +1978,7 @@ pub fn rewind(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
@@ -2036,7 +2037,7 @@ pub fn upgrade(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
@@ -2128,7 +2129,7 @@ pub fn restart(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
@@ -2172,7 +2173,7 @@ pub fn compaction(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use worker <- result.try(
@@ -2252,7 +2253,7 @@ pub fn reload(
       registry.host(registry) |> result.map_error(http_api.failure),
     )
     use _ <- result.try(
-      history.get(runtime.ledger(host), id)
+      history.get(storage.host(runtime.ledger(host)), id)
       |> result.map_error(http_api.failure),
     )
     use session_result <- result.try(case target {

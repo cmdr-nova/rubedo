@@ -3,6 +3,7 @@
 import albedo/daemon/migrations/backup as snapshot
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/images
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import gleam/dynamic/decode
@@ -21,7 +22,7 @@ pub fn run(ledger: store.Store, backup: String) -> Result(Int, String) {
 }
 
 fn migrate_legacy(ledger: store.Store, backup: String) -> Result(Int, String) {
-  let read = images.reader(ledger)
+  let read = images.reader(storage.host(ledger))
   use applied <- result.try(
     store.read(
       ledger,

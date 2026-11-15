@@ -157,10 +157,9 @@ fn grep_page(
     None -> #(0, 9_223_372_036_854_775_807)
     Some(node) -> #(node.first_seq, node.last_seq)
   }
-  let ledger = storage.ledger(caller)
-  use skip <- result.try(search.running_call(ledger, session))
+  use skip <- result.try(search.running_call(caller, session))
   use sources <- result.try(search.page_without(
-    ledger,
+    caller,
     session,
     needle,
     first,
@@ -262,10 +261,9 @@ fn expand(
     "LCM expansion offset must be nonnegative",
   ))
   use node <- result.try(required_node(caller, session, id))
-  let ledger = storage.ledger(caller)
-  use snapshot <- result.try(conversation.snapshot(ledger, session))
+  use snapshot <- result.try(conversation.snapshot(caller, session))
   use #(page, next, more) <- result.try(tool.source_page(
-    ledger,
+    caller,
     snapshot,
     node.first_seq,
     node.last_seq,
