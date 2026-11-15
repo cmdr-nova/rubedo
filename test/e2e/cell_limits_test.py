@@ -2,6 +2,7 @@
 pushes the kernel past its memory cap is interrupted while the namespace lives on."""
 
 import os
+import sys
 import unittest
 
 from harness import (
@@ -224,6 +225,26 @@ del chunk
 await asyncio.sleep(60)
 """
 
+# Leaves the kernel's address space just under its allocation limit, as
+# fan-out workers retrying at the limit can, in private mappings it never
+# touches, so the sampled footprint stays under the cap. The workers' small
+# stack size leaves no cached thread stack to reuse: a thread started now needs
+# a new mapping, and it does not fit.
+AT_LIMIT = """
+import mmap, resource, threading
+threading.stack_size(256 * 1024)
+soft = resource.getrlimit(resource.RLIMIT_DATA)[0]
+assert soft != resource.RLIM_INFINITY, "the kernel set no allocation limit"
+def room():
+    status = open("/proc/self/status").read().split("VmData:")[1]
+    return soft - int(status.split()[0]) * 1024
+held = []
+for size, leave in ((1 << 20, 1 << 20), (1 << 12, 64 * 1024)):
+    while room() - size >= leave:
+        held.append(mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE))
+print("room", room())
+"""
+
 REMEMBER = 'import os\nkept = "still here"\nprint("pid", os.getpid())'
 # The workers are stopped: what they grew no longer changes.
 RECALL = """
@@ -298,6 +319,8 @@ class CellLimitsTests(unittest.TestCase):
                 return python(DELETE_HOG)
             if "fanout" in user:
                 return python(THREAD_HOG)
+            if "atlimit" in user:
+                return python(AT_LIMIT)
             if "stuckthread" in user:
                 return python(STUCK_THREAD)
             if "remember" in user:
@@ -406,6 +429,15 @@ class CellLimitsTests(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.assertFalse(alive(before))
         self.assertIn("python kernel got reset", " ".join(self.notes))
+
+    @unittest.skipUnless(sys.platform == "linux", "RLIMIT_DATA counts mappings")
+    def test_a_kernel_left_at_its_allocation_limit_runs_the_next_cell(self):
+        # The next cell's timers must not need a thread that cannot start.
+        filled = self.cell("atlimit")
+        self.assertEqual(filled["status"], "ok", filled)
+        after = self.cell("alive")
+        self.assertEqual(after.get("status"), "ok", after)
+        self.assertEqual(after["output"].strip(), "alive 1024")
 
     def test_one_allocation_past_the_cap_raises_and_the_kernel_keeps_answering(self):
         # A single allocation sails past the 100 ms sample; the limit stops it.

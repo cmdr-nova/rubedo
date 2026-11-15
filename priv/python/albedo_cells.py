@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import albedo_alarms
 import albedo_api
 import albedo_output
 import albedo_bundle
@@ -2594,7 +2595,7 @@ def cell_timers(
     threading.Event,
     threading.Lock,
     asyncio.Future[None],
-    threading.Timer,
+    albedo_alarms.Alarm,
     Callable[[], None],
 ]:
     began, started_wall = time.monotonic(), int(time.time() * 1000)
@@ -2630,21 +2631,18 @@ def cell_timers(
 
     CLAIMS[capture.id] = claim
 
-    # Threads also fire while synchronous cell code occupies the asyncio loop.
-    background_timer = threading.Timer(BACKGROUND_SECONDS, background)
-    deadline_timer = threading.Timer(
+    # Alarms also fire while synchronous cell code occupies the asyncio loop.
+    background_timer = albedo_alarms.Alarm(background)
+    deadline_timer = albedo_alarms.deadlines.after(
         timeout_ms / 1000,
-        receive,
-        args=({"type": "interrupt", "id": capture.id, "reason": "deadline"},),
+        lambda: receive({"type": "interrupt", "id": capture.id, "reason": "deadline"}),
     )
-    background_timer.daemon = deadline_timer.daemon = True
-    deadline_timer.start()
     task.add_done_callback(lambda _: deadline_timer.cancel())
 
     def start_background() -> None:
         with response_lock:
             if not settled.is_set() and not task.done():
-                background_timer.start()
+                _ = albedo_alarms.backgrounds.arm(background_timer, BACKGROUND_SECONDS)
 
     return (
         detached,
@@ -2872,6 +2870,7 @@ def main():
     if RUN_DIR is not None:
         threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=guard_memory, daemon=True).start()
+    albedo_alarms.start()
     if RUN_DIR is not None:
         with contextlib.suppress(OSError):
             DEATH_FD = os.open(

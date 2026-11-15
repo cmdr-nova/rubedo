@@ -98,7 +98,13 @@ Thread interruption is best-effort. A thread blocked in a C call receives the
 exception only when that call returns, and a thread can catch `BaseException`.
 Under allocation pressure, thread startup can fail before reporting that it
 started, leaving `Thread.start()` waiting. Start workers before beginning a
-deliberately allocation-heavy workload.
+deliberately allocation-heavy workload. The kernel itself starts no thread per
+cell: each cell's deadline and background timers are alarms on the two threads
+[`albedo_alarms`](../priv/python/albedo_alarms.py) starts with the kernel, so a
+cell that leaves the process at its limit cannot stop the next cell from
+starting. Deadlines have their own thread: a background alarm writes to the
+daemon and can block while an attached daemon is not reading, and no deadline
+may wait behind that write.
 
 [`stop_threads`](../priv/python/albedo_cells.py) can leave a worker to the guard
 after one second if the process is back under its cap. If workers remain after
