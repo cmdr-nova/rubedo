@@ -11,7 +11,6 @@ import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/getenv
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
@@ -166,12 +165,11 @@ fn class(request: runtime_state.BootRequest) -> String {
   }
 }
 
-/// The admission pool's counters, as the native owner reports them.
+/// The admission pool's counters.
 fn reservations(pool: admission.Pool) -> Json {
-  decode.run(admission_stats(pool), decode.dict(atom.decoder(), decode.int))
-  |> result.unwrap(dict.new())
+  admission.stats(pool)
   |> dict.to_list
-  |> list.map(fn(entry) { #(atom.to_string(entry.0), json.int(entry.1)) })
+  |> list.map(fn(entry) { #(entry.0, json.int(entry.1)) })
   |> json.object
 }
 
@@ -259,9 +257,6 @@ fn ref_to_list(reference: Reference) -> Charlist
 
 @external(erlang, "file", "write_file")
 fn append_file(path: String, bytes: BitArray, modes: List(WriteMode)) -> Dynamic
-
-@external(erlang, "albedo_runtime_admission", "stats")
-fn admission_stats(pool: admission.Pool) -> Dynamic
 
 /// Worker completion describes its result, rather than merely its arrival.
 pub fn outcome(message: runtime_state.Message) -> String {

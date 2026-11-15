@@ -373,48 +373,52 @@ cleanup_anchor_bound() ->
             {test_subject, S} -> S
         after 5000 -> error(no_subject)
         end,
-    Pool = albedo_runtime_admission:start(Subject, fun(T, M) -> {submitted, T, M} end, fun(T) ->
-        {cancel, T}
-    end),
+    Pool = 'albedo@harness@runtime@admission':start(
+        Subject, fun(T, M) -> {submitted, T, M} end, fun(T) ->
+            {cancel, T}
+        end
+    ),
     try
         Accepted = [
             Ticket
          || _ <- lists:seq(1, 512),
             {ok, Ticket} <- [
-                albedo_runtime_admission:submit(
+                'albedo@harness@runtime@admission':submit(
                     Pool, preparation, <<"anchor">>, fun(_) -> prepare end, fun(_) -> nil end
                 )
             ],
             begin
-                albedo_runtime_admission:required(Pool, <<"anchor">>, reset, fun() -> reset end),
-                albedo_runtime_admission:cancel(Ticket),
-                albedo_runtime_admission:release(Ticket),
+                'albedo@harness@runtime@admission':required(Pool, <<"anchor">>, reset, fun() ->
+                    reset
+                end),
+                'albedo@harness@runtime@admission':cancel(Ticket),
+                'albedo@harness@runtime@admission':release(Ticket),
                 true
             end
         ],
-        Stats = albedo_runtime_admission:stats(Pool),
+        Stats = 'albedo@harness@runtime@admission':stats(Pool),
         true = length(Accepted) > 0 andalso length(Accepted) < 512,
-        true = maps:get(owned_reserved, Stats) =< length(Accepted),
-        true = maps:get(public_reserved, Stats) =:= length(Accepted),
+        true = maps:get(<<"owned_reserved">>, Stats) =< length(Accepted),
+        true = maps:get(<<"public_reserved">>, Stats) =:= length(Accepted),
         lists:foreach(
             fun(_) ->
                 receive
                     {owned_cleanup, Cleanup} ->
-                        albedo_runtime_admission:complete(Cleanup, fun() -> nil end)
+                        'albedo@harness@runtime@admission':complete(Cleanup, fun() -> nil end)
                 after 5000 -> error(cleanup_not_forwarded)
                 end
             end,
             Accepted
         ),
-        {ok, New} = albedo_runtime_admission:submit(
+        {ok, New} = 'albedo@harness@runtime@admission':submit(
             Pool, preparation, <<"after-cleanup">>, fun(_) -> prepare end, fun(_) -> nil end
         ),
-        albedo_runtime_admission:cancel(New),
-        albedo_runtime_admission:release(New),
+        'albedo@harness@runtime@admission':cancel(New),
+        'albedo@harness@runtime@admission':release(New),
         nil
     after
         exit(Runtime, kill),
-        await_process(albedo_runtime_admission:owner(Pool))
+        await_process('albedo@harness@runtime@admission':owner(Pool))
     end.
 
 %% The failure callback is a deterministic gate between claiming cancellation
@@ -433,10 +437,12 @@ teardown_during_cancel() ->
             {test_subject, S} -> S
         after 5000 -> error(no_subject)
         end,
-    Pool = albedo_runtime_admission:start(Subject, fun(T, M) -> {submitted, T, M} end, fun(T) ->
-        {cancel, T}
-    end),
-    {ok, Ticket} = albedo_runtime_admission:submit(
+    Pool = 'albedo@harness@runtime@admission':start(
+        Subject, fun(T, M) -> {submitted, T, M} end, fun(T) ->
+            {cancel, T}
+        end
+    ),
+    {ok, Ticket} = 'albedo@harness@runtime@admission':submit(
         Pool, preparation, <<"teardown">>, fun(_) -> prepare end, fun(_) ->
             Parent ! {cancel_entered, self()},
             receive
@@ -445,14 +451,16 @@ teardown_during_cancel() ->
         end
     ),
     Caller = spawn(fun() ->
-        Parent ! {cancel_result, catch_result(fun() -> albedo_runtime_admission:cancel(Ticket) end)}
+        Parent !
+            {cancel_result,
+                catch_result(fun() -> 'albedo@harness@runtime@admission':cancel(Ticket) end)}
     end),
     try
         receive
             {cancel_entered, Caller} -> ok
         after 5000 -> error(cancel_not_entered)
         end,
-        Owner = albedo_runtime_admission:owner(Pool),
+        Owner = 'albedo@harness@runtime@admission':owner(Pool),
         exit(Owner, kill),
         await_process(Owner),
         Caller ! release,
@@ -480,7 +488,7 @@ await_cleanup_credits(Pool, Count) ->
         Pool, cleanup_credits, fun(N) -> N =:= Count end, erlang:monotonic_time(millisecond) + 5000
     ).
 await_stat(Pool, Field, Ready, Deadline) ->
-    Value = maps:get(Field, albedo_runtime_admission:stats(Pool)),
+    Value = maps:get(atom_to_binary(Field), 'albedo@harness@runtime@admission':stats(Pool)),
     case Ready(Value) of
         true ->
             nil;

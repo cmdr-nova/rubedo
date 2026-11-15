@@ -36,13 +36,18 @@ request and release a kernel.
 
 ## Admission and worker lifetime
 
-[`runtime/admission`](../src/albedo/harness/runtime/admission.gleam) and its
-[native owner](../src/albedo/harness/runtime/albedo_runtime_admission.erl)
-reserve producer storage before forwarding requests to the runtime mailbox. Each
-runtime has separate lanes for preparation, observation, lifecycle waiters, and
-control calls. Each lane admits at most 64 requesters. A producer's captured
-arguments and failure callback must fit a conservative 256 KiB retained-byte
-budget, including backing binaries. Oversized requests and full lanes return
+[`runtime/admission`](../src/albedo/harness/runtime/admission.gleam) reserves
+producer storage before forwarding requests to the runtime mailbox. It owns the
+row transitions, the owner process, and the reply relays. Producers change ETS
+rows only by comparing and swapping the whole row, so admission takes no lock
+and adds no process hop. Its
+[thin bindings](../src/albedo/harness/runtime/albedo_runtime_admission.erl)
+catch the `badarg` of a table that died with its owner and measure a capture's
+heap and backing binaries. Keep new policy in the Gleam module. Each runtime has
+separate lanes for preparation, observation, lifecycle waiters, and control
+calls. Each lane admits at most 64 requesters. A producer's captured arguments
+and failure callback must fit a conservative 256 KiB retained-byte budget,
+including backing binaries. Oversized requests and full lanes return
 `PayloadTooLarge` or `Overloaded`; async compatibility entrypoints deliver these
 as their existing unavailable/error outcome. Invalid session IDs remain invalid.
 
