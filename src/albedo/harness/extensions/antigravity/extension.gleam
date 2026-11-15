@@ -21,7 +21,7 @@ import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/types
@@ -70,8 +70,8 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(settings.declaration(search_settings())),
       extension.QuotaPlugin(accounts.quota_source()),
     ],
-    extension.ledger_initialise(counter.initialise),
-    tables: [],
+    extension.storage_initialise(counter.initialise),
+    tables: counter.tables,
   )
 }
 
@@ -154,7 +154,7 @@ fn resolve(
     Some(meter),
   ))
   upstream(
-    context.ledger,
+    context.storage,
     context.home,
     access,
     context.session,
@@ -182,7 +182,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       |> list.find(string.starts_with(_, "gemini"))
       |> result.replace_error("Antigravity lists no Gemini model")
   })
-  use reservation <- result.try(counter.reserve(query.ledger, query.session))
+  use reservation <- result.try(counter.reserve(query.storage, query.session))
   antigravity_search.run(
     wire.Context(
       access.access.token,
@@ -213,7 +213,7 @@ fn connect(
 
 /// Streams on `access`, and on sibling Google accounts when it hits a limit.
 fn upstream(
-  ledger: store.Store,
+  scope: storage.Storage,
   home: String,
   access: Connection,
   session: String,
@@ -250,7 +250,7 @@ fn upstream(
           use reservation <- result.try(case request.options.purpose {
             types.SessionTitle -> Ok(counter.Reservation("", 0))
             types.GeneralRequest ->
-              counter.reserve(ledger, session)
+              counter.reserve(scope, session)
               |> result.map_error(types.InvalidRequest)
           })
           use exchange <- result.try(wire.encode_with(

@@ -141,14 +141,15 @@ keeps that envelope ID across a signature-only resend.
 
 The [counter owner](../src/albedo/harness/extensions/antigravity/counter.gleam)
 stores a random trajectory UUID and the next request index in
-`antigravity_request_state`. `ModelContext.ledger` and `web_search.Query.ledger`
-supply the existing store without allocating state during model resolution. Each
-attempted agent envelope reserves an index on the database writer before
-encoding and sending. Its `request_id` label is `<trajectory>-<index>`, starting
-at zero. Signature resends, quota retries, and Antigravity searches each reserve
-another index. Titles do not. A crash or encoding failure may leave a gap. SQL
-errors and exhaustion prevent that send rather than resetting the counter.
-Losing the store stops the caller through the existing store failure boundary.
+`antigravity_request_state`, which Antigravity declares as its table.
+`ModelContext.storage` and `web_search.Query.storage` supply Antigravity's
+storage handle without allocating state during model resolution. Each attempted
+agent envelope reserves an index on the database writer before encoding and
+sending. Its `request_id` label is `<trajectory>-<index>`, starting at zero.
+Signature resends, quota retries, and Antigravity searches each reserve another
+index. Titles do not. A crash or encoding failure may leave a gap. SQL errors
+and exhaustion prevent that send rather than resetting the counter. Losing the
+store stops the caller through the existing store failure boundary.
 
 The row survives restarts and history projection. Session deletion removes it.
 [Transfers exclude it](../src/albedo/harness/extensions/antigravity/transfer.gleam)
