@@ -296,6 +296,9 @@ class Capture:
                 raise ValueError(
                     f"{width}x{height} image is over this model's {self.max_edge}px edge limit"
                 )
+        # A screenshot a plugin attached itself may be shown again by path.
+        if data in self.images:
+            return f"already attached {mime}, {len(data)} bytes"
         if (
             len(self.images) >= MAX_IMAGES
             or sum(map(len, self.images)) + len(data) > MAX_IMAGE_BYTES

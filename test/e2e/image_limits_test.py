@@ -63,14 +63,13 @@ def cell_result(output):
 
 class ImageLimitsTest(unittest.TestCase):
     def test_overflow_images_are_saved_and_can_be_shown_in_another_cell(self):
-        small = base64.b64encode(png(2, 3)).decode()
+        small = [base64.b64encode(png(2, 3, bytes([i]))).decode() for i in range(6)]
         code = f"""
-image = base64.b64decode({small!r})
-notice = str(show_image(image, image, image, image, image, image))
+images = [base64.b64decode(image) for image in {small!r}]
+notice = str(show_image(*images))
 print(notice)
 paths = re.findall(r"saved to (.*?); show_image", notice)
-assert len(paths) == 2, notice
-assert all(Path(path).read_bytes() == image for path in paths)
+assert [Path(path).read_bytes() for path in paths] == images[4:], notice
 print('six images preserved')
 """
         calls = 0
@@ -114,10 +113,11 @@ print('six images preserved')
             + inspect.getsource(png)
             + """
 image = png(2, 3, b'x' * (3 * 1024 * 1024))
-notice = str(show_image(image, image))
+other = png(2, 3, b'y' * (3 * 1024 * 1024))
+notice = str(show_image(image, other))
 print(notice)
 path = re.search(r"saved to (.*?); show_image", notice)[1]
-assert Path(path).read_bytes() == image
+assert Path(path).read_bytes() == other
 large = png(2, 3, b'x' * (6 * 1024 * 1024))
 original = Path('large.png')
 original.write_bytes(large)

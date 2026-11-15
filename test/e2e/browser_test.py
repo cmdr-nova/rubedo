@@ -364,14 +364,13 @@ finally:
     await b.close()
 """
 
-        results = []
+        sent = []
 
         def reply(request):
             # An image the cell attached arrives as a user message after it.
-            tools = [m for m in request["messages"] if m.get("role") == "tool"]
-            if not tools:
+            if not any(m.get("role") == "tool" for m in request["messages"]):
                 return python(cell)
-            results.append(tools[0]["content"])
+            sent.append(request)
             return text("done")
 
         provider = Provider(reply)
@@ -380,10 +379,12 @@ finally:
             session = app.session()
             app.prompt(session, "drive the canvas").close()
             app.idle(session)
-        result = cell_result(results[0])
+        [tool] = [m for m in sent[0]["messages"] if m.get("role") == "tool"]
+        result = cell_result(tool["content"])
         self.assertEqual(
             (result["status"], result["output"]), ("ok", "passed\n"), result
         )
+        return sent[0]
 
     def test_type_inserts_at_the_focus_or_into_a_node(self):
         self.browse("""
@@ -468,3 +469,11 @@ else:
 result = await half(0.4, 30)
 assert result['changed'] == 0.5, result
 """)
+
+    def test_a_screenshot_shown_again_attaches_once(self):
+        request = self.browse("""
+notice = str(show_image(await page.screenshot()))
+assert notice.startswith('already attached'), notice
+""")
+        images = json.dumps(request["messages"]).count("data:image/png;base64,")
+        self.assertEqual(images, 1)
