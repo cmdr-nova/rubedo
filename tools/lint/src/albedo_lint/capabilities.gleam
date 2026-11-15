@@ -253,7 +253,8 @@ fn shadow(env: Env, pattern: glance.Pattern) -> Env {
   list.fold(bound(pattern), env, dict.delete)
 }
 
-fn bound(pattern: glance.Pattern) -> List(String) {
+/// The variables a pattern binds.
+pub fn bound(pattern: glance.Pattern) -> List(String) {
   case pattern {
     glance.PatternVariable(_, name) -> [name]
     glance.PatternTuple(_, elements) -> list.flat_map(elements, bound)

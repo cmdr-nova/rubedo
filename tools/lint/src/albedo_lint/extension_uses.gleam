@@ -11,8 +11,21 @@
 //// function reachable from one constructor's root and no other root runs
 //// only under that extension. Every other read, including every read in a
 //// module that builds no extension, is shared by the directory's
-//// extensions. Names a local binding shadows still count as edges, which
-//// only shares more.
+//// extensions.
+////
+//// Code that moves plugins between `Extension` values runs under a value
+//// whose `uses` the call graph cannot follow: a record update of an
+//// `Extension`, an `Extension` pattern, or a `.plugins` or `.initialise`
+//// field access. Every read in a directory with one is shared.
+////
+//// A definition another extension directory references may run under any
+//// extension that installs it, whatever this directory declares, so a read
+//// in code reachable from one is a finding of its own (`Outside`).
+////
+//// Names a local binding shadows still count as edges. An extra edge only
+//// makes a function reachable from more roots, which shares its reads, so
+//// the graph over-approximates which extensions run a function and never
+//// misses one.
 
 import albedo_lint/capabilities.{type Read}
 import albedo_lint/capability_table.{type Names, type Table}
@@ -63,6 +76,9 @@ pub type Owner {
   Only(String)
   /// Any extension in the directory.
   Shared
+  /// Code another extension directory reaches, which runs under whichever
+  /// extension installs it.
+  Outside
 }
 
 /// The module path of a source path, `src/a/b.gleam` to `a/b`.
@@ -83,13 +99,21 @@ pub fn constructors(module: glance.Module, path: String) -> List(Constructor) {
   let names = capability_table.names(module)
   list.flat_map(module.functions, fn(definition) {
     let function = definition.definition
+    let local = locally_bound(function)
     body_expressions(function.body)
     |> list.filter_map(fn(expression) {
       case expression {
         glance.Call(location, callee, arguments) ->
           case is_sdk(names, callee, "Extension") {
             True ->
-              Ok(constructor(names, path, function.name, location, arguments))
+              Ok(constructor(
+                names,
+                path,
+                function.name,
+                local,
+                location,
+                arguments,
+              ))
             False -> Error(Nil)
           }
         _ -> Error(Nil)
@@ -98,10 +122,59 @@ pub fn constructors(module: glance.Module, path: String) -> List(Constructor) {
   })
 }
 
+/// Every name a function binds locally: its parameters and every pattern,
+/// anonymous function parameter, `let`, and `use` in its body. A bare name
+/// one of them binds anywhere in the function may not be the module's.
+fn locally_bound(function: glance.Function) -> Set(String) {
+  let names = fn(parameters: List(glance.AssignmentName)) {
+    list.filter_map(parameters, fn(name) {
+      case name {
+        glance.Named(name) -> Ok(name)
+        glance.Discarded(_) -> Error(Nil)
+      }
+    })
+  }
+  let nested =
+    body_expressions(function.body)
+    |> list.flat_map(fn(expression) {
+      case expression {
+        glance.Block(_, body) -> statement_bindings(body)
+        glance.Fn(arguments:, body:, ..) ->
+          list.append(
+            names(list.map(arguments, fn(argument) { argument.name })),
+            statement_bindings(body),
+          )
+        glance.Case(_, _, clauses) ->
+          list.flat_map(clauses, fn(clause) {
+            list.flat_map(list.flatten(clause.patterns), capabilities.bound)
+          })
+        _ -> []
+      }
+    })
+  list.flatten([
+    names(list.map(function.parameters, fn(parameter) { parameter.name })),
+    statement_bindings(function.body),
+    nested,
+  ])
+  |> set.from_list
+}
+
+fn statement_bindings(body: List(glance.Statement)) -> List(String) {
+  list.flat_map(body, fn(statement) {
+    case statement {
+      glance.Assignment(pattern:, ..) -> capabilities.bound(pattern)
+      glance.Use(patterns:, ..) ->
+        list.flat_map(patterns, fn(item) { capabilities.bound(item.pattern) })
+      _ -> []
+    }
+  })
+}
+
 fn constructor(
   names: Names,
   path: String,
   function: String,
+  local: Set(String),
   location: glance.Span,
   arguments: List(glance.Field(glance.Expression)),
 ) -> Constructor {
@@ -115,10 +188,10 @@ fn constructor(
     })
     |> result.unwrap(short(path) <> "." <> function)
   let #(uses, at) = case shorthand(arguments, "uses") {
-    Ok(at) -> #(uses_of(names, path, glance.Variable(at, "uses")), at)
+    Ok(at) -> #(uses_of(names, path, local, glance.Variable(at, "uses")), at)
     Error(Nil) ->
       case argument(arguments, 7, "uses") {
-        Ok(item) -> #(uses_of(names, path, item), item.location)
+        Ok(item) -> #(uses_of(names, path, local, item), item.location)
         Error(Nil) -> #(Unchecked, location)
       }
   }
@@ -175,13 +248,24 @@ fn shorthand(
   })
 }
 
-fn uses_of(names: Names, path: String, item: glance.Expression) -> Uses {
+/// What a `uses:` argument names. A bare name the function binds locally
+/// is not the module's constant, whatever it holds.
+fn uses_of(
+  names: Names,
+  path: String,
+  local: Set(String),
+  item: glance.Expression,
+) -> Uses {
   case item {
     glance.List(_, [], None) -> NoUses
     glance.Variable(_, name) ->
-      case capability_table.lookup(names, None, name) {
-        Ok(#(module, name)) -> Constant(module, name)
-        Error(Nil) -> Constant(path, name)
+      case
+        set.contains(local, name),
+        capability_table.lookup(names, None, name)
+      {
+        True, _ -> Unchecked
+        False, Ok(#(module, name)) -> Constant(module, name)
+        False, Error(Nil) -> Constant(path, name)
       }
     glance.FieldAccess(_, glance.Variable(_, alias), name) ->
       case capability_table.lookup(names, Some(alias), name) {
@@ -264,55 +348,147 @@ pub fn capability_constants(
   })
 }
 
-/// The names `module` refers to in the module at module path `target`,
-/// qualified or imported unqualified.
-pub fn references(module: glance.Module, target: String) -> List(String) {
+/// Whether `module` moves code between `Extension` values: a record update
+/// of an `Extension`, an `Extension` pattern, or a `.plugins` or
+/// `.initialise` field access. The moved plugins run under a value whose
+/// `uses` the call graph cannot follow.
+pub fn moves_plugins(module: glance.Module) -> Bool {
+  plugin_moves(module) != []
+}
+
+/// Where `module` moves code between `Extension` values.
+pub fn plugin_moves(module: glance.Module) -> List(glance.Span) {
   let names = capability_table.names(module)
-  let aliases =
-    dict.to_list(names.modules)
-    |> list.filter_map(fn(entry) {
-      case entry.1 == target {
-        True -> Ok(entry.0)
-        False -> Error(Nil)
+  let extension = fn(qualifier, constructor) {
+    capability_table.lookup(names, qualifier, constructor)
+    == Ok(#(sdk, "Extension"))
+  }
+  list.append(
+    list.filter_map(module_expressions(module), fn(expression) {
+      case expression {
+        glance.FieldAccess(location, _, "plugins")
+        | glance.FieldAccess(location, _, "initialise") -> Ok(location)
+        glance.RecordUpdate(location:, module: qualifier, constructor:, ..) ->
+          case extension(qualifier, constructor) {
+            True -> Ok(location)
+            False -> Error(Nil)
+          }
+        _ -> Error(Nil)
       }
-    })
-  let unqualified =
-    dict.to_list(names.unqualified)
-    |> list.filter_map(fn(entry) {
-      case entry.1.0 == target {
-        True -> Ok(#(entry.0, entry.1.1))
-        False -> Error(Nil)
+    }),
+    list.flat_map(module_patterns(module), variants(_, extension)),
+  )
+}
+
+/// Where a pattern, or one inside it, is a variant `named` accepts.
+fn variants(
+  pattern: glance.Pattern,
+  named: fn(Option(String), String) -> Bool,
+) -> List(glance.Span) {
+  let inner = variants(_, named)
+  case pattern {
+    glance.PatternVariant(location:, module:, constructor:, arguments:, ..) -> {
+      let own = case named(module, constructor) {
+        True -> [location]
+        False -> []
       }
-    })
-    |> dict.from_list
-  case aliases, dict.is_empty(unqualified) {
-    [], True -> []
-    _, _ ->
-      module_expressions(module)
-      |> list.flat_map(fn(expression) {
-        case expression {
-          glance.FieldAccess(_, glance.Variable(_, alias), name) ->
-            case list.contains(aliases, alias) {
-              True -> [name]
-              False -> []
-            }
-          _ ->
-            local_references(expression)
-            |> list.filter_map(dict.get(unqualified, _))
-        }
-      })
-      |> list.unique
+      list.append(
+        own,
+        list.flat_map(arguments, fn(argument) {
+          case argument {
+            glance.LabelledField(item:, ..) -> inner(item)
+            glance.UnlabelledField(item) -> inner(item)
+            glance.ShorthandField(..) -> []
+          }
+        }),
+      )
+    }
+    glance.PatternTuple(_, elements) -> list.flat_map(elements, inner)
+    glance.PatternList(_, elements, tail) ->
+      list.append(
+        list.flat_map(elements, inner),
+        option.map(tail, inner) |> option.unwrap([]),
+      )
+    glance.PatternAssignment(_, pattern, _) -> inner(pattern)
+    _ -> []
   }
 }
 
+/// Every pattern in `module`'s functions.
+fn module_patterns(module: glance.Module) -> List(glance.Pattern) {
+  let statements = fn(body: List(glance.Statement)) {
+    list.flat_map(body, fn(statement) {
+      case statement {
+        glance.Assignment(pattern:, ..) -> [pattern]
+        glance.Use(patterns:, ..) ->
+          list.map(patterns, fn(item) { item.pattern })
+        _ -> []
+      }
+    })
+  }
+  list.flat_map(module.functions, fn(definition) {
+    let body = definition.definition.body
+    list.append(
+      statements(body),
+      list.flat_map(body_expressions(body), fn(expression) {
+        case expression {
+          glance.Block(_, body) -> statements(body)
+          glance.Fn(body:, ..) -> statements(body)
+          glance.Case(_, _, clauses) ->
+            list.flat_map(clauses, fn(clause) { list.flatten(clause.patterns) })
+          _ -> []
+        }
+      }),
+    )
+  })
+}
+
+/// Each of `module`'s functions and constants, with the definitions of
+/// other modules it refers to, qualified or imported unqualified: module
+/// path and name.
+pub fn definition_references(
+  module: glance.Module,
+) -> List(#(String, List(#(String, String)))) {
+  let names = capability_table.names(module)
+  let found = fn(expressions: List(glance.Expression)) {
+    list.flat_map(expressions, fn(expression) {
+      case expression {
+        glance.FieldAccess(_, glance.Variable(_, alias), name) ->
+          case dict.get(names.modules, alias) {
+            Ok(path) -> [#(path, name)]
+            Error(Nil) -> []
+          }
+        _ ->
+          local_references(expression)
+          |> list.filter_map(dict.get(names.unqualified, _))
+      }
+    })
+    |> list.unique
+  }
+  list.append(
+    list.map(module.functions, fn(definition) {
+      let function = definition.definition
+      #(function.name, found(body_expressions(function.body)))
+    }),
+    list.map(module.constants, fn(definition) {
+      let constant = definition.definition
+      #(constant.name, found(expressions(constant.value)))
+    }),
+  )
+}
+
 /// Each capability read in `module`, with the extensions it runs under.
-/// `constructors` are the module's own, and `external` names the module's
-/// definitions another module of the directory references.
+/// `constructors` are the module's own, `external` names the module's
+/// definitions another module of the directory references, `outside` the
+/// definitions another extension directory reaches, and `moved` says the
+/// directory moves plugins between `Extension` values.
 pub fn attributed(
   module: glance.Module,
   table: Table,
   constructors: List(Constructor),
   external: List(String),
+  outside: List(String),
+  moved: Bool,
 ) -> List(#(Owner, Read)) {
   let graph = call_graph(module)
   let roots =
@@ -335,9 +511,10 @@ pub fn attributed(
         }
       })
       |> list.unique
-    let owner = case owners {
-      [Some(id)] -> Only(id)
-      _ -> Shared
+    let owner = case list.contains(outside, function), moved, owners {
+      True, _, _ -> Outside
+      False, False, [Some(id)] -> Only(id)
+      False, _, _ -> Shared
     }
     list.map(reads, fn(read) { #(owner, read) })
   })
@@ -345,7 +522,7 @@ pub fn attributed(
 
 /// Each function and constant to the module's functions and constants it
 /// refers to.
-fn call_graph(module: glance.Module) -> Dict(String, List(String)) {
+pub fn call_graph(module: glance.Module) -> Dict(String, List(String)) {
   let defined =
     list.append(
       list.map(module.functions, fn(definition) { definition.definition.name }),

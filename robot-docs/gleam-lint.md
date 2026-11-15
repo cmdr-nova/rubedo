@@ -146,7 +146,8 @@ directory's `extension.Extension` constructors and the capability constants
 their `uses:` arguments name. A capability constant is a list whose elements are
 capability constructors, qualified or imported unqualified. A `uses:` argument
 must be `[]` or a reference to such a constant in the same directory, written
-bare, as the `uses:` shorthand, or as `module.name`.
+bare, as the `uses:` shorthand, or as `module.name`. A bare name the enclosing
+function binds anywhere, as a parameter or in a pattern, is not the constant.
 
 [`extension_uses.gleam`](../tools/lint/src/albedo_lint/extension_uses.gleam)
 decides which extensions each read runs under. The host gates each `Extension`
@@ -166,7 +167,27 @@ functions several constructors reach, in functions only a wrapper such as
 another module of the directory references. Treating them as shared is
 conservative: the lint may ask for a declaration the extension does not need,
 but never accepts a read the host would deny. A local binding that shadows a
-module function still counts as an edge, which only shares more reads.
+module function still counts as an edge. An extra edge only makes a function
+reachable from more roots, which shares its reads, so it never hides an
+extension that runs the function.
+
+Moving plugins from one `Extension` value to another runs them under the other
+value's `uses`, which the call graph cannot follow. A directory with a record
+update of an `Extension`, an `Extension` pattern, or a `.plugins` or
+`.initialise` field access therefore shares every read. That keeps a wrapper
+such as `extension.Extension(..bundled, plugins: [..., ..bundled.plugins])`
+passing in a directory whose extensions declare the same capabilities. The
+[extension registry](../src/albedo/harness/extensions.gleam) must not move
+plugins at all: the rule flags each move there.
+
+Code another extension directory reaches, such as a public feature module's
+callback another extension installs, runs under the installing extension's
+`uses`, not under this directory's. The index starts from every definition a
+module outside the directory references, other than the registry, which only
+calls constructors, and follows references within the module and to other
+extension modules. A capability read in code reached this way is a finding,
+whatever the directory declares. A public feature takes what it needs as a
+parameter instead of reading a host capability.
 
 [`capabilities.gleam`](../tools/lint/src/albedo_lint/capabilities.gleam) finds
 the reads.
@@ -218,10 +239,11 @@ declare, a capability an extension declares when no read attributed to it and no
 shared read uses it, a declared name that is not a capability, and a capability
 constant no constructor passes. It also flags a `uses:` argument other than `[]`
 or a capability constant in the directory, and a record update of an `Extension`
-that sets `uses`. A read in a directory with no constructor is a finding too. It
-has no baseline. The rule tests also check that the real SDK table parses, names
-every capability, resolves every context, and covers every context callback. The
-rule tests in
+that sets `uses`, a read in code another extension directory reaches, and a
+plugin move in the extension registry. A read in a directory with no constructor
+is a finding too. It has no baseline. The rule tests also check that the real
+SDK table parses, names every capability, resolves every context, and covers
+every context callback. The rule tests in
 [capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
 parse fixtures for each case.
 

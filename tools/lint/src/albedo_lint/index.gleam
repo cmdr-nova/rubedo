@@ -10,6 +10,7 @@ import glance
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 import simplifile
 
@@ -38,6 +39,12 @@ pub type Index {
     /// Each extension module's definitions that another module of its
     /// directory references, by module path.
     external: Dict(String, List(String)),
+    /// Each extension module's definitions that code outside its directory
+    /// reaches, other than the extension registry, by module path.
+    outside: Dict(String, List(String)),
+    /// The extension directories with a module that moves plugins between
+    /// `Extension` values (`extension_uses.moves_plugins`).
+    moved: List(String),
     /// The capability table the SDK's source declares.
     capabilities: capability_table.Table,
     /// The capabilities each extension directory's modules read from the
@@ -63,7 +70,21 @@ pub fn build(root: String) -> Index {
     })
   let table = capability_table.load(files)
   let parsed = extension_modules(files)
-  let external = external_references(parsed)
+  let references =
+    list.map(parsed, fn(file) {
+      #(file.path, extension_uses.definition_references(file.module))
+    })
+    |> dict.from_list
+  let external = external_references(parsed, references)
+  let outside = outside_reached(files, parsed, references)
+  let moved =
+    list.filter_map(parsed, fn(file) {
+      case extension_uses.moves_plugins(file.module) {
+        True -> Ok(file.directory)
+        False -> Error(Nil)
+      }
+    })
+    |> list.unique
   Index(
     paths: list.fold(files, dict.new(), fn(paths, file) {
       dict.insert(paths, file.1, [
@@ -78,8 +99,10 @@ pub fn build(root: String) -> Index {
     reads: declarations(files, "reads"),
     extensions: constructors(parsed),
     external:,
+    outside:,
+    moved:,
     capabilities: table,
-    used: capability_reads(parsed, external, table),
+    used: capability_reads(parsed, external, outside, moved, table),
   )
 }
 
@@ -118,13 +141,43 @@ pub fn used_in(index: Index, directory: String) -> List(#(Owner, String)) {
   dict.get(index.used, directory) |> result.unwrap([])
 }
 
-fn external_references(parsed: List(Parsed)) -> Dict(String, List(String)) {
+/// The module that registers every extension. It is the only core module
+/// that may import an extension's modules, and it calls their constructors,
+/// so its references are not code another extension runs. The capability
+/// rule forbids it to move plugins between `Extension` values.
+pub const registry = "src/albedo/harness/extensions.gleam"
+
+/// The definitions of the module at module path `path` that code outside
+/// its extension directory reaches.
+pub fn outside_of(index: Index, path: String) -> List(String) {
+  dict.get(index.outside, path) |> result.unwrap([])
+}
+
+/// Whether a module of the extension directory `directory` moves plugins
+/// between `Extension` values.
+pub fn moved_in(index: Index, directory: String) -> Bool {
+  list.contains(index.moved, directory)
+}
+
+fn external_references(
+  parsed: List(Parsed),
+  references: Dict(String, List(#(String, List(#(String, String))))),
+) -> Dict(String, List(String)) {
   list.map(parsed, fn(target) {
     #(
       target.path,
       list.flat_map(parsed, fn(other) {
         case other.directory == target.directory && other.path != target.path {
-          True -> extension_uses.references(other.module, target.path)
+          True ->
+            dict.get(references, other.path)
+            |> result.unwrap([])
+            |> list.flat_map(fn(definition) { definition.1 })
+            |> list.filter_map(fn(reference) {
+              case reference.0 == target.path {
+                True -> Ok(reference.1)
+                False -> Error(Nil)
+              }
+            })
           False -> []
         }
       })
@@ -132,6 +185,102 @@ fn external_references(parsed: List(Parsed)) -> Dict(String, List(String)) {
     )
   })
   |> dict.from_list
+}
+
+/// The extension definitions code outside their directory reaches: each one
+/// another extension directory or a core module other than the registry
+/// references, and everything those reach, within their module or through
+/// references to other extension modules.
+fn outside_reached(
+  files: List(#(String, String)),
+  parsed: List(Parsed),
+  references: Dict(String, List(#(String, List(#(String, String))))),
+) -> Dict(String, List(String)) {
+  let directories =
+    list.map(parsed, fn(file) { #(file.path, file.directory) })
+    |> dict.from_list
+  let from_extensions =
+    list.flat_map(parsed, fn(file) {
+      dict.get(references, file.path)
+      |> result.unwrap([])
+      |> list.flat_map(fn(definition) { definition.1 })
+      |> list.filter(fn(reference) {
+        case dict.get(directories, reference.0) {
+          Ok(directory) -> directory != file.directory
+          Error(Nil) -> False
+        }
+      })
+    })
+  let from_core =
+    list.flat_map(files, fn(file) {
+      case
+        string.starts_with(file.0, "src/")
+        && file.0 != registry
+        && extension_of(file.0) == Error(Nil)
+        && string.contains(file.1, "albedo/harness/extensions/")
+      {
+        True ->
+          case glance.module(file.1) {
+            Ok(module) ->
+              extension_uses.definition_references(module)
+              |> list.flat_map(fn(definition) { definition.1 })
+              |> list.filter(fn(reference) {
+                dict.has_key(directories, reference.0)
+              })
+            Error(_) -> []
+          }
+        False -> []
+      }
+    })
+  let graphs =
+    list.map(parsed, fn(file) {
+      #(file.path, extension_uses.call_graph(file.module))
+    })
+    |> dict.from_list
+  let edges = fn(reference: #(String, String)) {
+    let #(path, name) = reference
+    let local =
+      dict.get(graphs, path)
+      |> result.try(dict.get(_, name))
+      |> result.unwrap([])
+      |> list.map(fn(name) { #(path, name) })
+    let across =
+      dict.get(references, path)
+      |> result.unwrap([])
+      |> list.key_find(name)
+      |> result.unwrap([])
+      |> list.filter(fn(reference) { dict.has_key(directories, reference.0) })
+    list.append(local, across)
+  }
+  reach_all(list.append(from_extensions, from_core), edges, set.new())
+  |> set.to_list
+  |> list.fold(dict.new(), fn(found, reference) {
+    dict.insert(found, reference.0, [
+      reference.1,
+      ..dict.get(found, reference.0)
+      |> result.unwrap([])
+    ])
+  })
+}
+
+fn reach_all(
+  pending: List(#(String, String)),
+  edges: fn(#(String, String)) -> List(#(String, String)),
+  seen: Set(#(String, String)),
+) -> Set(#(String, String)) {
+  case pending {
+    [] -> seen
+    [next, ..rest] ->
+      case set.contains(seen, next) {
+        True -> reach_all(rest, edges, seen)
+        False ->
+          reach_all(
+            list.append(edges(next), rest),
+            edges,
+            set.insert(seen, next),
+          )
+      }
+  }
 }
 
 fn constructors(
@@ -175,6 +324,8 @@ fn constructors(
 fn capability_reads(
   parsed: List(Parsed),
   external: Dict(String, List(String)),
+  outside: Dict(String, List(String)),
+  moved: List(String),
   table: capability_table.Table,
 ) -> Dict(String, List(#(Owner, String))) {
   list.fold(parsed, dict.new(), fn(used, file) {
@@ -184,6 +335,8 @@ fn capability_reads(
         table,
         extension_uses.constructors(file.module, file.path),
         dict.get(external, file.path) |> result.unwrap([]),
+        dict.get(outside, file.path) |> result.unwrap([]),
+        list.contains(moved, file.directory),
       )
       |> list.map(fn(entry: #(Owner, capabilities.Read)) {
         #(entry.0, { entry.1 }.capability)

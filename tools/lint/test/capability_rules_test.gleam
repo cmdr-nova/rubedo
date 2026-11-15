@@ -405,6 +405,142 @@ pub fn main() {
     public,
     1,
   )
+  // Plugins moved from one Extension value to another run under the
+  // other's `uses`, so a directory that moves them shares every read.
+  let moved =
+    sdk
+    <> declare
+    <> "pub const editor_uses = [capability.EditorOverlay]\n"
+    <> build(
+      "alpha",
+      "alpha",
+      "extension.OwnedManagedPlugin(prepare)",
+      "uses: editor_uses",
+    )
+    <> build("beta", "beta", "", "uses: []")
+    <> prepare
+  check(
+    root,
+    "alpha/extension.gleam",
+    moved
+      <> "pub fn gamma() { extension.Extension(..beta(), plugins: alpha().plugins) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    moved
+      <> "pub fn gamma() { let extension.Extension(plugins:, ..) = alpha() extension.Extension(..beta(), plugins:) }",
+    1,
+  )
+  // Adding plugins to the directory's only extension keeps its reads its own.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\n"
+      <> build("bundle", "alpha", "extension.StartupPlugin(post)", "uses:")
+      <> "pub fn extension() { let bundled = bundle() extension.Extension(..bundled, plugins: [extension.StartupPlugin(post), ..bundled.plugins]) }\n"
+      <> startup,
+    0,
+  )
+  // The registry installs extensions as built: the update and the
+  // `.plugins` read are each a move.
+  check_at(
+    root,
+    "src/albedo/harness/extensions.gleam",
+    sdk
+      <> "import albedo/harness/extensions/alpha/extension as alpha\npub fn installed() { [extension.Extension(..alpha.beta(), plugins: alpha.alpha().plugins)] }",
+    2,
+  )
+
+  // Code another extension directory reaches runs under that extension's
+  // `uses`, so a read in it is a finding whatever this directory declares.
+  let feature =
+    sdk
+    <> "pub fn prepare(preparation: extension.Preparation) { preparation.editor_overlay() }\n"
+  let owner = #(
+    "src/albedo/harness/extensions/alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "import albedo/harness/extensions/alpha/catalogue\npub const uses = [capability.EditorOverlay]\n"
+      <> build(
+      "alpha",
+      "alpha",
+      "extension.OwnedManagedPlugin(catalogue.prepare)",
+      "uses:",
+    ),
+  )
+  let installer = #(
+    "src/albedo/harness/extensions/beta/extension.gleam",
+    sdk
+      <> "import albedo/harness/extensions/alpha/catalogue\n"
+      <> build(
+      "beta",
+      "beta",
+      "extension.OwnedManagedPlugin(catalogue.prepare)",
+      "uses: []",
+    ),
+  )
+  check_with(
+    root,
+    [owner],
+    "src/albedo/harness/extensions/alpha/catalogue.gleam",
+    feature,
+    0,
+  )
+  check_with(
+    root,
+    [owner, installer],
+    "src/albedo/harness/extensions/alpha/catalogue.gleam",
+    feature,
+    1,
+  )
+  // Through another module of the directory too.
+  check_with(
+    root,
+    [
+      owner,
+      installer,
+      #(
+        "src/albedo/harness/extensions/alpha/catalogue.gleam",
+        "import albedo/harness/extensions/alpha/overlay\npub fn prepare(preparation) { overlay.read(preparation) }",
+      ),
+    ],
+    "src/albedo/harness/extensions/alpha/overlay.gleam",
+    sdk
+      <> "pub fn read(preparation: extension.Preparation) { preparation.editor_overlay() }",
+    1,
+  )
+
+  // A bare `uses:` name bound locally is not the module's constant, so a
+  // local `caps` cannot pass for the constant that declares the read. Each
+  // case finds the argument, the undeclared read, and the unpassed constant.
+  let local =
+    sdk <> declare <> "pub const caps = [capability.EditorOverlay]\n" <> prepare
+  check(
+    root,
+    "alpha/extension.gleam",
+    local
+      <> "pub fn alpha() { let caps = [] extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], reads: [], uses: caps) }",
+    3,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    local
+      <> "pub fn alpha(caps) { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], reads: [], uses: caps) }",
+    3,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    local
+      <> "pub fn alpha() { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], reads: [], uses: caps) }",
+    0,
+  )
+
   // A record update keeps its record's `uses`.
   check(
     root,

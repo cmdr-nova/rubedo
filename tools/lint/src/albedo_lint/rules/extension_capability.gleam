@@ -11,10 +11,13 @@
 //// directory, so each of them must declare it (`albedo_lint/extension_uses`).
 //// The rule also flags a declared capability the extension never reads, a
 //// name that is not a capability, a capability constant no extension
-//// passes, a `uses:` argument it cannot read, and a record update that sets
-//// `uses`.
+//// passes, a `uses:` argument it cannot read, a record update that sets
+//// `uses`, a read in code another extension directory reaches, and a
+//// plugin move in the extension registry.
 
-import albedo_lint/extension_uses.{type Constructor, Constant, Only, Shared}
+import albedo_lint/extension_uses.{
+  type Constructor, Constant, Only, Outside, Shared,
+}
 import albedo_lint/index.{type Index}
 import glance
 import gleam/list
@@ -32,10 +35,18 @@ pub fn rule(index: Index) -> rule.Rule {
       index.paths_of(index, source)
       |> list.filter(string.starts_with(_, "src/"))
       |> list.flat_map(fn(path) {
-        case index.extension_of(path) {
-          Ok(directory) ->
+        case index.extension_of(path), path == index.registry {
+          Ok(directory), _ ->
             check(index, directory, extension_uses.module_path(path), module)
-          Error(Nil) -> []
+          Error(Nil), True ->
+            list.map(extension_uses.plugin_moves(module), fn(location) {
+              rule.error(
+                message: "the extension registry moves plugins between extension values",
+                details: "Install each extension as its constructor builds it; plugins moved to another Extension value run under that value's uses, which the capability lint cannot follow.",
+                location:,
+              )
+            })
+          Error(Nil), False -> []
         }
       })
       |> list.unique
@@ -79,12 +90,14 @@ fn reads(
     index.capabilities,
     own,
     index.external_of(index, path),
+    index.outside_of(index, path),
+    index.moved_in(index, directory),
   )
   |> list.filter_map(fn(entry) {
     let #(owner, read) = entry
     let runs = case owner {
       Only(id) -> list.filter(extensions, fn(found) { { found.0 }.id == id })
-      Shared -> extensions
+      Shared | Outside -> extensions
     }
     let missing =
       list.filter(runs, fn(found) {
@@ -97,6 +110,17 @@ fn reads(
       <> read.capability
       <> " to the `uses` constant those extensions pass; the host denies a capability an extension does not declare."
     case owner, runs, missing {
+      Outside, _, _ ->
+        Ok(rule.error(
+          message: field
+            <> " is the "
+            <> read.capability
+            <> " capability, in code another extension directory reaches from the "
+            <> directory
+            <> " directory",
+          details: "Code another extension reaches runs under that extension's uses, not this directory's. Pass what a public feature needs as a parameter instead of reading a host capability in it.",
+          location: read.location,
+        ))
       _, _, [] if runs != [] -> Error(Nil)
       Only(_), _, _ ->
         Ok(rule.error(

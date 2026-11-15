@@ -540,14 +540,18 @@ declare the capability. Keep a read only one extension needs in a function only
 its constructor reaches. The rule also flags a declared capability the extension
 never reads, a name that is not a capability, a capability constant no extension
 passes, a `uses:` argument other than `[]` or a reference to a capability
-constant in the directory, and a record update that sets `uses`. It reads field
-access on a variable whose type is a context and record patterns of a context. A
-variable's type comes from an annotation, an alias of a known variable, or the
-callback position of an anonymous function the SDK calls with a context, such as
-a `StartupPlugin` callback or a handler in a route list. Pass a context to a
-helper with an annotated parameter, and the helper's reads count. Every
-extension declares its capabilities, so the rule has no baseline. See
-[Gleam lint](gleam-lint.md#extension-capability-rule) for what it matches.
+constant in the directory, and a record update that sets `uses`. A directory
+that moves plugins between `Extension` values shares every read, and a read in
+code another extension directory reaches is a finding, because it runs under the
+installing extension's declaration. Give a public feature what it needs as a
+parameter instead. It reads field access on a variable whose type is a context
+and record patterns of a context. A variable's type comes from an annotation, an
+alias of a known variable, or the callback position of an anonymous function the
+SDK calls with a context, such as a `StartupPlugin` callback or a handler in a
+route list. Pass a context to a helper with an annotated parameter, and the
+helper's reads count. Every extension declares its capabilities, so the rule has
+no baseline. See [Gleam lint](gleam-lint.md#extension-capability-rule) for what
+it matches.
 
 Declare only what the extension reads. Do not declare a capability to reserve it
 for later.
