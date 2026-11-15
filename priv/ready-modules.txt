@@ -90,8 +90,8 @@ albedo@harness@sdk@settings_store
 albedo@harness@sdk@web_search
 albedo@shared
 albedo@startup
-albedo_account_migration
 albedo@daemon@active_output_store
+albedo@harness@account_migration
 albedo_capabilities
 albedo_clock
 albedo_code

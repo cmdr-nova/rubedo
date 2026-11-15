@@ -773,5 +773,7 @@ fn persistent_put(key: #(Atom, Atom), value: List(String)) -> Dynamic
 @external(erlang, "persistent_term", "get")
 fn persistent_get(key: #(Atom, Atom), default: List(String)) -> List(String)
 
-@external(erlang, "albedo_account_migration", "run")
+// account_migration imports this module, so it is reached by its compiled
+// name rather than imported.
+@external(erlang, "albedo@harness@account_migration", "run")
 fn run_account_migration(home: String) -> Result(Nil, String)
