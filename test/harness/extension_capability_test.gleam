@@ -189,7 +189,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       fn(_, _, _) { Error("no mail") },
       fn(_, _, _) { Ok(None) },
       fn(_, _) { Ok(None) },
-      command.Context(fn(_) { Ok(json.null()) }),
+      command.Context(fn(_) { Ok(json.null()) }, "s", option.None),
       fn(_) { Ok(session_control.RunningState(True)) },
       extension.unscoped(ledger),
     )
@@ -255,7 +255,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(_) { command.Context(fn(_) { Ok(json.null()) }) },
+    fn(_) { command.Context(fn(_) { Ok(json.null()) }, "s", option.None) },
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },
     extension.unscoped(ledger),
@@ -300,7 +300,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       fn(_, _, _) { Error("mail") },
       fn(_, _, _) { Ok(None) },
       fn(_, _) { Ok(None) },
-      command.Context(fn(_) { Ok(json.null()) }),
+      command.Context(fn(_) { Ok(json.null()) }, "s", option.None),
       fn(_) { Ok(session_control.RunningState(True)) },
       scope,
     )
@@ -805,7 +805,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       fn(_, _, _) { Error("no mail") },
       fn(_, _, _) { Ok(None) },
       fn(_, _) { Ok(None) },
-      command.Context(fn(_) { Ok(json.null()) }),
+      command.Context(fn(_) { Ok(json.null()) }, "s", option.None),
       fn(_) { Ok(session_control.RunningState(True)) },
       extension.unscoped(ledger),
     )

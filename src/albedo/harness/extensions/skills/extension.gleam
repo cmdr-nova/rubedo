@@ -13,6 +13,7 @@ import albedo/harness/extensions/skills/service
 import albedo/harness/extensions/skills/transfer
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/host
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
@@ -91,7 +92,10 @@ fn prepare(
     }),
   )
   let snapshot = catalog.only(discovered, names)
-  let loaded = fn(load) { record(handle, session, load) }
+  // Routes and commands record loads through the handle their context
+  // carries, not one they capture: the composition is copied into each
+  // process that holds it, and every closure copies what it captures. A
+  // captured handle cost about 16 KB per idle session (idle_session_beam).
   Ok(
     harness_extension.Managed(
       ..harness_extension.empty(),
@@ -99,15 +103,14 @@ fn prepare(
       instructions: instructions,
       python_modules: ["skills"],
       routes: [
-        #("skills", fn(_, method, args) {
+        #("skills", fn(context: host.Context, method, args) {
+          let loaded = fn(load) {
+            record(context.storage, context.session, load)
+          }
           rpc.handle(snapshot, loaded, method, args)
         }),
       ],
-      commands: list.map(catalog.commands(snapshot), skill_command(
-        snapshot,
-        loaded,
-        _,
-      )),
+      commands: list.map(catalog.commands(snapshot), skill_command(snapshot, _)),
     ),
   )
 }
@@ -120,6 +123,18 @@ fn record(handle: storage.Storage, session: String, load: catalog.Load) -> Nil {
   }
 }
 
+/// `record` through the handle the host put in a command's context. A
+/// context without one is not a command run the host scoped, and its load
+/// goes unnoted like any other that cannot be.
+fn noted(context: command.Context) -> fn(catalog.Load) -> Nil {
+  fn(load) {
+    case context.storage {
+      Some(handle) -> record(handle, context.session, load)
+      None -> Nil
+    }
+  }
+}
+
 const instructions =
   "Agent Skills are task guidelines and domain conventions, listed with their descriptions in <available_skills>. When one matches the task, read it before implementing: await skills.read(name, resource=\"SKILL.md\", offset=0, limit=16384) returns one bounded page as a record (page.content, page.next_offset, page.truncated; page[\"content\"] works too), and await commands.<method>() activates it, returning its instructions as data without submitting a turn. await skills.resources(name) returns a record whose .resources lists bundled resource names. Failures raise SkillsError. Reading or activating a skill never runs its scripts, imports its modules, fetches links, or grants tools; allowed-tools metadata is descriptive only. A user may run a skill's slash command, which submits the activation as one user turn."
 
@@ -127,7 +142,6 @@ const instructions =
 /// activation, and only the delivery differs.
 fn skill_command(
   snapshot: catalog.Catalog,
-  loaded: fn(catalog.Load) -> Nil,
   entry: catalog.Command,
 ) -> command.Command {
   // Only this skill, captured once per closure: the command is copied into
@@ -141,8 +155,11 @@ fn skill_command(
     True,
     True,
     False,
-    Some(fn(arguments) { activate(own, loaded, entry, arguments) }),
-    fn(_context, caller, args) {
+    Some(fn(context, arguments) {
+      activate(own, noted(context), entry, arguments)
+    }),
+    fn(context, caller, args) {
+      let loaded = noted(context)
       let arguments = dict.get(args, "arguments") |> result.unwrap("")
       case caller {
         command.UserCall -> {

@@ -48,12 +48,8 @@ pub fn extension() -> extension.Extension {
         storage.forget_session(db, ["schedules"], session)
       }),
       extension.SchedulePlugin(due),
-      extension.ManagedPlugin(fn(db, session, _) {
-        Ok(
-          extension.Managed(..extension.empty(), commands: [
-            command(db, session),
-          ]),
-        )
+      extension.ManagedPlugin(fn(_, _, _) {
+        Ok(extension.Managed(..extension.empty(), commands: [command()]))
       }),
     ],
     extension.storage_initialise(ledger.initialise),
@@ -86,7 +82,9 @@ fn due(db: storage.Storage, time: Int) -> Result(List(extension.Due), String) {
   })
 }
 
-fn command(db: storage.Storage, session: String) -> command.Command {
+/// The command reads its handle and session from the context the host runs
+/// it with, so the composition's copies of it carry no handle.
+fn command() -> command.Command {
   Command(
     "/schedule",
     "List or manage scheduled prompts in this session: add <in:seconds|every:seconds> <prompt>, heartbeat <every:seconds> <prompt>, edit <id> <in:seconds|every:seconds> <prompt>, delete <id>. Intervals are 60–31536000 seconds. Heartbeats skip busy sessions; recurring prompts queue behind a running turn.",
@@ -98,7 +96,12 @@ fn command(db: storage.Storage, session: String) -> command.Command {
     False,
     False,
     None,
-    fn(_, _, args) {
+    fn(context: command.Context, _, args) {
+      use db <- result.try(option.to_result(
+        context.storage,
+        "schedule storage is unavailable",
+      ))
+      let session = context.session
       let #(action, details) = page.args(args, "list")
       use value <- result.try(case action {
         "list" ->

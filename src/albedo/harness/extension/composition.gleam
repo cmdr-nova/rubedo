@@ -418,15 +418,19 @@ pub fn python_modules(composition: Composition) -> List(String) {
 
 /// Every session command, in registry order. One list feeds the CLI menu,
 /// the kernel bindings, and the aggregate command routes.
+/// Every session command, scoped like `tools`: each runs with its own
+/// extension's handle as its context's `storage`.
 pub fn commands(composition: Composition) -> List(command.Command) {
-  list.flat_map(contributions(composition), fn(item) { item.value.commands })
+  list.flat_map(scoped(composition), fn(value) { value.commands })
 }
 
 pub fn command_entries(
   composition: Composition,
 ) -> List(#(String, command.Command)) {
   list.flat_map(contributions(composition), fn(item) {
-    list.map(item.value.commands, fn(command) { #(item.extension, command) })
+    list.map(scope(composition, item).commands, fn(command) {
+      #(item.extension, command)
+    })
   })
 }
 

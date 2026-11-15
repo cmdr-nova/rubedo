@@ -737,7 +737,7 @@ fn expand_skill_mentions(
   case names {
     [] -> Ok(text)
     _ -> {
-      use #(commands, _) <- result.try(session.commands(worker))
+      use #(commands, context) <- result.try(session.commands(worker))
       let activators =
         list.filter_map(names, fn(name) {
           let wanted = skills.command_name(name)
@@ -747,7 +747,7 @@ fn expand_skill_mentions(
           option.to_result(item.skill_activation, Nil)
         })
       use activations <- result.try(
-        list.try_map(activators, fn(activate) { activate("") }),
+        list.try_map(activators, fn(activate) { activate(context, "") }),
       )
       Ok(skills.mention_prompt(text, activations))
     }
@@ -991,7 +991,7 @@ fn prepare_input(
         selected.preference_key,
         "skill has no identity",
       ))
-      use #(commands, _) <- result.try(session.commands(worker))
+      use #(commands, context) <- result.try(session.commands(worker))
       use command <- result.try(
         list.find(commands, fn(command) { command.name == "/" <> name })
         |> result.replace_error("skill is not loaded"),
@@ -1000,7 +1000,7 @@ fn prepare_input(
         command.skill_activation,
         "skill is not a turn input",
       ))
-      use activation <- result.try(activate(arguments))
+      use activation <- result.try(activate(context, arguments))
       Ok(
         turn.Submission(
           skills.activation_display(activation),

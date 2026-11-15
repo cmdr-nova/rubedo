@@ -376,6 +376,13 @@ tables. The host replaces it before an extension's callback runs:
   between processes, and a stored wrapper copied its handle once per closure,
   about 18 KB per idle session. `composition.definitions` reads tool definitions
   without wrapping, and `composition.tool` wraps only the tool a call names.
+- `composition.commands` and `composition.command_entries` wrap each command's
+  `run` and `skill_activation` the same way. The command's `command.Context`
+  carries its extension's handle, bound to `command.Context.session`, as
+  `storage`. Every other `command.Context`, such as
+  `host.Context.session_state`, carries `None`. Read the handle there instead of
+  capturing one in a command: a captured handle is copied with every copy of the
+  composition (skills' load recorder cost about 16 KB per idle session).
 - `extension.service` scopes the `Daemon` its handler receives.
 - `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
   the `ModelContext` for the provider they ask.

@@ -953,9 +953,9 @@ pub fn unscoped(ledger: store.Store) -> storage.Storage {
   storage.host(ledger)
 }
 
-/// A contribution of `extension` whose tools and routes see its storage
-/// handle, bound to their context's session, as their context's
-/// `storage`, and whose routes see the
+/// A contribution of `extension` whose tools, routes, commands, and skill
+/// activations see its storage handle, bound to their context's session, as
+/// their context's `storage`, and whose routes see the
 /// capabilities it does not declare denied (`gate_host`). The composition
 /// applies it to each extension's contributions, so one shared host context
 /// reaches each route with its own extension's handle and capabilities.
@@ -987,6 +987,23 @@ pub fn scoped(
         let context = gate_host(host.Context(..context, storage:), extension)
         handle(context, method, arguments)
       })
+    }),
+    commands: list.map(value.commands, fn(item) {
+      let own = fn(context: command.Context) {
+        command.Context(
+          ..context,
+          storage: Some(storage.bind(scope, context.session)),
+        )
+      }
+      command.Command(
+        ..item,
+        run: fn(context, caller, arguments) {
+          item.run(own(context), caller, arguments)
+        },
+        skill_activation: option.map(item.skill_activation, fn(activate) {
+          fn(context, arguments) { activate(own(context), arguments) }
+        }),
+      )
     }),
   )
 }
@@ -1117,7 +1134,13 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         capability.SessionState,
         daemon.session_state,
       )
-      fn(_) { command.Context(state: fn(_) { Error(refusal()) }) }
+      fn(session) {
+        command.Context(
+          state: fn(_) { Error(refusal()) },
+          session:,
+          storage: None,
+        )
+      }
     },
     control: gated_control(extension, daemon.control),
     intake_port: gated_port(extension, daemon.intake_port),
@@ -1200,7 +1223,7 @@ fn gated_state(
   state: command.Context,
 ) -> command.Context {
   use refusal <- gate(extension, capability.SessionState, state)
-  command.Context(state: fn(_) { Error(refusal()) })
+  command.Context(..state, state: fn(_) { Error(refusal()) })
 }
 
 fn gated_control(

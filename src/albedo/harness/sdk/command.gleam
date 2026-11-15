@@ -10,6 +10,7 @@
 import albedo/harness/kernel
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/queue
+import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog as skills_catalog
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -114,7 +115,18 @@ pub type StateOp {
 /// `extension.Daemon.session_state`). The SDK cannot discover a session's
 /// state callback, so use the context the host supplies.
 pub type Context {
-  Context(state: fn(StateOp) -> Result(json.Json, String))
+  Context(
+    state: fn(StateOp) -> Result(json.Json, String),
+    /// The session `state` serves.
+    session: String,
+    /// The storage handle of the extension whose command runs, bound to
+    /// `session`. The host sets it when it runs a command or skill
+    /// activation (`extension.scoped`); every other context carries `None`.
+    /// A command reads its handle here rather than capturing one: the
+    /// command is copied into each process that holds the composition, and
+    /// each copy of a closure copies what it captures.
+    storage: Option(storage.Storage),
+  )
 }
 
 pub type Command {
@@ -134,7 +146,7 @@ pub type Command {
     /// Activates a selected skill for the user with trimmed arguments and
     /// records its load, without running a command or submitting a turn.
     skill_activation: Option(
-      fn(String) -> Result(skills_catalog.Activation, String),
+      fn(Context, String) -> Result(skills_catalog.Activation, String),
     ),
     run: fn(Context, Caller, Dict(String, String)) -> Result(Outcome, String),
   )
@@ -346,7 +358,7 @@ pub fn prepare_input(
   })
   use arguments <- result.try(check_arguments(selected, supplied))
   let read_only =
-    Context(fn(operation) {
+    Context(..context, state: fn(operation) {
       case operation {
         ModelGet
         | EffortGet
