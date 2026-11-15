@@ -8,7 +8,7 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode
@@ -155,14 +155,14 @@ pub fn reaction_letter_id(bot: String, event: String) -> String {
 
 /// Applies the reaction ingest rules without advancing a message cursor.
 pub fn ingest_reaction(
-  db: store.Store,
+  db: storage.Storage,
   inbox: input.Inbox,
   bot: String,
   self_id: Option(String),
   reaction: Reaction,
 ) -> Result(Bool, String) {
-  store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
+  storage.query(db, fn(connection) {
+    storage.transaction(connection, fn() {
       use recipient <- result.try(recipient(connection, bot))
       case recipient {
         None -> Ok(False)
@@ -281,7 +281,7 @@ fn reaction_allowed(
       case authored_by_bot {
         True -> Ok(True)
         False ->
-          store.rows(
+          storage.rows(
             connection,
             "SELECT 1 FROM mail WHERE id=? AND delivered_at IS NOT NULL",
             [sqlight.text(letter_id(bot, reaction.message_id))],
@@ -297,14 +297,14 @@ fn reaction_allowed(
 /// answers the letter it stored, for the caller to deliver after commit.
 /// `self_id` is the bot user from READY when the live process knows it.
 pub fn ingest(
-  db: store.Store,
+  db: storage.Storage,
   inbox: input.Inbox,
   bot: String,
   self_id: Option(String),
   message: Message,
 ) -> Result(Bool, String) {
-  store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
+  storage.query(db, fn(connection) {
+    storage.transaction(connection, fn() {
       use found <- result.try(recipient(connection, bot))
       case found {
         None -> Ok(False)
@@ -325,7 +325,7 @@ fn recipient(
   connection: sqlight.Connection,
   bot: String,
 ) -> Result(Option(#(String, String, Option(String))), String) {
-  store.rows(
+  storage.rows(
     connection,
     "SELECT session,owner_id,user_id FROM discord_bots WHERE id=?",
     [sqlight.text(bot)],
@@ -395,7 +395,7 @@ fn known_channel(
   bot: String,
   channel: String,
 ) -> Result(Bool, String) {
-  store.rows(
+  storage.rows(
     connection,
     "SELECT 1 FROM discord_cursors WHERE bot=? AND channel_id=?",
     [sqlight.text(bot), sqlight.text(channel)],
@@ -504,7 +504,7 @@ fn store_event_letter(
 ) -> Result(Bool, String) {
   // A letter the daemon this session moved from delivered after its export
   // counts as delivered here too (`transfers.record_occurrences`).
-  use existing <- result.try(store.rows(
+  use existing <- result.try(storage.rows(
     connection,
     "SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE kind='letter' AND origin='' AND key=?1",
     [sqlight.text(id)],

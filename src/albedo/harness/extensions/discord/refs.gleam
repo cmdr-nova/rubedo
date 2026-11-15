@@ -4,7 +4,7 @@
 //// `react("c3", 413, "👍")` instead of handling 19-digit ids. Both are kept
 //// per bot, so they mean the same after a restart.
 
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/int
@@ -73,7 +73,7 @@ pub fn channel(
   name: Option(String),
   guild: Option(String),
 ) -> Result(Channel, String) {
-  store.one(
+  storage.one(
     connection,
     "INSERT INTO discord_channel_refs(bot,channel_id,ref,guild_name,channel_name) VALUES(?,?,(SELECT coalesce(max(ref),0)+1 FROM discord_channel_refs WHERE bot=?),?,?) ON CONFLICT(bot,channel_id) DO UPDATE SET guild_name=coalesce(excluded.guild_name,guild_name),channel_name=coalesce(excluded.channel_name,channel_name) RETURNING ref,channel_name,guild_name",
     [
@@ -104,7 +104,7 @@ pub fn message(
   author: Option(String),
   excerpt: Option(String),
 ) -> Result(Message, String) {
-  store.one(
+  storage.one(
     connection,
     "INSERT INTO discord_message_refs(bot,channel_id,number,message_id,author_id,author_name,excerpt) VALUES(?,?,(SELECT coalesce(max(number),0)+1 FROM discord_message_refs WHERE bot=? AND channel_id=?),?,?,?,?) ON CONFLICT(bot,channel_id,message_id) DO UPDATE SET author_id=coalesce(excluded.author_id,author_id),author_name=coalesce(excluded.author_name,author_name),excerpt=coalesce(excluded.excerpt,excerpt) RETURNING number,author_id,author_name,excerpt",
     [
@@ -169,7 +169,7 @@ fn channels(
   arguments: List(sqlight.Value),
   bot: String,
 ) -> Result(List(#(String, String)), String) {
-  store.rows(
+  storage.rows(
     connection,
     "SELECT channel_id,ref,channel_name,guild_name FROM discord_channel_refs WHERE bot=?"
       <> clause
@@ -216,7 +216,7 @@ pub fn resolve_message(
   case snowflake(text), int.parse(without_hash(text)) {
     True, _ -> Ok(Some(text))
     False, Ok(number) ->
-      store.rows(
+      storage.rows(
         connection,
         "SELECT message_id FROM discord_message_refs WHERE bot=? AND channel_id=? AND number=?",
         [sqlight.text(bot), sqlight.text(channel), sqlight.int(number)],

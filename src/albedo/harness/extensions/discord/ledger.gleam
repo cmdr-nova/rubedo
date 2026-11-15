@@ -9,7 +9,7 @@ import albedo/clock
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -20,6 +20,18 @@ import gleam/order
 import gleam/result
 import gleam/string
 import sqlight
+
+/// The tables this extension keeps its bots, channels, people, requests,
+/// cursors, and refs in.
+pub const tables = [
+  "discord_bots", "discord_channels", "discord_allowed", "discord_requests",
+  "discord_cursors", "discord_channel_refs", "discord_message_refs",
+]
+
+/// The core tables its SQL reads: a bot's session and whether it is
+/// importing, a message's letter, and the letters a moved session already
+/// took on the source.
+pub const reads = ["sessions", "mail", "transfer_occurrences"]
 
 pub type Bot {
   Bot(
@@ -142,9 +154,12 @@ CREATE TABLE IF NOT EXISTS discord_cursors (
 const request_limit = 50
 
 /// Creates the Discord tables, after the inbox they refer to.
-pub fn initialise(db: store.Store, inbox: input.Inbox) -> Result(Nil, String) {
-  use _ <- result.try(inbox.initialise(db))
-  store.query(db, store.exec(_, schema <> refs.schema))
+pub fn initialise(
+  db: storage.Storage,
+  inbox: input.Inbox,
+) -> Result(Nil, String) {
+  use _ <- result.try(inbox.initialise(storage.ledger(db)))
+  storage.query(db, storage.exec(_, schema <> refs.schema))
 }
 
 /// Session deletion cascades through the foreign keys; this covers a store
@@ -153,7 +168,7 @@ pub fn forget(
   connection: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  store.forget_session(connection, ["discord_bots"], session)
+  storage.forget_session(connection, ["discord_bots"], session)
 }
 
 const columns =
@@ -193,7 +208,7 @@ fn query(
   args: List(sqlight.Value),
   decoder: decode.Decoder(a),
 ) -> Result(List(a), Error) {
-  store.rows(connection, sql, args, decoder) |> result.map_error(Storage)
+  storage.rows(connection, sql, args, decoder) |> result.map_error(Storage)
 }
 
 fn run(
@@ -201,7 +216,7 @@ fn run(
   sql: String,
   args: List(sqlight.Value),
 ) -> Result(Nil, Error) {
-  store.run(connection, sql, args) |> result.map_error(Storage)
+  storage.run(connection, sql, args) |> result.map_error(Storage)
 }
 
 fn count(
@@ -229,8 +244,8 @@ fn overview_decoder() -> decode.Decoder(Overview) {
 }
 
 /// Every session's bots, for the human's Discord page.
-pub fn list_all(db: store.Store) -> Result(List(Overview), Error) {
-  store.snapshot(db, query(
+pub fn list_all(db: storage.Storage) -> Result(List(Overview), Error) {
+  storage.snapshot(db, query(
     _,
     "SELECT "
       <> columns
@@ -241,8 +256,8 @@ pub fn list_all(db: store.Store) -> Result(List(Overview), Error) {
   ))
 }
 
-pub fn overview(db: store.Store, id: String) -> Result(Overview, Error) {
-  store.snapshot(db, query(
+pub fn overview(db: storage.Storage, id: String) -> Result(Overview, Error) {
+  storage.snapshot(db, query(
     _,
     "SELECT "
       <> columns
@@ -254,8 +269,8 @@ pub fn overview(db: store.Store, id: String) -> Result(Overview, Error) {
   |> result.try(first)
 }
 
-pub fn find(db: store.Store, id: String) -> Result(Bot, Error) {
-  store.snapshot(db, find_on(_, id))
+pub fn find(db: storage.Storage, id: String) -> Result(Bot, Error) {
+  storage.snapshot(db, find_on(_, id))
 }
 
 fn find_on(connection: sqlight.Connection, id: String) -> Result(Bot, Error) {
@@ -269,8 +284,8 @@ fn find_on(connection: sqlight.Connection, id: String) -> Result(Bot, Error) {
 }
 
 /// The bot a session acts through.
-pub fn for_session(db: store.Store, session: String) -> Result(Bot, Error) {
-  store.snapshot(db, query(
+pub fn for_session(db: storage.Storage, session: String) -> Result(Bot, Error) {
+  storage.snapshot(db, query(
     _,
     "SELECT " <> columns <> " FROM discord_bots b WHERE b.session=?",
     [sqlight.text(session)],
@@ -282,11 +297,11 @@ pub fn for_session(db: store.Store, session: String) -> Result(Bot, Error) {
 /// The enabled bots of `sessions`, each with the names of the channels it
 /// sees.
 pub fn armed(
-  db: store.Store,
+  db: storage.Storage,
   sessions: List(String),
 ) -> Result(List(#(Bot, List(String))), String) {
-  store.snapshot(db, fn(connection) {
-    use bots <- result.try(store.rows(
+  storage.snapshot(db, fn(connection) {
+    use bots <- result.try(storage.rows(
       connection,
       "SELECT "
         <> columns
@@ -295,7 +310,7 @@ pub fn armed(
       bot_decoder(),
     ))
     list.try_map(bots, fn(bot) {
-      store.rows(
+      storage.rows(
         connection,
         "SELECT coalesce(channel_name,channel_id) FROM discord_channels WHERE bot=? ORDER BY 1",
         [sqlight.text(bot.id)],
@@ -309,10 +324,10 @@ pub fn armed(
 /// Turns a session's bot off on this daemon, for a session that moved; its
 /// name when it was still on.
 pub fn retire(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
-  store.query(db, store.rows(
+  storage.query(db, storage.rows(
     _,
     "UPDATE discord_bots SET enabled=0,revision=revision+1 WHERE session=? AND enabled=1 RETURNING name",
     [sqlight.text(session)],
@@ -322,10 +337,10 @@ pub fn retire(
 }
 
 /// Bots the manager keeps connected; a session still being imported has none.
-pub fn runnable(db: store.Store) -> Result(List(Runnable), Error) {
+pub fn runnable(db: storage.Storage) -> Result(List(Runnable), Error) {
   let sql =
     "SELECT id,token,enabled FROM discord_bots WHERE session NOT IN (SELECT id FROM sessions WHERE stage='importing')"
-  store.read(db, sql, [], {
+  storage.read(db, sql, [], {
     use id <- decode.field(0, decode.string)
     use token <- decode.field(1, decode.string)
     use enabled <- decode.field(2, decode.int)
@@ -335,7 +350,7 @@ pub fn runnable(db: store.Store) -> Result(List(Runnable), Error) {
 }
 
 pub fn create(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   name: String,
   token: String,
@@ -344,7 +359,7 @@ pub fn create(
   use _ <- result.try(validate_name(name))
   use _ <- result.try(validate_token(token))
   use _ <- result.try(validate_owner(owner_id))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use sessions <- result.try(
       count(connection, "SELECT count(*) FROM sessions WHERE id=?", [
         sqlight.text(session),
@@ -383,7 +398,7 @@ pub fn create(
 /// One revision guards the whole edit. A new token is a new bot user, so
 /// what READY recorded for the old one is cleared.
 pub fn patch(
-  db: store.Store,
+  db: storage.Storage,
   id: String,
   revision: Int,
   patch: Patch,
@@ -391,7 +406,7 @@ pub fn patch(
   use _ <- result.try(check(patch.name, validate_name))
   use _ <- result.try(check(patch.token, validate_token))
   use _ <- result.try(check(patch.owner_id, validate_owner))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use current <- result.try(find_on(connection, id))
     use _ <- result.try(case current.revision == revision {
       True -> Ok(Nil)
@@ -432,11 +447,11 @@ fn check(
 }
 
 pub fn delete(
-  db: store.Store,
+  db: storage.Storage,
   id: String,
   revision: Int,
 ) -> Result(Bot, Error) {
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use current <- result.try(find_on(connection, id))
     use _ <- result.try(case current.revision == revision {
       True -> Ok(Nil)
@@ -449,13 +464,13 @@ pub fn delete(
 
 /// What READY said the bot is.
 pub fn record_identity(
-  db: store.Store,
+  db: storage.Storage,
   id: String,
   user_id: String,
   username: String,
   application_id: Option(String),
 ) -> Result(Nil, Error) {
-  store.query(
+  storage.query(
     db,
     run(
       _,
@@ -490,8 +505,11 @@ fn channel_decoder() -> decode.Decoder(Channel) {
 const channel_columns =
   "channel_id,guild_id,guild_name,channel_name,delivery,mentions_only"
 
-pub fn channels(db: store.Store, bot: String) -> Result(List(Channel), Error) {
-  store.snapshot(db, query(
+pub fn channels(
+  db: storage.Storage,
+  bot: String,
+) -> Result(List(Channel), Error) {
+  storage.snapshot(db, query(
     _,
     "SELECT "
       <> channel_columns
@@ -509,7 +527,7 @@ pub fn channel_config(
   channel: String,
   parent: Option(String),
 ) -> Result(Option(Channel), String) {
-  store.rows(
+  storage.rows(
     connection,
     "SELECT "
       <> channel_columns
@@ -527,7 +545,7 @@ pub fn channel_config(
 
 /// "off" removes the row: no row means the bot does not see the channel.
 pub fn set_channel(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
   channel: Channel,
 ) -> Result(Nil, Error) {
@@ -536,7 +554,7 @@ pub fn set_channel(
     _ -> Error(Invalid("delivery must be off, turn or tool"))
   })
   use _ <- result.try(validate_snowflake(channel.channel_id, "channel id"))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use _ <- result.try(find_on(connection, bot))
     case channel.delivery {
       "off" ->
@@ -563,8 +581,11 @@ pub fn set_channel(
   })
 }
 
-pub fn allowed(db: store.Store, bot: String) -> Result(List(Allowed), Error) {
-  store.snapshot(
+pub fn allowed(
+  db: storage.Storage,
+  bot: String,
+) -> Result(List(Allowed), Error) {
+  storage.snapshot(
     db,
     query(
       _,
@@ -581,8 +602,11 @@ pub fn allowed(db: store.Store, bot: String) -> Result(List(Allowed), Error) {
 }
 
 /// Newest first.
-pub fn requests(db: store.Store, bot: String) -> Result(List(Request), Error) {
-  store.snapshot(
+pub fn requests(
+  db: storage.Storage,
+  bot: String,
+) -> Result(List(Request), Error) {
+  storage.snapshot(
     db,
     query(
       _,
@@ -603,13 +627,13 @@ pub fn requests(db: store.Store, bot: String) -> Result(List(Request), Error) {
 /// Adds or renames an allowed person and drops their pending request. A
 /// rename keeps when they were first added.
 pub fn allow(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
   user_id: String,
   name: Option(String),
 ) -> Result(Allowed, Error) {
   use _ <- result.try(validate_snowflake(user_id, "user id"))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use _ <- result.try(find_on(connection, bot))
     use _ <- result.try(
       run(
@@ -647,12 +671,12 @@ pub fn allow(
 /// Removes an allowed person (`table` "discord_allowed") or dismisses a
 /// request (`table` "discord_requests"); NotFound when there was none.
 fn remove(
-  db: store.Store,
+  db: storage.Storage,
   table: String,
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use _ <- result.try(find_on(connection, bot))
     query(
       connection,
@@ -666,7 +690,7 @@ fn remove(
 }
 
 pub fn disallow(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
@@ -674,7 +698,7 @@ pub fn disallow(
 }
 
 pub fn dismiss(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
@@ -691,7 +715,7 @@ pub fn whitelisted(
   case user_id == owner_id {
     True -> Ok(True)
     False ->
-      store.rows(
+      storage.rows(
         connection,
         "SELECT 1 FROM discord_allowed WHERE bot=? AND user_id=?",
         [sqlight.text(bot), sqlight.text(user_id)],
@@ -702,11 +726,11 @@ pub fn whitelisted(
 }
 
 pub fn may_dm(
-  db: store.Store,
+  db: storage.Storage,
   bot: Bot,
   user_id: String,
 ) -> Result(Bool, Error) {
-  store.snapshot(db, whitelisted(_, bot.id, bot.owner_id, user_id))
+  storage.snapshot(db, whitelisted(_, bot.id, bot.owner_id, user_id))
   |> result.map_error(Storage)
 }
 
@@ -720,7 +744,7 @@ pub fn refuse(
   content: String,
 ) -> Result(Nil, String) {
   use _ <- result.try(
-    store.run(
+    storage.run(
       connection,
       "INSERT INTO discord_requests(bot,user_id,username,preview,last_at,count) VALUES(?,?,?,?,?,1) ON CONFLICT(bot,user_id) DO UPDATE SET username=excluded.username,preview=excluded.preview,last_at=excluded.last_at,count=count+1",
       [
@@ -732,7 +756,7 @@ pub fn refuse(
       ],
     ),
   )
-  store.run(
+  storage.run(
     connection,
     "DELETE FROM discord_requests WHERE bot=? AND user_id NOT IN (SELECT user_id FROM discord_requests WHERE bot=? ORDER BY last_at DESC,user_id LIMIT ?)",
     [sqlight.text(bot), sqlight.text(bot), sqlight.int(request_limit)],
@@ -746,7 +770,7 @@ pub fn advance(
   channel: String,
   message: String,
 ) -> Result(Nil, String) {
-  use current <- result.try(store.rows(
+  use current <- result.try(storage.rows(
     connection,
     "SELECT last_seen FROM discord_cursors WHERE bot=? AND channel_id=?",
     [sqlight.text(bot), sqlight.text(channel)],
@@ -756,7 +780,7 @@ pub fn advance(
     [seen, ..] ->
       case newer(message, seen) {
         True ->
-          store.run(
+          storage.run(
             connection,
             "UPDATE discord_cursors SET last_seen=? WHERE bot=? AND channel_id=?",
             [sqlight.text(message), sqlight.text(bot), sqlight.text(channel)],
@@ -764,7 +788,7 @@ pub fn advance(
         False -> Ok(Nil)
       }
     [] ->
-      store.run(
+      storage.run(
         connection,
         "INSERT INTO discord_cursors(bot,channel_id,last_seen) VALUES(?,?,?)",
         [sqlight.text(bot), sqlight.text(channel), sqlight.text(message)],
@@ -773,12 +797,12 @@ pub fn advance(
 }
 
 pub fn note_sent(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
   channel: String,
   message: String,
 ) -> Result(Nil, Error) {
-  store.query(db, advance(_, bot, channel, message))
+  storage.query(db, advance(_, bot, channel, message))
   |> result.map_error(Storage)
 }
 
@@ -791,10 +815,10 @@ pub fn newer(candidate: String, than: String) -> Bool {
 }
 
 pub fn cursors(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
 ) -> Result(List(#(String, String)), Error) {
-  store.snapshot(
+  storage.snapshot(
     db,
     query(
       _,
@@ -812,11 +836,11 @@ pub fn cursors(
 /// Channels the session may act in: configured ones, and channels a message
 /// was delivered or sent in (threads under them, whitelisted DMs).
 pub fn visible(
-  db: store.Store,
+  db: storage.Storage,
   bot: String,
   channel: String,
 ) -> Result(Bool, Error) {
-  store.snapshot(
+  storage.snapshot(
     db,
     count(
       _,

@@ -7,33 +7,8 @@
 //// `albedo-lint --storage-baseline --project . > tools/lint/src/albedo_lint/storage_baseline.gleam`.
 
 /// Extension modules that import `albedo/harness/sdk/store`.
-pub const raw_store_imports: List(String) = [
-  "src/albedo/harness/extensions/discord/extension.gleam",
-  "src/albedo/harness/extensions/discord/ingest.gleam",
-  "src/albedo/harness/extensions/discord/ledger.gleam",
-  "src/albedo/harness/extensions/discord/manager.gleam",
-  "src/albedo/harness/extensions/discord/refs.gleam",
-  "src/albedo/harness/extensions/discord/rpc.gleam",
-  "src/albedo/harness/extensions/discord/service.gleam",
-  "src/albedo/harness/extensions/discord/transfer.gleam",
-]
+pub const raw_store_imports: List(String) = []
 
 /// `#(module path, table)`: tables a module's SQL names that its
 /// extension does not declare.
-pub const undeclared_tables: List(#(String, String)) = [
-  #("src/albedo/harness/extensions/discord/ingest.gleam", "discord_bots"),
-  #("src/albedo/harness/extensions/discord/ingest.gleam", "discord_cursors"),
-  #("src/albedo/harness/extensions/discord/ingest.gleam", "mail"),
-  #(
-    "src/albedo/harness/extensions/discord/ingest.gleam",
-    "transfer_occurrences",
-  ),
-  #("src/albedo/harness/extensions/discord/ledger.gleam", "discord_allowed"),
-  #("src/albedo/harness/extensions/discord/ledger.gleam", "discord_bots"),
-  #("src/albedo/harness/extensions/discord/ledger.gleam", "discord_channels"),
-  #("src/albedo/harness/extensions/discord/ledger.gleam", "discord_cursors"),
-  #("src/albedo/harness/extensions/discord/ledger.gleam", "discord_requests"),
-  #("src/albedo/harness/extensions/discord/ledger.gleam", "sessions"),
-  #("src/albedo/harness/extensions/discord/refs.gleam", "discord_channel_refs"),
-  #("src/albedo/harness/extensions/discord/refs.gleam", "discord_message_refs"),
-]
+pub const undeclared_tables: List(#(String, String)) = []

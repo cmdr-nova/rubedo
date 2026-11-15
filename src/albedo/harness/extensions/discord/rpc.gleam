@@ -10,7 +10,7 @@ import albedo/harness/extensions/discord/refs
 import albedo/harness/extensions/discord/service
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -27,7 +27,7 @@ type Error {
 
 pub fn handle(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   method: String,
   args: dynamic.Dynamic,
@@ -80,7 +80,7 @@ fn optional_text(
 
 fn dispatch(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   method: String,
   args: dynamic.Dynamic,
@@ -235,13 +235,13 @@ fn dispatch(
 /// The snowflake of the channel `written` names, once the session may act
 /// in it.
 fn visible_channel(
-  db: store.Store,
+  db: storage.Storage,
   bot: ledger.Bot,
   written: String,
 ) -> Result(String, Error) {
   use _ <- result.try(numbered(db, bot))
   use resolved <- result.try(
-    store.query(db, refs.resolve_channel(_, bot.id, written)) |> stored_text,
+    storage.query(db, refs.resolve_channel(_, bot.id, written)) |> stored_text,
   )
   use channel <- result.try(case resolved {
     refs.Found(channel) -> Ok(channel)
@@ -277,11 +277,11 @@ fn visible_channel(
 /// The configured channels with their handles, which numbers any that are
 /// not numbered yet.
 fn numbered(
-  db: store.Store,
+  db: storage.Storage,
   bot: ledger.Bot,
 ) -> Result(List(#(ledger.Channel, refs.Channel)), Error) {
   use rows <- result.try(stored(ledger.channels(db, bot.id)))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     list.try_map(rows, fn(row) {
       refs.channel(
         connection,
@@ -299,13 +299,13 @@ fn numbered(
 /// The snowflake of message `written` in `channel`: a message number, or a
 /// snowflake itself.
 fn message_id(
-  db: store.Store,
+  db: storage.Storage,
   bot: ledger.Bot,
   channel: String,
   written: String,
 ) -> Result(String, Error) {
   use found <- result.try(
-    store.query(db, refs.resolve_message(_, bot.id, channel, written))
+    storage.query(db, refs.resolve_message(_, bot.id, channel, written))
     |> stored_text,
   )
   case found {
@@ -321,7 +321,7 @@ fn message_id(
 }
 
 fn optional_message(
-  db: store.Store,
+  db: storage.Storage,
   bot: ledger.Bot,
   channel: String,
   written: Option(String),
@@ -361,7 +361,7 @@ const unexpected = "the bot process answered unexpectedly"
 /// Recent messages, oldest first, each with its number in the channel.
 fn history(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   bot: ledger.Bot,
   request: List(#(String, json.Json)),
 ) -> Result(json.Json, Error) {
@@ -370,8 +370,8 @@ fn history(
     decode.run(answer, decode.list(ingest.decoder()))
     |> result.replace_error(Refused("discord", unexpected)),
   )
-  store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
+  storage.query(db, fn(connection) {
+    storage.transaction(connection, fn() {
       list.try_map(messages, history_row(connection, bot.id, _))
     })
   })
@@ -437,7 +437,7 @@ fn history_row(
 /// a later reaction to the message quotes.
 fn sent(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   bot: ledger.Bot,
   request: List(#(String, json.Json)),
   content: String,
@@ -456,8 +456,8 @@ fn sent(
     Error(_) -> Ok(Nil)
   })
   use #(handle, numbers) <- result.try(
-    store.query(db, fn(connection) {
-      store.transaction(connection, fn() {
+    storage.query(db, fn(connection) {
+      storage.transaction(connection, fn() {
         use handle <- result.try(
           refs.channel(connection, bot.id, channel, None, None)
           |> result.map(fn(channel) { channel.ref }),

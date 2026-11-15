@@ -16,7 +16,7 @@ import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
 import albedo/harness/sdk/input
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -77,7 +77,7 @@ type Live {
 
 type State {
   State(
-    db: store.Store,
+    db: storage.Storage,
     /// Where ingested messages and reactions are posted.
     inbox: input.Inbox,
     /// Announces committed bot changes to clients.
@@ -113,7 +113,7 @@ pub fn pid(manager: Manager) -> Result(Pid, Nil) {
 /// after a crash.
 pub fn start(
   manager: Manager,
-  db: store.Store,
+  db: storage.Storage,
   inbox: input.Inbox,
   invalidate: Invalidate,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
@@ -254,8 +254,8 @@ pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
 
 /// Whether the discord extension is enabled for sessions without their own
 /// choice, which is what mounts its service.
-fn globally_enabled(db: store.Store) -> Result(Bool, String) {
-  use overrides <- result.map(selection.overrides(db, ""))
+fn globally_enabled(db: storage.Storage) -> Result(Bool, String) {
+  use overrides <- result.map(selection.overrides(storage.ledger(db), ""))
   case list.key_find(overrides, "discord") {
     Ok(enabled) -> enabled
     Error(_) -> list.contains(selection.resolved_defaults([], []), "discord")
@@ -530,7 +530,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
 }
 
 /// READY or RESUMED: record who the bot is, then ask for what it missed.
-fn online(db: store.Store, bot: String, live: Live, status: Status) -> Nil {
+fn online(db: storage.Storage, bot: String, live: Live, status: Status) -> Nil {
   case status.user {
     Some(user) -> {
       let _ =
@@ -554,7 +554,7 @@ fn online(db: store.Store, bot: String, live: Live, status: Status) -> Nil {
   }
 }
 
-fn catch_up(db: store.Store, bot: String, helper: port.Bot) -> Nil {
+fn catch_up(db: storage.Storage, bot: String, helper: port.Bot) -> Nil {
   case ledger.cursors(db, bot) {
     Ok([_, ..] as cursors) -> {
       let request = [

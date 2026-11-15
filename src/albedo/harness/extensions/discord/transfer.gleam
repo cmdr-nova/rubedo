@@ -5,7 +5,6 @@ import albedo/harness/extensions/discord/ledger as discord
 import albedo/harness/extensions/discord/manager
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -33,8 +32,8 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
       [],
     ),
     bindings:,
-    disarm: fn(db, binding) { disarm(gateway, storage.ledger(db), binding) },
-    refuse: fn(db, arrival) { refuse(gateway, storage.ledger(db), arrival) },
+    disarm: fn(db, binding) { disarm(gateway, db, binding) },
+    refuse: fn(db, arrival) { refuse(gateway, db, arrival) },
   )
 }
 
@@ -42,7 +41,7 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
 fn bindings(
   context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
-  use found <- result.try(discord.armed(context.ledger, context.sessions))
+  use found <- result.try(discord.armed(context.storage, context.sessions))
   Ok(
     list.map(found, fn(found) {
       let #(bot, channels) = found
@@ -67,7 +66,7 @@ fn bindings(
 /// Turns the session's bot off here and stops it.
 fn disarm(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   binding: transfer.Binding,
 ) -> Result(Nil, String) {
   retire(gateway, db, binding.session) |> result.replace(Nil)
@@ -77,7 +76,7 @@ fn disarm(
 /// the first time.
 fn refuse(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
   case arrival.kind == mail_value.kind_name(mail_value.Event) {
@@ -92,7 +91,7 @@ fn refuse(
 
 fn retire(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
   use retired <- result.try(discord.retire(db, session))

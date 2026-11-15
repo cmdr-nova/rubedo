@@ -6,7 +6,7 @@ import albedo/harness/extensions/discord/service
 import albedo/harness/extensions/discord/transfer
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
@@ -21,9 +21,9 @@ pub fn extension() -> extension.Extension {
       extension.StartupPlugin(start_manager),
       extension.CleanPlugin(ledger.forget),
     ],
-    fn(setup: extension.Setup) { ledger.initialise(setup.ledger, setup.inbox) },
-    tables: [],
-    reads: [],
+    fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
+    tables: ledger.tables,
+    reads: ledger.reads,
   )
 }
 
@@ -42,7 +42,7 @@ fn plugins(gateway: manager.Manager) -> List(extension.Started) {
       python_modules: ["discord"],
       routes: [
         #("discord", fn(context: host.Context, method, args) {
-          rpc.handle(gateway, context.store, context.session, method, args)
+          rpc.handle(gateway, context.storage, context.session, method, args)
         }),
       ],
     ),
@@ -57,11 +57,11 @@ const instructions =
 fn start_manager(
   host: extension.Startup,
 ) -> Result(List(extension.Started), String) {
-  let db = host.ledger
+  let db = host.storage
   let gateway = manager.new()
   use _ <- result.map(
     owner.start(
-      store.owner(db),
+      storage.owner(db),
       fn() {
         supervisor.new(supervisor.OneForOne)
         |> supervisor.restart_tolerance(intensity: 10, period: 60)
@@ -77,7 +77,7 @@ fn start_manager(
           "discord supervisor failed: " <> string.inspect(reason)
         })
       },
-      fn(stop) { store.stop_before_close(db, stop) },
+      fn(stop) { storage.stop_before_close(db, stop) },
     ),
   )
   plugins(gateway)

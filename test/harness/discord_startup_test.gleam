@@ -3,8 +3,10 @@
 //// acknowledgment, or prove which owned processes have terminated.
 
 import albedo/daemon/mail
+import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/owner
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
@@ -24,7 +26,12 @@ fn tree(
     supervisor.new(supervisor.OneForOne)
     |> supervisor.add(
       supervision.worker(fn() {
-        manager.start(gateway, db, mail.inbox(), fn(_, _, _) { Nil })
+        manager.start(
+          gateway,
+          storage.new(db, "discord", ledger.tables),
+          mail.inbox(),
+          fn(_, _, _) { Nil },
+        )
       })
       |> supervision.timeout(0),
     )

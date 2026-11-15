@@ -5,7 +5,7 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{type Method, Delete, Get, Patch, Post, Put}
@@ -29,7 +29,7 @@ pub fn handle(
   req: request.Request(BitArray),
   _live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case dispatch(gateway, daemon.ledger, daemon.invalidate, path, req) {
+  case dispatch(gateway, daemon.storage, daemon.invalidate, path, req) {
     Ok(reply) -> reply
     Error(error) -> api.fail(error)
   }
@@ -58,7 +58,7 @@ fn stored(outcome: Result(a, ledger.Error)) -> Result(a, api.Failure) {
 
 fn dispatch(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   invalidate: manager.Invalidate,
   path: List(String),
   req: request.Request(BitArray),
@@ -335,7 +335,7 @@ fn resolve_name(
 
 fn bot_reply(
   gateway: manager.Manager,
-  db: store.Store,
+  db: storage.Storage,
   id: String,
   status: Int,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
