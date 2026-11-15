@@ -95,6 +95,28 @@
   "kernel_detach_test.py",
   "cell_background_test.py",
 ]
+"src/albedo/harness/kernel/wedge.gleam" = [
+  "kernel_wedge_test.py",
+  "python_test.py",
+  "cell_background_test.py",
+]
+"src/albedo/harness/kernel/process_probe.gleam" = [
+  "kernel_wedge_test.py",
+  "kernel_detach_test.py",
+  "python_test.py",
+]
+"src/albedo/harness/kernel/wire.gleam" = [
+  "python_test.py",
+  "kernel_detach_test.py",
+  "kernel_restart_test.py",
+  "crash_durability_test.py",
+]
+"src/albedo/harness/kernel/cell_codec.gleam" = [
+  "crash_durability_test.py",
+  "execution_recovery_test.py",
+  "python_test.py",
+  "migrations_test.py",
+]
 "src/albedo/harness/kernel.gleam" = [
   "kernel_spare_test.py",
   "kernel_pool_test.py",

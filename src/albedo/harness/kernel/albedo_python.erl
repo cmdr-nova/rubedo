@@ -1250,37 +1250,33 @@ hello_deadline(S, Mode, Deadline) ->
         Deadline
     ).
 
-%% One message from the bridge, decoded and unwrapped.
+%% One message from the bridge, decoded and unwrapped (wire.gleam).
 wire(Data, S) ->
-    case
-        try
-            json:decode(Data)
-        catch
-            _:_ -> invalid
-        end
-    of
-        #{<<"seq">> := Seq, <<"frame">> := Frame} = Envelope when is_integer(Seq), is_map(Frame) ->
-            S1 = acknowledged(Envelope, S),
+    case 'albedo@harness@kernel@wire':decode(Data) of
+        {framed, Seq, Ack, Frame} ->
+            S1 = acknowledged(Ack, S),
             case Seq > maps:get(in, S1) of
                 true -> {frame, Frame, schedule_ack(S1#{in => Seq})};
                 false -> {skip, schedule_ack(S1)}
             end;
-        #{<<"ack">> := _} = Envelope ->
-            {skip, acknowledged(Envelope, S)};
-        #{<<"pong">> := Seq} when is_integer(Seq) -> {pong, Seq, S};
-        #{<<"hello">> := Hello} when is_map(Hello) -> {hello, Hello, S};
-        #{<<"bridge">> := #{<<"bundle">> := Bundle}} ->
+        {acked, Ack} ->
+            {skip, acknowledged(Ack, S)};
+        {pong, Seq} ->
+            {pong, Seq, S};
+        {hello, Hello} ->
+            {hello, Hello, S};
+        {bridge_bundle, Bundle} ->
             {skip, S#{bundle => Bundle}};
-        #{<<"refused">> := Reason} ->
+        {refused, Reason} ->
             {refused, Reason, S};
-        _ ->
+        invalid ->
             invalid
     end.
 
 %% The kernel has everything up to Ack. The next frame the outbox saves drops
 %% those from it in the same commit; until then they would only be resent,
 %% and the kernel drops frames it has seen.
-acknowledged(#{<<"ack">> := Ack}, S = #{kack := Seen}) when is_integer(Ack), Ack > Seen ->
+acknowledged({some, Ack}, S = #{kack := Seen}) when Ack > Seen ->
     S#{kack => Ack};
 acknowledged(_, S) ->
     S.
@@ -1291,7 +1287,7 @@ schedule_ack(S) ->
     S.
 
 flush_ack(S = #{in := In, acked := Acked}) when In > Acked ->
-    write(S, json:encode(#{ack => In})),
+    write(S, 'albedo@harness@kernel@wire':ack_frame(In)),
     S#{acked => In, flush => none};
 flush_ack(S) ->
     S#{flush => none}.
@@ -1303,7 +1299,7 @@ hello(Hello, S0) ->
     Acked = skew(
         Hello,
         acknowledged(
-            Hello,
+            'albedo@harness@kernel@wire':ack_of(Hello),
             probe_reset(S0#{
                 retries => 0,
                 give_up => none,
@@ -1720,15 +1716,7 @@ send_encoded(Frame, S = #{out := Out}, Cell) ->
     end.
 
 write_envelope(S = #{in := In}, Seq, Frame) ->
-    write(S, [
-        <<"{\"seq\":">>,
-        integer_to_binary(Seq),
-        <<",\"ack\":">>,
-        integer_to_binary(In),
-        <<",\"frame\":">>,
-        Frame,
-        <<"}">>
-    ]).
+    write(S, 'albedo@harness@kernel@wire':envelope(Seq, In, Frame)).
 
 write(#{port := none}, _) -> ok;
 write(#{port := Port}, Data) -> send_port(Port, Data).
@@ -1898,7 +1886,7 @@ probe_reset(S) -> S#{probe_outstanding => none, probe_misses => 0, probe_cpu => 
 %% Not sequenced or persisted: a probe means nothing after a reattach.
 probe_send(S = #{probe_seq := Seq0}) ->
     Seq = Seq0 + 1,
-    write(S, json:encode(#{ping => Seq})),
+    write(S, 'albedo@harness@kernel@wire':ping(Seq)),
     S#{probe_seq => Seq, probe_outstanding => Seq}.
 
 %% The kernel answered: it can run Python, whatever its cell is doing.
