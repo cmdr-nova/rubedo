@@ -8,10 +8,6 @@
 
 /// Extension modules that import `albedo/harness/sdk/store`.
 pub const raw_store_imports: List(String) = [
-  "src/albedo/harness/extensions/agents/extension.gleam",
-  "src/albedo/harness/extensions/agents/resources.gleam",
-  "src/albedo/harness/extensions/agents/service.gleam",
-  "src/albedo/harness/extensions/agents/sessions.gleam",
   "src/albedo/harness/extensions/discord/extension.gleam",
   "src/albedo/harness/extensions/discord/ingest.gleam",
   "src/albedo/harness/extensions/discord/ledger.gleam",
@@ -38,10 +34,6 @@ pub const raw_store_imports: List(String) = [
 /// `#(module path, table)`: tables a module's SQL names that its
 /// extension does not declare.
 pub const undeclared_tables: List(#(String, String)) = [
-  #("src/albedo/harness/extensions/agents/extension.gleam", "mail"),
-  #("src/albedo/harness/extensions/agents/extension.gleam", "sessions"),
-  #("src/albedo/harness/extensions/agents/resources.gleam", "session_family"),
-  #("src/albedo/harness/extensions/agents/resources.gleam", "sessions"),
   #("src/albedo/harness/extensions/discord/ingest.gleam", "discord_bots"),
   #("src/albedo/harness/extensions/discord/ingest.gleam", "discord_cursors"),
   #("src/albedo/harness/extensions/discord/ingest.gleam", "mail"),

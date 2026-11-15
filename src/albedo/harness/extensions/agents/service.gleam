@@ -9,7 +9,7 @@ import albedo/harness/sdk/rpc
 import albedo/harness/sdk/search
 import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_identity as identity
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import gleam/bit_array
 import gleam/dynamic
@@ -38,7 +38,7 @@ pub fn dispatch(
         })
         |> result.replace_error(http_api.invalid("the body must be JSON")),
       )
-      act(daemon.ledger, daemon.control, "", target, op, args)
+      act(daemon.storage, daemon.control, "", target, op, args)
       |> result.map(http_api.reply(200, _))
       |> result.map_error(http_api.Failure(422, "agents_refused", _))
     }
@@ -50,7 +50,7 @@ pub fn dispatch(
 /// `dispatch`, or by the daemon a moved session left, which authorized it
 /// there (`dispatch`).
 pub fn act(
-  db: store.Store,
+  db: storage.Storage,
   control: agents.Control,
   caller: String,
   target: String,
@@ -76,7 +76,7 @@ pub fn act(
       |> result.replace(json.bool(True))
     "cancel" -> {
       use tree <- result.try(tree_flag(args))
-      use child <- result.try(family.get(db, target))
+      use child <- result.try(family.get(storage.ledger(db), target))
       case child {
         Some(member) -> stop_all(db, control, [member], tree)
         None ->
@@ -96,7 +96,14 @@ pub fn act(
         },
         "seq, offset and limit must be integers; through an integer or null",
       ))
-      tool.transcript_read(db, target, seq, through, offset, limit)
+      tool.transcript_read(
+        storage.ledger(db),
+        target,
+        seq,
+        through,
+        offset,
+        limit,
+      )
     }
     "search_messages" -> {
       use #(pattern, limit, offset, after, before) <- result.try(rpc.args(
@@ -112,7 +119,7 @@ pub fn act(
         "pattern must be a string; limit and offset integers; after_seq and before_seq integers or null",
       ))
       search.transcript_grep(
-        db,
+        storage.ledger(db),
         target,
         pattern,
         limit,
@@ -138,7 +145,7 @@ pub fn tree_flag(args: dynamic.Dynamic) -> Result(Bool, String) {
 /// everything beneath it, parents first so none can answer a stop by spawning.
 /// Answers the sessions that were running.
 pub fn stop_all(
-  db: store.Store,
+  db: storage.Storage,
   control: agents.Control,
   members: List(identity.Member),
   tree: Bool,
@@ -148,7 +155,7 @@ pub fn stop_all(
 }
 
 fn stop_each(
-  db: store.Store,
+  db: storage.Storage,
   control: agents.Control,
   members: List(identity.Member),
   tree: Bool,
@@ -162,7 +169,10 @@ fn stop_each(
     case tree {
       False -> Ok(stopped)
       True -> {
-        use below <- result.try(family.children(db, member.session))
+        use below <- result.try(family.children(
+          storage.ledger(db),
+          member.session,
+        ))
         use more <- result.try(stop_each(db, control, below, tree))
         Ok(list.append(stopped, more))
       }
