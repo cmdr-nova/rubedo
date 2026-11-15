@@ -249,11 +249,14 @@ owners do not introduce a second pool.
 The driver is one Gleam process per kernel, addressed by its pid. Callers send
 it a typed `Request` on the subject `driver.requests` names. Its own timers,
 host-call workers, and the launcher send it a `Tick` on the subject
-`driver.ticks` names. Each timer carries a reference, and the driver acts only
-on the one it armed last. The relay speaks as a bridge port would, so the driver
-selects one connection's messages the same way for either. The driver keeps its
-last observation in a protected ETS table, which `observation`, `job_count`,
-`live_work`, `os_pid`, and `bloated` read without waiting on it.
+`driver.ticks` names. Cell, stop, backstop, and reattach timers carry the
+identity of the request or connection they belong to, and the driver ignores a
+tick whose identity is no longer current. Probe and acknowledgement ticks are
+coalesced with a flag, so at most one is pending at a time. The relay speaks as
+a bridge port would, so the driver selects one connection's messages the same
+way for either. The driver keeps its last observation in a protected ETS table,
+which `observation`, `job_count`, `live_work`, `os_pid`, and `bloated` read
+without waiting on it.
 
 The driver calls Gleam policy for each decision and encoding:
 [`wire.gleam`](../src/albedo/harness/kernel/wire.gleam) for link messages,

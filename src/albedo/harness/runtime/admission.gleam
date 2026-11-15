@@ -290,7 +290,16 @@ pub fn submit(
         False -> {
           let gate = new_gate()
           case
-            reserve(pool, class, id, coerce(message), failed, bytes, gate, 1)
+            reserve(
+              pool,
+              class,
+              Some(id),
+              Build(coerce(message)),
+              Some(failed),
+              bytes,
+              gate,
+              1,
+            )
           {
             Error(Nil) -> {
               update_counter(table, RefusedCount, #(3, 1))
@@ -365,12 +374,14 @@ fn claim(ticket: Ticket, outcome: Int) -> Bool {
   exchanged(compare_exchange(ticket.gate, 1, 0, outcome))
 }
 
+/// Takes the row's wrapped id, payload, and failure callback already built,
+/// so a scan over a full lane allocates them once rather than per slot.
 fn reserve(
   pool: Pool,
   class: Class,
-  id: String,
-  message: fn(Ticket) -> Dynamic,
-  failed: fn(String) -> Nil,
+  id: Option(String),
+  payload: Payload,
+  failed: Option(fn(String) -> Nil),
   bytes: Int,
   gate: Gate,
   index: Int,
@@ -388,10 +399,10 @@ fn reserve(
           requester: process.self(),
           phase: Reserved,
           delivered: False,
-          failed: Some(failed),
-          payload: Build(message),
+          failed:,
+          payload:,
           bytes:,
-          id: Some(id),
+          id:,
           generation: coerce(reference),
           since: clock.monotonic_us(),
           relay: None,
@@ -404,7 +415,7 @@ fn reserve(
       case swap(pool.table, Free(key), row) {
         True -> Ok(Ticket(pool:, key:, reference:, gate:))
         False ->
-          reserve(pool, class, id, message, failed, bytes, gate, index + 1)
+          reserve(pool, class, id, payload, failed, bytes, gate, index + 1)
       }
     }
   }
