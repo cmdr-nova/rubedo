@@ -67,8 +67,10 @@ albedo@harness@extensions@opencode_zen@catalog
 albedo@harness@extensions@opencode_zen@extension
 albedo@harness@extensions@paperclips@extension
 albedo@harness@extensions@perplexity@extension
-albedo@harness@extensions@python@extension
-albedo@harness@extensions@python@place
+albedo@harness@kernel@base
+albedo@harness@kernel@python_tool
+albedo@harness@kernel@kernel_command
+albedo@harness@kernel@place
 albedo@harness@kernel@result_view
 albedo@harness@extensions@schedule@extension
 albedo@harness@extensions@schedule@service
