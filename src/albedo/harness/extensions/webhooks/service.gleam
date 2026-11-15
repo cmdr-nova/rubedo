@@ -108,7 +108,7 @@ fn dispatch(
         "hooks:" <> option.unwrap(session, ""),
       ))
       use found <- result.try(
-        hooks.list_page(daemon.ledger, session, after, limit + 1)
+        hooks.list_page(daemon.storage, session, after, limit + 1)
         |> result.map_error(failure),
       )
       let encoded =
@@ -178,7 +178,7 @@ fn dispatch(
       )
       use provisioned <- result.try(
         hooks.create_configured(
-          daemon.ledger,
+          daemon.storage,
           hooks.Human,
           fields.0,
           fields.1,
@@ -207,18 +207,18 @@ fn dispatch(
     }
     Get, ["hooks", id] -> {
       use hook <- result.try(
-        hooks.find(daemon.ledger, id) |> result.map_error(failure),
+        hooks.find(daemon.storage, id) |> result.map_error(failure),
       )
       use view <- result.try(configuration_view(query, False))
       use value <- result.try(case view {
         True -> Ok(configuration(hook))
         False -> {
           use pending <- result.try(
-            hooks.pending_count(daemon.ledger, hook.session, id)
+            hooks.pending_count(daemon.storage, hook.session, id)
             |> result.map_error(failure),
           )
           use deferred <- result.try(
-            hooks.last_failure(daemon.ledger, hook.session, id)
+            hooks.last_failure(daemon.storage, hook.session, id)
             |> result.map_error(failure),
           )
           Ok(hook_view(
@@ -232,7 +232,7 @@ fn dispatch(
     Patch, ["hooks", id] -> {
       use _ <- result.try(configuration_view(query, True))
       use current <- result.try(
-        hooks.find(daemon.ledger, id) |> result.map_error(failure),
+        hooks.find(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, hook_etag(current)))
       use definition <- result.try(
@@ -265,7 +265,7 @@ fn dispatch(
         ),
       )
       use hook <- result.try(
-        hooks.patch(daemon.ledger, hooks.Human, current, definition)
+        hooks.patch(daemon.storage, hooks.Human, current, definition)
         |> result.map_error(failure),
       )
       changed(daemon, hook)
@@ -275,12 +275,12 @@ fn dispatch(
       use _ <- result.try(configuration_view(query, True))
       use _ <- result.try(api.empty_body(req))
       use current <- result.try(
-        hooks.find(daemon.ledger, id) |> result.map_error(failure),
+        hooks.find(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, hook_etag(current)))
       use hook <- result.try(
         hooks.delete(
-          daemon.ledger,
+          daemon.storage,
           hooks.Human,
           current.session,
           id,
@@ -299,7 +299,7 @@ fn dispatch(
     }
     Post, ["hooks", id, "secret"] -> {
       use current <- result.try(
-        hooks.find(daemon.ledger, id) |> result.map_error(failure),
+        hooks.find(daemon.storage, id) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, hook_etag(current)))
       use secret <- result.try(api.body(
@@ -314,7 +314,7 @@ fn dispatch(
       ))
       use provisioned <- result.try(
         hooks.rotate(
-          daemon.ledger,
+          daemon.storage,
           hooks.Human,
           current.session,
           id,
@@ -331,7 +331,7 @@ fn dispatch(
         request.get_header(req, "x-albedo-event-id") |> option.from_result
       use delivery <- result.try(
         hooks.accept(
-          daemon.ledger,
+          daemon.storage,
           daemon.inbox,
           id,
           req.headers,
@@ -380,7 +380,7 @@ fn dispatch(
       let binding = "deliveries:" <> id <> ":" <> state
       use after <- result.try(page_after(daemon.home, query, binding))
       use found <- result.try(
-        hooks.receipts(daemon.ledger, id, state, after, limit + 1)
+        hooks.receipts(daemon.storage, id, state, after, limit + 1)
         |> result.map_error(failure),
       )
       let encoded =
@@ -408,7 +408,7 @@ fn dispatch(
     }
     Get, ["deliveries", id] -> {
       use #(item, body) <- result.try(
-        hooks.receipt(daemon.ledger, id) |> result.map_error(failure),
+        hooks.receipt(daemon.storage, id) |> result.map_error(failure),
       )
       let #(encoding, data) = case bit_array.to_string(body) {
         Ok(text) -> #("utf8", text)
@@ -431,7 +431,7 @@ fn dispatch(
     }
     Get, ["permissions", session] -> {
       use permission <- result.try(
-        hooks.permission(daemon.ledger, session) |> result.map_error(failure),
+        hooks.permission(daemon.storage, session) |> result.map_error(failure),
       )
       Ok(
         api.reply(200, permission_value(permission))
@@ -440,7 +440,7 @@ fn dispatch(
     }
     Patch, ["permissions", session] -> {
       use current <- result.try(
-        hooks.permission(daemon.ledger, session) |> result.map_error(failure),
+        hooks.permission(daemon.storage, session) |> result.map_error(failure),
       )
       use _ <- result.try(api.require_match(req, permission_etag(current)))
       use enabled <- result.try(api.body(
@@ -454,7 +454,7 @@ fn dispatch(
         ),
       ))
       use permission <- result.try(
-        hooks.patch_permission(daemon.ledger, current, enabled)
+        hooks.patch_permission(daemon.storage, current, enabled)
         |> result.map_error(failure),
       )
       daemon.invalidate(

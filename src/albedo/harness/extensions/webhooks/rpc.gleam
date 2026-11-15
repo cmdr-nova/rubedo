@@ -1,6 +1,6 @@
 import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/rpc
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -9,7 +9,7 @@ import gleam/option.{None}
 import gleam/result
 
 pub fn handle(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   intake_port: fn() -> Result(Int, Nil),
   method: String,
@@ -50,7 +50,7 @@ fn id_revision_decoder() -> decode.Decoder(#(String, Int)) {
 }
 
 fn dispatch(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   intake_port: fn() -> Result(Int, Nil),
   method: String,

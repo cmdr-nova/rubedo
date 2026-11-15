@@ -4,7 +4,6 @@
 import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/transfer.{Table}
 import gleam/list
@@ -28,11 +27,9 @@ pub fn adapter() -> transfer.Adapter {
       [],
     ),
     bindings:,
-    disarm: fn(db, binding) { disarm(storage.ledger(db), binding) },
-    occurrences: fn(db, sessions, since) {
-      occurrences(storage.ledger(db), sessions, since)
-    },
-    refuse: fn(db, arrival) { refuse(storage.ledger(db), arrival) },
+    disarm:,
+    occurrences:,
+    refuse:,
   )
 }
 
@@ -41,7 +38,7 @@ pub fn adapter() -> transfer.Adapter {
 fn bindings(
   context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
-  use found <- result.try(hooks.for_sessions(context.ledger, context.sessions))
+  use found <- result.try(hooks.for_sessions(context.storage, context.sessions))
   Ok(
     list.map(found, fn(hook) {
       transfer.Binding(
@@ -62,13 +59,16 @@ fn bindings(
 }
 
 /// Answers the hook's deliveries here with 410 naming its url on the target.
-fn disarm(db: store.Store, binding: transfer.Binding) -> Result(Nil, String) {
+fn disarm(
+  db: storage.Storage,
+  binding: transfer.Binding,
+) -> Result(Nil, String) {
   hooks.retire(db, binding.id, option.unwrap(binding.new_url, ""))
 }
 
 /// Events the hooks of `sessions` accepted from `since_ms` on.
 fn occurrences(
-  db: store.Store,
+  db: storage.Storage,
   sessions: List(String),
   since_ms: Int,
 ) -> Result(List(transfer.Occurrence), String) {
@@ -83,7 +83,7 @@ fn occurrences(
 
 /// A delivery a moved session refused retires its hook; named the first time.
 fn refuse(
-  db: store.Store,
+  db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
   case arrival.kind == mail_value.kind_name(mail_value.Webhook) {

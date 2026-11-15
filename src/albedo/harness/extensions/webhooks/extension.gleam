@@ -21,7 +21,7 @@ pub fn extension() -> extension.Extension {
       // Owned for the intake port its preparation carries. It holds no
       // resources, so its lifecycle is the empty contribution's.
       extension.OwnedManagedPlugin(fn(preparation: extension.Preparation) {
-        let extension.Preparation(ledger: db, session:, intake_port:, ..) =
+        let extension.Preparation(storage: db, session:, intake_port:, ..) =
           preparation
         let managed =
           extension.Managed(
@@ -31,7 +31,7 @@ pub fn extension() -> extension.Extension {
             routes: [
               #("webhooks", fn(context: host.Context, method, args) {
                 rpc.handle(
-                  context.store,
+                  context.storage,
                   context.session,
                   intake_port,
                   method,
@@ -44,8 +44,8 @@ pub fn extension() -> extension.Extension {
         Ok(Some(extension.owned(managed, managed.adopt, managed.close)))
       }),
     ],
-    fn(setup: extension.Setup) { ledger.initialise(setup.ledger, setup.inbox) },
-    tables: [],
-    reads: [],
+    fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
+    tables: ledger.tables,
+    reads: ledger.reads,
   )
 }

@@ -3,6 +3,7 @@ import albedo/harness/sdk/command.{
   type Command, Argument, Command, Data, ModelCall, UserCall,
 }
 import albedo/harness/sdk/page
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
 import gleam/json
 import gleam/list
@@ -12,7 +13,7 @@ import gleam/string
 
 /// `intake_port` reads the webhook intake's port each time a hook is shown.
 pub fn command(
-  db: hooks.Store,
+  db: storage.Storage,
   session: String,
   intake_port: fn() -> Result(Int, Nil),
 ) -> Command {
@@ -124,7 +125,7 @@ pub fn command(
 /// The hook an id names. A human may manage any session's hooks; an agent
 /// only its own.
 fn target(
-  db: hooks.Store,
+  db: storage.Storage,
   actor: hooks.Actor,
   session: String,
   id: String,
@@ -191,7 +192,7 @@ fn receipt(
 /// and whether this session's agent may manage its own. Secrets are never
 /// listed.
 fn listing(
-  db: hooks.Store,
+  db: storage.Storage,
   session: String,
   view: fn(hooks.Hook) -> json.Json,
 ) -> Result(command.Outcome, String) {

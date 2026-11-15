@@ -16,9 +16,6 @@ pub const raw_store_imports: List(String) = [
   "src/albedo/harness/extensions/discord/rpc.gleam",
   "src/albedo/harness/extensions/discord/service.gleam",
   "src/albedo/harness/extensions/discord/transfer.gleam",
-  "src/albedo/harness/extensions/webhooks/ledger.gleam",
-  "src/albedo/harness/extensions/webhooks/rpc.gleam",
-  "src/albedo/harness/extensions/webhooks/transfer.gleam",
 ]
 
 /// `#(module path, table)`: tables a module's SQL names that its
@@ -39,16 +36,4 @@ pub const undeclared_tables: List(#(String, String)) = [
   #("src/albedo/harness/extensions/discord/ledger.gleam", "sessions"),
   #("src/albedo/harness/extensions/discord/refs.gleam", "discord_channel_refs"),
   #("src/albedo/harness/extensions/discord/refs.gleam", "discord_message_refs"),
-  #("src/albedo/harness/extensions/webhooks/ledger.gleam", "mail"),
-  #("src/albedo/harness/extensions/webhooks/ledger.gleam", "sessions"),
-  #(
-    "src/albedo/harness/extensions/webhooks/ledger.gleam",
-    "transfer_occurrences",
-  ),
-  #("src/albedo/harness/extensions/webhooks/ledger.gleam", "webhook_deliveries"),
-  #("src/albedo/harness/extensions/webhooks/ledger.gleam", "webhook_hooks"),
-  #(
-    "src/albedo/harness/extensions/webhooks/ledger.gleam",
-    "webhook_permissions",
-  ),
 ]

@@ -5,7 +5,7 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
-import albedo/harness/sdk/store
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/text_scalars
 import gleam/bit_array
@@ -19,8 +19,13 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub type Store =
-  store.Store
+/// The tables this extension keeps its permissions, hooks, and deliveries in.
+pub const tables = ["webhook_permissions", "webhook_hooks", "webhook_deliveries"]
+
+/// The core tables its SQL reads: a delivery's letter, the hook's session
+/// and whether it moved or is importing, and the events a moved session
+/// already received on the source.
+pub const reads = ["mail", "sessions", "transfer_occurrences"]
 
 pub type Actor {
   Human
@@ -128,12 +133,15 @@ CREATE INDEX IF NOT EXISTS webhook_deliveries_session ON webhook_deliveries(sess
 "
 
 /// Creates or upgrades the webhook tables, after the inbox they refer to.
-pub fn initialise(db: store.Store, inbox: input.Inbox) -> Result(Nil, String) {
-  use _ <- result.try(inbox.initialise(db))
-  store.query(db, fn(connection) {
-    use _ <- result.try(store.exec(connection, schema))
+pub fn initialise(
+  db: storage.Storage,
+  inbox: input.Inbox,
+) -> Result(Nil, String) {
+  use _ <- result.try(inbox.initialise(storage.ledger(db)))
+  storage.query(db, fn(connection) {
+    use _ <- result.try(storage.exec(connection, schema))
     use _ <- result.try(
-      store.add_columns(connection, "webhook_permissions", [
+      storage.add_columns(connection, "webhook_permissions", [
         #("revision", "INTEGER NOT NULL DEFAULT 1"),
       ]),
     )
@@ -141,7 +149,7 @@ pub fn initialise(db: store.Store, inbox: input.Inbox) -> Result(Nil, String) {
     // url there, or '' when it has none. `moved_noted` once a refused
     // delivery told the session.
     use _ <- result.try(
-      store.add_columns(connection, "webhook_hooks", [
+      storage.add_columns(connection, "webhook_hooks", [
         #("moved_to", "TEXT"),
         #("moved_noted", "INTEGER NOT NULL DEFAULT 0"),
       ]),
@@ -157,7 +165,7 @@ fn move_inbox(
   connection: sqlight.Connection,
   inbox: input.Inbox,
 ) -> Result(Nil, String) {
-  use waiting <- result.try(store.rows(
+  use waiting <- result.try(storage.rows(
     connection,
     "SELECT id,hook,name,session,body FROM webhook_deliveries d WHERE delivered_at IS NULL AND NOT EXISTS(SELECT 1 FROM mail m WHERE m.id=d.id)",
     [],
@@ -210,11 +218,11 @@ fn query(
   args: List(sqlight.Value),
   row_decoder: decode.Decoder(a),
 ) -> Result(List(a), Error) {
-  store.rows(db, sql, args, row_decoder) |> result.map_error(Storage)
+  storage.rows(db, sql, args, row_decoder) |> result.map_error(Storage)
 }
 
 fn exec(db: sqlight.Connection, sql: String) -> Result(Nil, Error) {
-  store.exec(db, sql) |> result.map_error(Storage)
+  storage.exec(db, sql) |> result.map_error(Storage)
 }
 
 fn rows(
@@ -265,20 +273,20 @@ fn permitted(
 }
 
 pub fn agent_management(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Bool, Error) {
-  store.snapshot(db, agent_manage(_, session))
+  storage.snapshot(db, agent_manage(_, session))
 }
 
 /// Only the human-facing management path may grant agent self-management.
 pub fn allow_agent(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   enabled: Bool,
 ) -> Result(Nil, Error) {
-  store.query(db, fn(connection) {
-    store.run(
+  storage.query(db, fn(connection) {
+    storage.run(
       connection,
       "INSERT INTO webhook_permissions(session,agent_manage) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET agent_manage=excluded.agent_manage,revision=revision+1",
       [sqlight.text(session), sqlight.bool(enabled)],
@@ -289,11 +297,11 @@ pub fn allow_agent(
 
 /// The page shows whether a hook has accepted work still awaiting the session.
 pub fn last_failure(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   id: String,
 ) -> Result(Option(String), Error) {
-  store.snapshot(db, fn(connection) {
+  storage.snapshot(db, fn(connection) {
     query(
       connection,
       "SELECT m.last_error FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.session=? AND d.hook=? AND m.delivered_at IS NULL AND m.dropped_at IS NULL AND m.last_error IS NOT NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 1",
@@ -305,11 +313,11 @@ pub fn last_failure(
 }
 
 pub fn pending_count(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   id: String,
 ) -> Result(Int, Error) {
-  store.snapshot(db, fn(connection) {
+  storage.snapshot(db, fn(connection) {
     query(
       connection,
       "SELECT count(*) FROM webhook_deliveries d JOIN mail m ON m.id=d.id WHERE d.session=? AND d.hook=? AND m.delivered_at IS NULL AND m.dropped_at IS NULL",
@@ -321,11 +329,11 @@ pub fn pending_count(
 }
 
 pub fn list(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
 ) -> Result(List(Hook), Error) {
-  store.snapshot(db, fn(connection) {
+  storage.snapshot(db, fn(connection) {
     use _ <- result.try(permitted(connection, actor, session))
     rows(
       connection,
@@ -338,8 +346,8 @@ pub fn list(
 }
 
 /// Every session's hooks, for the human's Webhooks screen.
-pub fn list_all(db: store.Store) -> Result(List(Hook), Error) {
-  store.snapshot(
+pub fn list_all(db: storage.Storage) -> Result(List(Hook), Error) {
+  storage.snapshot(
     db,
     rows(
       _,
@@ -351,8 +359,8 @@ pub fn list_all(db: store.Store) -> Result(List(Hook), Error) {
 
 /// A hook by id in whichever session it targets. Only the human path uses
 /// this; the agent's lookups stay scoped to its own session.
-pub fn find(db: store.Store, id: String) -> Result(Hook, Error) {
-  store.snapshot(
+pub fn find(db: storage.Storage, id: String) -> Result(Hook, Error) {
+  storage.snapshot(
     db,
     rows(_, "SELECT " <> columns <> " FROM webhook_hooks WHERE id=?", [
       sqlight.text(id),
@@ -377,14 +385,14 @@ fn find_owned(
 }
 
 fn mutate_owned(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   id: String,
   sql: String,
   args: List(sqlight.Value),
 ) -> Result(Hook, Error) {
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use _ <- result.try(find_owned(connection, actor, session, id))
     use changed <- result.try(rows(connection, sql, args))
     one_or_conflict(changed)
@@ -392,12 +400,12 @@ fn mutate_owned(
 }
 
 pub fn get(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   id: String,
 ) -> Result(Hook, Error) {
-  store.snapshot(db, find_owned(_, actor, session, id))
+  storage.snapshot(db, find_owned(_, actor, session, id))
 }
 
 /// `port` is the intake's bound port, read from the host's `intake_port`.
@@ -421,7 +429,7 @@ pub fn to_json(hook: Hook, port: Result(Int, Nil)) -> json.Json {
 }
 
 pub fn create(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   name: String,
@@ -437,7 +445,7 @@ pub fn create(
 }
 
 pub fn create_configured(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   definition: Definition,
@@ -445,7 +453,7 @@ pub fn create_configured(
 ) -> Result(Provisioned, Error) {
   use _ <- result.try(validate_definition(definition))
   use secret <- result.try(secret_value(supplied_secret))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use _ <- result.try(ensure_session(connection, session))
     use _ <- result.try(permitted(connection, actor, session))
     use existing <- result.try(
@@ -492,13 +500,13 @@ fn validate_definition(definition: Definition) -> Result(Nil, Error) {
 
 /// One caller revision guards the entire configuration edit.
 pub fn patch(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   current: Hook,
   definition: Definition,
 ) -> Result(Hook, Error) {
   use _ <- result.try(validate_definition(definition))
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use actual <- result.try(find_owned(
       connection,
       actor,
@@ -583,25 +591,25 @@ fn permission_on(
 }
 
 pub fn permission(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
 ) -> Result(Permission, Error) {
-  store.snapshot(db, permission_on(_, session))
+  storage.snapshot(db, permission_on(_, session))
 }
 
 pub fn patch_permission(
-  db: store.Store,
+  db: storage.Storage,
   current: Permission,
   enabled: Bool,
 ) -> Result(Permission, Error) {
-  store.query(db, fn(connection) {
+  storage.query(db, fn(connection) {
     use actual <- result.try(permission_on(connection, current.session))
     use _ <- result.try(case actual.revision == current.revision {
       True -> Ok(Nil)
       False -> Error(Conflict)
     })
     use _ <- result.try(
-      store.run(
+      storage.run(
         connection,
         "INSERT INTO webhook_permissions(session,agent_manage,revision) VALUES(?,?,1) ON CONFLICT(session) DO UPDATE SET agent_manage=excluded.agent_manage,revision=revision+1",
         [sqlight.text(current.session), sqlight.bool(enabled)],
@@ -613,12 +621,12 @@ pub fn patch_permission(
 }
 
 pub fn list_page(
-  db: store.Store,
+  db: storage.Storage,
   session: Option(String),
   after: String,
   limit: Int,
 ) -> Result(List(Overview), Error) {
-  store.snapshot(
+  storage.snapshot(
     db,
     query(
       _,
@@ -666,13 +674,13 @@ const receipt_columns =
 
 /// Historical rows do not depend on the hook still existing.
 pub fn receipts(
-  db: store.Store,
+  db: storage.Storage,
   hook: String,
   state: String,
   after: String,
   limit: Int,
 ) -> Result(List(Receipt), Error) {
-  store.snapshot(db, query(
+  storage.snapshot(db, query(
     _,
     "SELECT "
       <> receipt_columns
@@ -690,10 +698,10 @@ pub fn receipts(
 }
 
 pub fn receipt(
-  db: store.Store,
+  db: storage.Storage,
   id: String,
 ) -> Result(#(Receipt, BitArray), Error) {
-  store.snapshot(db, fn(connection) {
+  storage.snapshot(db, fn(connection) {
     query(
       connection,
       "SELECT "
@@ -714,7 +722,7 @@ pub fn receipt(
 
 /// Rotation replaces the signing key at the expected revision and returns it once.
 pub fn rotate(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   id: String,
@@ -751,7 +759,7 @@ fn secret_value(supplied: Option(String)) -> Result(String, Error) {
 }
 
 pub fn configure(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   id: String,
@@ -822,7 +830,7 @@ fn validate_prefix(prefix: String) -> Result(Nil, Error) {
 }
 
 pub fn set_enabled(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   id: String,
@@ -846,7 +854,7 @@ pub fn set_enabled(
 }
 
 pub fn delete(
-  db: store.Store,
+  db: storage.Storage,
   actor: Actor,
   session: String,
   id: String,
@@ -865,10 +873,10 @@ pub fn delete(
 
 /// The hooks of `sessions` that still take deliveries here.
 pub fn for_sessions(
-  db: store.Store,
+  db: storage.Storage,
   sessions: List(String),
 ) -> Result(List(Hook), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT "
       <> columns
@@ -880,8 +888,12 @@ pub fn for_sessions(
 
 /// Refuses the hook's deliveries from now on with 410 naming `url`, its url
 /// on the daemon its session moved to ('' when it has none there).
-pub fn retire(db: store.Store, id: String, url: String) -> Result(Nil, String) {
-  store.write(
+pub fn retire(
+  db: storage.Storage,
+  id: String,
+  url: String,
+) -> Result(Nil, String) {
+  storage.write(
     db,
     "UPDATE webhook_hooks SET moved_to=? WHERE id=? AND moved_to IS NULL",
     [sqlight.text(url), sqlight.text(id)],
@@ -891,10 +903,10 @@ pub fn retire(db: store.Store, id: String, url: String) -> Result(Nil, String) {
 /// For a delivery its moved session refused: retires its hook, answering
 /// the hook's name the first time, when the session should be told.
 pub fn refuse_delivery(
-  db: store.Store,
+  db: storage.Storage,
   delivery: String,
 ) -> Result(Option(String), String) {
-  store.query(db, store.rows(
+  storage.query(db, storage.rows(
     _,
     "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE moved_noted=0 AND id=(SELECT hook FROM webhook_deliveries WHERE id=?) RETURNING name",
     [sqlight.text(delivery)],
@@ -906,11 +918,11 @@ pub fn refuse_delivery(
 /// Deliveries with an event id that hooks of `sessions` accepted from
 /// `since_ms` on: hook, event id and delivery id.
 pub fn events_since(
-  db: store.Store,
+  db: storage.Storage,
   sessions: List(String),
   since_ms: Int,
 ) -> Result(List(#(String, String, String)), String) {
-  store.read(
+  storage.read(
     db,
     "SELECT hook,event_key,id FROM webhook_deliveries WHERE event_key IS NOT NULL AND session IN (SELECT value FROM json_each(?)) AND received_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?,'unixepoch')",
     [
@@ -929,7 +941,7 @@ pub fn events_since(
 /// Ingress and enqueue are one serialized store operation. Never return a signing
 /// key to the HTTP handler, and never acknowledge a delivery before its insert.
 pub fn accept(
-  db: store.Store,
+  db: storage.Storage,
   inbox: input.Inbox,
   id: String,
   headers: List(#(String, String)),
@@ -940,7 +952,7 @@ pub fn accept(
     True, _ -> Error(Invalid("webhook body exceeds 64 KiB"))
     _, True -> Error(Invalid("event id must be 1–128 bytes with no newlines"))
     False, False ->
-      store.query(db, fn(connection) {
+      storage.query(db, fn(connection) {
         let cred_decoder = {
           use session <- decode.field(0, decode.string)
           use name <- decode.field(1, decode.string)
@@ -1019,7 +1031,7 @@ fn store_run(
   sql: String,
   args: List(sqlight.Value),
 ) -> Result(Nil, Error) {
-  store.run(connection, sql, args) |> result.map_error(Storage)
+  storage.run(connection, sql, args) |> result.map_error(Storage)
 }
 
 fn enqueue_new(
@@ -1104,8 +1116,8 @@ fn enqueue(
       exec(connection, "RELEASE webhook_accept")
       |> result.replace(rows)
     Error(error) -> {
-      let _ = store.exec(connection, "ROLLBACK TO webhook_accept")
-      let _ = store.exec(connection, "RELEASE webhook_accept")
+      let _ = storage.exec(connection, "ROLLBACK TO webhook_accept")
+      let _ = storage.exec(connection, "RELEASE webhook_accept")
       Error(error)
     }
   }
@@ -1134,11 +1146,11 @@ fn delivery_decoder() -> decode.Decoder(Delivery) {
 /// Reading an accepted payload is not a management operation. The target
 /// session owns its inbox whether or not agent provisioning is enabled.
 pub fn delivery(
-  db: store.Store,
+  db: storage.Storage,
   session: String,
   id: String,
 ) -> Result(Delivery, Error) {
-  store.snapshot(db, fn(connection) {
+  storage.snapshot(db, fn(connection) {
     query(
       connection,
       "SELECT id,hook,name,session,body FROM webhook_deliveries WHERE id=? AND session=?",
