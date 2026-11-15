@@ -1,6 +1,7 @@
 //// The daemon process on its host: home and token defaults, the
 //// `daemon.json` record, loopback ports, the parent watch, and the halt.
 
+import albedo/daemon/boot_code
 import albedo/daemon/build_identity
 import albedo/daemon/port_program
 import albedo/harness/sdk/digest
@@ -232,7 +233,7 @@ pub fn watch_parent(parent: String) -> Nil {
               <> int.to_string(status),
             )
         }
-        code_cleanup()
+        boot_code.cleanup()
         init_stop()
       })
       Nil
@@ -250,13 +251,15 @@ pub fn watch_parent(parent: String) -> Nil {
 /// `cpu_sup` is stopped first, which tells its port program to quit.
 /// Otherwise the program reports the VM's disappearance into the log.
 pub fn shutdown() -> Nil {
-  code_cleanup()
-  let _ =
-    protect.attempt(fn() {
-      terminate_child(atom.create("os_mon_sup"), atom.create("cpu_sup"))
-    })
+  // Built before the snapshot goes: a module first loaded after cleanup
+  // would have no code path left to load from.
+  let supervisor = atom.create("os_mon_sup")
+  let child = atom.create("cpu_sup")
+  let handler_id = std_handler()
+  boot_code.cleanup()
+  let _ = protect.attempt(fn() { terminate_child(supervisor, child) })
   list.each(handler_config(), fn(handler) {
-    case decode.run(handler, std_handler()) {
+    case decode.run(handler, handler_id) {
       Ok(id) -> {
         let _ = filesync(id)
         Nil
@@ -384,9 +387,6 @@ fn handler_config() -> List(Dynamic)
 
 @external(erlang, "logger_std_h", "filesync")
 fn filesync(id: Dynamic) -> Dynamic
-
-@external(erlang, "albedo_code", "cleanup")
-fn code_cleanup() -> Nil
 
 @external(erlang, "albedo_standby", "flush")
 fn standby_flush() -> Nil

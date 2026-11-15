@@ -95,6 +95,7 @@ albedo_agents
 albedo_capabilities
 albedo_clock
 albedo_code
+albedo@daemon@boot_code
 albedo_credentials
 albedo@harness@sdk@credential_store
 albedo_daemon

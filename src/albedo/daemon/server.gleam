@@ -2,6 +2,7 @@ import albedo/clock
 import albedo/daemon/acp_attachments
 import albedo/daemon/active_output
 import albedo/daemon/api_digest
+import albedo/daemon/boot_code
 import albedo/daemon/build_identity
 import albedo/daemon/bus
 import albedo/daemon/command_state
@@ -171,7 +172,7 @@ pub fn start(
     HttpBoundary(instance_id, configured_list("ALBEDO_HTTP_ORIGINS"))
   // Load the listener's code before its start is timed: under load, finding
   // and committing each cold module can take hundreds of ms.
-  load_applications(["mist", "glisten", "gleam_http", "gleam_otp"])
+  boot_code.load_applications(["mist", "glisten", "gleam_http", "gleam_otp"])
   // A restarted listener comes back on the port it was built with, so port 0
   // would bring it back somewhere daemon.json does not say: pick a concrete port.
   use port <- result.try(
@@ -925,7 +926,7 @@ pub fn main() -> Nil {
       lifecycle.refuse_home(home)
     Error(error) -> panic as error.message
   }
-  startup.measure("preserve code", fn() { preserve_code(home) })
+  startup.measure("preserve code", fn() { boot_code.prepare(home) })
   // A fixed port gives services such as the proxy a stable base url.
   let #(port, webhook_port) = case
     start(
@@ -946,7 +947,7 @@ pub fn main() -> Nil {
       lifecycle.ready(home, port, webhook_port, token)
     })
   // A failed disk snapshot falls back to background preloading.
-  preload_code()
+  boot_code.start()
   lifecycle.watch_parent(lifecycle.env("ALBEDO_PARENT_PID"))
   process.sleep_forever()
 }
@@ -999,18 +1000,6 @@ fn inspect(home: String) -> Nil
 
 @external(erlang, "albedo_stalls", "start")
 fn watch_stalls() -> process.Pid
-
-@external(erlang, "albedo_code", "prepare")
-fn preserve_code(home: String) -> Nil
-
-@external(erlang, "albedo_code", "start")
-fn preload_code() -> Nil
-
-@external(erlang, "albedo_code", "load_applications")
-fn load_applications(names: List(String)) -> Nil
-
-@external(erlang, "albedo_code", "runtime_removed")
-fn runtime_removed() -> Bool
 
 fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
   let methods = case path {
@@ -1077,7 +1066,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
 /// so dismissing it for one daemon leaves it visible for the next one in the
 /// same state.
 fn server_notices(instance_id: String) -> List(#(String, String, String)) {
-  let removed = case runtime_removed() {
+  let removed = case boot_code.runtime_removed() {
     True -> [
       #(
         "runtime-removed-" <> instance_id,
