@@ -5,6 +5,10 @@ import gleam/list
 import gleam/string
 import glinter/rule
 
+// Only `kernel/jobs` and `kernel/resources` of the kernel are open to
+// extensions. The kernel itself, its journal, the python tool and the harness
+// base (`kernel/base`) are core's: every session composes them, so no
+// extension drives cells.
 const allowed = [
   "albedo/harness/context_limits",
   "albedo/harness/links",
@@ -24,22 +28,13 @@ const allowed = [
 // Core-owned domains whose submodules are all available to extensions.
 const allowed_prefixes = ["albedo/harness/skills/"]
 
-// Kernel modules only the named extension may import. The python extension
-// drives cells through them. Link, launch, recovery, termination, and storage
-// modules stay private to core.
-const owned = [
-  #("python", "albedo/harness/kernel"),
-  #("python", "albedo/harness/kernel/journal"),
-  #("python", "albedo/harness/kernel/tool"),
-]
-
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
     name: "albedo_extension_harness_import",
     default_severity: rule.Warning,
     run: fn(module, source) {
       index.extensions_of(index, source)
-      |> list.flat_map(fn(extension) {
+      |> list.flat_map(fn(_) {
         let checked =
           rule.new(name: "albedo_extension_harness_import")
           |> rule.with_simple_import_visitor(visitor: fn(definition) {
@@ -50,7 +45,6 @@ pub fn rule(index: Index) -> rule.Rule {
               && !string.starts_with(imported, "albedo/harness/extensions/")
               && !list.contains(allowed, imported)
               && !list.any(allowed_prefixes, string.starts_with(imported, _))
-              && !list.contains(owned, #(extension, imported))
             {
               False -> []
               True -> [

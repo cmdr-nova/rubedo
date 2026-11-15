@@ -77,12 +77,13 @@ pub fn main() {
     "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/link\nimport albedo/harness/kernel/jobs/private",
     4,
   )
+  // A directory named for the harness base is an extension like any other.
   check(
     root,
     extension_harness_import.rule,
     "python/imports.gleam",
-    "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/link",
-    1,
+    "import albedo/harness/kernel\nimport albedo/harness/kernel/journal\nimport albedo/harness/kernel/tool\nimport albedo/harness/kernel/base\nimport albedo/harness/kernel/link",
+    5,
   )
   check(
     root,
@@ -116,14 +117,14 @@ pub fn main() {
     root,
     core_extension_import.rule,
     "src/albedo/harness/extensions.gleam",
-    "import albedo/harness/extensions/python/extension",
+    "import albedo/harness/extensions/run/extension",
     0,
   )
   check_at(
     root,
     core_extension_import.rule,
     "test/core_copy.gleam",
-    "import albedo/harness/extensions/python/kernel as copied",
+    "import albedo/harness/extensions/run/jobs as copied",
     0,
   )
   check_at(
@@ -231,7 +232,7 @@ pub fn main() {
     root,
     extension_cross_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/extensions/models/extension\nimport albedo/harness/extensions/python/kernel\nimport albedo/harness/extensions/rolling/extension",
+    "import albedo/harness/extensions/models/extension\nimport albedo/harness/extensions/run/jobs\nimport albedo/harness/extensions/rolling/extension",
     3,
   )
   check(

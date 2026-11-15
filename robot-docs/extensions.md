@@ -92,12 +92,13 @@ saved job reads and fallback rules, and
 [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam), which
 exposes the supported kernel resource types. Any extension may import the core
 skills modules under [`albedo/harness/skills/`](../src/albedo/harness/skills).
-Only the python extension may import
+Every other kernel module is private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
-[`kernel/journal`](../src/albedo/harness/kernel/journal.gleam), and
-[`kernel/tool`](../src/albedo/harness/kernel/tool.gleam). The other kernel
-modules, such as link, launch, recovery, termination, and cell storage, stay
-private to core. Shared helpers outside the SDK are
+[`kernel/journal`](../src/albedo/harness/kernel/journal.gleam),
+[`kernel/tool`](../src/albedo/harness/kernel/tool.gleam), and the
+[harness base](#the-harness-base) modules, along with link, launch, recovery,
+termination, and cell storage. Reach the kernel through Python bindings and host
+routes, not by driving cells. Shared helpers outside the SDK are
 [`albedo/clock`](../src/albedo/clock.gleam),
 [`albedo/text_scalars`](../src/albedo/text_scalars.gleam), and
 [`albedo/actor_call`](../src/albedo/actor_call.gleam). Use supplied host or
