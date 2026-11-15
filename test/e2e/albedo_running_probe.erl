@@ -8,7 +8,7 @@ state(Id) ->
             undefined -> [];
             _ -> ets:lookup(albedo_running, Id)
         end,
-    json:encode(#{running => albedo_bus:running(Id), records => length(Records)}).
+    json:encode(#{running => 'albedo@daemon@bus_queues':running(Id), records => length(Records)}).
 
 close(Id) ->
     {some, Session} = 'albedo@daemon@session':live(Id),

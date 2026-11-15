@@ -1,6 +1,7 @@
 //// Bounded daemon-wide canonical collection observations. Lifecycle changes
 //// invalidate resources; session owners publish one captured activity value.
 
+import albedo/daemon/bus_queues
 import albedo/harness/sdk/session_identity as identity
 import albedo/text_scalars
 
@@ -16,11 +17,11 @@ pub fn invalidate(
   session_ids: List(String),
   scope_dirty: Bool,
 ) -> Nil {
-  case has_subscribers() {
+  case bus_queues.has_subscribers() {
     False -> Nil
     True -> {
       let truncated = list.length(urls) > 200 || list.length(session_ids) > 200
-      publish_invalidate(
+      bus_queues.publish_invalidate(
         json.object([
           #("type", json.string("invalidate")),
           #(
@@ -43,25 +44,24 @@ pub fn invalidate(
 }
 
 pub fn activity(session: String, encode: fn() -> String) -> Nil {
-  case has_subscribers() {
+  case bus_queues.has_subscribers() {
     False -> Nil
-    True -> publish_activity(session, encode())
+    True -> bus_queues.publish_activity(session, encode())
   }
 }
 
 pub fn running(session: String, running: Bool) -> Nil {
-  mark_running(session, running)
+  bus_queues.mark_running(session, running)
 }
 
-@external(erlang, "albedo_bus", "mark_running")
-fn mark_running(session: String, running: Bool) -> Nil
-
 /// Remove a stopped actor's mark without clearing a replacement actor's turn.
-@external(erlang, "albedo_bus", "forget")
-pub fn forget_running(session: String, owner: process.Pid) -> Nil
+pub fn forget_running(session: String, owner: process.Pid) -> Nil {
+  bus_queues.forget(session, owner)
+}
 
-@external(erlang, "albedo_bus", "running")
-pub fn is_running(session: String) -> Bool
+pub fn is_running(session: String) -> Bool {
+  bus_queues.running(session)
+}
 
 pub fn spawned(member: identity.Member) -> Nil {
   invalidate(
@@ -77,15 +77,17 @@ pub fn closed(session: String) -> Nil {
 
 /// An agent's ephemeral note belongs to its session owner, so the actor's
 /// stream, snapshot, and collection tail observe the same publication.
-@external(erlang, "albedo_bus", "progress")
-pub fn progress(session: String, text: String) -> Nil
+pub fn progress(session: String, text: String) -> Nil {
+  bus_queues.progress(session, text)
+}
 
-@external(erlang, "albedo_bus", "register_progress")
 pub fn register_progress(
   session: String,
   owner: process.Pid,
   publish: fn(String) -> Nil,
-) -> Nil
+) -> Nil {
+  bus_queues.register_progress(session, owner, publish)
+}
 
 pub fn mailed(
   id: String,
@@ -99,7 +101,7 @@ pub fn mailed(
     "" -> None
     name -> Some(scalar_prefix(name, 100))
   }
-  publish_mail(
+  bus_queues.publish_mail(
     sender,
     recipient,
     json.object([
@@ -125,7 +127,8 @@ fn scalar_prefix(value: String, count: Int) -> String {
 }
 
 /// One subscriber's bounded queue, removed when its stream process dies.
-pub type Subscription
+pub type Subscription =
+  bus_queues.Subscription
 
 /// Events stay encoded on the bus; `invalidated` says whether any of them
 /// came from `invalidate`.
@@ -136,45 +139,42 @@ pub type Batch {
 
 /// Filter activity at producer admission, before a subscriber queue spends
 /// its byte/event budget. Invalidation and mail remain visible to the scope.
-@external(erlang, "albedo_bus", "subscribe_filtered")
 pub fn subscribe_filtered(
   owner: process.Pid,
   notify: fn() -> Nil,
   session_ids: List(String),
-) -> Subscription
+) -> Subscription {
+  bus_queues.subscribe_filtered(owner, notify, session_ids)
+}
 
 /// Remove the queue and stop its owner monitor before the owner exits.
-@external(erlang, "albedo_bus", "unsubscribe")
-pub fn unsubscribe(subscription: Subscription) -> Nil
+pub fn unsubscribe(subscription: Subscription) -> Nil {
+  bus_queues.unsubscribe(subscription)
+}
 
 /// Capture before reading membership. A concurrent invalidation invalidates it.
-@external(erlang, "albedo_bus", "filter_revision")
-pub fn filter_revision(subscription: Subscription) -> Int
+pub fn filter_revision(subscription: Subscription) -> Int {
+  bus_queues.filter_revision(subscription)
+}
 
 /// Replace only if no invalidation widened the filter during the read.
-@external(erlang, "albedo_bus", "set_filter")
 pub fn set_filter(
   subscription: Subscription,
   revision: Int,
   session_ids: List(String),
-) -> Nil
+) -> Nil {
+  bus_queues.set_filter(subscription, revision, session_ids)
+}
 
 /// Take one bounded batch, keeping notification latched until sending finishes.
-@external(erlang, "albedo_bus", "drain")
-pub fn drain(subscription: Subscription) -> Batch
+pub fn drain(subscription: Subscription) -> Batch {
+  case bus_queues.drain(subscription) {
+    Ok(#(events, invalidated)) -> Batch(events, invalidated)
+    Error(Nil) -> Overflow
+  }
+}
 
 /// Rearm after sending. A timer can run before the pending wake was consumed.
-@external(erlang, "albedo_bus", "rearm")
-pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil
-
-@external(erlang, "albedo_bus", "publish_activity")
-fn publish_activity(session: String, event: String) -> Nil
-
-@external(erlang, "albedo_bus", "publish_invalidate")
-fn publish_invalidate(event: String, session_ids: List(String)) -> Nil
-
-@external(erlang, "albedo_bus", "has_subscribers")
-fn has_subscribers() -> Bool
-
-@external(erlang, "albedo_bus", "publish_mail")
-fn publish_mail(sender: Option(String), recipient: String, event: String) -> Nil
+pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
+  bus_queues.rearm(subscription, wake_consumed)
+}

@@ -3,44 +3,44 @@
 -export([invalidated_session_events/0, stale_refresh/0, moving_membership/0]).
 
 invalidated_session_events() ->
-    Subscription = albedo_bus:subscribe_filtered(self(), fun() -> ok end, []),
-    albedo_bus:publish_invalidate(<<"invalidate child">>, [<<"child">>]),
-    albedo_bus:publish_activity(<<"child">>, <<"child activity">>),
-    albedo_bus:publish_activity(<<"stranger">>, <<"stranger activity">>),
-    albedo_bus:publish_mail({some, <<"stranger">>}, <<"child">>, <<"mail to child">>),
-    albedo_bus:publish_mail({some, <<"stranger">>}, <<"other">>, <<"mail elsewhere">>),
-    {batch, Events, Invalidated} = albedo_bus:drain(Subscription),
-    albedo_bus:unsubscribe(Subscription),
+    Subscription = 'albedo@daemon@bus_queues':subscribe_filtered(self(), fun() -> ok end, []),
+    'albedo@daemon@bus_queues':publish_invalidate(<<"invalidate child">>, [<<"child">>]),
+    'albedo@daemon@bus_queues':publish_activity(<<"child">>, <<"child activity">>),
+    'albedo@daemon@bus_queues':publish_activity(<<"stranger">>, <<"stranger activity">>),
+    'albedo@daemon@bus_queues':publish_mail({some, <<"stranger">>}, <<"child">>, <<"mail to child">>),
+    'albedo@daemon@bus_queues':publish_mail({some, <<"stranger">>}, <<"other">>, <<"mail elsewhere">>),
+    {batch, Events, Invalidated} = 'albedo@daemon@bus':drain(Subscription),
+    'albedo@daemon@bus_queues':unsubscribe(Subscription),
     json:encode(#{events => Events, invalidated => Invalidated}).
 
 %% This is the refresh's exact ordering, with publication between its read
 %% revision and its attempted replacement. No scheduler timing is needed.
 stale_refresh() ->
-    Subscription = albedo_bus:subscribe_filtered(self(), fun() -> ok end, [<<"old">>]),
+    Subscription = 'albedo@daemon@bus_queues':subscribe_filtered(self(), fun() -> ok end, [<<"old">>]),
     try
-        Revision = albedo_bus:filter_revision(Subscription),
-        albedo_bus:publish_invalidate(<<"invalidate child">>, [<<"child">>]),
-        albedo_bus:set_filter(Subscription, Revision, [<<"old">>]),
-        albedo_bus:publish_activity(<<"child">>, <<"child activity">>),
-        albedo_bus:publish_mail(none, <<"child">>, <<"child mail">>),
-        albedo_bus:publish_activity(<<"stranger">>, <<"unrelated">>),
-        {batch, Before, true} = albedo_bus:drain(Subscription),
-        GlobalRevision = albedo_bus:filter_revision(Subscription),
-        albedo_bus:publish_invalidate(<<"global invalidate">>, []),
-        albedo_bus:set_filter(Subscription, GlobalRevision, []),
-        albedo_bus:publish_activity(<<"child">>, <<"after global invalidate">>),
-        {batch, Global, true} = albedo_bus:drain(Subscription),
-        Fresh = albedo_bus:filter_revision(Subscription),
-        albedo_bus:set_filter(Subscription, Fresh, []),
-        albedo_bus:publish_activity(<<"child">>, <<"removed activity">>),
-        albedo_bus:publish_mail(none, <<"child">>, <<"removed mail">>),
-        {batch, After, false} = albedo_bus:drain(Subscription),
-        albedo_bus:unsubscribe(Subscription),
-        albedo_bus:set_filter(Subscription, Fresh, [<<"child">>]),
-        {batch, Closed, false} = albedo_bus:drain(Subscription),
+        Revision = 'albedo@daemon@bus_queues':filter_revision(Subscription),
+        'albedo@daemon@bus_queues':publish_invalidate(<<"invalidate child">>, [<<"child">>]),
+        'albedo@daemon@bus_queues':set_filter(Subscription, Revision, [<<"old">>]),
+        'albedo@daemon@bus_queues':publish_activity(<<"child">>, <<"child activity">>),
+        'albedo@daemon@bus_queues':publish_mail(none, <<"child">>, <<"child mail">>),
+        'albedo@daemon@bus_queues':publish_activity(<<"stranger">>, <<"unrelated">>),
+        {batch, Before, true} = 'albedo@daemon@bus':drain(Subscription),
+        GlobalRevision = 'albedo@daemon@bus_queues':filter_revision(Subscription),
+        'albedo@daemon@bus_queues':publish_invalidate(<<"global invalidate">>, []),
+        'albedo@daemon@bus_queues':set_filter(Subscription, GlobalRevision, []),
+        'albedo@daemon@bus_queues':publish_activity(<<"child">>, <<"after global invalidate">>),
+        {batch, Global, true} = 'albedo@daemon@bus':drain(Subscription),
+        Fresh = 'albedo@daemon@bus_queues':filter_revision(Subscription),
+        'albedo@daemon@bus_queues':set_filter(Subscription, Fresh, []),
+        'albedo@daemon@bus_queues':publish_activity(<<"child">>, <<"removed activity">>),
+        'albedo@daemon@bus_queues':publish_mail(none, <<"child">>, <<"removed mail">>),
+        {batch, After, false} = 'albedo@daemon@bus':drain(Subscription),
+        'albedo@daemon@bus_queues':unsubscribe(Subscription),
+        'albedo@daemon@bus_queues':set_filter(Subscription, Fresh, [<<"child">>]),
+        {batch, Closed, false} = 'albedo@daemon@bus':drain(Subscription),
         json:encode(#{before => Before, global => Global, after_refresh => After, closed => Closed})
     after
-        albedo_bus:unsubscribe(Subscription)
+        'albedo@daemon@bus_queues':unsubscribe(Subscription)
     end.
 
 %% Move an unseen member above the first page's cursor on the real store.

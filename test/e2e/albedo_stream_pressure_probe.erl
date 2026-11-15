@@ -117,7 +117,7 @@ publish(Ids, Start, Count, Size) ->
     lists:foreach(
         fun(Index) ->
             Id = lists:nth(1 + ((Index - 1) rem length(Ids)), Ids),
-            albedo_bus:publish(iolist_to_binary(activity_event(Id, Index, Size)))
+            'albedo@daemon@bus_queues':publish(iolist_to_binary(activity_event(Id, Index, Size)))
         end,
         lists:seq(Start, Start + Count - 1)
     ),
@@ -185,7 +185,7 @@ burst_json(Ids, Count, Size) ->
         Peak = lists:foldl(
             fun(_, Acc) ->
                 [Id | _] = Ids,
-                albedo_bus:publish(iolist_to_binary(burst_event(Id, Size))),
+                'albedo@daemon@bus_queues':publish(iolist_to_binary(burst_event(Id, Size))),
                 maps:merge_with(fun(_, A, B) -> max(A, B) end, Acc, measure())
             end,
             measure(),

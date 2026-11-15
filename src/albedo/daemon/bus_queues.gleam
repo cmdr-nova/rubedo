@@ -1,0 +1,594 @@
+//// Bounded subscriber queues. Publishers admit directly into ETS, and
+//// subscriber mailboxes carry only a coalesced wake, never event payloads.
+////
+//// The `albedo_bus` table holds `{Ref, {Owner, Notify, Control, Filter}}`
+//// with `Filter = {Revision, #{Session => true}}`. The `albedo_bus_queues`
+//// table holds `{Ref, {Queue, Count, Bytes, Invalidated}}`. Every update
+//// compares and swaps the whole row. `Control` is an atomics array: cell 1
+//// latches overflow and cell 2 gates the wake.
+
+import albedo/harness/sdk/protect
+import gleam/bit_array
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/reference.{type Reference}
+import gleam/list
+import gleam/option.{type Option, Some}
+
+const event_limit = 256
+
+const byte_limit = 1_048_576
+
+const cas_attempts = 32
+
+const overflowed = 1
+
+const woken = 2
+
+type Control
+
+type Queue
+
+type Filter =
+  #(Int, Dict(String, Bool))
+
+type Subscriber =
+  #(Pid, fn() -> Nil, Control, Filter)
+
+type Pending =
+  #(Queue, Int, Int, Bool)
+
+/// One subscriber's queue and the watcher that removes it when its owner
+/// exits.
+pub opaque type Subscription {
+  Subscription(ref: Reference, stop: Subject(Nil))
+}
+
+type Watch {
+  OwnerDown
+  Stopped
+}
+
+/// Subscribe `owner` to invalidations and mail, and to the activity of
+/// `sessions`. `notify` runs once per wake, in the publisher's process.
+pub fn subscribe_filtered(
+  owner: Pid,
+  notify: fn() -> Nil,
+  sessions: List(String),
+) -> Subscription {
+  let filter = #(0, members(sessions))
+  let ref = reference.new()
+  let control = new_atomics(2, [#(atom.create("signed"), False)])
+  let ready = process.new_subject()
+  let watcher =
+    process.spawn_unlinked(fn() {
+      let stop = process.new_subject()
+      let monitor = process.monitor(owner)
+      register(queues(), ref, #(queue_new(), 0, 0, False))
+      register(subscribers(), ref, #(owner, notify, control, filter))
+      process.send(ready, stop)
+      let outcome =
+        process.new_selector()
+        |> process.select_specific_monitor(monitor, fn(_) { OwnerDown })
+        |> process.select_map(stop, fn(_) { Stopped })
+        |> process.selector_receive_forever
+      case outcome {
+        OwnerDown -> {
+          let _ = ets_delete(subscribers(), ref)
+          let _ = ets_delete(queues(), ref)
+          Nil
+        }
+        Stopped -> process.demonitor_process(monitor)
+      }
+    })
+  let started = process.monitor(watcher)
+  let outcome =
+    process.new_selector()
+    |> process.select_map(ready, Ok)
+    |> process.select_specific_monitor(started, Error)
+    |> process.selector_receive_forever
+  case outcome {
+    Ok(stop) -> {
+      process.demonitor_process(started)
+      Subscription(ref, stop)
+    }
+    Error(_) -> panic as "subscription_failed"
+  }
+}
+
+/// Remove the queue and stop the owner watch.
+pub fn unsubscribe(subscription: Subscription) -> Nil {
+  let _ = ets_delete(subscribers(), subscription.ref)
+  let _ = ets_delete(queues(), subscription.ref)
+  process.send(subscription.stop, Nil)
+}
+
+pub fn has_subscribers() -> Bool {
+  case decode.run(ets_info(subscribers(), atom.create("size")), decode.int) {
+    Ok(size) -> size > 0
+    Error(_) -> False
+  }
+}
+
+/// Admit `event` to every subscriber.
+pub fn publish(event: String) -> Nil {
+  each_subscriber(fn(ref, subscriber) {
+    admit(
+      ref,
+      event,
+      size(event),
+      True,
+      subscriber.1,
+      subscriber.2,
+      cas_attempts,
+    )
+  })
+}
+
+/// An invalidation names sessions whose next events a subscriber must not
+/// miss while its own refresh is still reading the database. They join every
+/// filter as the invalidation is published, and the refresh later replaces
+/// the filter with the collection's exact members.
+pub fn publish_invalidate(event: String, sessions: List(String)) -> Nil {
+  each_subscriber(fn(ref, subscriber) {
+    widen_filter(ref, sessions, subscriber.1, subscriber.2, cas_attempts)
+    admit(
+      ref,
+      event,
+      size(event),
+      True,
+      subscriber.1,
+      subscriber.2,
+      cas_attempts,
+    )
+  })
+}
+
+fn widen_filter(
+  ref: Reference,
+  sessions: List(String),
+  notify: fn() -> Nil,
+  control: Control,
+  attempts: Int,
+) -> Nil {
+  case attempts, lookup_subscriber(ref) {
+    0, _ -> overflow(ref, notify, control)
+    _, Ok(previous) -> {
+      let #(owner, notify, control, #(revision, filter)) = previous
+      let wider =
+        list.fold(sessions, filter, fn(kept, session) {
+          dict.insert(kept, session, True)
+        })
+      let next = #(owner, notify, control, #(revision + 1, wider))
+      case replace(subscribers(), ref, previous, next) {
+        True -> Nil
+        False -> widen_filter(ref, sessions, notify, control, attempts - 1)
+      }
+    }
+    _, Error(Nil) -> Nil
+  }
+}
+
+/// Capture before reading the collection, not after. An invalidation that
+/// widens the filter during that read must survive its stale result.
+pub fn filter_revision(subscription: Subscription) -> Int {
+  case lookup_subscriber(subscription.ref) {
+    Ok(#(_, _, _, #(revision, _))) -> revision
+    Error(Nil) -> -1
+  }
+}
+
+/// A later queued invalidation will refresh skipped results. A swap cannot
+/// recreate a subscription removed while the collection was being read.
+pub fn set_filter(
+  subscription: Subscription,
+  revision: Int,
+  sessions: List(String),
+) -> Nil {
+  case lookup_subscriber(subscription.ref) {
+    Ok(#(owner, notify, control, #(current, _)) as previous)
+      if current == revision
+    -> {
+      let next = #(owner, notify, control, #(revision + 1, members(sessions)))
+      let _ = replace(subscribers(), subscription.ref, previous, next)
+      Nil
+    }
+    _ -> Nil
+  }
+}
+
+pub fn publish_activity(session: String, event: String) -> Nil {
+  each_subscriber(fn(ref, subscriber) {
+    let #(_, filter) = subscriber.3
+    case dict.has_key(filter, session) {
+      True ->
+        admit(
+          ref,
+          event,
+          size(event),
+          False,
+          subscriber.1,
+          subscriber.2,
+          cas_attempts,
+        )
+      False -> Nil
+    }
+  })
+}
+
+/// Mail crossing the selected scope remains visible at both ends. Unrelated
+/// mail never consumes a filtered subscriber's bounded queue.
+pub fn publish_mail(
+  sender: Option(String),
+  recipient: String,
+  event: String,
+) -> Nil {
+  each_subscriber(fn(ref, subscriber) {
+    let #(_, filter) = subscriber.3
+    let interested =
+      dict.has_key(filter, recipient)
+      || case sender {
+        Some(id) -> dict.has_key(filter, id)
+        _ -> False
+      }
+    case interested {
+      True ->
+        admit(
+          ref,
+          event,
+          size(event),
+          False,
+          subscriber.1,
+          subscriber.2,
+          cas_attempts,
+        )
+      False -> Nil
+    }
+  })
+}
+
+/// `invalidates` marks a batch that requires a collection refresh, so a
+/// drain reports it without decoding the encoded events.
+fn admit(
+  ref: Reference,
+  event: String,
+  bytes: Int,
+  invalidates: Bool,
+  notify: fn() -> Nil,
+  control: Control,
+  attempts: Int,
+) -> Nil {
+  case atomics_get(control, overflowed), attempts {
+    1, _ -> Nil
+    _, 0 -> overflow(ref, notify, control)
+    _, _ ->
+      case lookup_pending(ref) {
+        Error(Nil) -> Nil
+        Ok(previous) -> {
+          let #(queue, count, held, invalidated) = previous
+          case count + 1 > event_limit || held + bytes > byte_limit {
+            True ->
+              case replace(queues(), ref, previous, previous) {
+                True -> overflow(ref, notify, control)
+                False ->
+                  admit(
+                    ref,
+                    event,
+                    bytes,
+                    invalidates,
+                    notify,
+                    control,
+                    attempts - 1,
+                  )
+              }
+            False -> {
+              let next = #(
+                queue_in(event, queue),
+                count + 1,
+                held + bytes,
+                invalidated || invalidates,
+              )
+              case replace(queues(), ref, previous, next) {
+                True -> wake(notify, control)
+                False ->
+                  admit(
+                    ref,
+                    event,
+                    bytes,
+                    invalidates,
+                    notify,
+                    control,
+                    attempts - 1,
+                  )
+              }
+            }
+          }
+        }
+      }
+  }
+}
+
+/// The separate atomic latch makes overload finite even under competing
+/// publishers. A stale swap can only replace an existing row, so deletion
+/// prevents an in-progress admission from recreating an overflowed queue.
+fn overflow(ref: Reference, notify: fn() -> Nil, control: Control) -> Nil {
+  case compare_exchange(control, overflowed, 0, 1) == ok() {
+    True -> {
+      let _ = ets_delete(queues(), ref)
+      wake(notify, control)
+    }
+    False -> Nil
+  }
+}
+
+fn wake(notify: fn() -> Nil, control: Control) -> Nil {
+  case compare_exchange(control, woken, 0, 1) == ok() {
+    True -> {
+      let _ = protect.attempt(notify)
+      Nil
+    }
+    False -> Nil
+  }
+}
+
+/// A batch of encoded events and whether any came from an invalidation, or
+/// `Error(Nil)` when the queue overflowed.
+pub fn drain(subscription: Subscription) -> Result(#(List(String), Bool), Nil) {
+  case lookup_subscriber(subscription.ref) {
+    Ok(#(_, notify, control, _)) ->
+      drain_queue(subscription.ref, notify, control, cas_attempts)
+    Error(Nil) -> Ok(#([], False))
+  }
+}
+
+fn drain_queue(
+  ref: Reference,
+  notify: fn() -> Nil,
+  control: Control,
+  attempts: Int,
+) -> Result(#(List(String), Bool), Nil) {
+  case atomics_get(control, overflowed), attempts {
+    1, _ -> {
+      let _ = ets_delete(queues(), ref)
+      Error(Nil)
+    }
+    _, 0 -> {
+      overflow(ref, notify, control)
+      Error(Nil)
+    }
+    _, _ ->
+      case lookup_pending(ref) {
+        Error(Nil) -> Ok(#([], False))
+        Ok(previous) ->
+          case replace(queues(), ref, previous, #(queue_new(), 0, 0, False)) {
+            False -> drain_queue(ref, notify, control, attempts - 1)
+            True ->
+              case atomics_get(control, overflowed) {
+                1 -> {
+                  let _ = ets_delete(queues(), ref)
+                  Error(Nil)
+                }
+                _ -> Ok(#(queue_to_list(previous.0), previous.3))
+              }
+          }
+      }
+  }
+}
+
+/// A periodic flush can overtake the wake already in the stream mailbox.
+/// Only consuming that wake permits rearming. Otherwise its gate stays set.
+pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
+  case lookup_subscriber(subscription.ref) {
+    Ok(#(_, notify, control, _)) -> {
+      case wake_consumed {
+        True -> {
+          let _ = atomics_put(control, woken, 0)
+          Nil
+        }
+        False -> Nil
+      }
+      case atomics_get(control, overflowed), lookup_pending(subscription.ref) {
+        1, _ -> wake(notify, control)
+        0, Ok(#(_, count, _, _)) if count > 0 -> wake(notify, control)
+        _, _ -> Nil
+      }
+    }
+    Error(Nil) -> Nil
+  }
+}
+
+// ---- running turns and progress ---------------------------------------------------
+
+/// Whether each session is running a turn, as its actor last announced. The
+/// registry reads this instead of asking a session, which may be busy.
+pub fn mark_running(session: String, running: Bool) -> Nil {
+  case running {
+    True -> register(atom.create("albedo_running"), session, process.self())
+    False -> forget(session, process.self())
+  }
+}
+
+pub fn running(session: String) -> Bool {
+  case lookup(atom.create("albedo_running"), session) {
+    Ok(owner) -> process.is_alive(unsafe_pid(owner))
+    Error(Nil) -> False
+  }
+}
+
+/// Delayed cleanup from a former owner must preserve its replacement.
+pub fn forget(session: String, owner: Pid) -> Nil {
+  let _ =
+    protect.attempt(fn() {
+      delete_object(atom.create("albedo_running"), #(session, owner))
+    })
+  Nil
+}
+
+/// Model progress is published by the same session owner as all other live
+/// observations. A bus publisher cannot capture another actor's status or
+/// tail.
+pub fn register_progress(
+  session: String,
+  owner: Pid,
+  publish: fn(String) -> Nil,
+) -> Nil {
+  let table = atom.create("albedo_session_progress")
+  register(table, session, #(owner, publish))
+  process.spawn_unlinked(fn() {
+    let monitor = process.monitor(owner)
+    let _ =
+      process.new_selector()
+      |> process.select_specific_monitor(monitor, fn(_) { Nil })
+      |> process.selector_receive_forever
+    forget(session, owner)
+    let _ =
+      protect.attempt(fn() {
+        delete_object(table, #(session, #(owner, publish)))
+      })
+    Nil
+  })
+  Nil
+}
+
+pub fn progress(session: String, text: String) -> Nil {
+  case lookup(atom.create("albedo_session_progress"), session) {
+    Ok(found) -> {
+      let #(owner, publish): #(Pid, fn(String) -> Nil) = unsafe_coerce(found)
+      case process.is_alive(owner) {
+        True -> publish(text)
+        False -> Nil
+      }
+    }
+    Error(Nil) -> Nil
+  }
+}
+
+// ---- helpers --------------------------------------------------------------------
+
+fn subscribers() -> Atom {
+  atom.create("albedo_bus")
+}
+
+fn queues() -> Atom {
+  atom.create("albedo_bus_queues")
+}
+
+fn members(sessions: List(String)) -> Dict(String, Bool) {
+  sessions |> list.map(fn(session) { #(session, True) }) |> dict.from_list
+}
+
+fn size(event: String) -> Int {
+  bit_array.byte_size(bit_array.from_string(event))
+}
+
+fn each_subscriber(run: fn(Reference, Subscriber) -> Nil) -> Nil {
+  case ets_whereis(subscribers()) == atom.to_dynamic(atom.create("undefined")) {
+    True -> Nil
+    False ->
+      list.each(tab2list(subscribers()), fn(row: #(Reference, Subscriber)) {
+        run(row.0, row.1)
+      })
+  }
+}
+
+fn lookup_subscriber(ref: Reference) -> Result(Subscriber, Nil) {
+  case ets_lookup(subscribers(), ref) {
+    [#(_, subscriber)] -> Ok(subscriber)
+    _ -> Error(Nil)
+  }
+}
+
+fn lookup_pending(ref: Reference) -> Result(Pending, Nil) {
+  case ets_lookup(queues(), ref) {
+    [#(_, pending)] -> Ok(pending)
+    _ -> Error(Nil)
+  }
+}
+
+/// Swap the row for `ref` from exactly `previous` to `next`.
+fn replace(table: Atom, ref: Reference, previous: a, next: a) -> Bool {
+  let variable = atom.create("$1")
+  let constant = atom.create("const")
+  select_replace(table, [
+    #(
+      #(ref, variable),
+      [#(atom.create("=:="), variable, #(constant, previous))],
+      [#(constant, #(ref, next))],
+    ),
+  ])
+  == 1
+}
+
+/// `{ok, Value}` from the registry, or `Error(Nil)` for `undefined`.
+fn lookup(table: Atom, id: String) -> Result(Dynamic, Nil) {
+  case decode.run(registry_lookup(table, id), decode.at([1], decode.dynamic)) {
+    Ok(value) -> Ok(value)
+    Error(_) -> Error(Nil)
+  }
+}
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
+
+@external(erlang, "albedo_registry", "register")
+fn register(table: Atom, id: id, value: value) -> Nil
+
+@external(erlang, "albedo_registry", "lookup")
+fn registry_lookup(table: Atom, id: String) -> Dynamic
+
+@external(erlang, "ets", "whereis")
+fn ets_whereis(table: Atom) -> Dynamic
+
+@external(erlang, "ets", "tab2list")
+fn tab2list(table: Atom) -> List(#(Reference, Subscriber))
+
+@external(erlang, "ets", "lookup")
+fn ets_lookup(table: Atom, key: Reference) -> List(#(Reference, row))
+
+@external(erlang, "ets", "delete")
+fn ets_delete(table: Atom, key: Reference) -> Bool
+
+@external(erlang, "ets", "delete_object")
+fn delete_object(table: Atom, row: row) -> Bool
+
+@external(erlang, "ets", "info")
+fn ets_info(table: Atom, item: Atom) -> Dynamic
+
+@external(erlang, "ets", "select_replace")
+fn select_replace(table: Atom, spec: List(spec)) -> Int
+
+@external(erlang, "atomics", "new")
+fn new_atomics(size: Int, options: List(#(Atom, Bool))) -> Control
+
+@external(erlang, "atomics", "get")
+fn atomics_get(control: Control, index: Int) -> Int
+
+@external(erlang, "atomics", "put")
+fn atomics_put(control: Control, index: Int, value: Int) -> Dynamic
+
+@external(erlang, "atomics", "compare_exchange")
+fn compare_exchange(
+  control: Control,
+  index: Int,
+  expected: Int,
+  desired: Int,
+) -> Dynamic
+
+@external(erlang, "queue", "new")
+fn queue_new() -> Queue
+
+@external(erlang, "queue", "in")
+fn queue_in(event: String, queue: Queue) -> Queue
+
+@external(erlang, "queue", "to_list")
+fn queue_to_list(queue: Queue) -> List(String)
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_pid(value: Dynamic) -> Pid
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_coerce(value: Dynamic) -> a

@@ -15,8 +15,8 @@ old_owner_cleanup_preserves_replacement_test() ->
         after 5000 -> error(idle_stalled)
         end,
         ?assertEqual([{Session, Replacement}], ets:lookup(albedo_running, Session)),
-        nil = albedo_bus:forget(Session, Previous),
-        ?assert(albedo_bus:running(Session)),
+        nil = 'albedo@daemon@bus_queues':forget(Session, Previous),
+        ?assert('albedo@daemon@bus_queues':running(Session)),
         stop(Previous),
         wait_for_exit(PreviousWatcher),
         ?assertEqual([{Session, Replacement}], ets:lookup(albedo_running, Session)),
@@ -37,10 +37,10 @@ dead_owner_reads_idle_before_monitor_removes_record_test() ->
     {Owner, Watcher} = owner(Session),
     true = erlang:suspend_process(Watcher),
     try
-        ?assert(albedo_bus:running(Session)),
+        ?assert('albedo@daemon@bus_queues':running(Session)),
         stop(Owner),
         ?assertEqual([{Session, Owner}], ets:lookup(albedo_running, Session)),
-        ?assertNot(albedo_bus:running(Session))
+        ?assertNot('albedo@daemon@bus_queues':running(Session))
     after
         erlang:resume_process(Watcher),
         stop(Owner),
@@ -61,8 +61,8 @@ owner(Session) ->
         receive
             start -> ok
         end,
-        nil = albedo_bus:register_progress(Session, self(), fun(_) -> nil end),
-        nil = albedo_bus:mark_running(Session, true),
+        nil = 'albedo@daemon@bus_queues':register_progress(Session, self(), fun(_) -> nil end),
+        nil = 'albedo@daemon@bus_queues':mark_running(Session, true),
         Parent ! {ready, self()},
         owner_loop(Session)
     end),
@@ -83,7 +83,7 @@ owner(Session) ->
 owner_loop(Session) ->
     receive
         {idle, Parent} ->
-            nil = albedo_bus:mark_running(Session, false),
+            nil = 'albedo@daemon@bus_queues':mark_running(Session, false),
             Parent ! {idle, self()},
             owner_loop(Session);
         stop ->

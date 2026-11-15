@@ -100,7 +100,7 @@ albedo@openai_api@stream_http
 albedo@openai_api@types
 albedo@text_scalars
 albedo_actor_call
-albedo_bus
+albedo@daemon@bus_queues
 albedo_cache_ttl
 albedo_capability_catalog
 albedo_commands
