@@ -4,46 +4,46 @@
 //// unescaped (JSON-escaped Go source cost 28% more tokens).
 
 import albedo/clock
+import albedo/harness/kernel/tool
+import albedo/harness/sdk/message_content
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
-
-/// How every stored cell result starts (`outcome_json`).
-const stored_result = "{\"cell_id\":"
-
-/// `input` as the request carries it: a python result in its text view.
-pub fn request_input(input: types.Input) -> types.Input {
-  request_entry(input, None)
-}
+import gleam/set.{type Set}
 
 /// `input` as the request carries it with its UTC timestamp (`at` in python
 /// JSON headers, or a leading UTC line on other user and tool inputs).
-pub fn request_entry(input: types.Input, at: Option(Int)) -> types.Input {
+pub fn request_entry(
+  input: types.Input,
+  at: Option(Int),
+  cell_calls: Set(String),
+) -> types.Input {
   case input {
     types.ToolOutput(id, stored, images) ->
-      case string.starts_with(stored, stored_result) {
-        True -> types.ToolOutput(id, model_text_at(stored, at), images)
-        False -> transcript.stamp(input, at)
+      case set.contains(cell_calls, id), stored_text(stored, at) {
+        True, Ok(text) -> types.ToolOutput(id, text, images)
+        _, _ -> transcript.stamp(input, at)
       }
     _ -> transcript.stamp(input, at)
   }
 }
 
-/// The text view of a stored result, or `stored` itself when it is not one
-/// (a call that could not run has no status or output).
-pub fn model_text(stored: String) -> String {
-  model_text_at(stored, None)
+/// The ids of the calls to the cell tool in `inputs`.
+pub fn cell_calls(inputs: List(types.Input)) -> Set(String) {
+  list.flat_map(inputs, message_content.calls)
+  |> list.filter(fn(call) { call.name == tool.name })
+  |> list.map(fn(call) { call.id })
+  |> set.from_list
 }
 
-fn model_text_at(stored: String, at: Option(Int)) -> String {
-  case string.starts_with(stored, stored_result) {
-    False -> stored
-    True -> json.parse(stored, text_decoder(at)) |> result.unwrap(stored)
-  }
+/// The text view of a stored cell result. A cell call that could not run has
+/// an error reply instead, which has no view.
+fn stored_text(stored: String, at: Option(Int)) -> Result(String, Nil) {
+  json.parse(stored, text_decoder(at)) |> result.replace_error(Nil)
 }
 
 fn text_decoder(at: Option(Int)) -> decode.Decoder(String) {

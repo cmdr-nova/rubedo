@@ -2636,6 +2636,42 @@ pub fn acknowledge_shells(
   }
 }
 
+/// The receipts of the session's attached shell commands that no response has
+/// started for: each as a request carries it, and as the transcript stores it.
+pub fn pending_shell_receipts(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(#(String, String)), String) {
+  use rows <- result.map(
+    store.read(
+      ledger,
+      "SELECT t.payload,t.timestamp,t.stamped FROM shell_commands c JOIN transcript t ON t.seq=c.history_seq AND t.session=c.session WHERE c.session=? AND c.delivery='pending' AND c.history_seq>0 AND c.status!='running'",
+      [sqlight.text(session)],
+      {
+        use payload <- decode.field(0, decode.bit_array)
+        use timestamp <- decode.field(1, decode.optional(decode.int))
+        use stamped <- decode.field(2, sqlight.decode_bool())
+        decode.success(#(payload, timestamp, stamped))
+      },
+    ),
+  )
+  list.filter_map(rows, fn(row) {
+    case codec.unpack(row.0, unread) {
+      Ok(types.User(text) as stored) -> {
+        let at = case row.2 {
+          True -> row.1
+          False -> None
+        }
+        case transcript.stamp(stored, at) {
+          types.User(sent) -> Ok(#(sent, text))
+          _ -> Error(Nil)
+        }
+      }
+      _ -> Error(Nil)
+    }
+  })
+}
+
 /// A note waiting in the inbox to be attached (row `id`) is written into the
 /// transcript while the session rests; the row's delivery commits with it.
 /// Answers the note's timestamp.

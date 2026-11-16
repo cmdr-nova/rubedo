@@ -24,7 +24,6 @@ import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 pub type Messages(message) {
   Messages(
@@ -476,30 +475,25 @@ fn collect_garbage() -> Bool
 fn label(kind: String, id: String) -> Nil
 
 /// Observe actual response starts, not preparation or a completed generation.
-/// The closure captures only this request's shell texts, never session state.
+/// Each request is checked against the session's pending shell receipts, so
+/// the closure captures only the store and the session's id.
 fn delivery_client(
   client: extension.Upstream,
+  ledger: store.Store,
+  session: String,
   owner: Subject(message),
   run_id: String,
   messages: Messages(message),
 ) -> extension.Upstream {
   extension.Upstream(..client, stream: fn(request: types.Request, on_event) {
+    let pending =
+      conversation.pending_shell_receipts(ledger, session)
+      |> result.unwrap([])
     let receipts =
-      list.filter_map(request.input, fn(input) {
-        case input {
-          types.User(text) -> {
-            let body = transcript.unstamp_text(text)
-            case
-              string.starts_with(
-                body,
-                "[Human shell command; not a model tool call]\n$ ",
-              )
-            {
-              True -> Ok(body)
-              False -> Error(Nil)
-            }
-          }
-          _ -> Error(Nil)
+      list.filter_map(pending, fn(receipt) {
+        case list.contains(request.input, types.User(receipt.0)) {
+          True -> Ok(receipt.1)
+          False -> Error(Nil)
         }
       })
     client.stream(request, fn(event) {
@@ -539,7 +533,8 @@ pub fn start(
   let ledger = runtime.ledger(state.host)
   let stop = turn.latch()
   let client = case work {
-    turn.Turn(..) -> delivery_client(client, owner, run_id, messages)
+    turn.Turn(..) ->
+      delivery_client(client, ledger, state.info.id, owner, run_id, messages)
     _ -> client
   }
   let client = stoppable(client, owner, stop)

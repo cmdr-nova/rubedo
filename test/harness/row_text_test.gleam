@@ -14,6 +14,7 @@ import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/json
 import gleam/option.{None, Some}
+import gleam/set
 import gleam/string
 import gleeunit/should
 
@@ -107,11 +108,24 @@ pub fn python_request_entry_embeds_at_in_json_header_test() -> Nil {
     python_view.request_entry(
       types.ToolOutput("t1", stored, []),
       Some(1_794_590_643_000),
+      set.from_list(["t1"]),
     )
   let assert Ok(#(header, output)) = string.split_once(body, "\n")
   output |> should.equal("hi\n")
   string.contains(header, "\"at\":\"2026-11-13T17:24:03Z\"")
   |> should.be_true
+}
+
+pub fn a_cell_call_that_could_not_run_keeps_its_error_reply_test() -> Nil {
+  let refused = "{\"error\":\"cancelled\"}"
+  python_view.request_entry(
+    types.ToolOutput("t1", refused, []),
+    Some(1_794_590_643_000),
+    set.from_list(["t1"]),
+  )
+  |> should.equal(
+    types.ToolOutput("t1", "[2026-11-13T17:24:03Z]\n" <> refused, []),
+  )
 }
 
 pub fn source_page_includes_utc_timestamp_in_header_test() -> Nil {

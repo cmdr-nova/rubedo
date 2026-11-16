@@ -1938,9 +1938,15 @@ fn request_entries(
   entries: List(transcript.Entry),
   images: types.ImageLimits,
 ) -> List(types.Input) {
+  let cells =
+    python_view.cell_calls(list.map(entries, fn(entry) { entry.input }))
   let stamped =
     list.map(entries, fn(entry) {
-      python_view.request_entry(entry.input, transcript.model_timestamp(entry))
+      python_view.request_entry(
+        entry.input,
+        transcript.model_timestamp(entry),
+        cells,
+      )
     })
   case images.max_images {
     Some(0) -> list.map(stamped, without_images)
