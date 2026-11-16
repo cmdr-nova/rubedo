@@ -9,6 +9,7 @@
 
 import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/stream as messages_stream
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
@@ -216,18 +217,25 @@ pub fn stream(
           headers: headers(client, request),
           refusal:,
         ),
+        network_context.transport(),
         reducer.reducer_with(client.connection.protocol, cost),
         on_event,
       )
     }
     ResponsesRoute -> {
       use exchange <- result.try(encode_responses(client, request))
-      openai_api.exchange(exchange, bridge.responses_reducer(cost), on_event)
+      openai_api.exchange(
+        exchange,
+        network_context.transport(),
+        bridge.responses_reducer(cost),
+        on_event,
+      )
     }
     MessagesRoute -> {
       use exchange <- result.try(encode_messages(client, request))
       openai_api.exchange(
         exchange,
+        network_context.transport(),
         messages_stream.reducer(request.model, request.tools, cost),
         on_event,
       )

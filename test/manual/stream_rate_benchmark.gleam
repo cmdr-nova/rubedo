@@ -19,6 +19,7 @@ import albedo/anthropic_api/stream as anthropic
 import albedo/gemini_api/stream as vertex
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/stream as antigravity
+import albedo/harness/sdk/network_context
 import albedo/openai_api as openai
 import albedo/openai_api/cost
 import albedo/openai_api/refusal
@@ -161,21 +162,29 @@ fn stream(protocol: Protocol, base: String) -> Result(types.Turn, types.Error) {
       openai.stream(
         openai.client(protocol, base, ""),
         openai.request("mock", [types.User("go")]),
+        network_context.transport(),
         on_event,
         cost.none,
       )
     Claude ->
       openai.exchange(
         exchange(base <> "/messages"),
+        network_context.transport(),
         anthropic.reducer("mock", [], cost.none),
         on_event,
       )
     Vertex ->
-      openai.exchange(exchange(base <> "/vertex"), vertex.reducer(), on_event)
+      openai.exchange(
+        exchange(base <> "/vertex"),
+        network_context.transport(),
+        vertex.reducer(),
+        on_event,
+      )
     Antigravity -> {
       let model = catalog.model("/nonexistent", "gemini-3-pro", None)
       openai.exchange(
         exchange(base <> "/antigravity"),
+        network_context.transport(),
         antigravity.reducer(model),
         on_event,
       )

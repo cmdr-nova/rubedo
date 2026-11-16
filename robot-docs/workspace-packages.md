@@ -249,9 +249,10 @@ than strings, and keep albedo policy, such as Bedrock's signed content type, in
 the albedo module that calls the package. A package does not read albedo's
 environment variables either: albedo reads `ALBEDO_TEST_TIME_SCALE` and passes
 the scale to `albedo_clock.set_scale`, and
-[`stream_http`](../src/albedo/openai_api/stream_http.gleam) reads
-`ALBEDO_PROVIDER_TIMEOUT_MS` and shortens the budgets it passes to
-`albedo_http`.
+[`network_context.transport`](../src/albedo/harness/sdk/network_context.gleam)
+reads `ALBEDO_PROVIDER_TIMEOUT_MS` into the budget cap it passes
+[`stream_http`](../src/albedo/openai_api/stream_http.gleam), which shortens the
+budgets it passes to `albedo_http`.
 
 ## How albedo consumes a package
 

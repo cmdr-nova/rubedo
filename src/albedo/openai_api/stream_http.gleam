@@ -6,12 +6,9 @@
 //// what payload a frame carries, when a body is its stream, and whether its
 //// reducer may settle a turn before the body ends.
 
-import albedo/harness/sdk/network_context
-
 import albedo/openai_api/stream
 import albedo/openai_api/types
 import albedo_clock
-import albedo_env
 import albedo_http
 import gleam/bit_array
 import gleam/int
@@ -35,6 +32,14 @@ pub type Exchange {
     /// How this provider's failure response reads: its status and body, once.
     refusal: fn(Int, String) -> types.Error,
   )
+}
+
+/// How an exchange reaches its server: the connection options, which carry
+/// the route and the trusted roots, and a cap every budget is held to. The
+/// caller builds it in the process that sends, since a route is the calling
+/// process's own.
+pub type Transport {
+  Transport(options: albedo_http.Options, budget_cap: Option(Int))
 }
 
 /// What a response whose body is not this wire's stream means.
@@ -73,11 +78,12 @@ pub type Wire(parser, frame) {
 
 pub fn exchange(
   exchange: Exchange,
+  transport: Transport,
   wire: Wire(parser, frame),
   reducer: stream.Reducer,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  let exchange = capped(exchange, budget_cap())
+  let exchange = capped(exchange, transport.budget_cap)
   let sent = albedo_clock.monotonic_ms()
   let wait =
     Wait(
@@ -88,7 +94,7 @@ pub fn exchange(
     )
   use connection <- result.try(
     albedo_http.open(
-      network_context.connection_options(),
+      transport.options,
       exchange.url,
       exchange.headers,
       exchange.body,
@@ -245,20 +251,11 @@ fn with_connection(
   }
 }
 
-/// `exchange` with every budget held to `cap` ms, when `cap` is positive.
-/// The ms every provider budget is held to, from ALBEDO_PROVIDER_TIMEOUT_MS,
-/// or 0 when it is unset: tests reach a timeout in seconds with it.
-fn budget_cap() -> Int {
-  case option.map(albedo_env.lookup("ALBEDO_PROVIDER_TIMEOUT_MS"), int.parse) {
-    Some(Ok(cap)) if cap > 0 -> cap
-    _ -> 0
-  }
-}
-
-fn capped(exchange: Exchange, cap: Int) -> Exchange {
-  case cap > 0 {
-    False -> exchange
-    True ->
+/// `exchange` with every budget held to `cap` ms, when there is a cap.
+fn capped(exchange: Exchange, cap: Option(Int)) -> Exchange {
+  case cap {
+    None -> exchange
+    Some(cap) ->
       Exchange(
         ..exchange,
         timeout_ms: int.min(exchange.timeout_ms, cap),
@@ -400,12 +397,13 @@ fn http_error(
 /// it before the connection is pooled (or discarded, if any step failed).
 pub fn with_body(
   exchange: Exchange,
+  transport: Transport,
   limit: Int,
   discard_on_error: Bool,
   on_event: fn(types.Event) -> types.Control,
   run: fn(String) -> Result(a, types.Error),
 ) -> Result(a, types.Error) {
-  let exchange = capped(exchange, budget_cap())
+  let exchange = capped(exchange, transport.budget_cap)
   let sent = albedo_clock.monotonic_ms()
   let wait =
     Wait(
@@ -416,7 +414,7 @@ pub fn with_body(
     )
   use connection <- result.try(
     albedo_http.open(
-      network_context.connection_options(),
+      transport.options,
       exchange.url,
       exchange.headers,
       exchange.body,

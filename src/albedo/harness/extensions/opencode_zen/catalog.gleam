@@ -95,7 +95,7 @@ fn list_key(endpoint: Option(String)) -> String {
 }
 
 fn models(_home: String, endpoint: String) -> Result(List(String), String) {
-  use #(status, body) <- result.try(model_catalog.fetch(
+  use #(status, body) <- result.try(model_lists.fetch(
     endpoint,
     "",
     client.user_agent(),

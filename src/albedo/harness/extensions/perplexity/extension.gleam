@@ -14,6 +14,7 @@ import albedo/harness/extensions/perplexity/wire
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
@@ -216,7 +217,7 @@ fn listing(home: String, endpoint: String) -> Result(String, Nil) {
 fn models(home: String, endpoint: String) -> Result(List(String), String) {
   let endpoint = accounts.base_url(endpoint)
   use key <- result.try(accounts.discovery_key(home, endpoint))
-  use #(status, body) <- result.try(model_catalog.fetch(
+  use #(status, body) <- result.try(model_lists.fetch(
     endpoint,
     key,
     "albedo",

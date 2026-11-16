@@ -8,6 +8,7 @@ import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/claude/billing
 import albedo/harness/extensions/claude/fast as fast_mode
 import albedo/harness/extensions/claude/files
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/token_count
 import albedo/openai_api
@@ -67,7 +68,12 @@ pub fn stream_for_mode(
         refusal.http(status, body)
       },
     )
-  openai_api.exchange(exchange, reducer(request.model, request.tools), on_event)
+  openai_api.exchange(
+    exchange,
+    network_context.transport(),
+    reducer(request.model, request.tools),
+    on_event,
+  )
 }
 
 /// The Claude Code release requests claim to be. Anthropic refuses newer models

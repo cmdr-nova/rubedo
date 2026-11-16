@@ -3,6 +3,7 @@
 //// become the sources.
 
 import albedo/harness/extensions/codex/wire
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/stream
@@ -48,9 +49,12 @@ pub fn run(
       refusal: wire.refusal,
     )
   use turn <- result.try(
-    openai_api.exchange(exchange, stream.reducer(types.Responses), fn(_) {
-      types.Continue
-    })
+    openai_api.exchange(
+      exchange,
+      network_context.transport(),
+      stream.reducer(types.Responses),
+      fn(_) { types.Continue },
+    )
     |> result.map_error(web_search.failure),
   )
   let items =

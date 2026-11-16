@@ -5,6 +5,7 @@
 import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
@@ -63,6 +64,7 @@ pub fn stream(
   use exchange <- result.try(encode(auth, base_url, now, request))
   openai_api.exchange(
     exchange,
+    network_context.transport(),
     messages_stream.reducer(request.model, request.tools, cost.none),
     on_event,
   )

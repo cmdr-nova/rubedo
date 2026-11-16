@@ -9,9 +9,12 @@
 //// One fetch runs per entry, and a failed one keeps the saved list. Every
 //// period except the fetch limit is divided by `ALBEDO_TEST_TIME_SCALE`.
 
+import albedo/harness/sdk/http
 import albedo/harness/sdk/settings
+import albedo/openai_api/catalog
 import albedo_clock
 import albedo_file
+import albedo_http/buffered
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
@@ -51,6 +54,30 @@ const unused_ms = 2_592_000_000
 
 type Fetch =
   fn() -> Result(List(String), String)
+
+/// GET `endpoint`'s OpenAI-compatible `/models` list through `sdk/http`, so
+/// the caller's route applies, with `key` as a bearer token when there is
+/// one. Answers the status and body; the provider keeps its credentials and
+/// its policy for each status, and reads ids with `catalog.ids`.
+pub fn fetch(
+  endpoint: String,
+  key: String,
+  agent: String,
+  timeout_ms: Int,
+) -> Result(#(Int, BitArray), String) {
+  let headers = case key {
+    "" -> []
+    key -> [#("authorization", "Bearer " <> key)]
+  }
+  http.get(
+    catalog.root(endpoint) <> "/models",
+    list.append(headers, [
+      #("accept", "application/json"),
+      #("user-agent", agent),
+    ]),
+    buffered.Timeouts(timeout_ms, 5000),
+  )
+}
 
 /// The ids to show for a remote list: the saved one at once, refetched in the
 /// background once 5 minutes old; the first fetch, waited on for at most 8s;

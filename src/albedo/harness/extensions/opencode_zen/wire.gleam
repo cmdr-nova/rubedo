@@ -1,6 +1,7 @@
 //// OpenCode Zen request shaping, identity headers, and route selection.
 
 import albedo/harness/extensions/opencode_zen/client
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api
 import albedo/openai_api/refusal as openai_refusal
@@ -83,6 +84,7 @@ pub fn stream(
       ))
       openai_api.exchange(
         openai_api.Exchange(..exchange, refusal: refusal),
+        network_context.transport(),
         gateway.responses_reducer(),
         on_event,
       )
@@ -99,6 +101,7 @@ pub fn stream(
       ))
       openai_api.exchange(
         openai_api.Exchange(..prepared, headers: headers(client), refusal:),
+        network_context.transport(),
         reducer.reducer_with(client.connection.protocol, gateway.cost),
         on_event,
       )

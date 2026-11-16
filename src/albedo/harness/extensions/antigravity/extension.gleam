@@ -17,6 +17,7 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/key_environment
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -270,6 +271,7 @@ fn upstream(
           ))
           openai_api.exchange(
             exchange,
+            network_context.transport(),
             stream.reducer(resolved_model),
             on_event,
           )

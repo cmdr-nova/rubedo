@@ -71,9 +71,13 @@ service's route; a spawned worker keeps its caller's route through `carried`,
 which is also the `carry` a
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
-albedo's trusted roots, into the options a connection opens with; stream_http,
+albedo's trusted roots, into the options a connection opens with;
 [`sdk/http`](../src/albedo/harness/sdk/http.gleam), MCP's HTTP transport, and
-Codex image generation pass it. `sdk/http` passes it to
+Codex image generation pass it. `transport()` adds the provider budget cap to
+those options for [`stream_http`](../src/albedo/openai_api/stream_http.gleam),
+which takes them as an argument and reads no route itself. Build either in the
+process that sends, since a route belongs to the calling process. `sdk/http`
+passes it to
 [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam),
 which sends a direct request through httpc and a proxied one through the
 streaming client, and verifies HTTPS against those roots either way. Do not set

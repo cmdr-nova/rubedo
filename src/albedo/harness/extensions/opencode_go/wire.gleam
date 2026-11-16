@@ -8,6 +8,7 @@ import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/stream as messages_stream
 import albedo/gemini_api/request as gemini_request
 import albedo/gemini_api/stream as gemini_stream
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api
 import albedo/openai_api/refusal as openai_refusal
@@ -97,6 +98,7 @@ pub fn stream(
       ))
       openai_api.exchange(
         openai_api.Exchange(..exchange, refusal:),
+        network_context.transport(),
         gateway.responses_reducer(),
         on_event,
       )
@@ -109,6 +111,7 @@ pub fn stream(
       ))
       openai_api.exchange(
         exchange,
+        network_context.transport(),
         messages_stream.reducer(request.model, request.tools, gateway.cost),
         on_event,
       )
@@ -119,7 +122,12 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(exchange, gemini_stream.reducer(), on_event)
+      openai_api.exchange(
+        exchange,
+        network_context.transport(),
+        gemini_stream.reducer(),
+        on_event,
+      )
     }
   }
 }
@@ -238,6 +246,7 @@ pub fn stream_chat(
   ))
   openai_api.exchange(
     openai_api.Exchange(..prepared, headers: headers(client), refusal:),
+    network_context.transport(),
     reducer.reducer_with(client.connection.protocol, gateway.cost),
     on_event,
   )

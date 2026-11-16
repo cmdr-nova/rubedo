@@ -202,6 +202,8 @@ request's model ID. See
 [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
 
 OpenAI-compatible lists share
+[`model_lists.fetch`](../src/albedo/harness/sdk/model_lists.gleam), which reads
+`<endpoint>/models` through `sdk/http` on the caller's route, and
 [`catalog.ids`](../src/albedo/openai_api/catalog.gleam) for sorted, unique IDs.
 Providers retain eligibility, credential precedence, headers, timeouts, and HTTP
 status policy.

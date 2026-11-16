@@ -2,6 +2,7 @@
 //// sign-in. The `web-search` extension ranks the providers and falls
 //// through them in the user's order.
 
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/openai_api
@@ -135,7 +136,9 @@ pub fn listen(
       done,
     )
   use _ <- result.try(
-    openai_api.exchange(exchange, reducer, fn(_) { types.Continue })
+    openai_api.exchange(exchange, network_context.transport(), reducer, fn(_) {
+      types.Continue
+    })
     |> result.map_error(failure),
   )
   process.receive(heard, 0)

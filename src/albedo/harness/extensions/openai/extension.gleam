@@ -6,6 +6,8 @@ import albedo/harness/extensions/openai/fast
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/model_lists
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
@@ -109,7 +111,7 @@ fn fetch_models(
   case endpoint {
     "" -> Error("no endpoint")
     _ ->
-      model_catalog.fetch(
+      model_lists.fetch(
         endpoint,
         accounts.discovery_key(home, endpoint, keys),
         "albedo",
@@ -328,6 +330,7 @@ fn pool_mode(
       openai_api.stream_encoded(
         client,
         request,
+        network_context.transport(),
         encoder(client),
         reducer.reducer_with(client.protocol, cost.gateway),
         on_event,

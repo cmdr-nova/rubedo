@@ -4,6 +4,7 @@
 //// encodes its request and names where the answer is; this module sends it
 //// and reads the number. Nothing here estimates a count.
 
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/catalog
 import albedo/openai_api/refusal
@@ -103,6 +104,7 @@ pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
           answer_limit,
           refusal,
         ),
+        network_context.transport(),
         answer_limit,
         True,
         fn(_) { types.Continue },

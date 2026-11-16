@@ -3,7 +3,8 @@
 //// ```gleam
 //// let client = openai.client(types.Responses, "https://api.openai.com/v1", key)
 //// let request = openai.request(model, [types.User("hello")])
-//// let result = openai.stream(client, request, fn(event) {
+//// let transport = stream_http.Transport(albedo_http.options(), None)
+//// let result = openai.stream(client, request, transport, fn(event) {
 ////   case event {
 ////     types.TextDelta(_, _, text) -> io.print(text)
 ////     _ -> Nil
@@ -62,12 +63,14 @@ pub fn request(model: String, input: List(Input)) -> Request {
 pub fn stream(
   client: Client,
   request: Request,
+  transport: stream_http.Transport,
   on_event: fn(Event) -> Control,
   cost: cost.Reader,
 ) -> Result(Turn, Error) {
   stream_with(
     client,
     request,
+    transport,
     reducer.reducer_with(client.protocol, cost),
     on_event,
   )
@@ -78,22 +81,24 @@ pub fn stream(
 pub fn stream_with(
   client: Client,
   request: Request,
+  transport: stream_http.Transport,
   reducer: reducer.Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
-  stream_encoded(client, request, request.encode, reducer, on_event)
+  stream_encoded(client, request, transport, request.encode, reducer, on_event)
 }
 
 /// The adapter supplies its request encoder; transport and stream reduction stay shared.
 pub fn stream_encoded(
   client: Client,
   request: Request,
+  transport: stream_http.Transport,
   encode: fn(Protocol, Request) -> Result(StringTree, Error),
   reducer: reducer.Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
   use prepared <- result.try(encode_request(client, request, encode))
-  exchange(prepared, reducer, on_event)
+  exchange(prepared, transport, reducer, on_event)
 }
 
 /// Prepare a standard OpenAI request; an adapter may replace its URL or headers.
@@ -180,10 +185,17 @@ pub fn unsafe_header(value: String) -> Bool {
 /// Stream one turn, settling it only once the response is complete.
 pub fn exchange(
   exchange: Exchange,
+  transport: stream_http.Transport,
   reducer: reducer.Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
-  stream_http.exchange(to_pump(exchange), wire(exchange), reducer, on_event)
+  stream_http.exchange(
+    to_pump(exchange),
+    transport,
+    wire(exchange),
+    reducer,
+    on_event,
+  )
 }
 
 /// The pump's view of `exchange`: where the request goes and its budgets.

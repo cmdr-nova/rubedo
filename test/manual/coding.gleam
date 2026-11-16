@@ -5,6 +5,7 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/host_install
 import albedo/harness/runtime
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/storage
 import albedo/openai_api as openai
 import albedo/openai_api/cost
@@ -100,7 +101,13 @@ fn run(
     False -> {
       let start = now()
       use turn <- result.try(
-        openai.stream(client, request, fn(_) { types.Continue }, cost.none)
+        openai.stream(
+          client,
+          request,
+          network_context.transport(),
+          fn(_) { types.Continue },
+          cost.none,
+        )
         |> result.map_error(fn(error) {
           string.inspect(error) |> string.replace(client.api_key, "[redacted]")
         }),

@@ -92,8 +92,13 @@ recovery rules.
 
 [`openai_api`](../src/albedo/openai_api.gleam) validates client header values
 before transport. [`stream_http`](../src/albedo/openai_api/stream_http.gleam)
-handles streaming exchanges and caps every budget at
-`ALBEDO_PROVIDER_TIMEOUT_MS` when that is set. The
+handles streaming exchanges over the `Transport` its caller passes: the
+connection options and a cap every budget is held to.
+[`network_context.transport`](../src/albedo/harness/sdk/network_context.gleam)
+builds it in the sending process, with the cap `ALBEDO_PROVIDER_TIMEOUT_MS` sets
+when that is set. Every provider wire passes `network_context.transport()` where
+it calls `openai_api.exchange`, `stream_http.exchange`, or
+`stream_http.with_body`. The
 [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) workspace package
 is the streaming client, and exposes both ordinary receive and deadline-based
 receive functions. Do not assume every stream wait has a timeout. See
@@ -104,7 +109,8 @@ roots, and an optional admission check. The client reads no settings,
 environment, or process state of its own. Provider requests and other albedo
 traffic take
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam),
-the calling process's [outbound route](network.md) with the roots
+directly or inside its `transport`, the calling process's
+[outbound route](network.md) with the roots
 [`harness/trust`](../src/albedo/harness/trust.gleam) filters. Do not open
 albedo's outbound connections with `albedo_http.options()`, which connects
 directly and trusts OTP's store unfiltered.

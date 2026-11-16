@@ -1,5 +1,6 @@
 //// ChatGPT request shaping. The shared codec owns ordinary Responses encoding.
 
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/refusal as openai_refusal
@@ -89,6 +90,7 @@ pub fn stream(
       False,
       refusal: refusal,
     ),
+    network_context.transport(),
     stream.reducer_with(connection.protocol, cost.none),
     on_event,
   )

@@ -24,6 +24,11 @@ fn url(fixture: Fixture) -> String
 @external(erlang, "albedo_stream_http_fixture", "stop")
 fn stop(fixture: Fixture) -> Nil
 
+/// A direct route that trusts OTP's store, with no budget cap.
+fn direct() -> stream_http.Transport {
+  stream_http.Transport(albedo_http.options(), None)
+}
+
 /// Nothing listens on port 1, so reaching it would fail as a connection
 /// error rather than the refusal of the headers.
 const closed = "http://127.0.0.1:1/v1/responses"
@@ -42,6 +47,7 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
       require_event_stream: True,
       refusal: refusal.openai,
     ),
+    direct(),
     reducer.reducer(types.Responses),
     fn(_) { types.Continue },
   )
@@ -56,6 +62,7 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
       65_536,
       refusal: refusal.openai,
     ),
+    direct(),
     65_536,
     True,
     fn(_) { types.Continue },
@@ -81,6 +88,7 @@ pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
       require_event_stream: True,
       refusal: refusal.openai,
     ),
+    direct(),
     reducer.reducer(types.Responses),
     fn(_) { types.Continue },
   )

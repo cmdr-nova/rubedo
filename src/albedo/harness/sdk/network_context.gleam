@@ -2,12 +2,16 @@
 
 import albedo/harness/sdk/network.{type Service}
 import albedo/harness/trust
+import albedo/openai_api/stream_http
+import albedo_env
 import albedo_http
 import albedo_http/route.{type Route, Direct}
 import albedo_http/tls
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
+import gleam/int
+import gleam/option.{type Option, None, Some}
 import gleam/result
 
 const key = "albedo_network_route"
@@ -29,6 +33,24 @@ pub fn connection_options() -> albedo_http.Options {
     route: current(),
     trust: tls.Roots(trust.cacerts),
   )
+}
+
+/// How a provider request this process sends goes out: `connection_options`,
+/// and the budget cap `ALBEDO_PROVIDER_TIMEOUT_MS` sets, so tests reach a
+/// provider timeout in seconds. Build it in the process that sends.
+pub fn transport() -> stream_http.Transport {
+  stream_http.Transport(
+    options: connection_options(),
+    budget_cap: provider_timeout_cap(),
+  )
+}
+
+/// A positive `ALBEDO_PROVIDER_TIMEOUT_MS`, in ms.
+fn provider_timeout_cap() -> Option(Int) {
+  case option.map(albedo_env.lookup("ALBEDO_PROVIDER_TIMEOUT_MS"), int.parse) {
+    Some(Ok(cap)) if cap > 0 -> Some(cap)
+    _ -> None
+  }
 }
 
 /// Restore the outer route on return or exception. Spawned workers do not

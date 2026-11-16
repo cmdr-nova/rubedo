@@ -99,7 +99,7 @@ fn models(
   keys: KeyEnvironment,
 ) -> Result(List(String), String) {
   use #(url, key) <- result.try(accounts.discovery(home, endpoint, keys))
-  use #(status, body) <- result.try(model_catalog.fetch(
+  use #(status, body) <- result.try(model_lists.fetch(
     url,
     key,
     "albedo/1.0",

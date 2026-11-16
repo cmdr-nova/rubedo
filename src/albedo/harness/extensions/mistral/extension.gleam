@@ -15,12 +15,12 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
 import albedo/openai_api
-import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/count
 import albedo/openai_api/types
 import gleam/bool
@@ -228,7 +228,7 @@ fn fetch_models(
 ) -> Result(#(Int, BitArray), String) {
   let endpoint = accounts.base_url(endpoint)
   use key <- result.try(accounts.discovery_key(home, endpoint, keys))
-  model_catalog.fetch(endpoint, key, "albedo", 10_000)
+  model_lists.fetch(endpoint, key, "albedo", 10_000)
 }
 
 fn models(

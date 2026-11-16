@@ -6,6 +6,7 @@ import albedo/gemini_api/refusal
 import albedo/gemini_api/request as gemini_request
 import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/fast as vertex_fast
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
@@ -31,7 +32,12 @@ pub fn stream_for_mode(
     request,
     fast,
   ))
-  openai_api.exchange(exchange, stream.reducer(), on_event)
+  openai_api.exchange(
+    exchange,
+    network_context.transport(),
+    stream.reducer(),
+    on_event,
+  )
 }
 
 pub fn encode(

@@ -3,6 +3,7 @@
 //// turn (and its tool proposals) can leave this module.
 
 import albedo/harness/extensions/bedrock/converse_stream
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/stream_http
@@ -24,7 +25,13 @@ pub fn exchange(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(exchange))
-  stream_http.exchange(openai_api.to_pump(exchange), wire(), reducer, on_event)
+  stream_http.exchange(
+    openai_api.to_pump(exchange),
+    network_context.transport(),
+    wire(),
+    reducer,
+    on_event,
+  )
 }
 
 fn wire() -> stream_http.Wire(eventstream.Decoder, eventstream.Message) {
@@ -96,6 +103,7 @@ pub fn exchange_sync(
   use _ <- result.try(validate(exchange))
   stream_http.with_body(
     openai_api.to_pump(exchange),
+    network_context.transport(),
     int.min(exchange.max_event_bytes, max_frame_bytes),
     True,
     on_event,

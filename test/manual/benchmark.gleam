@@ -2,6 +2,7 @@
 //// ALBEDO_BENCH_URL, ALBEDO_BENCH_MODEL, ALBEDO_BENCH_KEY are environment variables.
 //// Makes at most three requests per protocol; stops a protocol on its first error.
 
+import albedo/harness/sdk/network_context
 import albedo/openai_api as openai
 import albedo/openai_api/cost
 import albedo/openai_api/types
@@ -66,6 +67,7 @@ fn run(client: types.Client, model: String, iteration: Int) -> Nil {
       openai.stream(
         client,
         request,
+        network_context.transport(),
         fn(event) {
           case event {
             types.TextDelta(_, _, value) -> text(string.byte_size(value))

@@ -10,6 +10,7 @@
 //// so this module only encodes what it is given.
 
 import albedo/harness/extensions/perplexity/fast
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as request_encoding
@@ -46,7 +47,12 @@ pub fn stream_for_mode(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use exchange <- result.try(encode_for_mode(client, request, fast_enabled))
-  openai_api.exchange(exchange, reducer.reducer(Responses), on_event)
+  openai_api.exchange(
+    exchange,
+    network_context.transport(),
+    reducer.reducer(Responses),
+    on_event,
+  )
 }
 
 /// The streaming POST for `request`: the canonical `/agent` route under the

@@ -2,7 +2,30 @@
 # An unmapped daemon change uses the smoke set in test/e2e/e2e_select.py.
 [areas]
 "test/e2e/network_support.py" = ["network_test.py", "discord_test.py"]
+# The calling process's route, and the transport every provider request takes.
+"src/albedo/harness/sdk/network_context.gleam" = [
+  "network_test.py",
+  "discord_test.py",
+  "provider_timeout_test.py",
+  "provider_protocols_test.py",
+]
 "src/albedo/harness/sdk/network*.gleam" = ["network_test.py", "discord_test.py"]
+"src/albedo/openai_api/stream_http.gleam" = [
+  "provider_timeout_test.py",
+  "provider_protocols_test.py",
+  "network_test.py",
+  "stream_pressure_test.py",
+]
+# OpenAI-compatible /models lists and the host cache of them.
+"src/albedo/harness/sdk/model_lists.gleam" = [
+  "model_catalogs_test.py",
+  "mistral_test.py",
+  "network_test.py",
+]
+"src/albedo/openai_api/catalog.gleam" = [
+  "model_catalogs_test.py",
+  "mistral_test.py",
+]
 "packages/albedo_http/src/albedo_http/proxy.gleam" = ["network_test.py"]
 "packages/albedo_http/src/albedo_http/route.gleam" = ["network_test.py"]
 "priv/python/albedo_plugins/proxy.py" = ["discord_test.py", "browser_test.py"]

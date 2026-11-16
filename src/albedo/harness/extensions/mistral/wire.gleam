@@ -3,6 +3,7 @@
 //// chunks, and replayed assistant messages and tool results carry only the
 //// fields and the tool call ids Mistral accepts.
 
+import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
@@ -56,6 +57,7 @@ pub fn stream(
   )
   openai_api.exchange(
     openai_api.Exchange(..prepared, refusal: refusal),
+    network_context.transport(),
     reducer(),
     on_event,
   )

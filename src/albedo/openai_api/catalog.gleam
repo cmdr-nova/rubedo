@@ -1,7 +1,5 @@
 //// OpenAI-compatible /models lists. Providers retain their eligibility filters.
 
-import albedo/harness/sdk/http
-import albedo_http/buffered
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -60,27 +58,6 @@ fn modalities(body: BitArray, field: String) -> List(#(String, List(String))) {
   json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
   |> result.unwrap([])
   |> list.filter_map(fn(item) { decode.run(item, row) })
-}
-
-/// Shared /models transport; providers retain credentials and status policy.
-pub fn fetch(
-  endpoint: String,
-  key: String,
-  agent: String,
-  timeout_ms: Int,
-) -> Result(#(Int, BitArray), String) {
-  let headers = case key {
-    "" -> []
-    key -> [#("authorization", "Bearer " <> key)]
-  }
-  http.get(
-    root(endpoint) <> "/models",
-    list.append(headers, [
-      #("accept", "application/json"),
-      #("user-agent", agent),
-    ]),
-    buffered.Timeouts(timeout_ms, 5000),
-  )
 }
 
 pub fn root(endpoint: String) -> String {

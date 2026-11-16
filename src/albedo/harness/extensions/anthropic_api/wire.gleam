@@ -4,6 +4,7 @@ import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/anthropic_api/thinking
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/token_count
 import albedo/openai_api
@@ -46,6 +47,7 @@ pub fn stream(
   use exchange <- result.try(encode(client, request))
   openai_api.exchange(
     exchange,
+    network_context.transport(),
     messages_stream.reducer_with_details(
       request.model,
       request.tools,
