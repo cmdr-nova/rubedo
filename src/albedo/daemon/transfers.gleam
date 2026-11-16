@@ -64,7 +64,7 @@ pub type Manifest {
 /// not be restored and the last error, if any.
 pub type Status {
   Status(
-    state: String,
+    state: TransferState,
     received: List(Int),
     bytes: Int,
     rows: Int,
@@ -73,6 +73,92 @@ pub type Status {
     lost: List(String),
     error: Option(Refusal),
   )
+}
+
+/// Which side of a transfer this daemon holds: the export it made or the
+/// import it staged. Each has its own row, directory and state.
+pub type TransferRole {
+  Export
+  Import
+}
+
+fn role_name(role: TransferRole) -> String {
+  case role {
+    Export -> "export"
+    Import -> "import"
+  }
+}
+
+fn parse_role(name: String) -> Result(TransferRole, Nil) {
+  case name {
+    "export" -> Ok(Export)
+    "import" -> Ok(Import)
+    _ -> Error(Nil)
+  }
+}
+
+fn role_decoder(name: String) -> decode.Decoder(TransferRole) {
+  case parse_role(name) {
+    Ok(role) -> decode.success(role)
+    Error(Nil) -> decode.failure(Import, "transfer role")
+  }
+}
+
+/// `role` as an SQL literal.
+fn quoted_role(role: TransferRole) -> String {
+  "'" <> role_name(role) <> "'"
+}
+
+/// Where a transfer is. An export only ever is `Exported`; an import goes
+/// from staging to ready, then through importing and installing to active,
+/// or through cancelling to cancelled.
+pub type TransferState {
+  Exported
+  Staging
+  Ready
+  Importing
+  Installing
+  Cancelling
+  Active
+  Cancelled
+}
+
+/// The stored and wire spelling of a state.
+pub fn state_name(state: TransferState) -> String {
+  case state {
+    Exported -> "exported"
+    Staging -> "staging"
+    Ready -> "ready"
+    Importing -> "importing"
+    Installing -> "installing"
+    Cancelling -> "cancelling"
+    Active -> "active"
+    Cancelled -> "cancelled"
+  }
+}
+
+pub fn parse_state(name: String) -> Result(TransferState, Nil) {
+  case name {
+    "exported" -> Ok(Exported)
+    "staging" -> Ok(Staging)
+    "ready" -> Ok(Ready)
+    "importing" -> Ok(Importing)
+    "installing" -> Ok(Installing)
+    "cancelling" -> Ok(Cancelling)
+    "active" -> Ok(Active)
+    "cancelled" -> Ok(Cancelled)
+    _ -> Error(Nil)
+  }
+}
+
+/// `state` as an SQL literal.
+fn quoted(state: TransferState) -> String {
+  "'" <> state_name(state) <> "'"
+}
+
+/// `states` as the inside of an SQL `IN (...)`.
+fn quoted_list(states: List(TransferState)) -> String {
+  list.map(states, quoted) |> string.join(",")
 }
 
 /// Inactive staging older than this is removed.
@@ -107,8 +193,8 @@ pub fn identity(home: String) -> Result(String, String) {
   transfer_files.identity(home)
 }
 
-fn directory(home: String, id: String, role: String) -> String {
-  home <> "/transfers/" <> id <> "/" <> role
+fn directory(home: String, id: String, role: TransferRole) -> String {
+  home <> "/transfers/" <> id <> "/" <> role_name(role)
 }
 
 // ---- source ----------------------------------------------------------------
@@ -123,7 +209,7 @@ pub fn export(
   session: String,
 ) -> Result(Manifest, Refusal) {
   use _ <- result.try(valid_id(id))
-  use prior <- result.try(receipt(ledger, id, "export"))
+  use prior <- result.try(receipt(ledger, id, Export))
   case prior {
     Some(#(intent, _, manifest)) if intent == session ->
       decode_manifest(manifest)
@@ -134,7 +220,7 @@ pub fn export(
       ))
     None -> {
       use origin <- result.try(native(transfer_files.identity(home)))
-      let dir = directory(home, id, "export")
+      let dir = directory(home, id, Export)
       use _ <- result.try(native(transfer_files.remove_tree(dir)))
       use _ <- result.try(native(transfer_files.ensure_dir(dir)))
       let exported =
@@ -170,7 +256,11 @@ pub fn export(
           use _ <- result.try(
             store.write(
               ledger,
-              "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at) VALUES(?,'export',?,'exported',?,?,?,?)",
+              "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at) VALUES(?,"
+                <> quoted_role(Export)
+                <> ",?,"
+                <> quoted(Exported)
+                <> ",?,?,?,?)",
               [
                 sqlight.text(id),
                 sqlight.text(session),
@@ -355,7 +445,7 @@ fn columns(ledger: store.Store) -> fn(String) -> Result(List(String), Refusal) {
 
 /// The manifest an export recorded, as the text a target is given.
 pub fn exported(ledger: store.Store, id: String) -> Result(String, Refusal) {
-  use prior <- result.try(receipt(ledger, id, "export"))
+  use prior <- result.try(receipt(ledger, id, Export))
   case prior {
     Some(#(_, _, manifest)) -> Ok(manifest)
     None -> Error(not_found())
@@ -373,7 +463,7 @@ pub fn export_chunk(
   use text <- result.try(exported(ledger, id))
   use manifest <- result.try(decode_manifest(text))
   use _ <- result.try(entry_at(manifest, index))
-  codec.read_chunk(segment_path(home, id, "export", index, ".seg"), offset)
+  codec.read_chunk(segment_path(home, id, Export, index, ".seg"), offset)
   |> native
 }
 
@@ -578,7 +668,7 @@ pub fn stage(
     Error(Refusal("invalid_request", "workspace must be an absolute path")),
   )
   let intent = digest_text(text <> "\n" <> workspace)
-  use prior <- result.try(receipt(ledger, id, "import"))
+  use prior <- result.try(receipt(ledger, id, Import))
   case prior {
     Some(#(prior_intent, _, _)) if prior_intent == intent ->
       status(ledger, home, id)
@@ -600,14 +690,18 @@ pub fn stage(
       use _ <- result.try(expire(ledger, home) |> native)
       let bytes = total_bytes(manifest)
       use _ <- result.try(room(ledger, home, bytes))
-      let dir = directory(home, id, "import")
+      let dir = directory(home, id, Import)
       use _ <- result.try(native(transfer_files.remove_tree(dir)))
       use _ <- result.try(native(transfer_files.ensure_dir(dir)))
       let now = clock.system_ms()
       use _ <- result.try(
         store.write(
           ledger,
-          "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at,workspace) VALUES(?,'import',?,'staging',?,?,?,?,?)",
+          "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at,workspace) VALUES(?,"
+            <> quoted_role(Import)
+            <> ",?,"
+            <> quoted(Staging)
+            <> ",?,?,?,?,?)",
           [
             sqlight.text(id),
             sqlight.text(intent),
@@ -726,7 +820,11 @@ fn room(ledger: store.Store, home: String, bytes: Int) -> Result(Nil, Refusal) {
   use staged <- result.try(
     store.read(
       ledger,
-      "SELECT bytes FROM transfers WHERE role='import' AND state IN ('staging','ready')",
+      "SELECT bytes FROM transfers WHERE role="
+        <> quoted_role(Import)
+        <> " AND state IN ("
+        <> quoted_list([Staging, Ready])
+        <> ")",
       [],
       decode.field(0, decode.int, decode.success),
     )
@@ -772,13 +870,13 @@ pub fn receive(
 ) -> Result(Status, Refusal) {
   use #(state, manifest) <- result.try(staged(ledger, id))
   use <- bool.guard(
-    state != "staging",
-    Error(Refusal("transfer_state", "the transfer is " <> state)),
+    state != Staging,
+    Error(Refusal("transfer_state", "the transfer is " <> state_name(state))),
   )
   use entry <- result.try(entry_at(manifest, index))
   use _ <- result.try(
     transfer_files.append_at(
-      segment_path(home, id, "import", index, ".part"),
+      segment_path(home, id, Import, index, ".part"),
       offset,
       bytes,
       entry.segment.bytes,
@@ -797,8 +895,8 @@ pub fn ready(
 ) -> Result(Status, Refusal) {
   use #(state, manifest) <- result.try(staged(ledger, id))
   case state {
-    "ready" -> status(ledger, home, id)
-    "staging" -> {
+    Ready -> status(ledger, home, id)
+    Staging -> {
       use _ <- result.try(
         manifest.entries
         |> list.index_map(fn(entry, index) { #(index, entry) })
@@ -807,14 +905,20 @@ pub fn ready(
       use _ <- result.try(
         store.write(
           ledger,
-          "UPDATE transfers SET state='ready',updated_at=? WHERE id=? AND role='import' AND state='staging'",
+          "UPDATE transfers SET state="
+            <> quoted(Ready)
+            <> ",updated_at=? WHERE id=? AND role="
+            <> quoted_role(Import)
+            <> " AND state="
+            <> quoted(Staging),
           [sqlight.int(clock.system_ms()), sqlight.text(id)],
         )
         |> native,
       )
       status(ledger, home, id)
     }
-    _ -> Error(Refusal("transfer_state", "the transfer is " <> state))
+    _ ->
+      Error(Refusal("transfer_state", "the transfer is " <> state_name(state)))
   }
 }
 
@@ -824,8 +928,8 @@ fn settle(
   index: Int,
   entry: Entry,
 ) -> Result(Nil, Refusal) {
-  let final = segment_path(home, id, "import", index, ".seg")
-  let part = segment_path(home, id, "import", index, ".part")
+  let final = segment_path(home, id, Import, index, ".seg")
+  let part = segment_path(home, id, Import, index, ".part")
   let segment = entry.segment
   let named =
     int.to_string(index) <> " (" <> segment.owner <> "/" <> segment.name <> ")"
@@ -885,19 +989,13 @@ pub fn status(
     list.index_map(entries, fn(entry, index) {
       case
         found.state,
-        transfer_files.is_regular(segment_path(
-          home,
-          id,
-          "import",
-          index,
-          ".seg",
-        ))
+        transfer_files.is_regular(segment_path(home, id, Import, index, ".seg"))
       {
-        "staging", False ->
+        Staging, False ->
           transfer_files.file_size(segment_path(
             home,
             id,
-            "import",
+            Import,
             index,
             ".part",
           ))
@@ -917,9 +1015,9 @@ pub fn status(
   let current =
     list.drop(counts, activation.segment) |> list.first |> result.unwrap(0)
   let rows = case found.state {
-    "importing" -> before + activation.cursor.rows
-    "installing" | "active" -> total
-    "cancelling" -> before + current - activation.cursor.rows
+    Importing -> before + activation.cursor.rows
+    Installing | Active -> total
+    Cancelling -> before + current - activation.cursor.rows
     _ -> 0
   }
   Ok(Status(
@@ -937,7 +1035,7 @@ pub fn status(
 fn staged(
   ledger: store.Store,
   id: String,
-) -> Result(#(String, Manifest), Refusal) {
+) -> Result(#(TransferState, Manifest), Refusal) {
   imported(ledger, id)
   |> result.map(fn(found) { #(found.state, found.manifest) })
 }
@@ -952,10 +1050,12 @@ pub fn record_occurrences(
 ) -> Result(Int, Refusal) {
   use found <- result.try(imported(ledger, id))
   use <- bool.guard(
-    found.state != "active",
+    found.state != Active,
     Error(Refusal(
       "transfer_state",
-      "the import is " <> found.state <> "; occurrences follow activation",
+      "the import is "
+        <> state_name(found.state)
+        <> "; occurrences follow activation",
     )),
   )
   let shift = offset(found.activation)
@@ -1031,7 +1131,7 @@ type Activation {
 
 type Imported {
   Imported(
-    state: String,
+    state: TransferState,
     manifest: Manifest,
     workspace: String,
     activation: Activation,
@@ -1057,17 +1157,25 @@ pub fn activate(
 ) -> Result(Status, Refusal) {
   use found <- result.try(imported(ledger, id))
   use _ <- result.try(case found.state {
-    "staging" ->
+    Staging ->
       Error(Refusal(
         "transfer_state",
         "the transfer is still staging; it activates once ready",
       ))
-    "cancelling" | "cancelled" ->
-      Error(Refusal("transfer_state", "the transfer is " <> found.state))
-    "ready" ->
+    Cancelling | Cancelled ->
+      Error(Refusal(
+        "transfer_state",
+        "the transfer is " <> state_name(found.state),
+      ))
+    Ready ->
       store.write(
         ledger,
-        "UPDATE transfers SET state='importing',activation=?,updated_at=? WHERE id=? AND role='import' AND state='ready'",
+        "UPDATE transfers SET state="
+          <> quoted(Importing)
+          <> ",activation=?,updated_at=? WHERE id=? AND role="
+          <> quoted_role(Import)
+          <> " AND state="
+          <> quoted(Ready),
         [
           sqlight.text(encode_activation(Activation(..fresh(), profiles:))),
           sqlight.int(clock.system_ms()),
@@ -1093,17 +1201,30 @@ pub fn cancel(
   use found <- result.try(imported(ledger, id))
   let now = clock.system_ms()
   use _ <- result.try(case found.state, found.activation.offsets {
-    "staging", _ | "ready", _ | "importing", None ->
+    Staging, _ | Ready, _ | Importing, None ->
       store.write(
         ledger,
-        "UPDATE transfers SET state='cancelled',updated_at=? WHERE id=? AND role='import' AND state=?",
-        [sqlight.int(now), sqlight.text(id), sqlight.text(found.state)],
+        "UPDATE transfers SET state="
+          <> quoted(Cancelled)
+          <> ",updated_at=? WHERE id=? AND role="
+          <> quoted_role(Import)
+          <> " AND state=?",
+        [
+          sqlight.int(now),
+          sqlight.text(id),
+          sqlight.text(state_name(found.state)),
+        ],
       )
       |> native
-    "importing", Some(_) ->
+    Importing, Some(_) ->
       store.write(
         ledger,
-        "UPDATE transfers SET state='cancelling',activation=?,updated_at=? WHERE id=? AND role='import' AND state='importing'",
+        "UPDATE transfers SET state="
+          <> quoted(Cancelling)
+          <> ",activation=?,updated_at=? WHERE id=? AND role="
+          <> quoted_role(Import)
+          <> " AND state="
+          <> quoted(Importing),
         [
           sqlight.text(encode_activation(
             Activation(
@@ -1118,11 +1239,13 @@ pub fn cancel(
         ],
       )
       |> native
-    "cancelling", _ | "cancelled", _ -> Ok(Nil)
+    Cancelling, _ | Cancelled, _ -> Ok(Nil)
     state, _ ->
       Error(Refusal(
         "transfer_state",
-        "the transfer is " <> state <> "; a live import is not cancelled",
+        "the transfer is "
+          <> state_name(state)
+          <> "; a live import is not cancelled",
       ))
   })
   start(ledger, home, adapters, id, adopt)
@@ -1140,19 +1263,23 @@ pub fn resume(
   use rows <- result.try(
     store.read(
       ledger,
-      "SELECT id,state FROM transfers WHERE role='import' AND state IN ('importing','installing','cancelling','active','cancelled')",
+      "SELECT id,state FROM transfers WHERE role="
+        <> quoted_role(Import)
+        <> " AND state IN ("
+        <> quoted_list([Importing, Installing, Cancelling, Active, Cancelled])
+        <> ")",
       [],
       {
         use id <- decode.field(0, decode.string)
         use state <- decode.field(1, decode.string)
-        decode.success(#(id, state))
+        decode.success(#(id, parse_state(state)))
       },
     ),
   )
   list.try_each(rows, fn(row) {
     case row.1 {
-      "active" | "cancelled" ->
-        transfer_files.remove_tree(directory(home, row.0, "import"))
+      Ok(Active) | Ok(Cancelled) ->
+        transfer_files.remove_tree(directory(home, row.0, Import))
       _ -> Ok(start(ledger, home, adapters, row.0, adopt))
     }
   })
@@ -1201,28 +1328,28 @@ fn advance(
 ) -> Result(Bool, Refusal) {
   use found <- result.try(imported(ledger, id))
   case found.state, found.activation.offsets {
-    "importing", None ->
+    Importing, None ->
       case prepare(ledger, home, adapters, id, found) {
         Error(Refusal(code, _) as refusal)
           if code == "transfer_collision" || code == "transfer_unsupported"
         -> unready(ledger, id, refusal) |> result.replace(False)
         other -> other |> result.replace(True)
       }
-    "importing", Some(_) ->
-      transact(ledger, id, "importing", fn(db, found) {
+    Importing, Some(_) ->
+      transact(ledger, id, Importing, fn(db, found) {
         insert_step(db, home, adapters, id, found)
       })
-    "installing", _ -> {
+    Installing, _ -> {
       use more <- result.try(install(ledger, home, adapters, id, found))
       list.each(found.manifest.sessions, adopt)
       Ok(more)
     }
-    "cancelling", _ ->
-      transact(ledger, id, "cancelling", fn(db, found) {
+    Cancelling, _ ->
+      transact(ledger, id, Cancelling, fn(db, found) {
         discard_step(db, home, adapters, id, found)
       })
-    "active", _ | "cancelled", _ ->
-      native(transfer_files.remove_tree(directory(home, id, "import")))
+    Active, _ | Cancelled, _ ->
+      native(transfer_files.remove_tree(directory(home, id, Import)))
       |> result.replace(False)
     _, _ -> Ok(False)
   }
@@ -1296,9 +1423,9 @@ fn prepare(
       }
     }),
   )
-  transact(ledger, id, "importing", fn(db, current) {
+  transact(ledger, id, Importing, fn(db, current) {
     case current.activation.offsets {
-      Some(_) -> Ok(#("importing", current.activation))
+      Some(_) -> Ok(#(Importing, current.activation))
       None -> {
         use offsets <- result.try(
           list.try_map(reserved, fn(item) {
@@ -1310,7 +1437,7 @@ fn prepare(
           }),
         )
         Ok(#(
-          "importing",
+          Importing,
           Activation(..current.activation, offsets: Some(offsets), error: None),
         ))
       }
@@ -1340,7 +1467,7 @@ fn survey(
       use #(maxima, held) <- result.try(
         codec.survey(
           db,
-          segment_path(home, id, "import", index, ".seg"),
+          segment_path(home, id, Import, index, ".seg"),
           segment,
           changes(adapter, segment.name, fn(_) { 0 }, found),
           !list.contains(adapter.shared, segment.name),
@@ -1411,21 +1538,21 @@ fn insert_step(
   adapters: List(Adapter),
   id: String,
   found: Imported,
-) -> Result(#(String, Activation), String) {
+) -> Result(#(TransferState, Activation), String) {
   let activation = Activation(..found.activation, error: None)
   case list.drop(found.manifest.entries, activation.segment) {
     [] ->
       Ok(#(
-        "installing",
+        Installing,
         Activation(..activation, segment: 0, cursor: codec.Cursor(0, 0)),
       ))
-    [Entry(File, _), ..] -> Ok(#("importing", next(activation, 1)))
+    [Entry(File, _), ..] -> Ok(#(Importing, next(activation, 1)))
     [Entry(Rows, segment), ..] -> {
       use adapter <- result.try(owner(adapters, segment.owner))
       use cursor <- result.try(
         codec.insert(
           db,
-          segment_path(home, id, "import", activation.segment, ".seg"),
+          segment_path(home, id, Import, activation.segment, ".seg"),
           segment,
           changes(adapter, segment.name, offset(activation), found),
           list.contains(adapter.shared, segment.name),
@@ -1450,8 +1577,8 @@ fn insert_step(
         _, _ -> Ok(Nil)
       })
       case cursor.rows >= segment.rows {
-        True -> Ok(#("importing", next(activation, 1)))
-        False -> Ok(#("importing", Activation(..activation, cursor: cursor)))
+        True -> Ok(#(Importing, next(activation, 1)))
+        False -> Ok(#(Importing, Activation(..activation, cursor: cursor)))
       }
     }
   }
@@ -1464,20 +1591,20 @@ fn discard_step(
   adapters: List(Adapter),
   id: String,
   found: Imported,
-) -> Result(#(String, Activation), String) {
+) -> Result(#(TransferState, Activation), String) {
   let activation = found.activation
   case activation.segment < 0 {
-    True -> Ok(#("cancelled", next(activation, 0)))
+    True -> Ok(#(Cancelled, next(activation, 0)))
     False ->
       case list.drop(found.manifest.entries, activation.segment) {
         [Entry(Rows, segment), ..] -> {
           use adapter <- result.try(owner(adapters, segment.owner))
           case list.contains(adapter.shared, segment.name) {
-            True -> Ok(#("cancelling", next(activation, -1)))
+            True -> Ok(#(Cancelling, next(activation, -1)))
             False -> {
               use cursor <- result.try(codec.discard(
                 db,
-                segment_path(home, id, "import", activation.segment, ".seg"),
+                segment_path(home, id, Import, activation.segment, ".seg"),
                 segment,
                 changes(adapter, segment.name, offset(activation), found),
                 activation.cursor,
@@ -1485,14 +1612,14 @@ fn discard_step(
                 batch_bytes,
               ))
               case cursor.rows >= segment.rows {
-                True -> Ok(#("cancelling", next(activation, -1)))
+                True -> Ok(#(Cancelling, next(activation, -1)))
                 False ->
-                  Ok(#("cancelling", Activation(..activation, cursor: cursor)))
+                  Ok(#(Cancelling, Activation(..activation, cursor: cursor)))
               }
             }
           }
         }
-        _ -> Ok(#("cancelling", next(activation, -1)))
+        _ -> Ok(#(Cancelling, next(activation, -1)))
       }
   }
 }
@@ -1520,7 +1647,7 @@ fn install(
             segment.owner,
             transfer.Staged(
               segment.name,
-              segment_path(home, id, "import", indexed.0, ".seg"),
+              segment_path(home, id, Import, indexed.0, ".seg"),
             ),
           ))
         Entry(Rows, _) -> Error(Nil)
@@ -1539,7 +1666,7 @@ fn install(
       }
     }),
   )
-  transact(ledger, id, "installing", fn(db, current) {
+  transact(ledger, id, Installing, fn(db, current) {
     // A daemon from before the inbox held every input sent its waiting
     // inputs in their old table.
     use _ <- result.try(pending_inputs_inbox.move_in(db))
@@ -1582,7 +1709,7 @@ fn install(
       }),
     )
     Ok(#(
-      "active",
+      Active,
       Activation(..current.activation, lost: list.unique(lost), error: None),
     ))
   })
@@ -1595,9 +1722,9 @@ fn install(
 fn transact(
   ledger: store.Store,
   id: String,
-  state: String,
+  state: TransferState,
   step: fn(sqlight.Connection, Imported) ->
-    Result(#(String, Activation), String),
+    Result(#(TransferState, Activation), String),
 ) -> Result(Bool, Refusal) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
@@ -1607,9 +1734,10 @@ fn transact(
           use #(next, activation) <- result.try(step(db, found))
           store.run(
             db,
-            "UPDATE transfers SET state=?,activation=?,updated_at=? WHERE id=? AND role='import'",
+            "UPDATE transfers SET state=?,activation=?,updated_at=? WHERE id=? AND role="
+              <> quoted_role(Import),
             [
-              sqlight.text(next),
+              sqlight.text(state_name(next)),
               sqlight.text(encode_activation(activation)),
               sqlight.int(clock.system_ms()),
               sqlight.text(id),
@@ -1637,7 +1765,8 @@ fn failed(
         Some(found) ->
           store.run(
             db,
-            "UPDATE transfers SET activation=?,updated_at=? WHERE id=? AND role='import'",
+            "UPDATE transfers SET activation=?,updated_at=? WHERE id=? AND role="
+              <> quoted_role(Import),
             [
               sqlight.text(encode_activation(
                 Activation(..found.activation, error: Some(refusal)),
@@ -1661,7 +1790,12 @@ fn unready(
 ) -> Result(Nil, Refusal) {
   store.write(
     ledger,
-    "UPDATE transfers SET state='ready',activation=?,updated_at=? WHERE id=? AND role='import' AND state='importing'",
+    "UPDATE transfers SET state="
+      <> quoted(Ready)
+      <> ",activation=?,updated_at=? WHERE id=? AND role="
+      <> quoted_role(Import)
+      <> " AND state="
+      <> quoted(Importing),
     [
       sqlight.text(encode_activation(
         Activation(..fresh(), error: Some(refusal)),
@@ -1802,7 +1936,7 @@ fn sessions_json(found: Imported) -> String {
 }
 
 fn imported(ledger: store.Store, id: String) -> Result(Imported, Refusal) {
-  store.read(ledger, imported_sql, [sqlight.text(id)], imported_row())
+  store.read(ledger, imported_sql(), [sqlight.text(id)], imported_row())
   |> native
   |> result.try(fn(rows) {
     case rows {
@@ -1819,7 +1953,7 @@ fn imported_in(
 ) -> Result(Option(Imported), String) {
   use rows <- result.try(store.rows(
     db,
-    imported_sql,
+    imported_sql(),
     [sqlight.text(id)],
     imported_row(),
   ))
@@ -1829,8 +1963,10 @@ fn imported_in(
   }
 }
 
-const imported_sql =
-  "SELECT state,manifest,workspace,activation FROM transfers WHERE id=? AND role='import'"
+fn imported_sql() -> String {
+  "SELECT state,manifest,workspace,activation FROM transfers WHERE id=? AND role="
+  <> quoted_role(Import)
+}
 
 fn imported_row() -> decode.Decoder(
   #(String, String, Option(String), Option(String)),
@@ -1846,6 +1982,10 @@ fn decode_imported(
   row: #(String, String, Option(String), Option(String)),
 ) -> Result(Imported, String) {
   let #(state, text, workspace, activation) = row
+  use state <- result.try(
+    parse_state(state)
+    |> result.replace_error("the transfer's state is not one this daemon knows"),
+  )
   use manifest <- result.try(
     decode_manifest(text) |> result.map_error(fn(refusal) { refusal.detail }),
   )
@@ -1947,11 +2087,13 @@ pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
   use stale <- result.try(
     store.read(
       ledger,
-      "SELECT id,role FROM transfers WHERE state IN ('staging','ready','exported') AND updated_at<?",
+      "SELECT id,role FROM transfers WHERE state IN ("
+        <> quoted_list([Staging, Ready, Exported])
+        <> ") AND updated_at<?",
       [sqlight.int(cutoff)],
       {
         use id <- decode.field(0, decode.string)
-        use role <- decode.field(1, decode.string)
+        use role <- decode.field(1, decode.then(decode.string, role_decoder))
         decode.success(#(id, role))
       },
     ),
@@ -1963,7 +2105,7 @@ pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
     store.write(
       ledger,
       "DELETE FROM transfers WHERE id=? AND role=? AND updated_at<?",
-      [sqlight.text(row.0), sqlight.text(row.1), sqlight.int(cutoff)],
+      [sqlight.text(row.0), sqlight.text(role_name(row.1)), sqlight.int(cutoff)],
     )
   })
 }
@@ -1973,12 +2115,12 @@ pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
 fn receipt(
   ledger: store.Store,
   id: String,
-  role: String,
+  role: TransferRole,
 ) -> Result(Option(#(String, String, String)), Refusal) {
   store.read(
     ledger,
     "SELECT intent,state,manifest FROM transfers WHERE id=? AND role=?",
-    [sqlight.text(id), sqlight.text(role)],
+    [sqlight.text(id), sqlight.text(role_name(role))],
     {
       use intent <- decode.field(0, decode.string)
       use state <- decode.field(1, decode.string)
@@ -2001,7 +2143,7 @@ fn entry_at(manifest: Manifest, index: Int) -> Result(Entry, Refusal) {
 fn segment_path(
   home: String,
   id: String,
-  role: String,
+  role: TransferRole,
   index: Int,
   suffix: String,
 ) -> String {

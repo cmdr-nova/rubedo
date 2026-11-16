@@ -297,7 +297,7 @@ pub fn activate(
       transfers.status(ledger, config.home, id) |> result.map_error(failure),
     )
     use profiles <- result.try(case found.state {
-      "ready" -> runnable(host, config.home, wants, mapped)
+      transfers.Ready -> runnable(host, config.home, wants, mapped)
       _ -> Ok([])
     })
     transfers.activate(
@@ -418,7 +418,7 @@ fn status_with(
   sdk_http_api.reply(
     code,
     json.object([
-      #("state", json.string(status.state)),
+      #("state", json.string(transfers.state_name(status.state))),
       #("bytes", json.int(status.bytes)),
       #("received", json.array(status.received, json.int)),
       #(
