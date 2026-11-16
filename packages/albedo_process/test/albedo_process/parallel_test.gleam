@@ -1,7 +1,10 @@
-//// How many calls run at once, the order their answers come back in, and
-//// what a nested map does are scheduling properties no HTTP test can pin.
+//// How many calls run at once, the order their answers come back in, what a
+//// nested map does, and which process a carry captures in are scheduling
+//// properties no HTTP test can pin.
 
-import albedo/harness/sdk/concurrent
+import albedo_process/parallel
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -74,7 +77,7 @@ fn together(
 
 pub fn items_up_to_the_limit_run_at_once_test() -> Nil {
   let counter = counter()
-  concurrent.map([1, 2, 3], 3, fn(item) {
+  parallel.map([1, 2, 3], 3, fn(item) {
     process.send(counter, Enter)
     use _ <- result.try(together(counter, 3, 200))
     Ok(item)
@@ -89,14 +92,14 @@ pub fn no_more_than_the_limit_run_and_answers_keep_their_order_test() -> Nil {
   // Later items finish first.
   let items = [1, 2, 3, 4, 5, 6, 7, 8]
   items
-  |> concurrent.map(3, fn(item) { timed(counter, item, 5 * { 9 - item }) })
+  |> parallel.map(3, fn(item) { timed(counter, item, 5 * { 9 - item }) })
   |> should.equal(list.map(items, Ok))
   should.be_true(ask(counter, Peak) <= 3)
 }
 
 pub fn a_crash_is_its_own_items_error_test() -> Nil {
   let assert [Ok(1), Error(crash), Ok(3)] =
-    concurrent.map([1, 2, 3], 3, fn(item) {
+    parallel.map([1, 2, 3], 3, fn(item) {
       case item {
         2 -> panic as "the second item fails"
         _ -> Ok(item)
@@ -107,11 +110,40 @@ pub fn a_crash_is_its_own_items_error_test() -> Nil {
 
 pub fn a_map_inside_a_worker_runs_one_item_at_a_time_test() -> Nil {
   let counter = counter()
-  concurrent.map([1, 2], 2, fn(outer) {
-    concurrent.map([1, 2, 3], 3, fn(inner) { timed(counter, inner, 20) })
+  parallel.map([1, 2], 2, fn(outer) {
+    parallel.map([1, 2, 3], 3, fn(inner) { timed(counter, inner, 20) })
     |> list.length
     |> fn(length) { Ok(outer * length) }
   })
   |> should.equal([Ok(3), Ok(6)])
   should.be_true(ask(counter, Peak) <= 2)
 }
+
+pub fn carry_captures_in_the_caller_and_wraps_each_call_test() -> Nil {
+  let key = atom.create("parallel_test_context")
+  let _ = put(key, "caller's")
+  let carry = fn(call) {
+    let captured = get(key)
+    fn() {
+      let _ = put(key, captured)
+      call()
+    }
+  }
+  parallel.map_carrying([1, 2, 3], 2, carry, fn(item) { Ok(#(item, get(key))) })
+  |> should.equal([
+    Ok(#(1, "caller's")),
+    Ok(#(2, "caller's")),
+    Ok(#(3, "caller's")),
+  ])
+  let _ = erase(key)
+  Nil
+}
+
+@external(erlang, "erlang", "put")
+fn put(key: Atom, value: String) -> Dynamic
+
+@external(erlang, "erlang", "get")
+fn get(key: Atom) -> String
+
+@external(erlang, "erlang", "erase")
+fn erase(key: Atom) -> Dynamic

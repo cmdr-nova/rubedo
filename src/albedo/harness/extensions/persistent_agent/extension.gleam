@@ -21,9 +21,9 @@ import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/persistent_agent/consolidation
 import albedo/harness/extensions/persistent_agent/failures
 import albedo/harness/extensions/persistent_agent/transfer
-import albedo/harness/sdk/concurrent
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/note
 import albedo/harness/sdk/request_history as requests
 import albedo/harness/sdk/settings
@@ -34,6 +34,7 @@ import albedo/harness/size
 import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_process/parallel
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -716,14 +717,18 @@ fn consolidating(
   let worker = compaction.Context(..context, compacting: fn(_) { Nil })
   let merges =
     list.zip(batches, plan)
-    |> concurrent.map(lcm.summaries_at_once, fn(entry) {
-      let #(batch, planned) = entry
-      merge(worker, batch, planned.length, spans)
-      |> result.map(fn(merged) {
-        context.compacting(compaction.StepCompleted)
-        merged
-      })
-    })
+    |> parallel.map_carrying(
+      lcm.summaries_at_once,
+      network_context.carried,
+      fn(entry) {
+        let #(batch, planned) = entry
+        merge(worker, batch, planned.length, spans)
+        |> result.map(fn(merged) {
+          context.compacting(compaction.StepCompleted)
+          merged
+        })
+      },
+    )
   let before = list.length(written)
   use #(written, refused, errors) <- result.try(
     list.zip(batches, merges)
@@ -885,13 +890,18 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
   // Each rewrite is one unit of this batch, even when it chunks its source.
   let worker = compaction.Context(..context, compacting: fn(_) { Nil })
   let memories =
-    concurrent.map(chosen, lcm.summaries_at_once, fn(entry) {
-      remember(worker, list.take(frontier, entry.1), entry.2, Error(Nil))
-      |> result.map(fn(memory) {
-        context.compacting(compaction.StepCompleted)
-        memory
-      })
-    })
+    parallel.map_carrying(
+      chosen,
+      lcm.summaries_at_once,
+      network_context.carried,
+      fn(entry) {
+        remember(worker, list.take(frontier, entry.1), entry.2, Error(Nil))
+        |> result.map(fn(memory) {
+          context.compacting(compaction.StepCompleted)
+          memory
+        })
+      },
+    )
   use failures <- result.try(
     list.zip(chosen, memories)
     |> list.try_fold([], fn(failures, pair) {

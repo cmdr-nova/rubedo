@@ -5,15 +5,16 @@
 
 import albedo/harness/compaction
 import albedo/harness/extensions/lcm/graph
-import albedo/harness/sdk/concurrent
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/message_content
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/request_history
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo/harness/size
 import albedo/openai_api/types
+import albedo_process/parallel
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
@@ -1075,26 +1076,30 @@ pub fn summary_with_stage(
       // summarized side by side.
       use partials <- result.try(
         list.index_map(parts, fn(part, index) { #(part, index + 1) })
-        |> concurrent.map(summaries_at_once, fn(entry) {
-          let label = "part " <> int.to_string(entry.1) <> " of " <> total
-          whole_summary(
-            context,
-            previous,
-            entry.0,
-            instructions
-              <> " This request holds "
-              <> label
-              <> " of the history, oldest first; summarize only this part.",
-            render,
-          )
-          |> result.map(fn(summary) {
-            context.compacting(compaction.StepCompleted)
-            #(
-              types.User("[" <> label <> "]\n" <> summary.text),
-              summary.cut_off,
+        |> parallel.map_carrying(
+          summaries_at_once,
+          network_context.carried,
+          fn(entry) {
+            let label = "part " <> int.to_string(entry.1) <> " of " <> total
+            whole_summary(
+              context,
+              previous,
+              entry.0,
+              instructions
+                <> " This request holds "
+                <> label
+                <> " of the history, oldest first; summarize only this part.",
+              render,
             )
-          })
-        })
+            |> result.map(fn(summary) {
+              context.compacting(compaction.StepCompleted)
+              #(
+                types.User("[" <> label <> "]\n" <> summary.text),
+                summary.cut_off,
+              )
+            })
+          },
+        )
         |> result.all,
       )
       let #(partials, cut) = list.unzip(partials)

@@ -2,15 +2,16 @@
 //// Short file transactions capture and merge uploads; network work runs outside
 //// them. Rejection generations fence stale completion.
 
-import albedo/harness/sdk/concurrent
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
+import albedo/harness/sdk/network_context
 import albedo/harness/sdk/process_flag
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
 import albedo_process/memo
+import albedo_process/parallel
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -120,7 +121,7 @@ fn ensure_admitted(
   )
   use #(ticket, missing) <- result.try(prepared)
   let uploaded =
-    concurrent.map(missing, 4, fn(item) {
+    parallel.map_carrying(missing, 4, network_context.carried, fn(item) {
       use entry <- result.try(upload(endpoint, auth, item.1))
       Ok(#(item.0, entry))
     })

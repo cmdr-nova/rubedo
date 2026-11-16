@@ -51,6 +51,7 @@ pub fn routed(
 }
 
 /// `run` under the caller's current route, for a process the caller spawns.
+/// It is also the `carry` for `albedo_process/parallel.map_carrying`.
 pub fn carried(run: fn() -> value) -> fn() -> value {
   let route = current()
   fn() { with_route(route, run) }

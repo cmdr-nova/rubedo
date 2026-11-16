@@ -3,8 +3,12 @@
 //// worker is that item's error, not the caller's. A map started inside a
 //// worker runs its items one at a time, so fan-outs that nest never put
 //// more calls in flight than the outer limit.
+////
+//// A worker is a new process, so it starts without the caller's process
+//// dictionary. `map_carrying` takes a `carry` that captures what the calls
+//// need of it, such as an outbound route, in the caller and sets it again
+//// around each call.
 
-import albedo/harness/sdk/network_context
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -21,33 +25,48 @@ pub fn map(
   limit: Int,
   run: fn(a) -> Result(b, String),
 ) -> List(Result(b, String)) {
+  map_carrying(items, limit, fn(call) { call }, run)
+}
+
+/// `map`, with each call of `run` wrapped by `carry`. `carry` runs in the
+/// calling process, so it can capture the caller's context, and the function
+/// it returns runs in the worker. A wrapper such as
+/// `fn(call) { let value = read(); fn() { with(value, call) } }` keeps
+/// `value` for every call.
+pub fn map_carrying(
+  items: List(a),
+  limit: Int,
+  carry: fn(fn() -> Result(b, String)) -> fn() -> Result(b, String),
+  run: fn(a) -> Result(b, String),
+) -> List(Result(b, String)) {
+  let call = fn(item) { carry(fn() { run(item) }) }
   case in_worker() {
-    True ->
-      list.map(items, fn(item) { albedo_protect.guarded(fn() { run(item) }) })
+    True -> list.map(items, fn(item) { albedo_protect.guarded(call(item)) })
     False -> {
       let answers = process.new_subject()
       let #(first, waiting) =
         items
         |> list.index_map(fn(item, index) { #(index, item) })
         |> list.split(int.max(1, limit))
-      list.each(first, start(answers, run, _))
-      collect(answers, run, waiting, list.length(items), dict.new())
+      list.each(first, start(answers, call, _))
+      collect(answers, call, waiting, list.length(items), dict.new())
     }
   }
 }
 
+/// Starts one item's worker. `call` builds the item's call here, in the
+/// caller, and the worker runs it.
 fn start(
   answers: Subject(#(Int, Result(b, String))),
-  run: fn(a) -> Result(b, String),
+  call: fn(a) -> fn() -> Result(b, String),
   entry: #(Int, a),
 ) -> Nil {
   let #(index, item) = entry
-  process.spawn(
-    network_context.carried(fn() {
-      let _ = put(worker_key(), True)
-      process.send(answers, #(index, albedo_protect.guarded(fn() { run(item) })))
-    }),
-  )
+  let run = call(item)
+  process.spawn(fn() {
+    let _ = put(worker_key(), True)
+    process.send(answers, #(index, albedo_protect.guarded(run)))
+  })
   Nil
 }
 
@@ -56,7 +75,7 @@ fn start(
 /// through the link, so the wait cannot outlive its workers.
 fn collect(
   answers: Subject(#(Int, Result(b, String))),
-  run: fn(a) -> Result(b, String),
+  call: fn(a) -> fn() -> Result(b, String),
   waiting: List(#(Int, a)),
   remaining: Int,
   done: Dict(Int, Result(b, String)),
@@ -71,14 +90,14 @@ fn collect(
       let #(index, answer) = process.receive_forever(answers)
       let waiting = case waiting {
         [next, ..rest] -> {
-          start(answers, run, next)
+          start(answers, call, next)
           rest
         }
         [] -> []
       }
       collect(
         answers,
-        run,
+        call,
         waiting,
         remaining - 1,
         dict.insert(done, index, answer),
@@ -91,8 +110,9 @@ fn in_worker() -> Bool {
   decode.run(get(worker_key()), decode.bool) == Ok(True)
 }
 
+/// Marks a worker's process dictionary, so a map inside it runs serially.
 fn worker_key() -> Atom {
-  atom.create("albedo_concurrent_worker")
+  atom.create("albedo_process_parallel_worker")
 }
 
 @external(erlang, "erlang", "put")
