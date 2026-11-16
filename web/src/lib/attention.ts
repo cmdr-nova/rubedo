@@ -1,12 +1,10 @@
-import type { Session } from './api';
+import type { MailMetadata, Session } from './api';
 
 export type AlertKind = 'finished' | 'attention' | 'mail';
-export type Mail = {
-  mail_id: string;
-  sender_session_id: string | null;
-  receiver_session_id: string;
-  kind: string;
-};
+export type Mail = Pick<
+  MailMetadata,
+  'mail_id' | 'sender_session_id' | 'receiver_session_id' | 'notifies'
+>;
 
 export class Attention {
   constructor(
@@ -57,12 +55,7 @@ export class Attention {
     this.#mail.add(mail.mail_id);
     if (this.#mail.size > 256)
       this.#mail.delete(this.#mail.values().next().value!);
-    if (
-      !watched ||
-      !away ||
-      !mail.sender_session_id ||
-      !['message', 'result', 'unreviewed'].includes(mail.kind)
-    )
+    if (!watched || !away || !mail.sender_session_id || !mail.notifies)
       return null;
     return this.#mark(mail.receiver_session_id, 'mail', quiet);
   }

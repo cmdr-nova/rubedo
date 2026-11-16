@@ -331,8 +331,7 @@
         (block) =>
           block.kind === 'user' &&
           block.mail?.senderId &&
-          block.mail.kind !== 'result' &&
-          block.mail.kind !== 'unreviewed' &&
+          !block.mail.answer &&
           block.mail.senderId !== session.parent_id,
       ),
   );

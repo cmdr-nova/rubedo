@@ -4434,6 +4434,10 @@ export interface components {
             sender_label: string;
             /** @enum {string} */
             kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event";
+            /** @description The letter came from outside the agents, as a webhook or an extension's channel. */
+            external: boolean;
+            /** @description The letter is a child's answer to its parent. */
+            answer: boolean;
         };
         HistoryEntry: {
             id: components["schemas"]["ID"];
@@ -5215,6 +5219,12 @@ export interface components {
             receiver_session_id: components["schemas"]["ID"];
             /** @enum {string} */
             kind: "task" | "request" | "message" | "result" | "unreviewed" | "webhook" | "event";
+            /** @description The letter came from outside the agents, as a webhook or an extension's channel. */
+            external: boolean;
+            /** @description The letter is a child's answer to its parent. */
+            answer: boolean;
+            /** @description The letter is what an agent says or answers, worth telling someone who looked away; a brief or a request is not. */
+            notifies: boolean;
             bytes: components["schemas"]["Counter"];
             sender_label: string | null;
         };

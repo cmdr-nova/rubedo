@@ -5,12 +5,11 @@ export type AgentBubbleRole = 'subagent' | 'agent';
 type MailUserBlock = {
   mail?: {
     senderId: string | null;
-    kind: NonNullable<HistoryEntry['mail']>['kind'];
+    external: boolean;
+    answer: boolean;
   } | null;
   turnType?: HistoryEntry['turn_type'];
 };
-
-const EXTERNAL_MAIL = new Set(['webhook', 'event']);
 
 /**
  * Classifies a `user` block for chat bubble placement and tinting: null for
@@ -23,10 +22,10 @@ export function agentBubbleRole(
   knownSessions: ReadonlyMap<string, Session>,
 ): AgentBubbleRole | null {
   const mail = block.mail;
-  if (mail && EXTERNAL_MAIL.has(mail.kind)) return null;
+  if (mail?.external) return null;
   if (!mail && block.turnType !== 'agent') return null;
 
-  if (mail?.kind === 'result' || mail?.kind === 'unreviewed') return 'subagent';
+  if (mail?.answer) return 'subagent';
 
   const senderId = mail?.senderId;
   if (!senderId) return 'agent';

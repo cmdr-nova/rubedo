@@ -644,5 +644,7 @@ fn mail_metadata(letter: mail_value.Letter) -> json.Json {
     #("sender_session_id", json.nullable(letter.sender, json.string)),
     #("sender_label", json.string(letter.sender_name)),
     #("kind", json.string(mail.kind_name(letter.kind))),
+    #("external", json.bool(mail_value.is_external(letter.kind))),
+    #("answer", json.bool(mail_value.is_answer(letter.kind))),
   ])
 }

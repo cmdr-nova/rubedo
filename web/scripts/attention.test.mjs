@@ -98,7 +98,7 @@ test('reading mail does not let its replay mark a chat unread again', () => {
     mail_id: 'm1',
     sender_session_id: 'child',
     receiver_session_id: 'parent',
-    kind: 'result',
+    notifies: true,
   };
   assert.equal(attention.mail(mail, true, true), 'mail');
   attention.read('parent');
@@ -156,7 +156,7 @@ test('background-board flashes are pruned with unread state; mail on the viewed 
       mail_id: 'm1',
       sender_session_id: 'child',
       receiver_session_id: 'two',
-      kind: 'result',
+      notifies: true,
     },
     true,
     true,

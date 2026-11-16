@@ -135,6 +135,32 @@ pub fn default_delivery(kind: Kind) -> Delivery {
   }
 }
 
+/// Whether a letter comes from outside the agents: a webhook's sender or an
+/// extension's channel.
+pub fn is_external(kind: Kind) -> Bool {
+  case kind {
+    Webhook | Event -> True
+    _ -> False
+  }
+}
+
+/// Whether a letter is a child's answer.
+pub fn is_answer(kind: Kind) -> Bool {
+  case kind {
+    Answer(_) | Stopped(..) -> True
+    _ -> False
+  }
+}
+
+/// Whether an agent's letter is worth telling someone who looked away:
+/// what an agent says or answers, not a brief or a request.
+pub fn notifies(kind: Kind) -> Bool {
+  case kind {
+    Message | Answer(_) | Stopped(..) -> True
+    _ -> False
+  }
+}
+
 pub type Letter {
   Letter(
     id: String,

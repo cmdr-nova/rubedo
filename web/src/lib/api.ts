@@ -103,6 +103,7 @@ export type EntryKind = HistoryEntry['kind'];
 export type ContentPart = HistoryEntry['content'][number];
 
 export type HistoryEntry = components['schemas']['HistoryEntry'];
+export type MailMetadata = components['schemas']['MailMetadata'];
 
 export type HistoryPage = components['schemas']['HistoryPage'];
 

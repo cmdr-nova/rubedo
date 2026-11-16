@@ -1472,7 +1472,12 @@ type HistoryEntry struct {
 
 // HistoryMail defines model for HistoryMail.
 type HistoryMail struct {
-	Kind string `json:"kind"`
+	// Answer The letter is a child's answer to its parent.
+	Answer bool `json:"answer"`
+
+	// External The letter came from outside the agents, as a webhook or an extension's channel.
+	External bool   `json:"external"`
+	Kind     string `json:"kind"`
 
 	// MailID Opaque identity. Never infer a resource type or route from its contents.
 	MailID          ID     `json:"mail_id"`
@@ -2098,11 +2103,19 @@ type MCPSettingsResource struct {
 
 // MailMetadata defines model for MailMetadata.
 type MailMetadata struct {
-	Bytes Counter `json:"bytes"`
-	Kind  string  `json:"kind"`
+	// Answer The letter is a child's answer to its parent.
+	Answer bool    `json:"answer"`
+	Bytes  Counter `json:"bytes"`
+
+	// External The letter came from outside the agents, as a webhook or an extension's channel.
+	External bool   `json:"external"`
+	Kind     string `json:"kind"`
 
 	// MailID Opaque identity. Never infer a resource type or route from its contents.
 	MailID ID `json:"mail_id"`
+
+	// Notifies The letter is what an agent says or answers, worth telling someone who looked away; a brief or a request is not.
+	Notifies bool `json:"notifies"`
 
 	// ReceiverSessionID Opaque identity. Never infer a resource type or route from its contents.
 	ReceiverSessionID ID      `json:"receiver_session_id"`

@@ -897,6 +897,8 @@ test('user blocks keep mail sender metadata and do not carry user read receipts'
         sender_session_id: 'child-1',
         sender_label: 'Scout',
         kind: 'result',
+        external: false,
+        answer: true,
       },
     },
   ]);
@@ -907,7 +909,11 @@ test('user blocks keep mail sender metadata and do not carry user read receipts'
   assert.equal(human.mail, null);
   assert.equal(human.turnType, 'user');
   assert.equal(agent.from, 'scout');
-  assert.deepEqual(agent.mail, { senderId: 'child-1', kind: 'result' });
+  assert.deepEqual(agent.mail, {
+    senderId: 'child-1',
+    external: false,
+    answer: true,
+  });
   assert.equal(agent.turnType, 'agent');
   assert.equal(transcript.receipt, null);
 });

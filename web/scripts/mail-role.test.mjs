@@ -38,7 +38,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: null, kind: 'webhook' }, turnType: 'webhook' },
+      {
+        mail: { senderId: null, external: true, answer: false },
+        turnType: 'webhook',
+      },
       'root',
       known,
     ),
@@ -46,7 +49,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: null, kind: 'event' }, turnType: 'event' },
+      {
+        mail: { senderId: null, external: true, answer: false },
+        turnType: 'event',
+      },
       'root',
       known,
     ),
@@ -56,7 +62,7 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   assert.equal(
     agentBubbleRole(
       {
-        mail: { senderId: 'deleted-child', kind: 'result' },
+        mail: { senderId: 'deleted-child', external: false, answer: true },
         turnType: 'agent',
       },
       'root',
@@ -66,7 +72,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: null, kind: 'unreviewed' }, turnType: 'agent' },
+      {
+        mail: { senderId: null, external: false, answer: true },
+        turnType: 'agent',
+      },
       'root',
       known,
     ),
@@ -74,7 +83,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: 'child', kind: 'message' }, turnType: 'agent' },
+      {
+        mail: { senderId: 'child', external: false, answer: false },
+        turnType: 'agent',
+      },
       'root',
       known,
     ),
@@ -82,7 +94,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: 'grandchild', kind: 'message' }, turnType: 'agent' },
+      {
+        mail: { senderId: 'grandchild', external: false, answer: false },
+        turnType: 'agent',
+      },
       'root',
       known,
     ),
@@ -91,7 +106,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
 
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: 'sibling', kind: 'message' }, turnType: 'agent' },
+      {
+        mail: { senderId: 'sibling', external: false, answer: false },
+        turnType: 'agent',
+      },
       'child',
       known,
     ),
@@ -99,7 +117,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: 'root', kind: 'task' }, turnType: 'agent' },
+      {
+        mail: { senderId: 'root', external: false, answer: false },
+        turnType: 'agent',
+      },
       'child',
       known,
     ),
@@ -107,7 +128,10 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   );
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: 'outsider', kind: 'message' }, turnType: 'agent' },
+      {
+        mail: { senderId: 'outsider', external: false, answer: false },
+        turnType: 'agent',
+      },
       'root',
       known,
     ),
@@ -116,7 +140,7 @@ test('distinguishes human, external triggers, subagents, and other agents', () =
   assert.equal(
     agentBubbleRole(
       {
-        mail: { senderId: 'remote-agent', kind: 'message' },
+        mail: { senderId: 'remote-agent', external: false, answer: false },
         turnType: 'agent',
       },
       'root',
@@ -139,7 +163,10 @@ test('handles cycles in parent_id links without looping', () => {
   ]);
   assert.equal(
     agentBubbleRole(
-      { mail: { senderId: 'loop-a', kind: 'message' }, turnType: 'agent' },
+      {
+        mail: { senderId: 'loop-a', external: false, answer: false },
+        turnType: 'agent',
+      },
       'root',
       known,
     ),

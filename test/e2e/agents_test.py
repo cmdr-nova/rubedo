@@ -729,6 +729,9 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertEqual(task["turn_type"], "agent")
         self.assertEqual(task["mail"]["sender_label"], "lead desk")
         self.assertEqual(task["mail"]["sender_session_id"], parent)
+        self.assertEqual(
+            (task["mail"]["external"], task["mail"]["answer"]), (False, False)
+        )
         self.assertEqual(task["input_id"], task["mail"]["mail_id"])
         self.assertEqual(task["content"][0]["text"], "map wake paths")
         # Retrying creation must not admit the initial task twice.
@@ -817,6 +820,9 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             if (entry.get("mail") or {}).get("kind") == "unreviewed"
         )
         self.assertEqual(forwarded["mail"]["sender_label"], "coder")
+        self.assertEqual(
+            (forwarded["mail"]["external"], forwarded["mail"]["answer"]), (False, True)
+        )
         self.app.restart()
         recovered = self.snapshot(child)["activity"]
         self.assertEqual(recovered["current_request"], activity["current_request"])

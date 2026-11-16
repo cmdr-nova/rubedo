@@ -2027,7 +2027,7 @@ fn created(state: State, id: String, intent: session_creation.Intent) -> State {
             Some(parent),
             families.name_of(storage.host(db), parent),
             id,
-            "task",
+            mail_value.Task,
             string.byte_size(task),
           )
           activate(state, id).0

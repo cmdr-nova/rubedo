@@ -527,7 +527,7 @@ pub fn put(
               letter.sender,
               letter.sender_name,
               letter.recipient,
-              kind_name(letter.kind),
+              letter.kind,
               string.byte_size(letter.body),
             )
           False -> Nil

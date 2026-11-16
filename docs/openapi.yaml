@@ -13150,7 +13150,16 @@ components:
         kind:
           type: string
           enum: [task, request, message, result, unreviewed, webhook, event]
-      required: [mail_id, sender_session_id, sender_label, kind]
+        external:
+          type: boolean
+          description:
+            The letter came from outside the agents, as a webhook or an
+            extension's channel.
+        answer:
+          type: boolean
+          description: The letter is a child's answer to its parent.
+      required:
+        [mail_id, sender_session_id, sender_label, kind, external, answer]
       additionalProperties: false
     HistoryEntry:
       type: object
@@ -15662,6 +15671,19 @@ components:
         kind:
           type: string
           enum: [task, request, message, result, unreviewed, webhook, event]
+        external:
+          type: boolean
+          description:
+            The letter came from outside the agents, as a webhook or an
+            extension's channel.
+        answer:
+          type: boolean
+          description: The letter is a child's answer to its parent.
+        notifies:
+          type: boolean
+          description:
+            The letter is what an agent says or answers, worth telling someone
+            who looked away; a brief or a request is not.
         bytes:
           $ref: '#/components/schemas/Counter'
         sender_label:
@@ -15676,6 +15698,9 @@ components:
           sender_session_id,
           receiver_session_id,
           kind,
+          external,
+          answer,
+          notifies,
           bytes,
           sender_label,
         ]

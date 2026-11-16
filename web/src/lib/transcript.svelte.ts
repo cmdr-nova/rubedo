@@ -48,7 +48,10 @@ export type Block =
       from: string | null;
       mail?: {
         senderId: string | null;
-        kind: NonNullable<HistoryEntry['mail']>['kind'];
+        /** From a webhook or an extension's channel, not an agent. */
+        external: boolean;
+        /** A child's answer to its parent. */
+        answer: boolean;
       } | null;
       turnType?: HistoryEntry['turn_type'];
       gap: string | null;
@@ -1443,7 +1446,8 @@ export class Transcript {
           const mail = entry.mail
             ? {
                 senderId: entry.mail.sender_session_id,
-                kind: entry.mail.kind,
+                external: entry.mail.external,
+                answer: entry.mail.answer,
               }
             : null;
           blocks.push({

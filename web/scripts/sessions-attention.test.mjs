@@ -207,6 +207,9 @@ test('inactive-board children and older roots stay observed without mounted chat
         sender_session_id: 'root',
         receiver_session_id: 'child',
         kind: 'message',
+        external: false,
+        answer: false,
+        notifies: true,
       },
     },
   ]);

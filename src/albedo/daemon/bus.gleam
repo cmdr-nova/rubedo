@@ -2,6 +2,7 @@
 //// invalidate resources; session owners publish one captured activity value.
 
 import albedo/daemon/bus_queues
+import albedo/harness/sdk/letter
 import albedo/harness/sdk/session_identity as identity
 import albedo/text_scalars
 
@@ -94,7 +95,7 @@ pub fn mailed(
   sender: Option(String),
   sender_name: String,
   recipient: String,
-  kind: String,
+  kind: letter.Kind,
   bytes: Int,
 ) -> Nil {
   let sender_label = case sender_name {
@@ -112,7 +113,10 @@ pub fn mailed(
           #("mail_id", json.string(id)),
           #("sender_session_id", json.nullable(sender, json.string)),
           #("receiver_session_id", json.string(recipient)),
-          #("kind", json.string(kind)),
+          #("kind", json.string(letter.kind_name(kind))),
+          #("external", json.bool(letter.is_external(kind))),
+          #("answer", json.bool(letter.is_answer(kind))),
+          #("notifies", json.bool(letter.notifies(kind))),
           #("bytes", json.int(bytes)),
           #("sender_label", json.nullable(sender_label, json.string)),
         ]),
