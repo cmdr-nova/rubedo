@@ -8,6 +8,7 @@
 import albedo/harness/size
 import gleam/int
 import gleam/list
+import gleam/option.{Some}
 import gleam/result
 
 /// A memory on the frontier, oldest first: its node id and its level (its
@@ -69,7 +70,7 @@ fn length(tokens: Int, wanted: Int) -> Length {
 }
 
 /// The merges one pass makes side by side while the memories take more than
-/// `budget`, at most `width` of them and oldest first,
+/// `budget` by their `trusted` size, at most `width` of them and oldest first,
 /// until what they save brings the memories down to `aim`: each run of
 /// `group` consecutive memories of one level; when none is left, adjacent
 /// pairs of one level, and then of any levels. A batch that `failed` already
@@ -96,7 +97,7 @@ pub fn plan(
 ) -> Result(List(Merge), e) {
   let held = size.total_tokens(sized.held)
   let count = fn(batch) { sized.of(batch) |> result.map(size.total_tokens) }
-  case held > budget {
+  case trusted(sized.held) > budget {
     True -> {
       let skip = fn(batch) {
         let ids = ids(batch)
@@ -149,6 +150,18 @@ pub fn plan(
       )
     }
     False -> Ok([])
+  }
+}
+
+/// The tokens of `total` a budget may act on: what providers measured, and
+/// estimates only once their correction has settled from reported usage.
+/// A provisional estimate, such as memories written before sizes were
+/// linked on a route that has reported little yet, never starts a
+/// consolidation by itself.
+pub fn trusted(total: size.Total) -> Int {
+  case total.correction {
+    Some(size.Calibrated(_)) -> size.total_tokens(total)
+    _ -> total.measured
   }
 }
 

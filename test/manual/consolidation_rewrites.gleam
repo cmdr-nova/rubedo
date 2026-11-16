@@ -117,8 +117,9 @@ fn held(life: Life) -> Int {
 }
 
 /// The new scheme: `consolidation.plan`, pass after pass.
+/// One pass of merges per compaction, as the extension makes.
 fn by_level(life: Life) -> Life {
-  level_passes(life, passes, [])
+  level_passes(life, 1, [])
 }
 
 /// Passes of one compaction; `written` are the memories its merges wrote.

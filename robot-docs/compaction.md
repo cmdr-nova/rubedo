@@ -48,9 +48,13 @@ the tokens left until it, and draws neither when the strategy reports none.
 Clients must not derive the point from the window themselves.
 
 `persistent-agent` and `coding-lcm` size their tails, chunk checks, pressure
-relief and merge guards the same way. A request that still overflows comes back
-as a `ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam)
-forces one compaction and resends it.
+relief and merge guards the same way. `persistent-agent` starts a fold only on
+the trusted part of a request's size: what providers measured, and estimates
+once their correction has settled from reported usage. A request sized only by a
+provisional estimate, such as the first after an upgrade, never folds, and its
+observation says so. A request that still overflows comes back as a
+`ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam) forces
+one compaction and resends it.
 
 ## Strategies
 
@@ -114,22 +118,26 @@ memory's size is a [`size`](../src/albedo/harness/size.gleam) value: the
 provider's count of the request with the memories in it, past the request
 without them, when the route has a count endpoint; else the output tokens,
 thinking included, that the call named by the memory's `written_by` reported;
-else the size module's labelled estimate. A pass sizes the whole frontier, the
-batches it takes, and once the memories it leaves.
+else the size module's labelled estimate. Whether to consolidate is decided on
+trusted sizes only: measured ones, and estimates once their correction has
+settled from reported usage. Memories written before sizes were linked, priced
+with a provisional correction, never start a consolidation by themselves. A pass
+sizes the whole frontier, the batches it takes, and once the memories it leaves.
 [`consolidation.plan`](../src/albedo/harness/extensions/persistent_agent/consolidation.gleam)
 picks the batches oldest first: four consecutive memories of one level merge
 into one a level up, and adjacent pairs merge only when no such group is left.
 It counts each batch as saving half of itself and stops once that covers the
 excess, so older life grows lossier and the newest memories keep their detail. A
-pass runs its merges side by side, and a compaction runs at most eight passes. A
-memory a merge wrote during this compaction is not merged again, alone or in a
-batch, until the next compaction, so a memory climbs at most one level per
-compaction. The trailing level-0 memories, grouped in fours from the oldest of
-them, end in the newest group of written memories, whole or still forming. A
-batch touching it is merged only when that group is the whole frontier and the
-compaction has not merged anything yet, so recent memories stay as the agent
-wrote them even when that leaves the memories over `memoryTokens` until a later
-compaction.
+compaction makes one pass of merges side by side, at most four, and leaves the
+rest to the next fold; another pass runs only to fall back to smaller batches
+after refusals. A memory a merge wrote during this compaction is not merged
+again, alone or in a batch, until the next compaction, so a memory climbs at
+most one level per compaction. The trailing level-0 memories, grouped in fours
+from the oldest of them, end in the newest group of written memories, whole or
+still forming. A batch touching it is merged only when that group is the whole
+frontier and the compaction has not merged anything yet, so recent memories stay
+as the agent wrote them even when that leaves the memories over `memoryTokens`
+until a later compaction.
 
 Each merge prompt asks for a length relative to the memories it joins, never a
 number: about half as long, or a third when half would pass half the

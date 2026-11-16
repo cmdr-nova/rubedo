@@ -57,7 +57,7 @@ const max_memory_tokens = 16_000
 /// the recent ones when the user compacts.
 const degenerate_chars = 1000
 
-/// Bounds consolidation when each merge saves only a little.
+/// Bounds the passes that fall back to smaller batches after refusals.
 const consolidation_passes = 8
 
 /// How much of the latest unshown memories a new one is shown, so it
@@ -246,6 +246,9 @@ fn fold_at(
 /// the fold with enough before its tail to fold. The request is sized as
 /// `compaction.Sizing` sizes it: the provider's count where the route has a
 /// count endpoint, else reported usage and a corrected estimate of the rest.
+/// Only its trusted part starts a fold (`consolidation.trusted`): an
+/// estimate whose correction is still provisional never does, and a request
+/// that really overflows comes back as `ContextTooLong`, which forces one.
 fn project(
   config: Config,
   context: compaction.Context,
@@ -257,7 +260,8 @@ fn project(
   let measure = size.describe_total(total)
   let fold_at = fold_at(config, context, history)
   let foldable = lcm.foldable_tokens(context, rows, config.tail_tokens)
-  let over = measured >= fold_at
+  let over = consolidation.trusted(total) >= fold_at
+  let guessed = !over && measured >= fold_at
   // A fold that would take less than one memory's worth frees nothing worth
   // a summary: the pinned prompt, memories and tail already fill the fold.
   let helps = foldable >= config.chunk_tokens
@@ -266,10 +270,12 @@ fn project(
     _, _, 0 -> "not_needed"
     _, _, _ -> "compacted"
   }
-  let detail = case status {
-    "tail_holds_it" ->
+  let detail = case status, guessed {
+    "tail_holds_it", _ ->
       "; the pinned prompt, memories and verbatim tail already reach foldTokens: raise foldTokens or lower tailTokens"
-    _ -> ""
+    _, True ->
+      "; only a provisional estimate reaches foldTokens, which starts no fold"
+    _, False -> ""
   }
   Ok(compaction.View(
     inputs,
@@ -632,12 +638,12 @@ fn recent_memories(memories: List(String)) -> Option(String) {
 /// Consolidates memories while they take more than `memoryTokens`, each
 /// round sized to free down to six tenths of it: four memories of one level
 /// become one a level up, so older life grows lossier with age and the
-/// newest memories keep their detail (see `consolidation.plan`). Each pass
-/// merges its batches side by side, and a memory written this compaction is
-/// not merged again until the next one. A merge must cut what it replaces by
-/// a tenth and end before its output limit, or its sources stay, the round
-/// falls back to smaller batches, and no fold asks for that batch again for
-/// a day.
+/// newest memories keep their detail (see `consolidation.plan`). A
+/// compaction makes one pass of merges side by side, at most
+/// `lcm.summaries_at_once` of them, and leaves the rest to the next fold. A
+/// merge must cut what it replaces by a tenth and end before its output
+/// limit, or its sources stay, the round falls back to smaller batches in
+/// another pass, and no fold asks for that batch again for a day.
 fn consolidate(
   config: Config,
   context: compaction.Context,
@@ -718,6 +724,7 @@ fn consolidating(
         merged
       })
     })
+  let before = list.length(written)
   use #(written, refused, errors) <- result.try(
     list.zip(batches, merges)
     |> list.try_fold(#(written, [], []), fn(outcome, pair) {
@@ -753,9 +760,11 @@ fn consolidating(
   )
   // Every merge that finished is kept even when another failed; the fold
   // then fails with the first failure.
-  case list.last(errors) {
-    Ok(first) -> Error(first)
-    Error(Nil) -> {
+  case list.last(errors), list.length(written) > before {
+    Ok(first), _ -> Error(first)
+    // One pass of merges is all a compaction makes: the next fold goes on.
+    Error(Nil), True -> Ok(True)
+    Error(Nil), False -> {
       use frontier <- result.try(graph.frontier(
         context.storage,
         context.session,

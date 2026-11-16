@@ -67,6 +67,13 @@ def written(summary):
     return fake_provider.proportional_usage(0, text(summary))["output_tokens"]
 
 
+def unreported(reply):
+    """`reply` without the fixture's flat usage; usage a test names stays."""
+    if reply.usage == fake_provider.FLAT_USAGE:
+        reply.usage = None
+    return reply
+
+
 def held(frontier):
     """What `frontier` takes as the daemon sizes memories: the output tokens
     the fixture reported for writing each."""
@@ -90,6 +97,7 @@ class Scenario(unittest.TestCase):
         merge=None,
         leaf=None,
         answer=lambda _request: text("answer"),
+        reported=True,
     ):
         self.formed = 0
         self.memory = memory
@@ -119,8 +127,11 @@ class Scenario(unittest.TestCase):
 
         # Usage in proportion to what each reply read and wrote, so sizes the
         # daemon learns from it (memories, the estimate's correction) follow
-        # the text.
-        self.provider = Provider(reply, usage="proportional")
+        # the text; or none at all, as a route that reports nothing.
+        if reported:
+            self.provider = Provider(reply, usage="proportional")
+        else:
+            self.provider = Provider(lambda request: unreported(reply(request)))
         self.addCleanup(self.provider.close)
 
         def prepare(app):
@@ -322,6 +333,21 @@ class PersistentAgentTests(Scenario):
         sent = json.dumps(contents(self.requests()[-1]))
         self.assertIn("Consolidated memory #", sent)
         self.assertIn("CONSOLIDATED: the whole stretch", sent)
+
+    def test_estimates_still_provisional_start_no_consolidation(self):
+        # No reply reports usage, so the memories have no measured size and
+        # the route's estimate has learned nothing: they pass memoryTokens
+        # only by a guess, and nothing merges until a size is trusted.
+        self.start(SETTINGS, memory=" " + LONG, reported=False)
+        self.select("persistent-agent")
+        for n in range(4):
+            self.turn(f"prompt {n} " + LONG)
+        self.await_formations(3)
+        self.app.write_extensions(
+            {"persistent-agent": {**SETTINGS, "memoryTokens": 2500}}
+        )
+        self.assertEqual(self.compact()["state"], "compacted")
+        self.assertEqual(self.merged(), [])
 
     def test_memories_consolidate_by_level_within_their_budget(self):
         def merge(request):
@@ -679,23 +705,29 @@ class FoldInsideATurnTests(Scenario):
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
 @exclusive
 class ProviderCountTests(Scenario):
-    def test_a_request_without_provider_numbers_folds_on_a_labelled_estimate(self):
+    def test_a_provisional_estimate_starts_no_fold_until_usage_is_reported(self):
         # No reply reports usage and the route has no count endpoint, so the
-        # request is sized by the size module's estimate alone. The history is
-        # far past foldTokens, so it folds, and the observation says the size
-        # was estimated.
-        def answer(_request):
-            return Reply("text", "answer", usage=None)
+        # request is sized only by an estimate whose correction has learned
+        # nothing. The history is far past foldTokens, but a guess starts no
+        # fold. The first reply that reports usage lets the next request fold.
+        usage = {}
 
-        self.start(SETTINGS, answer=answer)
+        def answer(_request):
+            return Reply("text", "answer", usage=usage.get("reported"))
+
+        self.start(SETTINGS, answer=answer, reported=False)
         self.select("persistent-agent")
         for n in range(4):
             self.turn(f"prompt {n} " + LONG * 3)
         nodes = "SELECT COUNT(*) FROM lcm_compaction_node WHERE session=?"
-        self.assertGreater(self.rows(nodes, self.session)[0][0], 0)
+        self.assertEqual(self.rows(nodes, self.session), [(0,)])
         with self.app.api(f"/sessions/{self.session}/context") as response:
             compaction = json.load(response)["compaction"]
-        self.assertIsNotNone(compaction["size"]["estimated"])
+        self.assertIn("provisional", compaction["source"])
+        usage["reported"] = {"input_tokens": 12000, "output_tokens": 10}
+        self.turn("reported")
+        self.turn("folds now")
+        self.assertGreater(self.rows(nodes, self.session)[0][0], 0)
 
 
 class CodingLcmTests(Scenario):

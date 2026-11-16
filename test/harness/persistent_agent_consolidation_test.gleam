@@ -8,7 +8,8 @@ import albedo/harness/extensions/persistent_agent/consolidation.{
 import albedo/harness/size
 import gleam/dict
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
+import gleam/result
 import gleeunit/should
 
 const cap = 8000
@@ -246,4 +247,62 @@ pub fn a_merge_fits_the_budget_when_nothing_else_can_test() -> Nil {
       [],
     )
   merges |> should.equal([Merge(batch([1, 2, 3, 4], 0), Quarter)])
+}
+
+pub fn only_trusted_sizes_start_a_consolidation_test() -> Nil {
+  let all = batch([1, 2, 3, 4], 0)
+  let sized = fn(held: size.Total) {
+    Sized(held, fn(batch: List(consolidation.Memory)) -> Result(size.Total, Nil) {
+      Ok(measured(list.length(batch) * 3000))
+    })
+  }
+  // Memories written before sizes were linked, estimated with a provisional
+  // correction: over the budget only by a guess, so nothing merges.
+  let provisional =
+    size.Total(0, False, 12_000, Some(size.Provisional(1500, 0)))
+  consolidation.plan(
+    all,
+    sized(provisional),
+    10_000,
+    6000,
+    cap,
+    Groups,
+    4,
+    [],
+    [],
+  )
+  |> should.equal(Ok([]))
+  // The same estimate once its correction settled from reported usage.
+  let calibrated = size.Total(0, False, 12_000, Some(size.Calibrated(1000)))
+  consolidation.plan(
+    all,
+    sized(calibrated),
+    10_000,
+    6000,
+    cap,
+    Groups,
+    4,
+    [],
+    [],
+  )
+  |> result.map(list.length)
+  |> should.equal(Ok(1))
+  // Measured sizes always count, beside a provisional rest.
+  let mixed = size.Total(11_000, False, 1000, Some(size.Provisional(1500, 0)))
+  consolidation.plan(all, sized(mixed), 10_000, 6000, cap, Groups, 4, [], [])
+  |> result.map(list.length)
+  |> should.equal(Ok(1))
+}
+
+pub fn trusted_sizes_are_measured_or_calibrated_test() -> Nil {
+  consolidation.trusted(size.Total(500, False, 0, None)) |> should.equal(500)
+  consolidation.trusted(size.Total(500, False, 300, Some(size.Calibrated(1100))))
+  |> should.equal(800)
+  consolidation.trusted(size.Total(
+    500,
+    False,
+    300,
+    Some(size.Provisional(1500, 2)),
+  ))
+  |> should.equal(500)
 }
