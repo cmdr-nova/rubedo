@@ -199,6 +199,41 @@ pub const reviewed = [
     "drops a model list before a forced refetch",
   ),
   Allowed(
+    sdk
+    <> "layered_table.gleam",
+    "persistent_term:get",
+    Cache,
+    "each layered table's merged table and parsed layer files, by revision",
+  ),
+  Allowed(
+    sdk
+    <> "layered_table.gleam",
+    "persistent_term:put",
+    Cache,
+    "each layered table's merged table and parsed layer files, by revision",
+  ),
+  Allowed(
+    sdk
+    <> "layered_table.gleam",
+    "persistent_term:erase",
+    Cache,
+    "drops a layer file's parse when the file is replaced",
+  ),
+  Allowed(
+    sdk
+    <> "trust.gleam",
+    "persistent_term:get",
+    Cache,
+    "the trusted CA roots filtered from OTP's store, and the PEM bundle written from them",
+  ),
+  Allowed(
+    sdk
+    <> "trust.gleam",
+    "persistent_term:put",
+    Cache,
+    "the trusted CA roots filtered from OTP's store, and the PEM bundle written from them",
+  ),
+  Allowed(
     pinned,
     "persistent_term:get",
     Cache,

@@ -15,8 +15,8 @@
 //// Pruning spares every claimed copy, and claims and pruning take the same
 //// lock, so a boot never starts from a copy that pruning is removing.
 
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
-import albedo/harness/shipped
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
@@ -55,7 +55,7 @@ pub fn local_paths() -> Result(#(String, String), Missing) {
     subprocess.on_path("python3")
     |> result.replace_error(Unavailable("python3 not found on PATH")),
   )
-  case shipped.path("python/albedo_kernel.py") {
+  case priv.shipped("python/albedo_kernel.py") {
     Some(script) -> Ok(#(python, absname(script)))
     None -> Error(Unavailable("albedo's priv directory is missing"))
   }

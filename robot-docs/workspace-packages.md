@@ -178,7 +178,7 @@ albedo's pages. For outbound HTTP, `sdk/network` resolves a service's route from
 settings, and
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
 passes the current route and the roots
-[`harness/trust`](../src/albedo/harness/trust.gleam) filters.
+[`sdk/trust`](../src/albedo/harness/sdk/trust.gleam) filters.
 [`sdk/http`](../src/albedo/harness/sdk/http.gleam) passes those options to
 `albedo_http/buffered` on every call and words its failures. A parallel map's
 workers keep the caller's route when it passes `network_context.carried` as

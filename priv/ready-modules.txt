@@ -115,7 +115,6 @@ albedo@harness@kernel@migrations@cell_images
 albedo@harness@kernel@python_tool
 albedo@harness@kernel@supervision
 albedo@harness@kernel@transfer
-albedo@harness@links
 albedo@harness@repetition
 albedo@harness@runtime
 albedo@harness@runtime@admission
@@ -134,6 +133,7 @@ albedo@harness@sdk@host_resources
 albedo@harness@sdk@http_api
 albedo@harness@sdk@images
 albedo@harness@sdk@key_environment
+albedo@harness@sdk@links
 albedo@harness@sdk@migration
 albedo@harness@sdk@network
 albedo@harness@sdk@network_context

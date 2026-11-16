@@ -2,11 +2,11 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/refusal
-import albedo/harness/capabilities
 import albedo/harness/capability_catalog
 import albedo/harness/extension/selection
 import albedo/harness/instruction_files
 import albedo/harness/project_files
+import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings_store

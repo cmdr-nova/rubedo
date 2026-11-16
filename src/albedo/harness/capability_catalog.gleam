@@ -1,7 +1,7 @@
 //// Fresh management discovery, independent of prepared commands and prompt state.
 
-import albedo/harness/capabilities
 import albedo/harness/instruction_files
+import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store

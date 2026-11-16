@@ -59,7 +59,7 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/cache_ttl\nimport albedo/harness/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/skills/catalog",
+    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/skills/catalog",
     0,
   )
   // The selection, job book and recorded processes reach extensions as
@@ -283,7 +283,7 @@ pub fn main() {
         root,
         make_rule,
         "../sdk/host.gleam",
-        "import albedo/daemon/mail\nimport albedo/harness/context_limits\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"erlang\", \"system_time\")\npub fn now() -> Int",
+        "import albedo/daemon/mail\nimport albedo/harness/sdk/context_limits\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"erlang\", \"system_time\")\npub fn now() -> Int",
         0,
       )
     },

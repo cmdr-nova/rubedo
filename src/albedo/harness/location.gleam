@@ -5,7 +5,7 @@
 //// were. A remote one is `[user@]host:/abs/path`; its path must be absolute,
 //// so one remote directory never gets two keys.
 
-import albedo/harness/local_command
+import albedo/harness/sdk/local_command
 import albedo/harness/ssh
 import gleam/dynamic/decode
 import gleam/erlang/atom

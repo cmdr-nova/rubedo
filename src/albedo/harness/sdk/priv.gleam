@@ -2,12 +2,12 @@
 //// (`sdk/host_resources`). The host resolves the directory once, so a
 //// rebuild that deletes a checkout's priv link under a running daemon does
 //// not move it. Before an install, or for a build without a priv directory,
-//// `directory` answers an error and paths resolve under a relative `priv`
-//// directory instead.
+//// `directory` answers an error and `path` resolves under a relative `priv`
+//// directory instead, while `shipped` answers that there is no such file.
 
 import albedo/harness/sdk/host_resources
 import gleam/erlang/atom.{type Atom}
-import gleam/option
+import gleam/option.{type Option, None, Some}
 import gleam/string
 
 /// The path of `parts` joined under the priv directory.
@@ -17,6 +17,16 @@ pub fn path(parts: List(String)) -> String {
     Error(Nil) -> "priv"
   }
   string.join([root, ..parts], "/")
+}
+
+/// `name` joined under the installed priv directory. Before an install, or
+/// for a build without a priv directory, there is no shipped file, rather
+/// than one under a relative `priv` directory.
+pub fn shipped(name: String) -> Option(String) {
+  case directory() {
+    Ok(dir) -> Some(join(dir, name))
+    Error(Nil) -> None
+  }
 }
 
 /// The installed priv directory, or an error before an install or when the
@@ -38,3 +48,6 @@ pub fn read(parts: List(String)) -> Result(BitArray, String) {
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Atom)
+
+@external(erlang, "filename", "join")
+fn join(directory: String, name: String) -> String

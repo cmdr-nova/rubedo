@@ -12,11 +12,11 @@ import albedo/daemon/session_provider
 import albedo/daemon/session_state
 import albedo/daemon/turn
 import albedo/harness/capability_catalog
-import albedo/harness/context_limits
 import albedo/harness/extension/selection
 import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/sdk/context_limits
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings_store

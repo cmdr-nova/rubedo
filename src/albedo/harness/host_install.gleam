@@ -20,7 +20,7 @@ import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
 import albedo/harness/sdk/host_resources.{type PythonScript, Resources}
-import albedo/harness/trust
+import albedo/harness/sdk/trust
 import albedo_bytes/text
 import albedo_ports
 import gleam/dynamic.{type Dynamic}

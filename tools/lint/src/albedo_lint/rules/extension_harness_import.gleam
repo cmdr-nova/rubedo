@@ -12,13 +12,9 @@ import glinter/rule
 // its job book and processes through the `kernel_jobs` and `kernel_resources`
 // capabilities, and the saved selection through `selection`.
 const allowed = [
-  "albedo/harness/context_limits",
-  "albedo/harness/links",
   "albedo/harness/location",
   "albedo/harness/ssh",
   "albedo/harness/worktree",
-  "albedo/harness/cache_ttl",
-  "albedo/harness/capabilities",
   "albedo/harness/project_files",
   "albedo/harness/instruction_files",
 ]

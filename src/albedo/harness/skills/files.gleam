@@ -6,7 +6,7 @@
 //// Paths are resolved one component at a time, following symbolic links,
 //// so a skill is identified by where its files really are.
 
-import albedo/harness/file_fingerprint
+import albedo/harness/sdk/file_fingerprint
 import albedo/harness/skills/frontmatter
 import albedo_bytes/digest
 import albedo_bytes/term_codec

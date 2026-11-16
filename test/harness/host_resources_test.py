@@ -49,7 +49,7 @@ class HostResourcesTest(unittest.TestCase):
         self.run_vm(
             "none = 'albedo@harness@sdk@host_resources':assets(),"
             " {error, nil} = 'albedo@harness@sdk@priv':directory(),"
-            " none = 'albedo@harness@shipped':path(<<\"skills\">>),"
+            " none = 'albedo@harness@sdk@priv':shipped(<<\"skills\">>),"
             ' Script = {python_script, <<"albedo_discord.py">>, <<"probe">>, [], []},'
             " {error, not_installed} ="
             "   'albedo@harness@sdk@host_resources':open_python(Script),"

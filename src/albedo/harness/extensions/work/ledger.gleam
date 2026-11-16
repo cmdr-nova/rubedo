@@ -1,4 +1,4 @@
-import albedo/harness/links
+import albedo/harness/sdk/links
 import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/json

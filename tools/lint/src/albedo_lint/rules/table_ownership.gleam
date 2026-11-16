@@ -144,7 +144,7 @@ const adopted = [
   #(
     "links",
     "workspace_links",
-    "src/albedo/harness/links.gleam owns the schema because core reads link groups for memory and work; the links extension initialises the table and is its only writer.",
+    "src/albedo/harness/sdk/links.gleam owns the schema because core reads link groups for memory and work; the links extension initialises the table and is its only writer.",
   ),
   #(
     "rolling",

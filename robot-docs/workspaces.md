@@ -23,9 +23,9 @@ and gather retain their separate time bounds.
 
 ## Linked workspaces
 
-[`links`](../src/albedo/harness/links.gleam) stores workspace group membership.
-Linked workspaces retain their own data while group readers can include the
-other members. Linking and unlinking are separate from creating a
+[`links`](../src/albedo/harness/sdk/links.gleam) stores workspace group
+membership. Linked workspaces retain their own data while group readers can
+include the other members. Linking and unlinking are separate from creating a
 [worktree](worktrees.md).
 
 The links extension owns membership changes and session notifications. See its

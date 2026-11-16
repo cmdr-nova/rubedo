@@ -209,7 +209,7 @@ no `CREATE TABLE` in a module under the extension's directory makes. Extensions
 that share a directory share its created tables. Two entries are allowed
 explicitly, each with its reason in the rule's `adopted` list: `links` declares
 `workspace_links`, whose schema core
-[`harness/links`](../src/albedo/harness/links.gleam) owns because core reads
+[`sdk/links`](../src/albedo/harness/sdk/links.gleam) owns because core reads
 link groups for memory and work, while the links extension initialises the table
 and is its only writer. `rolling` declares `rolling_compaction_observation`, a
 table it created in earlier releases, so that its migration may drop it.

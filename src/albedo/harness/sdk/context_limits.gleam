@@ -8,10 +8,10 @@
 //// `max_context_tokens` so `/raise-cap` and the model picker can still raise
 //// the cap to the provider's ceiling.
 
-import albedo/harness/cache_ttl
-import albedo/harness/layered_table
+import albedo/harness/sdk/cache_ttl
+import albedo/harness/sdk/layered_table
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
-import albedo/harness/shipped
 import albedo_bytes/scalars
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -242,7 +242,7 @@ fn source() -> layered_table.Source(Table) {
     owner: "context_limits",
     label: "context-limits",
     layers: [
-      layered_table.Layer("default", shipped.path("context-limits.json")),
+      layered_table.Layer("default", priv.shipped("context-limits.json")),
       layered_table.Layer(
         "local",
         Some(settings.home() <> "/context-limits.json"),

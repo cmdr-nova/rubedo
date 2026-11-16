@@ -5,9 +5,9 @@
 //// A workspace writes only its own memory and reads its whole link group.
 
 import albedo/harness/extensions/memory/files
-import albedo/harness/links
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
+import albedo/harness/sdk/links
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/transfer
 import albedo_clock

@@ -1,7 +1,7 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
 import albedo/harness/sdk/network.{type Service}
-import albedo/harness/trust
+import albedo/harness/sdk/trust
 import albedo_env
 import albedo_http
 import albedo_http/route.{type Route, Direct}

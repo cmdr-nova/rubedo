@@ -1,7 +1,7 @@
 //// Membership captures and conditional commits share the daemon's durable owner.
 //// Revision triggers track the groups changed by these guarded mutations.
 
-import albedo/harness/links
+import albedo/harness/sdk/links
 import albedo/harness/sdk/storage
 import albedo_web/etag
 import gleam/dynamic/decode
@@ -29,7 +29,7 @@ pub type Group {
   )
 }
 
-/// The tables links keeps: the groups `albedo/harness/links` creates and
+/// The tables links keeps: the groups `sdk/links` creates and
 /// reads, and the revisions that version them.
 pub const tables = ["workspace_links", "link_revision_clock", "link_revisions"]
 

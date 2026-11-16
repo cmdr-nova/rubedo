@@ -5,9 +5,9 @@
 
 import albedo/daemon/family
 import albedo/daemon/refusal
-import albedo/harness/context_limits
 import albedo/harness/extension/composition
 import albedo/harness/kernel/base
+import albedo/harness/sdk/context_limits
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
 import albedo/harness/sdk/selection as sdk_selection

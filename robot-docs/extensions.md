@@ -91,9 +91,9 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
 [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
-domain imports are `location`, `ssh`, `worktree`, `cache_ttl`, `capabilities`,
-`project_files`, `instruction_files`, `context_limits`, and `links`, each under
-`albedo/harness/`. Any extension may import the core skills modules under
+domain imports are `location`, `ssh`, `worktree`, `project_files`, and
+`instruction_files`, each under `albedo/harness/`. Any extension may import the
+core skills modules under
 [`albedo/harness/skills/`](../src/albedo/harness/skills). Every kernel module is
 private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
@@ -251,7 +251,24 @@ The SDK also provides these helpers.
   [host resources](runtime.md#host-resources).
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as the host installed it. A failed read
-  names the path and the file error.
+  names the path and the file error. `shipped` names a shipped file only when
+  there is an installed priv directory.
+- [`sdk/context_limits`](../src/albedo/harness/sdk/context_limits.gleam) and
+  [`sdk/cache_ttl`](../src/albedo/harness/sdk/cache_ttl.gleam): The context
+  window and prompt-cache lifetime tables, merged by
+  [`sdk/layered_table`](../src/albedo/harness/sdk/layered_table.gleam) from the
+  shipped default, a remote copy, and a local override. See
+  [cache TTL](cache-ttl.md).
+- [`sdk/capabilities`](../src/albedo/harness/sdk/capabilities.gleam): Skill,
+  instruction, and MCP preferences, where a session's choice overrides the
+  global default.
+- [`sdk/links`](../src/albedo/harness/sdk/links.gleam): Linked workspace groups.
+  See [linked workspaces](workspaces.md#linked-workspaces).
+- [`sdk/trust`](../src/albedo/harness/sdk/trust.gleam): The CA roots albedo's
+  TLS clients and started programs trust.
+- [`sdk/file_fingerprint`](../src/albedo/harness/sdk/file_fingerprint.gleam) and
+  [`sdk/local_command`](../src/albedo/harness/sdk/local_command.gleam): A file's
+  content fingerprint, and bounded local commands.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
   subprocess execution with explicit outcomes.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
@@ -615,10 +632,10 @@ tables. The host replaces it before an extension's callback runs:
 Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
 operations match the `sdk/store` functions of the same names. Typed core and SDK
 operations take the handle itself, such as `sdk/history`, `sdk/family`,
-`sdk/search`, `worktree`, `links`, `kernel/journal`, an `input.Inbox` callback,
-or a `mail.Letters` read. Pass them the handle from your context. Those
-operations own the core tables they touch, and the ones `capability.functions`
-lists check the handle's declared capabilities
+`sdk/search`, `sdk/links`, `worktree`, `kernel/journal`, an `input.Inbox`
+callback, or a `mail.Letters` read. Pass them the handle from your context.
+Those operations own the core tables they touch, and the ones
+`capability.functions` lists check the handle's declared capabilities
 ([extension capabilities](#extension-capabilities)). No extension code holds the
 raw store. Core code that holds the store passes `storage.host(store)`, a handle
 with no extension, no tables, and every capability. Do not call `storage.new`,

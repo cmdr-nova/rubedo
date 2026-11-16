@@ -8,8 +8,8 @@ import albedo/daemon/operations
 import albedo/daemon/refusal
 import albedo/daemon/session/creation
 import albedo/daemon/uploads
-import albedo/harness/context_limits
 import albedo/harness/location
+import albedo/harness/sdk/context_limits
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo_bytes/scalars

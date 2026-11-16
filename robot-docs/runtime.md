@@ -220,8 +220,8 @@ resolving a checkout's priv link to its target once, and installs it with
 `albedo_process/pinned`. The record captures only that directory; each launch
 reads the environment when it runs.
 
-[`sdk/priv`](../src/albedo/harness/sdk/priv.gleam),
-[`shipped`](../src/albedo/harness/shipped.gleam), and
+[`sdk/priv`](../src/albedo/harness/sdk/priv.gleam), whose `shipped` names a
+shipped file only once there is a priv directory, and
 [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam) read through it, and
 through them the renderer, the usage feed, MCP's stdio launcher, the artifacts
 bridge, the shipped tables, skills and instructions, and the kernel's tree.

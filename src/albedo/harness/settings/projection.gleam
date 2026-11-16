@@ -1,7 +1,7 @@
 //// Read-only projections at the native settings document boundary.
 //// Values not validated by the original reader remain raw until encoding.
 
-import albedo/harness/cache_ttl
+import albedo/harness/sdk/cache_ttl
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings/declared
 import albedo/harness/sdk/settings_store

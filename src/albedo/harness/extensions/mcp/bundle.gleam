@@ -3,7 +3,6 @@
 //// the composition adopts it from the runtime and closes it when the
 //// contribution closes. See robot-docs/mcp.md.
 
-import albedo/harness/capabilities
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/connection.{type Link}
@@ -14,6 +13,7 @@ import albedo/harness/extensions/mcp/preparation.{type Joined}
 import albedo/harness/extensions/mcp/secrets
 import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
+import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings

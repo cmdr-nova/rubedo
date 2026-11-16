@@ -3,7 +3,7 @@
 import albedo_env
 
 import albedo/harness/project_files
-import albedo/harness/shipped
+import albedo/harness/sdk/priv
 import albedo/harness/skills/files
 import gleam/bit_array
 import gleam/json
@@ -390,7 +390,7 @@ pub fn native_home() -> String {
 /// Skills shipped with albedo live in priv/skills. The empty string, when
 /// there is no priv directory, ships none.
 pub fn native_builtin() -> String {
-  files.builtin_root(shipped.path("skills"))
+  files.builtin_root(priv.shipped("skills"))
 }
 
 fn recorded(skill: Skill) -> files.Recorded {

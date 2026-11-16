@@ -1,11 +1,11 @@
 //// Instruction file discovery, selection, prompt precedence, and rendering.
 
-import albedo/harness/capabilities
-import albedo/harness/file_fingerprint
 import albedo/harness/project_files
+import albedo/harness/sdk/capabilities
+import albedo/harness/sdk/file_fingerprint
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/shipped
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
@@ -463,7 +463,7 @@ fn discover(
 
 /// Instructions shipped with albedo live in priv/instructions and rank last.
 fn builtin_files() -> List(Candidate) {
-  case shipped.path("instructions") {
+  case priv.shipped("instructions") {
     Some(directory) ->
       listed(
         Builtin,

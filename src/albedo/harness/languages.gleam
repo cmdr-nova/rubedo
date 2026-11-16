@@ -3,7 +3,7 @@
 //// `priv/linguist/languages.yml`, parsed with yamerl the first time a
 //// language is asked for and kept in a persistent term from then on.
 
-import albedo/harness/shipped
+import albedo/harness/sdk/priv
 import albedo_bytes/term
 import albedo_protect
 import gleam/dict.{type Dict}
@@ -111,7 +111,7 @@ fn table() -> Table {
 /// extensions, then file order.
 fn load() -> Result(Table, Nil) {
   let _ = ensure_all_started(atom.create("yamerl"))
-  use directory <- result.try(shipped.path("linguist") |> option.to_result(Nil))
+  use directory <- result.try(priv.shipped("linguist") |> option.to_result(Nil))
   let options = [Schema(atom.create("failsafe")), NodeMods([])]
   let document = parse_file(directory <> "/languages.yml", options)
   let popular = parse_file(directory <> "/popular.yml", options)

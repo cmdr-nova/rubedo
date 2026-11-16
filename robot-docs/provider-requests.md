@@ -112,7 +112,7 @@ traffic take
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam),
 directly or inside its `transport`, the calling process's
 [outbound route](network.md) with the roots
-[`harness/trust`](../src/albedo/harness/trust.gleam) filters. Do not open
+[`sdk/trust`](../src/albedo/harness/sdk/trust.gleam) filters. Do not open
 albedo's outbound connections with `albedo_http.options()`, which connects
 directly and trusts OTP's store unfiltered.
 

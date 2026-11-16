@@ -1,7 +1,7 @@
 // The roots behind a known CA compromise are left out of the store every
 // TLS client and the kernel's SSL_CERT_FILE trust, matched by public key.
 // E2E cannot reach a server chained to those roots without the network.
-import albedo/harness/trust
+import albedo/harness/sdk/trust
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom

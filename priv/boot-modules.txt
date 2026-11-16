@@ -39,8 +39,6 @@ albedo@daemon@tool_results
 albedo@daemon@turn
 albedo@daemon@uploads
 albedo@harness@cache_fade
-albedo@harness@cache_ttl
-albedo@harness@capabilities
 albedo@harness@capability_catalog
 albedo@harness@extensions@anthropic_api@accounts
 albedo@harness@extensions@anthropic_api@extension
@@ -71,11 +69,9 @@ albedo@harness@extensions@skills@extension
 albedo@harness@extensions@skills@service
 albedo@harness@extensions@vertex@extension
 albedo@harness@extensions@work@service
-albedo@harness@file_fingerprint
 albedo@harness@instruction_files
 albedo@harness@kernel@place
 albedo@harness@kernel@result_view
-albedo@harness@layered_table
 albedo@harness@location
 albedo@harness@loop
 albedo@harness@project_files
@@ -85,13 +81,17 @@ albedo@harness@runtime@observation
 albedo@harness@runtime@preparation
 albedo@harness@runtime@requests
 albedo@harness@sdk@accounts
+albedo@harness@sdk@cache_ttl
+albedo@harness@sdk@capabilities
 albedo@harness@sdk@capability
 albedo@harness@sdk@command
 albedo@harness@sdk@context_block
+albedo@harness@sdk@file_fingerprint
 albedo@harness@sdk@hook
 albedo@harness@sdk@image_codec
 albedo@harness@sdk@image_fit
 albedo@harness@sdk@key_accounts
+albedo@harness@sdk@layered_table
 albedo@harness@sdk@letter
 albedo@harness@sdk@mail
 albedo@harness@sdk@message_content
@@ -105,7 +105,6 @@ albedo@harness@sdk@transcript
 albedo@harness@sdk@transcript_codec
 albedo@harness@sdk@worker
 albedo@harness@settings@composition
-albedo@harness@shipped
 albedo@harness@skills@catalog
 albedo@harness@skills@files
 albedo@harness@skills@frontmatter

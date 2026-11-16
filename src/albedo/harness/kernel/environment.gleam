@@ -1,7 +1,7 @@
 //// The environment of the programs the daemon starts for a kernel or a model
 //// tool, and how long a kernel outlives its daemon.
 
-import albedo/harness/trust
+import albedo/harness/sdk/trust
 import albedo_env
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

@@ -10,11 +10,11 @@
 //// replaces with measurements. `layered_table` reads the layer files and
 //// caches each revision. This module owns merging, shapes, and matching.
 
-import albedo/harness/layered_table
 import albedo/harness/sdk/cached_fetch
+import albedo/harness/sdk/layered_table
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
-import albedo/harness/shipped
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -660,7 +660,7 @@ fn source() -> layered_table.Source(Table) {
     owner: "cache_ttl",
     label:,
     layers: [
-      layered_table.Layer("default", shipped.path("cache-ttl.json")),
+      layered_table.Layer("default", priv.shipped("cache-ttl.json")),
       layered_table.Layer("remote", Some(home <> "/" <> remote_file)),
       layered_table.Layer("local", Some(home <> "/cache-ttl.json")),
     ],

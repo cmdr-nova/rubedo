@@ -1,7 +1,7 @@
 //// A loaded selection must remain stable across a concurrent file replacement.
 //// E2E cannot deterministically replace preferences between two selection checks.
 
-import albedo/harness/capabilities
+import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/option.{None, Some}

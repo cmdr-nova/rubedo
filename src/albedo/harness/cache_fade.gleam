@@ -3,7 +3,7 @@
 //// a read count throughout, what the next request would find cached, so a
 //// step never raises it above what the call itself read.
 
-import albedo/harness/cache_ttl
+import albedo/harness/sdk/cache_ttl
 import albedo_clock
 import albedo_model as types
 import gleam/dynamic/decode

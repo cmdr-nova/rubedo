@@ -8,8 +8,8 @@ import albedo/daemon/conversation
 import albedo/daemon/requests
 import albedo/daemon/stream_trace
 import albedo/harness/cache_fade.{Fade, Step}
-import albedo/harness/cache_ttl
 import albedo/harness/runtime
+import albedo/harness/sdk/cache_ttl
 import albedo/harness/sdk/request_history
 import albedo_model as types
 import gleam/option.{type Option, None, Some}
