@@ -7,7 +7,7 @@
   makeWrapper,
   src,
 }: let
-  deps = callPackage ./gleam-deps.nix {} "${src}/manifest.toml";
+  deps = callPackage ./gleam-deps.nix {} (builtins.fromTOML (builtins.readFile "${src}/manifest.toml"));
 in
   stdenv.mkDerivation {
     pname = "albedo-lint";

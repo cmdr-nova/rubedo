@@ -29,7 +29,7 @@
       (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../priv)
     ];
   };
-  deps = callPackage ./gleam-deps.nix {} ../../manifest.toml;
+  deps = callPackage ./gleam-deps.nix {} (builtins.fromTOML (builtins.readFile ../../manifest.toml));
 in
   stdenv.mkDerivation {
     pname = "albedo-server";

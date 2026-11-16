@@ -1,10 +1,12 @@
 # The dependencies a Gleam manifest locks, staged under build/packages so gleam
 # builds offline inside the Nix sandbox. `stage` runs from the project root.
+# Takes the parsed manifest, not a file, so a manifest written during
+# evaluation is never read back: `nix flake check --no-build` cannot read a
+# store path it has not built.
 {
   lib,
   fetchurl,
-}: manifestFile: let
-  manifest = builtins.fromTOML (builtins.readFile manifestFile);
+}: manifest: let
   hexPackages =
     map (p: {
       inherit (p) name version;

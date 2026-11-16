@@ -61,7 +61,7 @@
       cd project
       printf 'name = "albedo_workspace_hex"\nversion = "1.0.0"\ntarget = "erlang"\n\n[dependencies]\n%s' '${hexRequirements}' > gleam.toml
       cp ${hexManifest} manifest.toml
-      ${(gleamDeps hexManifest).stage}
+      ${(gleamDeps {packages = lib.attrValues rootHex;}).stage}
       gleam build
       runHook postBuild
     '';
@@ -154,7 +154,7 @@
         runHook preBuild
         export HOME="$TMPDIR/home"
         mkdir -p "$HOME" build/dev/erlang
-        ${(gleamDeps manifestFile).stage}
+        ${(gleamDeps (readToml manifestFile)).stage}
         cp ${hex}/fingerprint build/dev/erlang/
         ${lib.concatMapStrings (p: "cp -R ${hex}/${appDir p} build/dev/erlang/\n") seededHex}
         ${lib.concatMapStrings (p: "cp -R ${libraries.${relative (dir + "/${p.path}")}} build/dev/erlang/${p.name}\n") local}
