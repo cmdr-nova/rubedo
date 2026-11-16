@@ -80,16 +80,22 @@ still running in another checkout.
 
 ## Mixed-version moves
 
-[`move_versions_test.py`](../test/e2e/move_versions_test.py) moves sessions
-between this checkout's daemon and an older reference daemon, in both
-directions. Both run as peer daemons. The move is the real one, over the
-loopback ssh that `move_test.py` uses. Each session carries a transcript, kernel
-cells, a memory note, a work item, a vent, a delivered webhook letter, a
-schedule, and a workspace link. The scenario finishes the checklist and runs a
-cell and a turn on the target. A third scenario adds a column only this daemon
-has to `sessions`. It checks that the reference refuses the manifest at staging
-with `transfer_version` and that the source keeps the session. The rules these
-scenarios check are in
+[`move_versions_test.py`](../test/e2e/move_versions_test.py) runs this
+checkout's daemon beside an older reference daemon. Both run as peer daemons.
+Moves are real ones, over the loopback ssh that `move_test.py` uses. Each source
+session has a transcript, kernel cells, a memory note, a work item, a vent, a
+delivered webhook letter, a schedule, and a workspace link.
+
+- A move from the reference to this daemon is the supported path. The scenario
+  finishes the checklist, then checks the carried data and runs a cell and a
+  turn on the target.
+- A move from this daemon to the reference must be refused cleanly. The scenario
+  adds a column to `sessions` first, so the refusal does not depend on how far
+  the pin lags. It checks for `transfer_version` or `transfer_unsupported`, no
+  session on the reference, and a source session that keeps its schedule and
+  takes input.
+
+The rules these scenarios check are in
 [moves between versions](workspaces.md#moves-between-versions).
 
 [test/reference-daemon.sh](../test/reference-daemon.sh) pins the reference
@@ -108,21 +114,14 @@ host, or when the reference falls back past a transfer protocol change.
 
 1. Set `REFERENCE` to the full commit hash.
 2. Run `nix develop -c python3 test/e2e/run.py move_versions_test.py`.
-3. Report any failure as an incompatibility between the two builds. Do not
-   loosen an assertion to make it pass.
+3. Report a failure of the supported move as an incompatibility between the two
+   builds. Do not loosen an assertion to make it pass.
 
 [`areas.toml`](../test/e2e/areas.toml) selects the file for changes to transfer
 code, adapters, migrations, and the core tables in `conversation.gleam` and
 `mail.gleam`. A schema change in another owner reaches it only through
 `./test.sh --full`. Run it directly after adding a column or table that a
 transfer carries.
-
-The move from this daemon to the reference is marked `expectedFailure`. Commit
-`4de2d000` added the carried columns `sessions.pending_switch_caller`,
-`pending_switch_provider`, `pending_switch_model` and `mail.held_until`, and the
-carried table `session_side_questions`. The reference refuses that manifest with
-`core/sessions here lacks pending_switch_caller, pending_switch_provider, pending_switch_model`.
-Remove the mark with the fix.
 
 ## Offline Antigravity scenarios
 

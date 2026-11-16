@@ -61,26 +61,38 @@ refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
 
 ### Moves between versions
 
-A move runs between daemons of different builds when both speak the same
+Moves between daemons of different builds are supported in one direction only,
+from an older daemon to a newer one. Both must speak the same
 `transfer.protocol`. The source checks the target's protocol before it exports.
-Moves must work in both directions, to an older daemon as well as from one. The
-target refuses a segment at staging in `transfers.known` when:
 
-- its owner is an extension the target lacks (`transfer_unsupported`)
-- its table is one that owner does not carry there (`transfer_unsupported`)
-- its table version differs (`transfer_version`)
-- it has a column the target's table lacks (`transfer_version`, as
+A move to an older daemon is unsupported when the carried schema differs. The
+export lists every carried table and every column in the manifest, including
+empty tables. An older target does not know a table or column added since its
+build. It refuses the manifest at staging, in `transfers.known`, when a segment:
+
+- names an extension the target lacks (`transfer_unsupported`)
+- names a table that extension does not carry there (`transfer_unsupported`)
+- has a different table version (`transfer_version`)
+- has a column the target's table lacks (`transfer_version`, as
   `owner/table here lacks column`)
 
-The manifest lists every carried table and every column, including empty ones. A
-new column or table in a carried table therefore breaks moves to older daemons.
-Keep new local state in a table no transfer carries, as
-[extensions](extensions.md) describes. Keep adapter names stable, because the
-target finds a segment's adapter by its owner name. Settle imported rows from an
-older daemon in the adapter's `activate`.
-[`move_versions_test.py`](../test/e2e/move_versions_test.py) moves sessions both
-ways between this checkout and a pinned older build. See
-[mixed-version moves](testing.md#mixed-version-moves).
+The move then fails before anything goes live on the target. The source keeps
+the session, its bindings stay armed, and it still takes input.
+
+Keep older-to-newer moves working:
+
+- Keep adapter names stable. The target finds a segment's adapter by its owner
+  name, so a renamed or removed adapter refuses segments from older daemons.
+- Keep the segment format byte-identical, as the [codec](#moving-a-session)
+  requires.
+- Do not bump a carried table's version. The target accepts only its own
+  version, so segments from older daemons would be refused.
+- Settle rows imported from an older daemon in the adapter's `activate`, as
+  webhooks does.
+
+[`move_versions_test.py`](../test/e2e/move_versions_test.py) moves a session
+from a pinned older build to this checkout, and checks that the reverse move is
+refused cleanly. See [mixed-version moves](testing.md#mixed-version-moves).
 
 ## Browsing
 

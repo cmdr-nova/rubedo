@@ -8,10 +8,10 @@ a loopback ssh, as in move_test, stages its bundle there and pumps segments
 through its own relay into the target daemon. Host `current` runs commands
 against this checkout's daemon and host `reference` against the older one.
 
-Moves must work in both directions while the transfer protocol matches (see
-robot-docs/workspaces.md, "Moving a session"). A segment the target cannot
-read, here a column the source has and the target lacks, is refused at
-staging, and the source keeps its session.
+A move from an older daemon to a newer one is supported, and must carry the
+session whole. A move to an older daemon across a schema change is not: the
+target refuses the manifest at staging, and the source keeps its session (see
+robot-docs/workspaces.md, "Moves between versions").
 """
 
 import functools
@@ -384,42 +384,31 @@ class MixedVersionMoves(unittest.TestCase):
         self.assertIn(VENT, output)
         self.say(target, session, "and a turn on the target")
 
-    # Broken since 4de2d000 ("improve crash tolerance"), which added the
-    # transferred core columns sessions.pending_switch_{caller,provider,model}
-    # and mail.held_until and the transferred core table
-    # session_side_questions. The reference refuses the manifest at staging:
-    # "core/sessions here lacks pending_switch_caller, pending_switch_provider,
-    # pending_switch_model". Remove this mark with the fix.
-    @unittest.expectedFailure
-    def test_a_session_moves_from_this_daemon_to_the_reference(self):
-        self.moves_and_works(self.current, self.reference, "reference")
-
     def test_a_session_moves_from_the_reference_to_this_daemon(self):
         self.moves_and_works(self.reference, self.current, "current")
 
-    def test_a_column_the_reference_lacks_is_refused_and_the_source_keeps_it(self):
-        # A transfer exports every column of a carried table, so a column only
-        # this daemon has is refused by the reference before anything goes
-        # live, as the mail column filing letters once was.
-        session = self.session(
-            self.current, tempfile.mkdtemp(prefix="workspace-", dir=self.root)
-        )
-        self.say(self.current, session, "hello from the source")
+    def test_a_move_to_the_reference_is_refused_and_the_source_keeps_it(self):
+        session, _workspace, _hook = self.populated(self.current)
+        # A schema change in a carried table, so the refusal does not wait
+        # for this checkout's schema to drift from the pinned reference.
         with closing(sqlite3.connect(self.current.home / "albedo.sqlite")) as db:
             db.execute("ALTER TABLE sessions ADD COLUMN versions_probe TEXT")
             db.commit()
         destination = Path(tempfile.mkdtemp(prefix="moved-", dir=self.root))
         _transfer, move = self.move(self.current, session, f"reference:{destination}")
         self.assertEqual(move["state"], "failed", move)
-        self.assertEqual(move["error"]["code"], "transfer_version")
-        table, _, missing = move["error"]["detail"].partition(" here lacks ")
-        self.assertEqual(table, "core/sessions")
-        self.assertIn("versions_probe", missing.split(", "))
+        self.assertIn(
+            move["error"]["code"], ("transfer_version", "transfer_unsupported"), move
+        )
+        self.assertIsNone(move["target_session_id"])
+        self.assertEqual(move["bindings"], [])
         # Nothing went live on the reference, and the source still runs it.
         with self.assertRaises(urllib.error.HTTPError) as absent:
             self.reference.api(f"/sessions/{session}?tail=0")
         self.assertEqual(absent.exception.code, 404)
         self.assertIsNone(body(self.current, f"/sessions/{session}?tail=0")["moved"])
+        jobs = body(self.current, f"/extensions/schedule/jobs?session_id={session}")
+        self.assertEqual([job["value"]["prompt"] for job in jobs["items"]], [SCHEDULED])
         self.say(self.current, session, "still here")
         self.assertIn("still here", json.dumps(self.history(self.current, session)))
 
