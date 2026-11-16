@@ -165,10 +165,16 @@ floor = 1_000_000
 # six root pages and two sqlite_schema pages from a leaf split, each a WAL
 # frame and backfilled: 1,839,104 B on valefar (+57 KB). The unified inbox's
 # mail_key index (mail.gleam), one root page, a WAL frame and its backfill:
-# +8 KB, 1,892,352 B in CI (3692dc90, MAD 0).
+# +8 KB, 1,892,352 B in CI (3692dc90, MAD 0). Crash tolerance (4de2d000)
+# adds the session_side_questions table and its primary-key index (two new
+# root pages, each a WAL frame and a backfilled page) and two more WAL frames
+# of pages the database already has (the migration row session_titles now
+# records lands in one): +16,480 B of WAL and +8,192 B of
+# database writes in a local replay, 1,921,024 -> 1,945,600 B in CI (+24,576,
+# MAD 0).
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 1_945_000
+ceiling = 1_970_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.
