@@ -1,12 +1,15 @@
 //// ChatGPT request shaping. The shared codec owns ordinary Responses encoding.
 
+import albedo/clock
 import albedo/harness/sdk/ids
 import albedo/openai_api
 import albedo/openai_api/cost
+import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
 import albedo/openai_api/stream
 import albedo/openai_api/transport
 import albedo/openai_api/types
+import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -84,11 +87,85 @@ pub fn stream(
       connection.max_event_bytes,
       // This endpoint can send SSE under a generic content type.
       False,
-      refusal: types.HttpError,
+      refusal: refusal,
     ),
     stream.reducer_with(connection.protocol, cost.none),
     on_event,
   )
+}
+
+/// Codex's failures read as OpenAI's, except a 429, whose body says whether a
+/// usage limit (lasting, until its reset) or a rate limit (brief) was hit.
+pub fn refusal(status: Int, body: String) -> types.Error {
+  case openai_refusal.openai(status, body), status {
+    types.Refused(_, at, detail), 429 ->
+      case usage_limit(body, clock.system_ms()) {
+        Ok(#(until, lasting)) ->
+          types.Refused(
+            types.RateLimited(types.RateLimit(
+              Some(case lasting {
+                True -> types.Lasting
+                False -> types.Brief
+              }),
+              Some(until),
+              None,
+            )),
+            at,
+            detail,
+          )
+        Error(Nil) ->
+          types.Refused(
+            types.RateLimited(types.RateLimit(None, None, None)),
+            at,
+            detail,
+          )
+      }
+    refused, _ -> refused
+  }
+}
+
+fn usage_limit(body: String, now: Int) -> Result(#(Int, Bool), Nil) {
+  let field = fn(path) {
+    json.parse(body, decode.at(path, decode.string)) |> result.unwrap("")
+  }
+  let seconds = fn(path) {
+    json.parse(body, decode.at(path, decode.int)) |> result.unwrap(0)
+  }
+  case field(["error", "type"]) {
+    "usage_limit_reached" | "usage_not_included" -> {
+      let at = seconds(["error", "resets_at"]) * 1000
+      let remaining = seconds(["error", "resets_in_seconds"])
+      Ok(#(
+        case at > now, remaining > 0 {
+          True, _ -> at
+          False, True -> now + remaining * 1000
+          _, _ -> now + 900_000
+        },
+        True,
+      ))
+    }
+    "rate_limit_exceeded" -> {
+      // Baseline reads this field at the response root for rate limits.
+      let remaining = seconds(["resets_in_seconds"])
+      Ok(#(
+        now
+          + case remaining > 0 {
+          True -> remaining * 1000
+          False -> 30_000
+        },
+        False,
+      ))
+    }
+    // The edge's burst answer names its limit only in a `detail` sentence.
+    _ ->
+      case
+        field(["error", "code"]) == "rate_limit_exceeded"
+        || string.contains(string.lowercase(field(["detail"])), "rate limit")
+      {
+        True -> Ok(#(now + 30_000, False))
+        False -> Error(Nil)
+      }
+  }
 }
 
 pub fn encode(

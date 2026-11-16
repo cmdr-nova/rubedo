@@ -1,6 +1,7 @@
 //// Albedo chat history into Anthropic Messages. Replay preserves Claude's
 //// signed thinking blocks; foreign-model turns replay as text and tool calls.
 
+import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/schema
 import albedo/anthropic_api/stream as messages_stream
@@ -41,7 +42,9 @@ pub fn reducer(model: String, tools: List(types.Tool)) -> stream.Reducer {
   messages_stream.reducer_with_names(model, tools, cost.none, claude_name)
 }
 
-/// Send with Claude's identity encoder and matching tool-name reducer.
+/// Send with Claude's identity encoder and matching tool-name reducer. A
+/// refused request may name an uploaded file Anthropic no longer has, so its
+/// body goes to the file cache as it is read.
 pub fn stream_for_mode(
   home: String,
   auth: Auth,
@@ -52,7 +55,17 @@ pub fn stream_for_mode(
   use exchange <- result.try(encode_for_mode(home, auth, request, [], fast))
   // Claude Code gzips its Messages bodies too.
   let exchange =
-    openai_api.Exchange(..exchange, body: transport.gzip(exchange.body))
+    openai_api.Exchange(
+      ..exchange,
+      body: transport.gzip(exchange.body),
+      refusal: fn(status, body) {
+        case status >= 400 && status < 500 {
+          True -> files.reject(home, owner(auth), body)
+          False -> Nil
+        }
+        refusal.http(status, body)
+      },
+    )
   openai_api.exchange(exchange, reducer(request.model, request.tools), on_event)
 }
 
@@ -331,7 +344,7 @@ pub fn encode_for_mode(
     None,
     8 * 1024 * 1024,
     True,
-    refusal: types.HttpError,
+    refusal: refusal.http,
   ))
 }
 

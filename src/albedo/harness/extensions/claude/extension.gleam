@@ -152,39 +152,29 @@ fn resolve(
             endpoint,
             request,
           )
-          let outcome =
-            wire.stream_for_mode(
-              context.home,
-              auth,
-              extension.within_listed_efforts(
-                request,
-                lookup(request.model, None),
-              ),
-              context.fast,
-              on_event,
-            )
-          case outcome {
-            Error(types.HttpError(status, body))
-              if status >= 400 && status < 500
-            -> {
-              files.reject(context.home, owner, body)
-              outcome
-            }
-            _ -> outcome
-          }
+          wire.stream_for_mode(
+            context.home,
+            auth,
+            extension.within_listed_efforts(
+              request,
+              lookup(request.model, None),
+            ),
+            context.fast,
+            on_event,
+          )
         },
         reject: fn(connection) { expire(connection) },
       ),
       auth,
       fn(connection, error) {
         case error, connection.auth {
-          types.HttpError(401, _), wire.Subscription(..) -> {
+          types.Refused(types.CredentialRejected, ..), wire.Subscription(..) -> {
             expire(connection)
             Some(
               "Claude rejected this access token; send your message again to refresh it, or run /login",
             )
           }
-          types.HttpError(401, _), wire.ApiKey(_) ->
+          types.Refused(types.CredentialRejected, ..), wire.ApiKey(_) ->
             Some(
               "Anthropic rejected this API key; check the profile's key in /login",
             )

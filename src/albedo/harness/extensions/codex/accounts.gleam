@@ -8,6 +8,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
+import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/bool
@@ -447,13 +448,19 @@ pub fn quota(home: String) -> List(#(String, json.Json)) {
   |> list.filter(fn(entry) { entry.0 != "" })
 }
 
+/// Records `limit` against `stored`. A limit the wire could not attribute to
+/// the account, with no reset time, records nothing.
 pub fn limited(
   home: String,
   profile: String,
   stored: credentials.Stored(Account),
-  body: String,
+  limit: types.RateLimit,
 ) -> Result(rotation.Limited, String) {
-  use #(until, lasting) <- result.try(usage_limit(body, clock.system_ms()))
+  use #(until, lasting) <- result.try(case limit {
+    types.RateLimit(Some(kind), Some(until), _) ->
+      Ok(#(until, kind == types.Lasting))
+    _ -> Error("not_usage_limit")
+  })
   use _ <- result.try(credentials.mark(stored, until, None))
   use values <- result.try(credentials.accounts(home, "openai-codex", decoder()))
   use bound <- result.try(credentials.bound(home, profile, values))
@@ -478,49 +485,6 @@ fn describe(value: Account) -> String {
   case plan(value) {
     "" -> name
     plan -> name <> " (" <> plan <> ")"
-  }
-}
-
-pub fn usage_limit(body: String, now: Int) -> Result(#(Int, Bool), String) {
-  let field = fn(path) {
-    json.parse(body, decode.at(path, decode.string)) |> result.unwrap("")
-  }
-  let seconds = fn(path) {
-    json.parse(body, decode.at(path, decode.int)) |> result.unwrap(0)
-  }
-  case field(["error", "type"]) {
-    "usage_limit_reached" | "usage_not_included" -> {
-      let at = seconds(["error", "resets_at"]) * 1000
-      let remaining = seconds(["error", "resets_in_seconds"])
-      Ok(#(
-        case at > now, remaining > 0 {
-          True, _ -> at
-          False, True -> now + remaining * 1000
-          _, _ -> now + 900_000
-        },
-        True,
-      ))
-    }
-    "rate_limit_exceeded" -> {
-      // Baseline reads this field at the response root for rate limits.
-      let remaining = seconds(["resets_in_seconds"])
-      Ok(#(
-        now
-          + case remaining > 0 {
-          True -> remaining * 1000
-          False -> 30_000
-        },
-        False,
-      ))
-    }
-    _ ->
-      case
-        field(["error", "code"]) == "rate_limit_exceeded"
-        || string.contains(string.lowercase(field(["detail"])), "rate limit")
-      {
-        True -> Ok(#(now + 30_000, False))
-        False -> Error("not_usage_limit")
-      }
   }
 }
 

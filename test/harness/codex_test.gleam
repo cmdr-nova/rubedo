@@ -83,16 +83,20 @@ pub fn revoked_codex_account_is_removed_test() -> Nil {
   let _ = write(home, "creds.json", credentials)
   let #(revoked, client) = codex_client(home, "revoked-session")
   let assert Some(message) =
-    codex.account_failure(home, client, types.HttpError(401, "token_revoked"))
+    codex.account_failure(
+      home,
+      client,
+      codex_wire.refusal(401, "token_revoked"),
+    )
   string.ends_with(message, "run /login") |> should.be_true
-  codex.account_failure(home, client, types.HttpError(500, ""))
+  codex.account_failure(home, client, codex_wire.refusal(500, ""))
   |> should.equal(None)
   let remaining = access(home, "revoked-session")
   { remaining == revoked } |> should.be_false
   access(home, "another-session") |> should.equal(remaining)
   let #(_, last) = codex_client(home, "revoked-session")
   let assert Some(_) =
-    codex.account_failure(home, last, types.HttpError(401, "token_revoked"))
+    codex.account_failure(home, last, codex_wire.refusal(401, "token_revoked"))
   let assert Error(_) = selected_access(home, "revoked-session")
   cleanup(root)
 }
@@ -103,14 +107,14 @@ pub fn usage_limit_moves_the_session_to_a_sibling_account_test() -> Nil {
   let #(limited, client) = codex_client(home, "busy-session")
 
   // Ordinary rate limiting is transient and must not move the session.
-  codex.account_failure(home, client, types.HttpError(429, "slow down"))
+  codex.account_failure(home, client, codex_wire.refusal(429, "slow down"))
   |> should.equal(None)
   access(home, "busy-session") |> should.equal(limited)
 
   let body =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
   let assert Some(message) =
-    codex.account_failure(home, client, types.HttpError(429, body))
+    codex.account_failure(home, client, codex_wire.refusal(429, body))
   string.contains(message, "usage limit reached") |> should.be_true
   string.contains(message, "the next turn will use") |> should.be_true
   let next = access(home, "busy-session")
@@ -121,7 +125,7 @@ pub fn usage_limit_moves_the_session_to_a_sibling_account_test() -> Nil {
   // With every account limited the message says so instead of naming one.
   let #(_, sibling) = codex_client(home, "busy-session")
   let assert Some(exhausted) =
-    codex.account_failure(home, sibling, types.HttpError(429, body))
+    codex.account_failure(home, sibling, codex_wire.refusal(429, body))
   string.contains(exhausted, "no other ChatGPT account") |> should.be_true
   cleanup(root)
 }
@@ -136,8 +140,8 @@ fn limited_stream(
   fn(client: codex_wire.Client, _request, _on_event) {
     process.send(tried, client.connection.api_key)
     case list.contains(limited, client.connection.api_key) {
-      True -> Error(types.HttpError(429, body))
-      False -> Error(types.HttpError(500, "second account answered"))
+      True -> Error(codex_wire.refusal(429, body))
+      False -> Error(codex_wire.refusal(500, "second account answered"))
     }
   }
 }
@@ -212,8 +216,8 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
       }
       process.send(tried, account <> ":" <> tier)
       case account == first_account {
-        True -> Error(types.HttpError(429, usage_limit))
-        False -> Error(types.HttpError(500, "second account answered"))
+        True -> Error(codex_wire.refusal(429, usage_limit))
+        False -> Error(codex_wire.refusal(500, "second account answered"))
       }
     }),
     first,
@@ -222,7 +226,7 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
     rotation.Budget(8, 0, fn(_) { Nil }, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(500, "second account answered")))
+  |> should.equal(Error(codex_wire.refusal(500, "second account answered")))
   let assert [first_tier, second_tier] = drain(tried, [])
   first_tier
   |> should.equal(
@@ -292,7 +296,7 @@ pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {
     limited_stream([first.client.connection.api_key], body, tried),
     fn(_) { panic as "a sibling had room; nothing should wait" },
   )
-  |> should.equal(Error(types.HttpError(500, "second account answered")))
+  |> should.equal(Error(codex_wire.refusal(500, "second account answered")))
   let attempts = drain(tried, [])
   list.length(attempts) |> should.equal(2)
   list.first(attempts) |> should.equal(Ok(first.client.connection.api_key))
@@ -317,7 +321,7 @@ pub fn a_burst_rate_limit_body_rotates_test() -> Nil {
     ),
     fn(_) { panic as "a sibling had room; nothing should wait" },
   )
-  |> should.equal(Error(types.HttpError(500, "second account answered")))
+  |> should.equal(Error(codex_wire.refusal(500, "second account answered")))
   list.length(drain(tried, [])) |> should.equal(2)
   cleanup(root)
 }
@@ -337,15 +341,15 @@ pub fn a_rate_limit_rotates_too_and_stops_when_all_are_busy_test() -> Nil {
     ])
   let request = openai_api.request("gpt-5.5", [types.User("hi")])
   let paused = process.new_subject()
-  rotate(
-    home,
-    "busy-swarm",
-    first,
-    request,
-    limited_stream(both, body, tried),
-    fn(delay) { process.send(paused, int.to_string(delay)) },
-  )
-  |> should.equal(Error(types.HttpError(429, body)))
+  let assert Error(types.Refused(types.RateLimited(_), Some(429), _)) =
+    rotate(
+      home,
+      "busy-swarm",
+      first,
+      request,
+      limited_stream(both, body, tried),
+      fn(delay) { process.send(paused, int.to_string(delay)) },
+    )
   // Each account once, then four waits with a retry after each, then it stops.
   list.length(drain(tried, [])) |> should.equal(6)
   drain(paused, []) |> should.equal(["4000", "8000", "15000", "30000"])
@@ -361,22 +365,22 @@ pub fn a_usage_limit_on_every_account_does_not_wait_test() -> Nil {
   let body =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
   let request = openai_api.request("gpt-6-luna", [types.User("hi")])
-  rotate(
-    home,
-    "spent-swarm",
-    first,
-    request,
-    limited_stream(
-      list.unique([
-        first.client.connection.api_key,
-        second.client.connection.api_key,
-      ]),
-      body,
-      tried,
-    ),
-    fn(_) { panic as "a usage limit lasts hours; it must not be waited on" },
-  )
-  |> should.equal(Error(types.HttpError(429, body)))
+  let assert Error(types.Refused(types.RateLimited(_), Some(429), _)) =
+    rotate(
+      home,
+      "spent-swarm",
+      first,
+      request,
+      limited_stream(
+        list.unique([
+          first.client.connection.api_key,
+          second.client.connection.api_key,
+        ]),
+        body,
+        tried,
+      ),
+      fn(_) { panic as "a usage limit lasts hours; it must not be waited on" },
+    )
   list.length(drain(tried, [])) |> should.equal(2)
   cleanup(root)
 }
@@ -454,7 +458,11 @@ pub fn stale_codex_attempt_cannot_limit_or_revoke_replacement_test() -> Nil {
     home,
     "",
     attempted.stored,
-    "{\"error\":{\"type\":\"usage_limit_reached\"}}",
+    types.RateLimit(
+      Some(types.Lasting),
+      Some(clock.system_ms() + 900_000),
+      None,
+    ),
   )
   |> should.be_error
   let assert Ok(_) = accounts.revoke(home, attempted.stored)

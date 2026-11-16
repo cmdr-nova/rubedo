@@ -418,7 +418,7 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
   let pool =
     codex.profile_pool(home, "plain-session", "plain", fn(client, _, _) {
       process.send(tried, client.connection.api_key)
-      Error(types.HttpError(401, "revoked"))
+      Error(codex_wire.refusal(401, "revoked"))
     })
   let assert Ok(first) = pool.current()
   first.client.connection.api_key |> should.equal("codex-one")
@@ -430,10 +430,15 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(401, "revoked")))
+  |> should.equal(Error(codex_wire.refusal(401, "revoked")))
   drain(tried, []) |> should.equal(["codex-one"])
   let assert Some(message) =
-    codex.profile_failure(home, "plain", first, types.HttpError(401, "revoked"))
+    codex.profile_failure(
+      home,
+      "plain",
+      first,
+      codex_wire.refusal(401, "revoked"),
+    )
   string.ends_with(message, "run /login") |> should.be_true
   let assert Ok(again) = pool.current()
   again.client.connection.api_key |> should.equal("codex-one")
@@ -449,7 +454,7 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
     codex.profile_pool(home, "rotate-session", "rotating", fn(client, _, _) {
       process.send(tried, client.connection.api_key)
       case client.connection.api_key {
-        "codex-one" -> Error(types.HttpError(401, "revoked"))
+        "codex-one" -> Error(codex_wire.refusal(401, "revoked"))
         _ -> Error(types.HttpError(500, "sibling answered"))
       }
     })
@@ -494,13 +499,13 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   list.each(["plain", "pinned"], fn(profile) {
     let pool = codex.profile_pool(home, "limits", profile, plain_stream)
     let assert Ok(first) = pool.current()
-    pool.mark(first, types.HttpError(429, body))
+    pool.mark(first, codex_wire.refusal(429, body))
     |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   })
   let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
   second.client.connection.api_key |> should.equal("codex-two")
-  rotating.mark(second, types.HttpError(429, body))
+  rotating.mark(second, codex_wire.refusal(429, body))
   |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   cleanup(root)
 }

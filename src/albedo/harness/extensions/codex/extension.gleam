@@ -338,8 +338,11 @@ fn profile_pool_with_fast(
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
     mark: fn(client, error) {
-      use body <- option.then(rotation.raw_body(error))
-      limited(home, profile, client, body) |> rotation.mark_limit
+      case error {
+        types.Refused(types.RateLimited(limit), ..) ->
+          limited(home, profile, client, limit) |> rotation.mark_limit
+        _ -> None
+      }
     },
     same: fn(a, b) {
       rotation.same_client(a.client.connection, b.client.connection)
@@ -471,9 +474,9 @@ fn limited(
   home: String,
   profile: String,
   client: Connection,
-  body: String,
+  limit: types.RateLimit,
 ) -> Result(rotation.Limited, Nil) {
-  accounts.limited(home, profile, client.stored, body)
+  accounts.limited(home, profile, client.stored, limit)
   |> result.replace_error(Nil)
 }
 
@@ -501,7 +504,7 @@ pub fn profile_failure(
   error: types.Error,
 ) -> Option(String) {
   case error {
-    types.HttpError(401, _) -> {
+    types.Refused(types.CredentialRejected, ..) -> {
       use <- bool.guard(
         !accounts.explicit(home, profile),
         Some("ChatGPT sign-in was revoked; run /login"),
@@ -517,8 +520,8 @@ pub fn profile_failure(
       }
       Some(message <> "; run /login")
     }
-    types.HttpError(429, body) ->
-      limited(home, profile, client, body)
+    types.Refused(types.RateLimited(limit), ..) ->
+      limited(home, profile, client, limit)
       |> option.from_result
       |> option.map(limit_message)
     _ -> None
