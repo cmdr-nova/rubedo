@@ -1194,7 +1194,10 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         },
       )
       fn(session) {
-        command.Context(state: fn(_) { Error(refusal()) }, session:)
+        command.Context(
+          state: fn(_) { Error(command.Other(refusal())) },
+          session:,
+        )
       }
     },
     control: gated_control(extension, daemon.control),
@@ -1300,13 +1303,14 @@ fn ruled_state(
       None, Error(Nil) -> state.state(op)
       Some(wanted), Ok(listed) if wanted == listed ->
         storage.permit_session(handle, command_module, name, state.session)
+        |> result.map_error(command.Other)
         |> result.try(fn(_) { state.state(op) })
       _, _ ->
-        Error(
+        Error(command.Other(
           "command."
           <> name
           <> " is classified differently by command.other_session_needs and capability.session_functions",
-        )
+        ))
     }
   })
 }
@@ -1319,7 +1323,7 @@ fn gated_state(
   state: command.Context,
 ) -> command.Context {
   use refusal <- gate(extension, capability.SessionState, state)
-  command.Context(..state, state: fn(_) { Error(refusal()) })
+  command.Context(..state, state: fn(_) { Error(command.Other(refusal())) })
 }
 
 fn gated_control(

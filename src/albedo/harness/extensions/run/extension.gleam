@@ -59,6 +59,7 @@ fn command() -> command.Command(command.Invocation) {
           json.object(kernel.jobs_fields(jobs, live_job_count))
         }),
       )
+      |> result.map_error(command.state_error_text)
       |> result.map(Data)
     },
   )

@@ -59,6 +59,24 @@ pub type Outcome {
   Turn(display: String, text: String)
 }
 
+/// Failures a state caller may distinguish without inspecting display text.
+pub type StateError {
+  SessionUnavailable
+  JobNotFound
+  OutputLost(String)
+  Other(String)
+}
+
+/// The message shown when a state failure is only displayed.
+pub fn state_error_text(error: StateError) -> String {
+  case error {
+    SessionUnavailable -> "session unavailable"
+    JobNotFound -> "job not found"
+    OutputLost(detail) -> "output no longer retained: " <> detail
+    Other(detail) -> detail
+  }
+}
+
 /// Session state a command may reach. The session actor answers these through
 /// its registered bridge, reusing its ordinary message handlers; an unknown
 /// operation is unrepresentable.
@@ -113,7 +131,7 @@ pub type StateOp {
   Accounts
   /// Run a read against the session's kernel, if it has one, outside the
   /// actor: a read that waits on the kernel must not hold the session up.
-  KernelRead(read: fn(Option(kernel.Kernel)) -> Result(json.Json, String))
+  KernelRead(read: fn(Option(kernel.Kernel)) -> Result(json.Json, StateError))
 }
 
 /// What running `op` on a session other than the one a handle is bound to
@@ -201,7 +219,7 @@ pub fn operation_name(op: StateOp) -> String {
 /// command runs.
 pub type Context {
   Context(
-    state: fn(StateOp) -> Result(json.Json, String),
+    state: fn(StateOp) -> Result(json.Json, StateError),
     /// The session `state` serves.
     session: String,
   )
@@ -215,7 +233,7 @@ pub type Context {
 /// copies what it captures.
 pub type Invocation {
   Invocation(
-    state: fn(StateOp) -> Result(json.Json, String),
+    state: fn(StateOp) -> Result(json.Json, StateError),
     /// The session `state` serves.
     session: String,
     storage: storage.Storage,
@@ -500,7 +518,7 @@ pub fn prepare_input(
         | ContextSummary
         | ContextPage(_, _)
         | KernelReport -> context.state(operation)
-        _ -> Error("input preparation cannot mutate session state")
+        _ -> Error(Other("input preparation cannot mutate session state"))
       }
     })
   use outcome <- result.try(
@@ -538,7 +556,9 @@ fn run(
       )
     UserCall, Turn(display, text) if command.user_turn -> {
       use _ <- result.try(
-        context.state(Submit(display, text, client)) |> result.replace(Nil),
+        context.state(Submit(display, text, client))
+        |> result.map_error(state_error_text)
+        |> result.replace(Nil),
       )
       Ok(Turn(display, text))
     }

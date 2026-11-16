@@ -79,9 +79,9 @@ fn rename() -> Command(Invocation) {
     None,
     fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "name") {
-        _, Error(_) -> ctx.state(NameGet)
-        ModelCall, Ok(name) -> ctx.state(NameSuggest(name))
-        UserCall, Ok(name) -> ctx.state(NameSelect(Some(name)))
+        _, Error(_) -> state(ctx, NameGet)
+        ModelCall, Ok(name) -> state(ctx, NameSuggest(name))
+        UserCall, Ok(name) -> state(ctx, NameSelect(Some(name)))
       })
       Ok(Data(value))
     },
@@ -98,7 +98,7 @@ fn accounts() -> Command(Invocation) {
     False,
     None,
     fn(ctx: Invocation, _caller, _args) {
-      ctx.state(Accounts) |> result.map(Data)
+      state(ctx, Accounts) |> result.map(Data)
     },
   )
 }
@@ -122,8 +122,8 @@ fn effort() -> Command(Invocation) {
     fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "level") {
         ModelCall, Ok(_) -> Error(user_action("switching effort", "/effort"))
-        _, Error(_) -> ctx.state(EffortGet)
-        UserCall, Ok(level) -> ctx.state(EffortSelect(level))
+        _, Error(_) -> state(ctx, EffortGet)
+        UserCall, Ok(level) -> state(ctx, EffortSelect(level))
       })
       Ok(Data(value))
     },
@@ -179,13 +179,13 @@ fn model() -> Command(Invocation) {
         ModelCall, Ok(_) -> Error(user_action("switching models", "/model"))
         _, Error(_) ->
           case provider, given("effort") {
-            None, None -> ctx.state(ModelGet)
+            None, None -> state(ctx, ModelGet)
             Some(_), _ -> Error("provider requires model")
             None, Some(_) ->
               Error("effort requires model; /effort changes it alone")
           }
         UserCall, Ok(model) ->
-          ctx.state(ModelSelect(model, provider, given("effort")))
+          state(ctx, ModelSelect(model, provider, given("effort")))
       })
       Ok(Data(value))
     },
@@ -218,7 +218,7 @@ fn reload() -> Command(Invocation) {
             ]),
           )
         }
-        Ok("session") -> ctx.state(Refresh) |> result.map(Data)
+        Ok("session") -> state(ctx, Refresh) |> result.map(Data)
         Ok(target) ->
           Error(
             "unknown reload target " <> target <> "; available: models, session",
@@ -226,7 +226,7 @@ fn reload() -> Command(Invocation) {
         Error(_) -> {
           use #(notice, catalogs) <- result.try(catalogs_reload(ctx))
           use _ <- result.try(cache_ttl.reload())
-          use _ <- result.try(ctx.state(Refresh))
+          use _ <- result.try(state(ctx, Refresh))
           Ok(
             reloaded(
               "models+session",
@@ -258,7 +258,7 @@ fn reloaded(
 /// Reloads every enabled model catalog. One that fails keeps its previous
 /// list, and the notice names it rather than claiming it was refreshed.
 fn catalogs_reload(ctx: Invocation) -> Result(#(String, json.Json), String) {
-  use value <- result.try(ctx.state(ReloadCatalogs))
+  use value <- result.try(state(ctx, ReloadCatalogs))
   use #(done, failed) <- result.map(
     json.parse(json.to_string(value), {
       use done <- decode.field("reloaded", decode.list(decode.string))
@@ -309,13 +309,13 @@ fn compact_at() -> Command(Invocation) {
       use value <- result.try(case caller, dict.get(args, "window") {
         ModelCall, Ok(_) ->
           Error(user_action("changing the context window", "/compact-at"))
-        _, Error(_) -> ctx.state(CompactAtGet)
+        _, Error(_) -> state(ctx, CompactAtGet)
         UserCall, Ok(raw) -> {
           use tokens <- result.try(case string.lowercase(string.trim(raw)) {
             "default" | "reset" | "off" -> Ok(None)
             _ -> context_limits.parse_tokens(raw) |> result.map(Some)
           })
-          ctx.state(CompactAtSet(tokens))
+          state(ctx, CompactAtSet(tokens))
         }
       })
       Ok(Data(value))
@@ -343,7 +343,7 @@ fn compact() -> Command(Invocation) {
       case caller {
         ModelCall -> Error(user_action("compaction", "/compact"))
         UserCall ->
-          ctx.state(Compact(option.from_result(dict.get(args, "strategy"))))
+          state(ctx, Compact(option.from_result(dict.get(args, "strategy"))))
           |> result.map(Data)
       }
     },
@@ -380,7 +380,7 @@ fn raise_cap() -> Command(Invocation) {
           use model <- result.try(case dict.get(args, "model") {
             Ok(model) -> Ok(model)
             Error(_) -> {
-              use value <- result.try(ctx.state(ModelGet))
+              use value <- result.try(state(ctx, ModelGet))
               json.parse(
                 json.to_string(value),
                 decode.field("model", decode.string, decode.success),
@@ -432,7 +432,7 @@ fn context_inspect() -> Command(Invocation) {
     None,
     fn(ctx: Invocation, _caller, args) {
       use value <- result.try(case dict.get(args, "section") {
-        Error(_) -> ctx.state(ContextSummary)
+        Error(_) -> state(ctx, ContextSummary)
         Ok(section) -> {
           use page <- result.try(
             dict.get(args, "page")
@@ -440,10 +440,14 @@ fn context_inspect() -> Command(Invocation) {
             |> int.parse
             |> result.replace_error("page must be a number"),
           )
-          ctx.state(ContextPage(section, page))
+          state(ctx, ContextPage(section, page))
         }
       })
       Ok(Data(value))
     },
   )
+}
+
+fn state(ctx: Invocation, op: command.StateOp) -> Result(json.Json, String) {
+  ctx.state(op) |> result.map_error(command.state_error_text)
 }

@@ -1014,6 +1014,7 @@ class RemoteConnection:
             return {
                 "ok": reply.get("ok") is True,
                 **({"error": reply["error"]} if "error" in reply else {}),
+                **({"code": reply["code"]} if "code" in reply else {}),
             }
         except asyncio.TimeoutError:
             return {

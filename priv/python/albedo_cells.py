@@ -1963,6 +1963,7 @@ async def serve_job_stop(job_id: str) -> None:
         "id": job_id,
         "ok": False,
         "error": "job not found",
+        "code": "not_found",
     }
     for handler in reversed(STOP_HANDLERS):
         try:

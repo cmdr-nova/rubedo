@@ -68,6 +68,7 @@ fn queue_command() -> command.Command(command.Invocation) {
           json.array(items, sdk_queue.item_json)
         }),
       )
+      |> result.map_error(command.state_error_text)
       |> result.map(command.Data)
     },
   )

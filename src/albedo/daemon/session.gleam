@@ -365,7 +365,7 @@ pub type Message {
   ChangeName(Option(String), Subject(Result(json.Json, String)))
   /// The model's name for the session.
   SuggestName(String, Subject(Result(json.Json, String)))
-  StopJob(String, Subject(Result(Nil, String)))
+  StopJob(String, Subject(Result(Nil, command.StateError)))
   /// Report on the kernel's staleness, or (True) force its swap now.
   UpgradeKernel(Subject(Result(runtime.KernelUpgrade, Refusal)))
   UpgradeCompletion(
@@ -2509,9 +2509,20 @@ fn handle(
       }
     StopJob(id, reply) ->
       case state.kernel {
-        Some(kernel) -> answer(state, reply, runtime.stop_job(kernel, id))
+        Some(kernel) ->
+          answer(
+            state,
+            reply,
+            runtime.stop_job(kernel, id)
+              |> result.map_error(fn(error) {
+                case error {
+                  python.JobNotFound -> command.JobNotFound
+                  python.StopFailed(detail) -> command.Other(detail)
+                }
+              }),
+          )
         // A kernel is released only with no live job, so none runs now.
-        None -> answer(state, reply, Error("job not found"))
+        None -> answer(state, reply, Error(command.JobNotFound))
       }
     Watch(owner, key, notify) -> {
       let watchers = case
@@ -3832,22 +3843,35 @@ fn command_op(
   home: String,
   id: String,
   op: command.StateOp,
-) -> Result(json.Json, String) {
+) -> Result(json.Json, command.StateError) {
   case op {
     command.ModelGet ->
       Ok(selection_json(actor.call(session, 5000, ReadSelection)))
     command.ModelSelect(model, provider, effort) ->
       actor.call(session, 5000, ChangeModel(model, provider, effort, _))
       |> result.map(selection_json)
-    command.EffortGet -> actor.call(session, 5000, ReadEffort)
+      |> result.map_error(command.Other)
+    command.EffortGet ->
+      actor.call(session, 5000, ReadEffort)
+      |> result.map_error(command.Other)
     command.EffortSelect(level) ->
       actor.call(session, 5000, ChangeEffort(level, _))
-    command.NameGet -> actor.call(session, 5000, ReadName)
-    command.NameSelect(name) -> actor.call(session, 5000, ChangeName(name, _))
-    command.NameSuggest(name) -> actor.call(session, 5000, SuggestName(name, _))
-    command.CompactAtGet -> read_compact_at(session)
+      |> result.map_error(command.Other)
+    command.NameGet ->
+      actor.call(session, 5000, ReadName)
+      |> result.map_error(command.Other)
+    command.NameSelect(name) ->
+      actor.call(session, 5000, ChangeName(name, _))
+      |> result.map_error(command.Other)
+    command.NameSuggest(name) ->
+      actor.call(session, 5000, SuggestName(name, _))
+      |> result.map_error(command.Other)
+    command.CompactAtGet ->
+      read_compact_at(session)
+      |> result.map_error(command.Other)
     command.CompactAtSet(tokens) ->
       actor.call(session, 5000, ChangeCompactAt(tokens, _))
+      |> result.map_error(command.Other)
     command.ContextSummary -> Ok(context(session))
     // Switching strategy reloads the session's extensions first.
     command.Compact(strategy) ->
@@ -3866,6 +3890,7 @@ fn command_op(
           ),
         ])
       })
+      |> result.map_error(command.Other)
     command.Refresh ->
       reload(session)
       |> result.map(fn(reloaded) {
@@ -3874,16 +3899,22 @@ fn command_op(
           #("warnings", json.array(reloaded.warnings, json.string)),
         ])
       })
+      |> result.map_error(command.Other)
     // Catalog fetches read no session state, so they stay off the actor.
     command.ReloadCatalogs ->
-      runtime.reload_catalogs(host, id) |> result.map(catalogs_json)
+      runtime.reload_catalogs(host, id)
+      |> result.map(catalogs_json)
+      |> result.map_error(command.Other)
     command.Accounts ->
       auth_accounts.account_overview(
         home,
         runtime.logins(host),
         runtime.key_environment(host),
       )
-    command.ContextPage(section, page) -> context_page(session, section, page)
+      |> result.map_error(command.Other)
+    command.ContextPage(section, page) ->
+      context_page(session, section, page)
+      |> result.map_error(command.Other)
     command.Submit(display, text, client) ->
       inbox.post(
         runtime.ledger(host),
@@ -3902,22 +3933,27 @@ fn command_op(
         ),
       )
       |> result.replace(json.object([#("submitted", json.bool(True))]))
+      |> result.map_error(command.Other)
     command.QueueRead(limit, project) ->
       inbox.items(runtime.ledger(host), id, limit)
       |> result.map(fn(read) { project(read.0, read.1) })
+      |> result.map_error(command.Other)
     command.QueueDrop(ids) ->
       drop_queued(session, ids)
       |> result.map(fn(dropped) {
         json.object([#("dropped", json.array(dropped, json.string))])
       })
+      |> result.map_error(command.Other)
     command.QueueArrange(ids) ->
       arrange_queue(session, ids)
       |> result.replace(json.object([#("arranged", json.bool(True))]))
+      |> result.map_error(command.Other)
     command.QuietTurn ->
       actor_call.try_call(session, 15_000, QuietTurn)
       |> result.replace_error("the session did not answer")
       |> result.flatten
       |> result.replace(json.object([#("quiet", json.bool(True))]))
+      |> result.map_error(command.Other)
     command.KernelReport ->
       capture(session)
       |> result.map_error(refusal.explain)
@@ -3935,6 +3971,7 @@ fn command_op(
           ),
         ])
       })
+      |> result.map_error(command.Other)
     command.KernelUpgrade ->
       upgrade_kernel(session)
       |> result.map_error(refusal.explain)
@@ -3945,10 +3982,14 @@ fn command_op(
           #("failure", json.nullable(report.failure, json.string)),
         ])
       })
+      |> result.map_error(command.Other)
     command.KernelRestart ->
-      restart_kernel(session, None) |> result.map(kernel_restart_json)
+      restart_kernel(session, None)
+      |> result.map(kernel_restart_json)
+      |> result.map_error(command.Other)
     command.KernelRestartOf(to, caller) ->
       restart_another(runtime.ledger(host), id, to, caller)
+      |> result.map_error(command.Other)
     command.KernelJobs(project) ->
       capture(session)
       |> result.map_error(refusal.explain)
@@ -3958,12 +3999,13 @@ fn command_op(
           None -> Error("kernel job observation unavailable")
         }
       })
+      |> result.map_error(command.Other)
     command.KernelStopJob(id) ->
       actor.call(session, 5000, StopJob(id, _))
       |> result.map(fn(_) { json.object([#("stopped", json.bool(True))]) })
     command.KernelRead(read) ->
       actor_call.try_call(session, 5000, ReadKernel)
-      |> result.replace_error("session unavailable")
+      |> result.replace_error(command.SessionUnavailable)
       |> result.try(read)
   }
 }

@@ -212,6 +212,7 @@ class JobStopReply(TypedDict):
     id: str
     ok: bool
     error: NotRequired[str]
+    code: NotRequired[str]
 
 
 class JobViewReply(TypedDict):
@@ -428,6 +429,7 @@ def parse_remote(value: object) -> RemoteMessage:
     elif kind == "job_stop":
         _field(message, "ok", bool, kind)
         _field(message, "error", str, kind, optional=True)
+        _field(message, "code", str, kind, optional=True)
     elif kind in {"job_list", "job_read"}:
         _field(message, "ok", bool, kind)
         _field(message, "code", str, kind, optional=True)

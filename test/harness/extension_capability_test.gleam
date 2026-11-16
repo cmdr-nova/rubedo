@@ -99,7 +99,13 @@ fn reporting(
       extension.ToolPlugin("", [], [], [
         #(name, fn(context: host.Context, _, _) {
           report("control", ran(context.control(session_control.Running("s"))))
-          report("state", ran(context.session_state.state(command.Accounts)))
+          report(
+            "state",
+            ran(
+              context.session_state.state(command.Accounts)
+              |> result.map_error(command.state_error_text),
+            ),
+          )
           report(
             "providers",
             Ok(case context.followers {
@@ -1083,6 +1089,7 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
             storage.query(host, fn(connection) {
               sdk_mail.queued_in(host, connection, [session])
             })
+            |> result.map_error(command.Other)
             |> result.map(fn(letters) {
               list.map(letters, fn(letter) { letter.id })
               |> list.sort(string.compare)
@@ -1090,13 +1097,16 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
             })
           command.QueueDrop(ids) ->
             list.try_map(ids, fn(id) { mail.withdraw(ledger, session, id) })
+            |> result.map_error(command.Other)
             |> result.map(json.array(_, json.bool))
           command.ContextPage(..) ->
             history.get(host, session)
+            |> result.map_error(command.Other)
             |> result.map(fn(info) { json.string(string.inspect(info)) })
           // The output of the session's kernel cell, from its journal.
           command.KernelRead(read) ->
             journal.recent(host, session, 5)
+            |> result.map_error(command.Other)
             |> result.map(string.inspect)
             |> result.try(fn(output) {
               read(None) |> result.replace(json.string(output))
@@ -1120,6 +1130,7 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
         extension,
       )
     gated.session_state("other").state(op)
+    |> result.map_error(command.state_error_text)
     |> result.map(json.to_string)
   }
   let read = command.QueueRead(10, fn(_, _) { json.null() })

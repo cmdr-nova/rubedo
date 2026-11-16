@@ -404,8 +404,19 @@ pub fn job_count(kernel: Kernel) -> Int {
 }
 
 /// Stop one background job's process group.
-pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, String) {
+pub type StopError {
+  JobNotFound
+  StopFailed(String)
+}
+
+pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, StopError) {
   driver.stop_job(kernel, id)
+  |> result.map_error(fn(error) {
+    case error {
+      driver.JobNotFound -> JobNotFound
+      driver.StopFailed(detail) -> StopFailed(detail)
+    }
+  })
 }
 
 pub fn interrupt(kernel: Kernel) -> Nil {

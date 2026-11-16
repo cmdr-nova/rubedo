@@ -359,6 +359,7 @@ class KernelInvokeTest(unittest.TestCase):
                 "id": "unknown-job",
                 "ok": False,
                 "error": "job not found",
+                "code": "not_found",
             },
         )
 

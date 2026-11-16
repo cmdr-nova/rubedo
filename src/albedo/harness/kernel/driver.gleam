@@ -258,9 +258,14 @@ pub type Running {
   )
 }
 
+pub type StopError {
+  JobNotFound
+  StopFailed(String)
+}
+
 pub type StopWaiter {
   StopWaiter(
-    reply: Subject(Result(Nil, String)),
+    reply: Subject(Result(Nil, StopError)),
     tag: Reference,
     timer: Timer,
     caller: Monitor,
@@ -435,7 +440,7 @@ pub type Request {
   OsPid(reply: Subject(Result(Int, Nil)))
   JobCount(reply: Subject(Int))
   Observe(reply: Subject(Observation))
-  StopJob(reply: Subject(Result(Nil, String)), id: String)
+  StopJob(reply: Subject(Result(Nil, StopError)), id: String)
   OpenClaims(reply: Subject(Nil))
   Ask(
     reply: Subject(Result(String, String)),
@@ -633,10 +638,10 @@ pub fn job_count(kernel: Kernel) -> Int {
   }
 }
 
-pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, String) {
+pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, StopError) {
   case call(kernel, StopJob(_, id)) {
     Ok(result) -> result
-    Error(Nil) -> Error("lost")
+    Error(Nil) -> Error(StopFailed("lost"))
   }
 }
 
@@ -1782,7 +1787,7 @@ fn requested(request: Request, state: State) -> Nil {
 }
 
 fn stop_one_job(
-  reply: Subject(Result(Nil, String)),
+  reply: Subject(Result(Nil, StopError)),
   id: String,
   state: State,
 ) -> Nil {
@@ -1795,7 +1800,7 @@ fn stop_one_job(
           supervision.term_ms,
           supervision.kill_ms,
         ))
-      process.send(reply, answer)
+      process.send(reply, result.map_error(answer, StopFailed))
       loop(state)
     }
     Error(Nil) -> {
@@ -1806,11 +1811,11 @@ fn stop_one_job(
         )
       case list.contains(known, id), state.conn {
         False, _ -> {
-          process.send(reply, Error("job not found"))
+          process.send(reply, Error(JobNotFound))
           loop(state)
         }
         True, None -> {
-          process.send(reply, Error("kernel is unreachable"))
+          process.send(reply, Error(StopFailed("kernel is unreachable")))
           loop(state)
         }
         True, Some(_) ->
@@ -1841,7 +1846,7 @@ fn stop_one_job(
               )
             }
             Error(#(reason, kept)) -> {
-              process.send(reply, Error(persistence_error(reason)))
+              process.send(reply, Error(StopFailed(persistence_error(reason))))
               loop(kept)
             }
           }
@@ -1926,7 +1931,7 @@ fn ticked(tick: Tick, state: State) -> Nil {
           process.demonitor_process(waiter.caller)
           process.send(
             waiter.reply,
-            Error("remote job stop was not confirmed after 15s"),
+            Error(StopFailed("remote job stop was not confirmed after 15s")),
           )
           let stopping = case remaining {
             [] -> dict.delete(state.stopping, id)
@@ -2424,15 +2429,19 @@ pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
       case dict.get(state.stopping, id) {
         Error(Nil) -> state
         Ok(waiters) -> {
-          let answer = case decode.run(frame, decode.at(["ok"], decode.bool)) {
-            Ok(True) -> Ok(Nil)
-            _ ->
+          let answer = case
+            decode.run(frame, decode.at(["ok"], decode.bool)),
+            decode.run(frame, decode.at(["code"], decode.string))
+          {
+            Ok(True), _ -> Ok(Nil)
+            _, Ok("not_found") -> Error(JobNotFound)
+            _, _ ->
               case field_dynamic(frame, "error") {
-                None -> Error("could not stop remote job")
+                None -> Error(StopFailed("could not stop remote job"))
                 Some(error) ->
                   case decode.run(error, decode.string) {
-                    Ok(text) -> Error(text)
-                    Error(_) -> Error(native.term_text(error))
+                    Ok(text) -> Error(StopFailed(text))
+                    Error(_) -> Error(StopFailed(native.term_text(error)))
                   }
               }
           }

@@ -899,7 +899,7 @@ pub fn job_count(session: Session) -> Int {
 }
 
 /// Stop one background job by id.
-pub fn stop_job(session: Session, id: String) -> Result(Nil, String) {
+pub fn stop_job(session: Session, id: String) -> Result(Nil, python.StopError) {
   python.stop_job(session.kernel, id)
 }
 

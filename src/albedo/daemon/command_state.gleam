@@ -25,7 +25,7 @@ type Table {
 /// Answer `session`'s state operations with `state_op` until `forget`.
 pub fn register(
   session: String,
-  state_op: fn(command.StateOp) -> Result(json.Json, String),
+  state_op: fn(command.StateOp) -> Result(json.Json, command.StateError),
 ) -> Nil {
   keyed.register(AlbedoCommands, session, state_op)
 }
@@ -37,14 +37,17 @@ pub fn forget(session: String) -> Nil {
 /// The registered closure's answer, or an error when the session is not here.
 /// A crash may follow a timeout whose message still runs later, so it names
 /// the outcome as unknown rather than failed.
-fn call(session: String, op: command.StateOp) -> Result(json.Json, String) {
+fn call(
+  session: String,
+  op: command.StateOp,
+) -> Result(json.Json, command.StateError) {
   keyed.call(
     AlbedoCommands,
     session,
-    fn(state_op: fn(command.StateOp) -> Result(json.Json, String)) {
+    fn(state_op: fn(command.StateOp) -> Result(json.Json, command.StateError)) {
       state_op(op)
     },
-    missing: Error("session unavailable"),
-    crashed: Error("session state call failed; outcome unknown"),
+    missing: Error(command.SessionUnavailable),
+    crashed: Error(command.Other("session state call failed; outcome unknown")),
   )
 }

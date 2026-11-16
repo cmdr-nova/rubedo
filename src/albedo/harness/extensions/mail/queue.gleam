@@ -105,11 +105,11 @@ fn not_queued() -> api.Failure {
   )
 }
 
-fn failure(detail: String) -> api.Failure {
-  case detail {
-    "session unavailable" ->
+fn failure(error: command.StateError) -> api.Failure {
+  case error {
+    command.SessionUnavailable ->
       api.Failure(404, "session_not_found", "session was not found")
-    _ -> api.Failure(503, "queue_unavailable", detail)
+    _ -> api.Failure(503, "queue_unavailable", command.state_error_text(error))
   }
 }
 

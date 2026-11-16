@@ -32,30 +32,29 @@ pub fn operation() -> client_api.Operation {
   )
 }
 
-fn failure(detail: String) -> api.Failure {
-  case detail {
-    "session unavailable" ->
+fn failure(error: command.StateError) -> api.Failure {
+  case error {
+    command.SessionUnavailable ->
       api.Failure(404, "session_not_found", "session was not found")
-    "job not found" -> api.Failure(404, "job_not_found", detail)
-    _ ->
-      case string.starts_with(detail, output_lost) {
-        True -> api.Failure(409, "output_lost", detail)
-        False -> api.Failure(503, "job_operation_failed", detail)
-      }
+    command.JobNotFound -> api.Failure(404, "job_not_found", "job not found")
+    command.OutputLost(detail) ->
+      api.Failure(
+        409,
+        "output_lost",
+        command.state_error_text(command.OutputLost(detail)),
+      )
+    command.Other(detail) -> api.Failure(503, "job_operation_failed", detail)
   }
 }
-
-/// How a read failure that is not a missing job begins, for `failure`.
-const output_lost = "output no longer retained: "
 
 /// The most output one page carries, the kernel's own preview bound.
 const page_limit = 65_536
 
-fn refusal(failure: job_book.Failure) -> String {
+fn refusal(failure: job_book.Failure) -> command.StateError {
   case failure {
-    job_book.NoSuchJob -> "job not found"
-    job_book.OutputLost(why) -> output_lost <> why
-    job_book.Rejected(why) | job_book.Unavailable(why) -> why
+    job_book.NoSuchJob -> command.JobNotFound
+    job_book.OutputLost(why) -> command.OutputLost(why)
+    job_book.Rejected(why) | job_book.Unavailable(why) -> command.Other(why)
   }
 }
 

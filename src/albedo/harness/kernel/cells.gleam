@@ -71,7 +71,9 @@ pub fn handle(
           }
         }
         // A turn that needs no answer may end without one.
-        "cells.no_reply" -> session_state.state(command.QuietTurn)
+        "cells.no_reply" ->
+          session_state.state(command.QuietTurn)
+          |> result.map_error(command.state_error_text)
         "cells.read"
         | "cells.trace"
         | "cells.draft"
