@@ -1,10 +1,10 @@
 //// AWS credential_process and static keys in the active shared profile.
 //// Re-read each call; SSO, role chaining and instance metadata are not resolved.
 
-import albedo/harness/sdk/file
 import albedo/harness/sdk/network_context
 import albedo_bytes/scalars
 import albedo_env
+import albedo_file
 import albedo_http/route
 import albedo_ports/subprocess
 import aws_sigv4
@@ -284,6 +284,6 @@ fn collect(
 }
 
 fn read_file(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(file.read(path) |> result.replace_error(Nil))
+  use bytes <- result.try(albedo_file.read(path) |> result.replace_error(Nil))
   bit_array.to_string(bytes) |> result.replace_error(Nil)
 }

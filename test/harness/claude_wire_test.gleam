@@ -3,11 +3,12 @@
 
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/wire
-import albedo/harness/sdk/file
 import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/types
 import albedo_bytes/digest
+import albedo_env/file_status
+import albedo_file
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -137,7 +138,9 @@ pub fn a_request_with_an_uploaded_image_is_not_counted_test() -> Nil {
         ),
       ])
     let assert Ok(Nil) =
-      file.home_write(home, "claude-files.json", json.to_string(uploaded))
+      albedo_file.write_private(file_status.join(home, "claude-files.json"), <<
+        json.to_string(uploaded):utf8,
+      >>)
     let assert Error(types.Unsupported(_)) =
       wire.count_body(home, subscription, looked)
     Nil

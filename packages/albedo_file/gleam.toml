@@ -1,0 +1,16 @@
+name = "albedo_file"
+version = "0.1.0"
+description = "Files: whole and bounded reads, atomic synced replacement with a set mode, and a per-path lock"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+albedo_process = { path = "../albedo_process" }
+albedo_protect = { path = "../albedo_protect" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

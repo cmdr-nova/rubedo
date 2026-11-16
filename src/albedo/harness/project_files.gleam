@@ -7,13 +7,13 @@
 
 import albedo/harness/file_info
 import albedo/harness/location
-import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_env/file_status
+import albedo_file
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -42,7 +42,7 @@ pub fn observed(workspace: String) -> Option(String) {
 }
 
 fn mirrored(mirror: String) -> Bool {
-  file.is_regular(stamp(mirror))
+  albedo_file.is_regular(stamp(mirror))
 }
 
 /// The directory to read `workspace`'s project files from, or why there is

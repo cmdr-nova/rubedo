@@ -2,7 +2,7 @@
 //// kernel is attached. Mirrors `albedo_output.read_window` for a finished job.
 //// test/harness/saved_job_window_test.py pages one file through both.
 
-import albedo/harness/sdk/file
+import albedo_file
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -14,7 +14,7 @@ const preview = 65_536
 
 /// The sidecar a released kernel wrote beside its state, or an empty listing.
 pub fn listing(state_path: String) -> String {
-  file.read(state_path <> ".jobs.json")
+  albedo_file.read(state_path <> ".jobs.json")
   |> result.try(bit_array.to_string)
   |> result.unwrap("{\"jobs\": []}")
 }
@@ -73,7 +73,7 @@ fn range(source: Source, offset: Int, size: Int) -> Result(BitArray, Nil) {
     _ if size <= 0 -> Ok(<<>>)
     _ if offset >= source.seen -> Ok(<<>>)
     Some(spill) if end <= source.spilled ->
-      case file.read_range(spill, offset, end - offset) {
+      case albedo_file.read_range(spill, offset, end - offset) {
         Ok(data) ->
           case bit_array.byte_size(data) == end - offset {
             True -> Ok(data)

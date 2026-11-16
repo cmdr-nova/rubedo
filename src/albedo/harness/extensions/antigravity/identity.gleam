@@ -1,8 +1,9 @@
 //// The identity Antigravity requests present: the OAuth client, the client
 //// version in the user agent, and the session number.
 
-import albedo/harness/sdk/file
 import albedo_env
+import albedo_env/file_status
+import albedo_file
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -66,7 +67,9 @@ fn effective_version(fallback: String) -> String {
 
 fn cached_version(home: String) -> String {
   let version = {
-    use bytes <- result.try(file.home_read(home, catalog_name))
+    use bytes <- result.try(
+      albedo_file.read(file_status.join(home, catalog_name)),
+    )
     json.parse_bits(bytes, decode.at(["version"], decode.string))
     |> result.replace_error(Nil)
   }

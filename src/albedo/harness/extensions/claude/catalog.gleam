@@ -4,9 +4,10 @@
 
 import albedo/harness/extensions/claude/accounts
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/openai_api/types
+import albedo_env/file_status
+import albedo_file
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -168,7 +169,7 @@ fn model_decoder() -> decode.Decoder(Model) {
 }
 
 fn read_cache(home: String) -> Result(BitArray, Nil) {
-  file.home_read(home, "claude-models.json")
+  albedo_file.read(file_status.join(home, "claude-models.json"))
 }
 
 /// A thousand models a page; more pages than this is a runaway cursor, and
@@ -247,7 +248,9 @@ fn page_decoder() -> decode.Decoder(Page) {
 }
 
 fn write_cache(home: String, encoded: String) -> Result(Nil, String) {
-  file.home_write(home, "claude-models.json", encoded)
+  albedo_file.write_private(file_status.join(home, "claude-models.json"), <<
+    encoded:utf8,
+  >>)
   |> result.replace_error("could not save the Claude model list")
 }
 

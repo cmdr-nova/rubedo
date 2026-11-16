@@ -51,7 +51,7 @@
   "integration_test.py",
 ]
 
-"src/albedo/harness/sdk/file.gleam" = [
+"packages/albedo_file/**" = [
   "skills_test.py",
   "model_catalogs_test.py",
   "bedrock_effort_catalog_test.py",

@@ -3,10 +3,10 @@
 //// workforce-federated login). No browser flow: both are already
 //// authorized before albedo runs.
 
-import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/rsa
 import albedo_clock
+import albedo_file
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -238,7 +238,7 @@ fn post_for_token_as(
 }
 
 fn read_file(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(file.read(path) |> result.replace_error(Nil))
+  use bytes <- result.try(albedo_file.read(path) |> result.replace_error(Nil))
   bit_array.to_string(bytes) |> result.replace_error(Nil)
 }
 

@@ -1,7 +1,6 @@
 import albedo/daemon/bus
 import albedo/harness/local_command
 import albedo/harness/location
-import albedo/harness/sdk/file
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
@@ -9,6 +8,7 @@ import albedo/harness/sdk/store
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_file
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -882,7 +882,7 @@ pub fn is_file(path: String) -> Bool
 
 /// A file's contents when it reads and is UTF-8 text.
 pub fn read_file(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(file.read(path))
+  use bytes <- result.try(albedo_file.read(path))
   bit_array.to_string(bytes)
 }
 

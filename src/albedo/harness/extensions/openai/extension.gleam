@@ -4,7 +4,6 @@ import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/file
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
@@ -21,6 +20,8 @@ import albedo/openai_api/request as wire
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
 import albedo_bytes/digest
+import albedo_env/file_status
+import albedo_file
 import albedo_http/body as request_body
 import gleam/bool
 import gleam/dict
@@ -395,7 +396,7 @@ fn lookup(
 ) -> Option(extension.ModelInfo) {
   use url <- option.then(endpoint)
   use saved <- option.then(
-    file.home_read(settings.home(), modalities_file(url))
+    albedo_file.read(file_status.join(settings.home(), modalities_file(url)))
     |> result.try(fn(bytes) {
       json.parse_bits(
         bytes,
@@ -429,7 +430,11 @@ fn save_modalities(
         dict.from_list(modalities)
         |> json.dict(fn(id) { id }, json.array(_, json.string))
         |> json.to_string
-      let _ = file.home_write(home, modalities_file(endpoint), text)
+      let _ =
+        albedo_file.write_private(
+          file_status.join(home, modalities_file(endpoint)),
+          <<text:utf8>>,
+        )
       Nil
     }
   }

@@ -9,9 +9,10 @@
 //// One fetch runs per entry, and a failed one keeps the saved list. Every
 //// period except the fetch limit is divided by `ALBEDO_TEST_TIME_SCALE`.
 
-import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
 import albedo_clock
+import albedo_env/file_status
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -239,7 +240,7 @@ fn saved_entry(entry: String) -> Result(List(String), Nil) {
 /// The saved ids, skipping any that are not strings, and when they were
 /// fetched.
 fn read_saved(path: String) -> Result(#(List(String), Int), Nil) {
-  use bytes <- result.try(file.read(path))
+  use bytes <- result.try(albedo_file.read(path))
   let saved = {
     use ids <- decode.field("ids", decode.list(decode.dynamic))
     use fetched <- decode.field("fetched", decode.int)
@@ -259,7 +260,11 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
       #("owner", json.string(owner)),
     ])
     |> json.to_string
-  let _ = file.home_write(dirname(path(entry)), entry <> ".json", saved)
+  let _ =
+    albedo_file.write_private(
+      file_status.join(dirname(path(entry)), entry <> ".json"),
+      <<saved:utf8>>,
+    )
   registry_register(AlbedoModelLists, Saved(entry), Ok(ids))
   let listed = charlist.from_string(dirname(path(entry)))
   wildcard(join_charlist([listed, charlist.from_string("*.json")]))

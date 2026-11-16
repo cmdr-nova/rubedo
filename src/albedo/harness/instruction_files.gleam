@@ -4,13 +4,13 @@ import albedo/harness/capabilities
 import albedo/harness/file_fingerprint
 import albedo/harness/file_info
 import albedo/harness/project_files
-import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/shipped
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -511,7 +511,7 @@ fn listed(
       |> list.sort(string.compare)
       |> list.filter_map(fn(entry) {
         let path = join([root, entry])
-        case keep(entry) && file.is_regular(path) {
+        case keep(entry) && albedo_file.is_regular(path) {
           True -> Ok(Candidate(location, display(entry), path))
           False -> Error(Nil)
         }
@@ -589,9 +589,9 @@ fn read_text(file: Candidate, limit: Option(Int)) -> Result(String, Unread) {
 /// The whole file, or at most one byte past `limit` so growth shows.
 fn read_contents(path: String, limit: Option(Int)) -> Result(BitArray, Nil) {
   case limit {
-    None -> file.read(path)
+    None -> albedo_file.read(path)
     Some(limit) ->
-      file.read_prefix(path, limit + 1) |> result.replace_error(Nil)
+      albedo_file.read_prefix(path, limit + 1) |> result.replace_error(Nil)
   }
 }
 

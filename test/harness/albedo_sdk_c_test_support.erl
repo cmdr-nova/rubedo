@@ -1,6 +1,5 @@
 -module(albedo_sdk_c_test_support).
 -export([
-    failed_write/1,
     codex_legacy/1,
     zone/2,
     home/1,
@@ -72,14 +71,4 @@ codex_legacy(Home) ->
     ok = file:write_file(filename:join(Legacy, Name), Bytes),
     [] = 'albedo@harness@extensions@codex@catalog':listed(Canonical),
     {ok, Bytes} = file:read_file(filename:join(Canonical, Name)),
-    nil.
-
-failed_write(Home) ->
-    Destination = filename:join(Home, <<"cache">>),
-    ok = file:make_dir(Destination),
-    Marker = filename:join(Destination, <<"existing">>),
-    ok = file:write_file(Marker, <<"preserved">>),
-    {error, nil} = 'albedo@harness@sdk@file':home_write(Home, <<"cache">>, <<"replacement">>),
-    {ok, <<"preserved">>} = file:read_file(Marker),
-    {ok, ["cache"]} = file:list_dir(Home),
     nil.

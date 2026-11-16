@@ -4,11 +4,9 @@
 //// marker names the file, so the model reads it when it needs to.
 
 import albedo/daemon/disk
-import albedo/harness/sdk/credential_store
 import albedo_clock
+import albedo_file
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/int
 import gleam/list
@@ -105,25 +103,10 @@ fn write(path: String, text: String) -> Result(Nil, String) {
 /// an independently running kernel must never see a concurrent duplicate
 /// admission truncate an accepted file.
 pub fn save(path: String, bytes: BitArray) -> Result(Nil, String) {
-  case
-    credential_store.write_with(
-      path,
-      dynamic.bit_array(bytes),
-      False,
-      Some(0o600),
-    )
-  {
+  case albedo_file.replace(path, bytes, sync: False, mode: Some(0o600)) {
     Ok(Nil) -> Ok(Nil)
-    Error(reason) ->
-      Error("could not save an attachment: " <> reason_text(reason))
-  }
-}
-
-/// A POSIX error's name, such as `enospc`.
-fn reason_text(reason: Dynamic) -> String {
-  case decode.run(reason, atom.decoder()) {
-    Ok(name) -> atom.to_string(name)
-    Error(_) -> string.inspect(reason)
+    Error(albedo_file.WriteError(reason)) ->
+      Error("could not save an attachment: " <> atom.to_string(reason))
   }
 }
 

@@ -7,8 +7,8 @@
 //// opens storage and refuses a home that lists a breaking migration it does
 //// not know (robot-docs/migrations.md, "Downgrades").
 
-import albedo/harness/sdk/file
 import albedo/harness/sdk/store
+import albedo_file
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -78,7 +78,7 @@ pub fn unknown(
 /// The breaking migrations `database` records, sorted, read without writing
 /// any of its files. A missing file is a new home.
 pub fn recorded(database: String) -> Result(List(String), String) {
-  case file.is_regular(database) {
+  case albedo_file.is_regular(database) {
     False -> Ok([])
     True -> read_as_found(database, 3)
   }
@@ -126,7 +126,7 @@ pub fn back_up(
   backup: String,
 ) -> Result(Nil, String) {
   let partial = backup <> partial_suffix
-  file.ensure_parent(backup)
+  albedo_file.ensure_parent(backup)
   use _ <- result.try(private(dirname(backup), 0o700))
   let copied =
     alone(backup_timeout_ms, fn() {
@@ -147,7 +147,7 @@ pub fn back_up(
   case copied {
     Ok(Nil) -> Ok(Nil)
     Error(reason) -> {
-      file.delete(partial)
+      albedo_file.delete(partial)
       Error(reason)
     }
   }
@@ -254,7 +254,7 @@ fn alone(
 ///   writing an index, so the check fails rather than miss a record there.
 fn read_only(database: String) -> Result(String, String) {
   let log = database <> "-wal"
-  use logged <- result.try(case file.read_prefix(log, 1) {
+  use logged <- result.try(case albedo_file.read_prefix(log, 1) {
     Ok(<<_, _:bits>>) -> Ok(True)
     Ok(_) -> Ok(False)
     // A log that is there but unreadable may hold the only copy of a record.
@@ -264,7 +264,7 @@ fn read_only(database: String) -> Result(String, String) {
         True -> Error(log <> " exists but cannot be read")
       }
   })
-  case logged, file.is_regular(database <> "-shm") {
+  case logged, albedo_file.is_regular(database <> "-shm") {
     False, _ -> Ok("?mode=ro&immutable=1")
     True, True -> Ok("?mode=ro&readonly_shm=1")
     True, False ->

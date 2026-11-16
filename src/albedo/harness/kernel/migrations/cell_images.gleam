@@ -1,7 +1,7 @@
 //// Existing migration of inline cell screenshots into shared image payloads.
 
 import albedo/harness/kernel/cell_codec
-import albedo/harness/sdk/file
+import albedo_file
 
 import albedo/harness/kernel as python
 import albedo/harness/sdk/images
@@ -141,8 +141,8 @@ fn backup_before_migration(
   db: sqlight.Connection,
   path: String,
 ) -> Result(Nil, String) {
-  file.ensure_parent(path)
-  case file.is_regular(path) {
+  albedo_file.ensure_parent(path)
+  case albedo_file.is_regular(path) {
     True -> Ok(Nil)
     False -> store.run(db, "VACUUM INTO ?", [sqlight.text(path)])
   }

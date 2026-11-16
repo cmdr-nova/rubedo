@@ -15,6 +15,7 @@
 //// `panic` or failed `let assert`, into `"invalid settings"`.
 
 import albedo/harness/file_info
+import albedo_file
 import albedo_process/lock as key_lock
 import albedo_protect
 import gleam/bit_array
@@ -228,9 +229,10 @@ fn publish(
     |> list.sort(fn(first, second) { string.compare(first.0, second.0) })
     |> list.try_each(fn(document) {
       let #(file, bytes) = document
-      case write_private(join(home, file), bit_array_dynamic(bytes)) {
+      case albedo_file.write_private(join(home, file), bytes) {
         Ok(Nil) -> Ok(Nil)
-        Error(reason) -> Error(Unavailable(failed("write " <> file, reason)))
+        Error(albedo_file.WriteError(reason)) ->
+          Error(Unavailable(failed("write " <> file, atom.to_dynamic(reason))))
       }
     }),
   )
@@ -255,7 +257,10 @@ pub fn commit(
   let journal = join(home, ".settings-recovery")
   use _ <- result.try(recover(home) |> result.map_error(Unavailable))
   use _ <- result.try(
-    write_private(journal, term_to_binary(SettingsGroup(1, documents)))
+    albedo_file.write_private(
+      journal,
+      term_to_binary(SettingsGroup(1, documents)),
+    )
     |> result.replace_error(Unavailable("could not publish settings")),
   )
   use _ <- result.try(sync_directory(home))
@@ -511,16 +516,10 @@ fn erase(key: LockKey) -> Dynamic
 @external(erlang, "erlang", "get")
 fn get(key: LockKey) -> Dynamic
 
-// credential_store takes this module's lock, so its reads and private
-// writes are reached by compiled name rather than imported.
+// credential_store takes this module's lock, so its reads are reached by
+// compiled name rather than imported.
 @external(erlang, "albedo@harness@sdk@credential_store", "read")
 fn credential_read(path: String) -> Result(Dict(String, Dynamic), Atom)
-
-@external(erlang, "albedo@harness@sdk@credential_store", "write")
-fn write_private(path: String, data: Dynamic) -> Result(Nil, Dynamic)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn bit_array_dynamic(bytes: BitArray) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_object(value: Dynamic) -> Dict(String, Dynamic)
@@ -529,7 +528,7 @@ fn unsafe_object(value: Dynamic) -> Dict(String, Dynamic)
 fn is_map(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(term: Record) -> Dynamic
+fn term_to_binary(term: Record) -> BitArray
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(bytes: BitArray, options: List(TermOption)) -> Dynamic

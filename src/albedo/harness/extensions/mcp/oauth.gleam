@@ -13,7 +13,6 @@
 //// left by a server of the same name at another URL is never sent anywhere.
 
 import albedo/harness/extensions/mcp/client
-import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/settings_documents
@@ -22,6 +21,8 @@ import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_bytes/text as patterns
 import albedo_clock
+import albedo_env/file_status
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -162,7 +163,11 @@ fn refreshed(
     }
   }
   case
-    file.with_lock_timeout(home, "mcp-oauth/" <> name, refresh_wait_ms, run)
+    albedo_file.with_lock(
+      file_status.join(home, "mcp-oauth/" <> name),
+      albedo_file.Within(refresh_wait_ms),
+      run,
+    )
   {
     Ok(answer) -> answer
     Error(Nil) -> Error("the sign-in is still refreshing")

@@ -13,14 +13,13 @@
 
 import albedo/harness/sdk/settings_store
 import albedo_clock
+import albedo_file
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
 import gleam/result
 
 /// A JSON object as the native codec reads and writes it.
@@ -88,25 +87,9 @@ pub fn read(path: String) -> Result(Object, Atom) {
 
 /// Replace a file with `data`, readable only by its owner, synced before it
 /// is renamed into place. `data` is written as is when it is a binary or an
-/// iolist, and encoded as JSON otherwise.
+/// iolist, and encoded as JSON otherwise. An error is the file module's
+/// reason, such as `enospc`.
 pub fn write(path: String, data: Dynamic) -> Result(Nil, Dynamic) {
-  write_with(path, data, True, Some(0o600))
-}
-
-/// Replace a file through an exclusive temporary file in its directory,
-/// creating the directory when needed. `mode` is set before any byte is
-/// written. `sync` flushes the file before the rename. The temporary file is
-/// removed whatever the outcome.
-pub fn write_with(
-  path: String,
-  data: Dynamic,
-  sync: Bool,
-  mode: Option(Int),
-) -> Result(Nil, Dynamic) {
-  let path = text_path(path)
-  let temporary =
-    path <> ".tmp." <> int.to_string(unique_integer([atom.create("positive")]))
-  let _ = ensure_dir(path)
   let bytes = case decode.run(data, decode.bit_array) {
     Ok(bytes) -> bytes
     Error(_) ->
@@ -115,43 +98,8 @@ pub fn write_with(
         False -> iolist_to_binary(json_encode(data))
       }
   }
-  case
-    open(temporary, [
-      atom.create("write"),
-      atom.create("binary"),
-      atom.create("exclusive"),
-    ])
-  {
-    Error(reason) -> Error(reason)
-    Ok(device) -> {
-      let written = {
-        use _ <- result.try(case mode {
-          Some(mode) -> posix(change_mode(temporary, mode))
-          None -> Ok(Nil)
-        })
-        use _ <- result.try(posix(write_file(device, bytes)))
-        use _ <- result.try(case sync {
-          True -> posix(sync_file(device))
-          False -> Ok(Nil)
-        })
-        posix(rename(temporary, path))
-      }
-      let _ = close(device)
-      let _ = delete(temporary)
-      written
-    }
-  }
-}
-
-/// `ok` as `Ok(Nil)`, `{error, Reason}` as `Error(Reason)`.
-fn posix(outcome: Dynamic) -> Result(Nil, Dynamic) {
-  case outcome == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      decode.run(outcome, decode.at([1], decode.dynamic))
-      |> result.unwrap(outcome)
-      |> Error
-  }
+  albedo_file.write_private(text_path(path), bytes)
+  |> result.map_error(fn(error) { atom.to_dynamic(error.reason) })
 }
 
 /// Whether a regular file is missing or older than `max_age_ms`.
@@ -718,9 +666,6 @@ fn basename(path: String) -> String
 @external(erlang, "filename", "dirname")
 fn dirname(path: String) -> String
 
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_dir(path: String) -> Dynamic
-
 @external(erlang, "filelib", "ensure_path")
 fn ensure_path(path: String) -> Dynamic
 
@@ -733,34 +678,14 @@ fn read_file_info(
   options: List(#(Atom, Atom)),
 ) -> Result(Dynamic, Dynamic)
 
-type Device
-
-@external(erlang, "file", "open")
-fn open(path: String, modes: List(Atom)) -> Result(Device, Dynamic)
-
 @external(erlang, "file", "change_mode")
 fn change_mode(path: String, mode: Int) -> Dynamic
-
-@external(erlang, "file", "write")
-fn write_file(device: Device, bytes: BitArray) -> Dynamic
-
-@external(erlang, "file", "sync")
-fn sync_file(device: Device) -> Dynamic
 
 @external(erlang, "file", "rename")
 fn rename(from: String, to: String) -> Dynamic
 
-@external(erlang, "file", "close")
-fn close(device: Device) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic
-
 @external(erlang, "file", "copy")
 fn copy(from: String, to: String) -> Result(Int, Dynamic)
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(modifiers: List(Atom)) -> Int
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool

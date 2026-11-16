@@ -88,7 +88,6 @@ albedo@harness@sdk@accounts
 albedo@harness@sdk@capability
 albedo@harness@sdk@command
 albedo@harness@sdk@context_block
-albedo@harness@sdk@file
 albedo@harness@sdk@hook
 albedo@harness@sdk@image_codec
 albedo@harness@sdk@image_fit
@@ -131,6 +130,7 @@ albedo_bytes@scalars
 albedo_bytes@term
 albedo_env
 albedo_env@file_revision
+albedo_file
 albedo_http
 albedo_http@body
 albedo_http@connect

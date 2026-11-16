@@ -2,13 +2,14 @@
 //// Short file transactions capture and merge uploads; network work runs outside
 //// them. Rejection generations fence stale completion.
 
-import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network_context
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
+import albedo_env/file_status
+import albedo_file
 import albedo_process/flag
 import albedo_process/memo
 import albedo_process/parallel
@@ -89,9 +90,13 @@ pub fn ensure(
             [] -> Nil
             _ -> {
               let _ =
-                file.with_lock_timeout(home, "claude-files.upload", 50, fn() {
-                  ensure_admitted(home, auth, account, endpoint, missing)
-                })
+                albedo_file.with_lock(
+                  file_status.join(home, "claude-files.upload"),
+                  albedo_file.Within(50),
+                  fn() {
+                    ensure_admitted(home, auth, account, endpoint, missing)
+                  },
+                )
               Nil
             }
           }
@@ -109,15 +114,19 @@ fn ensure_admitted(
   missing: List(#(String, types.Image)),
 ) -> Result(Nil, Nil) {
   use prepared <- result.try(
-    file.with_lock(home, cache_name, fn() {
-      use cache <- result.try(load(home))
-      use entries <- result.try(account_entries(cache, account))
-      let entries = dict.filter(entries, fn(_, entry) { !expired(entry) })
-      Ok(#(
-        generation(home, account),
-        list.filter(missing, fn(item) { !dict.has_key(entries, item.0) }),
-      ))
-    }),
+    albedo_file.with_lock(
+      file_status.join(home, cache_name),
+      albedo_file.Forever,
+      fn() {
+        use cache <- result.try(load(home))
+        use entries <- result.try(account_entries(cache, account))
+        let entries = dict.filter(entries, fn(_, entry) { !expired(entry) })
+        Ok(#(
+          generation(home, account),
+          list.filter(missing, fn(item) { !dict.has_key(entries, item.0) }),
+        ))
+      },
+    ),
   )
   use #(ticket, missing) <- result.try(prepared)
   let uploaded =
@@ -130,22 +139,26 @@ fn ensure_admitted(
     [] -> Ok(Nil)
     _ -> {
       use saved <- result.try(
-        file.with_lock(home, cache_name, fn() {
-          case generation(home, account) == ticket {
-            False -> Ok(Nil)
-            True -> {
-              use cache <- result.try(load(home))
-              use entries <- result.try(account_entries(cache, account))
-              let entries =
-                dict.filter(entries, fn(_, entry) { !expired(entry) })
-              let entries =
-                list.fold(uploaded, entries, fn(entries, item) {
-                  dict.insert(entries, item.0, item.1)
-                })
-              save_account(home, cache, account, entries)
+        albedo_file.with_lock(
+          file_status.join(home, cache_name),
+          albedo_file.Forever,
+          fn() {
+            case generation(home, account) == ticket {
+              False -> Ok(Nil)
+              True -> {
+                use cache <- result.try(load(home))
+                use entries <- result.try(account_entries(cache, account))
+                let entries =
+                  dict.filter(entries, fn(_, entry) { !expired(entry) })
+                let entries =
+                  list.fold(uploaded, entries, fn(entries, item) {
+                    dict.insert(entries, item.0, item.1)
+                  })
+                save_account(home, cache, account, entries)
+              }
             }
-          }
-        }),
+          },
+        ),
       )
       saved
     }
@@ -192,11 +205,15 @@ pub fn reject(home: String, account: String, body: String) -> Nil {
       quarantine(home, account)
       let _ =
         albedo_protect.attempt(fn() {
-          file.with_lock(home, cache_name, fn() {
-            let _ = invalidate(home, account)
-            use cache <- result.try(load(home))
-            save_account(home, cache, account, dict.new())
-          })
+          albedo_file.with_lock(
+            file_status.join(home, cache_name),
+            albedo_file.Forever,
+            fn() {
+              let _ = invalidate(home, account)
+              use cache <- result.try(load(home))
+              save_account(home, cache, account, dict.new())
+            },
+          )
         })
       Nil
     }
@@ -337,7 +354,9 @@ fn entry_decoder() -> decode.Decoder(Entry) {
 }
 
 fn load(home: String) -> Result(Cache, Nil) {
-  use bytes <- result.try(file.home_read_optional(home, cache_name))
+  use bytes <- result.try(
+    albedo_file.read_optional(file_status.join(home, cache_name)),
+  )
   case bytes {
     None -> Ok(dict.new())
     Some(bytes) ->
@@ -382,7 +401,9 @@ fn save_account(
     })
   json.object([#(account, encoded), ..saved])
   |> json.to_string
-  |> file.home_write(home, cache_name, _)
+  |> bit_array.from_string
+  |> albedo_file.write_private(file_status.join(home, cache_name), _)
+  |> result.replace_error(Nil)
 }
 
 /// The caller-local quarantine flag for one account's cache.

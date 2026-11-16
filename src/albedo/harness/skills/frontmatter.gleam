@@ -1,8 +1,8 @@
 //// Skill metadata policy: bounded frontmatter extraction, yamerl parsing, and
 //// the name and description rules.
 
-import albedo/harness/sdk/file
 import albedo_bytes/scalars
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -95,7 +95,7 @@ pub fn read(
   directory_name: String,
 ) -> Result(#(String, String), String) {
   use bytes <- result.try(
-    file.read_prefix(path, max_frontmatter_bytes + 1)
+    albedo_file.read_prefix(path, max_frontmatter_bytes + 1)
     |> result.replace_error("SKILL.md cannot be read"),
   )
   parse(bytes, directory_name)

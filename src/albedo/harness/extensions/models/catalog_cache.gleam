@@ -8,13 +8,12 @@ import albedo/harness/extensions/models/catalog.{
 }
 import albedo/harness/sdk/cached_fetch
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/file
 import albedo_bytes/term_codec
 import albedo_env/file_revision.{type Revision, Revision}
+import albedo_file
 import albedo_process/pinned
 import gleam/bit_array
 import gleam/dict.{type Dict}
-import gleam/dynamic
 import gleam/dynamic/decode.{type Decoder}
 import gleam/erlang/atom
 import gleam/option.{None, Some}
@@ -85,7 +84,7 @@ fn accepted(
 /// trusting the old revision first.
 fn after_write(catalog: String) -> Nil {
   pinned.erase(entries(), catalog)
-  file.delete(index_path(catalog))
+  albedo_file.delete(index_path(catalog))
 }
 
 /// The parsed catalog of the file's current revision.
@@ -106,7 +105,7 @@ pub fn catalog(catalog: String) -> Result(Parsed, String) {
 /// one caller while the rest wait on the lock and then read its result.
 fn load(catalog: String, revision: Revision) -> Result(Parsed, String) {
   let held =
-    file.with_path_lock(catalog, fn() {
+    albedo_file.with_lock(catalog, albedo_file.Forever, fn() {
       case pinned.get(entries(), catalog) {
         Ok(entry) if entry.revision == revision -> Ok(entry.parsed)
         _ -> {
@@ -128,7 +127,7 @@ fn load(catalog: String, revision: Revision) -> Result(Parsed, String) {
 /// rebuilt.
 fn from_index(catalog: String, revision: Revision) -> Result(Nil, String) {
   let saved = {
-    use bytes <- result.try(file.read(index_path(catalog)))
+    use bytes <- result.try(albedo_file.read(index_path(catalog)))
     use term <- result.try(term_codec.decode_safe(bytes))
     decode.run(term, saved_index(revision)) |> result.replace_error(Nil)
   }
@@ -171,9 +170,9 @@ fn save_index(catalog: String, revision: Revision, parsed: Parsed) -> Nil {
     parsed.1,
   )
   let _ =
-    credential_store.write(
+    albedo_file.write_private(
       index_path(catalog),
-      dynamic.bit_array(term_codec.encode_compressed(saved, 1)),
+      term_codec.encode_compressed(saved, 1),
     )
   Nil
 }

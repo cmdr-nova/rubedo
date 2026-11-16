@@ -5,7 +5,6 @@
 
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/oauth
-import albedo/harness/sdk/file
 import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
 import albedo_bytes/digest
@@ -13,6 +12,7 @@ import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_env
 import albedo_env/file_status
+import albedo_file
 import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -484,7 +484,7 @@ fn stdio_environment(
 fn executable(command: String) -> Result(String, Nil) {
   case string.starts_with(command, "/") {
     True ->
-      case file.is_regular(command) {
+      case albedo_file.is_regular(command) {
         True -> Ok(command)
         False -> Error(Nil)
       }

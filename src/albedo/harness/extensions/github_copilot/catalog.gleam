@@ -8,11 +8,12 @@ import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import albedo_bytes/digest
+import albedo_env/file_status
+import albedo_file
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -114,7 +115,10 @@ fn save_endpoints(
   let text =
     json.dict(endpoints, fn(id) { id }, json.array(_, json.string))
     |> json.to_string
-  let _ = file.home_write(home, endpoints_file(api), text)
+  let _ =
+    albedo_file.write_private(file_status.join(home, endpoints_file(api)), <<
+      text:utf8,
+    >>)
   Nil
 }
 
@@ -124,7 +128,7 @@ pub fn served_endpoints(
   home: String,
   api: String,
 ) -> Dict(String, List(String)) {
-  file.home_read(home, endpoints_file(api))
+  albedo_file.read(file_status.join(home, endpoints_file(api)))
   |> result.try(fn(bytes) {
     json.parse_bits(
       bytes,

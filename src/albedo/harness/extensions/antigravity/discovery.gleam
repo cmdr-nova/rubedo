@@ -10,6 +10,7 @@ import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo_bytes/text
 import albedo_env/file_status
+import albedo_file
 import albedo_process/once
 import albedo_protect
 import gleam/bit_array
@@ -296,12 +297,8 @@ fn stale(home: String, max_age_ms: Int) -> Bool {
   credential_store.stale(file_status.join(home, "antigravity.json"), max_age_ms)
 }
 
-/// Replaces a cache file. The store reports a failed rename by its POSIX
-/// reason, the same as any other write failure.
+/// Replaces a cache file. A failed rename is a write failure like any other.
 fn store(home: String, name: String, text: String) -> Result(Nil, String) {
-  credential_store.write(
-    file_status.join(home, name),
-    credential_store.to_dynamic(text),
-  )
+  albedo_file.write_private(file_status.join(home, name), <<text:utf8>>)
   |> result.replace_error("Antigravity model cache could not be written")
 }

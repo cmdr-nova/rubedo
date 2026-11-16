@@ -4,8 +4,8 @@
 //// not change its fingerprint.
 
 import albedo/harness/file_info
-import albedo/harness/sdk/file
 import albedo_bytes/digest
+import albedo_file
 import gleam/erlang/atom.{type Atom}
 
 pub type Fingerprint {
@@ -35,7 +35,7 @@ pub fn fingerprint(path: String, limit: Int) -> Fingerprint {
 }
 
 fn hash_prefix(path: String, limit: Int) -> Result(BitArray, Nil) {
-  case file.read_prefix(path, limit) {
+  case albedo_file.read_prefix(path, limit) {
     Ok(bytes) -> Ok(digest.sha256(bytes))
     Error(_) -> Error(Nil)
   }

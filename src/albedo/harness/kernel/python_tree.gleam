@@ -16,13 +16,13 @@
 //// lock, so a boot never starts from a copy that pruning is removing.
 
 import albedo/harness/file_info
-import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
 import albedo/harness/shipped
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_env/log
+import albedo_file
 import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/crypto
@@ -73,11 +73,13 @@ pub fn fallback_paths() -> Result(#(String, String), Nil) {
   use #(python, script) <- result.try(
     local_paths() |> result.replace_error(Nil),
   )
-  use named <- result.try(file.read(join(good_root(), "good")))
+  use named <- result.try(albedo_file.read(join(good_root(), "good")))
   use named <- result.try(bit_array.to_string(named))
   let saved = string.trim(named)
   let bridge = join(join(good_root(), saved), "albedo_bridge.py")
-  case file.is_regular(bridge) && digest(dirname(script)) != Some(saved) {
+  case
+    albedo_file.is_regular(bridge) && digest(dirname(script)) != Some(saved)
+  {
     True -> Ok(#(python, bridge))
     False -> Error(Nil)
   }
@@ -90,8 +92,8 @@ pub fn fallback_paths() -> Result(#(String, String), Nil) {
 pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
   let tree = dirname(bridge)
   let claimed =
-    file.with_path_lock(good_root(), fn() {
-      case file.is_regular(bridge) {
+    albedo_file.with_lock(good_root(), albedo_file.Forever, fn() {
+      case albedo_file.is_regular(bridge) {
         False -> Error("the saved python tree " <> tree <> " is gone")
         True -> {
           let marker = claim_path(run_dir)
@@ -117,7 +119,7 @@ pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
 /// if it made one. Only the daemon's confirmation that the kernel and its
 /// jobs are gone may call this.
 pub fn release(run_dir: String) -> Nil {
-  file.delete(claim_path(run_dir))
+  albedo_file.delete(claim_path(run_dir))
 }
 
 fn claim_path(run_dir: String) -> String {
@@ -130,7 +132,7 @@ fn claimed() -> List(String) {
   case file_info.list(claims) {
     Ok(names) ->
       list.filter_map(names, fn(name) {
-        use bytes <- result.try(file.read(join(claims, name)))
+        use bytes <- result.try(albedo_file.read(join(claims, name)))
         use text <- result.map(bit_array.to_string(bytes))
         string.trim(text)
       })
@@ -175,7 +177,7 @@ pub fn digest(root: String) -> Option(String) {
     list.sort(files, compare_parts)
     |> list.try_fold(crypto.new_hasher(crypto.Sha256), fn(hasher, parts) {
       let relative = string.join(parts, "/")
-      use bytes <- result.map(file.read(join(root, relative)))
+      use bytes <- result.map(albedo_file.read(join(root, relative)))
       hasher
       |> crypto.hash_chunk(<<relative:utf8>>)
       |> crypto.hash_chunk(bytes)
@@ -330,7 +332,10 @@ fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
 /// Saved trees beyond the newest few go, except claimed ones: a live kernel
 /// may still import from its tree, and its jobs run its shims.
 fn prune(root: String, keep: String) -> Result(Nil, Saved) {
-  let pruned = file.with_path_lock(root, fn() { prune_unclaimed(root, keep) })
+  let pruned =
+    albedo_file.with_lock(root, albedo_file.Forever, fn() {
+      prune_unclaimed(root, keep)
+    })
   case pruned {
     Ok(answer) -> answer
     Error(Nil) -> Error(Failed("the saved python trees' lock was not granted"))

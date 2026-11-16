@@ -3,8 +3,9 @@
 //// Nothing here names a model, so a model OpenAI releases to Codex appears as
 //// soon as the backend lists it.
 
-import albedo/harness/sdk/file
 import albedo_clock
+import albedo_env/file_status
+import albedo_file
 import albedo_process/once
 import gleam/bit_array
 import gleam/crypto
@@ -73,12 +74,16 @@ fn fetch(
 }
 
 fn write_cache(home: String, encoded: String) -> Result(Nil, String) {
-  file.home_write(home, "codex-models.json", encoded)
+  albedo_file.write_private(file_status.join(home, "codex-models.json"), <<
+    encoded:utf8,
+  >>)
   |> result.replace_error("Codex model cache could not be written")
 }
 
 fn read_cache(home: String) -> Result(BitArray, Nil) {
-  use content <- result.try(file.home_read_optional(home, "codex-models.json"))
+  use content <- result.try(
+    albedo_file.read_optional(file_status.join(home, "codex-models.json")),
+  )
   case content {
     Some(bytes) -> Ok(bytes)
     None -> {
@@ -88,12 +93,17 @@ fn read_cache(home: String) -> Result(BitArray, Nil) {
         True -> Error(Nil)
         False -> Ok(Nil)
       })
-      use bytes <- result.try(file.home_read(legacy_home, "codex-models.json"))
+      use bytes <- result.try(
+        albedo_file.read(file_status.join(legacy_home, "codex-models.json")),
+      )
       use _ <- result.try(
         json.parse_bits(bytes, cache_decoder()) |> result.replace_error(Nil),
       )
       use text <- result.try(bit_array.to_string(bytes))
-      let _ = file.home_write(home, "codex-models.json", text)
+      let _ =
+        albedo_file.write_private(file_status.join(home, "codex-models.json"), <<
+          text:utf8,
+        >>)
       Ok(bytes)
     }
   }

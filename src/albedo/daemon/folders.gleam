@@ -8,12 +8,12 @@
 import albedo/daemon/disk
 import albedo/harness/languages.{type Language}
 import albedo/harness/location
-import albedo/harness/sdk/file
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
 import albedo_env
 import albedo_env/file_status
+import albedo_file
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -866,7 +866,7 @@ fn read_local(path: String, limit: Int) -> Read {
     Ok(disk.Info(disk.Regular, size, modified)) if size > limit ->
       Ok(#(size, modified, <<>>))
     Ok(disk.Info(disk.Regular, size, modified)) ->
-      case file.read_prefix(path, limit + 1) {
+      case albedo_file.read_prefix(path, limit + 1) {
         Ok(bytes) -> Ok(#(size, modified, bytes))
         Error(_) -> Error("cannot be read")
       }

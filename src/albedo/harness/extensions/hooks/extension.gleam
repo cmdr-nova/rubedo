@@ -4,10 +4,10 @@
 //// their merged verdict. See robot-docs/hooks.md.
 
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/file
 import albedo/harness/sdk/helper
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/settings
+import albedo_file
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
@@ -157,7 +157,7 @@ fn run(
 /// for the event. Anything else, including a file that does not parse, starts
 /// the helper so it can report the problem.
 pub fn configured(config: String, event: String) -> Bool {
-  case file.read(config) {
+  case albedo_file.read(config) {
     Error(_) -> False
     Ok(bytes) -> {
       let hooks =

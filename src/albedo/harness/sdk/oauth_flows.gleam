@@ -10,7 +10,6 @@
 //// never submitted values. A restart keeps the records but not the flows.
 
 import albedo/harness/sdk/auth_accounts
-import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
@@ -20,6 +19,7 @@ import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -1376,7 +1376,9 @@ fn intent_digest(home: String, intent: String) -> Result(String, Failure) {
   use key <- result.map(case private_file(path) {
     Ok(None) -> {
       let key = crypto.strong_random_bytes(32)
-      case write_private(path, key) == Ok(Nil) && sync_directory(home) {
+      case
+        albedo_file.write_private(path, key) == Ok(Nil) && sync_directory(home)
+      {
         True -> Ok(key)
         False -> Error(storage_unavailable)
       }
@@ -1459,10 +1461,6 @@ fn account_projection(home: String, logins: List(Login)) -> List(Dynamic) {
 
 @external(erlang, "albedo_sdk_http_api", "parse")
 fn strict_json(bytes: BitArray) -> Result(Dynamic, Dynamic)
-
-fn write_private(path: String, bytes: BitArray) -> Result(Nil, Dynamic) {
-  credential_store.write(path, credential_store.to_dynamic(bytes))
-}
 
 @external(erlang, "file", "read_link_info")
 fn read_link_info(path: String) -> Result(Dynamic, Dynamic)

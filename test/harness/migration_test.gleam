@@ -4,10 +4,10 @@
 
 import albedo/daemon/mail
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/file
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_file
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -189,7 +189,7 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
 pub fn a_new_home_records_nothing_and_stays_unwritten_test() -> Nil {
   let path = temporary_database()
   migration.unknown(path, []) |> should.equal(Ok([]))
-  file.is_regular(path) |> should.be_false
+  albedo_file.is_regular(path) |> should.be_false
 }
 
 /// A daemon that stopped or crashed may leave commits in the write-ahead log
@@ -230,7 +230,7 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
 
   // Without its index the log cannot be read unwritten: the check fails
   // rather than miss the record, and creates nothing.
-  file.delete(unindexed <> "-shm")
+  albedo_file.delete(unindexed <> "-shm")
   let before = files(unindexed)
   let assert Error(_) = migration.unknown(unindexed, [])
   files(unindexed) |> should.equal(before)
@@ -252,17 +252,17 @@ pub fn a_failed_backup_leaves_nothing_test() -> Nil {
   let assert Ok(_) = migration.record(db, "already_run")
   let assert Ok(_) = sqlight.close(db)
   let backup = path <> ".backups/albedo-before-breaking-1.sqlite"
-  file.ensure_parent(backup)
+  albedo_file.ensure_parent(backup)
   // VACUUM INTO refuses a destination that is not empty.
   let assert Ok(_) = write(backup <> migration.partial_suffix, <<"in the way">>)
   let assert Error(_) = migration.back_up(path, ["pending"], backup)
-  file.is_regular(backup) |> should.be_false
-  file.is_regular(backup <> migration.partial_suffix) |> should.be_false
+  albedo_file.is_regular(backup) |> should.be_false
+  albedo_file.is_regular(backup <> migration.partial_suffix) |> should.be_false
   migration.unknown(path, []) |> should.equal(Ok(["already_run"]))
 
   // A copy that succeeds is private, and records the pending names.
   let assert Ok(_) = migration.back_up(path, ["pending"], backup)
-  file.is_regular(backup) |> should.be_true
+  albedo_file.is_regular(backup) |> should.be_true
   mode(backup) |> should.equal(0o600)
   mode(path <> ".backups") |> should.equal(0o700)
   migration.unknown(path, []) |> should.equal(Ok(["already_run", "pending"]))
@@ -318,7 +318,7 @@ pub fn the_check_leaves_a_stopped_home_without_sidecars_test() -> Nil {
 /// The database and its sidecars: whether each exists, and its bytes.
 fn files(path: String) -> List(#(String, Bool, BitArray)) {
   list.map(["", "-wal", "-shm"], fn(suffix) {
-    case file.read(path <> suffix) {
+    case albedo_file.read(path <> suffix) {
       Ok(bytes) -> #(suffix, True, bytes)
       Error(Nil) -> #(suffix, False, <<>>)
     }

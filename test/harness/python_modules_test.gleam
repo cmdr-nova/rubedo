@@ -8,8 +8,8 @@ import albedo/harness/extension/selection
 import albedo/harness/extensions
 import albedo/harness/kernel/base
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/file
 import albedo/harness/sdk/priv
+import albedo_file
 import gleam/list
 import gleam/result
 
@@ -30,9 +30,11 @@ pub fn declared_modules_are_shipped_test() -> Nil {
 }
 
 fn shipped(name: String) -> Bool {
-  file.read(priv.path(["python", "albedo_plugins", name <> ".py"]))
+  albedo_file.read(priv.path(["python", "albedo_plugins", name <> ".py"]))
   |> result.lazy_or(fn() {
-    file.read(priv.path(["python", "albedo_plugins", name, "__init__.py"]))
+    albedo_file.read(
+      priv.path(["python", "albedo_plugins", name, "__init__.py"]),
+    )
   })
   |> result.is_ok
 }

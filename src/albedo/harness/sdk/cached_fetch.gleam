@@ -12,6 +12,7 @@
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network_context
+import albedo_file
 import albedo_process/once
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -84,7 +85,7 @@ pub fn commit(
   what: String,
   after: fn(String) -> Nil,
 ) -> Result(Nil, String) {
-  case credential_store.write(cache, dynamic.bit_array(bytes)) {
+  case albedo_file.write_private(cache, bytes) {
     Ok(Nil) -> {
       after(cache)
       Ok(Nil)

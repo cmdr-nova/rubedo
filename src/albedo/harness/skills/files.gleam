@@ -8,10 +8,10 @@
 
 import albedo/harness/file_fingerprint
 import albedo/harness/file_info
-import albedo/harness/sdk/file
 import albedo/harness/skills/frontmatter
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -627,7 +627,7 @@ pub fn activate(
 ) -> Result(#(String, String, String, String), String) {
   albedo_protect.attempt(fn() {
     use #(canonical, _) <- result.try(check_selected(skill))
-    case file.read_prefix(canonical, max_skill_bytes + 1) {
+    case albedo_file.read_prefix(canonical, max_skill_bytes + 1) {
       Ok(instructions) ->
         case bit_array.byte_size(instructions) > max_skill_bytes {
           True -> Error("SKILL.md exceeds 1048576 bytes")
@@ -861,7 +861,7 @@ fn read_page(path: String, offset: Int, limit: Int) -> Result(Page, String) {
     Ok(file_info.Info(kind: file_info.Regular, size:, ..)) if offset > size ->
       Error("offset exceeds resource size")
     Ok(file_info.Info(kind: file_info.Regular, size:, ..)) ->
-      case file.read_range(path, offset, limit) {
+      case albedo_file.read_range(path, offset, limit) {
         Ok(chunk) -> {
           let next = offset + bit_array.byte_size(chunk)
           let #(encoding, content) = case bit_array.to_string(chunk) {

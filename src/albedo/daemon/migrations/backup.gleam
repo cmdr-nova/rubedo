@@ -2,9 +2,9 @@
 //// copies taken before breaking migrations.
 
 import albedo/daemon/disk
-import albedo/harness/sdk/file
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/store
+import albedo_file
 import gleam/list
 import gleam/result
 import gleam/string
@@ -21,22 +21,22 @@ pub fn keep_newest(directory: String, prefix: String, count: Int) -> Nil {
       let ours = list.filter(names, string.starts_with(_, prefix))
       ours
       |> list.filter(string.ends_with(_, migration.partial_suffix))
-      |> list.each(fn(name) { file.delete(directory <> "/" <> name) })
+      |> list.each(fn(name) { albedo_file.delete(directory <> "/" <> name) })
       ours
       |> list.filter(string.ends_with(_, ".sqlite"))
       |> list.sort(string.compare)
       |> list.reverse
       |> list.drop(count)
-      |> list.each(fn(name) { file.delete(directory <> "/" <> name) })
+      |> list.each(fn(name) { albedo_file.delete(directory <> "/" <> name) })
     }
   }
 }
 
 pub fn image_store(ledger: store.Store, backup: String) -> Result(Nil, String) {
-  case file.is_regular(backup) {
+  case albedo_file.is_regular(backup) {
     True -> Ok(Nil)
     False -> {
-      file.ensure_parent(backup)
+      albedo_file.ensure_parent(backup)
       store.query(ledger, fn(db) {
         store.run(db, "VACUUM INTO ?", [sqlight.text(backup)])
       })

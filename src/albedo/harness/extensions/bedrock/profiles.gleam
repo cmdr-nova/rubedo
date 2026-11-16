@@ -7,9 +7,10 @@
 
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/openai_api/types
+import albedo_env/file_status
+import albedo_file
 import albedo_process/memo
 import gleam/bit_array
 import gleam/bool
@@ -183,17 +184,23 @@ pub fn save(home: String, arn: String, model: String) -> Nil {
         |> dict.to_list
         |> json.object
         |> json.to_string
-      let _ = file.home_write(home, "bedrock-inference-profiles.json", entries)
+      let _ =
+        albedo_file.write_private(
+          file_status.join(home, "bedrock-inference-profiles.json"),
+          <<entries:utf8>>,
+        )
       Nil
     }
   }
 }
 
 fn read_saved(home: String) -> Result(dict.Dict(String, Dynamic), Nil) {
-  use content <- result.try(file.home_read_optional(
-    home,
-    "bedrock-inference-profiles.json",
-  ))
+  use content <- result.try(
+    albedo_file.read_optional(file_status.join(
+      home,
+      "bedrock-inference-profiles.json",
+    )),
+  )
   case content {
     None -> Ok(dict.new())
     Some(bytes) ->

@@ -7,11 +7,11 @@
 import albedo/harness/extensions/memory/files
 import albedo/harness/links
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/file
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/transfer
 import albedo_clock
+import albedo_file
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -197,7 +197,7 @@ fn install(
         name -> Error("not a memory file: " <> name)
       })
       use bytes <- result.try(
-        file.read(file.path)
+        albedo_file.read(file.path)
         |> result.replace_error("cannot read staged " <> file.name),
       )
       bit_array.to_string(bytes)
