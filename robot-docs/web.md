@@ -182,6 +182,22 @@ minutes, or 5 minutes once its shell exits. Keep terminal policy in the Gleam
 module and open the port through
 [`port_program`](../src/albedo/daemon/port_program.gleam).
 
+## Moving a session
+
+`/cd` to another host's folder opens the
+[question dialog](../web/src/lib/chat/CdDialog.svelte). Its state lives in
+[`cd.svelte.ts`](../web/src/lib/chat/cd.svelte.ts), which mirrors the
+[terminal's question box](tui.md#moving-a-session). It asks the daemon's
+preflight, then starts and follows the move.
+
+A target that can't take this daemon's data refuses in the preflight or when a
+move reaches staging. `refusal` reads `transfer_target_older`,
+`transfer_extension_unavailable` and `transfer_unsupported` in the terminal's
+words. Only an older target is asked to update albedo. The target's own words,
+which name what it lacks, follow in smaller monospace text for debugging. Other
+refusals show their reason as it came. The rules behind the codes are in
+[moves between versions](workspaces.md#moves-between-versions).
+
 ## Manual web review
 
 Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,
@@ -194,3 +210,4 @@ checks are separate from the automated gate.
 - [Change guidance](contributing.md)
 - [Terminal client](tui.md)
 - [Artifacts](artifacts.md)
+- [Workspaces](workspaces.md)

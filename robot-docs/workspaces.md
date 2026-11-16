@@ -72,14 +72,46 @@ export lists every carried table and every column in the manifest, including
 empty tables. An older target does not know a table or column added since its
 build. It refuses the manifest at staging, in `transfers.known`, when a segment:
 
-- names an extension the target lacks (`transfer_unsupported`)
+- names an extension the target lacks (`transfer_unsupported`), or one built in
+  there that failed to load (`transfer_extension_unavailable`; older targets
+  answer `transfer_unsupported`)
 - names a table that extension does not carry there (`transfer_unsupported`)
 - has a different table version (`transfer_version`)
 - has a column the target's table lacks (`transfer_version`, as
   `owner/table here lacks column`)
 
-The move then fails before anything goes live on the target. The source keeps
-the session, its bindings stay armed, and it still takes input.
+The source keeps the target's detail, which names the first thing it lacks, and
+reports `transfer_version` as `transfer_target_older` (`relays.staged`). It
+keeps `transfer_unsupported`, because a target from before
+`transfer_extension_unavailable` gives it both for an older build and for an
+extension that failed to load. The move then fails before anything goes live on
+the target, and before the target writes a receipt or staging directory. The
+source keeps the session, its bindings stay armed, and it still takes input.
+
+The preflight asks the target before a move starts, through
+`POST /transfers/check`
+([`transfers.check`](../src/albedo/daemon/transfers.gleam)). The source sends
+`transfers.shape`: every table the export would list, with its version and this
+daemon's columns, without rows. The target runs the same `known` checks and
+nothing else. It reads table columns, and writes no receipt or directory, runs
+no expiry, and checks no space. The check knows which extensions are
+quarantined, so the source reads a missing extension or table from it as
+`transfer_target_older` (`relays.checked`), and `transfer_extension_unavailable`
+stays as it is. Either makes the preflight unavailable with that `code` and the
+target's detail. A target from before the route answers 404 or 405. The
+preflight then offers the move, and staging refuses what that target lacks. The
+check sends no files, so an owner that carries files must also carry a table.
+
+Clients read these codes for a person and keep the target's detail as secondary
+text. `transfer_target_older` asks to update albedo on the target.
+`transfer_extension_unavailable` says the extension failed to load there, with
+no update advice. `transfer_unsupported` names both causes. See the
+[terminal client](tui.md#moving-a-session) and the
+[web client](web.md#moving-a-session).
+
+The daemon has no ordered version to compare. `/server` reports a build label
+and digest, which tell two builds apart but not which is older. The schema
+checks are what decide.
 
 Keep older-to-newer moves working:
 
@@ -94,7 +126,12 @@ Keep older-to-newer moves working:
 
 [`move_versions_test.py`](../test/e2e/move_versions_test.py) moves a session
 from a pinned older build to this checkout, and checks that the reverse move is
-refused cleanly. See [mixed-version moves](testing.md#mixed-version-moves).
+refused cleanly. [`move_test.py`](../test/e2e/move_test.py) checks that the
+preflight refuses a target of this build that lacks a column, and writes and
+expires nothing there.
+[`transfer_check_test.gleam`](../test/daemon/transfer_check_test.gleam) covers
+each refusal code, including a quarantined extension. See
+[mixed-version moves](testing.md#mixed-version-moves).
 
 ## Browsing
 
@@ -110,3 +147,5 @@ unavailable host is a distinct failure from a missing local directory.
 - [Worktrees](worktrees.md)
 - [Session attachment](sessions.md)
 - [Test execution](testing.md)
+- [Terminal client](tui.md)
+- [Web client](web.md)

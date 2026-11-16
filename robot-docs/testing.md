@@ -91,9 +91,12 @@ delivered webhook letter, a schedule, and a workspace link.
   turn on the target.
 - A move from this daemon to the reference must be refused cleanly. The scenario
   adds a column to `sessions` first, so the refusal does not depend on how far
-  the pin lags. It checks for `transfer_version` or `transfer_unsupported`, no
-  session on the reference, and a source session that keeps its schedule and
-  takes input.
+  the pin lags. The reference predates `POST /transfers/check`, so the preflight
+  must still offer the move. The move must then fail at staging with
+  `transfer_target_older` and the reference's detail, leaving no receipt or
+  staging directory there. The scenario then checks for no session on the
+  reference, and a source session that keeps its schedule and takes input.
+  `move_test.py` covers the check against a target of this build.
 
 The rules these scenarios check are in
 [moves between versions](workspaces.md#moves-between-versions).

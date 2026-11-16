@@ -60,6 +60,29 @@ composer. The list keeps the highlight visible in short terminals.
 [Models](models.md#reasoning-defaults) owns the saved choice and provider
 resolution contract.
 
+## Moving a session
+
+`/cd` to another host's folder opens the
+[question box](../cli/internal/tui/cd_question.go). It asks the daemon's
+preflight, and [`cd_move.go`](../cli/internal/tui/cd_move.go) starts and follows
+the move when the user chooses yes. An unavailable preflight shows its reason
+under yes and offers only no.
+
+A target that can't take this daemon's data refuses in the preflight or when a
+move reaches staging. `cdRefusal` reads three codes for a person:
+
+- `transfer_target_older`: "The target daemon is older than this one and can't
+  accept this session. Update albedo on _host_."
+- `transfer_extension_unavailable`: an extension this session uses failed to
+  load there. It gives no update advice.
+- `transfer_unsupported`: the target may be older, or one of its extensions
+  failed to load there. An older target can't say which.
+
+The target's own words, which name what it lacks, stay below in faint text for
+debugging. Other refusals show their reason as it came. The shot gallery's `cd`
+screen covers these states. The rules behind the codes are in
+[moves between versions](workspaces.md#moves-between-versions).
+
 ## Screens and tests
 
 Screen-specific models and rendering live beside the application model. For
@@ -78,3 +101,4 @@ when a screen needs a new public operation.
 - [Change guidance](contributing.md)
 - [Web client](web.md)
 - [Session attachment](sessions.md)
+- [Workspaces](workspaces.md)
