@@ -11627,6 +11627,15 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Counter'
             - type: 'null'
+        size:
+          description: >-
+            Set when the token counts are a strategy's size for a request no
+            call has measured yet, such as after a compaction, rather than one
+            call's own report; its parts say how much was measured and how much
+            estimated.
+          anyOf:
+            - $ref: '#/components/schemas/Size'
+            - type: 'null'
         cache_miss_tokens:
           anyOf:
             - $ref: '#/components/schemas/Counter'
@@ -18460,8 +18469,8 @@ components:
             - type: 'null'
         trigger_tokens:
           description: >-
-            The estimated_input_tokens at which the active strategy compacts, as
-            its own trigger decides it; null while it has no threshold.
+            The size.tokens at which the active strategy compacts, as its own
+            trigger decides it; null while it has no threshold.
           anyOf:
             - $ref: '#/components/schemas/Counter'
             - type: 'null'
@@ -18469,9 +18478,12 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Counter'
             - type: 'null'
-        estimated_input_tokens:
+        size:
+          description: >-
+            How big the prepared request is, as its strategy measured it; null
+            while the strategy has no size for it.
           anyOf:
-            - $ref: '#/components/schemas/Counter'
+            - $ref: '#/components/schemas/Size'
             - type: 'null'
         provider_input_tokens:
           anyOf:
@@ -18494,23 +18506,83 @@ components:
             - type: string
               maxLength: 512
             - type: 'null'
-        estimate_method:
-          anyOf:
-            - type: string
-              maxLength: 512
-            - type: 'null'
       required:
         [
           status,
           strategy,
           trigger_tokens,
           input_limit_tokens,
-          estimated_input_tokens,
+          size,
           provider_input_tokens,
           provider_cached_input_tokens,
           before_items,
           after_items,
           source,
-          estimate_method,
         ]
+      additionalProperties: false
+    Size:
+      description: >-
+        How many tokens something takes, as two parts kept apart: what a
+        provider measured, and what was estimated for what no provider number
+        covers. tokens is their sum.
+      type: object
+      properties:
+        tokens:
+          $ref: '#/components/schemas/Counter'
+        measured:
+          anyOf:
+            - $ref: '#/components/schemas/SizeMeasured'
+            - type: 'null'
+        estimated:
+          anyOf:
+            - $ref: '#/components/schemas/SizeEstimated'
+            - type: 'null'
+      required: [tokens, measured, estimated]
+      additionalProperties: false
+    SizeMeasured:
+      description: >-
+        The part of a size a provider gave: counted by its count endpoint for
+        this very request, or taken from the usage it reported for earlier
+        calls.
+      type: object
+      properties:
+        tokens:
+          $ref: '#/components/schemas/Counter'
+        source:
+          type: string
+          enum: [count_endpoint, reported_usage]
+      required: [tokens, source]
+      additionalProperties: false
+    SizeEstimated:
+      description: >-
+        The part of a size albedo estimated from lengths, with the correction it
+        learned from the route's reported usage; null when it had none.
+      type: object
+      properties:
+        tokens:
+          $ref: '#/components/schemas/Counter'
+        correction:
+          anyOf:
+            - $ref: '#/components/schemas/SizeCorrection'
+            - type: 'null'
+      required: [tokens, correction]
+      additionalProperties: false
+    SizeCorrection:
+      description: >-
+        Provider tokens per thousand estimated ones on one route and model.
+        provisional is the largest ratio seen after reports reports, or the
+        prior before any; calibrated is a moving average over the route's
+        reports, whose number is then null.
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [provisional, calibrated]
+        per_mille:
+          $ref: '#/components/schemas/Counter'
+        reports:
+          anyOf:
+            - $ref: '#/components/schemas/Counter'
+            - type: 'null'
+      required: [state, per_mille, reports]
       additionalProperties: false

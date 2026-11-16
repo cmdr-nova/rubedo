@@ -7,6 +7,7 @@ import type { components } from './api.gen';
 export type Usage = components['schemas']['Usage'];
 export type ContextSummary = components['schemas']['ContextSummary'];
 export type HistoryEntry = components['schemas']['HistoryEntry'];
+export type Size = components['schemas']['Size'];
 
 export type EffortTone = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -120,6 +121,40 @@ export function formatCountdown(targetMs: number, now: number): string {
     return m > 0 ? `${hr}h ${m}m` : `${hr}h`;
   }
   return rem > 0 ? `${min}m ${rem}s` : `${min}m`;
+}
+
+/** Provider tokens per thousand estimated ones, as ×1.31. */
+function factor(perMille: number): string {
+  return `×${(perMille / 1000).toFixed(2)}`;
+}
+
+/**
+ * What a size is made of, in the words a person needs to trust it: the part a
+ * provider measured, said as counted or reported, and the part that was only
+ * estimated, with the correction it used. The daemon sends the two parts
+ * apart; this only phrases them.
+ */
+export function sizeParts(size: Size): string[] {
+  const parts: string[] = [];
+  if (size.measured) {
+    parts.push(
+      `${shortCount(size.measured.tokens)} ${
+        size.measured.source === 'count_endpoint'
+          ? 'counted by the provider'
+          : 'from reported usage'
+      }`,
+    );
+  }
+  if (size.estimated) {
+    const correction = size.estimated.correction;
+    const how = !correction
+      ? ''
+      : correction.state === 'calibrated'
+        ? `, corrected ${factor(correction.per_mille)} from reported usage`
+        : `, provisional correction ${factor(correction.per_mille)} after ${correction.reports ?? 0} report${correction.reports === 1 ? '' : 's'}`;
+    parts.push(`${shortCount(size.estimated.tokens)} estimated${how}`);
+  }
+  return parts;
 }
 
 /** The percent of the window the context fills. */

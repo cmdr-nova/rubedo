@@ -96,6 +96,28 @@ func init() {
 				CachedPromptTokens: new(int(24_000)),
 			}, w, h)
 		}},
+		shotState{name: "usage-size-after-compaction", view: func(w, h int) string {
+			// A compaction made no call: the footer shows the strategy's size.
+			return renderUsageChatShot(daemon.Usage{
+				Model:        "claude-haiku-5.5",
+				PromptTokens: new(int(12_400)),
+				TotalTokens:  new(int(12_400)),
+				Size: &daemon.Size{
+					Tokens:    12_400,
+					Measured:  &daemon.MeasuredSize{Tokens: 9_200, Counted: true},
+					Estimated: &daemon.EstimatedSize{Tokens: 3_200, Correction: &daemon.SizeCorrection{PerMille: 1_310, Calibrated: true}},
+				},
+				Spent: &daemon.Cost{Usd: 0.4213, Basis: daemon.BasisCounted},
+			}, w, h)
+		}},
+		shotState{name: "usage-size-counted", view: func(w, h int) string {
+			return renderUsageChatShot(daemon.Usage{
+				Model:        "claude-haiku-5.5",
+				PromptTokens: new(int(12_400)),
+				TotalTokens:  new(int(12_400)),
+				Size:         &daemon.Size{Tokens: 12_400, Measured: &daemon.MeasuredSize{Tokens: 12_400}},
+			}, w, h)
+		}},
 		shotState{name: "usage-cost-after-model-switch", view: func(w, h int) string {
 			// The last call used the old model. The spend belongs to the session,
 			// so it still shows.

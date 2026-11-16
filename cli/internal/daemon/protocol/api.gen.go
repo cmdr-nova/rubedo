@@ -744,16 +744,17 @@ type ContentReference struct {
 type ContextCompaction struct {
 	AfterItems                *Counter `json:"after_items" nullable:"true"`
 	BeforeItems               *Counter `json:"before_items" nullable:"true"`
-	EstimateMethod            *string  `json:"estimate_method" nullable:"true"`
-	EstimatedInputTokens      *Counter `json:"estimated_input_tokens" nullable:"true"`
 	InputLimitTokens          *Counter `json:"input_limit_tokens" nullable:"true"`
 	ProviderCachedInputTokens *Counter `json:"provider_cached_input_tokens" nullable:"true"`
 	ProviderInputTokens       *Counter `json:"provider_input_tokens" nullable:"true"`
-	Source                    *string  `json:"source" nullable:"true"`
-	Status                    string   `json:"status"`
-	Strategy                  *ID      `json:"strategy" nullable:"true"`
 
-	// TriggerTokens The estimated_input_tokens at which the active strategy compacts, as its own trigger decides it; null while it has no threshold.
+	// Size How big the prepared request is, as its strategy measured it; null while the strategy has no size for it.
+	Size     *Size   `json:"size" nullable:"true"`
+	Source   *string `json:"source" nullable:"true"`
+	Status   string  `json:"status"`
+	Strategy *ID     `json:"strategy" nullable:"true"`
+
+	// TriggerTokens The size.tokens at which the active strategy compacts, as its own trigger decides it; null while it has no threshold.
 	TriggerTokens *Counter `json:"trigger_tokens" nullable:"true"`
 }
 
@@ -3852,6 +3853,32 @@ type SideQuestionSessionRequest struct {
 	SourceSessionID ID `json:"source_session_id"`
 }
 
+// Size How many tokens something takes, as two parts kept apart: what a provider measured, and what was estimated for what no provider number covers. tokens is their sum.
+type Size struct {
+	Estimated *SizeEstimated `json:"estimated" nullable:"true"`
+	Measured  *SizeMeasured  `json:"measured" nullable:"true"`
+	Tokens    Counter        `json:"tokens"`
+}
+
+// SizeCorrection Provider tokens per thousand estimated ones on one route and model. provisional is the largest ratio seen after reports reports, or the prior before any; calibrated is a moving average over the route's reports, whose number is then null.
+type SizeCorrection struct {
+	PerMille Counter  `json:"per_mille"`
+	Reports  *Counter `json:"reports" nullable:"true"`
+	State    string   `json:"state"`
+}
+
+// SizeEstimated The part of a size albedo estimated from lengths, with the correction it learned from the route's reported usage; null when it had none.
+type SizeEstimated struct {
+	Correction *SizeCorrection `json:"correction" nullable:"true"`
+	Tokens     Counter         `json:"tokens"`
+}
+
+// SizeMeasured The part of a size a provider gave: counted by its count endpoint for this very request, or taken from the usage it reported for earlier calls.
+type SizeMeasured struct {
+	Source string  `json:"source"`
+	Tokens Counter `json:"tokens"`
+}
+
 // SkillInputRequest defines model for SkillInputRequest.
 type SkillInputRequest struct {
 	Arguments string `json:"arguments"`
@@ -4313,9 +4340,12 @@ type Usage struct {
 	Model               *ID        `json:"model" nullable:"true"`
 	ObservedAt          *Timestamp `json:"observed_at" nullable:"true"`
 	PromptTokens        *Counter   `json:"prompt_tokens" nullable:"true"`
-	Spent               *Cost      `json:"spent,omitempty" nullable:"true"`
-	TokensPerSecond     *float64   `json:"tokens_per_second" nullable:"true"`
-	TotalTokens         *Counter   `json:"total_tokens" nullable:"true"`
+
+	// Size Set when the token counts are a strategy's size for a request no call has measured yet, such as after a compaction, rather than one call's own report; its parts say how much was measured and how much estimated.
+	Size            *Size    `json:"size,omitempty" nullable:"true"`
+	Spent           *Cost    `json:"spent,omitempty" nullable:"true"`
+	TokensPerSecond *float64 `json:"tokens_per_second" nullable:"true"`
+	TotalTokens     *Counter `json:"total_tokens" nullable:"true"`
 }
 
 // UsageDay One day of the client's, with what the provider calls used in it.

@@ -19,6 +19,7 @@ import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/location
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/size
 import albedo/harness/vcs
 import albedo/openai_api/types
 import gleam/json
@@ -453,7 +454,6 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
             None,
             None,
             None,
-            None,
           )),
         ),
         #("sections", json.array([], fn(value) { value })),
@@ -532,10 +532,7 @@ fn compaction(compacted: context_snapshot.Compaction) -> json.Json {
       "input_limit_tokens",
       json.nullable(compacted.input_limit_tokens, json.int),
     ),
-    #(
-      "estimated_input_tokens",
-      json.nullable(compacted.estimated_input_tokens, json.int),
-    ),
+    #("size", json.nullable(compacted.total, size.total_json)),
     #(
       "provider_input_tokens",
       json.nullable(compacted.provider_input_tokens, json.int),
@@ -544,7 +541,6 @@ fn compaction(compacted: context_snapshot.Compaction) -> json.Json {
       "provider_cached_input_tokens",
       json.nullable(compacted.provider_cached_input_tokens, json.int),
     ),
-    #("estimate_method", json.nullable(compacted.estimate_method, json.string)),
     #("before_items", json.nullable(compacted.before_items, json.int)),
     #("after_items", json.nullable(compacted.after_items, json.int)),
   ])

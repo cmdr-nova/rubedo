@@ -59,6 +59,20 @@ func historyPage() daemon.ContextPage {
 	return daemon.ContextPage{Content: content, Pages: 9}
 }
 
+// sizedContext is the inspector with the request's size, as its strategy
+// measured it, shown above the sections.
+func sizedContext(size daemon.Size, provider *int) func(width, height int) string {
+	return func(width, height int) string {
+		snapshot := contextSnapshot()
+		trigger := 150000
+		snapshot.Compaction = daemon.CompactionState{Strategy: "rolling", Status: "not_needed", TriggerTokens: &trigger, Size: &size, ProviderInputTokens: provider}
+		m := NewContextInspectorModel(nil, "s")
+		m.SetSize(width, height)
+		m, _ = m.Update(contextSnapshotLoadedMsg{Gen: m.Generation, Snapshot: snapshot})
+		return m.View()
+	}
+}
+
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
@@ -124,6 +138,26 @@ func init() {
 			m, _ = m.Update(contextPageLoadedMsg{Gen: m.Generation, SectionID: "history", Page: 1, Data: &page})
 			return m.View()
 		}},
+		shotState{"size-counted", sizedContext(daemon.Size{Tokens: 48210, Measured: &daemon.MeasuredSize{Tokens: 48210, Counted: true}}, nil)},
+		shotState{"size-counted-and-estimated", sizedContext(daemon.Size{
+			Tokens:    48410,
+			Measured:  &daemon.MeasuredSize{Tokens: 48210, Counted: true},
+			Estimated: &daemon.EstimatedSize{Tokens: 200, Correction: &daemon.SizeCorrection{PerMille: 1310, Calibrated: true}},
+		}, nil)},
+		shotState{"size-reported-and-estimated", sizedContext(daemon.Size{
+			Tokens:    51240,
+			Measured:  &daemon.MeasuredSize{Tokens: 50000},
+			Estimated: &daemon.EstimatedSize{Tokens: 1240, Correction: &daemon.SizeCorrection{PerMille: 1500, Reports: 1}},
+		}, nil)},
+		shotState{"size-estimated-only", sizedContext(daemon.Size{
+			Tokens:    9800,
+			Estimated: &daemon.EstimatedSize{Tokens: 9800, Correction: &daemon.SizeCorrection{PerMille: 1500}},
+		}, nil)},
+		shotState{"size-with-provider-input", sizedContext(daemon.Size{
+			Tokens:    48410,
+			Measured:  &daemon.MeasuredSize{Tokens: 48210, Counted: true},
+			Estimated: &daemon.EstimatedSize{Tokens: 200, Correction: &daemon.SizeCorrection{PerMille: 1310, Calibrated: true}},
+		}, new(48390))},
 		shotState{"pending", func(width, height int) string {
 			m := NewContextInspectorModel(nil, "s")
 			m.SetSize(width, height)

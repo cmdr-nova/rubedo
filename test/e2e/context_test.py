@@ -115,11 +115,14 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(compaction["provider_input_tokens"], 20)
         self.assertIsNone(compaction["provider_cached_input_tokens"])
         # The first request had no provider numbers yet: all of it estimated.
-        self.assertTrue(
-            compaction["estimate_method"].startswith("no provider numbers; "),
-            compaction["estimate_method"],
+        size = compaction["size"]
+        self.assertIsNone(size["measured"])
+        self.assertGreater(size["estimated"]["tokens"], 0)
+        self.assertEqual(size["tokens"], size["estimated"]["tokens"])
+        self.assertEqual(
+            size["estimated"]["correction"],
+            {"state": "provisional", "per_mille": 1500, "reports": 0},
         )
-        self.assertIn("estimated", compaction["estimate_method"])
         self.assertEqual(compaction["status"], "not_needed")
         self.assertEqual(compaction["input_limit_tokens"], 200000)
         self.assertEqual(compaction["trigger_tokens"], 160000)
@@ -374,7 +377,7 @@ class ContextTest(unittest.TestCase):
         self.turn("without provider usage")
         compaction = self.read(self.route)["compaction"]
         self.assertIsNone(compaction["provider_input_tokens"])
-        self.assertIsNotNone(compaction["estimated_input_tokens"])
+        self.assertIsNotNone(compaction["size"])
         resource = self.read(f"/sessions/{self.session}")["configuration_resource"]
         with self.app.api(
             resource["url"],

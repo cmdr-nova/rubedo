@@ -33,18 +33,19 @@ from the reported usage of the calls that wrote and first sent them
 [`size`](../src/albedo/harness/size.gleam) is the one module that estimates: a
 crude length measure times a correction each response teaches for its route and
 model, priced high until a route has reported three times and held within one to
-four times the crude measure. Each observation's `estimate_method` says how much
-of its size was counted, reported or estimated.
+four times the crude measure. Each observation's `size` says how much of it was
+counted, reported or estimated, with the correction the estimate used (see
+[the context inspector](context.md)).
 
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
-same measure as `estimated_input_tokens`. For `rolling`, `snapcompact` and
-`coding-lcm` it is their share of the window rounded up to a whole token, the
-boundary [`triggered`](../src/albedo/harness/compaction.gleam) compares against;
-for `persistent-agent` it is `foldTokens`, or 85% of a smaller window. The full
-and summary context views both carry it, and it is null until a request has been
-observed. The context meter draws compaction at that point and counts the tokens
-left until it, and draws neither when the strategy reports none. Clients must
-not derive the point from the window themselves.
+same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
+and `coding-lcm` it is their share of the window rounded up to a whole token,
+the boundary [`triggered`](../src/albedo/harness/compaction.gleam) compares
+against; for `persistent-agent` it is `foldTokens`, or 85% of a smaller window.
+The full and summary context views both carry it, and it is null until a request
+has been observed. The context meter draws compaction at that point and counts
+the tokens left until it, and draws neither when the strategy reports none.
+Clients must not derive the point from the window themselves.
 
 `persistent-agent` and `coding-lcm` size their tails, chunk checks, pressure
 relief and merge guards the same way. A request that still overflows comes back

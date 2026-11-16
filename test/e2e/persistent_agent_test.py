@@ -673,7 +673,7 @@ class FoldInsideATurnTests(Scenario):
         sent = [r for r in self.requests() if FORM not in last_user(r)]
         before, after = turn[-1]["input"], sent[len(turn)]["input"]
         self.assertEqual(after[: len(before)], before)
-        self.assertIn("reported usage", measured[-1]["estimate_method"])
+        self.assertEqual(measured[-1]["size"]["measured"]["source"], "reported_usage")
 
 
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
@@ -695,7 +695,7 @@ class ProviderCountTests(Scenario):
         self.assertGreater(self.rows(nodes, self.session)[0][0], 0)
         with self.app.api(f"/sessions/{self.session}/context") as response:
             compaction = json.load(response)["compaction"]
-        self.assertIn("estimated", compaction["estimate_method"])
+        self.assertIsNotNone(compaction["size"]["estimated"])
 
 
 class CodingLcmTests(Scenario):

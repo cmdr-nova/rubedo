@@ -4,6 +4,7 @@
 import albedo/daemon/usage
 import albedo/harness/compaction as context_size
 import albedo/harness/sdk/message_content as events
+import albedo/harness/size
 import albedo/openai_api/request as provider_request
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -76,10 +77,9 @@ pub type Compaction {
     source: Option(String),
     trigger_tokens: Option(Int),
     input_limit_tokens: Option(Int),
-    estimated_input_tokens: Option(Int),
+    total: Option(size.Total),
     provider_input_tokens: Option(Int),
     provider_cached_input_tokens: Option(Int),
-    estimate_method: Option(String),
     before_items: Option(Int),
     after_items: Option(Int),
   )
@@ -152,8 +152,7 @@ fn compaction(
   source: Option(String),
   trigger_tokens: Option(Int),
   input_limit_tokens: Option(Int),
-  estimated_input_tokens: Option(Int),
-  estimate_method: Option(String),
+  total: Option(size.Total),
   before_items: Option(Int),
   after_items: Option(Int),
 ) -> Compaction {
@@ -163,10 +162,9 @@ fn compaction(
     source,
     non_negative(trigger_tokens),
     non_negative(input_limit_tokens),
-    non_negative(estimated_input_tokens),
+    total,
     None,
     None,
-    estimate_method,
     non_negative(before_items),
     non_negative(after_items),
   )
@@ -199,11 +197,11 @@ pub fn with_usage(snapshot: Snapshot, metadata: usage.Metadata) -> Snapshot {
   }
 }
 
-/// The strategy's own token estimate for the prepared request, when it recorded one.
-pub fn estimate(snapshot: Snapshot) -> Option(Int) {
+/// The strategy's size for the prepared request, when it recorded one.
+pub fn request_size(snapshot: Snapshot) -> Option(size.Total) {
   case snapshot {
     Pending(_) -> None
-    Ready(compaction: compaction, ..) -> compaction.estimated_input_tokens
+    Ready(compaction: compaction, ..) -> compaction.total
   }
 }
 
@@ -459,8 +457,7 @@ fn observation_compaction(
   observation: Option(context_size.Observation),
 ) -> Compaction {
   case observation {
-    None ->
-      compaction(None, NotConfigured, None, None, None, None, None, None, None)
+    None -> compaction(None, NotConfigured, None, None, None, None, None, None)
     Some(obs) ->
       compaction(
         Some(obs.strategy),
@@ -472,8 +469,7 @@ fn observation_compaction(
         Some(obs.source),
         obs.trigger_tokens,
         obs.input_limit_tokens,
-        obs.estimated_input_tokens,
-        obs.estimate_method,
+        obs.size,
         obs.before_items,
         obs.after_items,
       )
@@ -586,18 +582,13 @@ fn compaction_json(value: Compaction) -> json.Json {
     list.flatten([
       events.opt("after_items", value.after_items, json.int),
       events.opt("before_items", value.before_items, json.int),
-      events.opt("estimate_method", value.estimate_method, json.string),
       events.opt(
         "provider_cached_input_tokens",
         value.provider_cached_input_tokens,
         json.int,
       ),
       events.opt("provider_input_tokens", value.provider_input_tokens, json.int),
-      events.opt(
-        "estimated_input_tokens",
-        value.estimated_input_tokens,
-        json.int,
-      ),
+      events.opt("size", value.total, size.total_json),
       events.opt("input_limit_tokens", value.input_limit_tokens, json.int),
       events.opt("trigger_tokens", value.trigger_tokens, json.int),
       events.opt("source", value.source, json.string),

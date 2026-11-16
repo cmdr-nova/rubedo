@@ -75,6 +75,7 @@ import albedo/harness/sdk/protect
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
+import albedo/harness/size
 import albedo/harness/ssh
 import albedo/openai_api/types
 import gleam/bit_array
@@ -5346,16 +5347,25 @@ fn finished_turn(
     // usage is stale, and the estimate of the strategy replaces it. The total
     // cost of the session is not a measurement of a call, so it stays.
     turn.Compaction(..), _, Ok(_), Ok(_) -> {
-      case context_snapshot.estimate(state.context) {
-        Some(tokens) -> {
+      case context_snapshot.request_size(state.context) {
+        Some(total) -> {
           let metadata =
             usage.Metadata(
               state.info.model,
               usage.now(),
-              Some(usage.Tokens(tokens, 0, None, None, None, None, None)),
+              Some(usage.Tokens(
+                size.total_tokens(total),
+                0,
+                None,
+                None,
+                None,
+                None,
+                None,
+              )),
               None,
               None,
               None,
+              Some(total),
             )
           session_state.emit(
             session_state.State(..state, latest_usage: Some(metadata)),

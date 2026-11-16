@@ -60,19 +60,18 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
   let assert Ok(fallback) = strategy.project(context, large)
   fallback.due |> should.be_true
   let assert Some(fallback_observation) = fallback.observation
-  let assert Some(method) = fallback_observation.estimate_method
-  string.contains(method, "estimated") |> should.be_true
+  let assert Some(estimate) = fallback_observation.size
+  { estimate.estimated > 0 } |> should.be_true
+  estimate.measured |> should.equal(0)
   // A provider count decides over the estimate either way.
   let assert Ok(quiet) = strategy.project(counted(context, 1), large)
   quiet.due |> should.be_false
   let assert Some(observation) = quiet.observation
-  observation.estimated_input_tokens |> should.equal(Some(1))
-  let assert Some(method) = observation.estimate_method
-  string.contains(method, "counted by the provider") |> should.be_true
+  observation.size |> should.equal(Some(size.Total(1, True, 0, None)))
   let assert Ok(due) = strategy.project(counted(context, 16_000), small)
   due.due |> should.be_true
   let assert Some(high_observation) = due.observation
-  high_observation.estimated_input_tokens |> should.equal(Some(16_000))
+  high_observation.size |> should.equal(Some(size.Total(16_000, True, 0, None)))
   runtime.stop(host)
 }
 

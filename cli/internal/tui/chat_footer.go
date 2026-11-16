@@ -249,6 +249,13 @@ func (m ChatModel) contextStat() (full, short string) {
 		return shortCount(*n)
 	}
 	ratio := DefaultStyles.Muted.Render(count(cachedNow(usage, time.Now())) + "/" + count(usage.PromptTokens))
+	fullRatio, shortRatio := ratio+DefaultStyles.Faint.Render(" cached"), ratio
+	if usage.Size != nil {
+		// No call measured this request, so there is no cache to show: show
+		// what the size is made of instead.
+		sizeFull, sizeShort := sizeStat(*usage.Size)
+		fullRatio, shortRatio = DefaultStyles.Muted.Render(sizeFull), DefaultStyles.Muted.Render(sizeShort)
+	}
 	share := ""
 	if total := contextTokens(usage); total != nil && m.window != nil && m.windowModel != nil && *m.windowModel == usage.Model {
 		pct := int(math.Round(100 * float64(*total) / float64(*m.window)))
@@ -258,7 +265,30 @@ func (m ChatModel) contextStat() (full, short string) {
 		}
 		share = " " + style.Render(fmt.Sprintf("(%d%%)", pct))
 	}
-	return ratio + DefaultStyles.Faint.Render(" cached") + share + charge, ratio + share + charge
+	return fullRatio + share + charge, shortRatio + share + charge
+}
+
+// sizeStat says how big a request is when no call has measured it yet, as
+// after a compaction: "12k (9k counted, 3k estimated)", and "~12k" in the
+// short form when any of it is an estimate.
+func sizeStat(size daemon.Size) (full, short string) {
+	full, short = shortCount(size.Tokens), shortCount(size.Tokens)
+	var parts []string
+	if m := size.Measured; m != nil {
+		source := "reported"
+		if m.Counted {
+			source = "counted"
+		}
+		parts = append(parts, shortCount(m.Tokens)+" "+source)
+	}
+	if e := size.Estimated; e != nil {
+		parts = append(parts, shortCount(e.Tokens)+" estimated")
+		short = "~" + short
+	}
+	if len(parts) > 0 {
+		full += " (" + strings.Join(parts, ", ") + ")"
+	}
+	return full, short
 }
 
 // cachedNow is what a request would read from cache at now: the measured

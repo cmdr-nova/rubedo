@@ -25,6 +25,7 @@
     nextFade,
     share,
     shortCount,
+    sizeParts,
     stale,
     type ContextSummary,
     type HistoryEntry,
@@ -376,6 +377,22 @@
   const percent = $derived(
     tokens !== null && size ? share(tokens, size) : null,
   );
+  // When no call measured the context, as after a compaction, the counts are a
+  // strategy's size and say how much of them is estimated. Otherwise the
+  // summary's size describes the request prepared next.
+  const sizeNote = $derived.by(() => {
+    const own = usage && !unknown ? (usage.size ?? null) : null;
+    const prepared =
+      summary?.state === 'ready' ? (summary.compaction.size ?? null) : null;
+    const size = own ?? prepared;
+    if (!size) return null;
+    return {
+      label: own ? 'sized' : 'prepared',
+      tokens: size.tokens,
+      parts: sizeParts(size),
+      estimated: size.estimated !== null,
+    };
+  });
   const cached = $derived(usage && !unknown ? cachedNow(usage, now) : null);
   const warm = $derived(usage && !unknown ? isCacheWarm(usage, now) : false);
   const expiryAt = $derived(usage && !unknown ? cacheExpiryAt(usage) : null);
@@ -624,7 +641,9 @@
     {@const windowShare = Math.min(1, tokens / size)}
     <div class="m2-head">
       <span class="fill"
-        ><strong>{shortCount(tokens)}</strong> / {shortCount(size)} ({percent}%)</span
+        ><strong>{usage?.size?.estimated ? '~' : ''}{shortCount(tokens)}</strong
+        >
+        / {shortCount(size)} ({percent}%)</span
       >
       <span class="stats">
         {#if charge}
@@ -704,6 +723,17 @@
     <span class="context-line">{contextLine}</span>
   {:else}
     <span class="context-line muted">no context usage yet</span>
+  {/if}
+  {#if sizeNote && sizeNote.parts.length}
+    <div
+      class="size-note"
+      class:estimated={sizeNote.estimated}
+      title="how this size was taken: what a provider measured, and what was only estimated"
+    >
+      <span class="size-lbl">{sizeNote.label}</span>
+      {#if sizeNote.parts.length > 1}{shortCount(sizeNote.tokens)}:
+      {/if}{sizeNote.parts.join(' + ')}
+    </div>
   {/if}
   <div class="v-ticket">
     <div class="v-ticket-left">
@@ -1042,6 +1072,21 @@
   .ttl-badge.warm {
     color: var(--you);
     background: color-mix(in oklab, var(--you) 15%, var(--well));
+  }
+  .size-note {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: calc(10px * var(--ui-scale));
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .size-note.estimated {
+    color: var(--faint);
+  }
+  .size-lbl {
+    color: var(--faint);
+    margin-right: 2px;
   }
   .m2-bar-wrap {
     position: relative;

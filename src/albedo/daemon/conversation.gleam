@@ -3171,7 +3171,15 @@ fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {
     None, None, None, None -> decode.success(None)
     Some(model), Some(recorded_at), None, None ->
       decode.success(
-        Some(usage.Metadata(model, recorded_at, None, cache, None, cache_loss)),
+        Some(usage.Metadata(
+          model,
+          recorded_at,
+          None,
+          cache,
+          None,
+          cache_loss,
+          None,
+        )),
       )
     Some(model), Some(recorded_at), Some(prompt), Some(completion) ->
       decode.success(
@@ -3190,6 +3198,7 @@ fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {
           cache,
           None,
           cache_loss,
+          None,
         )),
       )
     _, _, _, _ -> decode.failure(None, "consistent saved usage metadata")
@@ -3256,7 +3265,7 @@ fn record_usage_in(
   id: String,
   metadata: usage.Metadata,
 ) -> Result(Nil, String) {
-  let usage.Metadata(model, recorded_at, tokens, cache, _, cache_loss) =
+  let usage.Metadata(model, recorded_at, tokens, cache, _, cache_loss, _) =
     metadata
   let #(missed, drifted) = usage.loss_tokens(cache_loss)
   let #(prompt, completion, cached, creation, write_5m, write_1h, reasoning) = case

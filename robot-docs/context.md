@@ -24,6 +24,13 @@ can update the snapshot.
 prepared request, and [`session.gleam`](../src/albedo/daemon/session.gleam)
 reads and can rebuild the snapshot.
 
+The compaction information carries the request's `size`, a
+[`size.Total`](../src/albedo/harness/size.gleam) the strategy reported, as an
+object: `tokens`, the `measured` part with its source (`count_endpoint` or
+`reported_usage`), and the `estimated` part with its correction. It is null
+while the strategy has none. Clients show each part for what it is and label the
+estimate; they do not recover how a number was taken from text.
+
 ## Local API
 
 The session request handler in

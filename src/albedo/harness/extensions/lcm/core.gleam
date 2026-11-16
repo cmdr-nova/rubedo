@@ -241,11 +241,10 @@ pub fn project(
         "unknown",
         measure <> "; no configured or catalogued context window",
         None,
-        measured,
+        total,
         option.unwrap(config.trigger_percent, small_window_trigger),
         history,
         False,
-        measure,
         folds,
       ))
     Some(compaction.Capacity(tokens: capacity, source: capacity_source)) -> {
@@ -278,11 +277,10 @@ pub fn project(
           False -> measure <> "; window from " <> capacity_source
         },
         Some(capacity),
-        measured,
+        total,
         trigger,
         history,
         over && helps,
-        measure,
         folds,
       ))
     }
@@ -758,11 +756,10 @@ fn view(
   status: String,
   source: String,
   capacity: Option(Int),
-  estimated: Int,
+  total: size.Total,
   trigger_percent: Int,
   original: List(types.Input),
   due: Bool,
-  method: String,
   folds: Int,
 ) -> compaction.View {
   let observation =
@@ -780,8 +777,7 @@ fn view(
         trigger_percent,
       )),
       input_limit_tokens: capacity,
-      estimated_input_tokens: Some(estimated),
-      estimate_method: Some(method),
+      size: Some(total),
       before_items: Some(list.length(original)),
       after_items: Some(list.length(inputs)),
     )

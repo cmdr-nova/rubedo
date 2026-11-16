@@ -110,7 +110,7 @@ pub fn a_sessions_spend_counts_every_call_and_survives_a_reload_test() -> Nil {
   // A reload clears the measurement of the last call, because the prompt that
   // it describes changed. The total stays, so a client that reconnects still
   // shows the cost of the session without a call to ask.
-  let metadata = usage.Metadata("opus", 1, None, None, None, None)
+  let metadata = usage.Metadata("opus", 1, None, None, None, None, None)
   let assert Ok(_) = conversation.record_usage(ledger, "s", metadata)
   conversation.load_usage(ledger, "s") |> should.equal(Ok(Some(metadata)))
   let assert Ok(_) = conversation.clear_usage(ledger, "s")

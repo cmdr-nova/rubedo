@@ -2,6 +2,7 @@
 //// serializes each envelope once; workers never construct public JSON events.
 
 import albedo/harness/runtime/state as runtime_state
+import albedo/harness/size
 import albedo/text_scalars
 
 import albedo/daemon/http_history
@@ -721,6 +722,13 @@ pub fn usage(
     #(
       "tokens_per_second",
       json.nullable(option.then(metadata, usage.tokens_per_second), json.float),
+    ),
+    #(
+      "size",
+      json.nullable(
+        option.then(metadata, fn(value) { value.size }),
+        size.total_json,
+      ),
     ),
     #("cache_miss_tokens", json.nullable(missed, json.int)),
     #("cache_drift_tokens", json.nullable(drifted, json.int)),

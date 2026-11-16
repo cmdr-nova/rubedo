@@ -598,12 +598,13 @@ pub type Observation {
     status: String,
     source: String,
     history_source: String,
-    /// The `estimated_input_tokens` at which the strategy compacts, as its
-    /// own trigger decides it; None while it has no threshold.
+    /// The size at which the strategy compacts, as its own trigger decides
+    /// it; None while it has no threshold.
     trigger_tokens: Option(Int),
     input_limit_tokens: Option(Int),
-    estimated_input_tokens: Option(Int),
-    estimate_method: Option(String),
+    /// How big the prepared request is, split into what a provider measured
+    /// and what was estimated; None when the strategy has no size for it.
+    size: Option(size.Total),
     before_items: Option(Int),
     after_items: Option(Int),
   )
@@ -892,7 +893,7 @@ pub fn chunk_sized(
 }
 
 /// The observation every strategy reports, its size `total` as `sizing`
-/// measured the request, labelled by how much of it providers measured.
+/// measured the request.
 pub fn sized_observation(
   strategy: String,
   status: String,
@@ -911,8 +912,7 @@ pub fn sized_observation(
     history_source:,
     trigger_tokens: option.map(capacity, trigger_tokens(_, trigger_percent)),
     input_limit_tokens: capacity,
-    estimated_input_tokens: Some(size.total_tokens(total)),
-    estimate_method: Some(size.describe_total(total)),
+    size: Some(total),
     before_items: Some(before),
     after_items: Some(after),
   )

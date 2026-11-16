@@ -114,9 +114,10 @@ class CompactionProviderUsageTest(unittest.TestCase):
             self.assertEqual(bool(summaries), expect_compaction)
             if not expect_compaction:
                 self.assertTrue(observations)
-                self.assertGreater(observations[-1]["estimated_input_tokens"], 12)
-                self.assertLess(observations[-1]["estimated_input_tokens"], 1000)
-                self.assertIn("reported usage", observations[-1]["estimate_method"])
+                size = observations[-1]["size"]
+                self.assertGreater(size["tokens"], 12)
+                self.assertLess(size["tokens"], 1000)
+                self.assertEqual(size["measured"]["source"], "reported_usage")
                 request = provider.requests[-1]["request"]
                 replay = [
                     item for item in request["input"] if item.get("type") == "reasoning"
@@ -280,7 +281,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             self.assertTrue(provider.counts)
             with app.api(f"/sessions/{session}/context") as response:
                 compaction = json.load(response)["compaction"]
-            self.assertIn("counted by the provider", compaction["estimate_method"])
+            self.assertEqual(compaction["size"]["measured"]["source"], "count_endpoint")
             # The provider now counts the request near the window: it compacts
             # though its reported usage says the request is small.
             counted["tokens"] = 48000
@@ -308,13 +309,23 @@ class CompactionProviderUsageTest(unittest.TestCase):
             with app.api(f"/sessions/{session}/compaction", {}) as response:
                 self.assertEqual(json.load(response)["state"], "compacted")
             app.idle(session)
+            # Compaction made no call: the footer's counts are the strategy's
+            # size, and say so, not a call's own report.
+            with app.api(f"/sessions/{session}") as response:
+                footer = json.load(response)["usage"]
+            self.assertIsNotNone(footer["size"])
+            self.assertEqual(footer["size"]["tokens"], footer["prompt_tokens"])
             inspect = True
             app.prompt(session, "after compaction").close()
             app.idle(session)
-            self.assertIn("estimated", observations[-1]["estimate_method"])
+            self.assertIsNotNone(observations[-1]["size"]["estimated"])
             app.prompt(session, "same projection again").close()
             app.idle(session)
-            self.assertIn("reported usage", observations[-1]["estimate_method"])
+            # The same projection is still all estimate, now corrected by what
+            # the route reported.
+            size = observations[-1]["size"]
+            self.assertIsNone(size["measured"])
+            self.assertEqual(size["estimated"]["correction"]["state"], "calibrated")
             route = f"/sessions/{session}?view=configuration"
             with app.api(route) as response:
                 etag = response.headers["ETag"]
@@ -326,7 +337,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             ).close()
             app.prompt(session, "after model change").close()
             app.idle(session)
-            self.assertIn("estimated", observations[-1]["estimate_method"])
+            self.assertIsNotNone(observations[-1]["size"]["estimated"])
 
 
 class RowLinksTest(unittest.TestCase):

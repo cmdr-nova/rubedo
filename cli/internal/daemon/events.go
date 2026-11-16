@@ -202,6 +202,10 @@ type Usage struct {
 	// CacheFade is how CachedPromptTokens fades once the session goes quiet,
 	// in time order.
 	CacheFade []CacheStep `json:"cacheFade,omitempty"`
+	// Size is set when the token counts are a strategy's size for a request no
+	// call has measured yet, as after a compaction, and not one call's own
+	// report. It says how much of them was measured and how much estimated.
+	Size *Size `json:"size,omitempty"`
 }
 
 // CacheStep says that from At (unix ms) on, a request would read Cached
@@ -404,6 +408,13 @@ func usageValue(wire protocol.Usage) *Usage {
 	usage := &Usage{Model: value(wire.Model), PromptTokens: intPointer(wire.PromptTokens), CachedPromptTokens: intPointer(wire.CachedPromptTokens), CacheWriteTokens: intPointer(wire.CacheWriteTokens), CompletionTokens: intPointer(wire.CompletionTokens), TotalTokens: intPointer(wire.TotalTokens), ElapsedMs: wire.ElapsedMs, TokensPerSecond: wire.TokensPerSecond, CacheMissTokens: intPointer(wire.CacheMissTokens), CacheDriftTokens: intPointer(wire.CacheDriftTokens), Spent: costValue(wire.Spent)}
 	if wire.ObservedAt != nil {
 		usage.RecordedAt = timestampMilliseconds(*wire.ObservedAt)
+	}
+	if wire.Size != nil {
+		// A size this client cannot read leaves the counts as plain numbers,
+		// as before the daemon reported one, rather than losing the event.
+		if size, err := sizeOf(*wire.Size); err == nil {
+			usage.Size = &size
+		}
 	}
 	for _, step := range wire.CacheFade {
 		if at := timestampMilliseconds(step.At); at != nil {

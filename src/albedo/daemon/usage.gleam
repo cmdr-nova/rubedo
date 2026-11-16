@@ -1,6 +1,7 @@
 import albedo/clock
 import albedo/daemon/requests
 import albedo/harness/cache_fade
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -14,7 +15,9 @@ import gleam/option.{type Option, None, Some}
 /// call did; a re-emitted record keeps its call's span. `cache_loss` is how many
 /// tokens the call read uncached that the previous call had left cached, and
 /// whether the provider dropped them or albedo's own prefix changed, when that
-/// is more than the provider's own rounding explains.
+/// is more than the provider's own rounding explains. `size` is set when the
+/// tokens are a strategy's size for a request no call has measured, such as
+/// after a compaction, rather than a call's own report.
 pub type Metadata {
   Metadata(
     model: String,
@@ -23,6 +26,7 @@ pub type Metadata {
     cache: Option(cache_fade.Fade),
     elapsed_ms: Option(Int),
     cache_loss: Option(requests.Loss),
+    size: Option(size.Total),
   )
 }
 
@@ -67,7 +71,7 @@ pub fn from_completion(
       ))
     None -> None
   }
-  Metadata(model, recorded_at, tokens, cache, elapsed_ms, cache_loss)
+  Metadata(model, recorded_at, tokens, cache, elapsed_ms, cache_loss, None)
 }
 
 /// A cache loss's tokens by cause: what the provider dropped, and what

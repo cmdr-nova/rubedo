@@ -3786,6 +3786,8 @@ export interface components {
             tokens_per_second: number | null;
             context_window_tokens: components["schemas"]["Counter"] | null;
             cache_ttl_seconds: components["schemas"]["Counter"] | null;
+            /** @description Set when the token counts are a strategy's size for a request no call has measured yet, such as after a compaction, rather than one call's own report; its parts say how much was measured and how much estimated. */
+            size?: components["schemas"]["Size"] | null;
             cache_miss_tokens?: components["schemas"]["Counter"] | null;
             cache_drift_tokens?: components["schemas"]["Counter"] | null;
             spent?: components["schemas"]["Cost"] | null;
@@ -6518,16 +6520,40 @@ export interface components {
             /** @enum {string} */
             status: "not_configured" | "not_needed" | "compacted" | "unknown";
             strategy: components["schemas"]["ID"] | null;
-            /** @description The estimated_input_tokens at which the active strategy compacts, as its own trigger decides it; null while it has no threshold. */
+            /** @description The size.tokens at which the active strategy compacts, as its own trigger decides it; null while it has no threshold. */
             trigger_tokens: components["schemas"]["Counter"] | null;
             input_limit_tokens: components["schemas"]["Counter"] | null;
-            estimated_input_tokens: components["schemas"]["Counter"] | null;
+            /** @description How big the prepared request is, as its strategy measured it; null while the strategy has no size for it. */
+            size: components["schemas"]["Size"] | null;
             provider_input_tokens: components["schemas"]["Counter"] | null;
             provider_cached_input_tokens: components["schemas"]["Counter"] | null;
             before_items: components["schemas"]["Counter"] | null;
             after_items: components["schemas"]["Counter"] | null;
             source: string | null;
-            estimate_method: string | null;
+        };
+        /** @description How many tokens something takes, as two parts kept apart: what a provider measured, and what was estimated for what no provider number covers. tokens is their sum. */
+        Size: {
+            tokens: components["schemas"]["Counter"];
+            measured: components["schemas"]["SizeMeasured"] | null;
+            estimated: components["schemas"]["SizeEstimated"] | null;
+        };
+        /** @description The part of a size a provider gave: counted by its count endpoint for this very request, or taken from the usage it reported for earlier calls. */
+        SizeMeasured: {
+            tokens: components["schemas"]["Counter"];
+            /** @enum {string} */
+            source: "count_endpoint" | "reported_usage";
+        };
+        /** @description The part of a size albedo estimated from lengths, with the correction it learned from the route's reported usage; null when it had none. */
+        SizeEstimated: {
+            tokens: components["schemas"]["Counter"];
+            correction: components["schemas"]["SizeCorrection"] | null;
+        };
+        /** @description Provider tokens per thousand estimated ones on one route and model. provisional is the largest ratio seen after reports reports, or the prior before any; calibrated is a moving average over the route's reports, whose number is then null. */
+        SizeCorrection: {
+            /** @enum {string} */
+            state: "provisional" | "calibrated";
+            per_mille: components["schemas"]["Counter"];
+            reports: components["schemas"]["Counter"] | null;
         };
     };
     responses: {

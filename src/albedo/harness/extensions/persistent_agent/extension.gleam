@@ -292,8 +292,7 @@ fn project(
       input_limit_tokens: option.map(context.capacity, fn(capacity) {
         capacity.tokens
       }),
-      estimated_input_tokens: Some(measured),
-      estimate_method: Some(measure),
+      size: Some(total),
       before_items: Some(list.length(history)),
       after_items: Some(list.length(inputs)),
     )),
