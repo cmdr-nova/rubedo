@@ -195,6 +195,7 @@ class SocketLinkTest(unittest.TestCase):
                     "id": "missing-job",
                     "ok": False,
                     "error": "job not found",
+                    "code": "not_found",
                 }
             ],
         )
