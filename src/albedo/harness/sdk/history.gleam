@@ -118,23 +118,38 @@ pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
 
 /// Sessions in workspace activity order, with the family display name ("" for
 /// a root). An empty workspace includes all sessions; importing sessions are
-/// excluded.
+/// excluded. Optional filters retain open (including idle) sessions and roots
+/// without family membership, before a caller searches or paginates.
 pub fn sessions(
   ledger: storage.Storage,
   workspace: String,
+  open_only: Bool,
+  top_level_only: Bool,
 ) -> Result(List(#(Info, String)), String) {
   use _ <- result.try(storage.permit(
     ledger,
     "albedo/harness/sdk/history",
     "sessions",
   ))
+  // A family row owns child closure; roots fall back to peer closure.
   storage.read(
     ledger,
     "SELECT "
       <> info_columns
       <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!="
       <> session_info.stage_sql(session_info.Importing)
-      <> " AND (?='' OR cwd=?) ORDER BY activity_seq DESC,rowid DESC",
+      <> " AND (?='' OR cwd=?)"
+      <> case open_only {
+      True ->
+        " AND COALESCE((SELECT closed_at IS NULL FROM session_family WHERE session=sessions.id),peer_closed_at IS NULL)"
+      False -> ""
+    }
+      <> case top_level_only {
+      True ->
+        " AND NOT EXISTS (SELECT 1 FROM session_family WHERE session=sessions.id)"
+      False -> ""
+    }
+      <> " ORDER BY activity_seq DESC,rowid DESC",
     [sqlight.text(workspace), sqlight.text(workspace)],
     {
       use info <- decode.then(info_decoder())

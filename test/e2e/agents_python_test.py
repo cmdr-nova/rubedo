@@ -3,6 +3,8 @@ agents.get, reading messages across sessions, and listing and searching them."""
 
 import json
 import re
+import sqlite3
+import uuid
 import time
 import unittest
 
@@ -118,6 +120,137 @@ def wait_for(predicate, timeout=60):
 
 
 class AgentsPythonTests(unittest.TestCase):
+    @exclusive
+    def test_session_filters_page_eligible_idle_roots_before_limit_and_offset(self):
+        # Seed only this harness-owned daemon while stopped. More than 200 of
+        # each excluded kind precede the idle roots, so filtering a raw page
+        # (or limiting discovery to running agents) cannot pass this scenario.
+        script_source = []
+
+        def script(request):
+            if request["messages"][-1].get("role") == "user":
+                return python(script_source[0])
+            return text("checked")
+
+        provider = Provider(script)
+        try:
+            with Albedo(provider) as app:
+                seed = app.session(name="needle seed")
+                (app.workspace / "reader").mkdir()
+                caller = app.session(workspace=app.workspace / "reader")
+                ids = {
+                    name: str(uuid.uuid4())
+                    for name in (
+                        "first",
+                        "second",
+                        "third",
+                        "elsewhere",
+                        "closed_child",
+                    )
+                }
+                closed = [str(uuid.uuid4()) for _ in range(205)]
+                children = [str(uuid.uuid4()) for _ in range(205)]
+
+                def fill(app):
+                    with sqlite3.connect(app.home / "albedo.sqlite") as db:
+                        columns = [
+                            row[1] for row in db.execute("PRAGMA table_info(sessions)")
+                        ]
+                        template = db.execute(
+                            "SELECT * FROM sessions WHERE id=?", (seed,)
+                        ).fetchone()
+
+                        def insert(session, activity, *, closed=False, elsewhere=False):
+                            row = dict(zip(columns, template))
+                            row.update(
+                                id=session,
+                                name="needle " + session,
+                                activity_seq=activity,
+                                stage="idle",
+                                peer_closed_at=1 if closed else None,
+                            )
+                            if elsewhere:
+                                row["cwd"] = str(app.workspace / "elsewhere")
+                            db.execute(
+                                f"INSERT INTO sessions({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
+                                list(row.values()),
+                            )
+
+                        for i, session in enumerate(closed):
+                            insert(session, 3000 + i, closed=True)
+                        for i, session in enumerate(children):
+                            insert(session, 2000 + i)
+                            db.execute(
+                                "INSERT INTO session_family(session,parent,name,depth,created_at) VALUES(?,?,?,?,?)",
+                                (session, seed, "child" + str(i), 1, i),
+                            )
+                        insert(ids["closed_child"], 4000)
+                        db.execute(
+                            "INSERT INTO session_family(session,parent,name,depth,created_at,closed_at) VALUES(?,?,?,?,?,?)",
+                            (ids["closed_child"], seed, "closed-child", 1, 1, 1),
+                        )
+                        # Equal activity exercises the existing rowid tie-break.
+                        for key in ("third", "second", "first"):
+                            insert(ids[key], 1000)
+                        insert(ids["elsewhere"], 5000, elsewhere=True)
+                        db.execute(
+                            "UPDATE sessions SET activity_seq=0 WHERE id=?", (seed,)
+                        )
+
+                app.restart(prepare=fill)
+                expected = [ids[key] for key in ("first", "second", "third")]
+                script_source.append(
+                    "import json\n"
+                    "from albedo_plugins import agents as agent_plugin\n"
+                    f"cwd = {str(app.workspace)!r}\n"
+                    f"expected = {expected!r}\n"
+                    "async def page(**flags):\n"
+                    "    return await agents.sessions('NEEDLE', cwd=cwd, **flags)\n"
+                    "default = await page(limit=3)\n"
+                    "legacy = await agent_plugin.host('agents.sessions', {'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0})\n"
+                    "assert [s['id'] for s in legacy] == [s.id for s in default]\n"
+                    "explicit = await page(limit=3, open_only=False, top_level_only=False)\n"
+                    "assert [s.id for s in default] == [s.id for s in explicit]\n"
+                    f"assert default[0].id == {ids['closed_child']!r}\n"
+                    "assert default[0].closed and default[0].parent is not None\n"
+                    "opened = await page(limit=2, open_only=True)\n"
+                    f"assert [s.id for s in opened] == {list(reversed(children))[:2]!r}\n"
+                    "assert all(not s.closed and not s.running and s.parent is not None for s in opened)\n"
+                    "roots = await page(limit=2, top_level_only=True)\n"
+                    f"assert [s.id for s in roots] == {list(reversed(closed))[:2]!r}\n"
+                    "assert all(s.closed and s.parent is None for s in roots)\n"
+                    "both = await page(limit=2, open_only=True, top_level_only=True)\n"
+                    "assert [s.id for s in both] == expected[:2]\n"
+                    "assert all(not s.closed and not s.running and s.parent is None for s in both)\n"
+                    "later = await page(limit=2, offset=1, open_only=True, top_level_only=True)\n"
+                    "assert [s.id for s in later] == expected[1:]\n"
+                    "assert not await page(offset=4, open_only=True, top_level_only=True)\n"
+                    "unqueried = await agents.sessions(cwd=cwd, limit=3, open_only=True, top_level_only=True)\n"
+                    "assert [s.id for s in unqueried] == expected\n"
+                    "everywhere = await agents.sessions('NEEDLE', limit=1, open_only=True, top_level_only=True)\n"
+                    f"assert everywhere[0].id == {ids['elsewhere']!r}\n"
+                    "assert not await agents.sessions('absent-query', cwd=cwd, open_only=True, top_level_only=True)\n"
+                    "print('FILTER_PROOF', json.dumps({'excluded_closed_roots':205, 'excluded_open_children':205, 'eligible_idle_roots':[s.id for s in both], 'offset_one':[s.id for s in later], 'default_closed_child':default[0].id}))\n"
+                )
+                app.prompt(caller, "check session filters").close()
+                app.idle(caller)
+                delivered = "\n".join(
+                    str(message.get("content", ""))
+                    for item in provider.requests
+                    for message in item["request"]["messages"]
+                    if message.get("role") == "tool"
+                )
+                self.assertIn("FILTER_PROOF", delivered, delivered)
+                print(
+                    next(
+                        line
+                        for line in delivered.splitlines()
+                        if line.startswith("FILTER_PROOF")
+                    )
+                )
+        finally:
+            provider.close()
+
     def test_python_spawn_identity_refusals_and_explicit_answer(self):
         def script(request):
             last = request["messages"][-1]

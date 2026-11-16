@@ -202,7 +202,16 @@ pub fn session_search_stops_once_the_page_is_full_test() -> Nil {
     )
   let found = fn(offset) {
     measure(store.owner(ledger), fn() {
-      sessions.find(storage.host(ledger), "caller", "NEEDLE", "", offset, 1)
+      sessions.find(
+        storage.host(ledger),
+        "caller",
+        "NEEDLE",
+        "",
+        False,
+        False,
+        offset,
+        1,
+      )
     })
   }
   let #(result, counts) = found(0)
@@ -230,7 +239,16 @@ pub fn an_indexed_search_reads_only_sessions_that_may_match_test() -> Nil {
   insert(ledger, "other", 2201, "pushed to git.klbr.net")
   let found = fn() {
     measure(store.owner(ledger), fn() {
-      sessions.find(storage.host(ledger), "caller", "git.klbr.net", "", 0, 5)
+      sessions.find(
+        storage.host(ledger),
+        "caller",
+        "git.klbr.net",
+        "",
+        False,
+        False,
+        0,
+        5,
+      )
     })
   }
   // Unindexed rows are read as before: both sessions, the busy one in two

@@ -532,15 +532,16 @@ pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_the
     )
   let sessions = "fixture does not declare sessions"
   let control = "fixture does not declare session_control"
-  history.sessions(silent, "") |> should.equal(Error(sessions))
+  history.sessions(silent, "", False, False) |> should.equal(Error(sessions))
   family.children(silent, "s") |> should.equal(Error(sessions))
   family.set_role(silent, "s", "lead") |> should.equal(Error(control))
   family.set_verifier(silent, "s", "true") |> should.equal(Error(control))
-  history.sessions(declaring, "") |> should.equal(Ok([]))
+  history.sessions(declaring, "", False, False) |> should.equal(Ok([]))
   family.children(declaring, "s") |> should.equal(Ok([]))
   family.set_role(declaring, "s", "lead") |> should.equal(Ok(Nil))
   family.set_verifier(declaring, "s", "true") |> should.equal(Ok(Nil))
-  history.sessions(storage.host(ledger), "") |> should.equal(Ok([]))
+  history.sessions(storage.host(ledger), "", False, False)
+  |> should.equal(Ok([]))
   store.close(ledger)
 }
 
@@ -1308,7 +1309,7 @@ pub fn searching_every_session_needs_sessions_and_history_test() -> Nil {
   let assert Ok(_) = family.initialise(storage.host(ledger))
   let assert Ok(_) = transcript_text.install(ledger)
   let find = fn(handle) {
-    agent_sessions.find(handle, "own", "needle", "", 0, 100)
+    agent_sessions.find(handle, "own", "needle", "", False, False, 0, 100)
     |> result.map(
       list.map(_, fn(found: agent_sessions.Found) { found.info.id }),
     )

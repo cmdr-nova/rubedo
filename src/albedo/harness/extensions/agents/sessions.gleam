@@ -30,6 +30,8 @@ const hits_per_session = 3
 /// `query` keeps those whose title, given name, or family name contains it
 /// case-insensitively, and those whose messages do; sessions are searched in
 /// order until the page is full, skipping those the text index rules out.
+/// Open-only and top-level-only predicates narrow storage rows before search
+/// and pagination; neither flag changes the default history view.
 /// The caller's own messages are not searched: they would always hold the
 /// query.
 pub fn find(
@@ -37,10 +39,17 @@ pub fn find(
   caller: String,
   query: String,
   cwd: String,
+  open_only: Bool,
+  top_level_only: Bool,
   offset: Int,
   limit: Int,
 ) -> Result(List(Found), String) {
-  use listed <- result.try(conversation.sessions(db, cwd))
+  use listed <- result.try(conversation.sessions(
+    db,
+    cwd,
+    open_only,
+    top_level_only,
+  ))
   case string.trim(query) {
     "" ->
       listed
