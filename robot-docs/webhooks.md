@@ -38,6 +38,16 @@ payload for the session. The
 delivery ID for an accepted request and reports invalid signatures as an error.
 Delivery can fail, including when the inbox is full.
 
+A delivery's letter holds its state: whether it was delivered, how often the
+inbox tried, and why it waits. The ledger reads it through
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) for the rows a page shows. A
+page of pending receipts reads the session's undelivered letters
+(`mail.undelivered_in`) and keeps this hook's, so it does not read the hook's
+delivered history. Deliveries stored before the inbox existed get their letter
+at startup. Each delivery carries `lettered` once the inbox holds its letter or
+it was delivered before: `accept` sets it with the letter, and startup checks
+older rows a page at a time, once.
+
 A delivery to a hook whose session moved to another daemon is refused with
 status 410. The service tells the session once through
 `extension.Daemon.tell_refused` and answers the sender with

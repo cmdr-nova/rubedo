@@ -77,9 +77,10 @@ extension.
 
 A producer that shows where its posts stand reads them through
 [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam), not through SQL on `mail`:
-`statuses_in` reads letters by ID, which is a `Once` key, and `queued_in` reads
-the letters still waiting for some sessions. Both run on the caller's connection
-and need the `Inbox` capability. Webhooks reads its deliveries' letters this way
+`statuses_in` reads letters by ID, which is a `Once` key, `queued_in` reads the
+letters still waiting for some sessions, and `undelivered_in` pages a session's
+letters that were never delivered. All run on the caller's connection and need
+the `Inbox` capability. Webhooks reads its deliveries' letters this way
 ([extension storage](extensions.md#extension-storage)).
 
 Letters between agents go through `host.Context.send_mail`, which

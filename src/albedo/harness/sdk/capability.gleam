@@ -138,6 +138,7 @@ pub const functions = [
   #("albedo/harness/sdk/mail", "requested", Sessions),
   #("albedo/harness/sdk/mail", "statuses_in", Inbox),
   #("albedo/harness/sdk/mail", "queued_in", Inbox),
+  #("albedo/harness/sdk/mail", "undelivered_in", Inbox),
   #("albedo/harness/sdk/family", "set_role", SessionControl),
   #("albedo/harness/sdk/family", "set_verifier", SessionControl),
 ]

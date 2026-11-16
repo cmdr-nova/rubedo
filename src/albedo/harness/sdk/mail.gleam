@@ -138,6 +138,29 @@ pub fn queued_in(
   }
 }
 
+/// Up to `limit` of the letters to `recipient` that were never delivered,
+/// waiting or dropped, with IDs after `after`, in ID order, read on the
+/// caller's connection. A producer pages the letters it posted that are
+/// still undelivered here: an index keeps each page to the rows it returns,
+/// however many letters the recipient took before. It needs `Inbox`.
+pub fn undelivered_in(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  recipient: String,
+  after: String,
+  limit: Int,
+) -> Result(List(Status), String) {
+  use _ <- result.try(storage.permit(db, module, "undelivered_in"))
+  store.rows(
+    connection,
+    "SELECT "
+      <> status_columns
+      <> " FROM mail WHERE recipient=? AND delivered_at IS NULL AND id>? ORDER BY id LIMIT ?",
+    [sqlight.text(recipient), sqlight.text(after), sqlight.int(limit)],
+    status_decoder(),
+  )
+}
+
 /// The sessions `sender` sent a task or request that was delivered, each
 /// once. It reads a session's letters and answers other sessions' IDs, so
 /// it needs `Mail` and `Sessions`.
