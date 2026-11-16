@@ -116,9 +116,10 @@ func (view ServiceView) LaunchdStartError() error {
 // AwaitLaunchd waits for a bracket-validated managed daemon. Failure is
 // reported only once launchd has made an attempt after initial, so a reply
 // that precedes the spawn is not mistaken for a stopped service; runs may
-// also reset, which leaves the wait to the log-progress bound.
-func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observation, submitted bool) (*daemon.Connection, error) {
-	progress := watchStartup(home)
+// also reset, which leaves the wait to the log-progress bound. mark is where
+// this start's log begins, taken before any bootstrap or kickstart.
+func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observation, submitted bool, mark LogStart) (*daemon.Connection, error) {
+	progress := watchStartupFrom(home, mark)
 	baseline := initial.Launchd
 	if baseline != nil && !baseline.Loaded {
 		baseline = nil

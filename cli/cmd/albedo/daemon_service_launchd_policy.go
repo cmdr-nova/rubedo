@@ -84,6 +84,7 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 	if err = view.LaunchdStartError(); err != nil {
 		return nil, err
 	}
+	mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 	switch view.Class {
 	case localdaemon.UnloadedService, localdaemon.ServiceIdle:
 		if localdaemon.HomeHeld(connector.options.HomeDir) {
@@ -108,7 +109,7 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 			})
 		}
 		if current.Class != view.Class {
-			return localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, false)
+			return localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, false, mark)
 		}
 		if localdaemon.HomeHeld(connector.options.HomeDir) {
 			return nil, errors.New("home is held; service start refused")
@@ -133,7 +134,7 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 		return nil, view.MutationError()
 	}
 	submitted := view.Class == localdaemon.ServiceIdle || view.Class == localdaemon.UnloadedService
-	connection, readyErr := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, submitted)
+	connection, readyErr := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, view.Observation, submitted, mark)
 	if readyErr != nil && submitted {
 		return nil, launchdPartial(view.Unit, "service start", readyErr)
 	}
@@ -346,10 +347,11 @@ func (connector *connector) installLaunchd(parent context.Context) (string, erro
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}
+	mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 	if err = after.Unit.Bootstrap(ctx); err != nil {
 		return "", launchdPartial(after.Unit, "bootstrap", err)
 	}
-	connection, err := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, after.Observation, true)
+	connection, err := localdaemon.AwaitLaunchd(ctx, connector.options.HomeDir, after.Observation, true, mark)
 	if err != nil {
 		return "", launchdPartial(after.Unit, "bootstrap", err)
 	}

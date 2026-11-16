@@ -163,8 +163,10 @@ func LockLauncher(ctx context.Context, home string) (*os.File, error) {
 	return acquireLauncher(ctx, home)
 }
 
-func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot) (*daemon.Connection, error) {
-	progress := watchStartup(home)
+// AwaitManaged waits for the service's daemon. mark is where this start's
+// log begins, taken before the start was submitted.
+func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot, mark LogStart) (*daemon.Connection, error) {
+	progress := watchStartupFrom(home, mark)
 	for {
 		view, err := ObserveService(ctx, home)
 		if err != nil {

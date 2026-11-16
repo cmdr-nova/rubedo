@@ -302,6 +302,22 @@ func watchStartup(home string) startupProgress {
 	return progress
 }
 
+// LogStart marks where a start's log begins: the size of home's daemon.log
+// now. Take it before submitting the start, so a daemon that logs a refusal
+// and exits before the start command returns still has its lines reported.
+type LogStart int64
+
+func MarkLogStart(home string) LogStart {
+	return LogStart(watchStartup(home).logSize)
+}
+
+// watchStartupFrom watches startup progress, reporting the log from mark on.
+func watchStartupFrom(home string, mark LogStart) startupProgress {
+	progress := watchStartup(home)
+	progress.logStart = min(int64(mark), progress.logSize)
+	return progress
+}
+
 // logSince is up to 4 KiB of the log written from offset on, trimmed.
 func logSince(logPath string, offset int64) string {
 	file, err := os.Open(logPath)

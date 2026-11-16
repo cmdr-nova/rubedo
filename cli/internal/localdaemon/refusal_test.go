@@ -11,15 +11,17 @@ import (
 )
 
 // A service manager reports only an exit status. A refusal is final, so the
-// CLI shows what the daemon logged for this start, not an earlier start's
-// lines or a generic failure.
+// CLI shows what the daemon logged for this start: not an earlier start's
+// lines, and not without the lines a fast refusal wrote before the start
+// command returned and the wait began.
 func TestServiceRefusalCarriesThisStartsLog(t *testing.T) {
 	home := t.TempDir()
 	log := filepath.Join(home, "daemon.log")
 	if err := os.WriteFile(log, []byte("an earlier start\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	progress := watchStartup(home)
+	mark := MarkLogStart(home)
+	// The daemon refuses and exits while the start command is still running.
 	refusal := "This home was upgraded by a newer albedo (future); update albedo or restore a backup."
 	file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -29,6 +31,8 @@ func TestServiceRefusalCarriesThisStartsLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	file.Close()
+	// Only now does the wait begin.
+	progress := watchStartupFrom(home, mark)
 	// stalled() advances its own size; the refusal keeps the start's offset.
 	progress.stalled()
 

@@ -67,6 +67,7 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 	if view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.ServiceTransition {
 		return nil, view.MutationError()
 	}
+	mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 	if view.Class == localdaemon.ServiceIdle {
 		// The manager may start the service on its own between observations;
 		// re-observe before each mutation so a redundant start is not submitted.
@@ -98,7 +99,7 @@ func (connector *connector) startService(ctx context.Context) (*daemon.Connectio
 			}
 		}
 	}
-	return localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot)
+	return localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot, mark)
 }
 
 func (connector *connector) Stop(parent context.Context, kernels bool) error {
@@ -322,6 +323,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	running := reloaded.Discovery.Kind == localdaemon.Running
 	if !running && newInstallation {
 		attemptedStartOrEnable = true
+		mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 		if after.Properties["ActiveState"] == "failed" {
 			if err = view.Unit.Run(ctx, "reset-failed"); err != nil {
 				return fail(err)
@@ -330,7 +332,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 		if err = view.Unit.Run(ctx, "start"); err != nil {
 			return fail(err)
 		}
-		connection, readyErr := localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot)
+		connection, readyErr := localdaemon.AwaitManaged(ctx, connector.options.HomeDir, view.Discovery.Snapshot, mark)
 		if readyErr != nil {
 			return fail(readyErr)
 		}
