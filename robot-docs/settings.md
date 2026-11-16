@@ -134,9 +134,9 @@ The raising `read`, `object`, `commit_group`, and `check` remain for existing
 callers. They raise through
 [`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl), so
 call them only inside `guarded`. Use the result functions in new code. The
-lock's held mark lives in
-[`albedo_settings_lock`](../src/albedo/harness/albedo_settings_lock.erl), which
-clears it when a run crashes.
+lock's held mark is a process dictionary entry that `settings_store` clears
+through [`protect.finally`](../src/albedo/harness/sdk/protect.gleam) when a run
+crashes.
 
 The [HTTP settings contract](../docs/http-api-design.md#shared-settings) defines
 caller-visible updates.

@@ -2,7 +2,7 @@
 %% the row transitions, and the owner process. What stays here is what Gleam
 %% cannot express: catching an exception and inspecting a term's heap.
 -module(albedo_runtime_admission).
--export([alive/1, lookup/2, swap/3, delete/2, increment/2, finally/2, retained_bytes/1]).
+-export([alive/1, lookup/2, swap/3, delete/2, increment/2, retained_bytes/1]).
 
 %% The pool's ETS table dies with its owner process. A caller racing that
 %% teardown sees `badarg` from ETS, which this answers as `{error, nil}`.
@@ -45,15 +45,6 @@ increment(Table, Key) ->
         nil
     catch
         error:badarg -> nil
-    end.
-
-%% Runs `After` whether `Run` returns or raises, and re-raises the original
-%% exception unchanged.
-finally(Run, After) ->
-    try
-        Run()
-    after
-        After()
     end.
 
 %% Include off-heap backing binaries, including a large parent's tiny slice.

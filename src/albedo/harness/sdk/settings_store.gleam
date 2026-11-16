@@ -507,9 +507,19 @@ type TermOption {
 fn trans(key: LockKey, run: fn() -> a, timeout: Int) -> Dynamic
 
 /// Marks `key` held in this process while `run` runs, clearing it however
-/// `run` ends.
-@external(erlang, "albedo_settings_lock", "holding")
-fn holding(key: LockKey, run: fn() -> a) -> a
+/// `run` ends. A run that crashes inside a process that survives, because a
+/// caller caught the crash, must still clear its mark, or later calls in that
+/// process would skip the lock.
+fn holding(key: LockKey, run: fn() -> a) -> a {
+  put(key, atom.create("held"))
+  protect.finally(run, fn() { erase(key) })
+}
+
+@external(erlang, "erlang", "put")
+fn put(key: LockKey, value: Atom) -> Dynamic
+
+@external(erlang, "erlang", "erase")
+fn erase(key: LockKey) -> Dynamic
 
 @external(erlang, "erlang", "get")
 fn get(key: LockKey) -> Dynamic

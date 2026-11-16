@@ -64,7 +64,7 @@ pub fn trans(key: key, run: fn() -> a, timeout: Dynamic) -> Dynamic {
   }
   case answer {
     Ok(True) ->
-      run_then(fn() { coerce(#(atom.create("ok"), run())) }, fn() {
+      protect.finally(fn() { coerce(#(atom.create("ok"), run())) }, fn() {
         process.send(requests(server), Release(key, tag))
         process.demonitor_process(server_monitor)
       })
@@ -220,10 +220,6 @@ fn holder_down(
     Error(Nil) -> locks
   }
 }
-
-/// `run()`, then `after()` however `run` ends. Gleam has no try/after.
-@external(erlang, "albedo_lock", "run_then")
-fn run_then(run: fn() -> a, after: fn() -> Nil) -> a
 
 @external(erlang, "erlang", "whereis")
 fn whereis(name: Name) -> Dynamic

@@ -105,7 +105,6 @@ albedo@harness@extension_cache
 albedo_http_api
 albedo_inspect
 albedo@daemon@inspection
-albedo_lock
 albedo@harness@lock
 albedo_priv
 albedo_process
@@ -115,7 +114,6 @@ albedo@harness@kernel@native
 albedo_registry
 albedo_sdk_http_api
 albedo@daemon@settings
-albedo_settings_lock
 albedo_settings_store
 albedo_standby
 albedo@daemon@standby

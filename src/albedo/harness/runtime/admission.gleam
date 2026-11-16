@@ -628,7 +628,7 @@ pub fn complete(ticket: Ticket, deliver: fn() -> Nil) -> Nil {
     Ok(Slot(delivered: False, ..) as row) ->
       case replace(ticket, row, Slot(..row, delivered: True, phase: Terminal)) {
         True ->
-          finally(
+          protect.finally(
             fn() {
               case claim(ticket, 1) {
                 True -> deliver()
@@ -1456,7 +1456,7 @@ fn start_background(ticket: Ticket, row: SlotRow, run: fn() -> Nil) -> Nil {
         process.self(),
         tag,
       ))
-      finally(run, fn() { complete(ticket, fn() { Nil }) })
+      protect.finally(run, fn() { complete(ticket, fn() { Nil }) })
     })
   let monitor = process.monitor(worker)
   let running = case row {
@@ -1562,9 +1562,6 @@ fn try_increment(table: Table, counter: Counter) -> Nil
 
 @external(erlang, "albedo_runtime_admission", "alive")
 fn alive(run: fn() -> a) -> Result(a, Nil)
-
-@external(erlang, "albedo_runtime_admission", "finally")
-fn finally(run: fn() -> a, after: fn() -> b) -> a
 
 @external(erlang, "albedo_runtime_admission", "retained_bytes")
 fn retained_bytes(term: a) -> Int
