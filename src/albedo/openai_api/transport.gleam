@@ -16,7 +16,6 @@ import albedo/openai_api/request_body
 import albedo/openai_api/route.{type Route}
 import albedo/openai_api/socket.{type Socket}
 import albedo_clock
-import albedo_env
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -367,25 +366,6 @@ fn encode_body(
         Error(_), _ -> #(headers, inner)
       }
     }
-  }
-}
-
-/// The ms every provider budget is held to, from ALBEDO_PROVIDER_TIMEOUT_MS,
-/// or 0 when it is unset: tests reach a timeout in seconds with it.
-pub fn budget_cap() -> Int {
-  case albedo_env.lookup("ALBEDO_PROVIDER_TIMEOUT_MS") {
-    Some(text) -> {
-      let #(cap, rest) = to_integer(text)
-      case is_integer(cap) && rest == dynamic.string("") {
-        True ->
-          case coerce(cap) {
-            cap if cap > 0 -> cap
-            _ -> 0
-          }
-        False -> 0
-      }
-    }
-    None -> 0
   }
 }
 
@@ -1381,9 +1361,6 @@ fn uri_string_parse(url: String) -> Dynamic
 
 @external(erlang, "string", "lowercase")
 fn lowercase(text: String) -> String
-
-@external(erlang, "string", "to_integer")
-fn to_integer(text: String) -> #(Dynamic, Dynamic)
 
 @external(erlang, "os", "type")
 fn os_type() -> #(Atom, Atom)

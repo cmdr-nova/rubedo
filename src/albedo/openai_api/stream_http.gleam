@@ -12,6 +12,7 @@ import albedo/openai_api/stream
 import albedo/openai_api/transport
 import albedo/openai_api/types
 import albedo_clock
+import albedo_env
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -76,7 +77,7 @@ pub fn exchange(
   reducer: stream.Reducer,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  let exchange = capped(exchange, transport.budget_cap())
+  let exchange = capped(exchange, budget_cap())
   let sent = albedo_clock.monotonic_ms()
   let wait =
     Wait(
@@ -245,6 +246,15 @@ fn with_connection(
 }
 
 /// `exchange` with every budget held to `cap` ms, when `cap` is positive.
+/// The ms every provider budget is held to, from ALBEDO_PROVIDER_TIMEOUT_MS,
+/// or 0 when it is unset: tests reach a timeout in seconds with it.
+fn budget_cap() -> Int {
+  case option.map(albedo_env.lookup("ALBEDO_PROVIDER_TIMEOUT_MS"), int.parse) {
+    Some(Ok(cap)) if cap > 0 -> cap
+    _ -> 0
+  }
+}
+
 fn capped(exchange: Exchange, cap: Int) -> Exchange {
   case cap > 0 {
     False -> exchange
@@ -395,7 +405,7 @@ pub fn with_body(
   on_event: fn(types.Event) -> types.Control,
   run: fn(String) -> Result(a, types.Error),
 ) -> Result(a, types.Error) {
-  let exchange = capped(exchange, transport.budget_cap())
+  let exchange = capped(exchange, budget_cap())
   let sent = albedo_clock.monotonic_ms()
   let wait =
     Wait(
