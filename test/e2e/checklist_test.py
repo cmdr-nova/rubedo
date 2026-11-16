@@ -187,6 +187,23 @@ class ChecklistTests(unittest.TestCase):
             self.stored(self.app.home, session), [("update the changelog", 0)]
         )
 
+    def test_a_session_keeps_only_its_newest_checked_items(self):
+        # 55 add-and-check rounds, then one open item: the open item stays,
+        # and only the 50 newest checked items do.
+        self.cells = {
+            "churn": (
+                "for n in range(55):\n"
+                "    await checklist.check((await checklist.add(f'done {n}'))['id'])\n"
+                "await checklist.add('still open')"
+            )
+        }
+        session = self.session()
+        self.say(session, "churn through items")
+        rows = self.stored(self.app.home, session)
+        self.assertEqual(len([row for row in rows if row[1] == 1]), 50)
+        self.assertEqual(rows[0], ("done 5", 1))
+        self.assertEqual(rows[-1], ("still open", 0))
+
     def test_deleting_a_session_deletes_its_items(self):
         self.cells = {"remember": "await checklist.add('a doomed item')"}
         session = self.session()

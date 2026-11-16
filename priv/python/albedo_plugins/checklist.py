@@ -23,7 +23,8 @@ class Checklist:
         return cast(list[dict], await host("checklist.items", {}))
 
     async def check(self, id: int) -> dict:
-        """Check off one of this session's items once it is done."""
+        """Check off one of this session's items once it is done. Only the
+        50 most recently checked items are kept."""
         return cast(dict, await host("checklist.check", {"id": id}))
 
 

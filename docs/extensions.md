@@ -126,11 +126,14 @@ that commit together. `transaction` takes a body whose error is a `String`. To
 return a domain error from inside it, answer `Ok(Error(domain))` and flatten the
 result outside, as `ledger.add` does for a full checklist.
 
-Bound what each session can store. The checklist refuses a 51st open item and a
-text over 500 Unicode scalars, measured with
-[`text_scalars`](../src/albedo/text_scalars.gleam). The `albedo_text_scalars`
-lint refuses the grapheme functions of `gleam/string`, such as `length`, under
-`src/`.
+Bound what each session can store, open and finished rows alike: a transfer
+carries every row, and the rows stay until the session is deleted. The checklist
+refuses a 51st open item and a text over 500 Unicode scalars. When an item is
+checked off, `ledger.check` deletes the session's oldest checked items past 50
+in the same transaction, through the `(session, done, id)` index. Scalars are
+measured with [`text_scalars`](../src/albedo/text_scalars.gleam). The
+`albedo_text_scalars` lint refuses the grapheme functions of `gleam/string`,
+such as `length`, under `src/`.
 
 To add a column later, call `storage.add_columns(db, "table", [#(name, type)])`
 from the initializer, or add a `MigrationPlugin`. A transfer carries every
@@ -237,8 +240,10 @@ The checklist's `remind` answers `hook.Stopping(held: 0, ..)`, the model ending
 a turn that no hook has held yet. With items open it answers a `block` that
 lists them. The loop commits the reason as input the model reads and runs
 another step. Every other event, and a turn hooks already held, gets
-`hook.proceed`, so the reminder cannot loop. A read failure becomes a note the
-person sees, and the turn proceeds.
+`hook.proceed`, so the reminder cannot loop. `held` is the loop's count of holds
+in this turn by every hook, kept in memory only. If another hook holds the turn
+first, the checklist does not remind in that turn. A read failure becomes a note
+the person sees, and the turn proceeds.
 
 A hook runs in the turn, so keep it to a bounded indexed read. See the
 [hook reference](../robot-docs/hooks.md) for every event, the merge rules, and

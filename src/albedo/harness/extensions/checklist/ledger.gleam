@@ -22,6 +22,11 @@ pub const max_text = 500
 /// a runaway loop cannot grow the table or the stop reminder without bound.
 pub const max_open = 50
 
+/// How many checked items one session keeps. Checking one past it deletes
+/// the oldest checked item, so with `max_open` a session holds at most 100
+/// rows, which every transfer of it carries.
+pub const max_done = 50
+
 /// How many items one listing answers, open items first.
 pub const page = 100
 
@@ -139,21 +144,37 @@ pub fn open_in(
   storage.rows(db, open_sql, [sqlight.text(session)], item())
 }
 
-/// Checks off item `id` of `session`. An item of another session is not
-/// found, so a model cannot close what it cannot list.
+/// Checks off item `id` of `session`, and deletes the session's oldest
+/// checked items past `max_done` in the same transaction. An item of
+/// another session is not found, so a model cannot close what it cannot
+/// list.
 pub fn check(
   store: storage.Storage,
   session: String,
   id: Int,
 ) -> Result(Item, Error) {
   storage.query(store, fn(db) {
-    storage.rows(
-      db,
-      "UPDATE checklist_items SET done=1 WHERE id=? AND session=? RETURNING "
-        <> columns,
-      [sqlight.int(id), sqlight.text(session)],
-      item(),
-    )
+    storage.transaction(db, fn() {
+      use found <- result.try(storage.rows(
+        db,
+        "UPDATE checklist_items SET done=1 WHERE id=? AND session=? RETURNING "
+          <> columns,
+        [sqlight.int(id), sqlight.text(session)],
+        item(),
+      ))
+      // The `(session, done, id)` index finds the newest kept checked item
+      // and the few older ones past it: one check adds at most one.
+      use _ <- result.try(
+        storage.run(
+          db,
+          "DELETE FROM checklist_items WHERE session=?1 AND done=1 AND id < "
+            <> "(SELECT id FROM checklist_items WHERE session=?1 AND done=1 "
+            <> "ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+          [sqlight.text(session), sqlight.int(max_done - 1)],
+        ),
+      )
+      Ok(found)
+    })
   })
   |> result.map_error(Storage)
   |> result.try(fn(found) {

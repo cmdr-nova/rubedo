@@ -60,7 +60,7 @@ pub fn extension() -> extension.Extension {
 pub const uses = [capability.Inbox]
 
 const instructions =
-  "This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done. Before you end a turn with items still open you are shown them once: check off what is done, and say why anything else stays open. The person can add an item with /checklist."
+  "This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done, and only the 50 most recently checked items are kept. Before you end a turn with items still open you are shown them once: check off what is done, and say why anything else stays open. The person can add an item with /checklist."
 
 /// The kernel's `checklist.*` calls, for the calling session only.
 fn route(
