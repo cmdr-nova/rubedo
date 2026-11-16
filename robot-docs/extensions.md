@@ -580,7 +580,7 @@ Set `uses` only in the constructor. A record update such as
 | `SessionControl` | `control` on `Daemon` and `host.Context`                                                       |
 | `SessionState`   | `session_state` on `Daemon` and `host.Context`                                                 |
 | `Sessions`       | `Daemon.sessions`                                                                              |
-| `History`        | none: the SDK reads of another session's history                                               |
+| `History`        | none: the SDK reads of another session's history or letters                                    |
 | `Remote`         | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`       |
 | `Intake`         | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`         |
 | `ShellOutput`    | `host.Context.read_shell_output`                                                               |
