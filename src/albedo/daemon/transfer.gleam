@@ -29,132 +29,107 @@ pub fn adapter() -> transfer.Adapter {
     ..transfer.declare(
       "core",
       [
-        transfer.Table(
-          "sessions",
-          1,
-          "id IN (SELECT id FROM transfer_scope)",
-          [],
-        ),
+        transfer.Table("sessions", 1, "id IN (SELECT id FROM transfer_scope)"),
         // Before `transcript`, whose insert trigger adds the rows it already has.
         transfer.Table(
           "session_profiles",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "transcript",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "transcript_calls",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["transcript"],
         ),
         transfer.Table(
           "transcript_traces",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "transcript_quarantine",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_profile_renames",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_prompts",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_side_questions",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_creation",
           1,
           "session_id IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_selection",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_visits",
           1,
           "session_id IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "session_extensions",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "operations",
           1,
           "target IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "pending_inputs",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["operations"],
         ),
         transfer.Table(
           "submission_events",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "continuation_markers",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "input_turns",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "provider_requests",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "shell_commands",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         transfer.Table(
           "shell_command_output",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          ["shell_commands"],
         ),
         // A root that is another session's child moves as a root: its parent
         // stays behind.
@@ -162,7 +137,6 @@ pub fn adapter() -> transfer.Adapter {
           "session_family",
           1,
           "session IN (SELECT id FROM transfer_scope) AND parent IN (SELECT id FROM transfer_scope)",
-          ["sessions"],
         ),
         // Letters the sessions received; a sender left behind becomes NULL on
         // import, as `mail.sender` does when its session is deleted.
@@ -170,15 +144,11 @@ pub fn adapter() -> transfer.Adapter {
           "mail",
           1,
           "recipient IN (SELECT id FROM transfer_scope)",
-          [
-            "sessions",
-          ],
         ),
         transfer.Table(
           "images",
           1,
           "EXISTS (SELECT 1 FROM transcript t WHERE t.session IN (SELECT id FROM transfer_scope) AND instr(t.payload,CAST('stored_data' AS BLOB))>0 AND instr(t.payload,CAST(images.hash AS BLOB))>0) OR EXISTS (SELECT 1 FROM session_prompts p WHERE p.session IN (SELECT id FROM transfer_scope) AND p.kind='pinned' AND instr(p.context,CAST(images.hash AS BLOB))>0) OR hash IN (SELECT hash FROM transfer_images)",
-          [],
         ),
       ],
       [

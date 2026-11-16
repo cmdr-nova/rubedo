@@ -20,7 +20,6 @@ pub fn adapter() -> transfer.Adapter {
           "checklist_items",
           1,
           "session IN (SELECT id FROM transfer_scope)",
-          [],
         ),
       ],
       [],

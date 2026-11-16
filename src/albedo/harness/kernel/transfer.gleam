@@ -23,16 +23,15 @@ pub fn adapter() -> transfer.Adapter {
   transfer.declare(
     "python",
     [
-      Table("cells", 1, scope, ["sessions"]),
+      Table("cells", 1, scope),
       Table(
         "cell_traces",
         1,
         "id IN (SELECT id FROM cells WHERE session IN (SELECT id FROM transfer_scope))",
-        ["cells"],
       ),
-      Table("kernel_outbox", 1, scope, ["sessions"]),
-      Table("kernel_calls", 1, scoped_kernels, []),
-      Table("kernel_lost", 1, scope, ["sessions"]),
+      Table("kernel_outbox", 1, scope),
+      Table("kernel_calls", 1, scoped_kernels),
+      Table("kernel_lost", 1, scope),
     ],
     [
       Excluded("kernel_links", "live kernel pid, token and run directory"),

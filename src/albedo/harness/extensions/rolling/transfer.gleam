@@ -8,7 +8,7 @@ pub fn adapter() -> transfer.Adapter {
   transfer.declare(
     "rolling",
     [
-      Table("rolling_compaction_state", 1, scope, ["sessions"]),
+      Table("rolling_compaction_state", 1, scope),
     ],
     [],
   )

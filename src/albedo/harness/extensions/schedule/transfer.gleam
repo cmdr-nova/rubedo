@@ -14,11 +14,7 @@ const scope = "session IN (SELECT id FROM transfer_scope)"
 
 pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
-    ..transfer.declare(
-      "schedule",
-      [Table("schedules", 1, scope, ["sessions"])],
-      [],
-    ),
+    ..transfer.declare("schedule", [Table("schedules", 1, scope)], []),
     shifts: [Shift("schedules", "id", RowId("schedules"))],
     bindings:,
     disarm:,

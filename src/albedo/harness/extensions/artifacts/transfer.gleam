@@ -17,11 +17,11 @@ pub fn adapter() -> transfer.Adapter {
     ..transfer.declare(
       "artifacts",
       [
-        Table("artifacts", 1, scope, ["sessions"]),
-        Table("artifact_files", 1, files, ["artifact_versions"]),
-        Table("artifact_versions", 1, artifacts, ["artifacts"]),
-        Table("artifact_state", 1, artifacts, ["artifacts"]),
-        Table("artifact_errors", 1, artifacts, ["artifact_versions"]),
+        Table("artifacts", 1, scope),
+        Table("artifact_files", 1, files),
+        Table("artifact_versions", 1, artifacts),
+        Table("artifact_state", 1, artifacts),
+        Table("artifact_errors", 1, artifacts),
       ],
       [],
     ),

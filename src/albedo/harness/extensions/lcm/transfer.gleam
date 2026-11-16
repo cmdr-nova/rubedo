@@ -19,10 +19,10 @@ pub fn adapter() -> transfer.Adapter {
     ..transfer.declare(
       "lcm-memory",
       [
-        Table("lcm_compaction_state", 1, scope, ["sessions", "transcript"]),
-        Table("lcm_compaction_node", 1, scope, ["sessions", "transcript"]),
-        Table("lcm_compaction_edge", 1, scoped_edges, ["lcm_compaction_node"]),
-        Table("lcm_pending_memory", 1, scope, ["sessions", "transcript"]),
+        Table("lcm_compaction_state", 1, scope),
+        Table("lcm_compaction_node", 1, scope),
+        Table("lcm_compaction_edge", 1, scoped_edges),
+        Table("lcm_pending_memory", 1, scope),
       ],
       [],
     ),

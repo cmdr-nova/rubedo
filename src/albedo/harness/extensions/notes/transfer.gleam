@@ -8,7 +8,7 @@ pub fn adapter() -> transfer.Adapter {
   transfer.declare(
     "notes",
     [
-      Table("compaction_notes", 1, scope, ["sessions"]),
+      Table("compaction_notes", 1, scope),
     ],
     [],
   )

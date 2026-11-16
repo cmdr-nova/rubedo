@@ -9,17 +9,17 @@ import sqlight
 
 /// Rows of one table a transfer carries. `filter_sql` selects them using the
 /// `transfer_scope(id)`, `transfer_workspace(path)` and `transfer_images(hash)`
-/// views the codec binds.
+/// views the codec binds. A transfer carries owners in order and each
+/// owner's tables as listed, and the target imports them in that order, so
+/// list a table after the tables its rows refer to.
 pub type Table {
-  Table(
-    name: String,
-    version: Int,
-    filter_sql: String,
-    dependencies: List(String),
-  )
+  Table(name: String, version: Int, filter_sql: String)
 }
 
-/// A table no transfer carries, and why.
+/// A table no transfer carries, and why. Every table the daemon creates is
+/// either some owner's `Table` or some owner's `Excluded`, which
+/// `test/harness/transfer_coverage_test.py` checks, so a new table cannot
+/// silently stay behind when its session moves.
 pub type Excluded {
   Excluded(name: String, reason: String)
 }

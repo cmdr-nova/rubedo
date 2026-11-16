@@ -288,7 +288,7 @@ with a record update:
 transfer.Adapter(
   ..transfer.declare(
     "checklist",
-    [Table("checklist_items", 1, "session IN (SELECT id FROM transfer_scope)", [])],
+    [Table("checklist_items", 1, "session IN (SELECT id FROM transfer_scope)")],
     [],
   ),
   shifts: [Shift("checklist_items", "id", RowId("checklist_items"))],
@@ -299,7 +299,9 @@ transfer.Adapter(
 - A `Table`'s filter is a SQL condition over the table's rows. It may read the
   `transfer_scope(id)` view of the moving sessions, `transfer_workspace(path)`,
   and `transfer_images(hash)`. The version is checked on import. A target
-  refuses a segment whose version it does not know.
+  refuses a segment whose version it does not know. The target imports owners
+  and each owner's tables in the order they are declared, so list a table after
+  the tables its rows refer to.
 - An `INTEGER PRIMARY KEY` collides with the target's own rows. Declare a
   `Shift` with `RowId(table)` for it, and for every column that holds one of
   those numbers, so the target renumbers them after its own. Without it, the
@@ -315,9 +317,12 @@ transfer.Adapter(
   a note still waiting instead of adding another. It ignores a full inbox,
   because a courtesy note must not fail a move.
 
-List a table that should not move in `exclusions`, with the reason. The Table's
-last field, `dependencies`, and `exclusions` are not read by the transfer code
-today. They record intent for readers. See
+List a table that should not move in `exclusions`, with the reason. The transfer
+code does not read them, but
+[`transfer_coverage_test.py`](../test/harness/transfer_coverage_test.py) does:
+every table the daemon creates must be some owner's `Table` or some owner's
+`Excluded`, exactly once, so a new table cannot silently stay behind when its
+session moves. See
 [moving a session](../robot-docs/workspaces.md#moving-a-session).
 
 ## Delete rows with the session

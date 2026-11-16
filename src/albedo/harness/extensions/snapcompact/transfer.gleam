@@ -8,7 +8,7 @@ pub fn adapter() -> transfer.Adapter {
   transfer.declare(
     "snapcompact-memory",
     [
-      Table("snapcompact_archive", 1, scope, ["sessions"]),
+      Table("snapcompact_archive", 1, scope),
     ],
     [
       Excluded(

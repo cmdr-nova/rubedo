@@ -21,9 +21,9 @@ pub fn adapter() -> transfer.Adapter {
     ..transfer.declare(
       "webhooks",
       [
-        Table("webhook_permissions", 1, scope, ["sessions"]),
-        Table("webhook_hooks", 1, scope, ["sessions"]),
-        Table("webhook_deliveries", 1, scoped_hooks, ["webhook_hooks"]),
+        Table("webhook_permissions", 1, scope),
+        Table("webhook_hooks", 1, scope),
+        Table("webhook_deliveries", 1, scoped_hooks),
       ],
       [
         transfer.Excluded(

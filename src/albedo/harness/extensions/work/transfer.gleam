@@ -7,7 +7,7 @@ pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
     ..transfer.declare(
       "work",
-      [Table("work", 1, "cwd IN (SELECT path FROM transfer_workspace)", [])],
+      [Table("work", 1, "cwd IN (SELECT path FROM transfer_workspace)")],
       [],
     ),
     shifts: [

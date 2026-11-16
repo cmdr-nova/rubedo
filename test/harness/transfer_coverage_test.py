@@ -163,7 +163,7 @@ def _imported(tokens: list[str]) -> set[str]:
 
 class _Declarations:
     """Reads Table/Excluded calls whose arguments are literals, same-module
-    string consts, `<>` joins of those, ints and lists of strings. Anything
+    string consts, `<>` joins of those, and ints. Anything
     else fails, so a declaration the test cannot read is never skipped."""
 
     def __init__(self, path: Path):
@@ -233,16 +233,6 @@ class _Declarations:
         self.at += 1
         return int(token)
 
-    def _strings(self) -> tuple[str, ...]:
-        self._take("[")
-        values = []
-        while self.tokens[self.at] != "]":
-            values.append(self._string())
-            if self.tokens[self.at] == ",":
-                self.at += 1
-        self.at += 1
-        return tuple(values)
-
     def calls(self):
         unqualified = _imported(self.tokens)
         for index, token in enumerate(self.tokens):
@@ -257,7 +247,6 @@ class _Declarations:
                     self._argument("name", self._string),
                     self._argument("version", self._int),
                     self._argument("filter_sql", self._string),
-                    self._argument("dependencies", self._strings),
                 )
             else:
                 entry = (
@@ -290,10 +279,8 @@ def declarations() -> tuple[dict[str, list], dict[str, list]]:
         reader = _Declarations(path)
         for kind, entry in reader.calls():
             if kind == "Table":
-                name, version, filter_sql, dependencies = entry
-                tables.setdefault(name, []).append(
-                    (version, filter_sql, dependencies, reader.path)
-                )
+                name, version, filter_sql = entry
+                tables.setdefault(name, []).append((version, filter_sql, reader.path))
             else:
                 excluded.setdefault(entry[0], []).append((entry[1], reader.path))
     return tables, excluded
@@ -319,16 +306,13 @@ class TransferCoverageTest(unittest.TestCase):
             unknown, [], "transfer declarations for tables nothing creates"
         )
 
-    def test_filters_are_scoped_and_dependencies_exist(self):
-        schema = schemas()
+    def test_filters_are_scoped(self):
         tables, _ = declarations()
         for name, entries in tables.items():
-            _, filter_sql, dependencies, source = entries[0]
+            _, filter_sql, source = entries[0]
             with self.subTest(table=name, source=source):
                 self.assertRegex(filter_sql, r"\btransfer_(?:scope|workspace)\b")
                 self.assertNotRegex(filter_sql, r"'[0-9a-f]{8,}'", "literal ids")
-                self.assertEqual(sorted(set(dependencies) - set(schema)), [])
-                self.assertNotIn(name, dependencies)
 
     def test_reasons_are_given(self):
         _, excluded = declarations()
