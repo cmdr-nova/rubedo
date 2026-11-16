@@ -16,6 +16,7 @@ const allowed = [
   "albedo/harness/ssh",
   "albedo/harness/worktree",
   "albedo/harness/compaction",
+  "albedo/harness/size",
   "albedo/harness/cache_ttl",
   "albedo/harness/capabilities",
   "albedo/harness/project_files",

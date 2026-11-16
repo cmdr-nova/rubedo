@@ -24,7 +24,14 @@ if [[ -n $profile ]]; then
   ln -s "$root/src" "$project/src"
   ln -s "$root/test" "$project/test"
 fi
+# A dev shell reused after tools/lint changed carries the old rules, so the
+# tree being checked builds its own linter when nix can.
+lint=albedo-lint
+if command -v nix >/dev/null 2>&1 &&
+  built="$(nix build --no-link --print-out-paths "$root#albedo-lint" 2>/dev/null)"; then
+  lint="$built/bin/albedo-lint"
+fi
 # glinter reads only Gleam. This checks SDK and extension Erlang sources for
 # process-wide registrations outside the reviewed allow-list.
-albedo-lint --erlang-registrations --project "$root"
-albedo-lint --project "$project" "$@"
+"$lint" --erlang-registrations --project "$root"
+"$lint" --project "$project" "$@"
