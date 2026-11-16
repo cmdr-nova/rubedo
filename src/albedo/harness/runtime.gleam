@@ -60,6 +60,10 @@ pub type Runtime =
 pub type Prepared =
   runtime_state.Prepared
 
+/// A named extension context block, rendered only at request construction.
+pub type ContextBlock =
+  runtime_state.ContextBlock
+
 /// One session's kernel and prepared composition; see `runtime/state`.
 pub type Session =
   runtime_state.Session
@@ -641,8 +645,23 @@ pub fn peek_prompt(
   )
 }
 
+fn render_context(
+  blocks: List(runtime_state.ContextBlock),
+) -> List(types.Input) {
+  list.map(blocks, fn(block) {
+    let runtime_state.ContextBlock(name, body) = block
+    types.User(
+      "<extension-context name=\""
+      <> name
+      <> "\">\n"
+      <> body
+      <> "\n</extension-context>",
+    )
+  })
+}
+
 /// Extension context blocks included in this session's system instructions.
-pub fn context(prepared: Prepared) -> List(types.Input) {
+pub fn context(prepared: Prepared) -> List(ContextBlock) {
   prepared.context
 }
 
@@ -1584,7 +1603,7 @@ fn serve(
         reply,
         dict.get(state.compositions, id)
           |> result.map(fn(cached) {
-            Some(#(cached.instructions, cached.context))
+            Some(#(cached.instructions, render_context(cached.context)))
           })
           |> result.unwrap(None),
       )

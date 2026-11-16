@@ -20,6 +20,7 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/result_view as python_view
 import albedo/harness/repetition
 import albedo/harness/runtime
+import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/message_content
@@ -1808,7 +1809,8 @@ fn request_prompt(state: Loop) -> Prompt {
 /// kernel's current one.
 fn prompt_for(pin: Pin, kernel: runtime.Prepared) -> Prompt {
   case pin {
-    Pinned(prompt, _) -> prompt_of(prompt.instructions, prompt.context)
+    Pinned(prompt, _) ->
+      prompt_of(prompt.instructions, legacy_context(prompt.context))
     Unpinned -> kernel_prompt(kernel)
   }
 }
@@ -1821,30 +1823,44 @@ fn kernel_prompt(kernel: runtime.Prepared) -> Prompt {
 /// blocks. The memory snapshot opens the conversation instead, as the notes
 /// the model wrote for itself: it reads them in its own voice, and a memory
 /// that changed leaves the system prompt cached.
-fn prompt_of(instructions: String, context: List(types.Input)) -> Prompt {
-  let #(notes, blocks) =
-    list.partition(context, fn(input) {
-      case input {
-        types.User(text) -> string.starts_with(text, memory_block)
-        _ -> False
-      }
-    })
-  let opening =
-    list.flat_map(notes, fn(input) {
-      case input {
-        types.User(text) -> {
-          let notes = case string.split_once(text, memory_block) {
-            Ok(#(_, body)) -> string.replace(body, "\n</extension-context>", "")
-            Error(Nil) -> text
-          }
-          [
-            types.User(notes_prompt),
-            types.Assistant("<memory.md>\n" <> notes <> "\n</memory.md>"),
-          ]
+fn legacy_context(
+  inputs: List(types.Input),
+) -> List(runtime_state.ContextBlock) {
+  list.filter_map(inputs, fn(input) {
+    case input {
+      types.User(text) ->
+        case string.split_once(text, "<extension-context name=\"") {
+          Ok(#(_, rest)) ->
+            case string.split_once(rest, "\">\n") {
+              Ok(#(name, body)) ->
+                Ok(runtime_state.ContextBlock(
+                  name,
+                  string.replace(body, "\n</extension-context>", ""),
+                ))
+              Error(Nil) -> Error(Nil)
+            }
+          Error(Nil) -> Error(Nil)
         }
-        _ -> []
-      }
+      _ -> Error(Nil)
+    }
+  })
+}
+
+fn prompt_of(
+  instructions: String,
+  context: List(runtime_state.ContextBlock),
+) -> Prompt {
+  let #(notes, blocks) =
+    list.partition(context, fn(block) { block.name == "memory" })
+  let opening =
+    list.map(notes, fn(block) {
+      let runtime_state.ContextBlock(_, body) = block
+      [
+        types.User(notes_prompt),
+        types.Assistant("<memory.md>\n" <> body <> "\n</memory.md>"),
+      ]
     })
+    |> list.flatten
   Prompt(
     instructions <> context_text(blocks),
     string.byte_size(instructions),
@@ -1852,14 +1868,12 @@ fn prompt_of(instructions: String, context: List(types.Input)) -> Prompt {
   )
 }
 
-const memory_block = "<extension-context name=\"memory\">\n"
-
 const notes_prompt =
   "These are the notes you have written for yourself in this workspace's memory."
 
 /// The prompt's text, as compaction counts it against the window.
 fn prompt_text(prompt: Prompt) -> String {
-  prompt.instructions <> context_text(prompt.opening)
+  prompt.instructions <> input_text(prompt.opening)
 }
 
 /// The request this loop state implies for one prepared history: its model,
@@ -1954,12 +1968,18 @@ fn request_for(
   )
 }
 
-fn context_text(context: List(types.Input)) -> String {
+fn context_text(context: List(runtime_state.ContextBlock)) -> String {
   context
-  |> list.filter_map(fn(input) {
-    case input {
-      types.User(text) | types.Assistant(text) -> Ok(text)
-      _ -> Error(Nil)
+  |> list.map(fn(block) {
+    let runtime_state.ContextBlock(name, body) = block
+    case name {
+      "append-system" -> body
+      _ ->
+        "<extension-context name=\""
+        <> name
+        <> "\">\n"
+        <> body
+        <> "\n</extension-context>"
     }
   })
   |> string.join("\n\n")
@@ -2317,6 +2337,23 @@ fn visible_text(turn: types.Turn) -> String {
 
 /// The turn that closes a summarizer request: everything before it is the
 /// history being folded.
+fn input_text(context: List(types.Input)) -> String {
+  context
+  |> list.filter_map(fn(input) {
+    case input {
+      types.User(text) | types.Assistant(text) -> Ok(text)
+      _ -> Error(Nil)
+    }
+  })
+  |> string.join("\n\n")
+  |> fn(text) {
+    case text {
+      "" -> ""
+      _ -> "\n\n" <> text
+    }
+  }
+}
+
 const summary_close =
   "<newly-evicted-history>\nEverything above, after any previous summary, is newly evicted history. Write the summary of it now as your instructions describe. Do not call tools.\n</newly-evicted-history>"
 

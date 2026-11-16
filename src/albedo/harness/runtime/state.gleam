@@ -63,6 +63,11 @@ pub type Installed {
   )
 }
 
+/// A context block supplied by an extension, kept typed until request rendering.
+pub type ContextBlock {
+  ContextBlock(name: String, body: String)
+}
+
 /// A session's composition without a kernel: everything a turn needs to build a
 /// request, run hooks, and declare tools. `runtime.prepared` takes it from a
 /// `Session`; `runtime.prepare_session_async` makes one without booting Python.
@@ -73,7 +78,7 @@ pub type Prepared {
     owner: store.Store,
     composition: composition.Composition,
     instructions: String,
-    context: List(types.Input),
+    context: List(ContextBlock),
   )
 }
 
@@ -85,7 +90,7 @@ pub type Session {
     owner: store.Store,
     composition: composition.Composition,
     instructions: String,
-    context: List(types.Input),
+    context: List(ContextBlock),
     /// How the kernel came to be the session's: the adopting session tells
     /// the model what happened to its namespace from this.
     origin: Origin,
@@ -166,7 +171,7 @@ pub type Cached {
     cwd: String,
     composition: composition.Composition,
     instructions: String,
-    context: List(types.Input),
+    context: List(ContextBlock),
     loaded_revision: Option(String),
     basis: Option(Desired),
     /// Every declared extension's followers, enabled for this session or not
