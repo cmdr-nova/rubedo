@@ -48,6 +48,28 @@ export function choiceForLevel(
     : level;
 }
 
+/**
+ * The choice a model row starts from: the carried one, unless the model lacks
+ * the level it resolves to, which the daemon refuses. Then medium when the
+ * model has it, else the model default.
+ */
+export function startingEffort(
+  choice: string | null,
+  efforts: readonly string[],
+  modelDefault?: string | null,
+  defaultSource?: string | null,
+  profile?: string | null,
+): string | null {
+  const effective = effectiveEffort(choice, modelDefault, profile);
+  const adapterDefault =
+    defaultSource === 'albedo' &&
+    (choice === 'default' ||
+      (choice === 'inherit' && !profileOverride(profile)));
+  if (!effective || efforts.includes(effective) || adapterDefault)
+    return choice;
+  return efforts.includes('medium') ? 'medium' : 'default';
+}
+
 export function effectiveEffort(
   choice: string | null,
   modelDefault: string | null | undefined,

@@ -11,6 +11,7 @@
     type MatchRank,
   } from './format';
   import EffortBar from './EffortBar.svelte';
+  import { startingEffort } from './modelEffort';
   import SearchCard from './SearchCard.svelte';
   import ProviderIcon, { iconFor } from './settings/ProviderIcon.svelte';
 
@@ -241,6 +242,14 @@
     profile = pId;
     model = m.id;
     cyberAccess = blue ? 'daybreak_blue' : null;
+    if (m.source !== 'seed')
+      effort = startingEffort(
+        effort,
+        m.efforts.map((o) => o.id),
+        m.default_effort,
+        m.default_effort_source,
+        all.find((item) => item.id === pId)?.effort,
+      );
     onpick?.(pId, m.id, effort, cyberAccess);
   }
 

@@ -34,6 +34,7 @@
     effortChoices,
     effectiveEffort,
     choiceForLevel,
+    startingEffort,
   } from './modelEffort';
   import { dismissal, fitted, keepFocus } from './popover';
   import { sessions } from './sessions.svelte';
@@ -498,6 +499,14 @@
     if (!row || choiceLocked) return;
     picked = row;
     highlighted = row.key;
+    if (row.efforts)
+      effort = startingEffort(
+        effort,
+        row.efforts,
+        row.defaultEffort,
+        row.defaultEffortSource,
+        profileOf(row.profile)?.effort,
+      );
     step = 2;
   }
 

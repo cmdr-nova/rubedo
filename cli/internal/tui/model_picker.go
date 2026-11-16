@@ -229,13 +229,27 @@ func (m ModelPickerModel) catalog(profile string) profileCatalog {
 	return profileCatalog{}
 }
 
-// effort preserves the saved choice, including an override unsupported by the
-// highlighted model. The daemon validates it before changing the session.
+// effort is the row's own pick, else the session's choice. A session level the
+// row's model does not offer becomes medium when the model has it, otherwise
+// the model default, so Enter never sends a level the daemon would refuse.
 func (m ModelPickerModel) effort(r modelRow) string {
 	if choice, ok := m.efforts[r.key()]; ok {
 		return choice
 	}
+	if m.unsupported(r, m.Effort) {
+		if slices.Contains(r.model.Efforts, "medium") {
+			return "medium"
+		}
+		return "default"
+	}
 	return m.Effort
+}
+
+// unsupported reports whether a listed model lacks the level choice resolves to.
+func (m ModelPickerModel) unsupported(r modelRow, choice string) bool {
+	effective := reasoningEffort(choice, r.model.DefaultEffort, m.rowProfileEffort(r))
+	usesAdapterDefault := r.model.DefaultEffortSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.rowProfileEffort(r)))
+	return effective != "" && r.model.CapKey != "" && !slices.Contains(r.model.Efforts, effective) && !usesAdapterDefault
 }
 
 func (m ModelPickerModel) defaultLevel(r modelRow) string {
@@ -329,9 +343,7 @@ func (m ModelPickerModel) effortDescription(r modelRow) string {
 
 func (m ModelPickerModel) effortSource(r modelRow) string {
 	choice := m.effort(r)
-	effective := reasoningEffort(choice, r.model.DefaultEffort, m.rowProfileEffort(r))
-	usesAdapterDefault := r.model.DefaultEffortSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.rowProfileEffort(r)))
-	if effective != "" && r.model.CapKey != "" && !slices.Contains(r.model.Efforts, effective) && !usesAdapterDefault {
+	if m.unsupported(r, choice) {
 		return "Unsupported by this model; choose Default or another level"
 	}
 	return strings.TrimPrefix(reasoningSource(choice, r.model.DefaultEffort, m.rowProfileEffort(r), r.profile, r.model.DefaultEffortSource), "From ")

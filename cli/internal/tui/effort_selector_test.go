@@ -6,6 +6,7 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	tea "charm.land/bubbletea/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,17 +108,37 @@ func TestEffortResetSelectsTheActualDefaultLevel(t *testing.T) {
 	}
 }
 
-// Invalid profile defaults must remain inspectable without pretending that the
-// target model supports them. Rendering and staged recovery belong to the TUI.
-func TestUnsupportedInheritedEffortWarnsAndCanBypassProfile(t *testing.T) {
+// A carried level the highlighted model lacks must never reach the daemon,
+// which refuses it. The picker starts that row at medium, or at the model
+// default when the model has no levels. The chat selector keeps showing an
+// unsupported saved level so it can be inspected.
+func TestPickerStartsUnsupportedCarriedEffortAtMediumOrDefault(t *testing.T) {
 	profiles := config.Profiles{Active: "work", Providers: map[string]config.Settings{"work": {Model: "reasoner", Effort: new("high")}}}
 	picker := NewModelPickerModel(nil, profiles, "reasoner", "work", "inherit")
 	defer picker.Close()
-	picker, _ = picker.Update(modelCatalogLoadedMsg{Generation: picker.Generation, Profile: "work", Models: []daemon.Model{{ID: "reasoner", CapKey: "work/reasoner", DefaultEffort: "medium", Efforts: []string{"low", "medium"}}}})
-	row, _ := picker.highlighted()
-	if !strings.Contains(picker.effortSource(row), "Unsupported") {
-		t.Fatal("inherited unsupported tier was presented as valid")
+	picker, _ = picker.Update(modelCatalogLoadedMsg{Generation: picker.Generation, Profile: "work", Models: []daemon.Model{
+		{ID: "plain", CapKey: "work/plain"},
+		{ID: "reasoner", CapKey: "work/reasoner", DefaultEffort: "medium", Efforts: []string{"low", "medium"}},
+	}})
+	for id, want := range map[string]string{"reasoner": "medium", "plain": "default"} {
+		i := slices.IndexFunc(picker.rows, func(r modelRow) bool { return r.model.ID == id })
+		if i < 0 {
+			t.Fatalf("%s is not listed", id)
+		}
+		row := picker.rows[i]
+		if got := picker.effort(row); got != want || strings.Contains(picker.effortSource(row), "Unsupported") {
+			t.Fatalf("%s starts at %q (%s), want %q", id, got, picker.effortSource(row), want)
+		}
 	}
+	picker.efforts[picker.rows[0].key()] = "high"
+	if got := picker.effort(picker.rows[0]); got != "high" {
+		t.Fatalf("an explicit pick was replaced: %q", got)
+	}
+}
+
+// Invalid profile defaults must remain inspectable without pretending that the
+// target model supports them. Rendering and staged recovery belong to the TUI.
+func TestUnsupportedInheritedEffortWarnsAndCanBypassProfile(t *testing.T) {
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	chat := NewChatModel(&daemon.Session{ID: "invalid-effort", Provider: "work", Model: "reasoner", Effort: "inherit"}, daemon.NewChatClient(conn, "invalid-effort"))
 	defer chat.Close()
