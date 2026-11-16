@@ -1032,8 +1032,9 @@ pub fn mail_reads_of_another_session_need_correspondence_test() -> Nil {
 /// A service reaches any session's actor through `Daemon.session_state`,
 /// but its handle is bound to none, so the operations that read or drop a
 /// session's queue of letters need `Correspondence`, and those that read
-/// its context need `History`, as the SDK reads do. `SessionState` alone
-/// still sets and reports a session's settings.
+/// its context, kernel, or jobs need `History`, as the SDK reads do.
+/// `SessionState` alone still sets and reports a session's settings and
+/// stops its jobs.
 pub fn session_state_keeps_the_session_rule_test() -> Nil {
   let ledger = mail_ledger()
   let host = storage.host(ledger)
@@ -1058,6 +1059,14 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
           command.ContextPage(..) ->
             history.get(host, session)
             |> result.map(fn(info) { json.string(string.inspect(info)) })
+          // The output of the session's kernel cell, from its journal.
+          command.KernelRead(read) ->
+            journal.recent(host, session, 5)
+            |> result.map(string.inspect)
+            |> result.try(fn(output) {
+              read(None) |> result.replace(json.string(output))
+            })
+          command.KernelStopJob(..) -> Ok(json.string("stopped"))
           _ -> Ok(json.string("model"))
         }
       },
@@ -1101,12 +1110,114 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
   state([capability.History], page) |> should.equal(Ok(context))
   state([], command.ModelGet) |> should.equal(Ok("\"model\""))
 
+  // The kernel's output is the session's history; stopping a job is not.
+  let kernel = command.KernelRead(fn(_) { Ok(json.null()) })
+  let assert Ok(output) = actor("other").state(kernel)
+  let output = json.to_string(output)
+  string.contains(output, "other/cell") |> should.be_true
+  state([], kernel) |> should.equal(denied("history"))
+  state([capability.Correspondence], kernel) |> should.equal(denied("history"))
+  state([capability.History], kernel) |> should.equal(Ok(output))
+  state([], command.KernelJobs(fn(_, _) { json.null() }))
+  |> should.equal(denied("history"))
+  state([], command.KernelStopJob("job")) |> should.equal(Ok("\"stopped\""))
+
   // A refused drop leaves the letter waiting.
   state([capability.History], drop) |> should.equal(denied("correspondence"))
   left() |> should.equal(["other-loose"])
   state([capability.Correspondence], drop) |> should.equal(Ok("[true]"))
   left() |> should.equal([])
   store.close(ledger)
+}
+
+/// One of each `command.StateOp`. The `case` in `sample_index` has no
+/// catch-all, so a new operation fails to compile here until it is added.
+fn every_operation() -> List(command.StateOp) {
+  [
+    command.ModelGet,
+    command.ModelSelect("m", None, None),
+    command.EffortGet,
+    command.EffortSelect("high"),
+    command.CompactAtGet,
+    command.CompactAtSet(None),
+    command.NameGet,
+    command.NameSelect(None),
+    command.NameSuggest("n"),
+    command.ContextSummary,
+    command.Compact(None),
+    command.ContextPage("history", 0),
+    command.Submit("d", "t", "c"),
+    command.Refresh,
+    command.ReloadCatalogs,
+    command.QueueRead(1, fn(_, _) { json.null() }),
+    command.QueueDrop([]),
+    command.QueueArrange([]),
+    command.QuietTurn,
+    command.KernelReport,
+    command.KernelUpgrade,
+    command.KernelRestart,
+    command.KernelRestartOf("s", command.UserCall),
+    command.KernelJobs(fn(_, _) { json.null() }),
+    command.KernelStopJob("j"),
+    command.Accounts,
+    command.KernelRead(fn(_) { Ok(json.null()) }),
+  ]
+}
+
+fn sample_index(op: command.StateOp) -> Int {
+  case op {
+    command.ModelGet -> 0
+    command.ModelSelect(..) -> 1
+    command.EffortGet -> 2
+    command.EffortSelect(..) -> 3
+    command.CompactAtGet -> 4
+    command.CompactAtSet(..) -> 5
+    command.NameGet -> 6
+    command.NameSelect(..) -> 7
+    command.NameSuggest(..) -> 8
+    command.ContextSummary -> 9
+    command.Compact(..) -> 10
+    command.ContextPage(..) -> 11
+    command.Submit(..) -> 12
+    command.Refresh -> 13
+    command.ReloadCatalogs -> 14
+    command.QueueRead(..) -> 15
+    command.QueueDrop(..) -> 16
+    command.QueueArrange(..) -> 17
+    command.QuietTurn -> 18
+    command.KernelReport -> 19
+    command.KernelUpgrade -> 20
+    command.KernelRestart -> 21
+    command.KernelRestartOf(..) -> 22
+    command.KernelJobs(..) -> 23
+    command.KernelStopJob(..) -> 24
+    command.Accounts -> 25
+    command.KernelRead(..) -> 26
+  }
+}
+
+/// `command.other_session_needs` decides every operation, and
+/// `capability.session_functions`, which the lint reads, lists exactly the
+/// operations it gives a capability, with that capability. The gate refuses
+/// an operation whose two answers disagree.
+pub fn every_state_operation_is_classified_test() -> Nil {
+  let operations = every_operation()
+  list.map(operations, sample_index)
+  |> should.equal(list.index_map(operations, fn(_, index) { index }))
+  list.each(operations, fn(op) {
+    let name = command.operation_name(op)
+    #(
+      name,
+      capability.of_session_function("albedo/harness/sdk/command", name)
+        |> option.from_result,
+    )
+    |> should.equal(#(name, command.other_session_needs(op)))
+  })
+  let names = list.map(operations, command.operation_name)
+  list.filter(capability.session_functions, fn(entry) {
+    entry.0 == "albedo/harness/sdk/command" && !list.contains(names, entry.1)
+  })
+  |> should.equal([])
 }
 
 /// Searching every session's messages both discovers other sessions and

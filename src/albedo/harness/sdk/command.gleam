@@ -8,6 +8,7 @@
 //// against the actor it is running in.
 
 import albedo/harness/kernel
+import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/queue
 import albedo/harness/sdk/storage
@@ -110,10 +111,51 @@ pub type StateOp {
   KernelRead(read: fn(Option(kernel.Kernel)) -> Result(json.Json, String))
 }
 
+/// What running `op` on a session other than the one a handle is bound to
+/// needs beyond `SessionState`, decided for every operation so a new one
+/// cannot pass unclassified. `capability.session_functions` lists each
+/// operation that needs one under its `operation_name`, which
+/// `extension_capability_test` checks, and `extension.gate_daemon` refuses
+/// an operation whose listing disagrees.
+///
+/// - Reading, dropping, or ordering the session's queue of letters needs
+///   `Correspondence`.
+/// - Reading its context, its kernel, or its jobs, whose answers carry what
+///   the session ran and its output, needs `History`.
+/// - Setting or reporting its settings, driving its turn, and starting,
+///   stopping, or replacing its kernel or jobs, which answer no output, need
+///   nothing more.
+pub fn other_session_needs(op: StateOp) -> Option(Capability) {
+  case op {
+    QueueRead(..) | QueueDrop(..) | QueueArrange(..) ->
+      Some(capability.Correspondence)
+    ContextSummary | ContextPage(..) | KernelJobs(..) | KernelRead(..) ->
+      Some(capability.History)
+    ModelGet
+    | ModelSelect(..)
+    | EffortGet
+    | EffortSelect(..)
+    | CompactAtGet
+    | CompactAtSet(..)
+    | NameGet
+    | NameSelect(..)
+    | NameSuggest(..)
+    | Compact(..)
+    | Submit(..)
+    | Refresh
+    | ReloadCatalogs
+    | QuietTurn
+    | KernelReport
+    | KernelUpgrade
+    | KernelRestart
+    | KernelRestartOf(..)
+    | KernelStopJob(..)
+    | Accounts -> None
+  }
+}
+
 /// The constructor name of `op`, by which `capability.session_functions`
-/// lists the operations that read or change one session's letters or
-/// history. `extension.gate_daemon` checks those for the session a
-/// `Daemon.session_state` context serves.
+/// lists the operations `other_session_needs` gives a capability.
 pub fn operation_name(op: StateOp) -> String {
   case op {
     ModelGet -> "ModelGet"

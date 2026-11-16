@@ -103,5 +103,7 @@ fn route(
 }
 
 /// The host capabilities this extension uses: it posts job notices and reads
-/// job state through the session.
-pub const uses = [capability.Inbox, capability.SessionState]
+/// job state through the session. Its service, bound to no session, lists
+/// and reads the jobs and output of the session a request names, which is
+/// that session's history.
+pub const uses = [capability.History, capability.Inbox, capability.SessionState]

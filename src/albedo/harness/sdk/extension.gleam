@@ -1246,20 +1246,31 @@ fn gated_letters(extension: Extension, letters: mail.Letters) -> mail.Letters {
 }
 
 /// `state` with the session rule applied to the operations
-/// `capability.session_functions` lists by constructor: `handle` runs one
-/// on the session `state` serves only when it is bound to that session or
-/// its extension declares the capability listed, as for the SDK reads.
+/// `command.other_session_needs` gives a capability: `handle` runs one on
+/// the session `state` serves only when it is bound to that session or its
+/// extension declares that capability, as for the SDK reads. An operation
+/// whose `capability.session_functions` listing disagrees is refused, so a
+/// table that falls behind the classification fails closed.
 fn ruled_state(
   state: command.Context,
   handle: storage.Storage,
 ) -> command.Context {
   command.Context(..state, state: fn(op) {
     let name = command.operation_name(op)
-    case capability.of_session_function(command_module, name) {
-      Error(Nil) -> state.state(op)
-      Ok(_) ->
+    case
+      command.other_session_needs(op),
+      capability.of_session_function(command_module, name)
+    {
+      None, Error(Nil) -> state.state(op)
+      Some(wanted), Ok(listed) if wanted == listed ->
         storage.permit_session(handle, command_module, name, state.session)
         |> result.try(fn(_) { state.state(op) })
+      _, _ ->
+        Error(
+          "command."
+          <> name
+          <> " is classified differently by command.other_session_needs and capability.session_functions",
+        )
     }
   })
 }

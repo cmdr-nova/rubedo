@@ -210,16 +210,17 @@ pub const session_functions = [
   #("albedo/harness/sdk/mail", "owed_requesters", Correspondence),
   #("albedo/harness/sdk/mail", "owes_reply", Correspondence),
   #("albedo/harness/sdk/mail", "open_json", Correspondence),
-  // `command.StateOp`s, by constructor, that a `Daemon.session_state`
-  // context runs on the session it serves: its queue of letters, and the
-  // context its transcript holds. Every other operation sets or reports the
-  // session's settings, drives its turn, or reaches its kernel and the jobs
-  // `run` owns, which `SessionState` grants.
+  // `command.StateOp`s, by constructor, that need a capability on a session
+  // other than the bound one, as `command.other_session_needs` decides for
+  // every operation: its queue of letters, and its context, kernel, and
+  // jobs, whose answers carry what it ran and its output.
   #("albedo/harness/sdk/command", "QueueRead", Correspondence),
   #("albedo/harness/sdk/command", "QueueDrop", Correspondence),
   #("albedo/harness/sdk/command", "QueueArrange", Correspondence),
   #("albedo/harness/sdk/command", "ContextSummary", History),
   #("albedo/harness/sdk/command", "ContextPage", History),
+  #("albedo/harness/sdk/command", "KernelJobs", History),
+  #("albedo/harness/sdk/command", "KernelRead", History),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]

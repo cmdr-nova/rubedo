@@ -693,17 +693,30 @@ withdrawing can take out another producer's letter.
 
 `Daemon.session_state` reaches any session's actor under `SessionState`, but a
 service's handle is bound to no session, so the gate keeps the same rule for the
-operations that read a session's letters or history. The list names them by
-their `command.StateOp` constructor. `QueueRead`, `QueueDrop`, and
-`QueueArrange` need `Correspondence`. `ContextSummary` and `ContextPage` need
-`History`. `extension.gate_daemon` checks them with `storage.permit_session` for
-the session the context serves. The other operations stay under `SessionState`:
-they set or report the session's settings, drive its turn, or reach its kernel
-and the jobs `run` owns. An extension that declares every capability these
-operations need gets the host's `session_state` unchanged.
-`host.Context.session_state` serves the calling session, which its handle is
-bound to, so the host does not wrap it. The `mail` extension's queue service
-declares `Correspondence` for this.
+operations that read a session's letters or history.
+[`command.other_session_needs`](../src/albedo/harness/sdk/command.gleam) decides
+every `command.StateOp` in an exhaustive `case`, so a new operation does not
+compile until it is classified:
+
+- `QueueRead`, `QueueDrop`, and `QueueArrange` need `Correspondence`.
+- `ContextSummary`, `ContextPage`, `KernelJobs`, and `KernelRead` need
+  `History`. Their answers carry what the session ran and its output, including
+  the retained output of its background jobs.
+- The rest need nothing more than `SessionState`. They set or report the
+  session's settings, drive its turn, or start, stop, or replace its kernel or
+  jobs, and answer no output.
+
+`capability.session_functions` lists the operations that need a capability by
+constructor name, which the lint reads, and
+[`extension_capability_test`](../test/harness/extension_capability_test.gleam)
+checks that the list and the classification agree. `extension.gate_daemon`
+checks them with `storage.permit_session` for the session the context serves,
+and refuses an operation whose two answers disagree. An extension that declares
+every capability these operations need gets the host's `session_state`
+unchanged. `host.Context.session_state` serves the calling session, which its
+handle is bound to, so the host does not wrap it. The `mail` extension's queue
+service declares `Correspondence` for this, and the `run` extension's service,
+which lists and reads any session's jobs, declares `History`.
 
 `History` and `Correspondence` grant nothing of each other. Letters are where a
 producer's posts stand, which a service needs without reading any transcript. A
