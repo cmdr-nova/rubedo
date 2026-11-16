@@ -98,6 +98,8 @@ pub const fields = [
   #("host.Context", "imagegens", Providers),
   #("host.Context", "followers", Providers),
   #("host.Context", "kernel_resources", KernelResources),
+  // `recorded` answers every session's kernels, so it also needs Sessions.
+  #("host.Context", "kernel_resources", Sessions),
   #("extension.Daemon", "inbox", Inbox),
   #("extension.Daemon", "upstream", Upstream),
   #("extension.Daemon", "models", Models),

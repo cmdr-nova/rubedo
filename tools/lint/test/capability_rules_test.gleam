@@ -908,6 +908,20 @@ pub fn main() {
     "alpha/extension.gleam",
     sdk
       <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]) }",
+    2,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.KernelResources]\n"
+      <> build(
+      "alpha",
+      "alpha",
+      "extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })])",
+      "uses:",
+    ),
     1,
   )
   check(

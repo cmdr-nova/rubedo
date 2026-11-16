@@ -5,6 +5,7 @@
 //// a per-session one (the composition) shows what it actually costs.
 
 import albedo/harness/extension/composition
+import albedo/harness/host_install
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import gleam/int
@@ -25,6 +26,7 @@ fn report(name: String, term: a) -> Nil {
 }
 
 pub fn main() -> Nil {
+  host_install.install()
   let workspace = "/tmp"
   let assert Ok(host) = runtime.start(":memory:")
   session_fixture.initialise(host)

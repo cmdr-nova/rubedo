@@ -146,13 +146,14 @@ fn returns_routes(
   }
 }
 
-/// The capability a context's field carries, if it is gated.
-pub fn capability_of(
+/// The capabilities a context's field carries, none when it is not gated. A
+/// field listed more than once needs every capability listed for it.
+pub fn capabilities_of(
   table: Table,
   context: String,
   field: String,
-) -> Result(String, Nil) {
-  list.find_map(table.fields, fn(entry) {
+) -> List(String) {
+  list.filter_map(table.fields, fn(entry) {
     case entry.0 == context && entry.1 == field {
       True -> Ok(entry.2)
       False -> Error(Nil)
@@ -393,19 +394,18 @@ fn pattern_reads(scope: Scope, pattern: glance.Pattern) -> List(Read) {
     glance.PatternVariant(location:, module:, constructor:, arguments:, ..) -> {
       let own = case context_named(scope, module, constructor) {
         Some(context) ->
-          list.filter_map(arguments, fn(argument) {
+          list.flat_map(arguments, fn(argument) {
             let label = case argument {
               glance.LabelledField(label:, ..) -> Ok(label)
               glance.ShorthandField(label:, ..) -> Ok(label)
               glance.UnlabelledField(_) -> Error(Nil)
             }
-            use label <- result.try(label)
-            use capability <- result.map(capability_of(
-              scope.table,
-              context,
-              label,
-            ))
-            Read(capability, label, context, location, False)
+            case label {
+              Ok(label) ->
+                capabilities_of(scope.table, context, label)
+                |> list.map(Read(_, label, context, location, False))
+              Error(Nil) -> []
+            }
           })
         None -> []
       }
@@ -442,11 +442,10 @@ fn expression_reads(
     glance.FieldAccess(location, glance.Variable(_, name), label) ->
       case dict.get(env, name) {
         Ok(context) ->
-          case capability_of(scope.table, context, label) {
-            Ok(capability) -> [
-              Read(capability, label, context, location, False),
-            ]
-            Error(Nil) -> holder_reads(scope, context, label, location)
+          case capabilities_of(scope.table, context, label) {
+            [] -> holder_reads(scope, context, label, location)
+            capabilities ->
+              list.map(capabilities, Read(_, label, context, location, False))
           }
         Error(Nil) -> granting(scope, Some(name), label, location)
       }

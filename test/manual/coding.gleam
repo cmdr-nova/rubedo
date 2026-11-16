@@ -3,6 +3,7 @@
 //// No credentials are retained in the kernel environment or output.
 
 import albedo/harness/extensions/work/ledger as work
+import albedo/harness/host_install
 import albedo/harness/runtime
 import albedo/harness/sdk/storage
 import albedo/openai_api as openai
@@ -28,6 +29,7 @@ fn now() -> Int
 fn with_runtime(host: runtime.Runtime, run: fn() -> a) -> a
 
 pub fn main() -> Nil {
+  host_install.install()
   let key = take_key()
   let workspace = env("ALBEDO_LIVE_WORKSPACE")
   case

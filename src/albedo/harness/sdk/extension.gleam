@@ -1172,12 +1172,18 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
     },
     session_state: gated_state(extension, context.session_state),
     control: gated_control(extension, context.control),
+    // `recorded` answers every session's kernels, so it needs `Sessions`
+    // as well, as `capability.fields` lists.
     kernel_resources: {
-      use refusal <- gate(
-        extension,
-        capability.KernelResources,
-        context.kernel_resources,
-      )
+      let sessions = {
+        use refusal <- gate(
+          extension,
+          capability.Sessions,
+          context.kernel_resources,
+        )
+        kernel.Resources(recorded: fn(_) { Error(refusal()) })
+      }
+      use refusal <- gate(extension, capability.KernelResources, sessions)
       kernel.Resources(recorded: fn(_) { Error(refusal()) })
     },
   )
