@@ -1,6 +1,7 @@
-//// Artifact version policy stays here; the SDK owns subscription lifetime.
+//// Artifact version policy stays here; `albedo_process/subscriptions` owns
+//// subscription lifetime.
 
-import albedo/harness/sdk/subscriptions
+import albedo_process/subscriptions
 
 /// Register before reading the artifact version to avoid missing an update.
 pub fn listen(artifact: String) -> subscriptions.Subscription {

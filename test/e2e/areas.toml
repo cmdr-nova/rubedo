@@ -36,7 +36,9 @@
   "downgrade_test.py",
   "migrations_test.py",
 ]
-"src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
+"packages/albedo_process/src/albedo_process/subscriptions.gleam" = [
+  "artifacts_test.py",
+]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
 "src/albedo/harness/skills/**" = ["skills_test.py"]

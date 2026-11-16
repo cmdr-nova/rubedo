@@ -1,17 +1,19 @@
 //// One-shot keyed wakeups. These carry no data and retain no event history.
 ////
-//// A shared registry table maps each subscription to its notifier process.
-//// Each notifier owns its registry entry and monitors the subscribing
-//// process. The daemon observation bus is independent.
+//// The public ETS table `albedo_process_subscriptions` maps each subscription
+//// to its notifier process. Each notifier owns its row and monitors the
+//// subscribing process. The first subscription that finds no table starts an
+//// unlinked owner that creates it and idles for the VM's lifetime. A killed
+//// owner takes the table with it: subscriptions waiting then miss the wakes
+//// published until the next subscription creates the table again, and wake
+//// at their timeouts instead.
 
-import albedo_protect
-import gleam/dynamic.{type Dynamic}
+import albedo_process/internal/table
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/list
-import gleam/result
 import gleam/string
 
 /// A subscription belongs to the process that creates it. Do not transfer it.
@@ -30,7 +32,8 @@ type Id =
   #(String, String, Reference)
 
 /// Register before reading the state whose changes `publish` announces.
-/// Namespaces must be stable extension identifiers, not dynamically made atoms.
+/// Name a namespace after its owning module. Namespaces and keys are stored
+/// as strings and never become atoms.
 /// Each call admits one subscription until wait, close, or owner death. There
 /// is no global admission cap; callers must bound their concurrent requests.
 pub fn subscribe(namespace: String, key: String) -> Subscription {
@@ -41,10 +44,10 @@ pub fn subscribe(namespace: String, key: String) -> Subscription {
   let notifier =
     process.spawn_unlinked(fn() {
       let owner_monitor = process.monitor(owner)
-      registry_register(AlbedoSdkSubscriptions, id, process.self())
+      register(id, process.self())
       process.send(ready, Nil)
       notify(owner_monitor, wakes)
-      registry_forget(AlbedoSdkSubscriptions, id)
+      forget(id)
     })
   let monitor = process.monitor(notifier)
   let started =
@@ -75,7 +78,7 @@ pub fn wait(subscription: Subscription, timeout: Int) -> Nil {
 /// been removed from the caller's mailbox. Idempotent for its owner.
 pub fn close(subscription: Subscription) -> Nil {
   owned(subscription)
-  registry_forget(AlbedoSdkSubscriptions, subscription.id)
+  forget(subscription.id)
   // A fresh monitor also makes repeated close calls terminate immediately.
   let closing = process.monitor(subscription.notifier)
   signal(subscription.notifier, Close)
@@ -93,25 +96,63 @@ pub fn close(subscription: Subscription) -> Nil {
 /// each. Publish after committing state. Later subscribers see no past wake.
 pub fn publish(namespace: String, key: String) -> Nil {
   let any = atom.create("_")
-  let missing = atom.to_dynamic(atom.create("undefined"))
-  case whereis(AlbedoSdkSubscriptions) == missing {
-    // The table does not exist until the first subscription creates it.
-    True -> []
-    // The registry never deletes a table. The guard keeps a missing table
-    // an empty answer, as before.
-    False ->
-      albedo_protect.attempt(fn() {
-        match_object(AlbedoSdkSubscriptions, #(#(namespace, key, any), any))
-      })
-      |> result.unwrap([])
+  // No table means no subscriber yet, and a table gone since reads as none.
+  case table.exists(AlbedoProcessSubscriptions) {
+    False -> []
+    True ->
+      table.unless_missing(
+        fn() {
+          match_object(AlbedoProcessSubscriptions, #(
+            #(namespace, key, any),
+            any,
+          ))
+        },
+        [],
+      )
   }
   |> list.each(fn(entry) {
     // Taking admits at most one wake even with concurrent publishers.
-    case take(AlbedoSdkSubscriptions, entry.0) {
+    case
+      table.unless_missing(
+        fn() { take(AlbedoProcessSubscriptions, entry.0) },
+        [],
+      )
+    {
       [#(_, notifier)] -> signal(notifier, Wake)
       _ -> Nil
     }
   })
+}
+
+/// Records `notifier` under `id`, creating the table when there is none.
+fn register(id: Id, notifier: Pid) -> Nil {
+  table.ensure(AlbedoProcessSubscriptions, fn() {
+    ets_new(AlbedoProcessSubscriptions, [
+      Public,
+      NamedTable,
+      ReadConcurrency(True),
+    ])
+  })
+  case
+    table.unless_missing(
+      fn() { insert(AlbedoProcessSubscriptions, #(id, notifier)) },
+      False,
+    )
+  {
+    True -> Nil
+    // The table vanished between creating and inserting.
+    False -> register(id, notifier)
+  }
+}
+
+fn forget(id: Id) -> Nil {
+  table.unless_missing(
+    fn() {
+      delete(AlbedoProcessSubscriptions, id)
+      Nil
+    },
+    Nil,
+  )
 }
 
 /// Forward one wake to the owner, then wait for close or owner death.
@@ -169,9 +210,17 @@ fn owned(subscription: Subscription) -> Nil {
   }
 }
 
-/// The registry table, the atom `albedo_sdk_subscriptions`.
+/// The subscription table, the atom `albedo_process_subscriptions`.
 type Table {
-  AlbedoSdkSubscriptions
+  AlbedoProcessSubscriptions
+}
+
+/// `ets:new` options, as OTP spells them. The table is a `set`, ETS's
+/// default.
+type TableOption {
+  Public
+  NamedTable
+  ReadConcurrency(Bool)
 }
 
 /// A message to a notifier, the atom `wake` or `close`.
@@ -188,11 +237,14 @@ fn signal(notifier: Pid, message: Signal) -> Nil {
 @external(erlang, "erlang", "send")
 fn send(pid: Pid, message: Signal) -> Signal
 
-@external(erlang, "albedo_registry", "register")
-fn registry_register(table: Table, id: Id, notifier: Pid) -> Nil
+@external(erlang, "ets", "new")
+fn ets_new(name: Table, options: List(TableOption)) -> Table
 
-@external(erlang, "albedo_registry", "forget")
-fn registry_forget(table: Table, id: Id) -> Nil
+@external(erlang, "ets", "insert")
+fn insert(table: Table, row: #(Id, Pid)) -> Bool
+
+@external(erlang, "ets", "delete")
+fn delete(table: Table, id: Id) -> Bool
 
 @external(erlang, "ets", "match_object")
 fn match_object(
@@ -202,8 +254,3 @@ fn match_object(
 
 @external(erlang, "ets", "take")
 fn take(table: Table, id: Id) -> List(#(Id, Pid))
-
-/// The table's identifier, or `undefined` before the first subscription
-/// creates it.
-@external(erlang, "ets", "whereis")
-fn whereis(table: Table) -> Dynamic

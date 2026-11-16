@@ -29,12 +29,10 @@
 //// and a later `start` of the same key can run beside it. Nothing stops the
 //// owner except killing it by hand.
 
-import albedo_protect
+import albedo_process/internal/table
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
-import gleam/string
 
 /// A namespace of single-flight keys.
 pub opaque type Once {
@@ -122,14 +120,14 @@ type Claim =
 fn claim_for(claim: Claim, worker: Pid) -> Bool {
   ensure_table()
   case
-    unless_missing(
+    table.unless_missing(
       fn() { insert_new(AlbedoProcessOnce, #(claim, worker)) },
       False,
     )
   {
     True -> True
     False ->
-      case unless_missing(fn() { lookup(AlbedoProcessOnce, claim) }, []) {
+      case table.unless_missing(fn() { lookup(AlbedoProcessOnce, claim) }, []) {
         [#(_, previous), ..] ->
           case process.is_alive(previous) {
             True -> False
@@ -154,7 +152,7 @@ fn retire(claim: Claim, worker: Pid) -> Nil {
 /// Removes `claim` only while `holder` still holds it, so a holder cannot
 /// release a claim a later holder has taken since.
 fn release(claim: Claim, holder: Pid) -> Nil {
-  unless_missing(
+  table.unless_missing(
     fn() {
       delete_object(AlbedoProcessOnce, #(claim, holder))
       Nil
@@ -163,64 +161,10 @@ fn release(claim: Claim, holder: Pid) -> Nil {
   )
 }
 
-/// Starts the table's owner when there is no table.
 fn ensure_table() -> Nil {
-  case ets_whereis(AlbedoProcessOnce) == undefined() {
-    False -> Nil
-    True -> {
-      let ready = process.new_subject()
-      let owner = process.spawn_unlinked(fn() { own_table(ready) })
-      let monitor = process.monitor(owner)
-      let started =
-        process.new_selector()
-        |> process.select_map(ready, fn(_) { Ok(Nil) })
-        |> process.select_specific_monitor(monitor, Error)
-        |> process.selector_receive_forever
-      process.demonitor_process(monitor)
-      case started {
-        Ok(Nil) -> Nil
-        Error(down) ->
-          panic as { "once table did not start: " <> string.inspect(down) }
-      }
-    }
-  }
-}
-
-/// The creator whose `ets:new` wins owns the table and idles for the VM's
-/// lifetime. A losing creator acknowledges the existing table and exits.
-fn own_table(ready: Subject(Nil)) -> Nil {
-  case
-    albedo_protect.rescue(fn() {
-      ets_new(AlbedoProcessOnce, [Public, NamedTable])
-    })
-  {
-    Ok(_) -> {
-      process.send(ready, Nil)
-      process.sleep_forever()
-    }
-    Error(crash) ->
-      case ets_whereis(AlbedoProcessOnce) == undefined() {
-        True -> albedo_protect.raise(crash)
-        False -> process.send(ready, Nil)
-      }
-  }
-}
-
-/// `run()`, or `missing` when it raises `badarg`, which an ETS call does when
-/// its table is gone. Any other exception is raised again.
-fn unless_missing(run: fn() -> a, missing: a) -> a {
-  case albedo_protect.rescue(run) {
-    Ok(value) -> value
-    Error(crash) ->
-      case crash.reason == atom.to_dynamic(atom.create("badarg")) {
-        True -> missing
-        False -> albedo_protect.raise(crash)
-      }
-  }
-}
-
-fn undefined() -> Dynamic {
-  atom.to_dynamic(atom.create("undefined"))
+  table.ensure(AlbedoProcessOnce, fn() {
+    ets_new(AlbedoProcessOnce, [Public, NamedTable])
+  })
 }
 
 /// The claim table, the atom `albedo_process_once`.
@@ -237,10 +181,6 @@ type TableOption {
 
 @external(erlang, "ets", "new")
 fn ets_new(name: Table, options: List(TableOption)) -> Table
-
-/// The table's identifier, or `undefined` when it does not exist.
-@external(erlang, "ets", "whereis")
-fn ets_whereis(name: Table) -> Dynamic
 
 @external(erlang, "ets", "insert_new")
 fn insert_new(table: Table, row: #(Claim, Pid)) -> Bool

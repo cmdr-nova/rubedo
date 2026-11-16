@@ -3,9 +3,9 @@
 %% A subscription is the Gleam record
 %% {subscription, Owner, Notifier, Monitor, Wakes, Id}, and a wake arrives on
 %% the Wakes subject as {Tag, nil}.
--module(albedo_sdk_subscriptions_test).
+-module(albedo_process_subscriptions_test).
 -include_lib("eunit/include/eunit.hrl").
--define(SUBSCRIPTIONS, 'albedo@harness@sdk@subscriptions').
+-define(SUBSCRIPTIONS, 'albedo_process@subscriptions').
 
 owner_death_test() ->
     Parent = self(),
@@ -28,7 +28,7 @@ owner_death_test() ->
                 {'DOWN', NotifierMonitor, process, Notifier, normal} -> ok
             after 1000 -> error(notifier_alive)
             end,
-            ?assertEqual(undefined, albedo_registry:lookup(albedo_sdk_subscriptions, Id))
+            ?assertEqual([], ets:lookup(albedo_process_subscriptions, Id))
     after 1000 -> error(not_registered)
     end.
 
@@ -45,12 +45,12 @@ multiple_waiters_and_namespace_test() ->
                     {Ref, nil} -> ok
                 after 1000 -> error(missed_wake)
                 end,
-                ?assertEqual(undefined, albedo_registry:lookup(albedo_sdk_subscriptions, Id))
+                ?assertEqual([], ets:lookup(albedo_process_subscriptions, Id))
             end
          || Subscription <- [First, Second]
         ],
         {subscription, _, _, _, {subject, _, OtherRef}, OtherId} = Other,
-        ?assertMatch({ok, _}, albedo_registry:lookup(albedo_sdk_subscriptions, OtherId)),
+        ?assertMatch([_], ets:lookup(albedo_process_subscriptions, OtherId)),
         receive
             {OtherRef, nil} -> error(namespace_leak)
         after 0 -> ok
@@ -78,7 +78,7 @@ timeout_race(Order) ->
                     close_first ->
                         ?SUBSCRIPTIONS:publish(<<"artifacts-test">>, <<"race">>),
                         %% Also force the message from a publisher that took
-                        %% the registry entry before close but sent afterward.
+                        %% the table row before close but sent afterward.
                         Notifier ! wake;
                     wake_first ->
                         ok
@@ -101,7 +101,7 @@ timeout_race(Order) ->
         end,
         nil = ?SUBSCRIPTIONS:wait(Subscription, 0),
         ?assertNot(is_process_alive(Notifier)),
-        ?assertEqual(undefined, albedo_registry:lookup(albedo_sdk_subscriptions, Id)),
+        ?assertEqual([], ets:lookup(albedo_process_subscriptions, Id)),
         receive
             {Ref, nil} -> error(stale_wake)
         after 0 -> ok

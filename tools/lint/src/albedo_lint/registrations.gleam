@@ -57,6 +57,9 @@ const once = "packages/albedo_process/src/albedo_process/once.gleam"
 
 const pinned = "packages/albedo_process/src/albedo_process/pinned.gleam"
 
+const subscriptions =
+  "packages/albedo_process/src/albedo_process/subscriptions.gleam"
+
 const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
@@ -126,6 +129,12 @@ pub const reviewed = [
     "the claim table albedo_process_once, which holds the process running each claimed key",
   ),
   Allowed(
+    subscriptions,
+    "ets:new",
+    Subscriptions,
+    "the subscription table albedo_process_subscriptions, which holds the notifier that wakes each subscriber",
+  ),
+  Allowed(
     http_pool,
     "gleam/erlang/process.register",
     Cache,
@@ -175,20 +184,6 @@ pub const reviewed = [
     "albedo_registry:forget",
     Cache,
     "drops a model list before a forced refetch",
-  ),
-  Allowed(
-    sdk
-    <> "subscriptions.gleam",
-    "albedo_registry:register",
-    Subscriptions,
-    "sdk/subscriptions notifier for one subscriber",
-  ),
-  Allowed(
-    sdk
-    <> "subscriptions.gleam",
-    "albedo_registry:forget",
-    Subscriptions,
-    "sdk/subscriptions close and owner-death cleanup",
   ),
   Allowed(
     pinned,
