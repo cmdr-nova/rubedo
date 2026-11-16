@@ -1,7 +1,7 @@
 """Image viewer interactions through the real web client and private daemon.
 
-HTTP tests cannot observe native dialog focus, keyboard navigation, canvas zoom,
-or phone sizing. On a disposable seeded kit review (using replies.py), run
+HTTP tests cannot observe native dialog focus, keyboard navigation, gestures,
+canvas zoom, or phone sizing. On a disposable seeded kit review (using replies.py), run
 ``await image_gallery_check.check(ui)``. This sends synthetic tool images and
 uploads into the seed's hello chat and closes its window at the end. Captures
 are saved in the review's shots directory. Always stop the review in finally.
@@ -43,6 +43,22 @@ async def check(ui: kit.Review) -> list[str]:
             "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
         )
 
+    async def settle():
+        # Waits out the close fade, then until the springs stop moving (a
+        # headless page may draw slowly enough to stretch them past a second).
+        await ui.js("""() => new Promise(done => {
+          const look = () => [...document.querySelectorAll('dialog .track, dialog img')]
+            .map(e => e.style.transform).join();
+          let last = null;
+          const tick = () => {
+            const now = look();
+            if (now === last) return done();
+            last = now;
+            setTimeout(tick, 150);
+          };
+          setTimeout(tick, 300);
+        })""")
+
     async def touch_button(name):
         await ui.page.cdp.send(
             "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1}
@@ -67,28 +83,59 @@ async def check(ui: kit.Review) -> list[str]:
         return await ui.js("""() => {
           const d = document.querySelector('dialog[aria-label="Image viewer"]');
           if (!d) return null;
-          const image = d.querySelector('img'), r = d.getBoundingClientRect();
-          return {count:d.querySelector('header span').textContent.trim(),
-            src:image.src, original:d.querySelector('a').href,
-            target:d.querySelector('a').target, focus:d.contains(document.activeElement),
+          const image = d.querySelector('li:not([aria-hidden="true"]) img');
+          const r = image.getBoundingClientRect(), v = d.querySelector('.viewport');
+          return {count:d.querySelector('[aria-live]').textContent.replace(/\s+/g, ' ').trim(),
+            src:image.src, focus:d.contains(document.activeElement),
             fits:r.x >= -1 && r.y >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
-            imageFits:image.getBoundingClientRect().height <= d.querySelector('.image').clientHeight + 1,
-            loaded:image.complete && image.naturalWidth > 0};
+            loaded:image.complete && image.naturalWidth > 0 && r.width > 0,
+            zoomed:v.classList.contains('zoomed'),
+            center:[r.x + r.width / 2, r.y + r.height / 2]};
         }""")
 
     # Real show_image results, including a portrait and landscape. No extra tab.
     before = await ui.page.cdp.send("Target.getTargets")
     await click("link", "Tool image #1")
     assert (await state())["count"] == "Tool image 1 of 3"
-    assert (await ui.focused())["label"] == "Close image viewer"
+    assert (await state())["focus"]
+    await settle()
     await ui.key("Escape")
+    await settle()
     assert (await ui.focused())["label"] == "Tool image #1"
     await ui.key("Enter")
     assert (await state())["count"] == "Tool image 1 of 3"
+    # The carousel stops at its ends, like the Bluesky viewer.
     await ui.key("ArrowLeft")
-    assert (await state())["count"] == "Tool image 3 of 3"
+    assert (await state())["count"] == "Tool image 1 of 3"
     await ui.key("ArrowRight")
+    await ui.key("ArrowLeft")
     await click("button", "Next image")
+    assert (await state())["count"] == "Tool image 2 of 3"
+    await settle()
+
+    # Double-click zooms around the pointer and back; ctrl-wheel zooms too.
+    x, y = (await state())["center"]
+    await ui.click(x, y, count=2)
+    await settle()
+    assert (await state())["zoomed"]
+    shots.append(await ui.shot("gallery-zoomed"))
+    await ui.click(x, y, count=2)
+    await settle()
+    assert not (await state())["zoomed"]
+    await ui.wheel(x, y, 0, -120, mods=kit.CTRL)
+    await settle()
+    assert (await state())["zoomed"]
+    await ui.click(x, y, count=2)
+    await settle()
+    # A sideways drag pages; a short one springs back.
+    await ui.drag((x + 200, y), (x - 300, y))
+    await settle()
+    assert (await state())["count"] == "Tool image 3 of 3"
+    await ui.drag((x, y), (x + 40, y))
+    await settle()
+    assert (await state())["count"] == "Tool image 3 of 3"
+    await ui.drag((x - 200, y), (x + 300, y))
+    await settle()
     assert (await state())["count"] == "Tool image 2 of 3"
     for _ in range(8):
         await ui.key("Tab")
@@ -119,24 +166,30 @@ async def check(ui: kit.Review) -> list[str]:
             await touch_button("Next image")
         else:
             await click("button", "Next image")
+        await settle()
         current = await state()
-        assert current["fits"] and current["imageFits"] and current["loaded"], current
-        assert current["src"] == current["original"] and current["target"] == "_blank"
+        assert current["fits"] and current["loaded"], current
         shots.append(await ui.shot(f"gallery-{width}-{theme}-second"))
         if width == 390:
             await touch_button("Close image viewer")
         else:
             await click("button", "Close image viewer")
+        await settle()
         assert await state() is None
         assert (await ui.focused())["label"] == "Tool image #1"
         shots.append(await ui.shot(f"gallery-{width}-{theme}-closed"))
         await click("link", "Tool image #1")
 
-    # The explicit original action really opens the same authenticated URL.
-    original = (await state())["original"]
+    # The options menu's original action really opens the same authenticated URL.
+    original = (await state())["src"]
+    await click("button", "Image options")
+    shots.append(await ui.shot("gallery-menu"))
+    assert await ui.js(
+        "() => document.activeElement.textContent.trim() === 'Open original'"
+    )
     targets = await ui.page.cdp.send("Target.getTargets")
     known = {target["targetId"] for target in targets["targetInfos"]}
-    await click("link", "Open original ↗")
+    await click("menuitem", "Open original")
     await frame()
     targets = await ui.page.cdp.send("Target.getTargets")
     opened = [
@@ -150,6 +203,7 @@ async def check(ui: kit.Review) -> list[str]:
                 "Target.closeTarget", {"targetId": target["targetId"]}
             )
     await ui.key("Escape")
+    await settle()
     await ui.size(1440, 900)
     await ui.page.cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
     await frame()
@@ -176,7 +230,11 @@ async def check(ui: kit.Review) -> list[str]:
     assert (await state())["count"] == "Image 1 of 2"
     await ui.key("ArrowRight")
     assert (await state())["count"] == "Image 2 of 2"
-    await ui.key("Escape")
+    # A vertical drag past the threshold dismisses.
+    x, y = (await state())["center"]
+    await ui.drag((x, y), (x, y + 240))
+    await settle()
+    assert await state() is None
     assert (await ui.focused())["label"] == "Image #1"
 
     # Modified/context activation must remain a real anchor route. Cancel the

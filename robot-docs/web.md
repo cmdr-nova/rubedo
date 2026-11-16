@@ -119,12 +119,18 @@ transcript's pending rows and shows only in the queue until it is committed.
 from tool results, including `show_image`, using their history image references.
 These previews remain visible when tool details collapse. Selecting an uploaded
 image or tool preview opens the shared
-[`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) modal viewer.
-Buttons and Left/Right arrow keys browse the existing image strip: one message
-for uploads, or one tool-work stretch for tool images. Escape or Close returns
-focus to the selected preview. Open original and modified clicks keep the
-original image URL available in a new tab. Markdown image syntax remains a link,
-not an automatically loaded remote image.
+[`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) full-screen
+viewer, modelled on the Bluesky web client's lightbox. It browses the existing
+image strip: one message for uploads, or one tool-work stretch for tool images.
+The side buttons, Left/Right arrow keys, and a sideways drag page through it
+without wrapping. Double-click or double-tap, a pinch, or Ctrl-wheel zooms, and
+a zoomed image pans. A vertical swipe, a click beside the image, Escape, or
+Close dismisses it and returns focus to the selected preview. A tap toggles the
+controls. The options menu opens the original in a new tab, downloads it, or
+shares or copies its link. Modified clicks keep the original image URL available
+in a new tab. [`lightbox.ts`](../web/src/lib/chat/lightbox.ts) holds the gesture
+and spring state, a port of the `@oomfware/lightbox` engine with no DOM.
+Markdown image syntax remains a link, not an automatically loaded remote image.
 
 ## Context controls
 
