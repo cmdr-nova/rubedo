@@ -98,7 +98,7 @@ fn projections_write_nothing(
         runtime.prepared(session),
         "model",
         "",
-        fn(_) { Error("a projection must not summarize") },
+        fn(_) { Error(compaction.Failed("a projection must not summarize")) },
         history,
       )
     changes(ledger) |> should.equal(before)

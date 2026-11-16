@@ -1919,7 +1919,8 @@ pub fn prepare_history_with(
   prepared: Prepared,
   model: String,
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
   history: List(types.Input),
 ) -> Result(List(types.Input), String) {
   prepare_view_scoped(
@@ -2521,7 +2522,8 @@ pub fn compact_history_scoped(
   source: String,
   endpoint: Option(String),
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
   history: List(types.Input),
 ) -> Result(List(types.Input), String) {
   prepare_view_scoped(
@@ -2551,7 +2553,8 @@ pub fn prepare_view_scoped(
   source: String,
   endpoint: Option(String),
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
   history: List(types.Input),
   force: Bool,
   images: types.ImageLimits,
@@ -2599,7 +2602,7 @@ pub fn project_view_scoped(
     source,
     endpoint,
     instructions,
-    fn(_) { Error("a projection never summarizes") },
+    fn(_) { Error(compaction.Failed("a projection never summarizes")) },
     history,
     False,
     images,
@@ -2618,7 +2621,8 @@ fn view_scoped(
   source: String,
   endpoint: Option(String),
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
   history: List(types.Input),
   force: Bool,
   images: types.ImageLimits,

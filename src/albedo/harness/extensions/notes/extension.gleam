@@ -215,6 +215,7 @@ fn write_notes(
         replay_instructions(config.budget_tokens, previous, boundary),
         Some(current),
       ))
+      |> result.map_error(fn(error) { error.reason })
       |> result.try(written)
       |> result.map(fn(text) {
         context.compacting(compaction.StepCompleted)
@@ -258,6 +259,7 @@ fn write_separately(
         instructions(config.budget_tokens),
         None,
       ))
+      |> result.map_error(fn(error) { error.reason })
       |> result.try(written)
       |> result.map(fn(value) {
         context.compacting(compaction.StepCompleted)

@@ -259,7 +259,7 @@ pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
       runtime.prepared(session),
       "model-a",
       "",
-      fn(_) { Error("must not summarize") },
+      fn(_) { Error(compaction.Failed("must not summarize")) },
       history(),
     )
   string.contains(summary, "folded facts") |> should.be_true

@@ -358,7 +358,8 @@ pub fn a_window_beyond_one_request_is_summarized_in_parts_test() -> Nil {
 fn compact(
   host: runtime.Runtime,
   session: runtime.Session,
-  summarize: fn(compaction.SummaryRequest) -> Result(String, String),
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(String, compaction.SummaryError),
   history: List(types.Input),
 ) -> Result(List(types.Input), String) {
   runtime.compact_history_scoped(
@@ -475,7 +476,12 @@ pub fn a_twice_empty_summary_keeps_the_source_verbatim_test() -> Nil {
   save(host, history)
 
   let assert Ok(_) =
-    compact(host, session, fn(_) { Error(compaction.empty_summary) }, history)
+    compact(
+      host,
+      session,
+      fn(_) { Error(compaction.Unfinished(compaction.empty_summary)) },
+      history,
+    )
   let assert Ok([leaf]) = graph.frontier(lcm_storage(ledger), "lcm-test")
   leaf.summary
   |> string.starts_with(

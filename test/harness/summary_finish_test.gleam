@@ -19,27 +19,26 @@ pub fn a_finished_reply_is_kept_trimmed_test() -> Nil {
 
 pub fn an_empty_reply_is_empty_whatever_stopped_it_test() -> Nil {
   compaction.reply_text(" ", types.Complete)
-  |> should.equal(Error(compaction.empty_summary))
+  |> should.equal(Error(compaction.Unfinished(compaction.empty_summary)))
   compaction.reply_text("", types.OtherFinish("refusal"))
-  |> should.equal(Error(compaction.empty_summary))
+  |> should.equal(Error(compaction.Unfinished(compaction.empty_summary)))
 }
 
 pub fn a_refused_or_filtered_reply_keeps_nothing_test() -> Nil {
-  let assert Error(refused) =
+  let assert Error(compaction.Unfinished(_)) =
     compaction.reply_text(
       "# Session memory\n\nThe user is ana (DM channel `1560837207336689",
       types.OtherFinish("refusal"),
     )
-  compaction.unfinished_summary(refused) |> should.be_true
-  let assert Error(filtered) =
+  let assert Error(compaction.Unfinished(_)) =
     compaction.reply_text("partial", types.ContentFiltered)
-  compaction.unfinished_summary(filtered) |> should.be_true
+  Nil
 }
 
 pub fn a_short_reply_cut_at_its_limit_keeps_nothing_test() -> Nil {
-  let assert Error(reason) =
+  let assert Error(compaction.Unfinished(_)) =
     compaction.reply_text("a title and half a line", types.LengthLimit)
-  compaction.unfinished_summary(reason) |> should.be_true
+  Nil
 }
 
 pub fn a_long_reply_cut_at_its_limit_says_where_it_stopped_test() -> Nil {
@@ -54,9 +53,4 @@ pub fn a_long_reply_cut_at_its_limit_says_where_it_stopped_test() -> Nil {
   // mark's words is not cut off.
   let assert Ok(lookalike) = compaction.reply_text(kept.text, types.Complete)
   lookalike.cut_off |> should.be_false
-}
-
-pub fn other_errors_are_not_recoverable_test() -> Nil {
-  compaction.unfinished_summary("summarizer provider request failed: 500")
-  |> should.be_false
 }

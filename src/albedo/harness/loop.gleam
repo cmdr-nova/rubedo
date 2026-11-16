@@ -754,6 +754,7 @@ pub fn summarize_branch(
     ),
   )
   |> result.map(fn(summary) { summary.text })
+  |> result.map_error(fn(error) { error.reason })
 }
 
 /// One background call: `request` sent exactly as given — never rebuilt
@@ -783,7 +784,8 @@ pub fn auxiliary(
   |> result.map(fn(turn) {
     compaction.Answer(
       turn.usage,
-      compaction.reply_text(visible_text(turn), turn.finish),
+      compaction.reply_text(visible_text(turn), turn.finish)
+        |> result.map_error(fn(error) { error.reason }),
     )
   })
 }
@@ -1933,7 +1935,7 @@ fn summarize(
   state: Loop,
   original_entries: List(transcript.Entry),
   request: compaction.SummaryRequest,
-) -> Result(compaction.Summary, String) {
+) -> Result(compaction.Summary, compaction.SummaryError) {
   let compaction.SummaryRequest(
     model,
     previous,
@@ -1982,8 +1984,10 @@ fn summarize(
     )
     |> result.try(whole)
     |> result.map_error(fn(error) {
-      "summarizer provider request failed: "
-      <> describe(state.upstream, model, error)
+      compaction.Failed(
+        "summarizer provider request failed: "
+        <> describe(state.upstream, model, error),
+      )
     })
   state.report_compacting(compaction.CallFinished)
   use called <- result.try(outcome)

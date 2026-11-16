@@ -72,7 +72,7 @@ pub fn legacy_item_count_state_resumes_and_compaction_upgrades_it_test() -> Nil 
       runtime.prepared(session),
       "model-a",
       "",
-      fn(_) { Error("must not summarize") },
+      fn(_) { Error(compaction.Failed("must not summarize")) },
       history,
     )
   string.contains(summary, "legacy facts") |> should.be_true

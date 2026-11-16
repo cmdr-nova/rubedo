@@ -418,7 +418,8 @@ fn load_state(
 /// eviction, such as a large window's history before a switch to a smaller
 /// model, never asks the summarizer for more than half its window.
 fn summarize_chunks(
-  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
   model: String,
   previous: Option(String),
   chunks: List(List(types.Input)),
@@ -436,6 +437,7 @@ fn summarize_chunks(
         None,
       ))
       |> result.map(fn(summary) { string.trim(summary.text) })
+      |> result.map_error(fn(error) { error.reason })
       |> result.try(fn(value) {
         use _ <- result.try(compaction.require(value != "", empty_summary))
         progress(compaction.StepCompleted)

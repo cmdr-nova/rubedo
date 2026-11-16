@@ -132,7 +132,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
         "model",
         None,
         "",
-        fn(_) { Error("summary unavailable") },
+        fn(_) { Error(compaction.Failed("summary unavailable")) },
         next,
       )
     })

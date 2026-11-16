@@ -906,7 +906,8 @@ pub fn attempt_replay(
       max_summary_tokens,
       instructions,
       Some(current),
-    )),
+    ))
+    |> result.map_error(fn(error) { error.reason }),
   )
   let text = string.trim(summary.text)
   use _ <- result.try(compaction.require(text != "", compaction.empty_summary))
@@ -1133,11 +1134,8 @@ fn attempt_summary(
   {
     Ok(summary) ->
       Ok(compaction.Summary(..summary, text: string.trim(summary.text)))
-    Error(reason) ->
-      case compaction.unfinished_summary(reason) {
-        True -> Ok(compaction.Summary("", False))
-        False -> Error(reason)
-      }
+    Error(compaction.Unfinished(_)) -> Ok(compaction.Summary("", False))
+    Error(compaction.Failed(reason)) -> Error(reason)
   }
 }
 
