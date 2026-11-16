@@ -7,7 +7,7 @@
 //// messages, so an attempt that finishes late cannot reach the caller. A
 //// guardian process ends the coordinator when the caller dies, including
 //// while it is inside a socket ownership operation. The socket and TLS calls
-//// themselves are in `albedo_connect.erl`.
+//// themselves are direct bindings to gen_tcp, ssl, inet and public_key.
 
 import albedo/clock
 import albedo/harness/sdk/network.{type Route, Direct, Proxy}
@@ -639,11 +639,7 @@ fn tunnel(
         }
         Ok(Nil), Tcp -> Ok(socket)
         Ok(Nil), Tls -> {
-          let address = case parse_address(binary_to_list(target)) {
-            Ok(ip) -> ip
-            Error(_) -> coerce(binary_to_list(target))
-          }
-          upgrade(tcp, address, tls_options, deadline_ms)
+          upgrade(tcp, address(target), tls_options, deadline_ms)
           |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
         }
       }
@@ -651,31 +647,224 @@ fn tunnel(
   }
 }
 
-@external(erlang, "albedo_connect", "upgrade")
-fn upgrade(
-  socket: proxy.Socket,
-  address: Dynamic,
-  options: SocketOptions,
-  deadline_ms: Int,
-) -> Result(Socket, Reason)
+/// Where a dial goes: an IP literal, or a name the resolver looks up.
+type Address {
+  IpAddress(ip: Dynamic)
+  HostName(name: Charlist)
+}
 
-@external(erlang, "erlang", "binary_to_list")
-fn binary_to_list(text: String) -> Charlist
+fn address(host: String) -> Address {
+  let name = binary_to_list(host)
+  case parse_address(name) {
+    Ok(ip) -> IpAddress(ip)
+    Error(_) -> HostName(name)
+  }
+}
 
-@external(erlang, "albedo_connect", "dial")
+fn address_term(address: Address) -> Dynamic {
+  case address {
+    IpAddress(ip) -> ip
+    HostName(name) -> coerce(name)
+  }
+}
+
+/// The native socket family a dial asks gen_tcp for.
+type NativeFamily {
+  Inet
+  Inet6
+}
+
+/// Connects to `endpoint` over `family`, then upgrades to TLS when the
+/// endpoint asks for it. The phase names where a failure happened.
 fn dial(
   endpoint: Endpoint,
   family: Family,
   options: SocketOptions,
   tls_options: SocketOptions,
   deadline_ms: Int,
-) -> Result(Socket, #(Phase, Reason))
+) -> Result(Socket, #(Phase, Reason)) {
+  let address = address(endpoint.host)
+  let native = case family {
+    Ipv4 -> Inet
+    Ipv6 -> Inet6
+  }
+  case remaining(deadline_ms) {
+    0 -> Error(#(Connecting, timeout()))
+    timeout -> {
+      let options = coerce([coerce(native), ..coerce(options)])
+      case
+        gen_tcp_connect(address_term(address), endpoint.port, options, timeout)
+      {
+        Error(reason) -> Error(#(Connecting, reason))
+        Ok(tcp) -> {
+          mark_bulk(tcp, native)
+          case endpoint.transport {
+            Tcp -> Ok(coerce(#(Tcp, tcp)))
+            Tls ->
+              upgrade(tcp, address, tls_options, deadline_ms)
+              |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
+          }
+        }
+      }
+    }
+  }
+}
 
-@external(erlang, "albedo_connect", "controlling_process")
-fn controlling_process(socket: Socket, owner: Pid) -> Result(Nil, Reason)
+/// Marks the connection DSCP CS1 (bulk), so routers that queue by DSCP and
+/// Wi-Fi's background access category send games and calls ahead of a
+/// multi-megabyte request upload. A platform that refuses the option leaves
+/// the connection unmarked.
+fn mark_bulk(tcp: proxy.Socket, family: NativeFamily) -> Nil {
+  let _ = case family {
+    Inet -> inet_setopts(tcp, [Tos(32)])
+    Inet6 -> inet_setopts(tcp, [Tclass(32)])
+  }
+  Nil
+}
 
-@external(erlang, "albedo_connect", "close_socket")
-fn close_socket(socket: Socket) -> Nil
+type MarkOption {
+  Tos(Int)
+  Tclass(Int)
+}
+
+/// Upgrades `tcp` to TLS within the deadline. An IP literal gets no SNI,
+/// and its certificate must name that address.
+fn upgrade(
+  tcp: proxy.Socket,
+  address: Address,
+  tls_options: SocketOptions,
+  deadline_ms: Int,
+) -> Result(Socket, Reason) {
+  let options = case address {
+    IpAddress(_) ->
+      coerce([
+        coerce(#(ServerNameIndication, Disable)),
+        ..proplists_delete(ServerNameIndication, coerce(tls_options))
+      ])
+    HostName(_) -> tls_options
+  }
+  case remaining(deadline_ms) {
+    0 -> {
+      let _ = gen_tcp_close(tcp)
+      Error(timeout())
+    }
+    timeout ->
+      case ssl_connect(tcp, options, timeout) {
+        Ok(tls) -> verify_ip(tls, address)
+        Error(reason) -> {
+          let _ = gen_tcp_close(tcp)
+          Error(reason)
+        }
+      }
+  }
+}
+
+fn verify_ip(tls: Dynamic, address: Address) -> Result(Socket, Reason) {
+  case address {
+    HostName(_) -> Ok(coerce(#(Tls, tls)))
+    IpAddress(ip) ->
+      case ssl_peercert(tls) {
+        Ok(certificate) ->
+          case pkix_verify_hostname(certificate, [#(Ip, ip)]) {
+            True -> Ok(coerce(#(Tls, tls)))
+            False -> {
+              let _ = ssl_close(tls)
+              Error(
+                coerce(#(
+                  TlsAlert,
+                  #(BadCertificate, charlist.from_string("IP address mismatch")),
+                )),
+              )
+            }
+          }
+        Error(reason) -> {
+          let _ = ssl_close(tls)
+          Error(reason)
+        }
+      }
+  }
+}
+
+fn timeout() -> Reason {
+  coerce(atom.create("timeout"))
+}
+
+type TlsTerm {
+  ServerNameIndication
+  Disable
+  Ip
+  TlsAlert
+  BadCertificate
+}
+
+@external(erlang, "gen_tcp", "connect")
+fn gen_tcp_connect(
+  address: Dynamic,
+  port: Int,
+  options: SocketOptions,
+  timeout: Int,
+) -> Result(proxy.Socket, Reason)
+
+@external(erlang, "gen_tcp", "close")
+fn gen_tcp_close(socket: proxy.Socket) -> Dynamic
+
+@external(erlang, "inet", "setopts")
+fn inet_setopts(socket: proxy.Socket, options: List(MarkOption)) -> Dynamic
+
+@external(erlang, "ssl", "connect")
+fn ssl_connect(
+  socket: proxy.Socket,
+  options: SocketOptions,
+  timeout: Int,
+) -> Result(Dynamic, Reason)
+
+@external(erlang, "ssl", "peercert")
+fn ssl_peercert(socket: Dynamic) -> Result(Dynamic, Reason)
+
+@external(erlang, "ssl", "close")
+fn ssl_close(socket: Dynamic) -> Dynamic
+
+@external(erlang, "public_key", "pkix_verify_hostname")
+fn pkix_verify_hostname(
+  certificate: Dynamic,
+  references: List(#(TlsTerm, Dynamic)),
+) -> Bool
+
+@external(erlang, "proplists", "delete")
+fn proplists_delete(key: TlsTerm, options: List(Dynamic)) -> List(Dynamic)
+
+@external(erlang, "erlang", "binary_to_list")
+fn binary_to_list(text: String) -> Charlist
+
+fn controlling_process(socket: Socket, owner: Pid) -> Result(Nil, Reason) {
+  let #(transport, raw): #(Transport, Dynamic) = coerce(socket)
+  let answer = case transport {
+    Tcp -> gen_tcp_controlling_process(raw, owner)
+    Tls -> ssl_controlling_process(raw, owner)
+  }
+  case answer == atom.to_dynamic(atom.create("ok")) {
+    True -> Ok(Nil)
+    False -> {
+      let #(_, reason): #(Dynamic, Reason) = coerce(answer)
+      Error(reason)
+    }
+  }
+}
+
+fn close_socket(socket: Socket) -> Nil {
+  let #(transport, raw): #(Transport, Dynamic) = coerce(socket)
+  let _ = case transport {
+    Tcp -> gen_tcp_close(coerce(raw))
+    Tls -> ssl_close(raw)
+  }
+  Nil
+}
+
+@external(erlang, "gen_tcp", "controlling_process")
+fn gen_tcp_controlling_process(socket: Dynamic, owner: Pid) -> Dynamic
+
+@external(erlang, "ssl", "controlling_process")
+fn ssl_controlling_process(socket: Dynamic, owner: Pid) -> Dynamic
 
 @external(erlang, "inet", "parse_address")
 fn parse_address(host: Charlist) -> Result(Dynamic, Dynamic)

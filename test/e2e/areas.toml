@@ -501,13 +501,6 @@
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/openai_api/albedo_connect.erl" = [
-  "antigravity_test.py",
-  "provider_protocols_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-]
 "src/albedo/harness/sdk/albedo_http.erl" = [
   "anthropic_api_test.py",
   "antigravity_test.py",
