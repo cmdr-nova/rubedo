@@ -9,7 +9,7 @@ import albedo/daemon/transfer_files
 import albedo/harness/kernel/transfer as kernel_transfer
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
-import albedo/transfer.{RowId, Shift, Transcript}
+import albedo/harness/sdk/transfer.{RowId, Shift, Transcript}
 import gleam/bool
 import gleam/list
 import gleam/result

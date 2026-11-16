@@ -57,7 +57,6 @@ import albedo/daemon/tool_progress as tool_progress_state
 import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
 import albedo/harness/cache_fade
-import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
@@ -68,6 +67,7 @@ import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/command
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/storage

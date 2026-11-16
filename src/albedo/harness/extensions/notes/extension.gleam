@@ -5,8 +5,8 @@
 //// later request. The durable transcript is an input only: the notes live in
 //// their own table.
 
-import albedo/harness/compaction
 import albedo/harness/extensions/notes/transfer
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/note
 import albedo/harness/sdk/settings

@@ -3,8 +3,8 @@
 //// derived views over immutable transcript rows; the graph they form is
 //// shared with `persistent-agent`, which writes the same nodes as memories.
 
-import albedo/harness/compaction
 import albedo/harness/extensions/lcm/graph
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/network_context

@@ -1,7 +1,7 @@
 //// Incremental summary + recap + tail request projection.
 //// Durable transcripts are inputs only: this module stores projection state separately.
 
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage

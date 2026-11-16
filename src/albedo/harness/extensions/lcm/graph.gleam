@@ -1,6 +1,6 @@
 //// Derived summary tree. The transcript remains the authority for every leaf.
 
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
 import albedo/harness/sdk/storage

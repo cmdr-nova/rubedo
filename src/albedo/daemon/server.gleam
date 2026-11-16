@@ -48,8 +48,8 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/startup
 import albedo/harness/sdk/usage_feed
-import albedo/startup
 import albedo_clock
 import albedo_env
 import albedo_process/within

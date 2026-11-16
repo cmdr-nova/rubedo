@@ -39,8 +39,8 @@ of each common contribution:
 - a cleaner that deletes its rows with their session.
 
 Besides the Gleam standard library and `sqlight`, it imports only the SDK, its
-own modules, `albedo/transfer`, and the `albedo_bytes` package. It passes every
-lint rule without an exception. Its files are:
+own modules, and the `albedo_bytes` package. It passes every lint rule without
+an exception. Its files are:
 
 | File                                                                            | Owns                                                     |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -290,8 +290,8 @@ data and need no declaration. See
 A session can move to another daemon. A `TransferPlugin` declares which of the
 extension's rows move with it. Without one, the rows stay behind. Build the
 adapter with `transfer.declare(owner, tables, exclusions)` from
-[`albedo/transfer`](../src/albedo/transfer.gleam), and set the fields you need
-with a record update:
+[`albedo/harness/sdk/transfer`](../src/albedo/harness/sdk/transfer.gleam), and
+set the fields you need with a record update:
 
 ```gleam
 transfer.Adapter(

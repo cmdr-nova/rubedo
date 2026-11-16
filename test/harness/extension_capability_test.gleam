@@ -39,8 +39,8 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript
+import albedo/harness/sdk/transfer
 import albedo/harness/worktree
-import albedo/transfer
 import albedo_model as types
 import gleam/bit_array
 import gleam/bytes_tree

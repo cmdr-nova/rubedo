@@ -7,8 +7,8 @@ import albedo/harness/sdk/session_info
 import albedo/daemon/conversation
 import albedo/daemon/history
 import albedo/daemon/migrations/transcript_classes
-import albedo/harness/compaction
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/storage

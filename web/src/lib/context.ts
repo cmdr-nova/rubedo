@@ -198,7 +198,7 @@ export const costBasis: Record<string, string> = {
   listed: 'list price of these calls',
 };
 
-/** Same 512px tile formula as `albedo/harness/compaction.image_tokens`. */
+/** Same 512px tile formula as `albedo/harness/sdk/compaction.image_tokens`. */
 function estimateImageTokens(width: number, height: number): number {
   const wTiles = Math.max(1, Math.ceil(width / 512));
   const hTiles = Math.max(1, Math.ceil(height / 512));

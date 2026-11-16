@@ -5,13 +5,13 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
-import albedo/harness/compaction
 import albedo/harness/extensions
 import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/extension as lcm_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_model as types

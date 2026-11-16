@@ -51,7 +51,6 @@ albedo@daemon@transfer
 albedo@daemon@transfers
 albedo@daemon@usage
 albedo@daemon@webhook_intake
-albedo@harness@compaction
 albedo@harness@extension@composition
 albedo@harness@extension@selection
 albedo@harness@extension_cache
@@ -125,6 +124,7 @@ albedo@harness@runtime@measurement
 albedo@harness@runtime@state
 albedo@harness@sdk@account_migration
 albedo@harness@sdk@client_api
+albedo@harness@sdk@compaction
 albedo@harness@sdk@credential_store
 albedo@harness@sdk@credentials
 albedo@harness@sdk@extension
@@ -143,15 +143,15 @@ albedo@harness@sdk@session_info
 albedo@harness@sdk@sessions
 albedo@harness@sdk@settings
 albedo@harness@sdk@settings_store
+albedo@harness@sdk@startup
 albedo@harness@sdk@storage
 albedo@harness@sdk@store
+albedo@harness@sdk@transfer
 albedo@harness@sdk@usage_feed
 albedo@harness@sdk@web_search
 albedo@harness@settings@projection
 albedo@harness@worktree
 albedo@shared
-albedo@startup
-albedo@transfer
 albedo_bytes@digest
 albedo_bytes@term_codec
 albedo_bytes@text

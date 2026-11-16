@@ -1,6 +1,6 @@
 //// Links stay with the daemon that made them; a transfer carries none.
 
-import albedo/transfer
+import albedo/harness/sdk/transfer
 
 pub fn adapter() -> transfer.Adapter {
   transfer.declare("links", [], [

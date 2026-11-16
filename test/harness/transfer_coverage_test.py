@@ -136,7 +136,7 @@ def schemas() -> dict[str, Schema]:
 _TOKEN = re.compile(
     r'\s+|//[^\n]*|"(?:[^"\\]|\\.)*"|<>|\d+|[A-Za-z_][\w]*(?:/[A-Za-z_]\w*)*|.', re.S
 )
-_TYPES = SOURCE / "albedo" / "transfer.gleam"
+_TYPES = SOURCE / "albedo" / "harness" / "sdk" / "transfer.gleam"
 
 
 def _tokens(source: str) -> list[str]:
@@ -148,10 +148,10 @@ def _tokens(source: str) -> list[str]:
 
 
 def _imported(tokens: list[str]) -> set[str]:
-    """Constructors `import albedo/transfer.{...}` brings in unqualified."""
+    """Constructors `import albedo/harness/sdk/transfer.{...}` brings in unqualified."""
     names: set[str] = set()
     for index, token in enumerate(tokens):
-        if token == "albedo/transfer" and tokens[index - 1] == "import":
+        if token == "albedo/harness/sdk/transfer" and tokens[index - 1] == "import":
             if tokens[index + 1 : index + 3] == [".", "{"]:
                 at = index + 3
                 while tokens[at] != "}":
@@ -240,7 +240,9 @@ class _Declarations:
                 continue
             qualified = self.tokens[index - 2 : index] == ["transfer", "."]
             if not qualified and token not in unqualified:
-                raise AssertionError(f"{self.path}: {token}( is not albedo/transfer's")
+                raise AssertionError(
+                    f"{self.path}: {token}( is not albedo/harness/sdk/transfer's"
+                )
             self.at = index + 2
             if token == "Table":
                 entry = (

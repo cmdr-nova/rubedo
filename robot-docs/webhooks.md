@@ -17,11 +17,11 @@ reads the current port. The service reads it from `extension.Daemon`. Kernel
 routes and the `/webhooks` command read it from `extension.Preparation`, so the
 extension prepares its session contribution with `OwnedManagedPlugin`. Its
 transfer adapter reads addresses through `intake_url` in
-[`transfer.BindingsContext`](../src/albedo/transfer.gleam), which resolves a
-path against the live listener and answers `None` while there is none. Other
-transfer owners ignore that field. Read the port each time an address is shown,
-and do not keep the number, because a stopped intake must show no URL. A hook
-has a secret, an enabled flag, a signature header, and a prefix.
+[`transfer.BindingsContext`](../src/albedo/harness/sdk/transfer.gleam), which
+resolves a path against the live listener and answers `None` while there is
+none. Other transfer owners ignore that field. Read the port each time an
+address is shown, and do not keep the number, because a stopped intake must show
+no URL. A hook has a secret, an enabled flag, a signature header, and a prefix.
 [`ledger.gleam`](../src/albedo/harness/extensions/webhooks/ledger.gleam)
 defaults the header to `x-albedo-signature` and the prefix to `sha256=`. The
 [terminal client](tui.md) and [web client](web.md) provide management pages.

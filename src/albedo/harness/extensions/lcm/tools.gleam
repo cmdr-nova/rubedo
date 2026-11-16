@@ -1,7 +1,7 @@
 //// Bounded, read-only access to source-backed LCM nodes and transcript rows.
 
-import albedo/harness/compaction
 import albedo/harness/extensions/lcm/graph
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc

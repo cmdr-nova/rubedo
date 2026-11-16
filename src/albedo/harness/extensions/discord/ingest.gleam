@@ -9,7 +9,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/storage
-import albedo/transfer
+import albedo/harness/sdk/transfer
 import albedo_bytes/scalars
 import albedo_clock
 import gleam/bool

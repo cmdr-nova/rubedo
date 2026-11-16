@@ -3,7 +3,7 @@
 Compaction changes the conversation projected into a model request. The durable
 transcript remains the source for text history, but tool-output image payloads
 can be elided. The strategy interface and request preparation live in
-[`compaction.gleam`](../src/albedo/harness/compaction.gleam). The
+[`compaction.gleam`](../src/albedo/harness/sdk/compaction.gleam). The
 [context inspector](context.md) reports the prepared request and its compaction
 observation.
 
@@ -11,12 +11,12 @@ observation.
 
 A `Strategy` supplies `project` and `compact`. Projection reads saved strategy
 state without writing it or calling a model.
-[`prepare`](../src/albedo/harness/compaction.gleam) projects the history,
+[`prepare`](../src/albedo/harness/sdk/compaction.gleam) projects the history,
 applies notes layers, and compacts when the strategy says the projection is due
 or the request forces compaction. It compacts at most once per request, then
 projects again. Errors propagate to the caller.
 
-[`triggered`](../src/albedo/harness/compaction.gleam) triggers a forced
+[`triggered`](../src/albedo/harness/sdk/compaction.gleam) triggers a forced
 compaction regardless of capacity. Otherwise it compares the request's size with
 a percentage of known capacity. Without capacity it does not trigger
 automatically.
@@ -40,7 +40,7 @@ estimate used (see [the context inspector](context.md)).
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
 and `coding-lcm` it is their share of the window rounded up to a whole token,
-the boundary [`triggered`](../src/albedo/harness/compaction.gleam) compares
+the boundary [`triggered`](../src/albedo/harness/sdk/compaction.gleam) compares
 against; for `persistent-agent` it is `foldTokens`, or 85% of a smaller window.
 The full and summary context views both carry it, and it is null until a request
 has been observed. The context meter draws compaction at that point and counts
@@ -162,7 +162,7 @@ keeps the provider's cache and reuses its reported count. See
 
 ## Summary failures and progress
 
-[`reply_text`](../src/albedo/harness/compaction.gleam) rejects an empty
+[`reply_text`](../src/albedo/harness/sdk/compaction.gleam) rejects an empty
 summarizer reply and detects replies that stopped before finishing. A long reply
 cut at its output limit is kept as a `Summary` with `cut_off` set, and its text
 ends with a closing note for the reader. Code decides on the flag, never on the

@@ -308,7 +308,7 @@ the host gate read one table. It parses
 `Capability` constructors and the `fields`, `functions`, and `session_functions`
 constants. It parses every module under `albedo/harness/sdk/`, each project
 module that defines a type a public SDK argument names, such as
-`harness/compaction`, and each context's module. It finds each by module path,
+`harness/worktree`, and each context's module. It finds each by module path,
 wherever its source lives, and [stops the lint](#code-in-workspace-packages)
 when the capabilities are missing. The context types are the types `fields`
 names, such as `host.Context`, `extension.Daemon`, and

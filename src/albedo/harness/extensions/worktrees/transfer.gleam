@@ -1,4 +1,4 @@
-import albedo/transfer
+import albedo/harness/sdk/transfer
 
 pub fn adapter() -> transfer.Adapter {
   transfer.declare("worktrees", [], [

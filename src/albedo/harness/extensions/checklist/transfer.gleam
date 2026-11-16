@@ -4,7 +4,7 @@
 
 import albedo/harness/extensions/checklist/ledger
 import albedo/harness/sdk/input
-import albedo/transfer.{RowId, Shift, Table}
+import albedo/harness/sdk/transfer.{RowId, Shift, Table}
 import gleam/int
 import gleam/list
 import gleam/result

@@ -71,7 +71,7 @@ death, and late-result cleanup.
 ## Extension settings
 
 `SettingsPlugin` registers an extension's settings declaration.
-[`settings/declared.gleam`](../src/albedo/harness/settings/declared.gleam)
+[`settings/declared.gleam`](../src/albedo/harness/sdk/settings/declared.gleam)
 collects declarations and validates declared values.
 [`core_settings.all`](../src/albedo/daemon/core_settings.gleam) lists the
 daemon's own sections before each extension's `extension.settings_sections`. The
@@ -91,11 +91,11 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
 [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
-domain imports are `location`, `ssh`, `worktree`, `compaction`, `cache_ttl`,
-`capabilities`, `project_files`, `instruction_files`, `context_limits`, and
-`links`, each under `albedo/harness/`. Any extension may import the core skills
-modules under [`albedo/harness/skills/`](../src/albedo/harness/skills). Every
-kernel module is private to core, including
+domain imports are `location`, `ssh`, `worktree`, `cache_ttl`, `capabilities`,
+`project_files`, `instruction_files`, `context_limits`, and `links`, each under
+`albedo/harness/`. Any extension may import the core skills modules under
+[`albedo/harness/skills/`](../src/albedo/harness/skills). Every kernel module is
+private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
 [`kernel/journal`](../src/albedo/harness/kernel/journal.gleam),
 [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam),
@@ -109,9 +109,10 @@ and recorded processes through the `kernel_jobs` and `kernel_resources`
 `selection` capability, not an import of `extension/selection`. Reach the kernel
 through Python bindings and host routes, not by driving cells. Extensions also
 import the [workspace packages](#workspace-packages) listed below directly.
-Transfer adapters import [`albedo/transfer`](../src/albedo/transfer.gleam) for
-the `Adapter`, `Table`, `Shift`, and `Activation` types. Use supplied host or
-session callbacks for daemon effects that the SDK does not expose. Follow the
+Transfer adapters import
+[`sdk/transfer`](../src/albedo/harness/sdk/transfer.gleam) for the `Adapter`,
+`Table`, `Shift`, and `Activation` types. Use supplied host or session callbacks
+for daemon effects that the SDK does not expose. Follow the
 [shared contribution rules](contributing.md).
 
 The existing SDK modules are:
@@ -131,6 +132,8 @@ The existing SDK modules are:
   It reads Accept headers through `albedo_web/accept`.
 - [`sdk/worker`](../src/albedo/harness/sdk/worker.gleam): Owned worker startup
   and adoption.
+- [`sdk/startup`](../src/albedo/harness/sdk/startup.gleam): Boot-stage timing
+  under `ALBEDO_BOOT_TIMING=1`.
 - [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for
   kernel host calls.
 - [`sdk/kernel`](../src/albedo/harness/sdk/kernel.gleam): The `Kernel` handle a
@@ -157,6 +160,12 @@ The existing SDK modules are:
   and verdicts.
 - [`sdk/tool`](../src/albedo/harness/sdk/tool.gleam): Retrieval tool schemas,
   paging, and rendering.
+- [`sdk/compaction`](../src/albedo/harness/sdk/compaction.gleam): The compaction
+  `Strategy` contract, its `Context`, and request preparation. See
+  [compaction](compaction.md).
+- [`sdk/transfer`](../src/albedo/harness/sdk/transfer.gleam): Transfer adapters,
+  the tables and files a session's move carries, and `occurred_in`. See
+  [moving a session](workspaces.md#moving-a-session).
 - [`sdk/client_api`](../src/albedo/harness/sdk/client_api.gleam): Declarative
   client HTTP operations.
 - [`sdk/imagegen`](../src/albedo/harness/sdk/imagegen.gleam): Provider-neutral
@@ -181,6 +190,9 @@ The existing SDK modules are:
   concurrently under the caller's route.
 - [`sdk/settings`](../src/albedo/harness/sdk/settings.gleam): Extension settings
   declarations and decoding.
+- [`sdk/settings/declared`](../src/albedo/harness/sdk/settings/declared.gleam):
+  The registry of declared extension settings and validation of their values.
+  See [extension settings](#extension-settings).
 - [`sdk/credentials`](../src/albedo/harness/sdk/credentials.gleam): Credential
   recovery, persistence, and notifications. `text` and `lenient_text` treat
   missing or non-string credential fields as empty strings.
@@ -521,8 +533,8 @@ The typed core reads that extensions use are:
   for some sessions, `undelivered_in` and `delivered_in` for a page of the
   letters a producer filed under one grouping (`input.Filed`), `file_in` to file
   letters posted before, and `requested` for whom a session asked for work.
-- [`albedo/transfer`](../src/albedo/transfer.gleam): `occurred_in`, for an
-  occurrence the daemon a session moved from ran after its export.
+- [`sdk/transfer`](../src/albedo/harness/sdk/transfer.gleam): `occurred_in`, for
+  an occurrence the daemon a session moved from ran after its export.
 - [`follow.Forked`](../src/albedo/harness/sdk/follow.gleam) carries the branch's
   copied rows as `branch_seqs`, so a follower maps source rows to their copies
   without reading the transcript.

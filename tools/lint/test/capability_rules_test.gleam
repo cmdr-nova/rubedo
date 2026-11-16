@@ -131,14 +131,14 @@ pub fn main() {
         #("albedo/harness/sdk/extension", "Service", "extension.Daemon"),
         #("albedo/harness/sdk/service", "json", "extension.Daemon"),
         #("albedo/harness/sdk/extension", "Extension", "extension.Setup"),
-        #("albedo/transfer", "Adapter", "transfer.BindingsContext"),
+        #("albedo/harness/sdk/transfer", "Adapter", "transfer.BindingsContext"),
         #("albedo/harness/sdk/extension", "HookPlugin", "hook.Context"),
         // An optional callback: `Managed.hook`.
         #("albedo/harness/sdk/extension", "Managed", "hook.Context"),
         #("albedo/harness/sdk/extension", "ManagedPlugin", "storage.Storage"),
         // A generic constructor, bound where `CommandPlugin` instantiates it.
         #("albedo/harness/sdk/command", "Command", "command.Invocation"),
-        #("albedo/harness/compaction", "Strategy", "compaction.Context"),
+        #("albedo/harness/sdk/compaction", "Strategy", "compaction.Context"),
       ],
       fn(expected) {
         list.any(table.callbacks, fn(entry) {
@@ -873,7 +873,7 @@ pub fn main() {
   check(
     root,
     "alpha/transfer.gleam",
-    "import albedo/transfer\npub fn adapter(a) { transfer.Adapter(..a, bindings: fn(context) { context.intake_url(\"/\") }) }",
+    "import albedo/harness/sdk/transfer\npub fn adapter(a) { transfer.Adapter(..a, bindings: fn(context) { context.intake_url(\"/\") }) }",
     1,
   )
   // The selection, the job book and recorded processes are capabilities on

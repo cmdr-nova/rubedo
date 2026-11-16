@@ -3,7 +3,7 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo/harness/sdk/search`.
 
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content

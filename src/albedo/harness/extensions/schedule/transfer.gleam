@@ -3,7 +3,7 @@
 
 import albedo/harness/extensions/schedule/ledger as schedule
 import albedo/harness/sdk/storage
-import albedo/transfer.{RowId, Shift, Table}
+import albedo/harness/sdk/transfer.{RowId, Shift, Table}
 import albedo_clock
 import gleam/int
 import gleam/list

@@ -4,7 +4,7 @@
 import albedo/harness/extensions/discord/ledger as discord
 import albedo/harness/extensions/discord/manager
 import albedo/harness/sdk/storage
-import albedo/transfer.{Table}
+import albedo/harness/sdk/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

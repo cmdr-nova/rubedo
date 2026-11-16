@@ -24,8 +24,8 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transfer.{type Occurrence, Occurrence}
 import albedo/harness/ssh
-import albedo/transfer.{type Occurrence, Occurrence}
 import albedo_clock
 import albedo_process/registry.{type Registry}
 import gleam/bit_array

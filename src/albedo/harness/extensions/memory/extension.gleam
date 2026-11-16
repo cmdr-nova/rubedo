@@ -9,7 +9,7 @@ import albedo/harness/links
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
-import albedo/transfer
+import albedo/harness/sdk/transfer
 import albedo_clock
 import albedo_file
 import gleam/bit_array

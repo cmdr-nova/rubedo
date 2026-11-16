@@ -1,8 +1,8 @@
 //// Installation, settings and migration for coding-lcm.
 
-import albedo/harness/compaction
 import albedo/harness/extensions/lcm/core
 import albedo/harness/extensions/lcm/graph
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/settings

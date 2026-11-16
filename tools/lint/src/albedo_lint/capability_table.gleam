@@ -195,7 +195,7 @@ pub fn load(files: List(#(String, String))) -> Result(Table, String) {
         |> list.filter_map(parse)
         |> list.sort(fn(a, b) { string.compare(a.source, b.source) })
       // The project modules whose types the SDK's public arguments name,
-      // such as `harness/compaction`, hand extension code contexts too.
+      // such as `harness/worktree`, hand extension code contexts too.
       let modules =
         list.append(modules, list.filter_map(referenced(modules), parse))
       let #(contexts, modules) = contexts_of(fields, modules, parse)

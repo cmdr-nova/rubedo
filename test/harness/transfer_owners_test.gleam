@@ -31,7 +31,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript_codec
-import albedo/transfer
+import albedo/harness/sdk/transfer
 import albedo/transfer/codec
 import albedo_model as types
 import gleam/dict

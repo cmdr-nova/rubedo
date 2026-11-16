@@ -19,8 +19,8 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
+import albedo/harness/sdk/settings/declared
 import albedo/harness/sdk/settings_store
-import albedo/harness/settings/declared
 import albedo/harness/settings/projection
 import albedo_json
 import albedo_model as types

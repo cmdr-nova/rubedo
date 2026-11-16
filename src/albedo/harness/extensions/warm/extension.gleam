@@ -13,7 +13,7 @@
 //// says whether the cache was still there.
 
 import albedo/harness/cache_ttl
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/worker

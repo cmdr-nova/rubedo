@@ -9,9 +9,9 @@ import albedo/daemon/requests
 import albedo/daemon/session_history
 import albedo/daemon/session_provider
 import albedo/daemon/session_state
-import albedo/harness/compaction
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/transcript
 import albedo_model as types

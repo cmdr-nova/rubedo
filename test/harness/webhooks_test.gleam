@@ -5,7 +5,7 @@ import albedo/harness/extensions/webhooks/ledger as webhooks
 import albedo/harness/extensions/webhooks/transfer as webhooks_transfer
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/transfer
+import albedo/harness/sdk/transfer
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process

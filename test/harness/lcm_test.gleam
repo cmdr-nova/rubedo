@@ -8,7 +8,6 @@ import albedo/harness/sdk/store
 
 import albedo/daemon/conversation
 import albedo/daemon/history
-import albedo/harness/compaction
 import albedo/harness/extensions
 import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/extension as lcm_extension
@@ -18,6 +17,7 @@ import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo_model as types
 import albedo_model/size

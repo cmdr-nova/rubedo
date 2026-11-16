@@ -6,7 +6,7 @@ import albedo_bytes/scalars
 
 import albedo/daemon/mail
 import albedo/daemon/turn
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}

@@ -7,8 +7,8 @@
 
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
+import albedo/harness/sdk/transfer
 import albedo/harness/ssh
-import albedo/transfer
 import albedo_clock
 import albedo_ports
 import gleam/bit_array

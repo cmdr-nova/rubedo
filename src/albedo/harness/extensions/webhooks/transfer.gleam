@@ -3,8 +3,8 @@
 
 import albedo/harness/extensions/webhooks/ledger as hooks
 import albedo/harness/sdk/storage
+import albedo/harness/sdk/transfer.{Table}
 import albedo/harness/sdk/webhook_address as webhook_intake
-import albedo/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

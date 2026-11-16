@@ -1,6 +1,6 @@
 //// Snapcompact archives move; rendered frames are a rebuildable cache.
 
-import albedo/transfer.{Excluded, Table}
+import albedo/harness/sdk/transfer.{Excluded, Table}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 

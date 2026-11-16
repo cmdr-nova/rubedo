@@ -9,11 +9,11 @@ import albedo/daemon/session_state
 import albedo/daemon/session_submission
 import albedo/daemon/turn
 import albedo/daemon/usage
-import albedo/harness/compaction
 import albedo/harness/loop
 import albedo/harness/repetition
 import albedo/harness/runtime
 import albedo/harness/sdk/accounts
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript

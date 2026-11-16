@@ -1,6 +1,6 @@
 //// Skill load counts of moved sessions.
 
-import albedo/transfer.{Table}
+import albedo/harness/sdk/transfer.{Table}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 

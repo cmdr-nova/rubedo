@@ -4,8 +4,8 @@
 //// the E2E fake provider declares none. Escape and scalar boundaries are
 //// asserted directly because rendered images cannot prove byte integrity.
 
-import albedo/harness/compaction
 import albedo/harness/extensions/snapcompact/extension as snapcompact
+import albedo/harness/sdk/compaction
 import albedo_model as types
 import albedo_model/size
 import gleam/json

@@ -6,7 +6,7 @@
 //// for owners of tables and owners of files only.
 
 import albedo/daemon/transfers.{Entry, File, Refusal, Rows}
-import albedo/transfer
+import albedo/harness/sdk/transfer
 import gleeunit/should
 
 fn adapters() -> List(transfer.Adapter) {

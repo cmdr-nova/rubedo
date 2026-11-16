@@ -13,7 +13,7 @@
 import albedo_clock
 
 import albedo/daemon/stream_trace
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/request_history.{Prefix}
 import albedo/harness/sdk/store
 import albedo_bytes/scalars

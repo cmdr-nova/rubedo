@@ -3,8 +3,8 @@
 
 import albedo/harness/cache_ttl
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/settings/declared
 import albedo/harness/sdk/settings_store
-import albedo/harness/settings/declared
 import albedo_clock
 import albedo_model as types
 import gleam/dict.{type Dict}

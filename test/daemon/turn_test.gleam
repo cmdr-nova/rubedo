@@ -1,7 +1,7 @@
 /// Late and cancelled run ownership cannot be reliably scheduled in E2E.
 import albedo/daemon/session_activity
 import albedo/daemon/turn
-import albedo/harness/compaction
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/session_info
 import gleam/erlang/process
 import gleam/option.{None, Some}

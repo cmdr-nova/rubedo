@@ -1,10 +1,10 @@
 //// The visual trigger is hard to isolate end to end: rendering a due archive
 //// requires the optional native renderer. Projecting tests the decision itself.
 
-import albedo/harness/compaction
 import albedo/harness/extensions
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo_model as types
 import albedo_model/size

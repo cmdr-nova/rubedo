@@ -6,8 +6,8 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
+import albedo/harness/sdk/transfer
 import albedo/harness/sdk/webhook_address as webhook_intake
-import albedo/transfer
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
@@ -30,7 +30,7 @@ import sqlight
 /// The tables this extension keeps its permissions, hooks, and deliveries in.
 /// A delivery's letter, the hook's session, and the events a moved session
 /// already received on the source are core records, read through
-/// `sdk/mail`, `sdk/sessions`, and `albedo/transfer`.
+/// `sdk/mail`, `sdk/sessions`, and `sdk/transfer`.
 pub const tables = [
   "webhook_permissions", "webhook_hooks", "webhook_deliveries",
   "webhook_upgrades",

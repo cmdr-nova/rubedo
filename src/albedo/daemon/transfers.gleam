@@ -4,7 +4,7 @@
 //// Nothing here starts a turn, a schedule, a hook or a bot: staged segments
 //// are files under `$ALBEDO_HOME/transfers/<id>/`, and a transfer's receipt is
 //// one `transfers` row per role. Each owner declares its tables and files
-//// (`albedo/transfer`); this module never names an extension's table.
+//// (`sdk/transfer`); this module never names an extension's table.
 
 import albedo/harness/sdk/session_info
 
@@ -14,7 +14,7 @@ import albedo/daemon/transfer_files
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
-import albedo/transfer.{type Adapter, type Occurrence, type Segment}
+import albedo/harness/sdk/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
 import albedo_clock
 import albedo_protect

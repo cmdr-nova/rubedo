@@ -2,7 +2,7 @@
 //// This module never prepares history, invokes tools, or calls a provider.
 
 import albedo/daemon/usage
-import albedo/harness/compaction as context_size
+import albedo/harness/sdk/compaction as context_size
 import albedo/harness/sdk/message_content as events
 import albedo_bytes/scalars
 import albedo_model as types

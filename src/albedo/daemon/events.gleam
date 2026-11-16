@@ -13,9 +13,9 @@ import albedo/daemon/shell_commands
 import albedo/daemon/side_question
 import albedo/daemon/tool_progress as progress
 import albedo/daemon/usage
-import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/kernel as sdk_kernel
 import albedo/harness/sdk/page

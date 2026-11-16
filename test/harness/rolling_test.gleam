@@ -1,11 +1,11 @@
 //// Legacy cursor migration, chunked summaries, and image accounting are costly
 //// or impossible to drive reliably through the shared E2E daemon.
 
-import albedo/harness/compaction
 import albedo/harness/extensions
 import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/store
 import albedo_model as types
 import albedo_model/size

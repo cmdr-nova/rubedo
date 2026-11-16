@@ -4,7 +4,6 @@ import albedo/daemon/bus
 import albedo/daemon/core_settings
 import albedo/daemon/mail
 import albedo/daemon/session_configuration
-import albedo/harness/compaction
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
@@ -23,6 +22,7 @@ import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/command
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/context_block
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
@@ -31,10 +31,10 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/startup
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/shared
-import albedo/startup
 import albedo_clock
 import albedo_env
 import albedo_model as types

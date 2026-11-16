@@ -12,7 +12,6 @@ import albedo/daemon/command_state
 import albedo/daemon/family as daemon_family
 import albedo/daemon/mail
 import albedo/daemon/session_control
-import albedo/harness/compaction
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
@@ -26,6 +25,7 @@ import albedo/harness/kernel/resources
 import albedo/harness/runtime
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host

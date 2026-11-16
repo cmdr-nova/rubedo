@@ -2,8 +2,8 @@
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/migrations/image_store
-import albedo/harness/compaction
 import albedo/harness/runtime
+import albedo/harness/sdk/compaction
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/image
 import albedo/harness/sdk/image_codec

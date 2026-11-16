@@ -14,7 +14,7 @@
 //// connection, below `sqlight`, which has no streaming API. Every statement is
 //// reset and every file closed whether the work returns or crashes.
 
-import albedo/transfer.{type Segment, type Table, Segment}
+import albedo/harness/sdk/transfer.{type Segment, type Table, Segment}
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto.{type Hasher}
