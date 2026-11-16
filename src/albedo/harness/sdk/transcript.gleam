@@ -71,8 +71,9 @@ pub type Snapshot {
 }
 
 /// User-row coverage measured against one captured boundary.
+/// `covered_user` is the newest user row at or before the covered one.
 pub type SourceStats {
-  SourceStats(latest_user: Option(Int), uncovered: Bool, uncovered_users: Int)
+  SourceStats(covered_user: Option(Int), uncovered: Bool, uncovered_users: Int)
 }
 
 /// Continue a bounded chronological scan, or stop before its next page.

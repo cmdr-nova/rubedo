@@ -18419,11 +18419,12 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
-        trigger_free_percent:
+        trigger_tokens:
+          description: >-
+            The estimated_input_tokens at which the active strategy compacts, as
+            its own trigger decides it; null while it has no threshold.
           anyOf:
-            - type: number
-              minimum: 0
-              maximum: 100
+            - $ref: '#/components/schemas/Counter'
             - type: 'null'
         input_limit_tokens:
           anyOf:
@@ -18463,7 +18464,7 @@ components:
         [
           status,
           strategy,
-          trigger_free_percent,
+          trigger_tokens,
           input_limit_tokens,
           estimated_input_tokens,
           provider_input_tokens,

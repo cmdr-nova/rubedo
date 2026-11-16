@@ -252,8 +252,8 @@ func (m ContextInspectorModel) requestFacts(width int) []string {
 		strategy += " · " + status
 	}
 	lines = append(lines, factRows("compact", strategy, width)...)
-	if compaction.TriggerFreePercent != nil {
-		lines = append(lines, factRows("trigger", fmt.Sprintf("keep %g%% free", *compaction.TriggerFreePercent), width)...)
+	if compaction.TriggerTokens != nil {
+		lines = append(lines, factRows("trigger", "compacts at "+contextCount(*compaction.TriggerTokens, "token"), width)...)
 	}
 	switch {
 	case compaction.ProviderInputTokens != nil:

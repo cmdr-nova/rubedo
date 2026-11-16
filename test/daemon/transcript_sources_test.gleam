@@ -110,7 +110,7 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
     stored_history.snapshot(storage.host(ledger), "session")
   let assert Ok(stats) =
     stored_history.source_stats(storage.host(ledger), snapshot, 128)
-  stats |> should.equal(transcript.SourceStats(Some(260), True, 132))
+  stats |> should.equal(transcript.SourceStats(Some(128), True, 132))
   let assert Ok(selected) =
     stored_history.fold_sources(
       storage.host(ledger),

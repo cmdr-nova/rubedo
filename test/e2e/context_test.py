@@ -94,6 +94,7 @@ class ContextTest(unittest.TestCase):
         pending = self.read(self.route)
         self.assertEqual(pending["state"], "pending")
         self.assertIsNone(pending["snapshot_id"])
+        self.assertIsNone(pending["compaction"]["trigger_tokens"])
         self.assertEqual(set(pending["reason"]), {"code", "detail"})
         self.assertEqual(pending["reason"]["code"], "context_pending")
         self.assertIsInstance(pending["reason"]["detail"], str)
@@ -113,13 +114,15 @@ class ContextTest(unittest.TestCase):
         compaction = snapshot["compaction"]
         self.assertEqual(compaction["provider_input_tokens"], 20)
         self.assertIsNone(compaction["provider_cached_input_tokens"])
-        self.assertEqual(
+        # The first request had no provider numbers yet: all of it estimated.
+        self.assertTrue(
+            compaction["estimate_method"].startswith("no provider numbers; "),
             compaction["estimate_method"],
-            "local byte-based estimate; not provider token usage",
         )
+        self.assertIn("estimated", compaction["estimate_method"])
         self.assertEqual(compaction["status"], "not_needed")
         self.assertEqual(compaction["input_limit_tokens"], 200000)
-        self.assertEqual(compaction["trigger_free_percent"], 20)
+        self.assertEqual(compaction["trigger_tokens"], 160000)
         self.assertIn("fixture-cloud", compaction["source"])
         self.assertIn("models.dev catalog", compaction["source"])
         self.assertIn("<extension-context", sent["instructions"])

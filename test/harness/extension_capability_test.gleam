@@ -686,7 +686,10 @@ fn history_reads(
     #("history.get", read(history.get(handle, session))),
     #("history.acp_marker", read(history.acp_marker(handle, session))),
     #("history.snapshot", read(history.snapshot(handle, session))),
-    #("history.source_stats", read(history.source_stats(handle, forged, 0))),
+    #(
+      "history.source_stats",
+      read(history.source_stats(handle, forged, forged.upper)),
+    ),
     #(
       "history.latest_user_seq",
       read(history.latest_user_seq(handle, forged, 1)),

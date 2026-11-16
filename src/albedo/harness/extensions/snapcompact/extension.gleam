@@ -18,6 +18,7 @@ import albedo/harness/sdk/file_status
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
+import albedo/harness/size
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -533,7 +534,7 @@ type Survey {
     shape: Shape,
     limit: Int,
     capacity: Option(Int),
-    estimated: Int,
+    total: size.Total,
     triggered: Bool,
     tail_budget: Int,
   )
@@ -562,7 +563,8 @@ fn survey(
     None, Some(compaction.Capacity(tokens, _)) -> Some(tokens)
     None, None -> config.context_window_tokens
   }
-  let limit = frame_budget(config, shape, context.images, capacity)
+  let limit =
+    frame_budget(config, shape, context.images, capacity, context.sizing)
   let #(previous, evicted, rest, current, status) = case resumed {
     None -> #(None, [], folded, folded, "not_needed")
     Some(#(archive, evicted, tail)) -> {
@@ -570,20 +572,18 @@ fn survey(
       #(Some(archive), evicted, tail, viewed, status)
     }
   }
-  let estimated =
-    context.pinned_tokens
-    + compaction.estimate_inputs(folds)
-    + compaction.estimate_inputs(current)
+  let total = context.sizing.request(list.append(folds, current))
+  let measured = size.total_tokens(total)
   // Without a window the tail budget is a share of what the request holds.
   let tail_budget = case capacity {
     Some(tokens) ->
       compaction.tail_budget(
         tokens,
-        estimated,
+        measured,
         context.force,
         config.tail_percent,
       )
-    None -> int.max(estimated / 4, 1000)
+    None -> int.max(measured / 4, 1000)
   }
   Ok(Survey(
     folds:,
@@ -596,10 +596,10 @@ fn survey(
     shape:,
     limit:,
     capacity:,
-    estimated:,
+    total:,
     triggered: compaction.triggered(
       context.force,
-      option.unwrap(context.reported, estimated),
+      measured,
       capacity,
       config.trigger_percent,
     ),
@@ -616,7 +616,7 @@ fn visual_project(
 ) -> Result(compaction.View, String) {
   use survey <- result.try(survey(config, context, history))
   let #(newly_evicted, _) =
-    compaction.split_tail(survey.rest, survey.tail_budget)
+    compaction.split_sized_tail(survey.rest, survey.tail_budget, context.sizing)
   Ok(compaction.View(
     list.append(survey.folds, survey.current),
     observation(
@@ -626,8 +626,7 @@ fn visual_project(
       survey.folds,
       survey.folded,
       survey.current,
-      survey.estimated,
-      context.reported,
+      survey.total,
     ),
     survey.triggered && newly_evicted != [],
     0,
@@ -642,7 +641,9 @@ fn visual_compact(
   history: List(types.Input),
 ) -> Result(Bool, String) {
   use survey <- result.try(survey(config, context, history))
-  case compaction.split_tail(survey.rest, survey.tail_budget) {
+  case
+    compaction.split_sized_tail(survey.rest, survey.tail_budget, context.sizing)
+  {
     #([], _) -> Ok(False)
     #(newly_evicted, _) -> {
       let archive =
@@ -719,9 +720,11 @@ fn frame_budget(
   shape: Shape,
   images: types.ImageLimits,
   capacity: Option(Int),
+  sizing: compaction.Sizing,
 ) -> Int {
   let cap = option.lazy_unwrap(config.max_frames, fn() { provider_cap(images) })
-  let cost = compaction.image_tokens(shape.width, shape.rows * shape.pitch)
+  let cost =
+    int.max(1, size.tokens(sizing.image(shape.width, shape.rows * shape.pitch)))
   case capacity {
     Some(tokens) ->
       int.clamp(tokens * config.archive_percent / 100 / cost, min: 1, max: cap)
@@ -752,8 +755,7 @@ fn observation(
   folds: List(types.Input),
   before: List(types.Input),
   after: List(types.Input),
-  estimated: Int,
-  reported: Option(Int),
+  total: size.Total,
 ) -> Option(compaction.Observation) {
   let source = case status, folds {
     "not_needed", [] -> "durable transcript"
@@ -763,20 +765,17 @@ fn observation(
     _, _ ->
       "durable transcript through stored folds, rendered bitmap frames, and a verbatim tail"
   }
-  Some(
-    compaction.observation(
-      "snapcompact",
-      status,
-      source,
-      source,
-      config.trigger_percent,
-      capacity,
-      estimated,
-      list.length(before),
-      list.length(after),
-    )
-    |> compaction.reported_observation(reported),
-  )
+  Some(compaction.sized_observation(
+    "snapcompact",
+    status,
+    source,
+    source,
+    config.trigger_percent,
+    capacity,
+    total,
+    list.length(before),
+    list.length(after),
+  ))
 }
 
 /// `shape` held inside the provider's edge: a narrower frame, or fewer rows,

@@ -11,6 +11,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/note
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/int
@@ -131,7 +132,12 @@ fn apply(
     compaction.Prepared(
       ..prepared,
       inputs:,
-      observation: option.map(prepared.observation, describe(_, saved, failure)),
+      observation: option.map(prepared.observation, describe(
+        _,
+        context.sizing,
+        saved,
+        failure,
+      )),
     ),
   )
 }
@@ -241,10 +247,7 @@ fn write_separately(
     None -> unknown_window_tokens
   }
   let chunks =
-    compaction.chunk_units(
-      list.map(fresh, fn(item) { #([item], compaction.estimate_input(item)) }),
-      int.max(1000, window / 2),
-    )
+    compaction.chunk_sized(fresh, int.max(1000, window / 2), context.sizing)
   context.compacting(compaction.StageStarted(
     compaction.RewritingNotes,
     Some(list.length(chunks)),
@@ -324,15 +327,19 @@ fn handoff(text: String) -> types.Input {
 
 fn describe(
   observation: compaction.Observation,
+  sizing: compaction.Sizing,
   saved: Option(Saved),
   failure: Option(String),
 ) -> compaction.Observation {
   let detail = case failure, saved {
     Some(reason), _ -> "; notes refresh failed: " <> reason
-    None, Some(Saved(_, text)) ->
-      "; notes: about "
-      <> int.to_string(compaction.estimate_inputs([types.User(text)]))
-      <> " tokens"
+    None, Some(Saved(_, text)) -> {
+      let notes = size.total(sizing.inputs([handoff(text)]))
+      "; notes: "
+      <> int.to_string(size.total_tokens(notes))
+      <> " tokens, "
+      <> size.describe_total(notes)
+    }
     None, None -> ""
   }
   compaction.Observation(..observation, source: observation.source <> detail)

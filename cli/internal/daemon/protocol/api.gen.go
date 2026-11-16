@@ -752,7 +752,9 @@ type ContextCompaction struct {
 	Source                    *string  `json:"source" nullable:"true"`
 	Status                    string   `json:"status"`
 	Strategy                  *ID      `json:"strategy" nullable:"true"`
-	TriggerFreePercent        *float64 `json:"trigger_free_percent" nullable:"true"`
+
+	// TriggerTokens The estimated_input_tokens at which the active strategy compacts, as its own trigger decides it; null while it has no threshold.
+	TriggerTokens *Counter `json:"trigger_tokens" nullable:"true"`
 }
 
 // ContextRead defines model for ContextRead.

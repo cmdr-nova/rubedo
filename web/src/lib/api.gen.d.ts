@@ -6502,7 +6502,8 @@ export interface components {
             /** @enum {string} */
             status: "not_configured" | "not_needed" | "compacted" | "unknown";
             strategy: components["schemas"]["ID"] | null;
-            trigger_free_percent: number | null;
+            /** @description The estimated_input_tokens at which the active strategy compacts, as its own trigger decides it; null while it has no threshold. */
+            trigger_tokens: components["schemas"]["Counter"] | null;
             input_limit_tokens: components["schemas"]["Counter"] | null;
             estimated_input_tokens: components["schemas"]["Counter"] | null;
             provider_input_tokens: components["schemas"]["Counter"] | null;

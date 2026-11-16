@@ -202,6 +202,8 @@ pub type Sizing {
     /// Each of `inputs`: measured from the reported usage of the calls that
     /// wrote and first sent it, else estimated.
     inputs: fn(List(types.Input)) -> List(size.Size),
+    /// An image of this width and height, before any is rendered: estimated.
+    image: fn(Int, Int) -> size.Size,
   )
 }
 
@@ -217,6 +219,7 @@ pub fn estimated_sizing(
       size.total([size.estimate_request(route, instructions, tools, inputs)])
     },
     fn(inputs) { list.map(inputs, fn(input) { size.estimate(route, [input]) }) },
+    fn(width, height) { size.estimate_image(route, width, height) },
   )
 }
 
@@ -344,8 +347,8 @@ fn estimated_window(
   case context.force {
     True ->
       Some(Capacity(
-        context.pinned_tokens + estimate_inputs(history),
-        "estimated for manual compaction",
+        size.total_tokens(context.sizing.request(history)),
+        "the request's own size, for manual compaction",
       ))
     False -> None
   }
@@ -391,6 +394,15 @@ fn chunk_runs(
 pub fn fits_pinned(context: Context, capacity: Int) -> Result(Nil, String) {
   require(
     context.pinned_tokens < capacity,
+    "context window is not large enough for pinned system, extension context, and tool schemas",
+  )
+}
+
+/// The system prompt, extension context, and tool schemas, sized as a request
+/// with no history, leave room in `capacity` for any history at all.
+pub fn fits_prompt(context: Context, capacity: Int) -> Result(Nil, String) {
+  require(
+    size.total_tokens(context.sizing.request([])) < capacity,
     "context window is not large enough for pinned system, extension context, and tool schemas",
   )
 }
@@ -600,7 +612,9 @@ pub type Observation {
     status: String,
     source: String,
     history_source: String,
-    trigger_free_percent: Option(Int),
+    /// The `estimated_input_tokens` at which the strategy compacts, as its
+    /// own trigger decides it; None while it has no threshold.
+    trigger_tokens: Option(Int),
     input_limit_tokens: Option(Int),
     estimated_input_tokens: Option(Int),
     estimate_method: Option(String),
@@ -609,7 +623,7 @@ pub type Observation {
   )
 }
 
-/// The observation every strategy reports: the trigger's free share, a local
+/// The observation every strategy reports: where its trigger fires, a local
 /// estimate, and item counts, around the strategy's own provenance strings.
 pub fn observation(
   strategy: String,
@@ -627,7 +641,7 @@ pub fn observation(
     status,
     source,
     history_source,
-    Some(100 - trigger_percent),
+    option.map(capacity, trigger_tokens(_, trigger_percent)),
     capacity,
     Some(estimated),
     Some("local byte-based estimate; not provider token usage"),
@@ -662,8 +676,7 @@ pub fn reported_observation(
 pub const reported_method =
   "provider-reported input plus output tokens of the previous request plus estimated new inputs"
 
-/// Whether this request reached the configured share of the window. Integer
-/// arithmetic keeps the threshold stable without floats.
+/// Whether this request reached the configured share of the window.
 pub fn triggered(
   forced: Bool,
   estimated: Int,
@@ -672,9 +685,15 @@ pub fn triggered(
 ) -> Bool {
   case forced, capacity {
     True, _ -> True
-    False, Some(tokens) -> estimated * 100 >= tokens * trigger_percent
+    False, Some(tokens) -> estimated >= trigger_tokens(tokens, trigger_percent)
     False, None -> False
   }
+}
+
+/// The fewest tokens that reach `trigger_percent` of `capacity`, in integer
+/// arithmetic so the threshold is stable without floats.
+pub fn trigger_tokens(capacity: Int, trigger_percent: Int) -> Int {
+  { capacity * trigger_percent + 99 } / 100
 }
 
 /// A compaction's tail budget: its share of the window, or of what the
@@ -995,6 +1014,67 @@ fn split_users(
         False, _ -> split_users(rest, users, seen, [input, ..prefix])
       }
   }
+}
+
+/// Splits history into what compaction may evict and a verbatim tail of the
+/// newest whole units (a user message and everything answering it) within
+/// `budget` tokens as `sizing` prices each row, never fewer than the newest
+/// unit, so a tool result never loses its call. Evicts nothing from a single
+/// unit.
+pub fn split_sized_tail(
+  history: List(types.Input),
+  budget: Int,
+  sizing: Sizing,
+) -> #(List(types.Input), List(types.Input)) {
+  let kept =
+    list.zip(history, sizing.inputs(history))
+    |> split_starts(fn(row) { is_user(row.0) })
+    |> list.reverse
+    |> keep_tail(1, Some(budget), fn(unit) {
+      list.fold(unit, 0, fn(sum, row) { sum + size.tokens(row.1) })
+    })
+    |> list.flatten
+    |> list.length
+  list.split(history, list.length(history) - kept)
+}
+
+/// `items`, each priced as `sizing` prices it, grouped into chunks under
+/// `budget` tokens, keeping an oversized item whole.
+pub fn chunk_sized(
+  items: List(types.Input),
+  budget: Int,
+  sizing: Sizing,
+) -> List(List(types.Input)) {
+  list.zip(items, sizing.inputs(items))
+  |> list.map(fn(row) { #([row.0], size.tokens(row.1)) })
+  |> chunk_units(budget)
+}
+
+/// The observation every strategy reports, its size `total` as `sizing`
+/// measured the request, labelled by how much of it providers measured.
+pub fn sized_observation(
+  strategy: String,
+  status: String,
+  source: String,
+  history_source: String,
+  trigger_percent: Int,
+  capacity: Option(Int),
+  total: size.Total,
+  before: Int,
+  after: Int,
+) -> Observation {
+  Observation(
+    strategy,
+    status,
+    source,
+    history_source,
+    Some(100 - trigger_percent),
+    capacity,
+    Some(size.total_tokens(total)),
+    Some(size.describe_total(total)),
+    Some(before),
+    Some(after),
+  )
 }
 
 /// Splits history into what compaction may evict and a verbatim tail of the

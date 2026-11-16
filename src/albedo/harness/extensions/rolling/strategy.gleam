@@ -6,6 +6,7 @@ import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/int
@@ -172,13 +173,9 @@ fn project(
   use saved <- result.try(load_state(own, context.session))
   let #(resumed, invalidated) = resume(saved, context.source, history)
   let current = projection(resumed, history)
-  let estimated =
-    context.pinned_tokens + compaction.estimate_inputs(current.inputs)
-  let measured = option.unwrap(context.reported, estimated)
-  let measure = case context.reported {
-    Some(_) -> compaction.reported_method
-    None -> "estimated from current request projection"
-  }
+  let total = context.sizing.request(current.inputs)
+  let measured = size.total_tokens(total)
+  let measure = size.describe_total(total)
   // A saved projection this history still matches is already a compaction.
   let status_of = fn(when_absent) {
     case resumed {
@@ -198,20 +195,17 @@ fn project(
     }
     compaction.View(
       current.inputs,
-      Some(
-        compaction.observation(
-          "rolling",
-          status,
-          source,
-          history_source,
-          config.trigger_percent,
-          capacity,
-          estimated,
-          list.length(history),
-          list.length(current.inputs),
-        )
-        |> compaction.reported_observation(context.reported),
-      ),
+      Some(compaction.sized_observation(
+        "rolling",
+        status,
+        source,
+        history_source,
+        config.trigger_percent,
+        capacity,
+        total,
+        list.length(history),
+        list.length(current.inputs),
+      )),
       due,
       // Its summary is rewritten at every compaction, so notes stay first.
       0,
@@ -230,7 +224,6 @@ fn project(
         False,
       ))
     Some(compaction.Capacity(capacity, capacity_source)) -> {
-      use _ <- result.try(compaction.fits_pinned(context, capacity))
       let over =
         compaction.triggered(
           False,
@@ -238,6 +231,12 @@ fn project(
           Some(capacity),
           config.trigger_percent,
         )
+      // Only a request over its trigger has to fit what compaction can shrink
+      // to; sizing the prompt alone asks the provider again.
+      use _ <- result.try(case over {
+        True -> compaction.fits_prompt(context, capacity)
+        False -> Ok(Nil)
+      })
       let due = case over {
         False -> False
         True -> {
@@ -248,11 +247,12 @@ fn project(
           let budget =
             compaction.tail_budget(
               capacity,
-              estimated,
+              measured,
               False,
               config.tail_percent,
             )
-          let #(evicted, _) = compaction.split_tail(remaining, budget)
+          let #(evicted, _) =
+            compaction.split_sized_tail(remaining, budget, context.sizing)
           evicted != []
         }
       }
@@ -286,22 +286,20 @@ fn compact(
   context: compaction.Context,
   history: List(types.Input),
 ) -> Result(Bool, String) {
-  let compaction.Context(
-    session:,
-    model:,
-    source:,
-    pinned_tokens:,
-    force:,
-    summarize:,
-    ..,
-  ) = context
+  let compaction.Context(session:, model:, source:, force:, summarize:, ..) =
+    context
   use compaction.Prior(folds, rest) <- result.try(context.prior(history))
   let history = list.append(folds, rest)
   use compaction.Capacity(capacity, _) <- result.try(option.to_result(
     compaction.effective_window(config.context_window_tokens, context, history),
     "no configured or catalogued context window to compact against",
   ))
-  use _ <- result.try(compaction.fits_pinned(context, capacity))
+  // A forced compaction without a window compacts against the request's own
+  // size, which holds the prompt by construction.
+  use _ <- result.try(case force {
+    True -> Ok(Nil)
+    False -> compaction.fits_prompt(context, capacity)
+  })
   use own <- result.try(owned(context.storage, Some(session)))
   use saved <- result.try(load_state(own, session))
   let #(previous_summary, evicted, rest) = case resume(saved, source, history) {
@@ -312,14 +310,16 @@ fn compact(
     )
     #(None, _) -> #(None, [], history)
   }
+  // Forced, the tail is a share of what the history itself holds.
   let tail_budget =
     compaction.tail_budget(
       capacity,
-      compaction.estimate_inputs(history),
+      size.total_tokens(size.total(context.sizing.inputs(history))),
       force,
       config.tail_percent,
     )
-  let #(newly_evicted, tail) = compaction.split_tail(rest, tail_budget)
+  let #(newly_evicted, tail) =
+    compaction.split_sized_tail(rest, tail_budget, context.sizing)
   use _ <- result.try(compaction.require(
     history != [],
     "cannot compact an empty conversation",
@@ -329,11 +329,10 @@ fn compact(
     "cannot compact further without splitting the newest conversation/tool unit",
   ))
   let chunks =
-    compaction.chunk_units(
-      list.map(newly_evicted, fn(item) {
-        #([item], compaction.estimate_input(item))
-      }),
+    compaction.chunk_sized(
+      newly_evicted,
       int.max(1000, capacity / 2),
+      context.sizing,
     )
   context.compacting(compaction.StageStarted(
     compaction.Summarizing,
@@ -352,7 +351,7 @@ fn compact(
   // The fit guarantee belongs to a real window; a forced compaction's
   // synthetic window is a tail budget, so the projection always saves.
   use _ <- result.try(compaction.require(
-    pinned_tokens + compaction.estimate_inputs(next.inputs) < capacity || force,
+    size.total_tokens(context.sizing.request(next.inputs)) < capacity || force,
     "summary, recap, and indivisible recent tail do not fit the context window",
   ))
   use _ <- result.try(save_state(

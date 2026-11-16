@@ -630,8 +630,10 @@ pub type Saved {
 }
 
 /// What a request shows of the rows the frontier does not cover: those rows
-/// as the request's provider reads them, and the newest user message when
-/// the frontier has folded it.
+/// as the request's provider reads them, and the newest user message the
+/// frontier folded when those rows continue its turn. Both follow from what
+/// the graph covers alone, so a new message changes nothing before the tail
+/// and the request stays append-only until the next fold.
 pub type Uncovered {
   Uncovered(tail: List(types.Input), task: Option(#(Int, types.Input)))
 }
@@ -688,8 +690,12 @@ fn uncovered_of(
     |> result.try(fn(rows) { project(list.reverse(rows)) })
   }
   use tail <- result.try(rows(covered + 1, snapshot.upper))
-  use task <- result.try(case stats.latest_user {
-    Some(seq) if seq <= covered ->
+  let continues = case tail {
+    [first, ..] -> !compaction.is_user(first)
+    [] -> True
+  }
+  use task <- result.try(case stats.covered_user {
+    Some(seq) if continues ->
       rows(seq, seq)
       |> result.map(fn(inputs) {
         list.first(inputs)

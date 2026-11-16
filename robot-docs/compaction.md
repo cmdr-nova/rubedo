@@ -31,6 +31,23 @@ measurement, and [the loop](../src/albedo/harness/loop.gleam) checks whether it
 can be reused. This combined count is still an approximation of the next
 request.
 
+Each strategy's observation names where it compacts as `trigger_tokens`, in the
+same measure as `estimated_input_tokens`. For `rolling`, `snapcompact` and
+`coding-lcm` it is their share of the window rounded up to a whole token, the
+boundary [`triggered`](../src/albedo/harness/compaction.gleam) compares against;
+for `persistent-agent` it is `foldTokens`, or 85% of a smaller window. The full
+and summary context views both carry it, and it is null until a request has been
+observed. The context meter draws compaction at that point and counts the tokens
+left until it, and draws neither when the strategy reports none. Clients must
+not derive the point from the window themselves.
+
+`persistent-agent` folds only on the provider's count. A request with no
+reusable count, such as the first after a model switch or a fold, never folds
+and says so in its observation; the next request carries the count of this one's
+response. A request that overflows before any count arrives comes back as a
+`ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam) forces
+one compaction and resends it.
+
 ## Strategies
 
 The `/compact` command can retain the active strategy or switch to
@@ -117,6 +134,13 @@ prompt guidance; nothing truncates the reply. A merge cut off at its output
 limit, or one that saves less than a tenth of the bytes it replaces, is
 discarded. The round then falls back from groups of four to pairs, a refused
 pair ends it, and no fold asks for that batch again for a day.
+
+Everything an LCM request shows before its verbatim tail follows from the rows
+the graph covers. When the tail continues a turn whose user message a fold took,
+that message stays verbatim before the tail until the next fold, even after a
+newer message arrives. A new message therefore only appends, so the next request
+keeps the provider's cache and reuses its reported count. See
+[`uncovered_of`](../src/albedo/harness/extensions/lcm/core.gleam).
 
 ## Summary failures and progress
 

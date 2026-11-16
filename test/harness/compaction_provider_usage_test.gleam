@@ -58,25 +58,32 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
     list.map([1, 2, 3], fn(_) { types.User(string.repeat("x", 40_000)) })
   let small =
     list.map([1, 2, 3], fn(_) { types.User(string.repeat("x", 4000)) })
+  // Without provider numbers the estimate decides, and says so.
   let assert Ok(fallback) = strategy.project(context, large)
   fallback.due |> should.be_true
   let assert Some(fallback_observation) = fallback.observation
-  fallback_observation.estimated_input_tokens
-  |> should.equal(Some(123 + compaction.estimate_inputs(large)))
-  let assert Ok(quiet) =
-    strategy.project(compaction.Context(..context, reported: Some(1)), large)
+  let assert Some(method) = fallback_observation.estimate_method
+  string.contains(method, "estimated") |> should.be_true
+  // A provider count decides over the estimate either way.
+  let assert Ok(quiet) = strategy.project(counted(context, 1), large)
   quiet.due |> should.be_false
   let assert Some(observation) = quiet.observation
   observation.estimated_input_tokens |> should.equal(Some(1))
   let assert Some(method) = observation.estimate_method
-  string.contains(method, "provider-reported") |> should.be_true
-  let assert Ok(due) =
-    strategy.project(
-      compaction.Context(..context, reported: Some(16_000)),
-      small,
-    )
+  string.contains(method, "counted by the provider") |> should.be_true
+  let assert Ok(due) = strategy.project(counted(context, 16_000), small)
   due.due |> should.be_true
   let assert Some(high_observation) = due.observation
   high_observation.estimated_input_tokens |> should.equal(Some(16_000))
   runtime.stop(host)
+}
+
+/// `context` with every request counted at `tokens` by the provider.
+fn counted(context: compaction.Context, tokens: Int) -> compaction.Context {
+  compaction.Context(
+    ..context,
+    sizing: compaction.Sizing(..context.sizing, request: fn(_) {
+      size.total([size.Measured(tokens, size.CountEndpoint)])
+    }),
+  )
 }

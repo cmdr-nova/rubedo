@@ -206,6 +206,15 @@ def _provider_server(port: int = 0):
     return _server
 
 
+def count_path(path):
+    """Whether `path` asks a provider's count endpoint rather than a model."""
+    return (
+        path.endswith("/responses/input_tokens")
+        or path.endswith("/messages/count_tokens")
+        or path.endswith(":countTokens")
+    )
+
+
 def title_input(request):
     """Recognize the title task envelope without matching its instruction prose."""
     if request.get("tools"):
@@ -235,9 +244,15 @@ def title_input(request):
 class Provider:
     """Threaded fake provider that records requests and emits protocol SSE."""
 
-    def __init__(self, script, *, chunk_size: int = 20, catalog=None, port: int = 0):
+    def __init__(
+        self, script, *, chunk_size: int = 20, catalog=None, port: int = 0, count=None
+    ):
         self.catalog = catalog
         self.script = script
+        # Answers a count endpoint with the input tokens of the request it is
+        # given; None leaves the count paths at 404, as a gateway answers.
+        self.count = count
+        self.counts: list[dict] = []
         self.chunk_size = chunk_size
         self.requests: list[dict] = []
         self.title_requests: list[dict] = []
@@ -252,6 +267,20 @@ class Provider:
             self.server = _provider_server(port)
         self.url = f"http://127.0.0.1:{self.server.server_port}/t/{self.route}"
 
+    def _count(owner, self, request):
+        with owner._lock:
+            owner.counts.append({"path": self.path, "request": request})
+        if owner.count is None:
+            self.send_error(404)
+            return
+        tokens = owner.count(request)
+        field = "totalTokens" if self.path.endswith(":countTokens") else "input_tokens"
+        payload = json.dumps({field: tokens}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def _get(owner, self):
         payload = json.dumps(owner.catalog).encode()
         self.send_response(200)
@@ -261,6 +290,9 @@ class Provider:
 
     def _post(owner, self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if count_path(self.path):
+            owner._count(self, request)
+            return
         wire = wire_format(self.path)
         record = {
             "path": self.path,

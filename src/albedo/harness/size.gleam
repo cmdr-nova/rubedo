@@ -46,8 +46,14 @@ pub type Correction {
 
 /// How a mix of sizes adds up: what providers measured and what was
 /// estimated, kept apart so whoever shows it can say which is which.
+/// `counted` says the measured part came from a count endpoint.
 pub type Total {
-  Total(measured: Int, estimated: Int, correction: Option(Correction))
+  Total(
+    measured: Int,
+    counted: Bool,
+    estimated: Int,
+    correction: Option(Correction),
+  )
 }
 
 pub fn tokens(size: Size) -> Int {
@@ -57,9 +63,14 @@ pub fn tokens(size: Size) -> Int {
 }
 
 pub fn total(sizes: List(Size)) -> Total {
-  list.fold(sizes, Total(0, 0, option.None), fn(sum, size) {
+  list.fold(sizes, Total(0, False, 0, option.None), fn(sum, size) {
     case size {
-      Measured(tokens, _) -> Total(..sum, measured: sum.measured + tokens)
+      Measured(tokens, source) ->
+        Total(
+          ..sum,
+          measured: sum.measured + tokens,
+          counted: sum.counted || source == CountEndpoint,
+        )
       Estimated(tokens, correction) ->
         Total(
           ..sum,
@@ -84,13 +95,21 @@ pub fn describe(size: Size) -> String {
 }
 
 pub fn describe_total(total: Total) -> String {
+  let measured = case total.measured, total.counted {
+    0, _ -> "no provider numbers"
+    _, True -> "counted by the provider"
+    _, False -> "from the provider's reported usage"
+  }
   case total.estimated, total.correction {
-    0, _ -> "from provider numbers"
-    _, option.Some(correction) ->
-      int.to_string(total.estimated)
-      <> " of it estimated, "
+    0, _ -> measured
+    estimated, option.Some(correction) ->
+      measured
+      <> "; "
+      <> int.to_string(estimated)
+      <> " estimated, "
       <> describe_correction(correction)
-    _, option.None -> int.to_string(total.estimated) <> " of it estimated"
+    estimated, option.None ->
+      measured <> "; " <> int.to_string(estimated) <> " estimated"
   }
 }
 
@@ -163,7 +182,10 @@ pub fn observe(route: Route, input: Int, request: types.Request) -> Nil {
   case crude > 0 && input > 0 {
     False -> Nil
     True -> {
-      let ratio = input * 1000 / crude
+      // Bounded, so one odd report cannot run the estimate away: never below
+      // the crude measure (an undercount is what overfills a window), never
+      // past four times it.
+      let ratio = int.clamp(input * 1000 / crude, min: 1000, max: 4000)
       let next = case memo.get(learned(), key(route)) {
         Error(Nil) -> #(ratio, ratio, 1)
         Ok(#(average, ceiling, reports)) -> #(
@@ -212,6 +234,15 @@ pub fn estimate_request(
   )
 }
 
+/// The estimate for one image of `width` by `height` pixels on `route`.
+pub fn estimate_image(route: Route, width: Int, height: Int) -> Size {
+  let correction = correction(route)
+  Estimated(
+    image_tiles(width, height) * per_mille(correction) / 1000,
+    correction,
+  )
+}
+
 fn per_mille(correction: Correction) -> Int {
   case correction {
     Provisional(per_mille, _) | Calibrated(per_mille) -> per_mille
@@ -251,8 +282,12 @@ fn crude_input(input: types.Input) -> Int {
 fn crude_images(images: List(types.Image)) -> Int {
   list.fold(images, 0, fn(sum, image) {
     let #(_, width, height, _) = types.image_meta(image)
-    sum + 105 + 170 * tiles(width) * tiles(height)
+    sum + 20 + image_tiles(width, height)
   })
+}
+
+fn image_tiles(width: Int, height: Int) -> Int {
+  85 + 170 * tiles(width) * tiles(height)
 }
 
 fn tiles(pixels: Int) -> Int {

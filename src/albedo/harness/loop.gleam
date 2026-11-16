@@ -1,6 +1,7 @@
 //// Model → tools → model. The session owns cancellation and durable commits.
 
 import albedo/harness/kernel/tool as cell_tool
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
 
 import albedo/clock
@@ -1248,11 +1249,16 @@ fn sizing(
   let route = route(state)
   let prompt = request_prompt(state)
   let original = list.map(original_entries, fn(entry) { entry.input })
+  // A count that fails, or a provider extension's encoder that raises, only
+  // leaves the request to the reported and estimated sizes.
   let counted = fn(inputs) {
     use count <- option.then(state.upstream.count)
-    request(state, prompt, match_entries(original_entries, inputs))
-    |> count
-    |> option.from_result
+    let request =
+      request(state, prompt, match_entries(original_entries, inputs))
+    case protect.attempt(fn() { count(request) }) {
+      Ok(Ok(tokens)) -> Some(tokens)
+      _ -> None
+    }
   }
   compaction.Sizing(
     request: fn(inputs) {
@@ -1285,6 +1291,7 @@ fn sizing(
       }
     },
     inputs: fn(inputs) { row_sizes(state, route, original_entries, inputs) },
+    image: fn(width, height) { size.estimate_image(route, width, height) },
   )
 }
 

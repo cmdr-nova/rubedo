@@ -74,7 +74,7 @@ pub type Compaction {
     strategy: Option(String),
     status: CompactionStatus,
     source: Option(String),
-    trigger_free_percent: Option(Int),
+    trigger_tokens: Option(Int),
     input_limit_tokens: Option(Int),
     estimated_input_tokens: Option(Int),
     provider_input_tokens: Option(Int),
@@ -150,7 +150,7 @@ fn compaction(
   strategy: Option(String),
   status: CompactionStatus,
   source: Option(String),
-  trigger_free_percent: Option(Int),
+  trigger_tokens: Option(Int),
   input_limit_tokens: Option(Int),
   estimated_input_tokens: Option(Int),
   estimate_method: Option(String),
@@ -161,7 +161,7 @@ fn compaction(
     strategy,
     status,
     source,
-    clamp_percent(trigger_free_percent),
+    non_negative(trigger_tokens),
     non_negative(input_limit_tokens),
     non_negative(estimated_input_tokens),
     None,
@@ -470,7 +470,7 @@ fn observation_compaction(
           _ -> Unknown
         },
         Some(obs.source),
-        obs.trigger_free_percent,
+        obs.trigger_tokens,
         obs.input_limit_tokens,
         obs.estimated_input_tokens,
         obs.estimate_method,
@@ -599,7 +599,7 @@ fn compaction_json(value: Compaction) -> json.Json {
         json.int,
       ),
       events.opt("input_limit_tokens", value.input_limit_tokens, json.int),
-      events.opt("trigger_free_percent", value.trigger_free_percent, json.int),
+      events.opt("trigger_tokens", value.trigger_tokens, json.int),
       events.opt("source", value.source, json.string),
       events.opt("strategy", value.strategy, json.string),
       [#("status", json.string(status_name(value.status)))],
@@ -733,13 +733,6 @@ fn status_name(status: CompactionStatus) -> String {
 fn non_negative(value: Option(Int)) -> Option(Int) {
   case value {
     Some(value) if value >= 0 -> Some(value)
-    _ -> None
-  }
-}
-
-fn clamp_percent(value: Option(Int)) -> Option(Int) {
-  case non_negative(value) {
-    Some(value) if value <= 100 -> Some(value)
     _ -> None
   }
 }

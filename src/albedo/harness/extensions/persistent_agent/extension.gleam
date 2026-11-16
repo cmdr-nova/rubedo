@@ -241,8 +241,9 @@ fn fold_at(
 // The request
 
 /// The agent's memories, each a note naming its days answered by the agent
-/// itself, then every row they do not cover; whether that request reached
-/// the fold with enough before its tail to fold.
+/// itself, then every row they do not cover; whether the provider's count of
+/// that request reached the fold with enough before its tail to fold. A
+/// request with no reusable count never folds: the next one has its count.
 fn project(
   config: Config,
   context: compaction.Context,
@@ -251,15 +252,18 @@ fn project(
   use View(inputs:, folds:, rows:) <- result.try(view(context, history))
   let estimated = context.pinned_tokens + compaction.estimate_inputs(inputs)
   let scale = compaction.scale(context.reported, estimated)
-  let #(measured, measure) = case context.reported {
-    Some(tokens) -> #(tokens, compaction.reported_method)
-    None -> #(estimated, "estimated from current request projection")
+  let measure = case context.reported {
+    Some(_) -> compaction.reported_method
+    None -> unmeasured
   }
   let fold_at = fold_at(config, context, history)
   let foldable =
     lcm.foldable_tokens(rows, compaction.unscaled(config.tail_tokens, scale))
     |> compaction.scaled(scale)
-  let over = measured >= fold_at
+  let over = case context.reported {
+    Some(tokens) -> tokens >= fold_at
+    None -> False
+  }
   // A fold that would take less than one memory's worth frees nothing worth
   // a summary: the pinned prompt, memories and tail already fill the fold.
   let helps = foldable >= config.chunk_tokens
@@ -290,11 +294,11 @@ fn project(
         _ ->
           "durable transcript through the agent's own memories + verbatim tail"
       },
-      trigger_free_percent: None,
+      trigger_tokens: Some(fold_at),
       input_limit_tokens: option.map(context.capacity, fn(capacity) {
         capacity.tokens
       }),
-      estimated_input_tokens: Some(measured),
+      estimated_input_tokens: context.reported,
       estimate_method: Some(measure),
       before_items: Some(list.length(history)),
       after_items: Some(list.length(inputs)),
@@ -303,6 +307,11 @@ fn project(
     folds,
   ))
 }
+
+/// Why a request has no measure: no provider count of this session's last
+/// request carries over to it.
+const unmeasured =
+  "no provider count for this request; the fold waits for the next request's"
 
 /// What a request shows under the saved graph: its inputs, how many lead
 /// with memories, and the rows a fold could still take.

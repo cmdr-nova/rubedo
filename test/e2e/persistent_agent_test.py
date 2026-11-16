@@ -75,7 +75,14 @@ def contents(request):
 class Scenario(unittest.TestCase):
     """A session on one daemon, with the fake provider's script and helpers."""
 
-    def start(self, settings=None, memory="", merge=None, leaf=None):
+    def start(
+        self,
+        settings=None,
+        memory="",
+        merge=None,
+        leaf=None,
+        answer=lambda _request: text("answer"),
+    ):
         self.formed = 0
         self.memory = memory
         merge = merge or text("CONSOLIDATED: the whole stretch")
@@ -100,7 +107,7 @@ class Scenario(unittest.TestCase):
                 and request["input"][-1].get("type") != "function_call_output"
             ):
                 return python(self.code)
-            return text("answer")
+            return answer(request)
 
         self.provider = Provider(reply)
         self.addCleanup(self.provider.close)
@@ -175,6 +182,25 @@ class Scenario(unittest.TestCase):
             if item.get("type") == "function_call_output"
         )
         return json.loads(cell_output(output))
+
+    def assert_trigger_tokens(self, expected):
+        for view in ("", "?view=summary"):
+            with self.app.api(f"/sessions/{self.session}/context{view}") as response:
+                compaction = json.load(response)["compaction"]
+            self.assertEqual(compaction["strategy"], "persistent-agent")
+            self.assertEqual(compaction["trigger_tokens"], expected)
+
+    def set_window(self, tokens):
+        route = f"/sessions/{self.session}?view=configuration"
+        with self.app.api(route) as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        self.app.api(
+            route,
+            {"context_window": tokens},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ).close()
 
 
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
@@ -474,6 +500,27 @@ class PersistentAgentTests(Scenario):
         self.assertIn("SOURCE-0", source["content"])
         self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
 
+    def test_the_context_meter_reads_the_fold_point_persistent_agent_uses(self):
+        # The meter draws compaction where the strategy folds: foldTokens, or
+        # 85% of a smaller window, never a share of the window it guessed.
+        self.start()
+        self.select("persistent-agent")
+        self.set_window(500000)
+        self.turn("first")
+        self.assert_trigger_tokens(400000)
+        self.set_window(200000)
+        self.turn("second")
+        self.assert_trigger_tokens(170000)
+
+    def test_the_context_meter_reads_a_configured_fold_point(self):
+        self.start(SETTINGS)
+        self.select("persistent-agent")
+        self.turn("first")
+        self.assert_trigger_tokens(SETTINGS["foldTokens"])
+        self.set_window(10000)
+        self.turn("second")
+        self.assert_trigger_tokens(8500)
+
     def test_switching_from_coding_lcm_re_forms_recent_leaves_in_its_voice(self):
         self.start(SETTINGS)
         for n in range(3):
@@ -520,6 +567,102 @@ class PersistentAgentTests(Scenario):
             self.rows(leaves, self.session)[0],
             ("memory", 0, "REMEMBERED-NOW: from the rows"),
         )
+
+
+def responded(n, item, usage):
+    """A Responses reply as Codex sends it: encrypted reasoning, then `item`."""
+    reasoning = {
+        "type": "reasoning",
+        "id": f"reasoning-{n}",
+        "summary": [],
+        "encrypted_content": "opaque" * 300,
+    }
+    response = {
+        "id": f"response-{n}",
+        "status": "completed",
+        "output": [reasoning, item],
+        "usage": usage,
+    }
+    return Reply("raw", events=[{"type": "response.completed", "response": response}])
+
+
+# exclusive: the fixture writes persistent-agent's settings into extensions.json
+@exclusive
+class FoldInsideATurnTests(Scenario):
+    def test_the_next_turn_extends_the_request_a_mid_turn_fold_left(self):
+        # The turn's third reply reports more input than foldTokens, so its
+        # next step folds the turn's own message into a memory. A new message
+        # must leave everything before the tail as it was: the next request
+        # extends the last one, so the provider's count and cache carry over.
+        steps = []
+        measured = []
+
+        def answer(request):
+            last = request["input"][-1]
+            if last.get("role") == "user":
+                steps.clear()
+                with self.app.api(f"/sessions/{self.session}/context") as response:
+                    measured.append(json.load(response)["compaction"])
+            steps.append(request)
+            n = len(self.requests())
+            if len(steps) > 3:
+                item = {
+                    "type": "message",
+                    "id": f"message-{n}",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "output_text", "text": "done"}],
+                }
+                return responded(n, item, {"input_tokens": 5000, "output_tokens": 10})
+            item = {
+                "type": "function_call",
+                "id": f"call-{n}",
+                "call_id": f"call-{n}",
+                "name": "python",
+                "arguments": json.dumps({"code": "print('y' * 6000)"}),
+                "status": "completed",
+            }
+            usage = {"input_tokens": 4000 * len(steps), "output_tokens": 10}
+            return responded(n, item, usage)
+
+        self.start(SETTINGS, answer=answer)
+        self.select("persistent-agent")
+        self.turn("first " + LONG)
+        turn = [r for r in self.requests() if FORM not in last_user(r)]
+        self.assertIn("What do you remember from then?", json.dumps(turn[-1]["input"]))
+        self.turn("second")
+        sent = [r for r in self.requests() if FORM not in last_user(r)]
+        before, after = turn[-1]["input"], sent[len(turn)]["input"]
+        self.assertEqual(after[: len(before)], before)
+        self.assertIn("provider-reported", measured[-1]["estimate_method"])
+
+
+# exclusive: the fixture writes persistent-agent's settings into extensions.json
+@exclusive
+class ProviderCountTests(Scenario):
+    def test_a_request_without_a_provider_count_does_not_fold(self):
+        # The history is far past foldTokens, but no reply reports usage, so
+        # no request has the provider's count and none folds. The first reply
+        # that reports one lets the next request fold.
+        usage = {}
+
+        def answer(_request):
+            return Reply("text", "answer", usage=usage.get("reported"))
+
+        self.start(SETTINGS, answer=answer)
+        self.select("persistent-agent")
+        for n in range(4):
+            self.turn(f"prompt {n} " + LONG * 3)
+        nodes = "SELECT COUNT(*) FROM lcm_compaction_node WHERE session=?"
+        self.assertEqual(self.rows(nodes, self.session), [(0,)])
+        with self.app.api(f"/sessions/{self.session}/context") as response:
+            compaction = json.load(response)["compaction"]
+        self.assertIsNone(compaction["estimated_input_tokens"])
+        self.assertIn("no provider count", compaction["source"])
+        usage["reported"] = {"input_tokens": 12000, "output_tokens": 10}
+        self.turn("reported")
+        self.turn("folds now")
+        self.assertGreater(self.rows(nodes, self.session)[0][0], 0)
 
 
 class CodingLcmTests(Scenario):

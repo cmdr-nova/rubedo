@@ -1,0 +1,77 @@
+//// What a row costs comes from the reported usage of the calls around it,
+//// and only while those calls carried the same prefix shape: a compaction
+//// between two calls makes the growth of the second one's input mean
+//// something else, so its rows go unpriced rather than wrongly priced. An
+//// end-to-end run cannot read these per-row prices, so they are pinned here.
+
+import albedo/daemon/requests
+import albedo/harness/runtime
+import albedo/harness/sdk/store
+import gleam/dict
+import gleam/dynamic/decode
+import harness/session_fixture
+import sqlight
+
+fn call(
+  db: sqlight.Connection,
+  projection: String,
+  input: Int,
+  output: Int,
+) -> Int {
+  let assert Ok([id]) =
+    store.rows(
+      db,
+      "INSERT INTO provider_requests(session,kind,profile,provider,model,started_ms,finished_ms,outcome,head_hash,inputs,projection_hash,strategy,input_tokens,output_tokens) VALUES('costs','turn','p','responses:x','model',0,1,'ok','head',1,?,'rolling',?,?) RETURNING id",
+      [sqlight.text(projection), sqlight.int(input), sqlight.int(output)],
+      decode.field(0, decode.int, decode.success),
+    )
+  id
+}
+
+fn row(
+  db: sqlight.Connection,
+  produced: sqlight.Value,
+  sent: sqlight.Value,
+) -> Int {
+  let assert Ok([seq]) =
+    store.rows(
+      db,
+      "INSERT INTO transcript(session,payload,produced_by,first_sent_by) VALUES('costs',X'00',?,?) RETURNING seq",
+      [produced, sent],
+      decode.field(0, decode.int, decode.success),
+    )
+  seq
+}
+
+pub fn rows_are_priced_only_across_calls_of_one_projection_test() -> Nil {
+  let assert Ok(host) = runtime.start(":memory:")
+  session_fixture.initialise(host)
+  session_fixture.create(host, "costs", "/tmp")
+  let ledger = runtime.ledger(host)
+  let assert Ok(seqs) =
+    store.query(ledger, fn(db) {
+      let first = call(db, "one", 100, 10)
+      let second = call(db, "one", 150, 5)
+      let third = call(db, "two", 400, 3)
+      let none = sqlight.null()
+      Ok([
+        // The prompt only the first call sent: nothing came before it.
+        row(db, none, sqlight.int(first)),
+        // The first call's reply, then the tool result the second sent.
+        row(db, sqlight.int(first), sqlight.int(second)),
+        row(db, none, sqlight.int(second)),
+        // The second call's reply, then a prompt a call after a compaction
+        // sent: its projection differs, so the growth means nothing.
+        row(db, sqlight.int(second), sqlight.int(third)),
+        row(db, none, sqlight.int(third)),
+      ])
+    })
+  let assert Ok(costs) = requests.row_costs(ledger, "costs", seqs)
+  let assert [prompt, reply, result, second_reply, after] = seqs
+  assert dict.get(costs, prompt) == Error(Nil)
+  assert dict.get(costs, reply) == Ok(10)
+  assert dict.get(costs, result) == Ok(150 - 100 - 10)
+  assert dict.get(costs, second_reply) == Ok(5)
+  assert dict.get(costs, after) == Error(Nil)
+  runtime.stop(host)
+}

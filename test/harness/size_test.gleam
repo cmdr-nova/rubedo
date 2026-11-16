@@ -50,7 +50,7 @@ pub fn a_total_keeps_measured_and_estimated_apart_test() -> Nil {
       size.Estimated(30, correction),
       size.Measured(5, size.CountEndpoint),
     ])
-  assert total == size.Total(105, 30, Some(correction))
+  assert total == size.Total(105, True, 30, Some(correction))
   assert size.total_tokens(total) == 135
-  assert size.total([]) == size.Total(0, 0, None)
+  assert size.total([]) == size.Total(0, False, 0, None)
 }

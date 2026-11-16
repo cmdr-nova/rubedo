@@ -107,7 +107,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 self.assertTrue(observations)
                 self.assertGreater(observations[-1]["estimated_input_tokens"], 12)
                 self.assertLess(observations[-1]["estimated_input_tokens"], 1000)
-                self.assertIn("provider-reported", observations[-1]["estimate_method"])
+                self.assertIn("reported usage", observations[-1]["estimate_method"])
                 request = provider.requests[-1]["request"]
                 replay = [
                     item for item in request["input"] if item.get("type") == "reasoning"
@@ -241,6 +241,35 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 json.dumps(app.history(session)),
             )
 
+    def test_the_trigger_reads_the_providers_count_of_the_request(self):
+        counted = {"tokens": 100}
+        summaries = []
+
+        def reply(request):
+            if request.get("tool_choice") == "none":
+                summaries.append(request)
+                return text("older history summarized")
+            return text("done", usage={"input_tokens": 100, "output_tokens": 2})
+
+        provider = Provider(reply, count=lambda _request: counted["tokens"])
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = self.session_with_window(app)
+            for prompt in ("older one", "older two", "older three"):
+                app.prompt(session, prompt + " history" * 4000).close()
+                app.idle(session)
+            self.assertEqual(summaries, [])
+            self.assertTrue(provider.counts)
+            with app.api(f"/sessions/{session}/context") as response:
+                compaction = json.load(response)["compaction"]
+            self.assertIn("counted by the provider", compaction["estimate_method"])
+            # The provider now counts the request near the window: it compacts
+            # though its reported usage says the request is small.
+            counted["tokens"] = 48000
+            app.prompt(session, "one more").close()
+            app.idle(session)
+            self.assertTrue(summaries)
+
     def test_a_changed_projection_or_model_discards_the_saved_measurement(self):
         observations = []
         inspect = False
@@ -264,10 +293,10 @@ class CompactionProviderUsageTest(unittest.TestCase):
             inspect = True
             app.prompt(session, "after compaction").close()
             app.idle(session)
-            self.assertIn("local byte-based", observations[-1]["estimate_method"])
+            self.assertIn("estimated", observations[-1]["estimate_method"])
             app.prompt(session, "same projection again").close()
             app.idle(session)
-            self.assertIn("provider-reported", observations[-1]["estimate_method"])
+            self.assertIn("reported usage", observations[-1]["estimate_method"])
             route = f"/sessions/{session}?view=configuration"
             with app.api(route) as response:
                 etag = response.headers["ETag"]
@@ -279,7 +308,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             ).close()
             app.prompt(session, "after model change").close()
             app.idle(session)
-            self.assertIn("local byte-based", observations[-1]["estimate_method"])
+            self.assertIn("estimated", observations[-1]["estimate_method"])
 
 
 class RowLinksTest(unittest.TestCase):

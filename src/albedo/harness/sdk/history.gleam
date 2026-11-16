@@ -199,8 +199,9 @@ pub fn snapshot_in(
 }
 
 /// Measure user and image-fit rows through the captured boundary.
-/// `covered` is the last covered sequence. Return the latest user sequence,
-/// whether any row remains uncovered, and the count of uncovered user rows.
+/// `covered` is the last covered sequence. Return the newest covered user
+/// sequence, whether any row remains uncovered, and the count of uncovered
+/// user rows.
 pub fn source_stats(
   ledger: storage.Storage,
   snapshot: Snapshot,
@@ -211,7 +212,10 @@ pub fn source_stats(
     use latest <- result.try(store.one(
       db,
       "SELECT MAX(seq) FROM transcript WHERE session=? AND seq<=? AND row_class IN ('user','image_fit')",
-      [sqlight.text(snapshot.session), sqlight.int(snapshot.upper)],
+      [
+        sqlight.text(snapshot.session),
+        sqlight.int(int.min(covered, snapshot.upper)),
+      ],
       decode.field(0, decode.optional(decode.int), decode.success),
       "transcript user boundary",
     ))

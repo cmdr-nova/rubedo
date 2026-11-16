@@ -22,7 +22,6 @@
     formatCharge,
     formatCountdown,
     isCacheWarm,
-    NEAR,
     nextFade,
     share,
     shortCount,
@@ -407,12 +406,12 @@
     warm ? 'cache warm: how long the provider holds it' : 'cache expired',
   );
 
-  const triggerFreePct = $derived(
-    summary?.compaction?.trigger_free_percent ?? 100 - NEAR,
-  );
-  const compactPct = $derived(Math.max(10, Math.min(95, 100 - triggerFreePct)));
-  const compactAtTokens = $derived(
-    size ? Math.round((size * compactPct) / 100) : null,
+  // Where the active strategy compacts, as its own trigger decides it.
+  const compactAtTokens = $derived(summary?.compaction?.trigger_tokens ?? null);
+  const compactPct = $derived(
+    compactAtTokens !== null && size
+      ? Math.max(0, Math.min(100, (compactAtTokens / size) * 100))
+      : null,
   );
   const untilCompactTokens = $derived(
     tokens !== null && compactAtTokens !== null
@@ -674,7 +673,9 @@
             }}
           ></div>
         {/each}
-        <div class="compact-zone" style:width="{100 - compactPct}%"></div>
+        {#if compactPct !== null}
+          <div class="compact-zone" style:width="{100 - compactPct}%"></div>
+        {/if}
       </div>
       <span
         class="m2-status"
@@ -689,7 +690,7 @@
           {shortCount(untilCompactTokens)} until compaction
         {/if}
       </span>
-      {#if compactAtTokens !== null}
+      {#if compactAtTokens !== null && compactPct !== null}
         <span
           class="compact-lbl"
           class:hidden={activeSeg !== null}
@@ -831,7 +832,9 @@
     <button
       type="button"
       class="context-chip"
-      class:near={percent !== null && percent >= compactPct}
+      class:near={percent !== null &&
+        compactPct !== null &&
+        percent >= compactPct}
       class:cold={!warm}
       aria-haspopup="true"
       aria-expanded={shown}

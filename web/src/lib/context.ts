@@ -8,9 +8,6 @@ export type Usage = components['schemas']['Usage'];
 export type ContextSummary = components['schemas']['ContextSummary'];
 export type HistoryEntry = components['schemas']['HistoryEntry'];
 
-/** Where compaction starts when no strategy threshold was observed; the share turns to a warning from here. */
-export const NEAR = 90;
-
 export type EffortTone = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
 
 /** Maps a provider effort identifier to one of the five visual effort tiers. */
