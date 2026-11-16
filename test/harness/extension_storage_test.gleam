@@ -19,6 +19,7 @@ import albedo/harness/extensions/lcm/memory as lcm_memory
 import albedo/harness/extensions/persistent_agent/extension as persistent_agent
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/extension as snapcompact
+import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
@@ -115,6 +116,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
 
   let composed =
     composition.compose(
+      base.contribution(),
       installed,
       extension.preparation_owner(process.self()),
       ledger,
@@ -384,6 +386,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
     )
   let composed =
     composition.compose(
+      base.contribution(),
       installed,
       extension.preparation_owner(process.self()),
       ledger,

@@ -62,6 +62,8 @@ pub type Snapshot {
 pub type Inventory {
   Inventory(
     ledger: store.Store,
+    /// The harness base, composed ahead of every selection.
+    base: extension.Extension,
     installed: List(extension.Extension),
     quarantined: List(extension.Quarantined),
     defaults: List(String),

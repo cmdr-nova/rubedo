@@ -37,6 +37,10 @@ pub type Runtime {
 /// Fixed for the runtime's lifetime once `start_with_config` has installed.
 pub type Installed {
   Installed(
+    /// The harness base (`kernel/base`) every composition puts first, built
+    /// once here so sessions share it with the installed extensions instead
+    /// of each holding a copy.
+    base: extension.Extension,
     extensions: List(extension.Extension),
     default_enabled: List(String),
     /// Installed extensions the daemon will not run, with their reasons.

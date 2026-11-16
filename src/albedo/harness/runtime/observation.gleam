@@ -21,6 +21,7 @@ pub fn composition_inventory(
   let installed = shared.read(state.installed)
   session_catalog.Inventory(
     state.ledger,
+    installed.base,
     installed.extensions,
     installed.quarantined,
     installed.default_enabled,

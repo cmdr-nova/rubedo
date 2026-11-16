@@ -20,6 +20,13 @@ removes them, so every extension may rely on the kernel and on the Python
 bindings that it and other extensions contribute. Do not declare a requirement
 on `python`.
 
+The runtime builds the base once at startup and publishes it with the installed
+extensions (`Installed.base` in
+[runtime/state.gleam](../src/albedo/harness/runtime/state.gleam)), and
+`composition.compose` takes that shared value. Do not call `base.contribution()`
+per session: a base built on a composing process's heap is copied into every
+session's composition, about 10 KB each.
+
 The base keeps the owner name `python`, which the python extension had in
 earlier releases. Client command ids such as `python:/kernel:kernelAction` and
 the kernel's transfer adapter keep that name. Extension install refuses an

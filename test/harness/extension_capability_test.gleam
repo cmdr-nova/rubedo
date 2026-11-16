@@ -11,6 +11,7 @@ import albedo/harness/extension/composition
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/kernel
+import albedo/harness/kernel/base
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/sdk/capability
@@ -158,6 +159,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
 
   let composed =
     composition.compose(
+      base.contribution(),
       installed,
       extension.preparation_owner(process.self()),
       ledger,
@@ -784,6 +786,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
     ])
   let composed =
     composition.compose(
+      base.contribution(),
       [reader],
       extension.preparation_owner(process.self()),
       ledger,

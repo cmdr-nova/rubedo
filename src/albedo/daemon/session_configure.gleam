@@ -588,6 +588,7 @@ fn resolve_choices(
         state.home,
         session_catalog.Inventory(
           runtime.ledger(state.host),
+          runtime.base(state.host),
           runtime.installed(state.host),
           runtime.quarantined(state.host),
           runtime.base_defaults(state.host),

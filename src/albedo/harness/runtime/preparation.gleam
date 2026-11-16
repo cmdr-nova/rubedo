@@ -57,7 +57,15 @@ pub fn build_cached(
         id,
       )
   })
-  let composed = composition.compose(selected, owner, inventory.ledger, id, cwd)
+  let composed =
+    composition.compose(
+      inventory.base,
+      selected,
+      owner,
+      inventory.ledger,
+      id,
+      cwd,
+    )
   // A session opening on its own composes around whatever is broken, but an
   // extension the caller just asked for, and one a change must not break,
   // fail here instead of going quiet.

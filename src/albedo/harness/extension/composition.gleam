@@ -48,8 +48,11 @@ pub opaque type Composition {
 /// context, then every prepared managed plugin. The harness base comes first
 /// whatever `selected` holds, so its python tool claims its names before any
 /// extension can. An extension that fails, crashes, or collides with another
-/// is left out with a warning; the session composes without it.
+/// is left out with a warning; the session composes without it. `harness`
+/// is the base (`base.contribution()`); the runtime builds it once and passes
+/// the shared value, so a session holds no copy of its own.
 pub fn compose(
+  harness: extension.Extension,
   selected: List(extension.Extension),
   owner: extension.PreparationOwner,
   ledger: store.Store,
@@ -58,7 +61,7 @@ pub fn compose(
 ) -> Composition {
   let empty = Composition(selected, [], [], [], [], ledger)
   let composed =
-    list.fold([base.contribution(), ..selected], empty, fn(composed, candidate) {
+    list.fold([harness, ..selected], empty, fn(composed, candidate) {
       let #(static, load_failures) = split(loaded(candidate, workspace))
       let #(managed, prepare_failures) = case load_failures {
         [] -> split(prepare([candidate], owner, ledger, session, workspace))

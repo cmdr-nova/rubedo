@@ -12,6 +12,7 @@ import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/harness/extension/composition
 import albedo/harness/extensions
+import albedo/harness/kernel/base
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
 import albedo/harness/sdk/client_api
@@ -461,6 +462,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
   ]
   let composed =
     composition.compose(
+      base.contribution(),
       extensions,
       extension.preparation_owner(process.self()),
       ledger,
@@ -492,6 +494,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
   let prepared = process.new_subject()
   let composed =
     composition.compose(
+      base.contribution(),
       [
         extension.Extension(
           "broken",
@@ -526,6 +529,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
   let closed = process.new_subject()
   let composed =
     composition.compose(
+      base.contribution(),
       [
         plugin_only(
           "first",
@@ -588,6 +592,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
   }
   let composed =
     composition.compose(
+      base.contribution(),
       [
         module("configured", "mcp"),
         module("editor", "mcp"),
@@ -924,6 +929,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
   let adopted = process.new_subject()
   let composed =
     composition.compose(
+      base.contribution(),
       [
         extension.Extension(
           "bundle",
@@ -957,6 +963,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
   let adopted = process.new_subject()
   let composed =
     composition.compose(
+      base.contribution(),
       [
         plugin_only("first", owned_plugin(allocated, adopted, "first")),
         plugin_only(
@@ -997,6 +1004,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
     plugin_only("dependent", owned_plugin(allocated, adopted, "other"))
   let composed =
     composition.compose(
+      base.contribution(),
       [
         healthy("claimed"),
         plugin_only("collision", owned_plugin(allocated, adopted, "claimed")),
@@ -1029,6 +1037,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
       let gate = process.new_subject()
       let _ =
         composition.compose(
+          base.contribution(),
           [
             extension.Extension(
               "bundle",

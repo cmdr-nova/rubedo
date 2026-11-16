@@ -282,6 +282,7 @@ pub fn start_with_config(
     })
     let installed =
       shared.publish(runtime_state.Installed(
+        base.contribution(),
         installed,
         default_enabled,
         quarantined,
@@ -2048,6 +2049,11 @@ pub fn installed(runtime: Runtime) -> List(extension.Extension) {
   shared.read(runtime.installed).extensions
 }
 
+/// The harness base every composition puts ahead of its selection.
+pub fn base(runtime: Runtime) -> extension.Extension {
+  shared.read(runtime.installed).base
+}
+
 /// The key environment lookups of every declared extension, quarantined ones
 /// included. Pass it to every reader of key accounts: environment discovery
 /// asks nothing else for the variables a catalog names.
@@ -2674,6 +2680,7 @@ fn view_scoped(
 pub fn inventory(host: Runtime) -> session_catalog.Inventory {
   session_catalog.Inventory(
     ledger(host),
+    base(host),
     installed(host),
     quarantined(host),
     base_defaults(host),
