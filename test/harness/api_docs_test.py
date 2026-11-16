@@ -66,6 +66,7 @@ def namespace() -> dict[str, object]:
         "worktrees",
         "work",
         "paperclips",
+        "checklist",
         "files",
         "skills",
         "commands",

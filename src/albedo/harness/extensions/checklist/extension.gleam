@@ -1,0 +1,182 @@
+//// A per-session checklist the model keeps while it works. The model adds
+//// and checks off items from Python (`checklist.add`), the person adds one
+//// with `/checklist`, and before the model ends a turn with items still
+//// open it is reminded of them once. The items move with their session to
+//// another daemon and are deleted with it.
+////
+//// This extension is the worked example of docs/extensions.md: it uses
+//// only the SDK, so read it beside that guide.
+
+import albedo/harness/extensions/checklist/ledger
+import albedo/harness/extensions/checklist/transfer
+import albedo/harness/sdk/capability
+import albedo/harness/sdk/command
+import albedo/harness/sdk/extension
+import albedo/harness/sdk/hook
+import albedo/harness/sdk/host
+import albedo/harness/sdk/rpc
+import albedo/harness/sdk/storage
+import gleam/dict
+import gleam/dynamic
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
+
+pub fn extension() -> extension.Extension {
+  extension.Extension(
+    name: "checklist",
+    description: "A per-session checklist the model keeps and is reminded of before it stops.",
+    requires: [],
+    plugins: [
+      // The Python module `priv/python/albedo_plugins/checklist.py`, and the
+      // host route its calls reach. A static declaration: nothing here runs
+      // until the kernel loads the module or calls the route.
+      extension.ToolPlugin(instructions, [], ["checklist"], [
+        #("checklist", fn(context: host.Context, method, arguments) {
+          route(context.storage, context.session, method, arguments)
+        }),
+      ]),
+      extension.CommandPlugin([add_command()]),
+      // A hook is part of a managed contribution. It needs nothing prepared,
+      // so the contribution is the empty one with the hook set.
+      extension.ManagedPlugin(fn(_storage, _session, _workspace) {
+        Ok(extension.Managed(..extension.empty(), hook: Some(remind)))
+      }),
+      extension.TransferPlugin(transfer.adapter()),
+      extension.CleanPlugin(ledger.forget),
+    ],
+    initialise: extension.storage_initialise(ledger.initialise),
+    tables: ledger.tables,
+    uses: uses,
+  )
+}
+
+/// The host capabilities this extension uses: an import's activation posts
+/// the moved session a note through the inbox it receives.
+pub const uses = [capability.Inbox]
+
+const instructions =
+  "This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done. Before you end a turn with items still open you are shown them once: check off what is done, and say why anything else stays open. The person can add an item with /checklist."
+
+/// The kernel's `checklist.*` calls, for the calling session only.
+fn route(
+  store: storage.Storage,
+  session: String,
+  method: String,
+  arguments: dynamic.Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  rpc.serve(
+    method,
+    arguments,
+    fn(method, arguments) { dispatch(store, session, method, arguments) },
+    describe,
+  )
+}
+
+fn dispatch(
+  store: storage.Storage,
+  session: String,
+  method: String,
+  arguments: dynamic.Dynamic,
+) -> Result(json.Json, ledger.Error) {
+  let invalid = ledger.Invalid("invalid checklist arguments")
+  case method {
+    "checklist.add" -> {
+      use text <- result.try(rpc.args(
+        arguments,
+        decode.field("text", decode.string, decode.success),
+        invalid,
+      ))
+      ledger.add(store, session, text) |> result.map(ledger.to_json)
+    }
+    "checklist.items" ->
+      ledger.items(store, session)
+      |> result.map(json.array(_, ledger.to_json))
+    "checklist.check" -> {
+      use id <- result.try(rpc.args(
+        arguments,
+        decode.field("id", decode.int, decode.success),
+        invalid,
+      ))
+      ledger.check(store, session, id) |> result.map(ledger.to_json)
+    }
+    _ -> Error(ledger.Invalid("unknown checklist operation"))
+  }
+}
+
+fn describe(error: ledger.Error) -> #(String, String) {
+  case error {
+    ledger.Invalid(message) -> #("invalid", message)
+    ledger.NotFound -> #("not_found", "no such checklist item in this session")
+    ledger.Full -> #(
+      "full",
+      "this session already has "
+        <> int.to_string(ledger.max_open)
+        <> " open items; check some off first",
+    )
+    ledger.Storage(message) -> #("storage", message)
+  }
+}
+
+/// `/checklist <item>`: the person asks the model to add an item. It submits
+/// a turn rather than writing the row itself, because a user-turn command
+/// runs before the input is admitted and must not change anything then.
+fn add_command() -> command.Command {
+  command.Command(
+    name: "/checklist",
+    description: "Ask the model to add an item to this session's checklist, or to review it.",
+    arguments: [
+      command.Argument("item", "what to add; omit to review", False, []),
+    ],
+    model_callable: False,
+    user_turn: True,
+    page: False,
+    skill_activation: None,
+    run: fn(_context, _caller, arguments) {
+      case dict.get(arguments, "item") |> result.map(string.trim) {
+        Ok("") | Error(_) ->
+          Ok(command.Turn(
+            "/checklist",
+            "Review this session's checklist with await checklist.items(): check off what is done and tell me what is still open.",
+          ))
+        Ok(item) ->
+          Ok(command.Turn(
+            "/checklist " <> item,
+            "Add this to the session checklist with await checklist.add(...), then carry on: "
+              <> item,
+          ))
+      }
+    },
+  )
+}
+
+/// Keeps a turn going once when the model stops with open items, listing
+/// them. A turn hooks already held is let go, so the reminder never loops.
+fn remind(context: hook.Context, event: hook.Event) -> hook.Verdict {
+  case event {
+    hook.Stopping(held: 0, ..) ->
+      case ledger.open(context.storage, context.session) {
+        Ok([]) -> hook.proceed
+        Ok(open) -> hook.Verdict(..hook.proceed, block: Some(reminder(open)))
+        Error(_) ->
+          hook.Verdict(..hook.proceed, notes: [
+            "checklist: open items could not be read",
+          ])
+      }
+    _ -> hook.proceed
+  }
+}
+
+fn reminder(open: List(ledger.Item)) -> String {
+  let lines =
+    list.map(open, fn(item) {
+      "- #" <> int.to_string(item.id) <> " " <> item.text
+    })
+  "Before you finish, these checklist items are still open:\n"
+  <> string.join(lines, "\n")
+  <> "\nCheck off what is done with await checklist.check(id), and say why anything else stays open."
+}

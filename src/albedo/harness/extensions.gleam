@@ -5,6 +5,7 @@ import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/artifacts/extension as artifacts
 import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/extensions/browser/extension as browser
+import albedo/harness/extensions/checklist/extension as checklist
 import albedo/harness/extensions/claude/extension as claude
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/colab/extension as colab
@@ -77,6 +78,7 @@ pub fn declared() -> Config {
       agents.extension(),
       schedule.extension(),
       paperclips.extension(),
+      checklist.extension(),
       artifacts.extension(),
       files.extension(),
       memory.extension(),
