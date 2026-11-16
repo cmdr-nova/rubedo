@@ -74,7 +74,7 @@ pub fn kernel_host_ownership_does_not_grow_with_the_swarm_test() -> Nil {
     let assert Ok(_) = runtime.peek_commands(host, id, workspace)
     let assert Ok(observed) = runtime.observe_loaded(host, id, waiting: 5000)
     observed.kernel |> should.equal(None)
-    observed.phase |> should.equal("none")
+    observed.phase |> should.equal(runtime_state.NoKernel)
   })
   session_fixture.create(host, "last", workspace)
   let assert Ok(last) = runtime.open_session(host, "last", workspace)

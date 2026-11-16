@@ -38,7 +38,7 @@ pub type KernelObservation {
   KernelObservation(
     instance_id: Option(String),
     build: Option(String),
-    state: String,
+    state: runtime_state.KernelState,
     stage: Option(String),
     stale: Option(python.Stale),
     live_job_count: Option(Int),
@@ -98,9 +98,9 @@ pub fn announce_kernel(
           let facts = kernel_facts(observed)
           let was_busy =
             option.map(state.announced_kernel, fn(previous) { previous.state })
-            == Some("busy")
+            == Some(runtime_state.KernelBusy)
           let state = session_state.announce_kernel(state, facts)
-          case facts.state == "busy" && !was_busy {
+          case facts.state == runtime_state.KernelBusy && !was_busy {
             True -> session_state.emit(state, view.note("daemon", busy_text))
             False -> state
           }
@@ -150,7 +150,7 @@ fn loaded_observation(
   waiting: Bool,
 ) -> KernelObservation {
   let phase = case booting {
-    True -> "booting"
+    True -> runtime_state.KernelBooting
     False -> loaded.phase
   }
   KernelObservation(
@@ -158,16 +158,16 @@ fn loaded_observation(
       |> option.or(loaded.recorded_kernel_id),
     option.then(loaded.kernel, fn(observed) { observed.build }),
     phase,
-    preparation_stage(cwd, waiting || phase == "booting"),
+    preparation_stage(cwd, waiting || phase == runtime_state.KernelBooting),
     option.then(loaded.kernel, fn(observed) { observed.stale }),
     case loaded.kernel, phase {
       Some(observed), _ -> Some(observed.live_job_count)
-      None, "none" -> Some(0)
+      None, runtime_state.NoKernel -> Some(0)
       _, _ -> None
     },
     case loaded.kernel, phase {
       Some(observed), _ -> Some(observed.running_jobs)
-      None, "none" -> Some([])
+      None, runtime_state.NoKernel -> Some([])
       _, _ -> None
     },
   )
@@ -184,10 +184,10 @@ fn held_observation(
         Some(observed.instance_id),
         observed.build,
         case state.booting, observed.linked, observed.busy {
-          Some(_), _, _ -> "booting"
-          None, True, _ -> "attached"
-          None, False, True -> "busy"
-          None, False, False -> "reattaching"
+          Some(_), _, _ -> runtime_state.KernelBooting
+          None, True, _ -> runtime_state.KernelAttached
+          None, False, True -> runtime_state.KernelBusy
+          None, False, False -> runtime_state.KernelReattaching
         },
         stage,
         observed.stale,
@@ -198,7 +198,15 @@ fn held_observation(
       case runtime.alive(kernel) {
         True -> Error("kernel observation unavailable")
         False ->
-          Ok(KernelObservation(None, None, "lost", stage, None, None, None))
+          Ok(KernelObservation(
+            None,
+            None,
+            runtime_state.KernelLost,
+            stage,
+            None,
+            None,
+            None,
+          ))
       }
   }
 }

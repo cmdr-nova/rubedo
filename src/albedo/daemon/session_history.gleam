@@ -442,7 +442,7 @@ fn publish_committed(
     Error(reason) ->
       session_state.emit(
         state,
-        view.Failure(None, "history_publication_failed", reason),
+        view.Failure(None, view.HistoryPublicationFailed, reason),
       )
     Ok(snapshot) -> {
       let state =
@@ -493,7 +493,7 @@ fn publish_range(
     Error(error) -> #(
       session_state.emit(
         state,
-        view.Failure(None, "history_publication_failed", error),
+        view.Failure(None, view.HistoryPublicationFailed, error),
       ),
       live,
     )
@@ -518,7 +518,7 @@ fn publish_range(
                 state,
                 view.Failure(
                   None,
-                  "history_publication_failed",
+                  view.HistoryPublicationFailed,
                   "continuation page made no progress",
                 ),
               ),

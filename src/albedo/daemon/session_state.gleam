@@ -389,7 +389,7 @@ pub fn announce(state: State(message)) -> State(message) {
 /// What waits in the session's inbox, or its order, changed: a client showing
 /// the queue reads it again (`queue.url`).
 pub fn queue_changed(state: State(message)) -> State(message) {
-  publish(state, view.Invalidate("extension", queue.url(state.info.id)))
+  publish(state, view.Invalidate(view.StaleExtension, queue.url(state.info.id)))
 }
 
 fn announce_status(state: State(message)) -> State(message) {
@@ -565,7 +565,7 @@ fn publish(state: State(message), event: view.Event) -> State(message) {
 
 pub fn invalidate(
   state: State(message),
-  kind: String,
+  kind: view.InvalidateKind,
   url: String,
 ) -> State(message) {
   emit(state, view.Invalidate(kind, url))

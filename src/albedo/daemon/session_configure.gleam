@@ -1,5 +1,6 @@
 //// Validate editable session changes without preparing or reloading a kernel.
 
+import albedo/daemon/events as view
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/bus
@@ -312,9 +313,11 @@ pub fn change(
         [state.info.id, ..renumbered],
         False,
       )
-      let state = state |> session_state.invalidate("session", base)
+      let state = state |> session_state.invalidate(view.StaleSession, base)
       let state = case model_changed || context_changed {
-        True -> state |> session_state.invalidate("context", base <> "/context")
+        True ->
+          state
+          |> session_state.invalidate(view.StaleContext, base <> "/context")
         False -> state
       }
       #(state, Ok(saved))

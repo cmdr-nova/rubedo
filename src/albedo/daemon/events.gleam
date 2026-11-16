@@ -1,6 +1,7 @@
 //// Native stream observations. The session owner assigns sequence numbers and
 //// serializes each envelope once; workers never construct public JSON events.
 
+import albedo/harness/runtime/state as runtime_state
 import albedo/text_scalars
 
 import albedo/daemon/http_history
@@ -32,7 +33,7 @@ pub type KernelFacts {
   KernelFacts(
     instance_id: Option(String),
     build: Option(String),
-    state: String,
+    state: runtime_state.KernelState,
     stage: Option(String),
     stale: Option(python.Stale),
     live_job_count: Option(Int),
@@ -86,8 +87,8 @@ pub type Event {
     evicted: Int,
     summary: String,
   )
-  Failure(run_id: Option(String), code: String, message: String)
-  Invalidate(kind: String, url: String)
+  Failure(run_id: Option(String), code: FailureCode, message: String)
+  Invalidate(kind: InvalidateKind, url: String)
   /// The kernel's job facts changed; published only when they did.
   Kernel(KernelFacts)
   /// The loaded extensions' sidebar values changed; published only when they did.
@@ -97,8 +98,48 @@ pub type Event {
   ProviderStarted
 }
 
+/// Why the session reports a failure outside a request.
+pub type FailureCode {
+  SessionError
+  TurnPersistenceFailed
+  TurnFailed
+  SalvageFailed
+  HistoryPublicationFailed
+  ToolPublicationFailed
+}
+
+fn failure_code_name(code: FailureCode) -> String {
+  case code {
+    SessionError -> "session_error"
+    TurnPersistenceFailed -> "turn_persistence_failed"
+    TurnFailed -> "turn_failed"
+    SalvageFailed -> "salvage_failed"
+    HistoryPublicationFailed -> "history_publication_failed"
+    ToolPublicationFailed -> "tool_publication_failed"
+  }
+}
+
+/// Which resource a client should read again.
+pub type InvalidateKind {
+  StaleSession
+  StaleContext
+  StaleSettings
+  StaleCatalog
+  StaleExtension
+}
+
+fn invalidate_kind_name(kind: InvalidateKind) -> String {
+  case kind {
+    StaleSession -> "session"
+    StaleContext -> "context"
+    StaleSettings -> "settings"
+    StaleCatalog -> "catalog"
+    StaleExtension -> "extension"
+  }
+}
+
 pub fn error(message: String) -> Event {
-  Failure(None, "session_error", message)
+  Failure(None, SessionError, message)
 }
 
 pub fn note(origin: String, text: String) -> Event {
@@ -233,13 +274,16 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "error",
       json.object([
         #("run_id", json.nullable(run_id, json.string)),
-        #("code", json.string(sdk_http_api.scalar_prefix(code, 100))),
+        #("code", json.string(failure_code_name(code))),
         #("message", json.string(sdk_http_api.scalar_prefix(message, 4096))),
       ]),
     )
     Invalidate(kind, url) -> #(
       "invalidate",
-      json.object([#("kind", json.string(kind)), #("url", json.string(url))]),
+      json.object([
+        #("kind", json.string(invalidate_kind_name(kind))),
+        #("url", json.string(url)),
+      ]),
     )
     Kernel(facts) -> #("kernel", json.object([#("kernel", kernel(facts))]))
     Glances(values) -> #(
@@ -380,7 +424,7 @@ pub fn kernel(facts: KernelFacts) -> json.Json {
   json.object([
     #("instance_id", json.nullable(facts.instance_id, json.string)),
     #("build", json.nullable(facts.build, json.string)),
-    #("state", json.string(facts.state)),
+    #("state", json.string(runtime_state.kernel_state_name(facts.state))),
     #("stage", json.nullable(facts.stage, json.string)),
     #("stale", json.bool(facts.stale != None)),
     #("staleness_reasons", json.preprocessed_array(reasons)),

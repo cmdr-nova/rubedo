@@ -931,7 +931,7 @@ fn run_tool(
             None ->
               state.publish(view.Failure(
                 Some(state.run_id),
-                "tool_publication_failed",
+                view.ToolPublicationFailed,
                 "committed tool result identity could not be observed",
               ))
           }

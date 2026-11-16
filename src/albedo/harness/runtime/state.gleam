@@ -194,11 +194,35 @@ pub type CompositionObservation {
   )
 }
 
+/// Where a session's python kernel stands, as the runtime and its clients see
+/// it: not loaded, booting, held by a live link or without one, busy past a
+/// restart, or gone.
+pub type KernelState {
+  NoKernel
+  KernelBooting
+  KernelAttached
+  KernelReattaching
+  KernelBusy
+  KernelLost
+}
+
+/// The spelling of `state` on the wire.
+pub fn kernel_state_name(state: KernelState) -> String {
+  case state {
+    NoKernel -> "none"
+    KernelBooting -> "booting"
+    KernelAttached -> "attached"
+    KernelReattaching -> "reattaching"
+    KernelBusy -> "busy"
+    KernelLost -> "lost"
+  }
+}
+
 pub type LoadedObservation {
   LoadedObservation(
     loaded_revision: Option(String),
     kernel: Option(python.Observation),
-    phase: String,
+    phase: KernelState,
     recorded_kernel_id: Option(String),
   )
 }

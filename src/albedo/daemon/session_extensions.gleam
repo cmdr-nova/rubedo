@@ -168,8 +168,8 @@ fn reloaded(
     False,
   )
   state
-  |> session_state.invalidate("session", base)
-  |> session_state.invalidate("settings", base <> "?view=configuration")
-  |> session_state.invalidate("catalog", base <> "/catalog")
-  |> session_state.invalidate("context", base <> "/context")
+  |> session_state.invalidate(view.StaleSession, base)
+  |> session_state.invalidate(view.StaleSettings, base <> "?view=configuration")
+  |> session_state.invalidate(view.StaleCatalog, base <> "/catalog")
+  |> session_state.invalidate(view.StaleContext, base <> "/context")
 }

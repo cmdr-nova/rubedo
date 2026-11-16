@@ -168,7 +168,7 @@ pub fn suggest(
             )
           let base = "/sessions/" <> state.info.id
           bus.invalidate(["/sessions", base], [state.info.id], False)
-          #(session_state.invalidate(state, "session", base), Ok(out))
+          #(session_state.invalidate(state, view.StaleSession, base), Ok(out))
         }
       }
     }
@@ -322,7 +322,11 @@ pub fn finish(
           session_state.emit(sync_spend(state), view.note("retitle", e))
         _, _ -> sync_spend(state)
       }
-      session_state.invalidate(state, "session", "/sessions/" <> state.info.id)
+      session_state.invalidate(
+        state,
+        view.StaleSession,
+        "/sessions/" <> state.info.id,
+      )
     }
     _ -> state
   }

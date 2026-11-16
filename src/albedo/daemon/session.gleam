@@ -66,6 +66,7 @@ import albedo/harness/location
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
+import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -1595,7 +1596,10 @@ fn upgraded_kernel(
   }
   let state =
     session_state.announce(state)
-    |> session_state.invalidate("session", "/sessions/" <> state.info.id)
+    |> session_state.invalidate(
+      view.StaleSession,
+      "/sessions/" <> state.info.id,
+    )
   list.each(parked, process.send(state.self, _))
   process.send(state.self, StartQueued)
   answer(state, reply, refusal.storage(outcome))
@@ -1688,7 +1692,10 @@ fn restart_now(
       context: session_state.unprepared(),
     )
     |> session_state.announce
-    |> session_state.invalidate("session", "/sessions/" <> state.info.id),
+    |> session_state.invalidate(
+      view.StaleSession,
+      "/sessions/" <> state.info.id,
+    ),
   )
 }
 
@@ -2053,7 +2060,9 @@ fn handle(
         False -> {
           let base = "/sessions/" <> state.info.id
           bus.invalidate(["/sessions", base], [state.info.id], False)
-          actor.continue(state |> session_state.invalidate("session", base))
+          actor.continue(
+            state |> session_state.invalidate(view.StaleSession, base),
+          )
         }
       }
     }
@@ -3117,7 +3126,7 @@ fn handle(
               False -> state
             }
             |> session_state.invalidate(
-              "context",
+              view.StaleContext,
               "/sessions/" <> state.info.id <> "/context?view=summary",
             )
           }
@@ -3959,7 +3968,10 @@ fn command_op(
       |> result.map_error(refusal.explain)
       |> result.map(fn(captured) {
         json.object([
-          #("state", json.string(captured.kernel.state)),
+          #(
+            "state",
+            json.string(runtime_state.kernel_state_name(captured.kernel.state)),
+          ),
           #(
             "instance_id",
             json.nullable(captured.kernel.instance_id, json.string),
@@ -4992,10 +5004,13 @@ fn select_strategy(
                   )
                   state
                   |> session_state.invalidate(
-                    "settings",
+                    view.StaleSettings,
                     base <> "?view=configuration",
                   )
-                  |> session_state.invalidate("catalog", base <> "/catalog")
+                  |> session_state.invalidate(
+                    view.StaleCatalog,
+                    base <> "/catalog",
+                  )
                 }
               }
               #(state, result.replace(outcome, Nil))
@@ -5305,13 +5320,13 @@ fn finished_turn(
     _, _, _, Error(error) ->
       session_state.emit(
         state,
-        view.Failure(Some(run.id), "turn_persistence_failed", error),
+        view.Failure(Some(run.id), view.TurnPersistenceFailed, error),
       )
     _, True, _, Ok(_) -> state
     _, _, Error(error), _ ->
       session_state.emit(
         state,
-        view.Failure(Some(run.id), "turn_failed", error),
+        view.Failure(Some(run.id), view.TurnFailed, error),
       )
     // Compaction makes no provider request, so the footer's last real
     // usage is stale, and the estimate of the strategy replaces it. The total
@@ -5445,7 +5460,7 @@ fn salvage(
       Error(error) ->
         session_state.emit(
           state,
-          view.Failure(Some(run_id), "salvage_failed", error),
+          view.Failure(Some(run_id), view.SalvageFailed, error),
         )
     }
   })
@@ -6012,9 +6027,9 @@ fn workspace_changed(state: State) -> State {
     False,
   )
   state
-  |> session_state.invalidate("session", "/sessions/" <> state.info.id)
+  |> session_state.invalidate(view.StaleSession, "/sessions/" <> state.info.id)
   |> session_state.invalidate(
-    "settings",
+    view.StaleSettings,
     "/sessions/" <> state.info.id <> "?view=configuration",
   )
 }

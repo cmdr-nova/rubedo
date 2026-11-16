@@ -1551,15 +1551,15 @@ fn serve(
           lost,
           recorded
         {
-          True, _, _, _ -> "booting"
+          True, _, _, _ -> runtime_state.KernelBooting
           False, Some(observed), _, _ ->
             case observed.linked {
-              True -> "attached"
-              False -> "reattaching"
+              True -> runtime_state.KernelAttached
+              False -> runtime_state.KernelReattaching
             }
-          False, None, True, _ -> "lost"
-          False, None, False, Some(_) -> "lost"
-          False, None, False, None -> "none"
+          False, None, True, _ -> runtime_state.KernelLost
+          False, None, False, Some(_) -> runtime_state.KernelLost
+          False, None, False, None -> runtime_state.NoKernel
         }
         Ok(runtime_state.LoadedObservation(
           revision,
