@@ -270,7 +270,9 @@ under `/extensions/mail/sessions/{session_id}/queue`.
 - The session owns its queue. The routes read and edit it through the
   `command.Context` that `extension.Daemon.session_state` returns for the
   session (`command.QueueRead`, `QueueDrop`, `QueueArrange`), and the edits are
-  made in the inbox itself.
+  made in the inbox itself. The service's handle is bound to no session, so
+  those operations need `Correspondence`, which the mail extension declares
+  ([extension capabilities](extensions.md#extension-capabilities)).
 - Dropping a person's input cancels its receipt, as cancelling the input does.
 - A dropped row stays as a record, so a `Once` key dropped from the queue, such
   as a Discord message on catch-up or a repeated webhook delivery, is not posted

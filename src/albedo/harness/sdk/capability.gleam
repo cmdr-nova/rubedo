@@ -210,6 +210,16 @@ pub const session_functions = [
   #("albedo/harness/sdk/mail", "owed_requesters", Correspondence),
   #("albedo/harness/sdk/mail", "owes_reply", Correspondence),
   #("albedo/harness/sdk/mail", "open_json", Correspondence),
+  // `command.StateOp`s, by constructor, that a `Daemon.session_state`
+  // context runs on the session it serves: its queue of letters, and the
+  // context its transcript holds. Every other operation sets or reports the
+  // session's settings, drives its turn, or reaches its kernel and the jobs
+  // `run` owns, which `SessionState` grants.
+  #("albedo/harness/sdk/command", "QueueRead", Correspondence),
+  #("albedo/harness/sdk/command", "QueueDrop", Correspondence),
+  #("albedo/harness/sdk/command", "QueueArrange", Correspondence),
+  #("albedo/harness/sdk/command", "ContextSummary", History),
+  #("albedo/harness/sdk/command", "ContextPage", History),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]
@@ -224,6 +234,19 @@ pub fn of_function(module: String, function: String) -> List(Capability) {
       _ -> Error(Nil)
     }
   })
+}
+
+/// The capabilities `session_functions` lists for some `command.StateOp`:
+/// an extension that declares all of them runs every operation on any
+/// session, so the host passes its `Daemon.session_state` unchanged.
+pub fn state_operations() -> List(Capability) {
+  list.filter_map(session_functions, fn(entry) {
+    case entry.0 == "albedo/harness/sdk/command" {
+      True -> Ok(entry.2)
+      False -> Error(Nil)
+    }
+  })
+  |> list.unique
 }
 
 /// The capability `session_functions` lists for `function` of `module`.

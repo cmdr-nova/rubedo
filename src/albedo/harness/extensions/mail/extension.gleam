@@ -127,5 +127,12 @@ fn handle(
 }
 
 /// The host capabilities this extension uses: it sends letters, reads open
-/// requests, and queues input through a session's state.
-pub const uses = [capability.Inbox, capability.Mail, capability.SessionState]
+/// requests, and shows, drops, and orders the queue of the session a queue
+/// request names through that session's state, from a service bound to no
+/// session.
+pub const uses = [
+  capability.Correspondence,
+  capability.Inbox,
+  capability.Mail,
+  capability.SessionState,
+]

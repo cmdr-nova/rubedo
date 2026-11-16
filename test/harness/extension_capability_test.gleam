@@ -284,12 +284,19 @@ fn record_values(record: a) -> List(dynamic.Dynamic)
 /// The host gate denies exactly the fields `capability.fields` lists for
 /// each context, which the lint rule also reads, so the gate, the table,
 /// and the lint cannot disagree. Each context's field names are listed in
-/// declaration order; a new field fails here until it is classified.
+/// declaration order; a new field fails here until it is classified. The
+/// one other field the gate changes is `Daemon.session_state`, which keeps
+/// the session rule for the operations `capability.session_functions`
+/// lists unless the extension declares every capability they need.
 pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let scope = extension.unscoped(ledger)
   let every =
-    list.append(capability.fields, capability.functions)
+    list.flatten([
+      capability.fields,
+      capability.functions,
+      capability.session_functions,
+    ])
     |> list.map(fn(entry) { entry.2 })
     |> list.unique
   let host_context =
@@ -403,6 +410,13 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
     // Declaring everything changes nothing.
     #(context, changed(every)) |> should.equal(#(context, []))
     list.each(every, fn(wanted) {
+      let ruled = case
+        context == "extension.Daemon"
+        && list.contains(capability.state_operations(), wanted)
+      {
+        True -> ["session_state"]
+        False -> []
+      }
       let expected =
         list.filter_map(capability.fields, fn(field) {
           case field.0 == context && field.2 == wanted {
@@ -410,6 +424,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
             False -> Error(Nil)
           }
         })
+        |> list.append(ruled)
       let denied = changed(list.filter(every, fn(other) { other != wanted }))
       #(context, capability.name(wanted), list.sort(denied, string.compare))
       |> should.equal(#(
@@ -1011,6 +1026,86 @@ pub fn mail_reads_of_another_session_need_correspondence_test() -> Nil {
   |> should.equal(#(denied("correspondence"), ["own-loose"]))
   withdraw(bound, "own") |> should.equal(#(Ok(True), []))
   withdraw(declaring, "other") |> should.equal(#(Ok(True), []))
+  store.close(ledger)
+}
+
+/// A service reaches any session's actor through `Daemon.session_state`,
+/// but its handle is bound to none, so the operations that read or drop a
+/// session's queue of letters need `Correspondence`, and those that read
+/// its context need `History`, as the SDK reads do. `SessionState` alone
+/// still sets and reports a session's settings.
+pub fn session_state_keeps_the_session_rule_test() -> Nil {
+  let ledger = mail_ledger()
+  let host = storage.host(ledger)
+  // A session's actor, standing in for the daemon's: it answers each
+  // operation from the seeded ledger, as the host reads it.
+  let actor = fn(session) {
+    command.Context(
+      fn(op) {
+        case op {
+          command.QueueRead(..) ->
+            storage.query(host, fn(connection) {
+              sdk_mail.queued_in(host, connection, [session])
+            })
+            |> result.map(fn(letters) {
+              list.map(letters, fn(letter) { letter.id })
+              |> list.sort(string.compare)
+              |> json.array(json.string)
+            })
+          command.QueueDrop(ids) ->
+            list.try_map(ids, fn(id) { mail.withdraw(ledger, session, id) })
+            |> result.map(json.array(_, json.bool))
+          command.ContextPage(..) ->
+            history.get(host, session)
+            |> result.map(fn(info) { json.string(string.inspect(info)) })
+          _ -> Ok(json.string("model"))
+        }
+      },
+      session,
+      None,
+    )
+  }
+  let state = fn(uses, op) {
+    let extension = fixture([capability.SessionState, ..uses])
+    let gated =
+      extension.gate_daemon(
+        extension.Daemon(
+          ..daemon(ledger),
+          session_state: actor,
+          storage: extension.storage_of(extension, ledger),
+        ),
+        extension,
+      )
+    gated.session_state("other").state(op)
+    |> result.map(json.to_string)
+  }
+  let read = command.QueueRead(10, fn(_, _) { json.null() })
+  let drop = command.QueueDrop(["other-loose"])
+  let page = command.ContextPage("history", 0)
+  let left = fn() {
+    let assert Ok(left) = mail.inbox().waiting(host, "other", ["other-loose"])
+    left
+  }
+  let assert Ok(queued) = actor("other").state(read)
+  let queued = json.to_string(queued)
+  let assert Ok(context) = actor("other").state(page)
+  let context = json.to_string(context)
+  // The seeded queue and context are there to read.
+  queued |> should.equal("[\"other-loose\",\"other-waiting\"]")
+
+  state([], read) |> should.equal(denied("correspondence"))
+  state([capability.History], read) |> should.equal(denied("correspondence"))
+  state([capability.Correspondence], read) |> should.equal(Ok(queued))
+  state([], page) |> should.equal(denied("history"))
+  state([capability.Correspondence], page) |> should.equal(denied("history"))
+  state([capability.History], page) |> should.equal(Ok(context))
+  state([], command.ModelGet) |> should.equal(Ok("\"model\""))
+
+  // A refused drop leaves the letter waiting.
+  state([capability.History], drop) |> should.equal(denied("correspondence"))
+  left() |> should.equal(["other-loose"])
+  state([capability.Correspondence], drop) |> should.equal(Ok("[true]"))
+  left() |> should.equal([])
   store.close(ledger)
 }
 

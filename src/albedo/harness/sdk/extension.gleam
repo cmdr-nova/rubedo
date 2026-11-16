@@ -1146,7 +1146,12 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
       use refusal <- gate(
         extension,
         capability.SessionState,
-        daemon.session_state,
+        case list.all(capability.state_operations(), declares(extension, _)) {
+          True -> daemon.session_state
+          False -> fn(session) {
+            ruled_state(daemon.session_state(session), daemon.storage)
+          }
+        },
       )
       fn(session) {
         command.Context(
@@ -1239,6 +1244,28 @@ fn gated_letters(extension: Extension, letters: mail.Letters) -> mail.Letters {
     open_json: fn(_, _) { Error(refusal()) },
   )
 }
+
+/// `state` with the session rule applied to the operations
+/// `capability.session_functions` lists by constructor: `handle` runs one
+/// on the session `state` serves only when it is bound to that session or
+/// its extension declares the capability listed, as for the SDK reads.
+fn ruled_state(
+  state: command.Context,
+  handle: storage.Storage,
+) -> command.Context {
+  command.Context(..state, state: fn(op) {
+    let name = command.operation_name(op)
+    case capability.of_session_function(command_module, name) {
+      Error(Nil) -> state.state(op)
+      Ok(_) ->
+        storage.permit_session(handle, command_module, name, state.session)
+        |> result.try(fn(_) { state.state(op) })
+    }
+  })
+}
+
+/// The module `capability.session_functions` names `command.StateOp`s by.
+const command_module = "albedo/harness/sdk/command"
 
 fn gated_state(
   extension: Extension,

@@ -691,6 +691,20 @@ extension that declares `Inbox` posts to any session, but withdraws from or
 reads the queue of another session only when it declares `Correspondence` too:
 withdrawing can take out another producer's letter.
 
+`Daemon.session_state` reaches any session's actor under `SessionState`, but a
+service's handle is bound to no session, so the gate keeps the same rule for the
+operations that read a session's letters or history. The list names them by
+their `command.StateOp` constructor. `QueueRead`, `QueueDrop`, and
+`QueueArrange` need `Correspondence`. `ContextSummary` and `ContextPage` need
+`History`. `extension.gate_daemon` checks them with `storage.permit_session` for
+the session the context serves. The other operations stay under `SessionState`:
+they set or report the session's settings, drive its turn, or reach its kernel
+and the jobs `run` owns. An extension that declares every capability these
+operations need gets the host's `session_state` unchanged.
+`host.Context.session_state` serves the calling session, which its handle is
+bound to, so the host does not wrap it. The `mail` extension's queue service
+declares `Correspondence` for this.
+
 `History` and `Correspondence` grant nothing of each other. Letters are where a
 producer's posts stand, which a service needs without reading any transcript. A
 transcript holds what the model said and ran, which letters do not show.

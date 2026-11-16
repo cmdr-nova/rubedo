@@ -110,6 +110,42 @@ pub type StateOp {
   KernelRead(read: fn(Option(kernel.Kernel)) -> Result(json.Json, String))
 }
 
+/// The constructor name of `op`, by which `capability.session_functions`
+/// lists the operations that read or change one session's letters or
+/// history. `extension.gate_daemon` checks those for the session a
+/// `Daemon.session_state` context serves.
+pub fn operation_name(op: StateOp) -> String {
+  case op {
+    ModelGet -> "ModelGet"
+    ModelSelect(..) -> "ModelSelect"
+    EffortGet -> "EffortGet"
+    EffortSelect(..) -> "EffortSelect"
+    CompactAtGet -> "CompactAtGet"
+    CompactAtSet(..) -> "CompactAtSet"
+    NameGet -> "NameGet"
+    NameSelect(..) -> "NameSelect"
+    NameSuggest(..) -> "NameSuggest"
+    ContextSummary -> "ContextSummary"
+    Compact(..) -> "Compact"
+    ContextPage(..) -> "ContextPage"
+    Submit(..) -> "Submit"
+    Refresh -> "Refresh"
+    ReloadCatalogs -> "ReloadCatalogs"
+    QueueRead(..) -> "QueueRead"
+    QueueDrop(..) -> "QueueDrop"
+    QueueArrange(..) -> "QueueArrange"
+    QuietTurn -> "QuietTurn"
+    KernelReport -> "KernelReport"
+    KernelUpgrade -> "KernelUpgrade"
+    KernelRestart -> "KernelRestart"
+    KernelRestartOf(..) -> "KernelRestartOf"
+    KernelJobs(..) -> "KernelJobs"
+    KernelStopJob(..) -> "KernelStopJob"
+    Accounts -> "Accounts"
+    KernelRead(..) -> "KernelRead"
+  }
+}
+
 /// The dispatch context, bound to one session: `state` serializes through
 /// that session's actor. The host supplies it (`host.Context.session_state`,
 /// `extension.Daemon.session_state`). The SDK cannot discover a session's
