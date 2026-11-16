@@ -8,6 +8,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
+import albedo/harness/sdk/kernel
 import gleam/http.{Get, Post}
 import gleam/http/request
 import gleam/http/response
@@ -176,7 +177,7 @@ pub fn dispatch(
 
 fn descriptor(
   declared_actions: client_api.Actions,
-  jobs: List(job_book.Job),
+  jobs: List(kernel.Job),
   live_job_count: Option(Int),
 ) -> json.Json {
   let count =
@@ -217,7 +218,7 @@ fn descriptor(
   ))
 }
 
-fn order_jobs(jobs: List(job_book.Job)) -> List(job_book.Job) {
+fn order_jobs(jobs: List(kernel.Job)) -> List(kernel.Job) {
   let ids = list.map(jobs, fn(j) { j.id })
   let roots =
     list.filter(jobs, fn(j) {

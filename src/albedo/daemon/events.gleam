@@ -17,6 +17,7 @@ import albedo/harness/compaction
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/kernel as sdk_kernel
 import albedo/harness/sdk/page
 import albedo/harness/sdk/transcript
 import albedo/openai_api/cost
@@ -39,7 +40,7 @@ pub type KernelFacts {
     stage: Option(String),
     stale: Option(python.Stale),
     live_job_count: Option(Int),
-    running_jobs: Option(List(python.Job)),
+    running_jobs: Option(List(sdk_kernel.Job)),
   )
 }
 
@@ -434,7 +435,7 @@ pub fn kernel(facts: KernelFacts) -> json.Json {
     #(
       "running_jobs",
       json.nullable(facts.running_jobs, fn(jobs) {
-        json.array(jobs, python.job_json)
+        json.array(jobs, sdk_kernel.job_json)
       }),
     ),
   ])

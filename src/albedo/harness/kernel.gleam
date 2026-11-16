@@ -9,6 +9,7 @@ import albedo/harness/kernel/spare
 import albedo/harness/kernel/supervision.{type Remote, Remote}
 import albedo/harness/location
 import albedo/harness/sdk/image
+import albedo/harness/sdk/kernel.{type Job} as sdk_kernel
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/ssh
@@ -30,7 +31,7 @@ import gleam/string
 
 /// A kernel's driver (`kernel/driver.gleam`), addressed by its pid.
 pub type Kernel =
-  driver.Kernel
+  sdk_kernel.Kernel
 
 pub type Spare =
   spare.Spare
@@ -370,31 +371,6 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
 /// The kernel's own process id, for supervision and memory accounting.
 pub fn os_pid(kernel: Kernel) -> Result(Int, Nil) {
   driver.os_pid(kernel)
-}
-
-/// A live background job. A `service` job was started to keep running, so
-/// nothing waits on its end.
-pub type Job {
-  Job(
-    id: String,
-    pid: Option(Int),
-    command: String,
-    service: Bool,
-    kind: String,
-    parent_id: Option(String),
-    started_at: Int,
-  )
-}
-
-pub fn job_json(job: Job) -> json.Json {
-  json.object([
-    #("id", json.string(job.id)),
-    #("pid", json.nullable(job.pid, json.int)),
-    #("command", json.string(job.command)),
-    #("kind", json.string(job.kind)),
-    #("parent_id", json.nullable(job.parent_id, json.string)),
-    #("started_at", json.int(job.started_at)),
-  ])
 }
 
 /// Live background jobs the kernel still supervises, local groups plus remote
@@ -1258,17 +1234,7 @@ fn observed(observation: driver.Observation) -> Observation {
     stale: option.map(observation.stale, stale_of),
     live_job_count: observation.live_job_count,
     job_ids: observation.job_ids,
-    running_jobs: list.map(observation.running_jobs, fn(job) {
-      Job(
-        id: job.id,
-        pid: job.pid,
-        command: job.command,
-        service: job.service,
-        kind: job.kind,
-        parent_id: job.parent_id,
-        started_at: job.started_at,
-      )
-    }),
+    running_jobs: observation.running_jobs,
     awaited_remote_jobs: observation.awaited_remote_jobs,
     busy: observation.busy,
   )

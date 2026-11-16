@@ -14,6 +14,7 @@ import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/input
+import albedo/harness/sdk/kernel as sdk_kernel
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/storage
 import albedo/harness/ssh
@@ -42,7 +43,7 @@ pub type KernelObservation {
     stage: Option(String),
     stale: Option(python.Stale),
     live_job_count: Option(Int),
-    running_jobs: Option(List(python.Job)),
+    running_jobs: Option(List(sdk_kernel.Job)),
   )
 }
 
@@ -477,7 +478,7 @@ fn lost_notice_for(
 /// ids.
 pub fn restarted(
   state: session_state.State(message),
-  jobs: List(python.Job),
+  jobs: List(sdk_kernel.Job),
   by: Option(String),
 ) -> #(session_state.State(message), List(String)) {
   let #(state, ended) = end_unfinished(state)

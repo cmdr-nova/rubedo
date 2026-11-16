@@ -44,6 +44,7 @@ import albedo/harness/kernel/supervision.{
 }
 import albedo/harness/kernel/wedge
 import albedo/harness/kernel/wire
+import albedo/harness/sdk/kernel.{type Job, Job} as sdk_kernel
 import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_clock
@@ -136,7 +137,7 @@ const max_frame = 8_388_608
 
 /// A kernel driver, addressed by its pid.
 pub type Kernel =
-  Pid
+  sdk_kernel.Kernel
 
 pub type Error {
   Unavailable(String)
@@ -157,20 +158,6 @@ pub type Stale {
   Modules
   /// It speaks another session protocol. Only its frozen frames still work.
   Protocol
-}
-
-/// A live background job. A `service` job was started to keep running, so
-/// nothing waits on its end.
-pub type Job {
-  Job(
-    id: String,
-    pid: Option(Int),
-    command: String,
-    service: Bool,
-    kind: String,
-    parent_id: Option(String),
-    started_at: Int,
-  )
 }
 
 pub type Observation {

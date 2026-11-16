@@ -12,8 +12,8 @@
 //// `Command(Context)`, which the dispatchers here run with the handle-free
 //// `Context` the host builds for a session.
 
-import albedo/harness/kernel
 import albedo/harness/sdk/capability.{type Capability}
+import albedo/harness/sdk/kernel
 import albedo/harness/sdk/queue
 import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog as skills_catalog

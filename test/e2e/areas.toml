@@ -592,6 +592,13 @@
   "context_test.py",
   "prompt_test.py",
 ]
+# The kernel handle and live job type the SDK hands extensions.
+"src/albedo/harness/sdk/kernel.gleam" = [
+  "job_wake_test.py",
+  "extension_service_test.py",
+  "cell_background_test.py",
+  "agents_python_test.py",
+]
 "packages/albedo_clock/**" = [
   "discord_test.py",
   "lcm_preparation_test.py",

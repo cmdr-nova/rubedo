@@ -2,7 +2,6 @@
 
 import albedo/harness/compaction
 import albedo/harness/context_limits
-import albedo/harness/kernel as python
 import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -12,6 +11,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
+import albedo/harness/sdk/kernel
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/migration
@@ -57,7 +57,7 @@ import sqlight
 pub type Context {
   Context(
     session: String,
-    kernel: python.Kernel,
+    kernel: kernel.Kernel,
     call_id: String,
     workspace: String,
     /// What the session's provider takes, so a tool never hands the model

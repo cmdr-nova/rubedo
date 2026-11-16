@@ -7,6 +7,7 @@
 import albedo/harness/kernel.{type Kernel}
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/job_window
+import albedo/harness/sdk/kernel.{type Job} as sdk_kernel
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
@@ -292,17 +293,13 @@ pub fn page_json(page: Page) -> json.Json {
   ])
 }
 
-/// A live job reported by the Python kernel.
-pub type Job =
-  kernel.Job
-
 /// Wire fields shared by the command result and the jobs resource page.
 pub fn jobs_fields(
   jobs: List(Job),
   live_job_count: Option(Int),
 ) -> List(#(String, json.Json)) {
   [
-    #("items", json.array(jobs, kernel.job_json)),
+    #("items", json.array(jobs, sdk_kernel.job_json)),
     #("live_job_count", json.nullable(live_job_count, json.int)),
   ]
 }

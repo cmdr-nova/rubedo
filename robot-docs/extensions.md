@@ -132,6 +132,10 @@ The existing SDK modules are:
   and adoption.
 - [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for
   kernel host calls.
+- [`sdk/kernel`](../src/albedo/harness/sdk/kernel.gleam): The `Kernel` handle a
+  tool context and `command.KernelRead` carry, and the live background `Job`
+  that `command.KernelJobs` projects. The kernel runtime behind the handle stays
+  in core.
 - [`sdk/rpc`](../src/albedo/harness/sdk/rpc.gleam): Host-call dispatch and
   argument decoding.
 - [`sdk/command`](../src/albedo/harness/sdk/command.gleam): Session command
