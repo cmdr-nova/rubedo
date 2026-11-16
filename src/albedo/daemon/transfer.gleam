@@ -169,6 +169,10 @@ pub fn adapter() -> transfer.Adapter {
           "usage belongs to the daemon that made the calls",
         ),
         transfer.Excluded(
+          "transcript_links",
+          "the transcript row from which this daemon records first_sent_by; the target keeps its own",
+        ),
+        transfer.Excluded(
           "session_preferences_import",
           "a one-time marker of this home's preference import",
         ),
