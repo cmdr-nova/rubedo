@@ -55,6 +55,8 @@ const lock = "packages/albedo_process/src/albedo_process/lock.gleam"
 
 const once = "packages/albedo_process/src/albedo_process/once.gleam"
 
+const pinned = "packages/albedo_process/src/albedo_process/pinned.gleam"
+
 const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
@@ -189,25 +191,22 @@ pub const reviewed = [
     "sdk/subscriptions close and owner-death cleanup",
   ),
   Allowed(
-    sdk
-    <> "pinned.gleam",
+    pinned,
     "persistent_term:get",
     Cache,
-    "sdk/pinned values derived from data, such as a parsed file revision",
+    "pinned values derived from data, such as a parsed file revision",
   ),
   Allowed(
-    sdk
-    <> "pinned.gleam",
+    pinned,
     "persistent_term:put",
     Cache,
-    "sdk/pinned values derived from data, such as a parsed file revision",
+    "pinned values derived from data, such as a parsed file revision",
   ),
   Allowed(
-    sdk
-    <> "pinned.gleam",
+    pinned,
     "persistent_term:erase",
     Cache,
-    "sdk/pinned drops a value its owner replaced",
+    "pinned drops a value its owner replaced",
   ),
   Allowed(
     extensions

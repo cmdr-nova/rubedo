@@ -1,6 +1,6 @@
 name = "albedo_process"
 version = "0.1.0"
-description = "Process helpers: monitored actor calls, a per-key lock, an expiring memo, a bounded parallel map, single-flight jobs, and process labels"
+description = "Process helpers: monitored actor calls, a per-key lock, an expiring memo, values pinned for the VM's lifetime, process-dictionary flags, a bounded parallel map, single-flight jobs, and process labels"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"

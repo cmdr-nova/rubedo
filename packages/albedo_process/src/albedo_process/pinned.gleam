@@ -1,8 +1,8 @@
 //// Values pinned for the VM's lifetime under a namespace and a string key,
 //// read by every process without copying. Each `put` and `erase` of a key
 //// costs a global garbage collection pass, so pin a value that changes
-//// rarely, such as a parse of one file revision. Use `sdk/memo` for caches
-//// that change per request.
+//// rarely, such as a parse of one file revision. Use `albedo_process/memo`
+//// for caches that change per request.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/reference.{type Reference}

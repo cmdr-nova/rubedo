@@ -5,11 +5,11 @@
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/process_flag
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
+import albedo_process/flag
 import albedo_process/memo
 import albedo_process/parallel
 import albedo_protect
@@ -391,9 +391,9 @@ type Quarantine {
 }
 
 fn quarantined(home: String, account: String) -> Bool {
-  process_flag.is_set(ClaudeFilesQuarantine(home:, account:))
+  flag.is_set(ClaudeFilesQuarantine(home:, account:))
 }
 
 fn quarantine(home: String, account: String) -> Nil {
-  process_flag.set(ClaudeFilesQuarantine(home:, account:))
+  flag.set(ClaudeFilesQuarantine(home:, account:))
 }

@@ -7,8 +7,8 @@
 //// application priv directory, paths resolve under a relative `priv`
 //// directory instead.
 
-import albedo/harness/sdk/pinned
 import albedo/harness/sdk/text
+import albedo_process/pinned
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/option.{Some}

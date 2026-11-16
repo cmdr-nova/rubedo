@@ -138,7 +138,6 @@ albedo@harness@sdk@migration
 albedo@harness@sdk@network
 albedo@harness@sdk@network_context
 albedo@harness@sdk@oauth_flows
-albedo@harness@sdk@pinned
 albedo@harness@sdk@priv
 albedo@harness@sdk@profiles
 albedo@harness@sdk@session_info
@@ -166,6 +165,7 @@ albedo_ports
 albedo_process
 albedo_process@actor_call
 albedo_process@lock
+albedo_process@pinned
 albedo_protect
 albedo_protect_ffi
 albedo_registry
