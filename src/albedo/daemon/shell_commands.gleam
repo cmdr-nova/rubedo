@@ -6,12 +6,19 @@ import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/shell_capture
 import albedo/daemon/usage
+import albedo/harness/kernel/environment
+import albedo/harness/kernel/python_tree
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/port_program
+import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import gleam/bit_array
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -893,16 +900,212 @@ pub fn decode_frame(text: String) -> Result(Frame, String) {
   |> result.replace_error("invalid shell helper frame")
 }
 
-@external(erlang, "albedo_shell_commands", "start")
+// The shell helper's port: its lifetime, its framed output and the owner's
+// stop. Capture files and UTF-8 ranges live in shell_capture.
+
+/// Starts the worker that runs `command` in `cwd` through
+/// `priv/python/albedo_user_shell.py`. `receive` stores each frame; `failed`
+/// hears why the command ended early. The worker stops the helper when the
+/// calling process exits.
 pub fn start(
   cwd: String,
   command: String,
   receive: fn(String) -> Result(Nil, String),
   failed: fn(String) -> Nil,
-) -> process.Pid
+) -> process.Pid {
+  let owner = process.self()
+  process.spawn_unlinked(fn() {
+    process.trap_exits(True)
+    let monitor = process.monitor(owner)
+    let ran =
+      protect.rescue(fn() {
+        case python_tree.local_paths() {
+          Error(python_tree.Unavailable(why)) ->
+            failed("shell helper error: " <> why)
+          Ok(#(python, kernel)) -> {
+            let script =
+              filename_join(filename_dirname(kernel), "albedo_user_shell.py")
+            let port =
+              port_program.open(python, [
+                port_program.Binary,
+                port_program.Packet(4),
+                port_program.UseStdio,
+                port_program.ExitStatus,
+                port_program.Hide,
+                port_program.Args(["-u", script]),
+                port_program.Env(environment.clean()),
+              ])
+            json.object([
+              #("cwd", json.string(cwd)),
+              #("command", json.string(command)),
+            ])
+            |> json.to_string
+            |> bit_array.from_string
+            |> port_program.command(port, _)
+            let worker = Worker(port:, monitor:, receive:, failed:)
+            protect.finally(fn() { serve(worker, False) }, fn() {
+              port_program.close(port)
+            })
+          }
+        }
+      })
+    case ran {
+      Ok(Nil) -> Nil
+      Error(crash) ->
+        failed(
+          "shell helper "
+          <> atom.to_string(crash.class)
+          <> ": "
+          <> protect.describe(crash.reason),
+        )
+    }
+  })
+}
 
-@external(erlang, "albedo_shell_commands", "stop")
-pub fn stop(worker: process.Pid) -> Nil
+/// Asks the worker to stop its command. The helper ends its process group
+/// and the worker reports the end as usual.
+pub fn stop(worker: process.Pid) -> Nil {
+  process.send(stop_subject(worker), Nil)
+}
+
+fn stop_subject(worker: process.Pid) -> process.Subject(Nil) {
+  process.unsafely_create_subject(
+    worker,
+    atom.to_dynamic(atom.create("albedo_shell_stop")),
+  )
+}
+
+type Worker {
+  Worker(
+    port: Port,
+    monitor: process.Monitor,
+    receive: fn(String) -> Result(Nil, String),
+    failed: fn(String) -> Nil,
+  )
+}
+
+type WorkerEvent {
+  Frame(BitArray)
+  HelperExited(status: Int)
+  PortExited(reason: Dynamic)
+  OwnerDown
+  StopAsked
+  Ignored
+}
+
+fn worker_events(worker: Worker) -> process.Selector(WorkerEvent) {
+  let port = worker.port
+  let port_term = dynamic_from(port)
+  process.new_selector()
+  |> port_program.select(port, fn(event) {
+    case event {
+      port_program.Data(data) -> Frame(data)
+      port_program.Exited(status) -> HelperExited(status)
+      _ -> Ignored
+    }
+  })
+  |> process.select_record(atom.create("EXIT"), 2, fn(message) {
+    let from = decode.run(message, decode.at([1], decode.dynamic))
+    let reason = decode.run(message, decode.at([2], decode.dynamic))
+    case from, reason {
+      Ok(from), Ok(reason) if from == port_term -> PortExited(reason)
+      _, _ -> Ignored
+    }
+  })
+  |> process.select_specific_monitor(worker.monitor, fn(_) { OwnerDown })
+  |> process.select_map(stop_subject(process.self()), fn(_) { StopAsked })
+}
+
+/// Stores each frame while `ended` is not yet seen. One bounded frame is
+/// outstanding: acknowledging only after its storage callback applies
+/// backpressure all the way to the child.
+fn serve(worker: Worker, ended: Bool) -> Nil {
+  case process.selector_receive_forever(worker_events(worker)) {
+    Frame(data) -> {
+      let text = unchecked_text(data)
+      let stored = case protect.rescue(fn() { worker.receive(text) }) {
+        Ok(stored) -> stored
+        Error(crash) ->
+          Error(
+            "shell capture "
+            <> atom.to_string(crash.class)
+            <> ": "
+            <> protect.describe(crash.reason),
+          )
+      }
+      case stored {
+        Ok(Nil) -> {
+          let ended = case decode_frame(text) {
+            Ok(Ended(..)) -> True
+            _ -> ended
+          }
+          port_program.command(worker.port, <<"ack">>)
+          serve(worker, ended)
+        }
+        Error(reason) -> {
+          // Preserve the worker handle until group cleanup finishes. Do not
+          // persist more frames after any capture failure.
+          port_program.command(worker.port, <<"stop">>)
+          port_program.command(worker.port, <<"ack">>)
+          drain(worker, reason)
+        }
+      }
+    }
+    StopAsked -> {
+      port_program.command(worker.port, <<"stop">>)
+      serve(worker, ended)
+    }
+    OwnerDown -> {
+      // Closing stdin makes the helper terminate its owned group. It is
+      // intentionally not killed: its checked TERM/KILL ladder must finish.
+      port_program.close(worker.port)
+      worker.failed("session owner stopped")
+    }
+    HelperExited(_) if ended -> Nil
+    HelperExited(code) ->
+      worker.failed("shell helper exited: " <> int.to_string(code))
+    PortExited(_) if ended -> Nil
+    PortExited(reason) ->
+      worker.failed("shell helper port: " <> protect.describe(reason))
+    Ignored -> serve(worker, ended)
+  }
+}
+
+/// A failed capture still owns the child. Drain and acknowledge without
+/// retaining output until the helper exits after its checked process-group
+/// termination.
+fn drain(worker: Worker, reason: String) -> Nil {
+  case process.selector_receive_forever(worker_events(worker)) {
+    Frame(_) -> {
+      port_program.command(worker.port, <<"ack">>)
+      drain(worker, reason)
+    }
+    HelperExited(_) | PortExited(_) -> worker.failed(reason)
+    OwnerDown -> {
+      port_program.close(worker.port)
+      worker.failed("session owner stopped")
+    }
+    StopAsked -> {
+      port_program.command(worker.port, <<"stop">>)
+      drain(worker, reason)
+    }
+    Ignored -> drain(worker, reason)
+  }
+}
+
+/// A frame as the capture callback reads it. It is not checked here: the
+/// callback decodes it and refuses what is not a valid frame.
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn dynamic_from(value: a) -> Dynamic
+
+@external(erlang, "filename", "join")
+fn filename_join(directory: String, name: String) -> String
+
+@external(erlang, "filename", "dirname")
+fn filename_dirname(path: String) -> String
 
 /// A fork owns an independent retained copy, mapped by canonical row position.
 /// A capture file is immutable once its command is attached to the
