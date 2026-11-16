@@ -73,9 +73,9 @@ import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
-import albedo/harness/size
 import albedo/harness/ssh
 import albedo_model as types
+import albedo_model/size
 import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_protect

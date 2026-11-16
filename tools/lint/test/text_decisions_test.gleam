@@ -100,7 +100,7 @@ pub fn main() {
   // Modules that read outside text once are listed, and only `src` is checked.
   let source =
     strings <> "pub fn a(body: String) { string.contains(body, \"x\") }"
-  check(root, "src/albedo/openai_api/refusal.gleam", source, 0)
+  check(root, "src/albedo/anthropic_api/refusal.gleam", source, 0)
   check(root, "src/albedo/harness/sdk/store.gleam", source, 0)
   check(root, "test/daemon/fixture_test.gleam", source, 0)
   check(root, "src/albedo/harness/sdk/storage.gleam", source, 1)

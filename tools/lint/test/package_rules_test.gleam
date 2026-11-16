@@ -273,11 +273,11 @@ fn text_and_tokens(root: String) -> Nil {
     strings <> "pub fn a(text: String) { string.byte_size(text) / 4 }",
     1,
   )
-  // The owner keeps its figure wherever its source lives.
+  // The owner, a package module, keeps its figure.
   check(
     root,
     token_estimates.rule,
-    "packages/albedo_model/src/albedo/harness/size.gleam",
+    "packages/albedo_model/src/albedo_model/size.gleam",
     strings <> "pub fn a(text: String) { string.byte_size(text) / 4 }",
     0,
   )

@@ -2,9 +2,9 @@
 //// what it has not: it starts high, follows the reports, and stays apart
 //// from what was measured.
 
-import albedo/harness/size
 import albedo/openai_api
 import albedo_model as types
+import albedo_model/size
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

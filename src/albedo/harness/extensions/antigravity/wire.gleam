@@ -6,12 +6,12 @@ import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity
 import albedo/harness/extensions/antigravity/schema
 import albedo/openai_api
-import albedo/openai_api/replay
 import albedo_bytes/ids
 import albedo_model.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,
 } as types
+import albedo_model/replay
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

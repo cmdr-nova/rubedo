@@ -7,8 +7,8 @@
 
 import albedo/daemon/tool_results
 import albedo/harness/sdk/message_content
-import albedo/openai_api/replay
 import albedo_model as types
+import albedo_model/replay
 import gleam/json
 import gleam/list
 import gleam/option.{None}

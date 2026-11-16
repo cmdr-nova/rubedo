@@ -7,8 +7,8 @@ import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/sdk/network_context
 import albedo/openai_api
-import albedo/openai_api/cost
 import albedo_model.{type Error, type Request, InvalidRequest} as types
+import albedo_model/cost
 import aws_sigv4.{type Credentials}
 import gleam/bit_array
 import gleam/bool

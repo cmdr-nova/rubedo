@@ -106,7 +106,6 @@ albedo@harness@sdk@transcript_codec
 albedo@harness@sdk@worker
 albedo@harness@settings@composition
 albedo@harness@shipped
-albedo@harness@size
 albedo@harness@skills@catalog
 albedo@harness@skills@files
 albedo@harness@skills@frontmatter
@@ -114,11 +113,7 @@ albedo@harness@skills@mentions
 albedo@openai_api
 albedo@openai_api@catalog
 albedo@openai_api@chat
-albedo@openai_api@cost
 albedo@openai_api@count
-albedo@openai_api@reasoning
-albedo@openai_api@refusal
-albedo@openai_api@replay
 albedo@openai_api@request
 albedo@openai_api@responses
 albedo@openai_api@stream
@@ -139,6 +134,11 @@ albedo_http_ffi
 albedo_json@fields
 albedo_memory
 albedo_model
+albedo_model@cost
+albedo_model@reasoning
+albedo_model@refusal
+albedo_model@replay
+albedo_model@size
 albedo_openai_json
 albedo_process@memo
 albedo_sse

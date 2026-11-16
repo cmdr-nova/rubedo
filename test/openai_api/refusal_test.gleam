@@ -2,8 +2,8 @@
 // decide on; a fake provider in E2E speaks only one dialect at a time.
 import albedo/anthropic_api/refusal as anthropic
 import albedo/gemini_api/refusal as gemini
-import albedo/openai_api/refusal
 import albedo_model.{Refused} as types
+import albedo_model/refusal
 import gleam/option.{None, Some}
 
 pub fn openai_quota_is_a_lasting_limit_test() -> Nil {

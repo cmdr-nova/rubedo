@@ -4,9 +4,9 @@ import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api
-import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/stream as reducer
 import albedo_model as types
+import albedo_model/refusal as openai_refusal
 import gleam/json
 import gleam/list
 import gleam/option.{Some}

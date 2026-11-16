@@ -4,10 +4,10 @@ import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/note
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/size
-import albedo/openai_api/reasoning
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_model/reasoning
+import albedo_model/size
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

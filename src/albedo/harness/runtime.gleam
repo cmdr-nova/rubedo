@@ -33,12 +33,12 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/size
 import albedo/shared
 import albedo/startup
 import albedo_clock
 import albedo_env
 import albedo_model as types
+import albedo_model/size
 import albedo_process
 import albedo_protect
 import gleam/dict

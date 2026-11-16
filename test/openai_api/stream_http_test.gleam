@@ -4,11 +4,11 @@
 
 import albedo/harness/extensions/mcp/http as mcp_http
 import albedo/openai_api
-import albedo/openai_api/refusal
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
 import albedo_http
 import albedo_model as types
+import albedo_model/refusal
 import gleam/option.{None, Some}
 import gleam/string_tree
 import gleeunit/should

@@ -3,11 +3,11 @@
 
 import albedo/openai_api
 import albedo/openai_api/bridge
-import albedo/openai_api/cost
-import albedo/openai_api/refusal
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo_model.{type Error, type Request, Responses} as types
+import albedo_model/cost
+import albedo_model/refusal
 import gleam/dynamic.{type Dynamic}
 import gleam/json
 import gleam/list

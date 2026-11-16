@@ -30,12 +30,12 @@ keeps how many inputs the measured request carried and their input chain, and a
 request continues it only while it starts with the same inputs. Rows are priced
 from the reported usage of the calls that wrote and first sent them
 (`requests.row_costs`), else estimated.
-[`size`](../src/albedo/harness/size.gleam) is the one module that estimates: a
-crude length measure times a correction each response teaches for its route and
-model, priced high until a route has reported three times and held within one to
-four times the crude measure. Each observation's `size` says how much of it was
-counted, reported or estimated, with the correction the estimate used (see
-[the context inspector](context.md)).
+[`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one module
+that estimates: a crude length measure times a correction each response teaches
+for its route and model, priced high until a route has reported three times and
+held within one to four times the crude measure. Each observation's `size` says
+how much of it was counted, reported or estimated, with the correction the
+estimate used (see [the context inspector](context.md)).
 
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
@@ -113,7 +113,8 @@ whichever strategy calls them.
 `persistent-agent` consolidates memories while they take more than
 `memoryTokens` and stops once they fit it. Six tenths of `memoryTokens` only
 sizes how much one pass tries to free; consolidation does not chase it. A
-memory's size is a [`size`](../src/albedo/harness/size.gleam) value: the
+memory's size is a
+[`size`](../packages/albedo_model/src/albedo_model/size.gleam) value: the
 provider's count of the request with the memories in it, past the request
 without them, when the route has a count endpoint; else the output tokens,
 thinking included, that the call named by the memory's `written_by` reported;

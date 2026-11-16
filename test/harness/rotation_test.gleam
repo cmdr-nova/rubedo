@@ -17,9 +17,9 @@ import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/harness/sdk/rotation
 import albedo/openai_api
-import albedo/openai_api/refusal
 import albedo_clock
 import albedo_model as types
+import albedo_model/refusal
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process

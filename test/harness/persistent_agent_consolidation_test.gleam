@@ -5,7 +5,7 @@
 import albedo/harness/extensions/persistent_agent/consolidation.{
   Done, Groups, Half, Memory, Merge, Pairs, Quarter, Sized, Third,
 }
-import albedo/harness/size
+import albedo_model/size
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}

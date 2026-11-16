@@ -12,11 +12,11 @@ import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/bridge
-import albedo/openai_api/cost
-import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo_model.{type Error, type Request, Responses} as types
+import albedo_model/cost
+import albedo_model/refusal as openai_refusal
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int

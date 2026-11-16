@@ -7,10 +7,10 @@
 import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/catalog
-import albedo/openai_api/refusal
 import albedo/openai_api/stream_http
 import albedo_env/log
 import albedo_model as types
+import albedo_model/refusal
 import albedo_process/memo
 import gleam/dynamic/decode
 import gleam/json.{type Json}

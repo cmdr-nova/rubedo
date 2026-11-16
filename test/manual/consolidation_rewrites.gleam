@@ -6,7 +6,7 @@
 //// `gleam run -m manual/consolidation_rewrites`.
 
 import albedo/harness/extensions/persistent_agent/consolidation
-import albedo/harness/size
+import albedo_model/size
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/io

@@ -15,11 +15,11 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/size
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_file
 import albedo_model as types
+import albedo_model/size
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

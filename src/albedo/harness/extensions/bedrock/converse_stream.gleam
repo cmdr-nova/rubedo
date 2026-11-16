@@ -2,10 +2,10 @@
 //// messageStop precedes usage metadata. Only a clean EOF after both settles a
 //// turn; late exceptions therefore cannot be mistaken for completed output.
 
-import albedo/openai_api/refusal
-import albedo/openai_api/replay
 import albedo/openai_api/stream as reducer
 import albedo_model as types
+import albedo_model/refusal
+import albedo_model/replay
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}

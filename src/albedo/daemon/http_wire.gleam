@@ -19,10 +19,10 @@ import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/location
 import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/size
 import albedo/harness/vcs
 import albedo_clock
 import albedo_model as types
+import albedo_model/size
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

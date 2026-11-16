@@ -11,9 +11,9 @@
 //// Lines split and trim by bytes and Unicode characters exactly as OTP's
 //// `binary` and `string` modules do, so the verdict matches across releases.
 
-import albedo/openai_api/replay
 import albedo_json/fields
 import albedo_model.{type Input, type ReplayItem} as types
+import albedo_model/replay
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int

@@ -12,7 +12,6 @@
 import albedo/harness/extensions/perplexity/fast
 import albedo/harness/sdk/network_context
 import albedo/openai_api.{type Client}
-import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as request_encoding
 import albedo/openai_api/stream as reducer
 import albedo_model.{
@@ -20,6 +19,7 @@ import albedo_model.{
   InvalidRequest, NamedTool, NoTool, Replay, Responses, ToolOutput, Unsupported,
   User, UserImage,
 } as types
+import albedo_model/refusal as openai_refusal
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list

@@ -6,8 +6,8 @@ import albedo/harness/extensions
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
-import albedo/harness/size
 import albedo_model as types
+import albedo_model/size
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string

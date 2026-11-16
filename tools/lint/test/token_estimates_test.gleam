@@ -1,6 +1,6 @@
 //// Parses fixture modules to check the token estimate rule: a length divided
 //// by the bytes a token holds, or an `estimate_*` function, belongs in
-//// `albedo/harness/size`.
+//// `albedo_model/size`.
 
 import albedo_lint/index
 import albedo_lint/rules/token_estimates
@@ -54,7 +54,8 @@ pub fn main() {
 
   // Only the owner is exempt, and only `src` is checked.
   let source = "pub fn estimate_text(t: String) { string.byte_size(t) / 4 }"
-  check(root, "src/albedo/harness/size.gleam", source, 0)
+  check(root, "packages/albedo_model/src/albedo_model/size.gleam", source, 0)
+  check(root, "src/albedo/harness/size.gleam", source, 2)
   check(root, "src/albedo/harness/compaction.gleam", source, 2)
   check(root, "src/albedo/harness/extensions/lcm/core.gleam", source, 2)
   check(

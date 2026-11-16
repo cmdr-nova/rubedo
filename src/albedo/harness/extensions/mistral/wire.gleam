@@ -5,7 +5,6 @@
 
 import albedo/harness/sdk/network_context
 import albedo/openai_api
-import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
 import albedo/openai_api/stream
 import albedo_bytes/scalars
@@ -14,6 +13,7 @@ import albedo_model.{
   Assistant, ChatCompletions, InvalidRequest, Replay, ToolOutput, User,
   UserImage,
 } as types
+import albedo_model/refusal as openai_refusal
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/crypto

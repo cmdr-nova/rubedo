@@ -19,8 +19,8 @@ import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
-import albedo/harness/size
 import albedo_model as types
+import albedo_model/size
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

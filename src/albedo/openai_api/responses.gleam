@@ -1,8 +1,8 @@
-import albedo/openai_api/cost
-import albedo/openai_api/refusal
-import albedo/openai_api/replay
 import albedo_json/fields
 import albedo_model as types
+import albedo_model/cost
+import albedo_model/refusal
+import albedo_model/replay
 import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/dynamic/decode

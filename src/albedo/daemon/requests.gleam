@@ -16,9 +16,9 @@ import albedo/daemon/stream_trace
 import albedo/harness/compaction
 import albedo/harness/sdk/request_history.{Prefix}
 import albedo/harness/sdk/store
-import albedo/openai_api/cost
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_model/cost
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict

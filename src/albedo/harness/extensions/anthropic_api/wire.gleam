@@ -9,8 +9,8 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/catalog
-import albedo/openai_api/cost
 import albedo_model as types
+import albedo_model/cost
 import gleam/bool
 import gleam/json
 import gleam/list

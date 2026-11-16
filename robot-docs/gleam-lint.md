@@ -39,13 +39,14 @@ severities and built-in rules are in `gleam.toml`. See
 [`layout`](../tools/lint/src/albedo_lint/layout.gleam) is the one place that
 knows where albedo's code lives. A source file under albedo's `src/` or under a
 workspace package's `src/` defines the module its path names below that `src/`,
-so `src/albedo/harness/size.gleam` and
-`packages/albedo_model/src/albedo/harness/size.gleam` both define
-`albedo/harness/size`. Tests define no module and are not source. An extension
-is the one a module path names under `albedo/harness/extensions/<dir>/`, or
-`albedo_ext_<dir>` and the modules under it, and every source of the package
-`albedo_ext_<dir>`, its Erlang included, belongs to `<dir>`. The extension
-registry is the module `albedo/harness/extensions`.
+so `src/albedo/harness/sdk/store.gleam` and
+`packages/albedo_sdk/src/albedo/harness/sdk/store.gleam` both define
+`albedo/harness/sdk/store`. Tests define no module and are not source. An
+extension is the one a module path names under
+`albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and the modules under
+it, and every source of the package `albedo_ext_<dir>`, its Erlang included,
+belongs to `<dir>`. The extension registry is the module
+`albedo/harness/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
 [capability table](#extension-capability-rule) decide through these functions.
@@ -97,8 +98,8 @@ SQLite error message, goes in the rule's `edges` with a one-line reason.
 [`albedo_token_estimates`](../tools/lint/src/albedo_lint/rules/token_estimates.gleam)
 flags a length (`byte_size` or `length`) divided by 3 or 4, and any function
 named `estimate_*`, outside
-[`albedo/harness/size`](../src/albedo/harness/size.gleam), which owns the
-bytes-per-token figure.
+[`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
+which owns the bytes-per-token figure.
 
 Both rules read albedo's `src/` and each workspace package's `src/`. The owner
 and each edge are module paths, and an edge ending in `/` covers the modules

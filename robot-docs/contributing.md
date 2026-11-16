@@ -92,7 +92,8 @@ for scalar-bounded previews and names. Do not allocate a codepoint list for the
 entire input just to truncate a prefix. Scalar limits and grapheme limits serve
 different purposes.
 
-Take a token estimate from [`size`](../src/albedo/harness/size.gleam). The
+Take a token estimate from
+[`size`](../packages/albedo_model/src/albedo_model/size.gleam). The
 `albedo_token_estimates` [lint](gleam-lint.md#text-and-token-rules) refuses a
 length divided by 3 or 4, and an `estimate_*` function, anywhere else.
 

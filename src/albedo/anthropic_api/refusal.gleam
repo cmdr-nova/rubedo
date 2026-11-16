@@ -2,8 +2,8 @@
 //// "message"}}`, read once into `types.Refused`. Claude, the Anthropic API,
 //// Bedrock's Messages route and gateways that speak Messages share them.
 
-import albedo/openai_api/refusal
 import albedo_model.{type Error, type Refusal} as types
+import albedo_model/refusal
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}

@@ -12,9 +12,9 @@ import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
 import albedo/openai_api
-import albedo/openai_api/cost
 import albedo/openai_api/stream as reducer
 import albedo_model as types
+import albedo_model/cost
 import aws_sigv4
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

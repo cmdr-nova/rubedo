@@ -3,8 +3,8 @@
 // reports zero charged beside what it counted and beside the list price, so a
 // reader that drops a zero must still keep the other two figures.
 import albedo/harness/sdk/opencode_gateway as gateway
-import albedo/openai_api/cost
 import albedo_model as types
+import albedo_model/cost
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

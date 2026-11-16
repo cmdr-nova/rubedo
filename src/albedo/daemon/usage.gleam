@@ -1,8 +1,8 @@
 import albedo/daemon/requests
 import albedo/harness/cache_fade
-import albedo/harness/size
 import albedo_clock
 import albedo_model as types
+import albedo_model/size
 import gleam/int
 import gleam/option.{type Option, None, Some}
 

@@ -208,7 +208,20 @@ One package holds the model contract every provider protocol shares.
   persist some of its constructors as external terms, so their names, field
   order and arity stay fixed; see
   [persisted terms](migrations.md#persisted-terms). Albedo imports it as
-  `types`.
+  `types`. Beside it,
+  [`albedo_model/reasoning`](../packages/albedo_model/src/albedo_model/reasoning.gleam)
+  reads and keeps compatible providers' reasoning fields,
+  [`replay`](../packages/albedo_model/src/albedo_model/replay.gleam) encodes and
+  decodes replayed assistant messages and tool calls and rewrites a tool call's
+  input in any protocol's item under a caller's function,
+  [`refusal`](../packages/albedo_model/src/albedo_model/refusal.gleam) reads a
+  provider's failure response once into a typed refusal,
+  [`cost`](../packages/albedo_model/src/albedo_model/cost.gleam) reads and adds
+  the cost figures a route reports, and
+  [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one
+  token estimator: a provider's count, or a length measure corrected by the
+  usage each route reports, learned in the `albedo_process/memo` table
+  `size_corrections`.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -298,7 +311,7 @@ albedo_oauth     -> albedo_clock
 albedo_jwt       -> albedo_protect
 aws_sigv4           (none)
 aws_event_stream    (none)
-albedo_model     -> albedo_http, albedo_json
+albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
 ```
 
 A package cannot call the SDK or any other albedo module. Take what the package

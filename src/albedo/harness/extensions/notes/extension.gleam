@@ -11,8 +11,8 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/note
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/size
 import albedo_model as types
+import albedo_model/size
 import gleam/dynamic/decode
 import gleam/int
 import gleam/io

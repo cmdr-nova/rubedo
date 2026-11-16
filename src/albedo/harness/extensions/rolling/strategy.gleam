@@ -6,8 +6,8 @@ import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
-import albedo/harness/size
 import albedo_model as types
+import albedo_model/size
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list

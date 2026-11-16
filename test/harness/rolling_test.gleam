@@ -7,8 +7,8 @@ import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
 import albedo/harness/sdk/store
-import albedo/harness/size
 import albedo_model as types
+import albedo_model/size
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

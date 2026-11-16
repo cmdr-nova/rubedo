@@ -6,11 +6,11 @@ import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
-import albedo/openai_api/replay
 import albedo_bytes
 import albedo_bytes/zlib
 import albedo_env/log
 import albedo_model as types
+import albedo_model/replay
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

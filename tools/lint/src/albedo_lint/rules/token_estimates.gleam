@@ -1,8 +1,8 @@
-//// Token counts come from `albedo/harness/size`, which owns the bytes-per-token
+//// Token counts come from `albedo_model/size`, which owns the bytes-per-token
 //// estimate (robot-docs/contributing.md, "decide on facts, not text"). Dividing
 //// the length of a text by 3 or 4, the bytes a token is taken to hold, or
-//// defining an `estimate_*` function, anywhere else grows a second estimator that drifts from it. Modules that
-//// still carry their own are listed in `temporary` with whose they are.
+//// defining an `estimate_*` function, anywhere else grows a second estimator
+//// that drifts from it.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
@@ -12,7 +12,7 @@ import gleam/string
 import glinter/rule
 
 /// The module that owns the estimate, wherever its source lives.
-const owner = "albedo/harness/size"
+const owner = "albedo_model/size"
 
 const length_functions = ["byte_size", "length"]
 
@@ -45,7 +45,7 @@ fn on_function(
       [
         rule.error(
           message: "`" <> function.name <> "` estimates tokens outside size",
-          details: "Ask albedo/harness/size for the estimate; it owns the bytes-per-token figure.",
+          details: "Ask albedo_model/size for the estimate; it owns the bytes-per-token figure.",
           location: function.location,
         ),
       ],
@@ -68,7 +68,7 @@ fn on_expression(
           [
             rule.error(
               message: "a length divided by a bytes-per-token figure",
-              details: "Ask albedo/harness/size for a token estimate; it owns the bytes-per-token figure.",
+              details: "Ask albedo_model/size for a token estimate; it owns the bytes-per-token figure.",
               location: span,
             ),
           ],

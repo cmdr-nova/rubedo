@@ -5,7 +5,7 @@
 //// memories' sizes; the extension reads the graph, sizes the memories and
 //// saves what the merges write.
 
-import albedo/harness/size
+import albedo_model/size
 import gleam/int
 import gleam/list
 import gleam/option.{Some}

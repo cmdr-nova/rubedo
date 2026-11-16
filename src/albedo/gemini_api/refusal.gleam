@@ -2,8 +2,8 @@
 //// "details"}}`, read once into `types.Refused`. Vertex and Cloud Code Assist
 //// share them; Antigravity reads its own account details on top.
 
-import albedo/openai_api/refusal
 import albedo_model.{type Error, type Refusal} as types
+import albedo_model/refusal
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}

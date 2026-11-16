@@ -30,11 +30,11 @@ import albedo/harness/sdk/python_repair
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
-import albedo/harness/size
-import albedo/openai_api/refusal
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
+import albedo_model/refusal
+import albedo_model/size
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

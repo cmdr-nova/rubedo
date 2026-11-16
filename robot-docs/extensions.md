@@ -456,7 +456,10 @@ Erlang modules with `@external` from an extension.
 - [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam): The
   provider-neutral model types: requests, inputs, tools, stream events, replay
   items, images, usage, errors and refusals. Provider extensions build requests
-  and read turns through them, imported as `types`.
+  and read turns through them, imported as `types`. Its `replay`, `reasoning`,
+  `refusal` and `cost` modules hold replayed messages and tool calls, reasoning
+  fields, typed provider refusals and reported costs, and `size` is the only
+  token estimator.
 - [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): An image's
   MIME type, dimensions, and size read from canonical base64 PNG, JPEG, or WebP
   under a caller's byte limit. Admit an image to a request through `sdk/image`,

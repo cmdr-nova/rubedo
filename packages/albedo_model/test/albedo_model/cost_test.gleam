@@ -1,9 +1,9 @@
 // The transport reads no field of a specific provider: a route gives its
 // reducer a reader, and only the convention of compatible endpoints is shared
-// here. The readers of the provider routes are in
+// here. The readers of the provider routes are tested in albedo, in
 // test/harness/provider_cost_test.gleam.
-import albedo/openai_api/cost
 import albedo_model as types
+import albedo_model/cost
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

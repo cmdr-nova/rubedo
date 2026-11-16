@@ -15,15 +15,15 @@ import albedo/harness/sdk/token_count
 import albedo/harness/sdk/usage_feed
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
-import albedo/openai_api/cost
 import albedo/openai_api/count
-import albedo/openai_api/refusal
 import albedo/openai_api/request as wire
 import albedo/openai_api/stream as reducer
 import albedo_bytes/digest
 import albedo_file
 import albedo_http/body as request_body
 import albedo_model as types
+import albedo_model/cost
+import albedo_model/refusal
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
