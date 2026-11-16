@@ -5,9 +5,9 @@
 //// serialized through a global lock. Reads span a workspace's link group.
 //// See README.md for snapshot transfer, receipts, and recovery.
 
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/term_codec
+import albedo_bytes/digest
+import albedo_bytes/term_codec
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

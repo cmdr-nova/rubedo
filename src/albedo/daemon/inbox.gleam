@@ -11,7 +11,7 @@ import albedo/harness/sdk/letter.{type Letter, Letter} as mail_value
 import albedo/harness/sdk/queue
 import albedo/harness/sdk/store
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dict
 import gleam/list
@@ -228,7 +228,7 @@ pub fn items(
 
 fn item(row: mail.Waiting) -> queue.Item {
   let submission = submission(row)
-  let text = text_scalars.take(submission.display, preview_scalars)
+  let text = scalars.take(submission.display, preview_scalars)
   queue.Item(
     id: row.letter.id,
     kind: mail.kind_name(row.letter.kind),

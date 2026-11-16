@@ -8,7 +8,7 @@ import albedo/harness/sdk/letter.{
   RateLimited, TimedOut,
 }
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, Some}
@@ -137,8 +137,8 @@ fn clean(message: String) -> String {
     |> string.split(" ")
     |> list.filter(fn(word) { word != "" })
     |> string.join(" ")
-  case text_scalars.length(line) > longest_detail {
-    True -> text_scalars.take(line, longest_detail - 3) <> "..."
+  case scalars.length(line) > longest_detail {
+    True -> scalars.take(line, longest_detail - 3) <> "..."
     False -> line
   }
 }

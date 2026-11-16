@@ -8,10 +8,10 @@
 //// dropped.
 
 import albedo/harness/sdk/network.{type Route}
-import albedo/harness/sdk/term
 import albedo/openai_api/connect.{type Transport}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/socket.{type Socket}
+import albedo_bytes/term
 import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}

@@ -6,7 +6,7 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/subprocess
-import albedo/text_scalars
+import albedo_bytes/scalars
 import aws_sigv4
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -253,10 +253,7 @@ fn find_section(
 fn is_header(line: String, header: String) -> Bool {
   string.starts_with(line, "[")
   && string.ends_with(line, "]")
-  && string.trim(text_scalars.take(
-    text_scalars.drop(line, 1),
-    text_scalars.length(line) - 2,
-  ))
+  && string.trim(scalars.take(scalars.drop(line, 1), scalars.length(line) - 2))
   == header
 }
 

@@ -13,7 +13,7 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/images
 import albedo/harness/sdk/store
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/http/request
@@ -577,7 +577,7 @@ fn content_entry_ids(
     True ->
       case
         list.any(ids, fn(entry_id) {
-          entry_id == "" || text_scalars.length(entry_id) > 128
+          entry_id == "" || scalars.length(entry_id) > 128
         })
       {
         True -> Error(invalid)

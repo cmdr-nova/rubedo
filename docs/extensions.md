@@ -39,8 +39,8 @@ of each common contribution:
 - a cleaner that deletes its rows with their session.
 
 Besides the Gleam standard library and `sqlight`, it imports only the SDK, its
-own modules, `albedo/transfer`, and `albedo/text_scalars`. It passes every lint
-rule without an exception. Its files are:
+own modules, `albedo/transfer`, and the `albedo_bytes` package. It passes every
+lint rule without an exception. Its files are:
 
 | File                                                                            | Owns                                                     |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -140,8 +140,9 @@ carries every row, and the rows stay until the session is deleted. The checklist
 refuses a 51st open item and a text over 500 Unicode scalars. When an item is
 checked off, `ledger.check` deletes the session's oldest checked items past 50
 in the same transaction, through the `(session, done, id)` index. Scalars are
-measured with [`text_scalars`](../src/albedo/text_scalars.gleam). The
-`albedo_text_scalars` lint refuses the grapheme functions of `gleam/string`,
+measured with
+[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam).
+The `albedo_text_scalars` lint refuses the grapheme functions of `gleam/string`,
 such as `length`, under `src/`.
 
 To add a column later, call `storage.add_columns(db, "table", [#(name, type)])`

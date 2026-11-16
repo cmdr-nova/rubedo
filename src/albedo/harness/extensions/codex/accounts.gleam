@@ -8,7 +8,7 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/bool
@@ -386,7 +386,7 @@ pub fn exchange(
       let detail =
         bit_array.to_string(body)
         |> result.unwrap("")
-        |> text_scalars.take(4096)
+        |> scalars.take(4096)
         |> string.trim
       Error(
         "codex token exchange failed ("

@@ -8,7 +8,7 @@
 //// helper has the request, so interpreter start has its own, longer budget.
 
 import albedo/harness/process_name as python_name
-import albedo/harness/sdk/term_codec
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}

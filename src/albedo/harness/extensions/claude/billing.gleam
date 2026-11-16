@@ -2,9 +2,9 @@
 //// The `cch` digits are an XXH64 of the whole request body, so they ride as
 //// an attestation marker the transport fills in while it writes the body.
 
-import albedo/harness/sdk/digest
 import albedo/openai_api/attestation
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/int
 import gleam/json.{type Json}
@@ -70,7 +70,7 @@ fn header_prefix(version: String, first_user: String) -> String {
   let suffix =
     digest.sha256(<<version_salt:utf8, sample:utf8, version:utf8>>)
     |> digest.hex
-    |> text_scalars.take(3)
+    |> scalars.take(3)
   "x-anthropic-billing-header: cc_version="
   <> version
   <> "."

@@ -7,7 +7,7 @@ import albedo/harness/sdk/message_content as events
 import albedo/harness/size
 import albedo/openai_api/request as provider_request
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/crypto
 import gleam/int
@@ -698,7 +698,7 @@ pub fn page_count(content: String) -> Int {
 }
 
 fn scalar_count(content: String) -> Int {
-  text_scalars.length(content)
+  scalars.length(content)
 }
 
 fn scalar_page_count(content: String, scalars_per_page: Int) -> Int {
@@ -708,7 +708,7 @@ fn scalar_page_count(content: String, scalars_per_page: Int) -> Int {
 /// Page `index` of `content`, copied so a small page does not keep the whole
 /// rendered history alive.
 fn scalar_page(content: String, index: Int, scalars_per_page: Int) -> String {
-  text_scalars.slice(content, index * scalars_per_page, scalars_per_page)
+  scalars.slice(content, index * scalars_per_page, scalars_per_page)
 }
 
 fn kind_name(kind: SectionKind) -> String {

@@ -7,7 +7,7 @@
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/term
+import albedo_bytes/term
 import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

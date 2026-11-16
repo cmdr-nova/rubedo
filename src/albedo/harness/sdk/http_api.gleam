@@ -4,7 +4,7 @@
 //// these definitions so both follow the same wire conventions.
 
 import albedo/harness/ssh
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_protect
 import gleam/bit_array
@@ -847,5 +847,5 @@ fn negotiate(req: request.Request(a), live: Bool) -> Result(Bool, Failure) {
 }
 
 pub fn scalar_prefix(text: String, limit: Int) -> String {
-  text_scalars.take(text, limit)
+  scalars.take(text, limit)
 }

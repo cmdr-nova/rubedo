@@ -8,10 +8,10 @@
 
 import albedo/harness/file_fingerprint
 import albedo/harness/file_info
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
-import albedo/harness/sdk/term_codec
 import albedo/harness/skills/frontmatter
+import albedo_bytes/digest
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}

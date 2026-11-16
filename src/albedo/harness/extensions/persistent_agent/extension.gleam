@@ -32,7 +32,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/sdk/worker
 import albedo/harness/size
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -624,9 +624,9 @@ fn recent_memories(memories: List(String)) -> Option(String) {
     |> list.reverse
     |> list.fold(#([], 0), fn(acc, text) {
       let #(kept, used) = acc
-      case used + text_scalars.length(text) > recent_chars, kept {
+      case used + scalars.length(text) > recent_chars, kept {
         True, [_, ..] -> acc
-        _, _ -> #([text, ..kept], used + text_scalars.length(text))
+        _, _ -> #([text, ..kept], used + scalars.length(text))
       }
     })
   case kept.0 {
@@ -933,7 +933,7 @@ fn reformable(
     Ok(#(_, last)) -> last >= since
     Error(_) -> False
   }
-  recent || text_scalars.length(node.summary) < degenerate_chars
+  recent || scalars.length(node.summary) < degenerate_chars
 }
 
 // ---------------------------------------------------------------------------

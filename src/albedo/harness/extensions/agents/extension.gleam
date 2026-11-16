@@ -25,7 +25,7 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
 import albedo/harness/worktree
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -524,7 +524,7 @@ fn dispatch(
         case
           string.trim(task),
           string.trim(model),
-          text_scalars.length(verifier) <= 4096
+          scalars.length(verifier) <= 4096
         {
           "", _, _ -> Error("task is empty; say what the child should do")
           _, "", _ ->
@@ -748,7 +748,7 @@ fn dispatch(
     }
     "agents.progress" -> {
       use note <- result.try(service.text(args, "text"))
-      case string.trim(note), text_scalars.length(note) > 512 {
+      case string.trim(note), scalars.length(note) > 512 {
         "", _ -> Error("progress text is empty")
         _, True ->
           Error("progress is at most 512 characters; mail anything longer")

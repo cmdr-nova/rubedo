@@ -2,13 +2,13 @@
 
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -26,7 +26,7 @@ import gleam/string
 pub fn fingerprint(value: String) -> String {
   digest.sha256(<<value:utf8>>)
   |> digest.hex
-  |> text_scalars.take(16)
+  |> scalars.take(16)
 }
 
 /// A named profile's credential-overlay settings. Missing profiles decode as

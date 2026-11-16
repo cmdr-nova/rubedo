@@ -9,8 +9,8 @@
 //// `$ALBEDO_HOME/inspect.log` every N seconds.
 
 import albedo/daemon/lifecycle
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
+import albedo_bytes/digest
 import albedo_clock
 import gleam/bit_array
 import gleam/crypto

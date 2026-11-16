@@ -3,10 +3,10 @@
 ////
 //// Errors name the path and the posix reason, as in `"/path: enoent"`.
 
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file_status
 import albedo/harness/sdk/port_program
-import albedo/harness/sdk/term
+import albedo_bytes/digest
+import albedo_bytes/term
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}

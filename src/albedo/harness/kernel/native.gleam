@@ -6,7 +6,7 @@
 //// socket returns a value instead, so a dead peer never crashes its owner.
 
 import albedo/harness/process_name as python_name
-import albedo/harness/sdk/term_codec
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}

@@ -2,7 +2,7 @@
 //// the name and description rules.
 
 import albedo/harness/sdk/file
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -230,10 +230,7 @@ fn validate(
     None -> True
     Some(value) -> valid_name(value)
   }
-  case
-    name_valid,
-    description != "" && text_scalars.length(description) <= 1024
-  {
+  case name_valid, description != "" && scalars.length(description) <= 1024 {
     True, True -> Ok(#(name, description))
     False, _ -> Error("frontmatter name is invalid")
     _, False -> Error("frontmatter description is invalid")

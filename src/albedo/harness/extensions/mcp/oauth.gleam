@@ -17,10 +17,10 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/settings_documents
-import albedo/harness/sdk/term
 import albedo/harness/sdk/text as patterns
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
+import albedo_bytes/term
 import albedo_clock
 import albedo_protect
 import gleam/bit_array
@@ -1050,7 +1050,7 @@ fn account_label(
       })
     })
   case named, decode.run(previous, decode.string) {
-    [name, ..], _ -> dynamic.string(text_scalars.take(name, 256))
+    [name, ..], _ -> dynamic.string(scalars.take(name, 256))
     [], Ok(_) -> previous
     [], Error(_) ->
       case decode.run(issuer, decode.string) {
@@ -1229,7 +1229,7 @@ fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
           option.to_result(text(answer, "error_description"), Nil)
         })
       {
-        Ok(detail) -> ": " <> text_scalars.take(detail, 512)
+        Ok(detail) -> ": " <> scalars.take(detail, 512)
         Error(Nil) -> ""
       }
       what <> " was refused (" <> error_code <> detail <> ")"

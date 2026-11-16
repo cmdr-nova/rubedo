@@ -8,7 +8,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/memo
 import albedo/harness/sdk/priv
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/bool
@@ -218,7 +218,7 @@ fn dispatch(
         |> result.replace_error(api.Failure(
           404,
           "not_found",
-          "this artifact has no " <> text_scalars.take(path, 200),
+          "this artifact has no " <> scalars.take(path, 200),
         )),
       )
       let etag = "\"" <> file.hash <> "\""
@@ -390,11 +390,11 @@ fn reported_decoder(version: Int) -> decode.Decoder(ledger.Failure) {
       decode.success(ledger.Failure(
         version:,
         at: 0,
-        message: text_scalars.take(message, 4000),
-        source: text_scalars.take(source, 2000),
+        message: scalars.take(message, 4000),
+        source: scalars.take(source, 2000),
         line: int.max(line, 0),
         column: int.max(column, 0),
-        stack: text_scalars.take(stack, 8000),
+        stack: scalars.take(stack, 8000),
       ))
   }
 }

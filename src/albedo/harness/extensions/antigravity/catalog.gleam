@@ -11,7 +11,7 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -148,9 +148,9 @@ fn base_display_name(name: String) -> Option(String) {
       case string.ends_with(lower, suffix) {
         True -> {
           let stripped =
-            text_scalars.take(
+            scalars.take(
               trimmed,
-              text_scalars.length(trimmed) - text_scalars.length(suffix),
+              scalars.length(trimmed) - scalars.length(suffix),
             )
             |> string.trim
           case stripped {
@@ -178,10 +178,7 @@ fn split_id(id: String) -> #(String, Option(types.Effort)) {
         case string.ends_with(id, pair.0) {
           True ->
             Ok(#(
-              text_scalars.take(
-                id,
-                text_scalars.length(id) - text_scalars.length(pair.0),
-              ),
+              scalars.take(id, scalars.length(id) - scalars.length(pair.0)),
               Some(pair.1),
             ))
           False -> Error(Nil)

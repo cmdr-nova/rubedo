@@ -20,7 +20,7 @@ import albedo/harness/sdk/port_program
 import albedo/harness/sdk/subprocess
 import albedo/harness/ssh
 import albedo/harness/vcs
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/bool
@@ -565,7 +565,7 @@ fn status_records(records: List(String), status: GitStatus) -> GitStatus {
 }
 
 fn short(commit: String) -> String {
-  text_scalars.take(commit, 7)
+  scalars.take(commit, 7)
 }
 
 /// A path as git prints it in a header: C-quoted when it holds a quote, a
@@ -695,7 +695,7 @@ fn colocated_changes(
   })
   let #(against, commit) = case root_commit(facts.base) {
     True -> #(empty_tree, None)
-    False -> #(facts.base, Some(text_scalars.take(facts.base, 12)))
+    False -> #(facts.base, Some(scalars.take(facts.base, 12)))
   }
   // jj tracks every file it is not told to ignore, so a file git does not
   // know yet is one jj has not snapshotted: new in `@`.
@@ -753,7 +753,7 @@ fn jj_changes(
     |> list.sort(by_path)
   let commit = case root_commit(facts.base) {
     True -> None
-    False -> Some(text_scalars.take(facts.base, 12))
+    False -> Some(scalars.take(facts.base, 12))
   }
   Ok(Changes(
     kind: "jj",
@@ -774,7 +774,7 @@ fn jj_header(header: String) -> #(Status, Option(String), String) {
   let after = fn(prefix) {
     list.find_map(lines, fn(line) {
       case string.starts_with(line, prefix) {
-        True -> Ok(text_scalars.drop(line, text_scalars.length(prefix)))
+        True -> Ok(scalars.drop(line, scalars.length(prefix)))
         False -> Error(Nil)
       }
     })
@@ -790,7 +790,7 @@ fn jj_header(header: String) -> #(Status, Option(String), String) {
           after("diff --git a/")
           |> result.map(fn(both) {
             // `P b/P`: the same path twice.
-            text_scalars.take(both, { text_scalars.length(both) - 3 } / 2)
+            scalars.take(both, { scalars.length(both) - 3 } / 2)
           })
         })
         |> result.unwrap("")

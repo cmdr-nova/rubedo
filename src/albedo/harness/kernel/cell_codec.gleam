@@ -6,8 +6,8 @@
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_status
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
+import albedo_bytes/term_codec
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

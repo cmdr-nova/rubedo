@@ -11,7 +11,7 @@ import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
 import albedo/harness/skills/catalog as skills
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -631,7 +631,7 @@ pub fn checkpoint(entry: Entry) -> Option(json.Json) {
         json.object([
           #("text", json.string(sdk_http_api.scalar_prefix(text, 256))),
           #("transcript_count", json.int(1)),
-          #("truncated", json.bool(text_scalars.length(text) > 256)),
+          #("truncated", json.bool(scalars.length(text) > 256)),
         ]),
       ),
     ])

@@ -72,9 +72,9 @@ has no way to turn its thinking off.
 [`chat.carry`](../src/albedo/harness/extensions/proxy/chat.gleam) carries
 provider-specific turn state for replay. The extension replays carried turns
 verbatim only to the profile that produced them. `chat.pack` compresses state
-with [`sdk/zlib`](../src/albedo/harness/sdk/zlib.gleam) into URL-safe base64.
-`chat.unpack` bounds decompression to 4 MiB. Invalid or altered packed state
-takes the portable replay path.
+with [`albedo_bytes/zlib`](../packages/albedo_bytes/src/albedo_bytes/zlib.gleam)
+into URL-safe base64. `chat.unpack` bounds decompression to 4 MiB. Invalid or
+altered packed state takes the portable replay path.
 
 The synthetic conversation identity can also key provider-owned metadata.
 [Antigravity](provider-requests.md#antigravity-metadata) persists a local

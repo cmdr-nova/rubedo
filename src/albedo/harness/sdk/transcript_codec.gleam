@@ -3,9 +3,9 @@
 //// attaches lazy image payload readers; it does not fetch stored images.
 
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/term_codec
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

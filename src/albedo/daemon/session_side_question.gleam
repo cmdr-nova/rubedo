@@ -11,13 +11,13 @@ import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/history
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/note
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo_bytes/ids
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list

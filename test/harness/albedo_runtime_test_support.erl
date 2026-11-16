@@ -13,7 +13,7 @@
 temporary_workspace() ->
     Path = filename:join(
         os:getenv("TMPDIR", "/tmp"),
-        "runtime-workspace-" ++ binary_to_list('albedo@harness@sdk@ids':random_hex(16))
+        "runtime-workspace-" ++ binary_to_list(albedo_bytes@ids:random_hex(16))
     ),
     ok = file:make_dir(Path),
     unicode:characters_to_binary(Path).
@@ -24,7 +24,7 @@ temporary_database() ->
     unicode:characters_to_binary(
         filename:join(
             os:getenv("TMPDIR", "/tmp"),
-            "albedo-" ++ binary_to_list('albedo@harness@sdk@ids':random_hex(16)) ++ ".sqlite"
+            "albedo-" ++ binary_to_list(albedo_bytes@ids:random_hex(16)) ++ ".sqlite"
         )
     ).
 cleanup(Path) ->

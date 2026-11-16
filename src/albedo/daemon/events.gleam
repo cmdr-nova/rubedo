@@ -3,7 +3,7 @@
 
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/size
-import albedo/text_scalars
+import albedo_bytes/scalars
 
 import albedo/daemon/http_history
 import albedo/daemon/mail
@@ -511,11 +511,11 @@ pub fn activity(value: session_activity.Projection) -> json.Json {
             session_activity.Projection(..value, lines: case first.text {
               "" -> rest
               text -> {
-                let count = text_scalars.length(text)
+                let count = scalars.length(text)
                 [
                   session_activity.Line(
                     first.kind,
-                    text_scalars.drop(text, int.max(1, count / 2)),
+                    scalars.drop(text, int.max(1, count / 2)),
                   ),
                   ..rest
                 ]

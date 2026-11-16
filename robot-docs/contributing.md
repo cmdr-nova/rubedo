@@ -72,10 +72,11 @@ timestamps and deadlines. Use system time for durable timestamps and monotonic
 time for elapsed durations. Request an explicit native time unit. Keep a scaled
 test timer and the deadline it checks consistent.
 
-Use [`text_scalars`](../src/albedo/text_scalars.gleam) for scalar-bounded
-previews and names. Do not allocate a codepoint list for the entire input just
-to truncate a prefix. Scalar limits and grapheme limits serve different
-purposes.
+Use
+[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam)
+for scalar-bounded previews and names. Do not allocate a codepoint list for the
+entire input just to truncate a prefix. Scalar limits and grapheme limits serve
+different purposes.
 
 Take a token estimate from [`size`](../src/albedo/harness/size.gleam). The
 `albedo_token_estimates` [lint](gleam-lint.md#text-and-token-rules) refuses a

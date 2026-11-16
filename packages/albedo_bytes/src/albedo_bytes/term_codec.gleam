@@ -1,5 +1,5 @@
-//// Erlang's external term format, for caches and fingerprints whose bytes
-//// earlier daemons wrote or compare. Use JSON for new persisted data.
+//// Erlang's external term format, for caches and fingerprints whose bytes an
+//// earlier release wrote or compares. Use JSON for new persisted data.
 
 import albedo_protect
 import gleam/dynamic.{type Dynamic}

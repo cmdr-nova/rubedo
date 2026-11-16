@@ -1,7 +1,7 @@
 //// Durable editable session state. Callers validate runtime policy before
 //// committing a candidate on the shared store connection.
 
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 
 import albedo/daemon/family
@@ -125,7 +125,7 @@ pub fn clean_name(name: String) -> Option(String) {
     |> string.split(" ")
     |> list.filter(fn(part) { part != "" })
     |> string.join(" ")
-    |> text_scalars.take(4096)
+    |> scalars.take(4096)
     |> string.trim
   case clean {
     "" -> None

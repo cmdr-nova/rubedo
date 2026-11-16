@@ -205,7 +205,7 @@ restores the previous scale when it is done. Clock readings are never scaled.
 ## Unicode scalar limits
 
 Use
-[`text_scalars.length`, `take`, `drop`, and `tail`](../src/albedo/text_scalars.gleam)
+[`scalars.length`, `take`, `drop`, and `tail`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam)
 for scalar-bounded names and previews. These functions scan UTF-8 and copy
 retained slices. Do not build a list for the entire input merely to truncate it.
 The

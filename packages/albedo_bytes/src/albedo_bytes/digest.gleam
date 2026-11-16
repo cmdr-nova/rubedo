@@ -1,7 +1,7 @@
-//// Hashes, encodings and a constant-time comparison for extensions.
+//// Hashes, encodings and a constant-time comparison.
 ////
 //// Encoders produce lowercase hex, padded standard base64, and unpadded
-//// URL-safe base64. Providers build ids and signatures in their own modules.
+//// URL-safe base64. Callers build their own ids and signatures from these.
 
 import gleam/bit_array
 import gleam/crypto

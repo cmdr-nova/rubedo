@@ -1,6 +1,6 @@
 //// Shared python cell title extraction used by the daemon progress scanner and the python tool.
 
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
@@ -16,7 +16,7 @@ pub fn clean_title(line: String) -> String {
 /// Recursively drops leading '#' characters.
 pub fn strip_hashes(text: String) -> String {
   case string.starts_with(text, "#") {
-    True -> strip_hashes(text_scalars.drop(text, 1))
+    True -> strip_hashes(scalars.drop(text, 1))
     False -> text
   }
 }
@@ -50,5 +50,5 @@ fn first_non_blank(lines: List(String)) -> Option(String) {
 pub fn first_line(source: String) -> String {
   line_title(source)
   |> option.unwrap("")
-  |> text_scalars.take(120)
+  |> scalars.take(120)
 }

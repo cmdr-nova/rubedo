@@ -1,6 +1,6 @@
 //// zlib streams for small payloads a caller carries through an untrusted
 //// round trip. Inflation is bounded, so a hostile stream cannot make the
-//// daemon allocate more than the caller allows.
+//// VM allocate more than the caller allows.
 
 import albedo_protect
 import gleam/bit_array

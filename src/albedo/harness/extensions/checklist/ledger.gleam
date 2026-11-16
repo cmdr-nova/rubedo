@@ -4,7 +4,7 @@
 //// go when it is deleted.
 
 import albedo/harness/sdk/storage
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -73,7 +73,7 @@ pub fn add(
   text: String,
 ) -> Result(Item, Error) {
   let text = string.trim(text)
-  use _ <- result.try(case text, text_scalars.length(text) > max_text {
+  use _ <- result.try(case text, scalars.length(text) > max_text {
     "", _ -> Error(Invalid("an item needs text"))
     _, True ->
       Error(Invalid(

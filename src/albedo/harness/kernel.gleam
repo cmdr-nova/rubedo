@@ -8,13 +8,13 @@ import albedo/harness/kernel/python_tree
 import albedo/harness/kernel/spare
 import albedo/harness/kernel/supervision.{type Remote, Remote}
 import albedo/harness/location
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/image
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/ids
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -814,7 +814,7 @@ fn boot_fresh(
   staged: Bool,
 ) -> Result(#(Kernel, link.Record), Error) {
   use runs <- result.try(runs)
-  let kernel = text_scalars.take(ids.random_hex(16), 16)
+  let kernel = scalars.take(ids.random_hex(16), 16)
   let record =
     link.Record(
       session: session,

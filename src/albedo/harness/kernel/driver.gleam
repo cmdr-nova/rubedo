@@ -44,9 +44,9 @@ import albedo/harness/kernel/supervision.{
 }
 import albedo/harness/kernel/wedge
 import albedo/harness/kernel/wire
-import albedo/harness/sdk/term_codec
 import albedo/process_helpers
-import albedo/text_scalars
+import albedo_bytes/scalars
+import albedo_bytes/term_codec
 import albedo_clock
 import albedo_protect
 import gleam/bit_array
@@ -992,7 +992,7 @@ fn job_summaries(
       Job(
         cell.id,
         None,
-        text_scalars.take(cell.command, 4096),
+        scalars.take(cell.command, 4096),
         False,
         "cell",
         None,
@@ -1016,7 +1016,7 @@ fn job_summaries(
       Job(
         id,
         pid,
-        text_scalars.take(group.command, 4096),
+        scalars.take(group.command, 4096),
         group.service,
         "command",
         parent(group.cell),
@@ -1028,7 +1028,7 @@ fn job_summaries(
       Job(
         job.id,
         None,
-        text_scalars.take(job.command, 4096),
+        scalars.take(job.command, 4096),
         job.service,
         "command",
         parent(job.cell),
@@ -1578,7 +1578,7 @@ fn death_note(state: State) -> Option(String) {
           || string.contains(line, "received SIG")
         })
       case list.last(fatal), list.last(lines) {
-        Ok(line), _ | Error(Nil), Ok(line) -> Some(text_scalars.take(line, 200))
+        Ok(line), _ | Error(Nil), Ok(line) -> Some(scalars.take(line, 200))
         Error(Nil), Error(Nil) -> None
       }
     }
@@ -2858,7 +2858,7 @@ fn first_line(code: String) -> String {
     |> list.map(string.trim)
     |> list.find(fn(line) { line != "" && !string.starts_with(line, "#") })
   {
-    Ok(line) -> text_scalars.take(line, 200)
+    Ok(line) -> scalars.take(line, 200)
     Error(Nil) -> "python cell"
   }
 }

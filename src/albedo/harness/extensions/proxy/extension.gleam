@@ -6,15 +6,15 @@ import albedo_clock
 
 import albedo/harness/extensions/proxy/chat
 import albedo/harness/sdk/capability
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/env
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/projection
 import albedo/openai_api/refusal
 import albedo/openai_api/types
+import albedo_bytes/digest
+import albedo_bytes/ids
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process

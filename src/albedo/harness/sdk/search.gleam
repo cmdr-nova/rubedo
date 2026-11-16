@@ -10,7 +10,7 @@ import albedo/harness/compaction
 import albedo/harness/sdk/history
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -30,7 +30,7 @@ pub type Match {
 /// `pattern` trimmed, checked, and lowercased for matching.
 pub fn needle(pattern: String) -> Result(String, String) {
   let pattern = string.trim(pattern)
-  case pattern != "" && text_scalars.length(pattern) <= 200 {
+  case pattern != "" && scalars.length(pattern) <= 200 {
     True -> Ok(string.lowercase(pattern))
     False -> Error("search pattern must be 1..200 characters")
   }
@@ -355,7 +355,7 @@ fn probe(needle: String) -> String {
         False -> #(longest, "")
         True -> {
           let current = current <> grapheme
-          case text_scalars.length(current) > text_scalars.length(longest) {
+          case scalars.length(current) > scalars.length(longest) {
             True -> #(current, current)
             False -> #(longest, current)
           }
@@ -395,11 +395,11 @@ pub fn kind(text: String) -> String {
 /// contains `needle`, case-insensitively.
 pub fn preview(text: String, needle: String) -> String {
   let at = case string.split_once(string.lowercase(text), needle) {
-    Ok(#(before, _)) -> text_scalars.length(before)
+    Ok(#(before, _)) -> scalars.length(before)
     Error(_) -> 0
   }
   case at > 120 {
-    True -> "…" <> tool.excerpt(text_scalars.drop(text, at - 100), 400)
+    True -> "…" <> tool.excerpt(scalars.drop(text, at - 100), 400)
     False -> tool.excerpt(text, 400)
   }
 }

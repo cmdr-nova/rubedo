@@ -11,7 +11,7 @@ import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/file
 import albedo/harness/sdk/file_revision.{type Revision, Revision}
 import albedo/harness/sdk/pinned
-import albedo/harness/sdk/term_codec
+import albedo_bytes/term_codec
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic

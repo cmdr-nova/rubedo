@@ -13,7 +13,7 @@ import albedo/openai_api/types.{
   Assistant, ChatCompletions, InvalidRequest, Replay, ToolOutput, User,
   UserImage,
 }
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -435,7 +435,7 @@ fn tool_id(id: String) -> String {
       crypto.hash(crypto.Sha256, bit_array.from_string(id))
       |> bit_array.base16_encode
       |> string.lowercase
-      |> text_scalars.take(9)
+      |> scalars.take(9)
   }
 }
 

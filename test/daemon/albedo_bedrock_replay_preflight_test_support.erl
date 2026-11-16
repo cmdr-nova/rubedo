@@ -7,7 +7,7 @@ with_home(Run) ->
     Home = unicode:characters_to_binary(
         filename:join(
             os:getenv("TMPDIR", "/tmp"),
-            "albedo-replay-preflight-" ++ binary_to_list('albedo@harness@sdk@ids':random_hex(16))
+            "albedo-replay-preflight-" ++ binary_to_list(albedo_bytes@ids:random_hex(16))
         )
     ),
     ok = file:make_dir(Home),

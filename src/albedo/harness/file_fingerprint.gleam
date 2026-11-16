@@ -4,8 +4,8 @@
 //// not change its fingerprint.
 
 import albedo/harness/file_info
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
+import albedo_bytes/digest
 import gleam/erlang/atom.{type Atom}
 
 pub type Fingerprint {

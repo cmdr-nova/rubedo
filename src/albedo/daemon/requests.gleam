@@ -18,7 +18,7 @@ import albedo/harness/sdk/request_history.{Prefix}
 import albedo/harness/sdk/store
 import albedo/openai_api/cost
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -83,8 +83,8 @@ pub fn outcome(result: Result(a, types.Error)) -> Outcome {
 const detail_limit = 2000
 
 fn bounded(text: String) -> String {
-  case text_scalars.length(text) > detail_limit {
-    True -> text_scalars.take(text, detail_limit) <> "…[truncated]"
+  case scalars.length(text) > detail_limit {
+    True -> scalars.take(text, detail_limit) <> "…[truncated]"
     False -> text
   }
 }
@@ -212,7 +212,7 @@ fn short_hex(digest: BitArray) -> String {
   digest
   |> bit_array.base16_encode
   |> string.lowercase
-  |> text_scalars.take(12)
+  |> scalars.take(12)
 }
 
 fn input_identity(input: types.Input) -> String {

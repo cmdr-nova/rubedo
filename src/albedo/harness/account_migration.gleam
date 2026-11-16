@@ -13,11 +13,11 @@
 
 import albedo/harness/file_info
 import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/settings_store
+import albedo_bytes/digest
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

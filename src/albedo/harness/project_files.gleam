@@ -7,12 +7,12 @@
 
 import albedo/harness/file_info
 import albedo/harness/location
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
 import albedo/harness/sdk/file_status
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/dict
@@ -114,7 +114,7 @@ fn mirror_name(workspace: String) -> String {
   bit_array.from_string(workspace)
   |> digest.sha256
   |> digest.hex
-  |> text_scalars.take(24)
+  |> scalars.take(24)
 }
 
 /// The file whose presence marks a whole mirror and whose mtime says how

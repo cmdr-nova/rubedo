@@ -1,6 +1,6 @@
 //// Incremental framing. Only newly received bytes are searched for line endings.
 
-import albedo/harness/sdk/bytes as byte_ops
+import albedo_bytes as byte_ops
 import gleam/bit_array
 import gleam/int
 import gleam/list

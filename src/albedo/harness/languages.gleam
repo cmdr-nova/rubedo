@@ -3,8 +3,8 @@
 //// `priv/linguist/languages.yml`, parsed with yamerl the first time a
 //// language is asked for and kept in a persistent term from then on.
 
-import albedo/harness/sdk/term
 import albedo/harness/shipped
+import albedo_bytes/term
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

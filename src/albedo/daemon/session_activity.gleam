@@ -2,7 +2,7 @@
 
 import albedo/harness/sdk/session_info
 
-import albedo/text_scalars
+import albedo_bytes/scalars
 
 import albedo/daemon/mail
 import albedo/daemon/turn
@@ -158,7 +158,7 @@ pub fn output(
     _ ->
       Projection(
         ..append(projection, kind, text),
-        output_scalars: projection.output_scalars + text_scalars.length(text),
+        output_scalars: projection.output_scalars + scalars.length(text),
         output_utf8_bytes: projection.output_utf8_bytes + string.byte_size(text),
         streamed_answer: projection.streamed_answer || kind == AssistantLine,
       )
@@ -229,7 +229,7 @@ fn append_lines(
 }
 
 fn tail(text: String) -> String {
-  text_scalars.tail(text, 256)
+  scalars.tail(text, 256)
 }
 
 /// A new parent request invalidates progress belonging to the preceding work.

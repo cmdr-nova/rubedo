@@ -8,7 +8,7 @@ import albedo/harness/extensions/perplexity/accounts
 import albedo/harness/sdk/http
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -92,7 +92,7 @@ fn detail(body: String) -> String {
   json.parse(body, decode.at(["error", "message"], decode.string))
   |> result.unwrap(body)
   |> string.trim
-  |> text_scalars.take(300)
+  |> scalars.take(300)
 }
 
 fn source_decoder() -> decode.Decoder(web_search.Source) {

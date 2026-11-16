@@ -12,7 +12,7 @@ import albedo/daemon/session_provider
 import albedo/harness/runtime
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/profiles as configuration
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/dict
 import gleam/erlang/process
@@ -73,11 +73,7 @@ fn resolve_with(
     list.find_map(profiles, fn(profile) {
       let prefix = profile.name <> "/"
       case string.starts_with(requested, prefix) {
-        True ->
-          Ok(#(
-            profile,
-            text_scalars.drop(requested, text_scalars.length(prefix)),
-          ))
+        True -> Ok(#(profile, scalars.drop(requested, scalars.length(prefix))))
         False -> Error(Nil)
       }
     })

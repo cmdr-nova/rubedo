@@ -6,11 +6,11 @@
 //// This module owns requests, URL validation, polling policy, PKCE, and the
 //// stored credential. The SDK OAuth worker owns cancellation and input wakes.
 
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
+import albedo_bytes/digest
 import albedo_clock
 import gleam/bit_array
 import gleam/crypto

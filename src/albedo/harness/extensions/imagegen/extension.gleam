@@ -3,7 +3,7 @@
 
 import albedo/harness/extensions/imagegen/calls
 import albedo/harness/sdk/capability
-import albedo/harness/sdk/digest
+import albedo_bytes/digest
 
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation

@@ -5,7 +5,7 @@
 
 import albedo/harness/sdk/settings
 import albedo/harness/similarity
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -100,7 +100,7 @@ fn signature(cells: List(Cell)) -> Option(Step) {
       let code =
         list.map(cells, fn(cell) { cell.code })
         |> string.join("\n")
-        |> text_scalars.take(compared)
+        |> scalars.take(compared)
       Some(Step(calls, code))
     }
   }

@@ -4,7 +4,7 @@
 import albedo/daemon/bus_queues
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/session_identity as identity
-import albedo/text_scalars
+import albedo_bytes/scalars
 
 import gleam/erlang/process
 import gleam/json
@@ -127,7 +127,7 @@ pub fn mailed(
 }
 
 fn scalar_prefix(value: String, count: Int) -> String {
-  text_scalars.take(value, count)
+  scalars.take(value, count)
 }
 
 /// One subscriber's bounded queue, removed when its stream process dies.

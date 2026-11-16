@@ -9,7 +9,7 @@ import albedo/harness/sdk/transcript.{type Kind}
 import albedo/harness/sdk/transcript_codec
 import albedo/harness/skills/catalog as skills
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -122,19 +122,13 @@ fn note(text: String) -> Option(#(String, String)) {
     False -> None
     True -> {
       let inner =
-        text_scalars.take(
-          text,
-          text_scalars.length(text) - text_scalars.length(note_close),
-        )
+        scalars.take(text, scalars.length(text) - scalars.length(note_close))
       case string.split_once(inner, ">") {
         Ok(#("<system-note", body)) -> Some(#("note", body))
         Ok(#("<system-note origin=\"" <> origin, body)) ->
           case string.ends_with(origin, "\"") {
             True ->
-              Some(#(
-                text_scalars.take(origin, text_scalars.length(origin) - 1),
-                body,
-              ))
+              Some(#(scalars.take(origin, scalars.length(origin) - 1), body))
             False -> None
           }
         _ -> None

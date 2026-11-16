@@ -17,7 +17,7 @@ import albedo/harness/sdk/projection
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/int
 import gleam/io
 import gleam/json
@@ -263,8 +263,8 @@ fn unwritten(tools: List(String)) -> String {
 }
 
 fn bounded(error: String) -> String {
-  case text_scalars.length(error) > 500 {
-    True -> text_scalars.take(error, 500) <> "…"
+  case scalars.length(error) > 500 {
+    True -> scalars.take(error, 500) <> "…"
     False -> error
   }
 }

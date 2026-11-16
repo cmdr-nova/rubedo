@@ -5,13 +5,13 @@ import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity
 import albedo/harness/extensions/antigravity/schema
-import albedo/harness/sdk/ids
 import albedo/openai_api
 import albedo/openai_api/replay
 import albedo/openai_api/types.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,
 }
+import albedo_bytes/ids
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

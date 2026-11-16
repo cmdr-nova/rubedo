@@ -16,11 +16,11 @@ import albedo/harness/repetition
 import albedo/harness/runtime
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/process_helpers
+import albedo_bytes/ids
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}

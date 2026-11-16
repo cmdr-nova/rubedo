@@ -13,7 +13,7 @@ import albedo/harness/sdk/file_status
 import albedo/harness/sdk/getenv
 import albedo/harness/ssh
 import albedo/harness/vcs
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -753,8 +753,8 @@ fn changed_at(changed: List(String), name: String) -> Int {
 fn subpath(root: String, dir: String) -> String {
   case dir == root, root {
     True, _ -> ""
-    False, "/" -> text_scalars.drop(dir, 1)
-    False, _ -> text_scalars.drop(dir, text_scalars.length(root) + 1)
+    False, "/" -> scalars.drop(dir, 1)
+    False, _ -> scalars.drop(dir, scalars.length(root) + 1)
   }
 }
 
@@ -762,12 +762,12 @@ fn subpath(root: String, dir: String) -> String {
 /// (git's untracked directories) is dropped.
 fn inside(path: String, prefix: String) -> Result(String, Nil) {
   let path = case string.ends_with(path, "/") {
-    True -> text_scalars.take(path, text_scalars.length(path) - 1)
+    True -> scalars.take(path, scalars.length(path) - 1)
     False -> path
   }
   case prefix, string.starts_with(path, prefix <> "/") {
     "", _ -> Ok(path)
-    _, True -> Ok(text_scalars.drop(path, text_scalars.length(prefix) + 1))
+    _, True -> Ok(scalars.drop(path, scalars.length(prefix) + 1))
     _, False -> Error(Nil)
   }
 }

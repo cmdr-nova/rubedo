@@ -2,15 +2,15 @@
 //// requests become albedo's request types, and turns and stream events
 //// become completion objects and chunks.
 
-import albedo/harness/sdk/bytes
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/log
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
-import albedo/harness/sdk/zlib
 import albedo/openai_api/replay
 import albedo/openai_api/types
+import albedo_bytes
+import albedo_bytes/zlib
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
@@ -937,6 +937,6 @@ fn pack(json: String) -> String {
 /// The state `pack` carried. A client that truncated or rewrote the id fails
 /// the stream checksum and gets the portable path.
 fn unpack(state: String) -> Result(BitArray, Nil) {
-  use compressed <- result.try(bytes.base64_url_decode(state))
+  use compressed <- result.try(albedo_bytes.base64_url_decode(state))
   zlib.inflate(compressed, max_state_bytes)
 }

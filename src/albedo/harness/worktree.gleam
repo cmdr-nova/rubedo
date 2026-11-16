@@ -1,13 +1,13 @@
 import albedo/daemon/bus
 import albedo/harness/local_command
 import albedo/harness/location
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/bool
@@ -118,7 +118,7 @@ const allowed_chars =
 pub fn valid_name(name: String) -> Result(String, String) {
   let trimmed = string.trim(name)
   let allowed = string.to_graphemes(allowed_chars)
-  let length = text_scalars.length(trimmed)
+  let length = scalars.length(trimmed)
   case
     trimmed != ""
     && length <= 48
@@ -142,7 +142,7 @@ pub fn repo_slug(repo_root: String) -> String {
     |> list.last
     |> result.unwrap("repo")
     |> sanitize_slug
-  let hash = text_scalars.take(sha256_hex(normalized), 8)
+  let hash = scalars.take(sha256_hex(normalized), 8)
   base <> "-" <> hash
 }
 
@@ -158,7 +158,7 @@ pub fn sanitize_slug(text: String) -> String {
     })
     |> string.concat
     |> trim_dashes
-    |> text_scalars.take(24)
+    |> scalars.take(24)
     |> trim_dashes
   case cleaned {
     "" -> "repo"
@@ -280,7 +280,7 @@ pub fn create_for_agent(
     Error(_) ->
       base_name
       <> "-"
-      <> text_scalars.take(
+      <> scalars.take(
         sha256_hex(base_name <> ":" <> int.to_string(albedo_clock.system_ms())),
         6,
       )
@@ -674,7 +674,7 @@ fn choose_name(
     _ -> {
       Ok(
         "wt-"
-        <> text_scalars.take(
+        <> scalars.take(
           sha256_hex(
             repo_root <> ":" <> int.to_string(albedo_clock.system_ms()),
           ),
@@ -796,10 +796,10 @@ pub fn relative_subdir(checkout_root: String, dir: String) -> String {
     True -> ""
     False ->
       case root {
-        "/" -> text_scalars.drop(target, 1)
+        "/" -> scalars.drop(target, 1)
         _ ->
           case string.starts_with(target, root <> "/") {
-            True -> text_scalars.drop(target, text_scalars.length(root) + 1)
+            True -> scalars.drop(target, scalars.length(root) + 1)
             False -> ""
           }
       }
@@ -836,10 +836,7 @@ pub fn present(value: Option(String)) -> Option(String) {
 pub fn strip_suffix(text: String, suffix: String) -> Option(String) {
   case string.ends_with(text, suffix) {
     True ->
-      Some(text_scalars.take(
-        text,
-        text_scalars.length(text) - text_scalars.length(suffix),
-      ))
+      Some(scalars.take(text, scalars.length(text) - scalars.length(suffix)))
     False -> None
   }
 }

@@ -6,7 +6,7 @@ import albedo/harness/sdk/context_block.{type ContextBlock, ContextBlock}
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
@@ -72,10 +72,7 @@ fn block(text: String) -> ContextBlock {
         Ok(#(name, rest)) ->
           ContextBlock(
             name,
-            text_scalars.take(
-              rest,
-              text_scalars.length(rest) - text_scalars.length(closing),
-            ),
+            scalars.take(rest, scalars.length(rest) - scalars.length(closing)),
           )
         Error(Nil) -> ContextBlock(context_block.append_system, text)
       }

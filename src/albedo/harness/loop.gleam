@@ -32,7 +32,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/size
 import albedo/openai_api/refusal
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bool
 import gleam/dict
@@ -1486,8 +1486,8 @@ fn display_text(items: List(types.Input)) -> String {
 
 /// Truncated views of oversized text: `limit` scalars, then why it ends.
 fn bounded(text: String, limit: Int, note: String) -> String {
-  case text_scalars.length(text) > limit {
-    True -> text_scalars.take(text, limit) <> note
+  case scalars.length(text) > limit {
+    True -> scalars.take(text, limit) <> note
     False -> text
   }
 }

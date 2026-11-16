@@ -1,6 +1,6 @@
 //// Delete an observed family with bounded results and actual stop outcomes.
 
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 
 import albedo/daemon/acp_attachments
@@ -168,7 +168,7 @@ fn walk(
                     dict.insert(
                       progress.failures,
                       member.id,
-                      text_scalars.take(error, 256),
+                      scalars.take(error, 256),
                     )
                   False -> progress.failures
                 },

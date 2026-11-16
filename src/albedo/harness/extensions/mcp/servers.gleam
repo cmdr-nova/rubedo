@@ -5,15 +5,15 @@
 
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/oauth
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
 import albedo/harness/sdk/file_status
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/subprocess
-import albedo/harness/sdk/term
-import albedo/harness/sdk/term_codec
+import albedo_bytes/digest
+import albedo_bytes/term
+import albedo_bytes/term_codec
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

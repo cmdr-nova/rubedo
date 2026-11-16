@@ -10,7 +10,7 @@ import albedo/harness/sdk/message_content
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/dict
 import gleam/dynamic/decode
@@ -155,13 +155,13 @@ fn image_description(image: types.Image) -> String {
   <> "x"
   <> int.to_string(height)
   <> " #"
-  <> text_scalars.take(types.image_identity(image), 8)
+  <> scalars.take(types.image_identity(image), 8)
 }
 
 /// `value` cut to `maximum` scalars with an ellipsis.
 pub fn excerpt(value: String, maximum: Int) -> String {
-  case text_scalars.length(value) > maximum {
-    True -> text_scalars.take(value, maximum) <> "…"
+  case scalars.length(value) > maximum {
+    True -> scalars.take(value, maximum) <> "…"
     False -> value
   }
 }

@@ -16,9 +16,9 @@
 //// its extension declares `Correspondence`. A host handle reaches every
 //// session's.
 
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_bytes/ids
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

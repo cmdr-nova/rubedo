@@ -306,7 +306,7 @@
 ]
 "src/albedo/harness/sdk/once.gleam" = ["model_catalogs_test.py"]
 "src/albedo/harness/extensions/github_copilot/**" = ["github_copilot_test.py"]
-"src/albedo/harness/sdk/digest.gleam" = [
+"packages/albedo_bytes/src/albedo_bytes/digest.gleam" = [
   "webhooks_test.py",
   "proxy_test.py",
   "antigravity_test.py",
@@ -322,7 +322,7 @@
   "model_catalogs_test.py",
   "mistral_test.py",
 ]
-"src/albedo/harness/sdk/ids.gleam" = [
+"packages/albedo_bytes/src/albedo_bytes/ids.gleam" = [
   "webhooks_test.py",
   "proxy_test.py",
   "antigravity_test.py",
@@ -810,9 +810,11 @@
   "provider_protocols_test.py",
   "opencode_go_login_test.py",
 ]
-"src/albedo/harness/sdk/term.gleam" = ["model_catalogs_test.py"]
+"packages/albedo_bytes/src/albedo_bytes/term.gleam" = ["model_catalogs_test.py"]
 "src/albedo/harness/sdk/text.gleam" = ["antigravity_test.py"]
-"src/albedo/harness/sdk/bytes.gleam" = ["bedrock_effort_catalog_test.py"]
+"packages/albedo_bytes/src/albedo_bytes.gleam" = [
+  "bedrock_effort_catalog_test.py",
+]
 # Workspace packages Bedrock signs and decodes its stream through.
 "packages/aws_sigv4/**" = ["bedrock_effort_catalog_test.py"]
 "packages/aws_event_stream/**" = ["bedrock_effort_catalog_test.py"]

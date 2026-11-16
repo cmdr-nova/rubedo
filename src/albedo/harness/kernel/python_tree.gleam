@@ -16,13 +16,13 @@
 //// lock, so a boot never starts from a copy that pruning is removing.
 
 import albedo/harness/file_info
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
 import albedo/harness/sdk/log
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/subprocess
 import albedo/harness/shipped
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/crypto
@@ -347,7 +347,7 @@ fn prune_unclaimed(root: String, keep: String) -> Result(Nil, Saved) {
   let claimed = claimed()
   names
   |> list.filter(fn(name) {
-    text_scalars.length(name) == 64
+    scalars.length(name) == 64
     && name != keep
     && !list.contains(claimed, name)
     && is_dir(join(root, name))

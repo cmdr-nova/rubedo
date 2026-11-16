@@ -9,10 +9,10 @@
 //// holds the ordering and limit bookkeeping those usually share.
 
 import albedo/harness/sdk/accounts
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/erlang/process
 import gleam/list
@@ -102,7 +102,7 @@ pub fn key_bytes_label(key: BitArray) -> String {
   key
   |> digest.sha256
   |> bit_array.base16_encode
-  |> text_scalars.take(8)
+  |> scalars.take(8)
   |> string.lowercase
 }
 

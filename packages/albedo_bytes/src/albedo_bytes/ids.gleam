@@ -1,10 +1,10 @@
-//// Random and unique identifiers for extensions.
+//// Random and unique identifiers.
 ////
 //// Random ids come from the operating system's strong random source. A
-//// provider that needs a particular id shape builds it from these and from
+//// caller that needs a particular id shape builds it from these and from
 //// `digest` in its own module.
 
-import albedo/harness/sdk/digest
+import albedo_bytes/digest
 import gleam/crypto
 
 /// `bytes` random bytes as lowercase hex, `2 * bytes` characters long.

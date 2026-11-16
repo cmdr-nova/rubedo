@@ -4,13 +4,13 @@ import albedo/harness/capabilities
 import albedo/harness/file_fingerprint
 import albedo/harness/file_info
 import albedo/harness/project_files
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/term_codec
 import albedo/harness/shipped
+import albedo_bytes/digest
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto

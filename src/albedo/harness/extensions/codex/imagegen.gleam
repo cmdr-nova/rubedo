@@ -7,7 +7,7 @@ import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -153,7 +153,7 @@ fn generate(
 
 fn error_message(reply: String) -> String {
   case json.parse(reply, decode.at(["error", "message"], decode.string)) {
-    Ok(message) -> ": " <> text_scalars.take(message, 500)
+    Ok(message) -> ": " <> scalars.take(message, 500)
     Error(_) -> ""
   }
 }

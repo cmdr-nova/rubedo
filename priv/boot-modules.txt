@@ -113,7 +113,7 @@ albedo@openai_api@stream
 albedo@openai_api@stream_http
 albedo@openai_api@transport
 albedo@openai_api@types
-albedo@text_scalars
+albedo_bytes@scalars
 albedo@daemon@bus_queues
 albedo@harness@sdk@transcript_codec
 albedo@harness@sdk@image_codec
@@ -131,4 +131,4 @@ gleam_crypto_ffi
 yamerl_constr
 yamerl_parser
 albedo@openai_api@request_body
-albedo@harness@sdk@bytes
+albedo_bytes

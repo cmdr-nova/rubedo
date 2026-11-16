@@ -27,13 +27,13 @@ dependencies, so an `albedo/...` import fails to build.
 
 A package therefore cannot call albedo helpers such as
 [`clock`](../packages/albedo_clock/src/albedo_clock.gleam),
-[`text_scalars`](../src/albedo/text_scalars.gleam), or the SDK's
-[`bytes`](../src/albedo/harness/sdk/bytes.gleam). Take what the package needs as
-a parameter, such as the signing time, or write the small helper inside the
-package. Prefer Gleam. A direct `@external` to an OTP function such as
-`erlang:crc32` or `binary:copy` is acceptable. Add an `.erl` file only when
-Gleam cannot express the binding. Use only Hex packages that albedo already
-depends on, and add none without the maintainers' agreement.
+[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
+or the SDK's [`bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam). Take
+what the package needs as a parameter, such as the signing time, or write the
+small helper inside the package. Prefer Gleam. A direct `@external` to an OTP
+function such as `erlang:crc32` or `binary:copy` is acceptable. Add an `.erl`
+file only when Gleam cannot express the binding. Use only Hex packages that
+albedo already depends on, and add none without the maintainers' agreement.
 
 Keep the public API shaped for an outside caller. Return typed errors rather
 than strings, and keep albedo policy, such as Bedrock's signed content type, in

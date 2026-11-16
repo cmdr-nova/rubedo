@@ -31,7 +31,7 @@ import albedo/harness/sdk/transcript.{type FoldStep, Continue, Stop}
 import albedo/harness/sdk/transcript_codec.{type SourceRow} as codec
 import albedo/openai_api/cost
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -633,7 +633,7 @@ fn index_preview_in(
   use _ <- result.try(case latest_user([#(input, kind)]) {
     None -> Ok(Nil)
     Some(text) -> {
-      let prefix = text_scalars.take(text, 256)
+      let prefix = scalars.take(text, 256)
       store.run(
         db,
         "UPDATE sessions SET preview_text=?,preview_truncated=?,preview_position=? WHERE id=? AND preview_position<?",
@@ -667,7 +667,7 @@ pub fn reset_preview_in(
   position: Int,
 ) -> Result(Nil, String) {
   let text = option.unwrap(latest, "")
-  let prefix = text_scalars.take(text, 256)
+  let prefix = scalars.take(text, 256)
   store.run(
     db,
     "UPDATE sessions SET preview_text=?,preview_truncated=?,preview_position=? WHERE id=?",
@@ -1391,8 +1391,8 @@ pub fn title(text: String) -> String {
 /// cut with an ellipsis.
 pub fn excerpt(text: String, limit: Int) -> String {
   let clean = session_configuration.clean_name(text) |> option.unwrap("")
-  case text_scalars.length(clean) > limit {
-    True -> text_scalars.take(clean, limit - 1) <> "…"
+  case scalars.length(clean) > limit {
+    True -> scalars.take(clean, limit - 1) <> "…"
     False -> clean
   }
 }

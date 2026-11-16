@@ -1,5 +1,5 @@
 import albedo/harness/extensions/paperclips/ledger as paperclips
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dict
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -69,7 +69,7 @@ fn session_label(
 ) -> String {
   case session {
     Some(session) ->
-      dict.get(labels, session) |> result.unwrap(text_scalars.take(session, 8))
+      dict.get(labels, session) |> result.unwrap(scalars.take(session, 8))
     None -> "—"
   }
 }

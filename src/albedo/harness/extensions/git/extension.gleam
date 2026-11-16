@@ -1,7 +1,7 @@
 import albedo/harness/location
 import albedo/harness/sdk/extension
 import albedo/harness/worktree
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -147,7 +147,7 @@ fn entry(
   worktree.VcsEntry(
     name: name,
     path: Some(path),
-    revision: field(block, "HEAD") |> option.map(text_scalars.take(_, 8)),
+    revision: field(block, "HEAD") |> option.map(scalars.take(_, 8)),
     branch: field(block, "branch")
       |> option.map(string.replace(_, "refs/heads/", "")),
   )

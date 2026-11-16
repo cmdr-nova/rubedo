@@ -20,7 +20,6 @@ import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
 import albedo/harness/sdk/family
 import albedo/harness/sdk/http_api
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter.{
   Answer, Event, Input, Job, Letter, Message, Note, Receipt, Stopped, Webhook,
@@ -30,7 +29,8 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/text_scalars
+import albedo_bytes/ids
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -878,7 +878,7 @@ pub fn record_failure(
   store.write(
     db,
     "UPDATE mail SET attempts=attempts+1,last_error=? WHERE id=? AND " <> waits,
-    [sqlight.text(text_scalars.take(reason, 500)), sqlight.text(id)],
+    [sqlight.text(scalars.take(reason, 500)), sqlight.text(id)],
   )
 }
 

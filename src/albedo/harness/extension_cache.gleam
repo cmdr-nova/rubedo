@@ -3,7 +3,7 @@
 //// refer to the sealed beams by module, index, and checksum, so the cache is
 //// only read beside the exact build seal it was written with.
 
-import albedo/harness/sdk/term_codec
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

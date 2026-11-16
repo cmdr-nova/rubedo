@@ -2,15 +2,15 @@
 
 import albedo/harness/sdk/letter as mail_value
 
-import albedo/harness/sdk/digest
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
-import albedo/text_scalars
 import albedo/transfer
+import albedo_bytes/digest
+import albedo_bytes/ids
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/bool
@@ -307,7 +307,7 @@ fn posted(delivery: Delivery) -> input.Input {
   let preview =
     delivery.body
     |> bit_array.to_string
-    |> result.map(fn(text) { text_scalars.take(text, 4000) })
+    |> result.map(fn(text) { scalars.take(text, 4000) })
     |> result.unwrap("[binary payload; read the delivery by id]")
   input.Input(
     delivery.session,

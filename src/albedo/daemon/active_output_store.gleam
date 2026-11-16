@@ -7,8 +7,8 @@
 //// decoding. Spill writers share one home lock; drafts lock per session.
 
 import albedo/daemon/disk
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
+import albedo_bytes/digest
 import albedo_clock
 import albedo_protect
 import gleam/bit_array

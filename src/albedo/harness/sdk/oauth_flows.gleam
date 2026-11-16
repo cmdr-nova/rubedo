@@ -11,14 +11,14 @@
 
 import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
 import albedo/harness/sdk/oauth_listener
 import albedo/harness/sdk/settings_store
+import albedo_bytes/digest
+import albedo_bytes/ids
 import albedo_clock
 import albedo_protect
 import gleam/bit_array

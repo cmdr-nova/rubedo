@@ -6,7 +6,7 @@
 import albedo/harness/location
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/int
 import gleam/result
 
@@ -180,7 +180,7 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(
         409,
         "child_address_conflict",
-        text_scalars.take("a child named '" <> name <> "' already exists", 4096),
+        scalars.take("a child named '" <> name <> "' already exists", 4096),
       )
     DepthLimit(deepest) ->
       sdk_http_api.Failure(
@@ -455,7 +455,7 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(
         503,
         "request_unavailable",
-        text_scalars.take(detail, 4096),
+        scalars.take(detail, 4096),
       )
   }
 }

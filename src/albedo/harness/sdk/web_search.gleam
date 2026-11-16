@@ -7,7 +7,7 @@ import albedo/harness/sdk/storage
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -103,7 +103,7 @@ pub fn failure(error: types.Error) -> String {
 }
 
 fn short(detail: String) -> String {
-  detail |> string.trim |> text_scalars.take(300)
+  detail |> string.trim |> scalars.take(300)
 }
 
 /// The state `hear` folds `exchange`'s streamed payloads into, from

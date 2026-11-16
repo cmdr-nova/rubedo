@@ -4,11 +4,11 @@ import albedo/cell_title
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_status
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/images
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
+import albedo_bytes/ids
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

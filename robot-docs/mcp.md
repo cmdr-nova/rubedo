@@ -95,11 +95,11 @@ discovery retains that tool without mirrored headers.
 
 `catalogue.encode` and `catalogue.saved` write and read the existing version 2
 external-term cache through
-[`sdk/term_codec`](../src/albedo/harness/sdk/term_codec.gleam). The cache holds
-atom-keyed maps, not Gleam records. Keep that saved shape compatible with
-existing catalogues. `saved` decodes safely, so it creates the cache's atoms
-first; add any new key to `cache_atoms`. `servers.fingerprint` keys each saved
-catalogue, so keep its term encoding stable as well.
+[`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
+The cache holds atom-keyed maps, not Gleam records. Keep that saved shape
+compatible with existing catalogues. `saved` decodes safely, so it creates the
+cache's atoms first; add any new key to `cache_atoms`. `servers.fingerprint`
+keys each saved catalogue, so keep its term encoding stable as well.
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam) owns each
 connection's process and its stdio port, which it opens, writes and reads
 through [`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam). The

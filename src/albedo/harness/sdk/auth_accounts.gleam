@@ -6,7 +6,6 @@
 //// the wire bytes match the stored terms field for field.
 
 import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
@@ -14,7 +13,8 @@ import albedo/harness/sdk/oauth.{type Account, type Login}
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -85,8 +85,8 @@ pub fn signed_in(
       "_albedo_account_meta",
       object([
         #("provider", dyn(provider)),
-        #("label", dyn(text_scalars.take(described.label, 256))),
-        #("detail", dyn(text_scalars.take(described.detail, 4096))),
+        #("label", dyn(scalars.take(described.label, 256))),
+        #("detail", dyn(scalars.take(described.detail, 4096))),
       ]),
     )
   let next = case list.any(values, matches) {
@@ -474,8 +474,8 @@ fn saved_projection(
               "_albedo_account_meta",
               object([
                 #("provider", dyn(login.provider)),
-                #("label", dyn(text_scalars.take(described.label, 256))),
-                #("detail", dyn(text_scalars.take(described.detail, 4096))),
+                #("label", dyn(scalars.take(described.label, 256))),
+                #("detail", dyn(scalars.take(described.detail, 4096))),
                 #("kind", dyn(kind(login))),
               ]),
             )

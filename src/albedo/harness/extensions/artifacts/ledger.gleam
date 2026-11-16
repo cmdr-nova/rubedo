@@ -6,7 +6,7 @@
 
 import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bit_array
 import gleam/bool
@@ -316,7 +316,7 @@ pub fn valid_path(path: String) -> Bool {
 
 pub fn valid_title(title: String) -> Result(String, Error) {
   let title = string.trim(title)
-  let length = text_scalars.length(title)
+  let length = scalars.length(title)
   case length {
     0 -> Error(Invalid("an artifact needs a title"))
     _ if length > 200 ->
@@ -401,7 +401,7 @@ fn check_files(files: List(File), entry: String) -> Result(Int, Error) {
     Ok(path) ->
       Error(Invalid(
         "\""
-        <> text_scalars.take(path, 200)
+        <> scalars.take(path, 200)
         <> "\" is not a relative path inside the artifact (no leading /, no . or .. segments, not under .albedo/)",
       ))
     Error(_) ->

@@ -108,11 +108,11 @@ Every other kernel module is private to core, including
 termination, and cell storage. Reach the kernel through Python bindings and host
 routes, not by driving cells. Shared helpers outside the SDK are
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
-[`albedo/text_scalars`](../src/albedo/text_scalars.gleam), and
-[`albedo/actor_call`](../src/albedo/actor_call.gleam). Transfer adapters import
-[`albedo/transfer`](../src/albedo/transfer.gleam) for the `Adapter`, `Table`,
-`Shift`, and `Activation` types. Use supplied host or session callbacks for
-daemon effects that the SDK does not expose. Follow the
+[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
+and [`albedo/actor_call`](../src/albedo/actor_call.gleam). Transfer adapters
+import [`albedo/transfer`](../src/albedo/transfer.gleam) for the `Adapter`,
+`Table`, `Shift`, and `Activation` types. Use supplied host or session callbacks
+for daemon effects that the SDK does not expose. Follow the
 [shared contribution rules](contributing.md).
 
 The existing SDK modules are:
@@ -205,10 +205,11 @@ The existing SDK modules are:
 
 The SDK also provides these helpers.
 
-- [`sdk/digest`](../src/albedo/harness/sdk/digest.gleam): Hash, hex, base64,
-  HMAC, and constant-time comparison helpers.
-- [`sdk/ids`](../src/albedo/harness/sdk/ids.gleam): Random and unique identifier
-  helpers, including a version-4-shaped UUID derived from a seed.
+- [`albedo_bytes/digest`](../packages/albedo_bytes/src/albedo_bytes/digest.gleam):
+  Hash, hex, base64, HMAC, and constant-time comparison helpers.
+- [`albedo_bytes/ids`](../packages/albedo_bytes/src/albedo_bytes/ids.gleam):
+  Random and unique identifier helpers, including a version-4-shaped UUID
+  derived from a seed.
 - [`sdk/env`](../src/albedo/harness/sdk/env.gleam): Environment variable lookup,
   returning an empty string when unset. Read it during resolution or startup
   callbacks, never while constructing cached declarations.
@@ -243,19 +244,19 @@ The SDK also provides these helpers.
   Whole settings documents such as `creds.json`, read and committed as a group
   through the settings store. Hold `with_lock` across a read and the commit that
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
-- [`sdk/term_codec`](../src/albedo/harness/sdk/term_codec.gleam): The Erlang
-  external term format for caches and fingerprints that earlier daemons wrote.
-  `decode_safe` refuses bytes that would create unknown atoms or functions.
-  `tuple` and `binary` check decoded shapes exactly. Use JSON for new persisted
-  data.
+- [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam):
+  The Erlang external term format for caches and fingerprints that earlier
+  daemons wrote. `decode_safe` refuses bytes that would create unknown atoms or
+  functions. `tuple` and `binary` check decoded shapes exactly. Use JSON for new
+  persisted data.
 - [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warning and debug messages
   for the daemon's log. Never include secrets or tokens.
 - [`sdk/process_flag`](../src/albedo/harness/sdk/process_flag.gleam): Flags in
   the calling process's dictionary that last as long as that process. Use a key
   type your module owns.
-- [`sdk/zlib`](../src/albedo/harness/sdk/zlib.gleam): zlib compression and
-  inflation bounded by a caller's byte limit. A damaged stream or checksum
-  mismatch is an error.
+- [`albedo_bytes/zlib`](../packages/albedo_bytes/src/albedo_bytes/zlib.gleam):
+  zlib compression and inflation bounded by a caller's byte limit. A damaged
+  stream or checksum mismatch is an error.
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as `pin` pinned it at boot. A failed read
   names the path and the file error.
@@ -965,11 +966,11 @@ owner. Obtaining this value does not allocate a client.
 [`sdk/profiles`](../src/albedo/harness/sdk/profiles.gleam) owns provider-profile
 validation and decoding, including generic settings reads. It does not require a
 session context. Native persistence and settings locking retain their existing
-owners. [`sdk/bytes`](../src/albedo/harness/sdk/bytes.gleam),
+owners. [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam),
 [`sdk/text`](../src/albedo/harness/sdk/text.gleam), and
-[`sdk/term`](../src/albedo/harness/sdk/term.gleam) provide binary framing,
-native text conversion, and legacy term-order operations. Keep those conversions
-at foreign-data boundaries.
+[`albedo_bytes/term`](../packages/albedo_bytes/src/albedo_bytes/term.gleam)
+provide binary framing, native text conversion, and legacy term-order
+operations. Keep those conversions at foreign-data boundaries.
 
 [`sdk/opencode_gateway`](../src/albedo/harness/sdk/opencode_gateway.gleam)
 shares gateway request encoding, Responses replay reduction, and charged,

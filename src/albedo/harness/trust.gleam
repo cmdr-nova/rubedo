@@ -3,9 +3,9 @@
 //// verifier and leave it in the store OTP reads (macOS revokes during trust
 //// evaluation), so OTP keeps trusting it until it is listed here.
 
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/term_codec
+import albedo_bytes/digest
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}

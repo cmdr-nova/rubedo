@@ -7,7 +7,7 @@
 
 import albedo/harness/extension_cache
 import albedo/harness/extensions
-import albedo/harness/sdk/digest
+import albedo_bytes/digest
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}

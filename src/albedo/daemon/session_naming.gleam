@@ -1,7 +1,7 @@
 //// Who named a session, the model's own choice, and bounded title inference.
 
-import albedo/harness/sdk/ids
 import albedo/harness/sdk/session_info
+import albedo_bytes/ids
 
 import albedo/daemon/bus
 import albedo/daemon/conversation
@@ -24,7 +24,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_protect
 import gleam/dynamic/decode
@@ -110,7 +110,7 @@ pub fn suggest(
     use name <- result.try(case config.clean_name(raw) {
       None -> Error("a name needs some words")
       Some(n) ->
-        case text_scalars.length(n) > longest {
+        case scalars.length(n) > longest {
           True ->
             Error(
               "keep the name under "
@@ -221,12 +221,7 @@ pub fn maybe_start(
     Some(raw) ->
       case claim(state), string.trim(raw), state.title_job {
         Ok(True), text, None if text != "" ->
-          start_job(
-            state,
-            Some(order),
-            Some(text_scalars.take(text, 2000)),
-            on_done,
-          )
+          start_job(state, Some(order), Some(scalars.take(text, 2000)), on_done)
         _, _, _ -> state
       }
   }
@@ -438,7 +433,7 @@ fn generate(
     json.to_string(
       json.object([
         #("task", json.string("session_title")),
-        #("message", json.string(text_scalars.take(text, 8000))),
+        #("message", json.string(scalars.take(text, 8000))),
       ]),
     )
   let base = openai_api.request(info.model, [types.User(input)])
@@ -479,7 +474,7 @@ fn generate(
       "the title model returned no visible name",
     )
   })
-  |> result.map(text_scalars.take(_, longest))
+  |> result.map(scalars.take(_, longest))
 }
 
 fn context(ledger: store.Store, session: String) -> Result(String, String) {
@@ -503,7 +498,7 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
           }
           case string.trim(raw) {
             "" -> Error(Nil)
-            t -> Ok("user: " <> text_scalars.take(t, 2000))
+            t -> Ok("user: " <> scalars.take(t, 2000))
           }
         })
       use _ <- result.try(case msgs {
@@ -527,6 +522,6 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
     })
     |> list.take(4)
     |> list.reverse
-    |> list.map(fn(t) { "assistant: " <> text_scalars.take(t, 1000) })
-  text_scalars.take(string.join(list.append(messages, replies), "\n\n"), 8000)
+    |> list.map(fn(t) { "assistant: " <> scalars.take(t, 1000) })
+  scalars.take(string.join(list.append(messages, replies), "\n\n"), 8000)
 }

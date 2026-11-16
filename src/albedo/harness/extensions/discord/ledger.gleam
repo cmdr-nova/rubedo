@@ -11,7 +11,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -758,7 +758,7 @@ pub fn refuse(
         sqlight.text(bot),
         sqlight.text(user_id),
         sqlight.text(username),
-        sqlight.text(text_scalars.take(content, 200)),
+        sqlight.text(scalars.take(content, 200)),
         sqlight.int(albedo_clock.system_ms()),
       ],
     ),
@@ -815,7 +815,7 @@ pub fn note_sent(
 
 /// Snowflakes compare as integers: by length, then by digits.
 pub fn newer(candidate: String, than: String) -> Bool {
-  case text_scalars.length(candidate) - text_scalars.length(than) {
+  case scalars.length(candidate) - scalars.length(than) {
     0 -> string.compare(candidate, than) == order.Gt
     difference -> difference > 0
   }
@@ -864,7 +864,7 @@ pub fn visible(
 }
 
 fn validate_name(name: String) -> Result(Nil, Error) {
-  case string.trim(name) != "" && text_scalars.length(name) <= 64 {
+  case string.trim(name) != "" && scalars.length(name) <= 64 {
     True -> Ok(Nil)
     False -> Error(Invalid("name must be 1–64 characters"))
   }
@@ -893,7 +893,7 @@ fn validate_owner(owner: String) -> Result(Nil, Error) {
 }
 
 fn validate_snowflake(value: String, label: String) -> Result(Nil, Error) {
-  let length = text_scalars.length(value)
+  let length = scalars.length(value)
   case length >= 17 && length <= 20 && ascii(value, "0123456789") {
     True -> Ok(Nil)
     False -> Error(Invalid(label <> " must be a Discord id of 17–20 digits"))

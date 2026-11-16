@@ -3,7 +3,7 @@
 import albedo/cell_title
 import albedo/harness/kernel/tool as cell_tool
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -390,7 +390,7 @@ fn snapshot(call: Call) -> Snapshot {
 pub fn call_title(call: types.ToolCall) -> Option(String) {
   case call.name {
     name if name == cell_tool.name -> {
-      let prefix = text_scalars.take(call.arguments, 512)
+      let prefix = scalars.take(call.arguments, 512)
       let s = scan(scanner(), prefix)
       resolve_title(s)
     }
@@ -442,7 +442,7 @@ fn finish_head_line(scanner: Scanner) -> Scanner {
       let cleaned = cell_title.clean_title(line)
       let title = case cleaned {
         "" -> None
-        _ -> Some(text_scalars.take(cleaned, 160))
+        _ -> Some(scalars.take(cleaned, 160))
       }
       Scanner(
         ..scanner,
@@ -661,7 +661,7 @@ fn unicode_escape(scanner: Scanner, character: String) -> Scanner {
     _ -> ""
   }
   let digits = digits <> character
-  case text_scalars.length(digits) == 4 {
+  case scalars.length(digits) == 4 {
     False -> Scanner(..scanner, code_escape: Unicode(digits))
     True ->
       case int.base_parse(digits, 16) {

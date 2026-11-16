@@ -6,7 +6,7 @@
 //// The parser's objects are Erlang maps with string keys, so a read is one
 //// map lookup and one runtime type test. Its strings are already valid UTF-8.
 
-import albedo/harness/sdk/term
+import albedo_bytes/term
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

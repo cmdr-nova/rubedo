@@ -9,8 +9,8 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/storage
-import albedo/text_scalars
 import albedo/transfer
+import albedo_bytes/scalars
 import albedo_clock
 import gleam/bool
 import gleam/dynamic/decode
@@ -749,8 +749,8 @@ pub fn preview(text: String) -> Option(String) {
   case line {
     "" -> None
     _ ->
-      case text_scalars.length(line) > excerpt_limit {
-        True -> Some(text_scalars.take(line, excerpt_limit) <> "…")
+      case scalars.length(line) > excerpt_limit {
+        True -> Some(scalars.take(line, excerpt_limit) <> "…")
         False -> Some(line)
       }
   }
@@ -798,8 +798,8 @@ pub fn body(
   let content = case message.content {
     "" -> "(no text)"
     text ->
-      case text_scalars.length(text) > content_limit {
-        True -> text_scalars.take(text, content_limit) <> "\n[truncated]"
+      case scalars.length(text) > content_limit {
+        True -> scalars.take(text, content_limit) <> "\n[truncated]"
         False -> text
       }
   }

@@ -5,7 +5,7 @@
 home_with_catalog(Json) ->
     Home = filename:join(
         os:getenv("TMPDIR", "/tmp"),
-        "albedo-antigravity-catalog-" ++ binary_to_list('albedo@harness@sdk@ids':random_hex(16))
+        "albedo-antigravity-catalog-" ++ binary_to_list(albedo_bytes@ids:random_hex(16))
     ),
     ok = file:make_dir(Home),
     ok = file:write_file(filename:join(Home, "antigravity.json"), Json),

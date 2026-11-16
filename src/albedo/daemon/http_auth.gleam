@@ -17,7 +17,7 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/oauth_flows
 import albedo/harness/settings/composition
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -397,7 +397,7 @@ pub fn login(
         ))
         use _ <- result.try(
           case
-            text_scalars.length(supplied) > 0
+            scalars.length(supplied) > 0
             && bit_array.byte_size(bit_array.from_string(supplied)) <= 16_384
           {
             True -> Ok(Nil)

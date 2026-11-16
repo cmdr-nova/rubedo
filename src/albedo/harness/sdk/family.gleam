@@ -10,7 +10,7 @@
 import albedo/harness/sdk/session_identity.{Address, Here, Member, Stub, There} as identity
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -115,7 +115,7 @@ pub fn valid_name(name: String) -> Result(Nil, NameFailure) {
   let allowed = string.to_graphemes("abcdefghijklmnopqrstuvwxyz0123456789-_")
   case
     name != ""
-    && text_scalars.length(name) <= 32
+    && scalars.length(name) <= 32
     && list.all(string.to_graphemes(name), list.contains(allowed, _))
   {
     False -> Error(BadShape)
@@ -185,7 +185,7 @@ pub fn set_role(
 ) -> Result(Nil, String) {
   use _ <- result.try(storage.permit(db, module, "set_role"))
   let value = string.trim(value)
-  case text_scalars.length(value) <= 512 {
+  case scalars.length(value) <= 512 {
     False -> Error("role is at most 512 characters")
     True ->
       storage.write(db, "UPDATE sessions SET role=? WHERE id=?", [
@@ -230,7 +230,7 @@ pub fn set_verifier(
 ) -> Result(Nil, String) {
   use _ <- result.try(storage.permit(db, module, "set_verifier"))
   let command = string.trim(command)
-  case text_scalars.length(command) <= 4096 {
+  case scalars.length(command) <= 4096 {
     False -> Error("verifier is at most 4096 characters")
     True ->
       storage.write(db, "UPDATE session_family SET verifier=? WHERE session=?", [

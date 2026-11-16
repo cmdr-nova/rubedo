@@ -6,8 +6,8 @@
 //// its agent sends (the last two belong to the wire module). A paid model goes
 //// out with the profile's own key and none of that.
 
-import albedo/harness/sdk/digest
-import albedo/text_scalars
+import albedo_bytes/digest
+import albedo_bytes/scalars
 import gleam/string
 
 /// OpenCode's binary launches with
@@ -52,7 +52,7 @@ pub fn free(model: String) -> Bool {
 /// back and refuses one outside its first sixty-four, so this id ends in
 /// `ffe` too. The clock half is not inspected, so a hash stands in for it.
 pub fn session(seed: String) -> String {
-  let clock = digest.sha1(<<seed:utf8>>) |> digest.hex |> text_scalars.take(9)
+  let clock = digest.sha1(<<seed:utf8>>) |> digest.hex |> scalars.take(9)
   let tail = digest.sha256(<<seed:utf8, ":zen":utf8>>) |> base62(14, "")
   "ses_" <> clock <> "ffe" <> tail
 }
@@ -73,7 +73,7 @@ fn base62(bytes: BitArray, count: Int, acc: String) -> String {
       base62(
         rest,
         count - 1,
-        acc <> text_scalars.drop(alphabet, byte % 62) |> text_scalars.take(1),
+        acc <> scalars.drop(alphabet, byte % 62) |> scalars.take(1),
       )
     _, _ -> acc
   }

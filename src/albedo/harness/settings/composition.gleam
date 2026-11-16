@@ -1,9 +1,9 @@
 //// Read-only settings inputs for composition discovery and admission checks.
 //// Both reads hold the per-home settings lock.
 
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/projection
+import albedo_bytes/digest
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

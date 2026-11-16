@@ -7,7 +7,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -97,7 +97,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
         "Exa answered HTTP "
         <> int.to_string(status)
         <> ": "
-        <> text_scalars.take(string.trim(reply), 300),
+        <> scalars.take(string.trim(reply), 300),
       )
   }
 }

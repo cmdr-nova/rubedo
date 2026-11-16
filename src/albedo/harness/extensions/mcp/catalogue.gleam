@@ -4,10 +4,10 @@
 
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/param_headers
-import albedo/harness/sdk/digest
 import albedo/harness/sdk/log
-import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
+import albedo_bytes/digest
+import albedo_bytes/term_codec
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}

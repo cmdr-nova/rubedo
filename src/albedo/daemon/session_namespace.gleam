@@ -17,7 +17,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/storage
 import albedo/harness/ssh
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/bool
 import gleam/erlang/process
 import gleam/int
@@ -715,7 +715,7 @@ type Running {
 }
 
 fn short(text: String) -> String {
-  text_scalars.take(string.trim(text), 100)
+  scalars.take(string.trim(text), 100)
 }
 
 /// Built from what the port owner observes and the cells journal, never from

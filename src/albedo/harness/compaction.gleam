@@ -7,7 +7,7 @@ import albedo/harness/sdk/store
 import albedo/harness/size
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
-import albedo/text_scalars
+import albedo_bytes/scalars
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -118,7 +118,7 @@ pub fn reply_text(
     _, types.Complete | _, types.ToolCalls ->
       Ok(Summary(text, False, written_by))
     _, types.LengthLimit ->
-      case text_scalars.length(text) >= kept_cut_off_chars {
+      case scalars.length(text) >= kept_cut_off_chars {
         True -> Ok(Summary(text <> "\n\n" <> cut_off_mark, True, written_by))
         False ->
           Error(Unfinished(
@@ -554,8 +554,8 @@ fn quoted(text: String) -> String {
     |> list.map(string.trim)
     |> list.filter(fn(line) { line != "" })
     |> string.join(" ")
-  case text_scalars.length(flat) > 160 {
-    True -> "\"" <> text_scalars.take(flat, 160) <> "…\""
+  case scalars.length(flat) > 160 {
+    True -> "\"" <> scalars.take(flat, 160) <> "…\""
     False -> "\"" <> flat <> "\""
   }
 }
@@ -1153,9 +1153,9 @@ fn summary_output(text: String) -> String {
 }
 
 fn summary_bounded(text: String, limit: Int) -> String {
-  case text_scalars.length(text) > limit {
+  case scalars.length(text) > limit {
     True ->
-      text_scalars.take(text, limit)
+      scalars.take(text, limit)
       <> "\n[remainder omitted from compaction summary input]"
     False -> text
   }
