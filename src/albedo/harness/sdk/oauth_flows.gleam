@@ -14,13 +14,13 @@ import albedo/harness/sdk/http_api
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
-import albedo/harness/sdk/oauth_listener
 import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
 import albedo_file
 import albedo_json
+import albedo_oauth/listener
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -39,6 +39,14 @@ import gleam/uri
 
 /// How long a sign-in waits for the browser or a pasted code.
 const flow_timeout_ms = 300_000
+
+/// What the browser shows when a sign-in's redirect reaches the listener.
+const pages =
+  listener.Pages(
+    title: "albedo",
+    completed: "Authentication completed. You can close this window and return to albedo.",
+    failed: "Authentication failed. Return to albedo for details.",
+  )
 
 /// How long a caller waits for the owner, which may be queued behind
 /// durable writes on a slow disk.
@@ -807,8 +815,8 @@ fn run_flow(
       }
     oauth.Callback(host:, port:, path:, fixed:) -> {
       let callbacks = process.new_subject()
-      case oauth_listener.listen(port, fixed, path, callbacks) {
-        Error(reason) ->
+      case listener.listen(port:, fixed:, path:, pages:, callbacks:) {
+        Error(listener.ListenError(reason)) ->
           process.send(
             ready,
             StartFailed(
@@ -817,18 +825,18 @@ fn run_flow(
               <> " sign-in callback on 127.0.0.1:"
               <> int.to_string(port)
               <> " ("
-              <> reason
+              <> atom.to_string(reason)
               <> ")",
             ),
           )
-        Ok(listener) -> {
+        Ok(open) -> {
           let verifier = digest.base64_url(crypto.strong_random_bytes(64))
           let grant =
             oauth.Grant(
               redirect: "http://"
                 <> host
                 <> ":"
-                <> int.to_string(oauth_listener.port(listener))
+                <> int.to_string(listener.port(open))
                 <> path,
               state: ids.random_hex(16),
               verifier:,
@@ -839,7 +847,7 @@ fn run_flow(
             )
           case login.authorize(grant) {
             Error(reason) -> {
-              oauth_listener.close(listener)
+              listener.close(open)
               process.send(ready, Refused(reason))
             }
             Ok(url) -> {
@@ -847,7 +855,7 @@ fn run_flow(
               let timeout = process.new_subject()
               albedo_clock.send_after(timeout, flow_timeout_ms, TimedOut)
               let outcome = wait(grant.state, callbacks, timeout)
-              oauth_listener.close(listener)
+              listener.close(open)
               case outcome {
                 Error(reason) -> settle(Failed(reason))
                 Ok(#(code, issuer)) -> {
@@ -1030,7 +1038,7 @@ fn parse_input(text: String) -> #(String, String) {
 }
 
 fn query_pair(query: String) -> #(String, String) {
-  let fields = oauth_listener.parse_query(query)
+  let fields = listener.parse_query(query)
   #(
     dict.get(fields, "code") |> result.unwrap(""),
     dict.get(fields, "state") |> result.unwrap(""),
@@ -1044,7 +1052,7 @@ fn input_issuer(text: String) -> Option(String) {
     Ok(uri.Uri(scheme: Some(_), host: Some(_), query: Some(query), ..)) -> query
     _ -> trim_leading(text)
   }
-  oauth_listener.parse_query(query) |> dict.get("iss") |> option.from_result
+  listener.parse_query(query) |> dict.get("iss") |> option.from_result
 }
 
 fn trim_leading(text: String) -> String {

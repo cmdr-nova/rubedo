@@ -375,10 +375,11 @@
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/harness/sdk/device_flow.gleam" = [
+"packages/albedo_oauth/src/albedo_oauth/device.gleam" = [
   "github_copilot_test.py",
   "opencode_go_login_test.py",
 ]
+"packages/albedo_oauth/src/albedo_oauth/listener.gleam" = ["mcp_oauth_test.py"]
 "src/albedo/harness/sdk/*helper*" = ["hooks_test.py", "agents_python_test.py"]
 "packages/albedo_jwt/**" = ["fast_mode_test.py", "provider_protocols_test.py"]
 "src/albedo/harness/extensions/opencode_zen/**" = [

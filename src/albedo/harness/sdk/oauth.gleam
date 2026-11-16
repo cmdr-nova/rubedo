@@ -4,18 +4,21 @@
 //// `auth_accounts` owns account storage and public descriptors.
 
 import albedo/harness/sdk/accounts
-import albedo/harness/sdk/device_flow
+import albedo/harness/sdk/http
 import albedo_clock
+import albedo_oauth/device
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Selector}
+import gleam/http/request
+import gleam/http/response
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -144,17 +147,77 @@ pub fn device_start(
       )
     })
   }
-  device_flow.start(device_flow.Flow(
-    server: flow.server,
-    code_path: flow.code_path,
-    token_path: flow.token_path,
-    code_body:,
-    token_body:,
-    headers: flow.headers,
-    progress: flow.progress,
-    instructions: flow.instructions,
-    credential: flow.credential,
-  ))
+  let device =
+    device.Flow(
+      server: flow.server,
+      code_path: flow.code_path,
+      token_path: flow.token_path,
+      code_body:,
+      token_body:,
+      headers: flow.headers,
+      send: device_send,
+    )
+  use authorization <- result.try(
+    device.authorize(device) |> result.map_error(device_failure),
+  )
+  let url = authorization.verification_url
+  let complete = fn(progress) {
+    // A poll waits for its interval, unscaled, or until the sign-in hands
+    // the polling process input.
+    let wait = fn(interval) {
+      progress(flow.progress)
+      let _ =
+        process.new_selector()
+        |> select_input(fn(_) { Nil })
+        |> process.selector_receive(interval)
+      Nil
+    }
+    case device.await_token(device, authorization, wait) {
+      Ok(token) -> flow.credential(token)
+      Error(failure) -> Error(device_failure(failure))
+    }
+  }
+  Ok(#(url, flow.instructions(authorization.user_code, url), complete))
+}
+
+/// A device flow's request, sent through the SDK's HTTP client so the
+/// calling process's network route applies.
+fn device_send(
+  sent: request.Request(BitArray),
+) -> Result(response.Response(BitArray), Nil) {
+  let content_type =
+    request.get_header(sent, "content-type") |> result.unwrap("")
+  let headers =
+    list.filter(sent.headers, fn(header) { header.0 != "content-type" })
+  http.request(
+    "post",
+    uri.to_string(request.to_uri(sent)),
+    headers,
+    Some(http.Body(content_type, sent.body)),
+    http.Timeouts(30_000, 10_000),
+  )
+  |> result.map(fn(answer) {
+    response.new(answer.status) |> response.set_body(answer.body)
+  })
+  |> result.replace_error(Nil)
+}
+
+/// What a sign-in reports when its device flow stops.
+fn device_failure(failure: device.Error) -> String {
+  case failure {
+    device.Unreachable(host) -> "could not reach " <> host
+    device.Refused(device.CodeRequest, status, body) ->
+      http.failure("Device authorization", status, body)
+    device.Refused(device.TokenRequest, status, body) ->
+      http.failure("Device token exchange", status, body)
+    device.Incomplete(device.CodeRequest) ->
+      "The device authorization response was incomplete."
+    device.Incomplete(device.TokenRequest) ->
+      "The device token response was incomplete."
+    device.Expired -> "The device code expired; start the sign-in again."
+    device.Denied -> "The authorization was denied."
+    device.Failed(code) -> "The authorization failed: " <> code
+  }
 }
 
 const form_type = "application/x-www-form-urlencoded"

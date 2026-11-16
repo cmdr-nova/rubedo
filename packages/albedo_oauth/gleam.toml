@@ -1,0 +1,17 @@
+name = "albedo_oauth"
+version = "0.1.0"
+description = "OAuth client flows: the loopback listener for a browser redirect, and RFC 8628 device authorization over a send function the caller supplies"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+gleam_http = ">= 4.4.0 and < 5.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+albedo_clock = { path = "../albedo_clock" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

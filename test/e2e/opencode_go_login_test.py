@@ -2,7 +2,7 @@
 
 It speaks JSON to its console, adds an organization to the grant, and builds its
 credential from the whole token response (access, rotating refresh, org). With
-the flow in `albedo_device_flow`, this is the test that keeps that shape working
+the flow in `albedo_oauth/device`, this is the test that keeps that shape working
 for the provider that uses it.
 
 The sign-in writes the daemon's own creds, so the class is exclusive.

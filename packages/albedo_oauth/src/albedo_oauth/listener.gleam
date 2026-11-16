@@ -1,4 +1,4 @@
-//// The loopback listener for a sign-in's browser callback.
+//// The loopback listener for an OAuth sign-in's browser redirect (RFC 8252).
 ////
 //// The flow that calls `listen` owns the listening socket, and a process
 //// linked to the flow accepts connections. Each connection is served by its
@@ -12,7 +12,7 @@ import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/option.{None, Some}
@@ -29,15 +29,35 @@ pub opaque type Listener {
   Listener(socket: Socket, port: Int)
 }
 
+/// What the browser shows once its redirect arrives. Each text is written
+/// into an HTML page as it is, so it must not hold markup it does not mean.
+pub type Pages {
+  Pages(
+    /// The page title.
+    title: String,
+    /// Shown when the redirect carries a `code`.
+    completed: String,
+    /// Shown when it does not, such as when it carries an `error`.
+    failed: String,
+  )
+}
+
+/// Why the listener could not open: the error `gen_tcp` or `inet` reported,
+/// such as `eaddrinuse` or `eacces`.
+pub type ListenError {
+  ListenError(reason: Atom)
+}
+
 /// Serve `path` on 127.0.0.1, sending each callback's query to `callbacks`
-/// after its response is written. A busy port moves to an ephemeral one
-/// unless `fixed`; any other bind failure is reported.
+/// after its page is written. A busy port moves to an ephemeral one unless
+/// `fixed`; any other bind failure is reported.
 pub fn listen(
-  port: Int,
-  fixed: Bool,
-  path: String,
-  callbacks: Subject(Dict(String, String)),
-) -> Result(Listener, String) {
+  port port: Int,
+  fixed fixed: Bool,
+  path path: String,
+  pages pages: Pages,
+  callbacks callbacks: Subject(Dict(String, String)),
+) -> Result(Listener, ListenError) {
   let options = [
     Binary,
     Active(False),
@@ -54,15 +74,15 @@ pub fn listen(
       }
     listening -> listening
   }
-  use socket <- result.try(result.map_error(bound, describe))
+  use socket <- result.try(result.map_error(bound, listen_error))
   case sockname(socket) {
     Error(reason) -> {
       tcp_close(socket)
-      Error(describe(reason))
+      Error(listen_error(reason))
     }
     Ok(#(_, bound)) -> {
       // Linked, so it dies with the flow. Closing the socket ends it normally.
-      process.spawn(fn() { accept(socket, path, callbacks) })
+      process.spawn(fn() { accept(socket, path, pages, callbacks) })
       Ok(Listener(socket, bound))
     }
   }
@@ -80,11 +100,13 @@ pub fn close(listener: Listener) -> Nil {
   Nil
 }
 
-fn describe(reason: Dynamic) -> String {
-  case decode.run(reason, atom.decoder()) {
-    Ok(reason) -> atom.to_string(reason)
-    Error(_) -> string.inspect(reason)
-  }
+/// A reason that is not an atom, which these calls do not give, reads as
+/// `unknown`.
+fn listen_error(reason: Dynamic) -> ListenError {
+  ListenError(
+    decode.run(reason, atom.decoder())
+    |> result.unwrap(atom.create("unknown")),
+  )
 }
 
 /// Hand each connection to a linked process of its own until the listening
@@ -92,12 +114,14 @@ fn describe(reason: Dynamic) -> String {
 fn accept(
   socket: Socket,
   path: String,
+  pages: Pages,
   callbacks: Subject(Dict(String, String)),
 ) -> Nil {
   case tcp_accept(socket) {
     Error(_) -> Nil
     Ok(connection) -> {
-      let handler = process.spawn(fn() { respond(connection, path, callbacks) })
+      let handler =
+        process.spawn(fn() { respond(connection, path, pages, callbacks) })
       case tcp_controlling_process(connection, handler) == ok() {
         True -> Nil
         False -> {
@@ -105,7 +129,7 @@ fn accept(
           Nil
         }
       }
-      accept(socket, path, callbacks)
+      accept(socket, path, pages, callbacks)
     }
   }
 }
@@ -115,6 +139,7 @@ fn accept(
 fn respond(
   connection: Socket,
   path: String,
+  pages: Pages,
   callbacks: Subject(Dict(String, String)),
 ) -> Nil {
   let deadline = albedo_clock.monotonic_ms() + request_ms
@@ -132,9 +157,8 @@ fn respond(
           #(
             200,
             case dict.has_key(query, "code") {
-              True ->
-                "Authentication completed. You can close this window and return to albedo."
-              False -> "Authentication failed. Return to albedo for details."
+              True -> pages.completed
+              False -> pages.failed
             },
             Some(query),
           )
@@ -142,7 +166,7 @@ fn respond(
       }
     }
   }
-  tcp_send(connection, page(status, text))
+  tcp_send(connection, page(pages.title, status, text))
   tcp_close(connection)
   case query {
     Some(query) -> process.send(callbacks, query)
@@ -194,9 +218,11 @@ fn remaining(deadline: Int) -> Int {
   int.max(deadline - albedo_clock.monotonic_ms(), 0)
 }
 
-fn page(status: Int, text: String) -> String {
+fn page(title: String, status: Int, text: String) -> String {
   let body =
-    "<!doctype html><meta charset=utf-8><title>albedo</title><p>"
+    "<!doctype html><meta charset=utf-8><title>"
+    <> title
+    <> "</title><p>"
     <> text
     <> "</p>"
   let reason = case status {

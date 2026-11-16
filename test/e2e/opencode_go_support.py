@@ -2,7 +2,7 @@
 
 The same RFC 8628 flow as GitHub's but with a different shape: JSON bodies, an
 organization to select, and a rotating refresh token in the response the
-provider builds its credential from. It exists because `albedo_device_flow` is
+provider builds its credential from. It exists because `albedo_oauth/device` is
 shared, and the provider that speaks JSON is the one no other test drives.
 """
 
