@@ -152,7 +152,6 @@ albedo@harness@worktree
 albedo@shared
 albedo@startup
 albedo@transfer
-albedo@within
 albedo_bytes@digest
 albedo_bytes@term_codec
 albedo_bytes@text
@@ -164,6 +163,7 @@ albedo_process
 albedo_process@actor_call
 albedo_process@lock
 albedo_process@pinned
+albedo_process@within
 albedo_protect
 albedo_protect_ffi
 albedo_registry

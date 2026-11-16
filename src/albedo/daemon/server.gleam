@@ -49,9 +49,9 @@ import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
 import albedo/startup
-import albedo/within
 import albedo_clock
 import albedo_env
+import albedo_process/within
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -1175,7 +1175,7 @@ fn protocol_server(
     // rather than making the daemon look dead.
     use readings <- result.try(
       case
-        within.within(handshake_extras_ms, fn() {
+        within.run(handshake_extras_ms, fn() {
           quota.latest(runtime.ledger(host))
         })
       {
@@ -1185,9 +1185,7 @@ fn protocol_server(
     )
     use dismissed <- result.try(
       case
-        within.within(handshake_extras_ms, fn() {
-          dismissed_notices(config.home)
-        })
+        within.run(handshake_extras_ms, fn() { dismissed_notices(config.home) })
       {
         Ok(found) -> found
         Error(Nil) -> Ok([])

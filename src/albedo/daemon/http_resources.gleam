@@ -23,8 +23,8 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import albedo/openai_api/types
-import albedo/within
 import albedo_clock
+import albedo_process/within
 import albedo_web/etag
 import gleam/bytes_tree
 import gleam/dict
@@ -235,7 +235,7 @@ fn folder_read(
   read: fn() -> Result(a, e),
   refuse: fn(e) -> sdk_http_api.Failure,
 ) -> Result(a, sdk_http_api.Failure) {
-  case within.within(folder_read_ms, read) {
+  case within.run(folder_read_ms, read) {
     Ok(found) -> result.map_error(found, refuse)
     Error(Nil) ->
       Error(sdk_http_api.Failure(

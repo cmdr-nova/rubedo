@@ -1,11 +1,14 @@
-//// Work run on a helper process that its caller gives up on after a deadline.
+//// Work run on a helper process that its caller gives up on after a
+//// deadline. Use it for work that is not an actor call and whose time a slow
+//// disk, a hung mount or a held lock can stretch; for an actor call, use
+//// `albedo_process/actor_call`.
 
 import gleam/erlang/process
 
 /// `Ok(run())` when `run` finishes within `ms`, else `Error(Nil)`. A helper
 /// that times out is killed, which frees any lock it holds; a system call it
 /// is blocked in still returns on its own. A `run` that crashes is `Error(Nil)`.
-pub fn within(ms: Int, run: fn() -> a) -> Result(a, Nil) {
+pub fn run(ms: Int, run: fn() -> a) -> Result(a, Nil) {
   let answer = process.new_subject()
   let helper = process.spawn_unlinked(fn() { process.send(answer, run()) })
   let monitor = process.monitor(helper)
