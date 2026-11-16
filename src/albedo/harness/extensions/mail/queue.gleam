@@ -7,6 +7,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
+import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/queue
 import gleam/bool
@@ -210,7 +211,7 @@ fn descriptor(
           Some(_) -> "warning"
           None ->
             case item.delivery {
-              "next_turn" -> "muted"
+              letter.NextTurn -> "muted"
               _ -> "plain"
             }
         },
@@ -228,11 +229,11 @@ fn first_line(text: String) -> String {
   }
 }
 
-fn delivery_label(delivery: String) -> String {
+fn delivery_label(delivery: letter.Delivery) -> String {
   case delivery {
-    "steer" -> "next step"
-    "wait" -> "after the turn"
-    "alone" -> "its own turn"
+    letter.Steer -> "next step"
+    letter.AfterTurn -> "after the turn"
+    letter.Alone -> "its own turn"
     _ -> "with the next turn"
   }
 }

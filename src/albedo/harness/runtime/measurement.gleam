@@ -125,8 +125,19 @@ pub fn finished(ticket: Reference, outcome: String) -> Nil {
 }
 
 /// Queue identity keeps only references and compact reply addresses.
+pub type GenerationKind {
+  StopKernel
+  Compose
+  BootKernel
+  AttachKernel
+  UpgradeKernel
+  RecomposeDesired
+  SwapStale
+  ApplyReload
+}
+
 type Key {
-  Generation(kind: String, generation: Reference)
+  Generation(kind: GenerationKind, generation: Reference)
   Observation(reply: runtime_state.ObservationReply, retries: Int)
   Spare(ticket: Reference)
   SpareStop(ticket: Reference)
@@ -138,20 +149,20 @@ fn key(request: runtime_state.BootRequest) -> Key {
     runtime_state.StopSpare(ticket, _) -> SpareStop(ticket)
     runtime_state.Observe(reply:, retries:, ..) -> Observation(reply, retries)
     runtime_state.StopKernel(generation:, ..) ->
-      Generation("stop_kernel", generation)
-    runtime_state.Compose(generation:, ..) -> Generation("compose", generation)
+      Generation(StopKernel, generation)
+    runtime_state.Compose(generation:, ..) -> Generation(Compose, generation)
     runtime_state.BootKernel(generation:, ..) ->
-      Generation("boot_kernel", generation)
+      Generation(BootKernel, generation)
     runtime_state.AttachKernel(generation:, ..) ->
-      Generation("attach_kernel", generation)
+      Generation(AttachKernel, generation)
     runtime_state.UpgradeKernel(generation:, ..) ->
-      Generation("upgrade_kernel", generation)
+      Generation(UpgradeKernel, generation)
     runtime_state.RecomposeDesired(generation:, ..) ->
-      Generation("recompose_desired", generation)
+      Generation(RecomposeDesired, generation)
     runtime_state.SwapStale(generation:, ..) ->
-      Generation("swap_stale", generation)
+      Generation(SwapStale, generation)
     runtime_state.ApplyReload(generation:, ..) ->
-      Generation("apply_reload", generation)
+      Generation(ApplyReload, generation)
   }
 }
 

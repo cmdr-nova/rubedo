@@ -2,6 +2,7 @@
 //// extensions that present or manage it (`command.QueueRead`).
 
 import albedo/harness/sdk/http_api
+import albedo/harness/sdk/letter
 import gleam/json
 import gleam/option.{type Option}
 
@@ -19,7 +20,7 @@ pub type Item {
     /// The sending session, for a letter from an agent.
     sender: Option(String),
     /// `steer`, `wait`, `alone` or `next_turn` (`turn.delivery_name`).
-    delivery: String,
+    delivery: letter.Delivery,
     /// What people see of it, cut to a bounded preview.
     text: String,
     text_truncated: Bool,
@@ -58,7 +59,7 @@ pub fn item_json(item: Item) -> json.Json {
     #("source", json.string(item.source)),
     #("from", json.string(item.from)),
     #("sender_session_id", json.nullable(item.sender, json.string)),
-    #("delivery", json.string(item.delivery)),
+    #("delivery", json.string(letter.delivery_name(item.delivery))),
     #("text", json.string(item.text)),
     #("text_truncated", json.bool(item.text_truncated)),
     #("editable", json.bool(item.editable)),

@@ -233,7 +233,7 @@ fn item(row: mail.Waiting) -> queue.Item {
     source: turn.source_name(submission.source),
     from: row.letter.sender_name,
     sender: row.letter.sender,
-    delivery: mail_value.delivery_name(row.delivery),
+    delivery: row.delivery,
     text: text,
     text_truncated: text != submission.display,
     editable: row.letter.kind == mail_value.Input(mail_value.Typed)
