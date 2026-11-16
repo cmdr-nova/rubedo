@@ -308,7 +308,13 @@ fn messages_json(
   auth: Auth,
   request: types.Request,
 ) -> Result(List(Json), types.Error) {
-  let files = files.snapshot(home, owner(auth))
+  messages_with(files.snapshot(home, owner(auth)), request)
+}
+
+fn messages_with(
+  files: files.Snapshot,
+  request: types.Request,
+) -> Result(List(Json), types.Error) {
   use history <- result.map(
     list.try_fold(
       mark_last(request.input, fn(input, last) {
@@ -418,7 +424,9 @@ pub fn count_endpoint(
 /// The request as the count endpoint takes it: the model, the messages in
 /// Claude's identity encoding, and the system, tools and tool choice. It has
 /// no output limit, streaming, speed, metadata or context management, which
-/// that endpoint refuses.
+/// that endpoint refuses. The endpoint takes no uploaded file either, so a
+/// request whose images go by file reference is not counted: `Unsupported`,
+/// before any call.
 pub fn count_body(
   home: String,
   auth: Auth,
@@ -428,7 +436,16 @@ pub fn count_body(
     request.model == "",
     Error(types.InvalidRequest("invalid Claude model")),
   )
-  use messages <- result.map(messages_json(home, auth, request))
+  let files = files.snapshot(home, owner(auth))
+  use <- bool.guard(
+    list.any(request_images(request.input), fn(image) {
+      result.is_ok(files.source(files, types.image_data(image)))
+    }),
+    Error(types.Unsupported(
+      "Anthropic's count endpoint takes no uploaded files",
+    )),
+  )
+  use messages <- result.map(messages_with(files, request))
   json.object(
     list.flatten([
       [
@@ -680,6 +697,16 @@ fn tool_block(tool: types.Tool, last: Bool) -> Json {
       False -> []
     }
   ])
+}
+
+/// The images `inputs` carry, which `image_block` encodes.
+fn request_images(inputs: List(types.Input)) -> List(types.Image) {
+  list.flat_map(inputs, fn(input) {
+    case input {
+      types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+      _ -> []
+    }
+  })
 }
 
 fn image_block(files: files.Snapshot, image: types.Image, cache: Bool) -> Json {

@@ -3,6 +3,8 @@
 
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/wire
+import albedo/harness/sdk/digest
+import albedo/harness/sdk/file
 import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/types
@@ -105,6 +107,41 @@ pub fn count_body_is_the_prompt_in_claudes_encoding_without_generation_test() ->
   assert !string.contains(text, "metadata")
   assert !string.contains(text, "context_management")
   assert !string.contains(text, "\"speed\"")
+}
+
+@external(erlang, "albedo_sdk_c_test_support", "home")
+fn with_home(run: fn(String) -> Nil) -> Nil
+
+/// Anthropic's count endpoint refuses uploaded files, so a request with an
+/// image the account has uploaded is not counted at all; the same image not
+/// yet uploaded goes inline and is.
+pub fn a_request_with_an_uploaded_image_is_not_counted_test() -> Nil {
+  with_home(fn(home) {
+    let payload = "iVBORw0KGgo="
+    let assert Ok(image) = types.image("image/png", payload, 2, 2, 8)
+    let looked =
+      types.Request(..request("claude-opus-5-5"), input: [
+        types.UserImage("look", [image]),
+      ])
+    let assert Ok(_) = wire.count_body(home, subscription, looked)
+    let uploaded =
+      json.object([
+        #(
+          wire.owner(subscription),
+          json.object([
+            #(
+              digest.sha256(<<payload:utf8>>) |> digest.hex,
+              json.object([#("id", json.string("file_1"))]),
+            ),
+          ]),
+        ),
+      ])
+    let assert Ok(Nil) =
+      file.home_write(home, "claude-files.json", json.to_string(uploaded))
+    let assert Error(types.Unsupported(_)) =
+      wire.count_body(home, subscription, looked)
+    Nil
+  })
 }
 
 pub fn count_endpoint_carries_the_credential_and_identity_test() -> Nil {
