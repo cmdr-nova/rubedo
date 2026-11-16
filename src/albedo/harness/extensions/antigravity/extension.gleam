@@ -275,11 +275,8 @@ fn upstream(
         // keep the cached prefix. Should Google ever refuse those, the
         // request goes once more with them sent portably.
         case send(wire.AcrossEfforts) {
-          Error(types.HttpError(400, body)) as refused ->
-            case
-              wire.signature_refusal(body)
-              && wire.crosses_efforts(context, request)
-            {
+          Error(types.Refused(types.ReplayRejected, ..)) as refused ->
+            case wire.crosses_efforts(context, request) {
               True -> send(wire.ExactVariant)
               False -> refused
             }
@@ -333,17 +330,20 @@ fn profile_pool(
   rotation.Pool(
     current: fn() { connect(home, session, profile, meter) },
     mark: fn(access, error) {
-      use body <- option.then(rotation.raw_body(error))
-      case limited(home, profile, access, body, meter) {
-        Ok(limit) ->
-          Some(rotation.Marked(
-            case limit.lasting {
-              True -> rotation.Lasting
-              False -> rotation.Brief
-            },
-            room: limit.next != "",
-          ))
-        Error(_) -> None
+      case error {
+        types.Refused(types.RateLimited(limit), ..) ->
+          case limited(home, profile, access, limit, meter) {
+            Ok(limit) ->
+              Some(rotation.Marked(
+                case limit.lasting {
+                  True -> rotation.Lasting
+                  False -> rotation.Brief
+                },
+                room: limit.next != "",
+              ))
+            Error(_) -> None
+          }
+        _ -> None
       }
     },
     same: fn(a, b) { a.access.token == b.access.token },
@@ -358,10 +358,10 @@ fn limited(
   home: String,
   profile: String,
   access: Connection,
-  body: String,
+  limit: types.RateLimit,
   fallback_meter: Option(String),
 ) -> Result(Limited, Nil) {
-  accounts.mark(home, profile, access.account, body, fallback_meter)
+  accounts.mark(home, profile, access.account, limit, fallback_meter)
   |> result.replace_error(Nil)
 }
 
@@ -386,7 +386,7 @@ fn explain_fallback(
     email -> email
   }
   case error {
-    types.HttpError(401, _) -> {
+    types.Refused(types.CredentialRejected, ..) -> {
       accounts.expire(access.account)
       Some(
         "Antigravity rejected the sign-in for "
@@ -394,26 +394,34 @@ fn explain_fallback(
         <> "; send your message again to refresh it, or run /login",
       )
     }
-    types.HttpError(429, body) ->
-      case limited(home, profile, access, body, fallback_meter) {
+    types.Refused(types.RateLimited(limit), _, detail) ->
+      case limited(home, profile, access, limit, fallback_meter) {
         Ok(limit) -> Some(limit_message(account, limit))
-        Error(_) ->
-          Some(
-            "Cloud Code Assist API error (429): "
-            <> rotation.error_message(body),
-          )
+        Error(_) -> Some("Cloud Code Assist API error (429): " <> detail)
       }
-    types.HttpError(403, body) ->
-      case errors.suspension(body) {
-        Ok(suspension) ->
-          Some(suspended(
-            account,
-            suspension,
-            accounts.suspend(home, profile, access.account, suspension),
-          ))
-        Error(_) -> Some(http_error(account, 403, body))
-      }
-    types.HttpError(status, body) -> Some(http_error(account, status, body))
+    types.Refused(types.AccountBlocked(types.Suspended(message, appeal)), ..) -> {
+      let suspension = errors.Suspension(message, appeal)
+      Some(suspended(
+        account,
+        suspension,
+        accounts.suspend(home, profile, access.account, suspension),
+      ))
+    }
+    types.Refused(types.AccountBlocked(types.NeedsVerification(url)), ..) ->
+      Some(
+        "Google requires account verification for "
+        <> account
+        <> ". Visit "
+        <> url
+        <> ", then send your message again",
+      )
+    types.Refused(_, Some(status), detail) ->
+      Some(
+        "Cloud Code Assist API error ("
+        <> int.to_string(status)
+        <> "): "
+        <> detail,
+      )
     _ -> None
   }
 }
@@ -450,22 +458,6 @@ fn suspended(
   <> after
   <> said
   <> appeal
-}
-
-fn http_error(account: String, status: Int, body: String) -> String {
-  case errors.verification_url(body) {
-    Ok(url) if url != "" ->
-      "Google requires account verification for "
-      <> account
-      <> ". Visit "
-      <> url
-      <> ", then send your message again"
-    _ ->
-      "Cloud Code Assist API error ("
-      <> int.to_string(status)
-      <> "): "
-      <> rotation.error_message(body)
-  }
 }
 
 /// By the time this explains a limit, the rotation has already tried every

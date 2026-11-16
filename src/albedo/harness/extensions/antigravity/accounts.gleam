@@ -2,6 +2,7 @@
 //// limit cannot be attributed to a replacement credential with the same email.
 
 import albedo/clock
+import albedo/gemini_api/refusal as gemini_refusal
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity as client
@@ -13,6 +14,7 @@ import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/text as sdk_text
 import albedo/harness/sdk/usage_feed
+import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -438,17 +440,25 @@ pub fn suspend(
   |> result.unwrap("")
 }
 
+/// Records `limit` against `account`, counted on the meter its body named or
+/// else `fallback`'s. A limit Google did not attribute to the account (a model
+/// out of capacity for everyone) records nothing.
 pub fn mark(
   home: String,
   profile: String,
   account: credentials.Stored(Account),
-  body: String,
+  limit: types.RateLimit,
   fallback: Option(String),
 ) -> Result(Limited, String) {
-  use limit <- result.try(
-    parse_limit(body, fallback, clock.system_ms())
-    |> result.replace_error("not_a_limit"),
-  )
+  use limit <- result.try(case limit {
+    types.RateLimit(Some(kind), Some(until), scope) ->
+      Ok(Limit(
+        until,
+        kind == types.Lasting,
+        option.or(scope, meter_of(fallback)),
+      ))
+    _ -> Error("not_a_limit")
+  })
   use _ <- result.try(credentials.mark(account, limit.until, limit.meter))
   let now = clock.system_ms()
   let values = all(home) |> result.unwrap([]) |> usable
@@ -565,6 +575,56 @@ type LimitInput {
 type DurationNumber {
   Whole(Int)
   Fraction(Float)
+}
+
+/// A Cloud Code Assist failure as one typed refusal: the account limits,
+/// suspensions and verification requests Google's details name, a 400 that
+/// refuses replayed thought signatures, and Google's codes otherwise.
+pub fn refusal(status: Int, body: String) -> types.Error {
+  case gemini_refusal.http(status, body) {
+    types.Refused(reason, at, detail) ->
+      types.Refused(refined(status, body, reason), at, detail)
+    other -> other
+  }
+}
+
+fn refined(status: Int, body: String, reason: types.Refusal) -> types.Refusal {
+  case status, reason {
+    401, _ -> reason
+    400, _ ->
+      case string.contains(string.lowercase(body), "signature") {
+        True -> types.ReplayRejected
+        False -> blocked(body, reason)
+      }
+    429, _ ->
+      case parse_limit(body, None, clock.system_ms()) {
+        Ok(Limit(until, lasting, meter)) ->
+          types.RateLimited(types.RateLimit(
+            Some(case lasting {
+              True -> types.Lasting
+              False -> types.Brief
+            }),
+            Some(until),
+            meter,
+          ))
+        Error(Nil) -> types.RateLimited(types.RateLimit(None, None, None))
+      }
+    403, _ ->
+      case errors.suspension(body) {
+        Ok(errors.Suspension(message, appeal)) ->
+          types.AccountBlocked(types.Suspended(message, appeal))
+        Error(Nil) -> blocked(body, reason)
+      }
+    _, _ -> blocked(body, reason)
+  }
+}
+
+/// A verification request names its link in the details of any status.
+fn blocked(body: String, otherwise: types.Refusal) -> types.Refusal {
+  case errors.verification_url(body) {
+    Ok(url) if url != "" -> types.AccountBlocked(types.NeedsVerification(url))
+    _ -> otherwise
+  }
 }
 
 /// Interprets Google's account-limit response without changing stored marks.

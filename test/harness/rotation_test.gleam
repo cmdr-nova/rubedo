@@ -72,6 +72,12 @@ fn limited_stream(
   }
 }
 
+/// A rotation that ended on a 429 limit, whatever reset time it carried.
+fn should_be_limited(outcome: Result(a, types.Error)) -> Nil {
+  let assert Error(types.Refused(types.RateLimited(_), Some(429), _)) = outcome
+  Nil
+}
+
 fn drain(tried: process.Subject(String), found: List(String)) -> List(String) {
   case process.receive(tried, 0) {
     Ok(token) -> drain(tried, [token, ..found])
@@ -98,7 +104,7 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
       same: fn(a, b) { a == b },
       stream: limited_stream(
         ["a1", "a2"],
-        types.HttpError(429, capacity),
+        antigravity_accounts.refusal(429, capacity),
         tried,
         fn(account) { account },
       ),
@@ -120,7 +126,7 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
       options: types.Options(..types.defaults, patient: False),
     )
   upstream.stream(ping, fn(_) { types.Continue })
-  |> should.equal(Error(types.HttpError(429, capacity)))
+  |> should_be_limited
   drain(tried, []) |> should.equal(["a2"])
 }
 
@@ -148,7 +154,12 @@ pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
     antigravity.pool(
       home,
       "quota-session",
-      limited_stream(["a1", "a2"], types.HttpError(429, quota), tried, token),
+      limited_stream(
+        ["a1", "a2"],
+        antigravity_accounts.refusal(429, quota),
+        tried,
+        token,
+      ),
     )
   let assert Ok(first) = pool.current()
   rotation.stream(
@@ -164,7 +175,7 @@ pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
     ),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(429, quota)))
+  |> should_be_limited
   list.length(drain(tried, [])) |> should.equal(2)
 
   // Both accounts show their limit in /login, and the failure says so.
@@ -174,7 +185,12 @@ pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
   string.contains(two.detail, "limited until") |> should.be_true
   let assert Ok(last) = pool.current()
   let assert Some(message) =
-    antigravity.explain(home, "", last, types.HttpError(429, quota))
+    antigravity.explain(
+      home,
+      "",
+      last,
+      antigravity_accounts.refusal(429, quota),
+    )
   string.contains(message, "quota exhausted") |> should.be_true
   string.contains(message, "no other Google account") |> should.be_true
   cleanup(root)
@@ -193,7 +209,12 @@ pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() 
       antigravity.Access("a1", "p1", "one@example.com"),
     )
   let assert Some(message) =
-    antigravity.explain(home, "pinned", one, types.HttpError(429, gemini_quota))
+    antigravity.explain(
+      home,
+      "pinned",
+      one,
+      antigravity_accounts.refusal(429, gemini_quota),
+    )
   string.contains(message, "pinned to one@example.com") |> should.be_true
   string.contains(message, "two@example.com") |> should.be_false
   string.contains(message, "next turn will use") |> should.be_false
@@ -210,7 +231,12 @@ pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() 
       antigravity.Access("a1", "p1", "one@example.com"),
     )
   let assert Some(open) =
-    antigravity.explain(free_home, "", one, types.HttpError(429, gemini_quota))
+    antigravity.explain(
+      free_home,
+      "",
+      one,
+      antigravity_accounts.refusal(429, gemini_quota),
+    )
   string.contains(open, "pinned to") |> should.be_false
   string.contains(open, "next turn will use two@example.com") |> should.be_true
   cleanup(free_root)
@@ -227,7 +253,12 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       home,
       "claude-session",
       "claude-sonnet-4-6",
-      limited_stream(["a1"], types.HttpError(429, claude_quota), tried, token),
+      limited_stream(
+        ["a1"],
+        antigravity_accounts.refusal(429, claude_quota),
+        tried,
+        token,
+      ),
     )
   let assert Ok(first) = claude_pool.current()
   first.access.token |> should.equal("a1")
@@ -272,7 +303,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       "claude-sonnet-4-6",
       limited_stream(
         ["a1", "a2"],
-        types.HttpError(429, claude_quota),
+        antigravity_accounts.refusal(429, claude_quota),
         both_tried,
         token,
       ),
@@ -291,10 +322,15 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
     ),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(429, claude_quota)))
+  |> should_be_limited
   let assert Ok(last) = both_claude_pool.current()
   let assert Some(claude_msg) =
-    antigravity.explain(home, "", last, types.HttpError(429, claude_quota))
+    antigravity.explain(
+      home,
+      "",
+      last,
+      antigravity_accounts.refusal(429, claude_quota),
+    )
   string.contains(claude_msg, "Antigravity Claude quota exhausted")
   |> should.be_true
   string.contains(claude_msg, "its claude meter") |> should.be_true
@@ -312,10 +348,15 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       home,
       "",
       claude_next,
-      types.HttpError(429, gemini_quota),
+      antigravity_accounts.refusal(429, gemini_quota),
     )
   let assert Some(gemini_msg) =
-    antigravity.explain(home, "", first, types.HttpError(429, gemini_quota))
+    antigravity.explain(
+      home,
+      "",
+      first,
+      antigravity_accounts.refusal(429, gemini_quota),
+    )
   string.contains(
     gemini_msg,
     "Antigravity Gemini quota exhausted for one@example.com",
@@ -341,7 +382,12 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
     antigravity.pool(
       home,
       "handoff-session",
-      limited_stream(["a1", "a2"], types.HttpError(429, quota), tried, token),
+      limited_stream(
+        ["a1", "a2"],
+        antigravity_accounts.refusal(429, quota),
+        tried,
+        token,
+      ),
     )
   let assert Ok(first) = pool.current()
   let pool =
@@ -349,7 +395,7 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
       ..pool,
       stream: limited_stream(
         [first.access.token],
-        types.HttpError(429, quota),
+        antigravity_accounts.refusal(429, quota),
         tried,
         fn(connection: antigravity.Connection) { connection.access.token },
       ),
@@ -381,7 +427,12 @@ pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
     antigravity.pool(
       home,
       "capacity-session",
-      limited_stream(["a1", "a2"], types.HttpError(429, capacity), tried, token),
+      limited_stream(
+        ["a1", "a2"],
+        antigravity_accounts.refusal(429, capacity),
+        tried,
+        token,
+      ),
     )
   let assert Ok(first) = pool.current()
   rotation.stream(
@@ -397,7 +448,7 @@ pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
     ),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(429, capacity)))
+  |> should_be_limited
   // Capacity is the model's, not the account's: the same account each time.
   drain(tried, []) |> list.unique |> should.equal([first.access.token])
   drain(paused, []) |> should.equal(["4000", "8000", "15000", "30000"])
@@ -831,7 +882,7 @@ pub fn antigravity_suspended_account_is_never_selected_again_test() -> Nil {
       home,
       "",
       connection(one, "a1", "one@example.com"),
-      types.HttpError(403, suspension),
+      antigravity_accounts.refusal(403, suspension),
     )
   message
   |> should.equal(
@@ -856,7 +907,7 @@ pub fn antigravity_suspended_account_is_never_selected_again_test() -> Nil {
       home,
       "",
       connection(chosen, "a2", "two@example.com"),
-      types.HttpError(429, quota),
+      antigravity_accounts.refusal(429, quota),
     )
   string.contains(limit, "one@example.com") |> should.be_false
 
@@ -866,7 +917,7 @@ pub fn antigravity_suspended_account_is_never_selected_again_test() -> Nil {
       home,
       "",
       connection(two, "a2", "two@example.com"),
-      types.HttpError(403, suspension),
+      antigravity_accounts.refusal(403, suspension),
     )
   string.contains(last, "albedo will not use it until you sign in again")
   |> should.be_true

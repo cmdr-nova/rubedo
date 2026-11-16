@@ -1,5 +1,6 @@
 //// Albedo requests as Cloud Code Assist `streamGenerateContent` envelopes.
 
+import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity
@@ -20,7 +21,6 @@ import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 const path = "/v1internal:streamGenerateContent?alt=sse"
 
@@ -106,11 +106,6 @@ pub fn last_variant(model: Model, request: Request) -> Option(String) {
     }
   })
   |> option.from_result
-}
-
-/// Whether a 400 body is Gemini refusing a thought signature.
-pub fn signature_refusal(body: String) -> Bool {
-  string.contains(string.lowercase(body), "signature")
 }
 
 /// `encode`, with `hosted` tools, such as Google Search grounding, after the
@@ -227,7 +222,7 @@ pub fn encode_with(
     first_event_timeout_ms: Some(300_000),
     max_event_bytes: 8 * 1024 * 1024,
     require_event_stream: True,
-    refusal: types.HttpError,
+    refusal: accounts.refusal,
   ))
 }
 
