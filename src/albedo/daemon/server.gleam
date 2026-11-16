@@ -33,6 +33,7 @@ import albedo/daemon/moves
 import albedo/daemon/quota
 import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
+import albedo/daemon/request_guard
 import albedo/daemon/session_control
 import albedo/daemon/session_provider
 import albedo/daemon/settings
@@ -326,7 +327,11 @@ fn route(
   boundary: HttpBoundary,
   req: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case http_request(fn() { handle_request(config, registry, boundary, req) }) {
+  case
+    request_guard.http_request(fn() {
+      handle_request(config, registry, boundary, req)
+    })
+  {
     Ok(response) -> http_coding.encode(req, response)
     Error(why) -> {
       io.println_error(
@@ -346,11 +351,6 @@ fn route(
     }
   }
 }
-
-@external(erlang, "albedo_daemon", "http_request")
-fn http_request(
-  handle: fn() -> response.Response(mist.ResponseData),
-) -> Result(response.Response(mist.ResponseData), String)
 
 fn handle_request(
   config: Config,

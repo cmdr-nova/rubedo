@@ -46,6 +46,8 @@ pub const edges = [
   ),
   // SQLite error text: sqlight gives a missing table no code of its own.
   #("src/albedo/harness/sdk/store.gleam", "SQLite error messages"),
+  // gleam_erlang reports a failed process.call only as panic text.
+  #("src/albedo/daemon/request_guard.gleam", "gleam_erlang call panics"),
 ]
 
 pub fn rule(index: Index) -> rule.Rule {

@@ -95,7 +95,6 @@ albedo@harness@account_migration
 albedo_code
 albedo@daemon@boot_code
 albedo@harness@sdk@credential_store
-albedo_daemon
 albedo@daemon@build_identity
 albedo@daemon@host_memory
 albedo@daemon@lifecycle
@@ -319,3 +318,4 @@ yamerl_node_seq
 yamerl_node_str
 yamerl_sup
 zlib
+albedo@daemon@request_guard

@@ -13,7 +13,7 @@ closed_actor_calls_are_unavailable_test() ->
             },
             ?assertMatch(
                 {error, Message},
-                albedo_daemon:http_request(fun() ->
+                'albedo@daemon@request_guard':http_request(fun() ->
                     erlang:error(Reason)
                 end)
             )
@@ -49,7 +49,7 @@ unrelated_errors_keep_their_reason_test() ->
             ?assertException(
                 error,
                 Reason,
-                albedo_daemon:http_request(fun() ->
+                'albedo@daemon@request_guard':http_request(fun() ->
                     erlang:error(Reason)
                 end)
             )
@@ -59,10 +59,10 @@ unrelated_errors_keep_their_reason_test() ->
     ?assertException(
         throw,
         application_bug,
-        albedo_daemon:http_request(fun() ->
+        'albedo@daemon@request_guard':http_request(fun() ->
             throw(application_bug)
         end)
     ).
 
 ordinary_responses_pass_through_test() ->
-    ?assertEqual({ok, response}, albedo_daemon:http_request(fun() -> response end)).
+    ?assertEqual({ok, response}, 'albedo@daemon@request_guard':http_request(fun() -> response end)).
