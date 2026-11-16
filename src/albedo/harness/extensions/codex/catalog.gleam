@@ -5,6 +5,7 @@
 
 import albedo/harness/sdk/file
 import albedo_clock
+import albedo_process/once
 import gleam/bit_array
 import gleam/crypto
 
@@ -12,7 +13,6 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/once
 import albedo/openai_api/types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

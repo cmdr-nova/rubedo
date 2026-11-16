@@ -1,7 +1,9 @@
 //// Admission and cancellation races need controlled worker lifetimes that
 //// provider scenarios cannot expose. The returned PID must own the job.
 
-import albedo/harness/sdk/once
+import albedo_process/once
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
 
@@ -30,7 +32,7 @@ fn await_down(pid: Pid) -> Nil {
 }
 
 pub fn concurrent_calls_run_one_job_body_test() -> Nil {
-  let jobs = once.new("sdk_once_test/concurrent")
+  let jobs = once.new("once_test/concurrent")
   let events = process.new_subject()
   let results = process.new_subject()
   list.repeat(Nil, 20)
@@ -53,7 +55,7 @@ pub fn concurrent_calls_run_one_job_body_test() -> Nil {
 }
 
 pub fn a_call_after_the_job_finishes_runs_again_test() -> Nil {
-  let jobs = once.new("sdk_once_test/again")
+  let jobs = once.new("once_test/again")
   let events = process.new_subject()
   let assert Ok(first) = once.start(jobs, "key", held_job(events))
   let assert Ok(Started(release)) = process.receive(events, 5000)
@@ -67,7 +69,7 @@ pub fn a_call_after_the_job_finishes_runs_again_test() -> Nil {
 }
 
 pub fn a_crashed_job_releases_the_claim_test() -> Nil {
-  let jobs = once.new("sdk_once_test/crash")
+  let jobs = once.new("once_test/crash")
   let assert Ok(holder) = once.start(jobs, "key", fn() { panic as "job crash" })
   await_down(holder)
   let ran = process.new_subject()
@@ -78,9 +80,9 @@ pub fn a_crashed_job_releases_the_claim_test() -> Nil {
 pub fn equal_keys_in_different_namespaces_do_not_block_test() -> Nil {
   let events = process.new_subject()
   let assert Ok(first) =
-    once.start(once.new("sdk_once_test/a"), "key", held_job(events))
+    once.start(once.new("once_test/a"), "key", held_job(events))
   let assert Ok(second) =
-    once.start(once.new("sdk_once_test/b"), "key", held_job(events))
+    once.start(once.new("once_test/b"), "key", held_job(events))
   let assert Ok(Started(one)) = process.receive(events, 5000)
   let assert Ok(Started(two)) = process.receive(events, 5000)
   process.send(one, Nil)
@@ -90,7 +92,7 @@ pub fn equal_keys_in_different_namespaces_do_not_block_test() -> Nil {
 }
 
 pub fn killing_returned_process_stops_body_before_replacement_test() -> Nil {
-  let jobs = once.new("sdk_once_test/cancel")
+  let jobs = once.new("once_test/cancel")
   let workers = process.new_subject()
   let assert Ok(holder) =
     once.start(jobs, "key", fn() {
@@ -104,3 +106,45 @@ pub fn killing_returned_process_stops_body_before_replacement_test() -> Nil {
   let assert Ok(next) = once.start(jobs, "key", fn() { Nil })
   await_down(next)
 }
+
+pub fn a_claim_outlives_the_caller_that_created_the_table_test() -> Nil {
+  // Start without a table, as on a fresh VM, so this caller creates it.
+  case table_owner() {
+    Ok(owner) -> {
+      process.kill(owner)
+      await_down(owner)
+    }
+    Error(Nil) -> Nil
+  }
+  let jobs = once.new("once_test/lifetime")
+  let events = process.new_subject()
+  let holders = process.new_subject()
+  let caller =
+    process.spawn_unlinked(fn() {
+      process.send(holders, once.start(jobs, "key", held_job(events)))
+    })
+  let assert Ok(Ok(holder)) = process.receive(holders, 5000)
+  await_down(caller)
+  let assert Ok(owner) = table_owner()
+  assert owner != caller
+  assert process.is_alive(owner)
+  assert once.start(jobs, "key", held_job(events)) == Error(Nil)
+  let assert Ok(Started(release)) = process.receive(events, 5000)
+  process.send(release, Nil)
+  await_down(holder)
+}
+
+/// The process that owns the claim table, when there is one.
+fn table_owner() -> Result(Pid, Nil) {
+  let owner = ets_info(atom.create("albedo_process_once"), atom.create("owner"))
+  case owner == atom.to_dynamic(atom.create("undefined")) {
+    True -> Error(Nil)
+    False -> Ok(coerce(owner))
+  }
+}
+
+@external(erlang, "ets", "info")
+fn ets_info(table: atom.Atom, item: atom.Atom) -> Dynamic
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: Dynamic) -> Pid

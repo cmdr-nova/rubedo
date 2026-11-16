@@ -12,7 +12,7 @@
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/once
+import albedo_process/once
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

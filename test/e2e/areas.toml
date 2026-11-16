@@ -305,7 +305,9 @@
   "github_copilot_test.py",
   "bedrock_effort_catalog_test.py",
 ]
-"src/albedo/harness/sdk/once.gleam" = ["model_catalogs_test.py"]
+"packages/albedo_process/src/albedo_process/once.gleam" = [
+  "model_catalogs_test.py",
+]
 "packages/albedo_process/src/albedo_process/parallel.gleam" = [
   "compaction_progress_test.py",
   "persistent_agent_test.py",

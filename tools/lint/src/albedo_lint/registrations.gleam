@@ -53,6 +53,8 @@ const memo = "packages/albedo_process/src/albedo_process/memo.gleam"
 
 const lock = "packages/albedo_process/src/albedo_process/lock.gleam"
 
+const once = "packages/albedo_process/src/albedo_process/once.gleam"
+
 const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
@@ -86,27 +88,6 @@ pub const reviewed = [
     "names of the files startup migrated, read back by clients",
   ),
   Allowed(
-    sdk
-    <> "once.gleam",
-    "albedo_registry:claim",
-    SingleFlight,
-    "sdk/once claims a key for one worker",
-  ),
-  Allowed(
-    sdk
-    <> "once.gleam",
-    "albedo_registry:lookup",
-    SingleFlight,
-    "sdk/once checks whether the claiming worker is alive",
-  ),
-  Allowed(
-    sdk
-    <> "once.gleam",
-    "albedo_registry:release",
-    SingleFlight,
-    "sdk/once retires a finished worker's claim",
-  ),
-  Allowed(
     memo,
     "gleam/otp/actor.named",
     Cache,
@@ -135,6 +116,12 @@ pub const reviewed = [
     "erlang:whereis",
     Lock,
     "a caller finds the lock owner, or starts it when there is none",
+  ),
+  Allowed(
+    once,
+    "ets:new",
+    SingleFlight,
+    "the claim table albedo_process_once, which holds the process running each claimed key",
   ),
   Allowed(
     http_pool,
