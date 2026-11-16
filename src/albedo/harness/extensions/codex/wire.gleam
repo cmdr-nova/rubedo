@@ -4,8 +4,8 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
+import albedo/openai_api/request_body
 import albedo/openai_api/stream
-import albedo/openai_api/transport
 import albedo/openai_api/types
 import albedo_bytes/ids
 import albedo_clock
@@ -81,7 +81,7 @@ pub fn stream(
       string.remove_suffix(connection.base_url, "/") <> "/codex/responses",
       headers(client, request.model, request.options.service_tier),
       // The Codex CLI sends this endpoint zstd bodies by default.
-      transport.zstd(body),
+      request_body.zstd(body),
       connection.timeout_ms,
       None,
       connection.max_event_bytes,

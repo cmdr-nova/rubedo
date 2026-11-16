@@ -7,6 +7,7 @@
 import albedo/harness/extensions/mcp/http as mcp_http
 import albedo/openai_api
 import albedo/openai_api/refusal
+import albedo/openai_api/request_body
 import albedo/openai_api/route
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
@@ -83,17 +84,14 @@ fn unzstd(bytes: BitArray) -> BitArray
 @external(erlang, "albedo_openai_transport_test_server", "gunzip")
 fn gunzip(bytes: BitArray) -> BitArray
 
-@external(erlang, "albedo_openai_transport_test_server", "image_body")
-fn image_body() -> string_tree.StringTree
-
-// A stored image placeholder, `{albedo_image, Size, Read}`, which the
-// transport reads only while sending.
-type BodyPart {
-  AlbedoImage(size: Int, read: fn() -> Result(BitArray, Nil))
+/// A body with a deferred part the transport reads only while sending.
+fn deferred_body() -> string_tree.StringTree {
+  string_tree.concat([
+    string_tree.from_string("{\"image\":\""),
+    request_body.deferred(3, fn() { Ok(<<"abc">>) }),
+    string_tree.from_string("\"}"),
+  ])
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b
 
 pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
   let invalid = [
@@ -176,8 +174,8 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
 
 pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test() -> Nil {
   use #(compressed, encoding, decompress) <- list.each([
-    #(transport.zstd, "zstd", unzstd),
-    #(transport.gzip, "gzip", gunzip),
+    #(request_body.zstd, "zstd", unzstd),
+    #(request_body.gzip, "gzip", gunzip),
   ])
   let text = string.repeat("{\"role\":\"user\",\"content\":\"hello\"},", 200)
   let body = compressed(string_tree.from_string(text))
@@ -205,7 +203,7 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
       transport.options(),
       url(fixture),
       [],
-      compressed(image_body()),
+      compressed(deferred_body()),
       1000,
     )
   string.contains(await_headers(fixture), "content-encoding")
@@ -359,11 +357,14 @@ pub fn a_failed_exchange_closes_its_connection_test() -> Nil {
 /// with its socket reason, which names the network fault for the caller.
 pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
   let fixture = start(CloseAfterHeaders)
-  // Each stored image is its own send, and together they far exceed what
+  // Each deferred part is its own send, and together they far exceed what
   // loopback buffers hold, so a send after the hang-up fails.
   let payload = bit_array.from_string(string.repeat("x", 1_048_576))
   let body =
-    coerce(list.repeat(AlbedoImage(1_048_576, fn() { Ok(payload) }), 64))
+    string_tree.concat(list.repeat(
+      request_body.deferred(1_048_576, fn() { Ok(payload) }),
+      64,
+    ))
   let assert Error(transport.TransportError(reason)) =
     transport.open(transport.options(), url(fixture), [], body, 10_000)
   stop(fixture)

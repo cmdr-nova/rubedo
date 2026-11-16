@@ -1,59 +1,166 @@
-//// A request body as the streaming transport writes it. A body is encoded
-//// JSON iodata that may hold stored-image placeholders, read only while the
-//// body is written so at most one image payload is held at a time, and one
-//// streaming attestation marker, whose digest covers every byte around it.
+//// A request body as the streaming transport writes it: iodata, as a
+//// `StringTree`, that may carry parts besides bytes.
 ////
-//// `albedo_openai_transport.erl` tells each untyped iodata term apart. This
+//// - A deferred part has a known size and is read only while the body is
+////   written, so a body of many large parts holds one payload at a time.
+//// - A digest part stands for bytes computed over the whole body. Its
+////   placeholder takes its place while the digest reads the body, and its
+////   digest's bytes replace the placeholder on the wire.
+////
+//// `deferred` and `digest` return a part as a `StringTree` to place in the
+//// body at any depth, inside encoded JSON for instance. `zstd` and `gzip`
+//// wrap a whole body for compression. The rules are this module's: a body
+//// carries at most one digest part, no deferred part follows it, and the
+//// digest's bytes are exactly as long as its placeholder. A body that holds
+//// a deferred part is never compressed, since compressing it would hold
+//// every payload in memory at once.
+////
+//// `albedo_openai_transport.erl` tells each untyped iodata term apart; this
 //// module walks the body into a typed plan and owns what a plan means: its
-//// placeholder rules, its length on the wire, whether it may be compressed,
-//// how it is written, and the bytes it stands for.
-////
-//// Invariants: nothing placeholder-bearing may follow the attestation
-//// marker, and its `emit` returns exactly as many bytes as its placeholder.
+//// length on the wire, how it is written, and the bytes it stands for.
 
-import albedo/openai_api/connect.{type Transport}
-import albedo/openai_api/socket.{type Socket}
 import albedo_protect
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/list
-import gleam/string
+import gleam/option.{type Option, None, Some}
 import gleam/string_tree.{type StringTree}
 
-/// What the walk found in a body.
-type Plan {
-  /// No placeholders: the body is written as it is.
-  Plain
-  /// Data runs and placeholders in order, the body's length on the wire, and
-  /// its marker.
-  Segmented(segments: List(Segment), length: Int, marker: Marker)
-}
-
-type Segment {
-  /// In-memory iodata.
-  Data(bytes: Dynamic)
-  /// A stored image of `size` bytes, read when it is written.
-  Image(size: Int, read: fn() -> Result(String, Nil))
-  /// Where the attestation's digits go, `placeholder`'s size.
-  Attest(emit: fn(Dynamic) -> BitArray, placeholder: BitArray)
-}
-
-type Marker {
-  NoMarker
-  Images
-  Attestation(
+/// A part as it sits in a body's iodata. The constructors compile to the
+/// tagged tuples `albedo_openai_transport:piece/1` recognises.
+type Part {
+  AlbedoHttpDeferred(size: Int, read: fn() -> Result(BitArray, Nil))
+  AlbedoHttpDigest(
     init: fn() -> Dynamic,
-    update: fn(Dynamic, Dynamic) -> Dynamic,
+    update: fn(Dynamic, BitArray) -> Dynamic,
     emit: fn(Dynamic) -> BitArray,
     placeholder: BitArray,
   )
 }
 
-/// The attestation digest's state while a body is written: not attested,
-/// fed every byte so far, or emitted.
+/// `{albedo_http_compress, Encoding, Body}`, a body sent compressed.
+type Compressed {
+  AlbedoHttpCompress(encoding: Encoding, body: StringTree)
+}
+
+type Encoding {
+  Zstd
+  Gzip
+}
+
+/// A part of `size` bytes that `read` returns while the body is written. A
+/// read that fails or returns another size fails the request.
+pub fn deferred(size: Int, read: fn() -> Result(BitArray, Nil)) -> StringTree {
+  coerce(AlbedoHttpDeferred(size, read))
+}
+
+/// A digest part. `init`, `update` and `emit` compute the digest of the whole
+/// body, fed in order with `placeholder` where the part stands; `emit`'s
+/// bytes then go on the wire in its place and must be exactly as long.
+pub fn digest(
+  init init: fn() -> state,
+  update update: fn(state, BitArray) -> state,
+  emit emit: fn(state) -> BitArray,
+  placeholder placeholder: BitArray,
+) -> StringTree {
+  coerce(AlbedoHttpDigest(
+    init: coerce(init),
+    update: coerce(update),
+    emit: coerce(emit),
+    placeholder:,
+  ))
+}
+
+/// `body` sent zstd-compressed under `content-encoding: zstd`, for a server
+/// known to accept that. A body with a deferred part is sent as it is.
+pub fn zstd(body: StringTree) -> StringTree {
+  coerce(AlbedoHttpCompress(Zstd, body))
+}
+
+/// `body` sent gzip-compressed under `content-encoding: gzip`, as `zstd`.
+pub fn gzip(body: StringTree) -> StringTree {
+  coerce(AlbedoHttpCompress(Gzip, body))
+}
+
+/// Why a body cannot be sent.
+pub type Invalid {
+  /// The body is not iodata of bytes and parts.
+  Malformed
+  /// A second digest part.
+  SecondDigest
+  /// A deferred part after the digest part.
+  DeferredAfterDigest
+  /// A deferred part's read failed or returned another size.
+  UnreadablePart
+  /// The digest's bytes are not as long as its placeholder.
+  DigestLength
+}
+
+/// The words for `invalid`.
+pub fn describe(invalid: Invalid) -> String {
+  case invalid {
+    Malformed -> "a request body is not iodata"
+    SecondDigest -> "a request body may carry at most one digest part"
+    DeferredAfterDigest -> "a deferred body part cannot follow a digest part"
+    UnreadablePart -> "a deferred body part is missing or damaged"
+    DigestLength -> "a body digest is not as long as its placeholder"
+  }
+}
+
+/// The body to send and its content encoding: a body `zstd` or `gzip`
+/// wrapped compressed once, so a resend sends the same bytes. A body with a
+/// deferred part, or one that cannot be materialized, goes out as it is, and
+/// sending it reports any error.
+pub fn encode(body: StringTree) -> #(Option(String), StringTree) {
+  let value: Dynamic = coerce(body)
+  case
+    is_tuple(value)
+    && tuple_size(value) == 3
+    && element(1, value) == atom.to_dynamic(atom.create("albedo_http_compress"))
+  {
+    False -> #(None, body)
+    True -> {
+      let AlbedoHttpCompress(encoding, inner) = coerce(value)
+      let plain = case compressible(inner) {
+        True -> materialize(inner)
+        False -> Error(Malformed)
+      }
+      case plain, encoding {
+        Ok(plain), Zstd -> #(
+          Some("zstd"),
+          coerce(iolist_to_binary(zstd_compress(plain))),
+        )
+        Ok(plain), Gzip -> #(Some("gzip"), coerce(gzip_compress(plain)))
+        Error(_), _ -> #(None, inner)
+      }
+    }
+  }
+}
+
+/// What the walk found in a body.
+type Plan {
+  /// No parts: the body is written as it is.
+  Plain
+  /// Data runs and parts in order, the body's length on the wire, and its
+  /// digest, if any.
+  Segmented(segments: List(Segment), length: Int, digest: Option(Part))
+}
+
+type Segment {
+  /// In-memory iodata.
+  Data(bytes: Dynamic)
+  /// A deferred part, read when it is written.
+  Deferred(size: Int, read: fn() -> Result(BitArray, Nil))
+  /// Where the digest's bytes go, `placeholder`'s size.
+  Digest(emit: fn(Dynamic) -> BitArray, placeholder: BitArray)
+}
+
+/// The digest's state while a body is written: no digest, fed every byte so
+/// far, or emitted.
 type Hasher {
   Unhashed
-  Hashing(update: fn(Dynamic, Dynamic) -> Dynamic, state: Dynamic)
+  Hashing(update: fn(Dynamic, BitArray) -> Dynamic, state: Dynamic)
   Done
 }
 
@@ -65,32 +172,31 @@ pub opaque type Prepared {
 
 /// Why a body could not be written.
 pub type WriteFailure {
-  /// The socket refused bytes.
+  /// `send` refused bytes, for this reason.
   SendError(reason: Dynamic)
-  /// A stored image could not be read.
-  BodyFailed(why: String)
+  /// The body broke a rule while it was written.
+  WriteInvalid(Invalid)
 }
 
-/// The body's length on the wire and the form `write` sends, or why the body
-/// breaks a placeholder rule.
-pub fn prepare(body: StringTree) -> Result(#(Int, Prepared), String) {
+/// The body's length on the wire and the form `write` sends, or the rule it
+/// breaks.
+pub fn prepare(body: StringTree) -> Result(#(Int, Prepared), Invalid) {
   case segments(body) {
     Ok(Plain) -> Ok(#(iolist_size(body), PlainBody(body)))
-    Ok(Segmented(segments, length, marker)) ->
-      Ok(#(length, SegmentedBody(segments, hasher(marker))))
-    Error(why) -> Error(why)
+    Ok(Segmented(segments, length, digest)) ->
+      Ok(#(length, SegmentedBody(segments, hasher(digest))))
+    Error(invalid) -> Error(invalid)
   }
 }
 
-/// Whether a body may be compressed: it holds no stored image and is valid.
-/// Compressing a stored image would hold every image in memory at once.
-pub fn compressible(body: StringTree) -> Bool {
+/// Whether a body may be compressed: it is valid and holds no deferred part.
+fn compressible(body: StringTree) -> Bool {
   case segments(body) {
     Ok(Plain) -> True
     Ok(Segmented(segments, ..)) ->
       !list.any(segments, fn(segment) {
         case segment {
-          Image(..) -> True
+          Deferred(..) -> True
           _ -> False
         }
       })
@@ -98,15 +204,14 @@ pub fn compressible(body: StringTree) -> Bool {
   }
 }
 
-/// Writes the body. Each send returns once the socket has taken its
-/// segment, so at most one image payload is held at a time.
+/// Writes the body through `send`. Each send returns once the socket has
+/// taken its segment, so at most one deferred payload is held at a time.
 pub fn write(
-  transport: Transport,
-  connected: Socket,
   body: Prepared,
+  send: fn(StringTree) -> Result(Nil, Dynamic),
 ) -> Result(Nil, WriteFailure) {
   let send = fn(data: Dynamic) {
-    case socket.send(transport, connected, coerce(data)) {
+    case send(coerce(data)) {
       Ok(Nil) -> Ok(Nil)
       Error(reason) -> Error(SendError(reason))
     }
@@ -129,37 +234,41 @@ fn write_segments(
         Ok(Nil) -> write_segments(send, rest, feed(hasher, data))
         Error(failure) -> Error(failure)
       }
-    [Image(size, read), ..rest] ->
+    [Deferred(size, read), ..rest] ->
       case read_payload(size, read) {
-        Error(why) -> Error(BodyFailed(why))
+        Error(invalid) -> Error(WriteInvalid(invalid))
         Ok(payload) ->
           case send(coerce(payload)) {
             Ok(Nil) -> write_segments(send, rest, feed(hasher, coerce(payload)))
             Error(failure) -> Error(failure)
           }
       }
-    [Attest(emit, placeholder), ..rest] ->
-      case send(coerce(marker_value(emit, placeholder, rest, hasher))) {
-        Ok(Nil) -> write_segments(send, rest, Done)
-        Error(failure) -> Error(failure)
+    [Digest(emit, placeholder), ..rest] ->
+      case digest_value(emit, placeholder, rest, hasher) {
+        Error(invalid) -> Error(WriteInvalid(invalid))
+        Ok(value) ->
+          case send(coerce(value)) {
+            Ok(Nil) -> write_segments(send, rest, Done)
+            Error(failure) -> Error(failure)
+          }
       }
   }
 }
 
-/// The exact bytes sent over the wire, with payloads read and the marker
-/// spliced, or why they cannot be produced.
-pub fn materialize(body: StringTree) -> Result(BitArray, String) {
+/// The exact bytes sent on the wire, with deferred parts read and the digest
+/// in place, or the rule the body breaks.
+pub fn materialize(body: StringTree) -> Result(BitArray, Invalid) {
   let materialized =
     albedo_protect.rescue(fn() {
       case segments(body) {
         Ok(Plain) -> Ok(iolist_to_binary(coerce(body)))
-        Ok(Segmented(segments, _, marker)) -> fold(segments, hasher(marker), [])
-        Error(why) -> Error(why)
+        Ok(Segmented(segments, _, digest)) -> fold(segments, hasher(digest), [])
+        Error(invalid) -> Error(invalid)
       }
     })
   case materialized {
     Ok(result) -> result
-    Error(_) -> Error("a body could not be materialized")
+    Error(_) -> Error(Malformed)
   }
 }
 
@@ -167,25 +276,26 @@ fn fold(
   segments: List(Segment),
   hasher: Hasher,
   out: List(Dynamic),
-) -> Result(BitArray, String) {
+) -> Result(BitArray, Invalid) {
   case segments {
     [] -> Ok(iolist_to_binary(coerce(list.reverse(out))))
     [Data(data), ..rest] -> fold(rest, feed(hasher, data), [data, ..out])
-    [Image(size, read), ..rest] ->
+    [Deferred(size, read), ..rest] ->
       case read_payload(size, read) {
         Ok(payload) ->
           fold(rest, feed(hasher, coerce(payload)), [coerce(payload), ..out])
-        Error(why) -> Error(why)
+        Error(invalid) -> Error(invalid)
       }
-    [Attest(emit, placeholder), ..rest] -> {
-      let value = marker_value(emit, placeholder, rest, hasher)
-      fold(rest, Done, [coerce(value), ..out])
-    }
+    [Digest(emit, placeholder), ..rest] ->
+      case digest_value(emit, placeholder, rest, hasher) {
+        Ok(value) -> fold(rest, Done, [coerce(value), ..out])
+        Error(invalid) -> Error(invalid)
+      }
   }
 }
 
-/// A plain body as one binary: a retry keeps it off the heap, not as the
-/// encoder's many small pieces. A segmented body stays as it is.
+/// A plain body as one binary: a resend keeps it off the heap, not as the
+/// encoder's many small pieces. A body with parts stays as it is.
 pub fn compact(body: StringTree) -> StringTree {
   case albedo_protect.rescue(fn() { iolist_to_binary(coerce(body)) }) {
     Ok(bytes) -> coerce(bytes)
@@ -197,31 +307,30 @@ pub fn compact(body: StringTree) -> StringTree {
   }
 }
 
-fn hasher(marker: Marker) -> Hasher {
-  case marker {
-    NoMarker | Images -> Unhashed
-    Attestation(init:, update:, ..) -> Hashing(update, init())
+fn hasher(digest: Option(Part)) -> Hasher {
+  case digest {
+    Some(AlbedoHttpDigest(init:, update:, ..)) -> Hashing(update, init())
+    _ -> Unhashed
   }
 }
 
 fn feed(hasher: Hasher, data: Dynamic) -> Hasher {
   case hasher {
-    Hashing(update, state) -> Hashing(update, update(state, data))
+    Hashing(update, state) ->
+      Hashing(update, update(state, iolist_to_binary(data)))
     _ -> hasher
   }
 }
 
-/// The marker's digits. The walk guarantees that only in-memory data
-/// segments follow the marker, so the digest covers them before they are
-/// written.
-fn marker_value(
+/// The digest's bytes. The walk guarantees that only in-memory data segments
+/// follow the digest part, so the digest covers them before they are written.
+fn digest_value(
   emit: fn(Dynamic) -> BitArray,
   placeholder: BitArray,
   rest: List(Segment),
   hasher: Hasher,
-) -> BitArray {
-  let assert Hashing(update, state) = hasher
-    as "an attestation marker without its digest"
+) -> Result(BitArray, Invalid) {
+  let assert Hashing(update, state) = hasher as "a digest part without a digest"
   let tail =
     list.filter_map(rest, fn(segment) {
       case segment {
@@ -229,24 +338,27 @@ fn marker_value(
         _ -> Error(Nil)
       }
     })
-  emit(update(update(state, coerce(placeholder)), coerce(tail)))
+  let value =
+    emit(update(update(state, placeholder), iolist_to_binary(coerce(tail))))
+  case bit_array.byte_size(value) == bit_array.byte_size(placeholder) {
+    True -> Ok(value)
+    False -> Error(DigestLength)
+  }
 }
 
 fn read_payload(
   size: Int,
-  read: fn() -> Result(String, Nil),
-) -> Result(String, String) {
+  read: fn() -> Result(BitArray, Nil),
+) -> Result(BitArray, Invalid) {
   case read() {
     Ok(payload) ->
-      case string.byte_size(payload) == size {
+      case bit_array.byte_size(payload) == size {
         True -> Ok(payload)
-        False -> Error(damaged)
+        False -> Error(UnreadablePart)
       }
-    Error(Nil) -> Error(damaged)
+    Error(Nil) -> Error(UnreadablePart)
   }
 }
-
-const damaged = "a stored image payload is missing or damaged"
 
 /// One term of a body's iodata, as `albedo_openai_transport:piece/1` tells
 /// it apart.
@@ -256,31 +368,32 @@ type Piece {
   /// A list cell; its tail may be a binary, as iodata allows.
   Cons(head: Dynamic, tail: Dynamic)
   Empty
-  StoredImage(size: Int, read: fn() -> Result(String, Nil))
-  AttestMarker(
-    init: fn() -> Dynamic,
-    update: fn(Dynamic, Dynamic) -> Dynamic,
-    emit: fn(Dynamic) -> BitArray,
-    placeholder: BitArray,
-  )
+  PartPiece(part: Part)
 }
 
 /// The walk so far: the current data run (reversed), the finished segments
-/// (reversed), the length on the wire, and the marker.
+/// (reversed), the length on the wire, whether a deferred part was seen,
+/// and the digest part.
 type Walk {
-  Walk(current: List(Dynamic), done: List(Segment), length: Int, marker: Marker)
+  Walk(
+    current: List(Dynamic),
+    done: List(Segment),
+    length: Int,
+    deferred: Bool,
+    digest: Option(Part),
+  )
 }
 
-fn segments(body: StringTree) -> Result(Plan, String) {
-  case walk(coerce(body), Walk([], [], 0, NoMarker)) {
-    Error(why) -> Error(why)
-    Ok(Walk(marker: NoMarker, ..)) -> Ok(Plain)
-    Ok(Walk(current, done, length, marker)) ->
-      Ok(Segmented(list.reverse(flush(current, done)), length, marker))
+fn segments(body: StringTree) -> Result(Plan, Invalid) {
+  case walk(coerce(body), Walk([], [], 0, False, None)) {
+    Error(invalid) -> Error(invalid)
+    Ok(Walk(deferred: False, digest: None, ..)) -> Ok(Plain)
+    Ok(Walk(current:, done:, length:, digest:, ..)) ->
+      Ok(Segmented(list.reverse(flush(current, done)), length, digest))
   }
 }
 
-fn walk(term: Dynamic, state: Walk) -> Result(Walk, String) {
+fn walk(term: Dynamic, state: Walk) -> Result(Walk, Invalid) {
   case piece(term) {
     Bytes(term, size) ->
       Ok(
@@ -294,34 +407,38 @@ fn walk(term: Dynamic, state: Walk) -> Result(Walk, String) {
     Cons(head, tail) ->
       case walk(head, state) {
         Ok(state) -> walk(tail, state)
-        Error(why) -> Error(why)
+        Error(invalid) -> Error(invalid)
       }
-    StoredImage(size, read) ->
-      case state.marker {
-        Attestation(..) ->
-          Error("a stored image cannot follow an attestation marker")
-        NoMarker | Images ->
-          Ok(Walk(
-            current: [],
-            done: [Image(size, read), ..flush(state.current, state.done)],
-            length: state.length + size,
-            marker: Images,
-          ))
+    PartPiece(AlbedoHttpDeferred(size, read)) ->
+      case state.digest {
+        Some(_) -> Error(DeferredAfterDigest)
+        None ->
+          Ok(
+            Walk(
+              ..state,
+              current: [],
+              done: [Deferred(size, read), ..flush(state.current, state.done)],
+              length: state.length + size,
+              deferred: True,
+            ),
+          )
       }
-    AttestMarker(init, update, emit, placeholder) ->
-      case state.marker {
-        Attestation(..) ->
-          Error("a body may carry at most one attestation marker")
-        NoMarker | Images ->
-          Ok(Walk(
-            current: [],
-            done: [
-              Attest(emit, placeholder),
-              ..flush(state.current, state.done)
-            ],
-            length: state.length + bit_array_size(placeholder),
-            marker: Attestation(init, update, emit, placeholder),
-          ))
+    PartPiece(AlbedoHttpDigest(emit:, placeholder:, ..) as digest) ->
+      case state.digest {
+        Some(_) -> Error(SecondDigest)
+        None ->
+          Ok(
+            Walk(
+              ..state,
+              current: [],
+              done: [
+                Digest(emit, placeholder),
+                ..flush(state.current, state.done)
+              ],
+              length: state.length + bit_array.byte_size(placeholder),
+              digest: Some(digest),
+            ),
+          )
       }
   }
 }
@@ -336,14 +453,26 @@ fn flush(current: List(Dynamic), done: List(Segment)) -> List(Segment) {
 @external(erlang, "albedo_openai_transport", "piece")
 fn piece(term: Dynamic) -> Piece
 
-@external(erlang, "erlang", "byte_size")
-fn bit_array_size(bytes: BitArray) -> Int
-
 @external(erlang, "erlang", "iolist_size")
 fn iolist_size(body: StringTree) -> Int
 
 @external(erlang, "erlang", "iolist_to_binary")
 fn iolist_to_binary(data: Dynamic) -> BitArray
+
+@external(erlang, "zstd", "compress")
+fn zstd_compress(plain: BitArray) -> Dynamic
+
+@external(erlang, "zlib", "gzip")
+fn gzip_compress(plain: BitArray) -> BitArray
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(value: Dynamic) -> Bool
+
+@external(erlang, "erlang", "tuple_size")
+fn tuple_size(value: Dynamic) -> Int
+
+@external(erlang, "erlang", "element")
+fn element(index: Int, tuple: Dynamic) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b

@@ -1,3 +1,4 @@
+import albedo/openai_api/request_body
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -592,17 +593,15 @@ fn base64_clean(data: BitArray) -> Bool {
   }
 }
 
-/// A body placeholder the streaming transport replaces with the payload
-/// `read` returns while it writes the request, so at most one image payload
-/// is held at a time. It compiles to `{albedo_image, Size, Read}`, the shape
-/// `albedo_openai_transport.erl` walks. Nothing else may serialize a body
-/// that holds one.
-type BodyPart {
-  AlbedoImage(size: Int, read: fn() -> Result(String, Nil))
-}
-
+/// A stored payload as a deferred body part, which the streaming transport
+/// reads only while it writes the request, so at most one image payload is
+/// held at a time. Nothing else may serialize a body that holds one.
 fn stored_payload(size: Int, read: fn() -> Result(String, Nil)) -> Json {
-  coerce(AlbedoImage(size, read))
+  coerce(
+    request_body.deferred(size, fn() {
+      result.map(read(), bit_array.from_string)
+    }),
+  )
 }
 
 // Encoded JSON is iodata on Erlang, so text and JSON pieces join as a list.

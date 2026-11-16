@@ -14,8 +14,8 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/decoding
 import albedo/openai_api/replay
+import albedo/openai_api/request_body
 import albedo/openai_api/stream
-import albedo/openai_api/transport
 import albedo/openai_api/types
 import albedo_bytes/scalars
 import gleam/bit_array
@@ -58,7 +58,7 @@ pub fn stream_for_mode(
   let exchange =
     openai_api.Exchange(
       ..exchange,
-      body: transport.gzip(exchange.body),
+      body: request_body.gzip(exchange.body),
       refusal: fn(status, body) {
         case status >= 400 && status < 500 {
           True -> files.reject(home, owner(auth), body)

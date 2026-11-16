@@ -9,8 +9,8 @@
 %%   messages carry the socket in their second element, and a gleam_erlang
 %%   selector selects by the first element and arity only.
 %% - piece/1, which tells one term of untyped iodata apart with guards:
-%%   a binary, a byte, list structure, or a stored-image or attestation
-%%   placeholder. request_body.gleam walks the body and applies the rules.
+%%   a binary, a byte, list structure, or a deferred or digest part.
+%%   request_body.gleam walks the body and applies the rules.
 
 -export([await/3, piece/1]).
 
@@ -36,15 +36,16 @@ tags(tls) -> {ssl, ssl_passive, ssl_closed, ssl_error}.
 
 %% One piece of an iodata body as request_body.Piece: {bytes, Term, Size}
 %% for a binary or a byte, {cons, Head, Tail} and empty for the (possibly
-%% improper) list structure, and the stored-image and attestation
-%% placeholders, which request_body.gleam places in its plan.
+%% improper) list structure, and {part_piece, Part} for a deferred or digest
+%% part, request_body.Part's own tuples, which request_body.gleam places in
+%% its plan.
 piece(Piece) when is_binary(Piece) -> {bytes, Piece, byte_size(Piece)};
 piece(Byte) when is_integer(Byte) -> {bytes, Byte, 1};
 piece([Head | Tail]) ->
     {cons, Head, Tail};
 piece([]) ->
     empty;
-piece({albedo_image, Size, Read}) ->
-    {stored_image, Size, Read};
-piece({albedo_attest, Init, Update, Emit, Placeholder}) ->
-    {attest_marker, Init, Update, Emit, Placeholder}.
+piece({albedo_http_deferred, _Size, _Read} = Part) ->
+    {part_piece, Part};
+piece({albedo_http_digest, _Init, _Update, _Emit, _Placeholder} = Part) ->
+    {part_piece, Part}.

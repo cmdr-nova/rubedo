@@ -156,16 +156,6 @@ type StateKey {
   AlbedoOpenaiTransport(ref: Reference)
 }
 
-type Encoding {
-  Zstd
-  Gzip
-}
-
-// `{albedo_compress, Encoding, Body}`, a body the transport compresses.
-type Compressed {
-  AlbedoCompress(encoding: Encoding, body: StringTree)
-}
-
 type SslNotStarted {
   SslNotStarted(reason: Dynamic)
 }
@@ -326,51 +316,18 @@ fn token(name: BitArray) -> Bool {
   }
 }
 
-/// `body` sent zstd-compressed under `content-encoding: zstd`, for a server
-/// known to accept that. A body carrying stored images is sent uncompressed.
-pub fn zstd(body: StringTree) -> StringTree {
-  coerce(AlbedoCompress(Zstd, body))
-}
-
-/// `body` sent gzip-compressed under `content-encoding: gzip`, as `zstd`.
-pub fn gzip(body: StringTree) -> StringTree {
-  coerce(AlbedoCompress(Gzip, body))
-}
-
-// Compresses a body wrapped by `zstd` or `gzip` once, before any connection
-// is taken, so a pooled retry resends the same bytes. A body with stored
-// images goes out uncompressed: compressing it would hold every image in
-// memory at once, and base64 images barely shrink. A body that cannot be
-// materialized also goes out as it is, so sending reports its error.
+// A body `request_body.zstd` or `gzip` wrapped goes out compressed, under
+// its content encoding.
 fn encode_body(
   headers: List(#(String, String)),
   body: StringTree,
 ) -> #(List(#(String, String)), StringTree) {
-  let value: Dynamic = coerce(body)
-  case
-    is_tuple(value)
-    && tuple_size(value) == 3
-    && element(1, value) == atom.to_dynamic(atom.create("albedo_compress"))
-  {
-    False -> #(headers, body)
-    True -> {
-      let AlbedoCompress(encoding, inner) = coerce(value)
-      let plain = case request_body.compressible(inner) {
-        True -> request_body.materialize(inner)
-        False -> Error("")
-      }
-      case plain, encoding {
-        Ok(plain), Zstd -> #(
-          [#("content-encoding", "zstd"), ..headers],
-          coerce(iolist_to_binary(zstd_compress(plain))),
-        )
-        Ok(plain), Gzip -> #(
-          [#("content-encoding", "gzip"), ..headers],
-          coerce(gzip_compress(plain)),
-        )
-        Error(_), _ -> #(headers, inner)
-      }
-    }
+  case request_body.encode(body) {
+    #(Some(encoding), body) -> #(
+      [#("content-encoding", encoding), ..headers],
+      body,
+    )
+    #(None, body) -> #(headers, body)
   }
 }
 
@@ -593,7 +550,7 @@ fn send_request(
   body: StringTree,
 ) -> Result(Nil, SendFailure) {
   case request_body.prepare(body) {
-    Error(why) -> Error(SendFailed(why))
+    Error(invalid) -> Error(SendFailed(request_body.describe(invalid)))
     Ok(#(length, prepared)) ->
       send_prepared(request, connected, headers, length, prepared)
   }
@@ -650,11 +607,18 @@ fn send_prepared(
       case socket.send(request.transport, connected, head) {
         Error(reason) -> Error(SendFailed(failure("request failed", reason)))
         Ok(Nil) ->
-          case request_body.write(request.transport, connected, prepared) {
+          case
+            request_body.write(prepared, socket.send(
+              request.transport,
+              connected,
+              _,
+            ))
+          {
             Ok(Nil) -> Ok(Nil)
             Error(request_body.SendError(reason)) ->
               Error(SendFailed(failure("request failed", reason)))
-            Error(request_body.BodyFailed(why)) -> Error(SendFailed(why))
+            Error(request_body.WriteInvalid(invalid)) ->
+              Error(SendFailed(request_body.describe(invalid)))
           }
       }
   }
@@ -1314,15 +1278,6 @@ fn decode_packet(
   buffer: BitArray,
   options: List(Nil),
 ) -> Dynamic
-
-@external(erlang, "zstd", "compress")
-fn zstd_compress(plain: BitArray) -> Dynamic
-
-@external(erlang, "zlib", "gzip")
-fn gzip_compress(plain: BitArray) -> BitArray
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_binary(data: Dynamic) -> BitArray
 
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect() -> Bool

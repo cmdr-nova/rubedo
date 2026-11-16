@@ -12,6 +12,7 @@ import albedo/harness/sdk/transcript
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/request
+import albedo/openai_api/request_body
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/transport
 import albedo/openai_api/types
@@ -1075,8 +1076,13 @@ fn billing_hash_streamed(chunks: List(String)) -> String {
   billing.hash_streamed(list.map(chunks, fn(chunk) { <<chunk:utf8>> }))
 }
 
-@external(erlang, "albedo@openai_api@request_body", "materialize")
-fn materialize(body: StringTree) -> Result(String, String)
+/// The body's bytes on the wire, as text.
+fn materialize(body: StringTree) -> Result(String, Nil) {
+  case request_body.materialize(body) {
+    Ok(bytes) -> bit_array.to_string(bytes)
+    Error(_) -> Error(Nil)
+  }
+}
 
 fn sent(body: StringTree) -> String {
   let assert Ok(text) = materialize(body)

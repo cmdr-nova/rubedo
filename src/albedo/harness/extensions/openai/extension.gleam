@@ -18,8 +18,8 @@ import albedo/openai_api/cost
 import albedo/openai_api/count
 import albedo/openai_api/refusal
 import albedo/openai_api/request as wire
+import albedo/openai_api/request_body
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/transport
 import albedo/openai_api/types
 import albedo_bytes/digest
 import gleam/bool
@@ -343,7 +343,7 @@ fn encoder(
 ) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
   case client.protocol == types.Responses && fast.canonical(client.base_url) {
     True -> fn(protocol, request) {
-      wire.encode(protocol, request) |> result.map(transport.zstd)
+      wire.encode(protocol, request) |> result.map(request_body.zstd)
     }
     False -> wire.encode
   }

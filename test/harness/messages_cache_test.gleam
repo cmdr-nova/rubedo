@@ -5,7 +5,9 @@
 import albedo/harness/extensions/github_copilot/wire as copilot
 import albedo/harness/extensions/opencode_go/wire as opencode
 import albedo/openai_api
+import albedo/openai_api/request_body
 import albedo/openai_api/types
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/json
@@ -14,8 +16,13 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree.{type StringTree}
 
-@external(erlang, "albedo@openai_api@request_body", "materialize")
-fn materialize(body: StringTree) -> Result(String, String)
+/// The body's bytes on the wire, as text.
+fn materialize(body: StringTree) -> Result(String, Nil) {
+  case request_body.materialize(body) {
+    Ok(bytes) -> bit_array.to_string(bytes)
+    Error(_) -> Error(Nil)
+  }
+}
 
 fn copilot_client() -> copilot.Client {
   copilot.client(

@@ -2,7 +2,7 @@
 ////
 //// A transcript row keeps an image's hash and metadata; its decoded bytes live
 //// in `images`. Loading a session therefore reads references, and a payload is
-//// read only while a request body is written (albedo_openai_transport.erl).
+//// read only while a request body is written, as a deferred body part.
 //// Rows are content-addressed, so forks and repeated screenshots share one copy.
 //// Payload reads and inserts live in `albedo/harness/sdk/images`; this module
 //// keeps the schema, externalizing writes, release, and elision.
