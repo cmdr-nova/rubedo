@@ -158,6 +158,8 @@ albedo_bytes@text
 albedo_clock
 albedo_env
 albedo_file@info
+albedo_file@journal
+albedo_json
 albedo_ports
 albedo_process
 albedo_process@actor_call
@@ -172,6 +174,8 @@ albedo_settings_store
 albedo_sigterm
 albedo_sqlite@checkpoint
 albedo_sqlite@readers
+albedo_web@accept
+albedo_web@etag
 application
 application_controller
 application_master

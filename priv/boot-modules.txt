@@ -128,7 +128,6 @@ albedo_bytes
 albedo_bytes@ids
 albedo_bytes@scalars
 albedo_bytes@term
-albedo_env
 albedo_file
 albedo_file@revision
 albedo_http
@@ -138,7 +137,6 @@ albedo_http@framing
 albedo_http@pool
 albedo_http@socket
 albedo_http_ffi
-albedo_json
 albedo_memory
 albedo_openai_json
 albedo_process@memo
