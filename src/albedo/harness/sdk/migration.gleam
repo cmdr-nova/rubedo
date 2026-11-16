@@ -80,15 +80,33 @@ pub fn unknown(
 pub fn recorded(database: String) -> Result(List(String), String) {
   case file.is_regular(database) {
     False -> Ok([])
-    True -> {
-      use options <- result.try(read_only(database))
-      alone(read_timeout_ms, fn() {
-        use db <- result.try(open(database, options))
-        let recorded = read_record(db)
-        let _ = sqlight.close(db)
-        recorded
+    True -> read_as_found(database, 3)
+  }
+}
+
+/// Reads the record with the options the files call for. The home lock keeps
+/// other daemons out, not every process: another program's last connection
+/// may checkpoint and delete the log between choosing `readonly_shm=1` and
+/// opening with it, which fails to open. When the files then call for other
+/// options, the read is tried again with those, up to `attempts` times.
+fn read_as_found(
+  database: String,
+  attempts: Int,
+) -> Result(List(String), String) {
+  use options <- result.try(read_only(database))
+  let read =
+    alone(read_timeout_ms, fn() {
+      use db <- result.try(open(database, options))
+      let recorded = read_record(db)
+      let _ = sqlight.close(db)
+      recorded
+    })
+  case read, attempts > 1 && read_only(database) != Ok(options) {
+    Error(_), True -> read_as_found(database, attempts - 1)
+    _, _ ->
+      result.map_error(read, fn(error) {
+        "reading " <> database <> options <> ": " <> error
       })
-    }
   }
 }
 

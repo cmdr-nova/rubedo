@@ -92,6 +92,12 @@ index. `migration.unknown` picks its options from the files present:
 - A `-wal` that exists but cannot be read: the check fails the same way. Only a
   `-wal` that is not there at all (`enoent`) counts as absent.
 
+The home lock keeps other daemons out, but not every program. Another program's
+last connection can checkpoint and delete the log after the check picks
+`readonly_shm=1` and before it opens, and the open then fails. When the files
+then call for other options, the check reads again with those, up to three
+times.
+
 The read is bounded at 30 seconds. A read that takes longer is killed, and the
 check fails.
 
