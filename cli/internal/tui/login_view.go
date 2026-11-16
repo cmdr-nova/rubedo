@@ -242,7 +242,7 @@ func (m LoginModel) hints() []hint {
 				hints = append(hints, hint{"ctrl+r", "rename"})
 			}
 			if _, removable := m.removalFor(item.ID); removable && !external {
-				hints = append(hints, hint{"ctrl+d", "remove"})
+				hints = append(hints, hint{"ctrl+x", "remove"})
 			}
 		}
 		return append(hints, hint{"esc", "back"})

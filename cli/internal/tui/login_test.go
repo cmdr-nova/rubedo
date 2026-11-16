@@ -49,9 +49,9 @@ func TestLoginRefusedRemovalKeepsTheAccountListed(t *testing.T) {
 	// The listing was read before a profile pinned the key, so the screen
 	// asks, and the daemon refuses.
 	focusLoginRow(&m, "account:1")
-	m, _ = pressCtrl(m, 'd')
+	m, _ = pressCtrl(m, 'x')
 	if m.Step != StepRemove {
-		t.Fatalf("ctrl+d on an unpinned account did not ask: step %v", m.Step)
+		t.Fatalf("ctrl+x on an unpinned account did not ask: step %v", m.Step)
 	}
 	m.Status = "a line from before the change"
 	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -114,9 +114,9 @@ func TestLoginPinnedAccountRemovalSaysWhichProfilesUseIt(t *testing.T) {
 	m.Accounts[1].SelectedByProfiles = []string{"work", "home"}
 	m.buildChoosePicker()
 	focusLoginRow(&m, "account:1")
-	m, cmd := pressCtrl(m, 'd')
+	m, cmd := pressCtrl(m, 'x')
 	if m.Step != StepChoose || cmd != nil || m.asking() {
-		t.Fatalf("ctrl+d on a pinned account asked anyway: step %v", m.Step)
+		t.Fatalf("ctrl+x on a pinned account asked anyway: step %v", m.Step)
 	}
 	if !strings.Contains(m.Status, "work, home") || !strings.Contains(m.Status, "ctrl+e") {
 		t.Fatalf("the refusal does not name the profiles or the way out: %q", m.Status)

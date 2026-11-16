@@ -309,7 +309,7 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 			return m, m.ChoosePicker.update(msg)
 		case m.Step == StepRemove:
 			return m, m.confirmKey(msg)
-		case m.Step == StepChoose && key == "ctrl+d":
+		case m.Step == StepChoose && (key == "ctrl+d" || key == "ctrl+x"):
 			if item, ok := m.ChoosePicker.Highlighted(); ok {
 				if account, accountOK := m.accountAt(item.ID); accountOK {
 					if account.Source == "env" {
