@@ -25,6 +25,7 @@ import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/within
 import albedo_clock
+import albedo_web/etag
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
@@ -58,8 +59,7 @@ pub fn hosts(
       Ok(target) -> [target]
       Error(_) -> hosts.targets(sessions)
     }
-    let revision =
-      sdk_http_api.etag(json.to_string(json.array(targets, json.string)))
+    let revision = etag.strong(json.to_string(json.array(targets, json.string)))
     use offset <- result.try(http_api.page_offset(
       config.token,
       req,
@@ -148,7 +148,7 @@ pub fn usage_summary(
     Ok(sdk_http_api.reply(
       200,
       json.object([
-        #("generated_at", json.string(sdk_http_api.timestamp(now))),
+        #("generated_at", json.string(albedo_clock.format_rfc3339(now))),
         #("utc_offset_minutes", json.int(offset)),
         #("days", json.array(summary.days, http_wire.usage_day)),
         #("lines", json.array(summary.lines, http_wire.usage_line)),
@@ -293,7 +293,7 @@ pub fn workspaces(
           })
           |> dict.to_list
           |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-        let revision = sdk_http_api.etag(string.inspect(workspaces))
+        let revision = etag.strong(string.inspect(workspaces))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -343,7 +343,7 @@ pub fn workspaces(
           fn() { folders.directory(at, files) },
           folder_failure,
         ))
-        let revision = sdk_http_api.etag(string.inspect(directory))
+        let revision = etag.strong(string.inspect(directory))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -489,7 +489,7 @@ pub fn changes(
     )
     let body = fitted(found)
     let encoded = json.to_string(body)
-    let etag = sdk_http_api.etag(encoded)
+    let etag = etag.strong(encoded)
     Ok(
       case request.get_header(req, "if-none-match") == Ok(etag) {
         True ->
@@ -711,8 +711,7 @@ pub fn models(
           },
         )
         let table = cache_ttl.table()
-        let revision =
-          sdk_http_api.etag(json.to_string(cache_ttl.table_json(table)))
+        let revision = etag.strong(json.to_string(cache_ttl.table_json(table)))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -905,7 +904,7 @@ pub fn models(
           json.array(blue, fn(pair) {
             model_json(pair.0, provider.0, provider.1, pair.1)
           })
-        let revision = sdk_http_api.etag(json.to_string(encoded))
+        let revision = etag.strong(json.to_string(encoded))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -1132,7 +1131,7 @@ pub fn storage(
       |> list.append(
         list.map(files.old_backups, fn(file) { #(file, "backup", "old_backup") }),
       )
-    let file_revision = sdk_http_api.etag(string.inspect(file_items))
+    let file_revision = etag.strong(string.inspect(file_items))
     let file_parameters = case list.key_find(parameters, "files_next") {
       Ok(token) -> [#("next", token), ..base]
       Error(_) -> base

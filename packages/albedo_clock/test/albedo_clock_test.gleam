@@ -32,5 +32,10 @@ pub fn utc_text_and_rfc3339_round_trip_test() -> Nil {
   let assert Ok(1_709_251_199_000) =
     albedo_clock.parse_rfc3339("2024-02-29T23:59:59Z")
   let assert Error(Nil) = albedo_clock.parse_rfc3339("yesterday")
+  let assert "2024-02-29T23:59:59.250Z" =
+    albedo_clock.format_rfc3339(1_709_251_199_250)
+  let assert Ok(1_709_251_199_250) =
+    albedo_clock.parse_rfc3339(albedo_clock.format_rfc3339(1_709_251_199_250))
+  let assert "1970-01-01T00:00:00.000Z" = albedo_clock.format_rfc3339(-5)
   Nil
 }

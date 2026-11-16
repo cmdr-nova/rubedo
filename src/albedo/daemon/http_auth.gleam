@@ -19,6 +19,7 @@ import albedo/harness/sdk/oauth_flows
 import albedo/harness/settings/composition
 import albedo_bytes/scalars
 import albedo_json
+import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -172,9 +173,7 @@ pub fn settings(
             }
           })
         let service_revision =
-          sdk_http_api.etag(
-            json.array(service_names, json.string) |> json.to_string,
-          )
+          etag.strong(json.array(service_names, json.string) |> json.to_string)
         let application =
           json.object([
             #("desired_revision", json.string(revision)),
@@ -373,7 +372,7 @@ pub fn login(
             },
             created.1,
           )
-          |> response.set_header("etag", sdk_http_api.etag(created.1))
+          |> response.set_header("etag", etag.strong(created.1))
         Ok(case created.0 {
           True ->
             response |> response.set_header("location", "/auth/logins/" <> id)
@@ -387,7 +386,7 @@ pub fn login(
         )
         Ok(
           sdk_http_api.raw(200, value)
-          |> response.set_header("etag", sdk_http_api.etag(value)),
+          |> response.set_header("etag", etag.strong(value)),
         )
       }
       Patch -> {
@@ -421,7 +420,7 @@ pub fn login(
         )
         Ok(
           sdk_http_api.raw(200, value)
-          |> response.set_header("etag", sdk_http_api.etag(value)),
+          |> response.set_header("etag", etag.strong(value)),
         )
       }
       _ -> {

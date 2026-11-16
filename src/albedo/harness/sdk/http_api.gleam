@@ -1,13 +1,16 @@
 //// The extension-facing HTTP API contract: problem failures, bounded JSON
-//// replies, strict request decoding, content negotiation, validators, and
-//// paging tokens. The daemon's HTTP adapter and extension services share
-//// these definitions so both follow the same wire conventions.
+//// replies, strict request decoding, which representations a route offers,
+//// preconditions, revision validators, and paging tokens. The daemon's HTTP
+//// adapter and extension services share these definitions so both follow
+//// the same wire conventions. `albedo_web` reads Accept headers and makes
+//// content validators, and `albedo_clock.format_rfc3339` writes timestamps.
 
 import albedo/harness/ssh
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
 import albedo_protect
+import albedo_web/accept
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -16,7 +19,6 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
 import gleam/http.{Patch}
 import gleam/http/request
 import gleam/http/response
@@ -168,25 +170,6 @@ fn strict_json(bytes: BitArray) -> Result(Dynamic, String) {
       albedo_json.Invalid -> "request is not valid JSON"
     }
   })
-}
-
-/// RFC 3339 UTC text with millisecond precision. Negative times clamp to the
-/// epoch.
-pub fn timestamp(milliseconds: Int) -> String {
-  system_time_to_rfc3339(int.max(0, milliseconds), [
-    Unit(Millisecond),
-    Offset(charlist.from_string("Z")),
-  ])
-  |> charlist.to_string
-}
-
-/// The strong validator for an encoded representation: its quoted SHA-256.
-pub fn etag(encoded: String) -> String {
-  let hash =
-    crypto.hash(crypto.Sha256, bit_array.from_string(encoded))
-    |> bit_array.base16_encode
-    |> string.lowercase
-  "\"" <> hash <> "\""
 }
 
 /// Why a client-chosen resource id is refused.
@@ -670,18 +653,15 @@ pub fn require_creation(req: request.Request(a)) -> Result(Nil, Failure) {
 /// starts a stream.
 fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String) {
   let ranges = case string.byte_size(header) <= 8192 {
-    True ->
-      split_global(header, ",")
-      |> list.try_map(fn(part) { media_range(string.trim(part)) })
+    True -> accept.parse(header)
     False -> Error(Nil)
   }
   case ranges {
     Error(Nil) -> Error("Invalid Accept header")
     Ok(ranges) -> {
-      let json_quality =
-        media_quality("application", "application/json", ranges)
+      let json_quality = accept.media_quality(ranges, "application/json")
       let events_quality = case live {
-        True -> media_quality("text", "text/event-stream", ranges)
+        True -> accept.media_quality(ranges, "text/event-stream")
         False -> 0
       }
       case json_quality, events_quality {
@@ -692,102 +672,6 @@ fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String) {
   }
 }
 
-/// One element of an Accept-style header: its lowercase media type or
-/// coding and its quality in thousandths. The daemon reads Accept-Encoding
-/// with it too.
-pub fn media_range(range: String) -> Result(#(String, Int), Nil) {
-  let #(kind, parameters) = case split_global(string.lowercase(range), ";") {
-    [kind, ..parameters] -> #(kind, parameters)
-    [] -> #("", [])
-  }
-  let media = string.trim(kind)
-  let qualities =
-    list.filter_map(parameters, fn(parameter) {
-      case split_once(string.trim(parameter), "=") {
-        ["q", value] -> Ok(string.trim(value))
-        _ -> Error(Nil)
-      }
-    })
-  case string.byte_size(media) > 0, qualities {
-    False, _ -> Error(Nil)
-    True, [] -> Ok(#(media, 1000))
-    True, [value] -> quality(value) |> result.map(fn(q) { #(media, q) })
-    True, _ -> Error(Nil)
-  }
-}
-
-fn quality(value: String) -> Result(Int, Nil) {
-  case value {
-    "1" -> Ok(1000)
-    "0" -> Ok(0)
-    "1." <> rest ->
-      case string.byte_size(rest) <= 3 && all_bytes(rest, fn(c) { c == 0x30 }) {
-        True -> Ok(1000)
-        False -> Error(Nil)
-      }
-    "0." <> rest -> {
-      let size = string.byte_size(rest)
-      case
-        size > 0
-        && size <= 3
-        && all_bytes(rest, fn(c) { c >= 0x30 && c <= 0x39 })
-      {
-        True -> int.parse(rest <> string.repeat("0", 3 - size))
-        False -> Error(Nil)
-      }
-    }
-    _ -> Error(Nil)
-  }
-}
-
-fn all_bytes(text: String, accept: fn(Int) -> Bool) -> Bool {
-  all_bytes_loop(bit_array.from_string(text), accept)
-}
-
-fn all_bytes_loop(bytes: BitArray, accept: fn(Int) -> Bool) -> Bool {
-  case bytes {
-    <<byte, rest:bytes>> -> accept(byte) && all_bytes_loop(rest, accept)
-    _ -> True
-  }
-}
-
-/// The quality of the most specific range matching `media`: the exact type,
-/// then `kind/*`, then `*/*`. Zero when none matches.
-fn media_quality(
-  kind: String,
-  media: String,
-  ranges: List(#(String, Int)),
-) -> Int {
-  let wildcard = kind <> "/*"
-  let matches =
-    list.filter_map(ranges, fn(range) {
-      let #(name, quality) = range
-      case name == media, name == wildcard, name == "*/*" {
-        True, _, _ -> Ok(#(2, quality))
-        _, True, _ -> Ok(#(1, quality))
-        _, _, True -> Ok(#(0, quality))
-        _, _, _ -> Error(Nil)
-      }
-    })
-  let specificity =
-    list.fold(matches, -1, fn(best, found) { int.max(best, found.0) })
-  list.fold(matches, 0, fn(best, found) {
-    case found.0 == specificity {
-      True -> int.max(best, found.1)
-      False -> best
-    }
-  })
-}
-
-type Rfc3339Option {
-  Unit(TimeUnit)
-  Offset(Charlist)
-}
-
-type TimeUnit {
-  Millisecond
-}
-
 type SplitOption {
   Global
 }
@@ -795,9 +679,6 @@ type SplitOption {
 fn split_global(text: String, separator: String) -> List(String) {
   binary_split(text, separator, [Global])
 }
-
-@external(erlang, "calendar", "system_time_to_rfc3339")
-fn system_time_to_rfc3339(time: Int, options: List(Rfc3339Option)) -> Charlist
 
 @external(erlang, "base64", "decode")
 fn otp_base64_decode(
@@ -811,9 +692,6 @@ fn binary_split(
   separator: String,
   options: List(SplitOption),
 ) -> List(String)
-
-@external(erlang, "binary", "split")
-fn split_once(text: String, separator: String) -> List(String)
 
 @external(erlang, "binary", "part")
 fn binary_part(text: String, start: Int, length: Int) -> String

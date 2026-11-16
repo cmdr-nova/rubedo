@@ -49,6 +49,7 @@ import albedo/harness/sdk/store
 import albedo/harness/skills/catalog as skills
 import albedo/harness/skills/mentions
 import albedo/openai_api/types
+import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -806,7 +807,7 @@ pub fn input(
     let request =
       operations.Request(
         input_id,
-        sdk_http_api.etag(http_api.input_intent(input) |> json.to_string),
+        etag.strong(http_api.input_intent(input) |> json.to_string),
         kind,
         id,
         client,

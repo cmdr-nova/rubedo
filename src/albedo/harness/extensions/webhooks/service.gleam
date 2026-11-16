@@ -5,6 +5,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo_bytes/digest
+import albedo_web/etag
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/http.{type Method, Delete, Get, Patch, Post}
@@ -534,7 +535,7 @@ fn revision(hook: hooks.Hook) -> String {
 }
 
 fn hook_etag(hook: hooks.Hook) -> String {
-  api.etag(json.to_string(configuration(hook)))
+  etag.strong(json.to_string(configuration(hook)))
 }
 
 fn configuration(hook: hooks.Hook) -> json.Json {
@@ -601,7 +602,7 @@ fn permission_value(permission: hooks.Permission) -> json.Json {
 }
 
 fn permission_etag(permission: hooks.Permission) -> String {
-  api.etag(json.to_string(permission_value(permission)))
+  etag.strong(json.to_string(permission_value(permission)))
 }
 
 fn receipt_fields(item: hooks.Receipt) -> List(#(String, json.Json)) {

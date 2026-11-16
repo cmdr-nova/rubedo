@@ -12,6 +12,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/skills/catalog as skills
 import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -421,7 +422,7 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
     #(
       "created_at",
       json.nullable(entry.timestamp, fn(at) {
-        json.string(sdk_http_api.timestamp(at))
+        json.string(albedo_clock.format_rfc3339(at))
       }),
     ),
     #("content", json.array(content, fn(part) { part.0 })),

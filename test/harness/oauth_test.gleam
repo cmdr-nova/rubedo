@@ -1,9 +1,9 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
 import albedo/harness/sdk/auth_accounts
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/oauth_flows
+import albedo_web/etag
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -135,7 +135,7 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
       flows,
       home,
       id,
-      http_api.etag(flow),
+      etag.strong(flow),
       "http://127.0.0.1:9/cb?code=cy&state=" <> state,
       [login],
     )
@@ -173,7 +173,7 @@ pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
       flows,
       home,
       id,
-      http_api.etag(flow),
+      etag.strong(flow),
       "cy#not-this-state",
       [
         login,

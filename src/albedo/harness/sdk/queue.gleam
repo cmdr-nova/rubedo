@@ -1,8 +1,8 @@
 //// What a session's queue shows of each input waiting in its inbox, for
 //// extensions that present or manage it (`command.QueueRead`).
 
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/letter
+import albedo_clock
 import gleam/json
 import gleam/option.{type Option}
 
@@ -83,7 +83,7 @@ pub fn item_json(item: Item) -> json.Json {
         ])
       }),
     ),
-    #("created_at", json.string(http_api.timestamp(item.created_at))),
+    #("created_at", json.string(albedo_clock.format_rfc3339(item.created_at))),
     #("position", json.int(item.position)),
     #("attempts", json.int(item.attempts)),
     #("last_error", json.nullable(item.last_error, json.string)),

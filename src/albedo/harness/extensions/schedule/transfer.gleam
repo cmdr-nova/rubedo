@@ -2,9 +2,9 @@
 //// disarms.
 
 import albedo/harness/extensions/schedule/ledger as schedule
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/storage
 import albedo/transfer.{RowId, Shift, Table}
+import albedo_clock
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -57,7 +57,7 @@ fn binding(job: schedule.Job) -> transfer.Binding {
   let id = int.to_string(job.id)
   let cadence = case job.every {
     Some(seconds) -> "every " <> duration(seconds)
-    None -> "once, due " <> http_api.timestamp(job.next_at * 1000)
+    None -> "once, due " <> albedo_clock.format_rfc3339(job.next_at * 1000)
   }
   transfer.Binding(
     kind:,

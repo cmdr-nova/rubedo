@@ -14,7 +14,6 @@
 import albedo/harness/capabilities
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
@@ -26,6 +25,7 @@ import albedo/harness/settings/projection
 import albedo/openai_api/types
 import albedo_json
 import albedo_protect
+import albedo_web/etag
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -1439,7 +1439,7 @@ fn group_etag(
   use _ <- result.try(ensure(revision >= 0, invalid()))
   use observed <- result.try(observed(name, value))
   Ok(
-    http_api.etag(
+    etag.strong(
       encode(
         dynamic_of(
           dict.from_list([

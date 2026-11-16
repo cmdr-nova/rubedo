@@ -4,6 +4,7 @@
 import albedo/daemon/http_api
 import albedo/daemon/session_configuration
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo_web/etag
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http/request
@@ -226,7 +227,7 @@ pub fn encode(value: session_configuration.Configuration) -> json.Json {
 /// configuration stale, exactly as the automatic title may not. Family reads
 /// and family changes use the session representation's own revision.
 pub fn etag(value: session_configuration.Configuration) -> String {
-  sdk_http_api.etag(encode(value) |> json.to_string)
+  etag.strong(encode(value) |> json.to_string)
 }
 
 pub fn resource(value: session_configuration.Configuration) -> json.Json {

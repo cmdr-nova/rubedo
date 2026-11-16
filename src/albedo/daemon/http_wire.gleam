@@ -22,6 +22,7 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/size
 import albedo/harness/vcs
 import albedo/openai_api/types
+import albedo_clock
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -241,7 +242,7 @@ pub fn summary(
 }
 
 pub fn timestamp(value: Int) -> json.Json {
-  json.string(sdk_http_api.timestamp(value))
+  json.string(albedo_clock.format_rfc3339(value))
 }
 
 /// One encoding for the session resource and the stream: a client reads a

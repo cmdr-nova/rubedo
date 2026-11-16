@@ -165,13 +165,29 @@ pub fn parse_rfc3339(text: String) -> Result(Int, Nil) {
   |> result.replace_error(Nil)
 }
 
+/// RFC 3339 UTC text with millisecond precision for milliseconds since the
+/// epoch, such as `2026-11-16T12:00:00.000Z`. Negative times clamp to the
+/// epoch.
+pub fn format_rfc3339(milliseconds: Int) -> String {
+  system_time_to_rfc3339(int.max(0, milliseconds), [
+    Unit(Millisecond),
+    Offset(charlist.from_string("Z")),
+  ])
+  |> charlist.to_string
+}
+
 type TimeOption {
   /// `{unit, Unit}`.
   Unit(Unit)
+  /// `{offset, Offset}`.
+  Offset(Charlist)
 }
 
 @external(erlang, "calendar", "rfc3339_to_system_time")
 fn rfc3339_to_system_time(text: Charlist, options: List(TimeOption)) -> Int
+
+@external(erlang, "calendar", "system_time_to_rfc3339")
+fn system_time_to_rfc3339(time: Int, options: List(TimeOption)) -> Charlist
 
 /// System timestamp in milliseconds formatted as UTC ISO-8601
 /// (`YYYY-MM-DDTHH:MM:SSZ`).

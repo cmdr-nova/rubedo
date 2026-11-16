@@ -6,6 +6,7 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/store
+import albedo_web/etag
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -16,9 +17,9 @@ import gleam/result
 import sqlight
 
 /// Hash the canonical submitted descriptor, preserving retained fingerprints.
-/// It is the same quoted SHA-256 that `http_api.etag` produces.
+/// It is the same quoted SHA-256 that `etag.strong` produces.
 pub fn fingerprint(encoded: String) -> String {
-  http_api.etag(encoded)
+  etag.strong(encoded)
 }
 
 /// Canonical message descriptor shared by direct inputs and child creation.

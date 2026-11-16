@@ -527,6 +527,16 @@
   "kernel_admission_test.py",
   "daemon_test.py",
 ]
+# Accept and Accept-Encoding negotiation and content validators on every
+# route, extension services included.
+"packages/albedo_web/**" = [
+  "daemon_test.py",
+  "extension_service_test.py",
+  "settings_test.py",
+  "events_test.py",
+  "skills_test.py",
+  "artifacts_test.py",
+]
 # Strict request decoding behind every JSON route and the settings patch.
 "packages/albedo_json/**" = [
   "daemon_test.py",

@@ -22,6 +22,7 @@ import albedo_file
 import albedo_json
 import albedo_oauth/listener
 import albedo_protect
+import albedo_web/etag
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
@@ -672,7 +673,7 @@ fn input(
     "precondition_required",
     "If-Match is required",
   ))
-  use <- ensure(match == http_api.etag(value), #(
+  use <- ensure(match == etag.strong(value), #(
     412,
     "precondition_failed",
     "login flow changed",
@@ -1245,7 +1246,7 @@ fn encode_login(
     #("instructions", dynamic.string(record.instructions)),
     #("progress", dynamic.string(record.progress)),
     #("failure", failure),
-    #("expires_at", dynamic.string(http_api.timestamp(record.expires))),
+    #("expires_at", dynamic.string(albedo_clock.format_rfc3339(record.expires))),
     #("accounts", dynamic.list(created)),
   ])
   |> to_map

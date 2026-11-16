@@ -21,6 +21,7 @@ import albedo/harness/sdk/page
 import albedo/harness/sdk/transcript
 import albedo/openai_api/cost
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -749,7 +750,7 @@ pub fn usage(
 }
 
 fn timestamp(value: Int) -> json.Json {
-  json.string(sdk_http_api.timestamp(value))
+  json.string(albedo_clock.format_rfc3339(value))
 }
 
 /// Advance bounded live activity from native values, without parsing an

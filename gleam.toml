@@ -40,6 +40,7 @@ albedo_process = { path = "packages/albedo_process" }
 albedo_protect = { path = "packages/albedo_protect" }
 albedo_sqlite = { path = "packages/albedo_sqlite" }
 albedo_sse = { path = "packages/albedo_sse" }
+albedo_web = { path = "packages/albedo_web" }
 aws_event_stream = { path = "packages/aws_event_stream" }
 aws_sigv4 = { path = "packages/aws_sigv4" }
 

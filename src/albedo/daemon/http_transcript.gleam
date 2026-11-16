@@ -14,6 +14,7 @@ import albedo/harness/sdk/images
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_web/etag
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/http/request
@@ -370,7 +371,7 @@ pub fn content(
     use parameters <- result.try(http_api.json_parameters(req, ["next"]))
     use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
-    let revision = sdk_http_api.etag(string.inspect(entry_id))
+    let revision = etag.strong(string.inspect(entry_id))
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(#(0, 0))
       Ok(token) -> {
@@ -503,7 +504,7 @@ pub fn contents(
     )
     use ids <- result.try(content_entry_ids(parameters))
     // One continuation belongs to one set of entries.
-    let binding = req.path <> sdk_http_api.etag(string.join(ids, ","))
+    let binding = req.path <> etag.strong(string.join(ids, ","))
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(ContentCursor(0, 0, 0))
       Ok(token) -> {

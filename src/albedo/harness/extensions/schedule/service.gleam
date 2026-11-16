@@ -244,7 +244,7 @@ fn value(item: ledger.Job) -> json.Json {
     #("session_id", json.string(item.session)),
     #("kind", json.string(item.kind)),
     #("prompt", json.string(item.prompt)),
-    #("next_at", json.string(api.timestamp(item.next_at * 1000))),
+    #("next_at", json.string(albedo_clock.format_rfc3339(item.next_at * 1000))),
     #("every_seconds", json.nullable(item.every, json.int)),
     #("revision", json.string(int.to_string(item.revision))),
     #("created_at", json.nullable(item.created_at, json.string)),

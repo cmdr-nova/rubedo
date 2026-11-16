@@ -6,7 +6,6 @@
 //// the wire bytes match the stored terms field for field.
 
 import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth.{type Account, type Login}
@@ -15,6 +14,7 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_clock
 import albedo_json
 import albedo_protect
 import gleam/bit_array
@@ -419,7 +419,8 @@ fn overview(account: Object, credential: Object) -> Object {
     dict.to_list(meters)
     |> list.filter_map(fn(entry) {
       case decode.run(entry.1, decode.int) {
-        Ok(until) if until > 0 -> Ok(#(entry.0, dyn(http_api.timestamp(until))))
+        Ok(until) if until > 0 ->
+          Ok(#(entry.0, dyn(albedo_clock.format_rfc3339(until))))
         _ -> Error(Nil)
       }
     })
@@ -573,7 +574,7 @@ fn text_or(value: Object, name: String, default: String) -> String {
 
 fn limited_until(credential: Object) -> Dynamic {
   case decode.run(field(credential, "limitedUntil"), decode.int) {
-    Ok(until) if until > 0 -> dyn(http_api.timestamp(until))
+    Ok(until) if until > 0 -> dyn(albedo_clock.format_rfc3339(until))
     _ -> credential_store.null()
   }
 }

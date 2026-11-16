@@ -2,11 +2,11 @@
 //// Values not validated by the original reader remain raw until encoding.
 
 import albedo/harness/cache_ttl
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/declared
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -432,7 +432,7 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
         state,
         decode.run(record, decode.at(["expires"], decode.int))
       {
-        "signed_in", Ok(ms) -> dynamic.string(http_api.timestamp(ms))
+        "signed_in", Ok(ms) -> dynamic.string(albedo_clock.format_rfc3339(ms))
         _, _ -> null()
       }
       object([

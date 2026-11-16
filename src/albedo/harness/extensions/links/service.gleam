@@ -7,6 +7,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
 import albedo/harness/ssh
+import albedo_web/etag
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
 import gleam/http/request
@@ -415,7 +416,7 @@ pub fn page(
     actions: declared_actions,
     rows: list.map(members, fn(member) {
       client_api.PageRow(
-        id: api.etag(member) |> string.replace("\"", ""),
+        id: etag.strong(member) |> string.replace("\"", ""),
         text: member,
         badge: None,
         tone: "plain",

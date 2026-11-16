@@ -3,13 +3,11 @@
 //// request body may arrive compressed once the client has seen the
 //// `zstd_requests` capability.
 
-import albedo/harness/sdk/http_api
+import albedo_web/accept
 import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
-import gleam/int
-import gleam/list
 import gleam/result
 import gleam/string
 import mist
@@ -21,29 +19,9 @@ const minimum_bytes = 1024
 /// a quality above zero. A malformed header admits nothing.
 fn accepts_zstd(header: String) -> Bool {
   use <- bool.guard(string.byte_size(header) > 8192, False)
-  let codings =
-    string.split(header, ",")
-    |> list.map(string.trim)
-    |> list.filter(fn(part) { part != "" })
-    |> list.try_map(http_api.media_range)
-  case codings {
+  case accept.parse(header) {
     Error(Nil) -> False
-    Ok(codings) -> {
-      let quality = fn(name) {
-        list.filter_map(codings, fn(coding) {
-          case coding.0 == name {
-            True -> Ok(coding.1)
-            False -> Error(Nil)
-          }
-        })
-        |> list.max(int.compare)
-      }
-      case quality("zstd"), quality("*") {
-        Ok(named), _ -> named > 0
-        Error(Nil), Ok(any) -> any > 0
-        Error(Nil), Error(Nil) -> False
-      }
-    }
+    Ok(codings) -> accept.coding_quality(codings, "zstd") > 0
   }
 }
 

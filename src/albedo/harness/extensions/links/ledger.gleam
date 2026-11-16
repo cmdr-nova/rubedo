@@ -2,8 +2,8 @@
 //// Revision triggers track the groups changed by these guarded mutations.
 
 import albedo/harness/links
-import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/storage
+import albedo_web/etag
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -72,7 +72,7 @@ fn metadata(
   ))
   let id = case groups {
     [group, ..] -> "group-" <> int.to_string(group)
-    [] -> "singleton-" <> { api.etag(workspace) |> string.replace("\"", "") }
+    [] -> "singleton-" <> { etag.strong(workspace) |> string.replace("\"", "") }
   }
   Ok(Group(workspace, [], revision, total, id))
 }
@@ -129,7 +129,7 @@ pub fn page(
 }
 
 pub fn etag(group: Group) -> String {
-  let workspace = api.etag(group.workspace) |> string.replace("\"", "")
+  let workspace = etag.strong(group.workspace) |> string.replace("\"", "")
   "\"links-" <> workspace <> "-" <> int.to_string(group.revision) <> "\""
 }
 

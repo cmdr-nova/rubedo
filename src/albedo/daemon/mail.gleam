@@ -19,7 +19,6 @@ import albedo/daemon/keyed
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
 import albedo/harness/sdk/family
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter.{
   Answer, Event, Input, Job, Letter, Message, Note, Receipt, Stopped, Webhook,
@@ -31,6 +30,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_bytes/ids
 import albedo_bytes/scalars
+import albedo_clock
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -1194,14 +1194,14 @@ pub fn forwarding_text(
           "queued for "
           <> host
           <> ", unreachable since "
-          <> http_api.timestamp(since),
+          <> albedo_clock.format_rfc3339(since),
         )
       [#(host, "pull", _, Some(since)), ..] ->
         Some(
           "queued for "
           <> host
           <> " to collect, last collected "
-          <> http_api.timestamp(since),
+          <> albedo_clock.format_rfc3339(since),
         )
       [#(host, _, _, _), ..] -> Some("queued for " <> host)
       [] -> None

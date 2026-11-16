@@ -20,7 +20,6 @@ import albedo/daemon/webhook_intake
 import albedo/harness/location
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/profiles as configuration
@@ -262,7 +261,7 @@ pub fn moved_field(
           #("host", json.string(record.host)),
           #("workspace", json.string(record.workspace)),
           #("transfer_id", json.string(record.transfer_id)),
-          #("at", json.string(sdk_http_api.timestamp(record.at))),
+          #("at", json.string(albedo_clock.format_rfc3339(record.at))),
         ])
       }),
     ),
