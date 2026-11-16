@@ -657,15 +657,14 @@
   }
 
   /**
-   * Scrolls the thread for the reader: not their scroll, so it neither unpins
-   * nor moves where they are reading, even when a resize lays the thread out
-   * again before its scroll event arrives.
+   * Scrolls the thread for the reader: the scroll event that lands where this
+   * put it neither unpins nor moves where they are reading. A wheel that moves
+   * it on in the same frame still counts as theirs.
    */
   function scrollTo(top: number) {
     if (!scroller) return;
-    autoScrolling = true;
     scroller.scrollTop = top;
-    requestAnimationFrame(() => (autoScrolling = false));
+    autoScrollTop = scroller.scrollTop;
   }
 
   // On a phone the composer floats over the thread, which scrolls on under it;
@@ -676,10 +675,13 @@
     if (pinned) toBottom();
   });
 
-  let autoScrolling = false;
+  let autoScrollTop: number | null = null;
 
   function scrolled() {
-    if (!scroller || autoScrolling) return;
+    if (!scroller) return;
+    const automatic = scroller.scrollTop === autoScrollTop;
+    autoScrollTop = null;
+    if (automatic) return;
     const was = pinned;
     pinned =
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
