@@ -16,7 +16,6 @@ import os
 import shlex
 import shutil
 import sqlite3
-import sys
 import tempfile
 import threading
 import time
@@ -26,6 +25,16 @@ import urllib.parse
 from contextlib import closing
 from pathlib import Path
 
+from _transfer_support import (
+    executable,
+    login_shell,
+    preflight,
+    read_move,
+    remote_bin,
+    settled_move,
+    start_move,
+    wait_for,
+)
 from harness import Albedo, Provider, exclusive_class, operation_id, peer_daemon, text
 
 FAKE_SSH = """#!/bin/sh
@@ -54,13 +63,6 @@ esac
 path={path}
 [ "$target" = oldpy ] && path={oldpy}:$path
 exec env -i HOME={home} ALBEDO_HOME="$daemon_home" PATH="$path" SHELL={login} $run /bin/sh -c "$*"
-"""
-
-# The host's login shell. It sources no profile: /etc/profile may replace PATH
-# (NixOS's does), dropping the fake host's python3 for the system's or none.
-LOGIN_SHELL = """#!/bin/sh
-[ "$1" = -l ] && shift
-exec /bin/sh "$@"
 """
 
 # Runs the relay command, passing its frames through until the first segment
@@ -112,22 +114,6 @@ class OldDaemon(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def write(path, content):
-    path.write_text(content)
-    path.chmod(0o755)
-
-
-def wait_for(predicate, timeout=60, message="condition not met"):
-    """`message` may be a function, read when the wait gives up."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.1)
-    raise AssertionError(message() if callable(message) else message)
-
-
 # exclusive: sets the daemon's PATH for the loopback ssh, and one test
 # restarts the source daemon
 @exclusive_class
@@ -152,21 +138,20 @@ class MoveTests(unittest.TestCase):
             self.stalled = root / "stalled"
             self.release = root / "release"
             self.hosts.mkdir()
-            local, remote = app.root / "local-bin", root / "remote-bin"
-            for directory in (self.remote_home, local, remote):
+            local = app.root / "local-bin"
+            for directory in (self.remote_home, local):
                 directory.mkdir(exist_ok=True)
-            real = shutil.which("python3") or sys.executable
-            os.symlink(real, remote / "python3")
+            remote = remote_bin(root / "remote-bin")
             oldpy = root / "oldpy-bin"
             oldpy.mkdir()
-            write(oldpy / "python3", "#!/bin/sh\necho 3.9\n")
+            executable(oldpy / "python3", "#!/bin/sh\necho 3.9\n")
             hold = root / "hold.py"
             hold.write_text(
                 HOLD.format(stalled=str(self.stalled), release=str(self.release))
             )
-            write(local / "loginsh", LOGIN_SHELL)
+            login = login_shell(local)
             path = app.daemon.env["PATH"]
-            write(
+            executable(
                 local / "ssh",
                 FAKE_SSH.format(
                     log=self.ssh_log,
@@ -176,7 +161,7 @@ class MoveTests(unittest.TestCase):
                     home=self.remote_home,
                     path=shlex.quote(f"{remote}{os.pathsep}{path}"),
                     oldpy=oldpy,
-                    login=local / "loginsh",
+                    login=login,
                 ),
             )
             app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
@@ -205,31 +190,16 @@ class MoveTests(unittest.TestCase):
         return session
 
     def preflight(self, session, target):
-        query = urllib.parse.urlencode({"session_id": session, "target": target})
-        with self.app.api("/transfers/preflight?" + query) as response:
-            return json.load(response)
+        return preflight(self.app, session, target)
 
     def move(self, session, transfer, target):
-        with self.app.api(
-            f"/sessions/{session}/move", {"transfer_id": transfer, "target": target}
-        ) as response:
-            self.assertEqual(response.status, 202)
-            return json.load(response)
+        return start_move(self.app, session, transfer, target)
 
     def read(self, transfer):
-        with self.app.api(f"/transfers/{transfer}") as response:
-            return json.load(response)
+        return read_move(self.app, transfer)
 
     def settled(self, transfer, timeout=90):
-        return wait_for(
-            lambda: (
-                (move := self.read(transfer))["state"]
-                in ("checklist", "active", "failed")
-                and move
-            ),
-            timeout,
-            lambda: f"move did not settle: {self.read(transfer)}",
-        )
+        return settled_move(self.app, transfer, timeout)
 
     def exported(self, transfer):
         path = self.app.home / "albedo.sqlite"
@@ -318,6 +288,41 @@ class MoveTests(unittest.TestCase):
         self.assertIsNone(arrived["moved"])
         # The target's token stays on the target: never in an ssh command line.
         self.assertNotIn(self.target.connection["token"], self.ssh_log.read_text())
+
+    def test_a_target_lacking_a_column_is_refused_in_preflight_writing_nothing(self):
+        # An import the target staged long ago, which its staging would
+        # expire: the preflight's check must leave it, and write nothing.
+        stale = "0195f3a2-0000-7000-8000-00000000beef"
+        staged = self.target.home / "transfers" / stale / "import"
+        staged.mkdir(parents=True)
+        (staged / "0.seg").write_bytes(b"left from an old move")
+        target_db = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(target_db)) as db:
+            db.execute(
+                "INSERT INTO transfers(id,role,intent,state,manifest,bytes,"
+                "created_at,updated_at,workspace) "
+                "VALUES(?,'import','old','staging','{}',21,0,0,'/old')",
+                (stale,),
+            )
+            db.commit()
+        session = self.session()
+        # A column the target's sessions table lacks, as a newer build adds.
+        with closing(sqlite3.connect(self.app.home / "albedo.sqlite")) as db:
+            db.execute("ALTER TABLE sessions ADD COLUMN check_probe TEXT")
+            db.commit()
+
+        found = self.preflight(session, f"vassago:{self.destination}")
+        self.assertFalse(found["available"], found)
+        self.assertEqual(found["code"], "transfer_target_older", found)
+        self.assertIn("core/sessions here lacks check_probe", found["reason"])
+        with closing(sqlite3.connect(f"file:{target_db}?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT id,state FROM transfers").fetchall()
+        self.assertEqual(rows, [(stale, "staging")])
+        self.assertEqual(
+            sorted(p.name for p in (self.target.home / "transfers").iterdir()),
+            [stale],
+        )
+        self.assertTrue((staged / "0.seg").exists())
 
     def test_a_target_on_another_protocol_is_refused_before_export(self):
         OldDaemon.seen = []

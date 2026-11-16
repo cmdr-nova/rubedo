@@ -9,9 +9,12 @@ through its own relay into the target daemon. Host `current` runs commands
 against this checkout's daemon and host `reference` against the older one.
 
 A move from an older daemon to a newer one is supported, and must carry the
-session whole. A move to an older daemon across a schema change is not: the
-target refuses the manifest at staging, and the source keeps its session (see
-robot-docs/workspaces.md, "Moves between versions").
+session whole. A move to an older daemon across a schema change is not. The
+pinned build predates the read-only `POST /transfers/check`, so the preflight
+can't tell and offers the move; the target then refuses the manifest at
+staging as `transfer_target_older`, writing nothing, and the source keeps its
+session (see robot-docs/workspaces.md, "Moves between versions"). move_test
+covers the check against a target of this build.
 """
 
 import functools
@@ -23,9 +26,7 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
-import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -33,6 +34,17 @@ import urllib.request
 from contextlib import closing
 from pathlib import Path
 
+from _transfer_support import (
+    executable,
+    idle,
+    login_shell,
+    preflight,
+    read_move,
+    remote_bin,
+    settled_move,
+    start_move,
+    wait_for,
+)
 from harness import (
     OFFLINE,
     ROOT,
@@ -61,13 +73,6 @@ mkdir -p {root}/remote-"$target"
 exec env -i HOME={root}/remote-"$target" ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL={login} /bin/sh -c "$*"
 """
 
-# The host's login shell. It sources no profile: /etc/profile may replace PATH
-# (NixOS's does), dropping the fake host's python3 for the system's or none.
-LOGIN_SHELL = """#!/bin/sh
-[ "$1" = -l ] && shift
-exec /bin/sh "$@"
-"""
-
 PROFILE = "versions"
 NOTE = "the cache key is the prefix hash"
 WORK = "ship the picker"
@@ -88,35 +93,9 @@ def reference():
     return Path(built.stdout.strip().splitlines()[-1])
 
 
-def wait_for(predicate, timeout=60, message="condition not met"):
-    """`message` may be a function, read when the wait gives up."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.1)
-    raise AssertionError(message() if callable(message) else message)
-
-
 def body(daemon, path, payload=None, *, method=None, headers=None):
     with daemon.api(path, payload, method=method, headers=headers) as response:
         return json.load(response)
-
-
-def idle(daemon, session, timeout=60):
-    def settled():
-        try:
-            snapshot = body(daemon, f"/sessions/{session}?tail=0")
-        except urllib.error.HTTPError as failure:
-            if failure.code == 503:
-                return None
-            raise
-        if snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]:
-            return snapshot
-        return None
-
-    return wait_for(settled, timeout, f"session {session} did not settle")
 
 
 class MixedVersionMoves(unittest.TestCase):
@@ -178,21 +157,16 @@ class MixedVersionMoves(unittest.TestCase):
         local, remote = self.root / "local-bin", self.root / "remote-bin"
         if not local.exists():
             local.mkdir()
-            remote.mkdir()
-            os.symlink(shutil.which("python3") or sys.executable, remote / "python3")
-            login = local / "loginsh"
-            login.write_text(LOGIN_SHELL)
-            login.chmod(0o755)
-            ssh = local / "ssh"
-            ssh.write_text(
+            remote_bin(remote)
+            executable(
+                local / "ssh",
                 FAKE_SSH.format(
                     root=self.root,
                     hosts=self.hosts,
                     path=shlex.quote(f"{remote}{os.pathsep}{path}"),
-                    login=login,
-                )
+                    login=login_shell(local),
+                ),
             )
-            ssh.chmod(0o755)
         return f"{local}{os.pathsep}{path}"
 
     # -- driving a daemon ----------------------------------------------
@@ -309,26 +283,14 @@ class MixedVersionMoves(unittest.TestCase):
 
     def move(self, source, session, target):
         transfer = operation_id()
-        with source.api(
-            f"/sessions/{session}/move", {"transfer_id": transfer, "target": target}
-        ) as response:
-            self.assertEqual(response.status, 202)
-        return transfer, wait_for(
-            lambda: (
-                (move := self.read(source, transfer))["state"]
-                in ("checklist", "active", "failed")
-                and move
-            ),
-            120,
-            lambda: f"the move never settled: {self.read(source, transfer)}",
-        )
+        start_move(source, session, transfer, target)
+        return transfer, settled_move(source, transfer, 120)
 
     def read(self, daemon, transfer):
-        return body(daemon, f"/transfers/{transfer}")
+        return read_move(daemon, transfer)
 
     def preflight(self, source, session, target):
-        query = urllib.parse.urlencode({"session_id": session, "target": target})
-        return body(source, "/transfers/preflight?" + query)
+        return preflight(source, session, target)
 
     # -- scenarios ------------------------------------------------------
 
@@ -395,11 +357,25 @@ class MixedVersionMoves(unittest.TestCase):
             db.execute("ALTER TABLE sessions ADD COLUMN versions_probe TEXT")
             db.commit()
         destination = Path(tempfile.mkdtemp(prefix="moved-", dir=self.root))
-        _transfer, move = self.move(self.current, session, f"reference:{destination}")
+        where = f"reference:{destination}"
+        # The reference predates the read-only check, so the preflight can't
+        # tell and offers the move; nothing is staged there to ask it.
+        found = self.preflight(self.current, session, where)
+        self.assertTrue(found["available"], found)
+        self.assertIsNone(found.get("code"), found)
+        self.assertEqual(found["target_daemon"]["home"], str(self.reference.home))
+
+        # Its staging refuses the move as from an older target, naming what
+        # it lacks, before it writes a receipt or a staging directory.
+        transfer, move = self.move(self.current, session, where)
         self.assertEqual(move["state"], "failed", move)
-        self.assertIn(
-            move["error"]["code"], ("transfer_version", "transfer_unsupported"), move
-        )
+        self.assertEqual(move["error"]["code"], "transfer_target_older", move)
+        self.assertIn("core/sessions here lacks", move["error"]["detail"])
+        self.assertIn("versions_probe", move["error"]["detail"])
+        with closing(sqlite3.connect(self.reference.home / "albedo.sqlite")) as db:
+            staged = db.execute("SELECT COUNT(*) FROM transfers").fetchone()[0]
+        self.assertEqual(staged, 0)
+        self.assertFalse((self.reference.home / "transfers" / transfer).exists())
         self.assertIsNone(move["target_session_id"])
         self.assertEqual(move["bindings"], [])
         # Nothing went live on the reference, and the source still runs it.
