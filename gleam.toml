@@ -79,5 +79,7 @@ ffi_usage = "off"
 # albedo's own rules (tools/lint).
 albedo_clock = "error"
 albedo_text_scalars = "error"
+albedo_text_decisions = "error"
+albedo_token_estimates = "error"
 albedo_table_ownership = "error"
 albedo_extension_capability = "error"

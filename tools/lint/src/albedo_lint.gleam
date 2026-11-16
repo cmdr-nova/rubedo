@@ -17,7 +17,9 @@ import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/sdk_daemon_import
 import albedo_lint/rules/table_ownership
+import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
+import albedo_lint/rules/token_estimates
 import argv
 import gleam/io
 import gleam/list
@@ -32,6 +34,8 @@ pub fn main() -> Nil {
       let index = index.build(root)
       glinter.run(extra_rules: [
         text_scalars.rule(index),
+        text_decisions.rule(index),
+        token_estimates.rule(index),
         clock.rule(index),
         extension_daemon_import.rule(index),
         extension_harness_import.rule(index),

@@ -18,12 +18,32 @@ the default gate.
 addition to glinter's rules. The rule implementations cover
 [clock access](../tools/lint/src/albedo_lint/rules/clock.gleam),
 [text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam),
+[text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
 [process-wide registrations](#process-wide-registration-checks),
 [extension storage](#extension-storage-rules), and
 [extension capabilities](#extension-capability-rule). Their configured
 severities and built-in rules are in `gleam.toml`. See
 [test execution](testing.md) for the full gate.
+
+## Text and token rules
+
+Two rules keep a fact in the type its producer made.
+
+[`albedo_text_decisions`](../tools/lint/src/albedo_lint/rules/text_decisions.gleam)
+flags `string.contains`, `starts_with` and `ends_with` on a value named
+`reason`, `error`, `message`, `body`, `detail`, `summary`, `notice`,
+`explanation`, `failure` or `why`. It also flags a `case` on such a value whose
+arms are string literals, and `==` or `!=` against a literal. Fix a finding at
+the producer: return a variant, and let the one place that words it spell it. A
+module that reads outside text once into types, such as a provider wire or a
+SQLite error message, goes in the rule's `edges` with a one-line reason.
+
+[`albedo_token_estimates`](../tools/lint/src/albedo_lint/rules/token_estimates.gleam)
+flags a length (`byte_size` or `length`) divided by 3 or 4, and any function
+named `estimate_*`, outside
+[`albedo/harness/size`](../src/albedo/harness/size.gleam), which owns the
+bytes-per-token figure.
 
 ## Extension boundary review
 

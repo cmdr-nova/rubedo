@@ -43,7 +43,11 @@ operations return a [`Refusal`](../src/albedo/daemon/refusal.gleam) variant, and
 and sentence. A storage or dependency failure that no caller treats specially
 travels as `Unavailable`. Do not branch on the text of an error, and do not
 build a `Failure` from a code string. Add a variant when a caller needs to tell
-the failure apart.
+the failure apart. The `albedo_text_decisions`
+[lint](gleam-lint.md#text-and-token-rules) refuses a search, a literal `case`
+arm, or a literal comparison on a value named like an error or a message. A
+module that decodes outside text once, such as a provider wire, is listed in the
+rule's `edges` with the reason.
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../src/albedo/daemon/active_output.gleam). Its spill
@@ -65,6 +69,10 @@ Use [`text_scalars`](../src/albedo/text_scalars.gleam) for scalar-bounded
 previews and names. Do not allocate a codepoint list for the entire input just
 to truncate a prefix. Scalar limits and grapheme limits serve different
 purposes.
+
+Take a token estimate from [`size`](../src/albedo/harness/size.gleam). The
+`albedo_token_estimates` [lint](gleam-lint.md#text-and-token-rules) refuses a
+length divided by 3 or 4, and an `estimate_*` function, anywhere else.
 
 Use [`shared`](../src/albedo/shared.gleam) for long-lived immutable values
 shared across processes. Release a handle at the end of its owner's lifetime. Do
