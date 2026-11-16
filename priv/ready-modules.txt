@@ -111,7 +111,7 @@ albedo_registry
 albedo_sdk_http_api
 albedo@daemon@settings
 albedo_settings_store
-albedo_standby
+albedo@daemon@standby_handover
 albedo@daemon@standby
 application
 application_controller

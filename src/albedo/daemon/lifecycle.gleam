@@ -3,6 +3,7 @@
 
 import albedo/daemon/boot_code
 import albedo/daemon/build_identity
+import albedo/daemon/standby_handover
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
@@ -92,8 +93,8 @@ pub fn refuse_storage(message: String) -> Nil {
 
 fn refuse(message: String, status: Int) -> Nil {
   io.println_error(message)
-  standby_flush()
-  standby_exiting(status)
+  standby_handover.flush()
+  standby_handover.exiting(status)
   halt(status)
 }
 
@@ -279,7 +280,7 @@ pub fn shutdown() -> Nil {
       Error(_) -> Nil
     }
   })
-  standby_flush()
+  standby_handover.flush()
   halt(0)
 }
 
@@ -399,9 +400,3 @@ fn handler_config() -> List(Dynamic)
 
 @external(erlang, "logger_std_h", "filesync")
 fn filesync(id: Dynamic) -> Dynamic
-
-@external(erlang, "albedo_standby", "flush")
-fn standby_flush() -> Nil
-
-@external(erlang, "albedo_standby", "exiting")
-fn standby_exiting(status: Int) -> Nil

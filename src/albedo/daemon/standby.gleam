@@ -1,9 +1,9 @@
 //// Standby policy: the sealed build it serves, its advertisement record,
 //// the code it loads, whether a CLI's handover request fits the started VM,
 //// the environment the daemon then runs with, the idle timeout, and the
-//// flush marks in the relayed output. albedo_standby.erl owns the order of
-//// those steps, the socket, the descriptor ports, the relay process and the
-//// halts.
+//// flush marks in the relayed output. standby_handover.gleam owns the order
+//// of those steps, the socket, the descriptor ports, the relay process and
+//// the halts.
 
 import albedo/clock
 import albedo/daemon/build_identity
