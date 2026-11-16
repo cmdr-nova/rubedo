@@ -7,7 +7,6 @@ import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/reasoning
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/openai_api
 import albedo/openai_api/replay
@@ -99,14 +98,15 @@ fn encode_exchange(
           ])
       }
     wire.SigV4(credentials) ->
-      Ok(sigv4.headers_for_path(
+      Ok(wire.signed_headers(
         credentials,
-        region,
-        service,
-        host,
-        now,
-        path,
-        body,
+        method: "POST",
+        region:,
+        service:,
+        host:,
+        path:,
+        body:,
+        at: now,
       ))
   })
   Ok(openai_api.Exchange(

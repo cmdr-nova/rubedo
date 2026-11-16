@@ -1,4 +1,4 @@
-// Bedrock's SigV4 header construction, the Anthropic-shaped request body it
+// Bedrock's request authentication, the Anthropic-shaped request body it
 // shares with bedrock-mantle, and the AWS config/credentials file resolution
 // have edge cases the shared OpenAI E2E fake cannot exercise through the
 // fixed AWS endpoint policy. Native fixtures use temporary files/helpers,
@@ -7,7 +7,6 @@
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/key_environment
@@ -16,8 +15,7 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
-import gleam/bit_array
-import gleam/crypto
+import aws_sigv4
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -39,94 +37,15 @@ pub fn bedrock_api_selection_is_explicit_and_unknown_apis_fail_test() -> Nil {
 // calendar (`date -u -r 1700000000`), not derived from this code.
 const epoch = 1_700_000_000
 
-const runtime_host = "bedrock-runtime.us-east-1.amazonaws.com"
-
 const runtime_url = "https://bedrock-runtime.us-east-1.amazonaws.com"
 
-fn creds() -> sigv4.Credentials {
-  sigv4.Credentials("AKIATEST", "topsecret", None)
+fn creds() -> aws_sigv4.Credentials {
+  aws_sigv4.Credentials("AKIATEST", "topsecret", None)
 }
 
 fn header(headers: List(#(String, String)), name: String) -> String {
   let assert Ok(#(_, value)) = list.find(headers, fn(h) { h.0 == name })
   value
-}
-
-fn sha256_hex(text: String) -> String {
-  crypto.hash(crypto.Sha256, bit_array.from_string(text))
-  |> bit_array.base16_encode
-  |> string.lowercase
-}
-
-pub fn sigv4_dates_the_request_and_lists_signed_headers_in_order_test() -> Result(
-  #(String, String),
-  Nil,
-) {
-  let headers =
-    sigv4.headers(creds(), "us-east-1", "bedrock", runtime_host, epoch, "{}")
-  assert header(headers, "x-amz-date") == "20231114T221320Z"
-  assert header(headers, "x-amz-content-sha256") == sha256_hex("{}")
-  let authorization = header(headers, "authorization")
-  assert string.starts_with(
-    authorization,
-    "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=",
-  )
-  let assert Error(Nil) =
-    list.find(headers, fn(h) { h.0 == "x-amz-security-token" })
-}
-
-pub fn sigv4_adds_the_security_token_header_only_when_one_is_given_test() -> Nil {
-  let with_token =
-    sigv4.headers(
-      sigv4.Credentials("ak", "sk", Some("tok")),
-      "us-east-1",
-      "bedrock",
-      runtime_host,
-      epoch,
-      "",
-    )
-  assert header(with_token, "x-amz-security-token") == "tok"
-  assert string.contains(
-    header(with_token, "authorization"),
-    "x-amz-security-token",
-  )
-  let without =
-    sigv4.headers(
-      sigv4.Credentials("ak", "sk", None),
-      "us-east-1",
-      "bedrock",
-      runtime_host,
-      epoch,
-      "",
-    )
-  assert !string.contains(
-    header(without, "authorization"),
-    "x-amz-security-token",
-  )
-  assert list.find(without, fn(h) { h.0 == "x-amz-security-token" })
-    == Error(Nil)
-}
-
-pub fn sigv4_signature_is_sensitive_to_the_body_and_the_secret_test() -> Nil {
-  let base =
-    sigv4.headers(creds(), "us-east-1", "bedrock", runtime_host, epoch, "one")
-  let different_body =
-    sigv4.headers(creds(), "us-east-1", "bedrock", runtime_host, epoch, "two")
-  let different_secret =
-    sigv4.headers(
-      sigv4.Credentials("AKIATEST", "othersecret", None),
-      "us-east-1",
-      "bedrock",
-      runtime_host,
-      epoch,
-      "one",
-    )
-  assert header(base, "authorization")
-    != header(different_body, "authorization")
-  assert header(base, "authorization")
-    != header(different_secret, "authorization")
-  assert header(base, "x-amz-content-sha256")
-    != header(different_body, "x-amz-content-sha256")
 }
 
 fn request(model: String, input: List(types.Input)) -> types.Request {
@@ -391,15 +310,15 @@ pub fn credentials_from_section_names_the_missing_key_test() -> Nil {
       #("aws_session_token", "tok"),
     ])
   assert aws_profile.credentials_from_section(complete, "work")
-    == Ok(sigv4.Credentials("ak", "sk", Some("tok")))
+    == Ok(aws_sigv4.Credentials("ak", "sk", Some("tok")))
 }
 
 pub fn credentials_from_process_output_decodes_the_documented_json_test() -> Nil {
   assert aws_profile.credentials_from_process_output(
       "{\"Version\":1,\"AccessKeyId\":\"AKIATEST\",\"SecretAccessKey\":\"topsecret\",\"SessionToken\":\"tok\"}",
     )
-    == Ok(sigv4.Credentials("AKIATEST", "topsecret", Some("tok")))
-  let assert Ok(sigv4.Credentials(_, _, None)) =
+    == Ok(aws_sigv4.Credentials("AKIATEST", "topsecret", Some("tok")))
+  let assert Ok(aws_sigv4.Credentials(_, _, None)) =
     aws_profile.credentials_from_process_output(
       "{\"Version\":1,\"AccessKeyId\":\"a\",\"SecretAccessKey\":\"b\"}",
     )
@@ -462,38 +381,6 @@ pub fn aws_profile_files_helpers_and_environment_regression_test() -> Nil {
 
 @external(erlang, "albedo_bedrock_test_support", "profile_fixtures")
 fn profile_fixtures() -> Bool
-
-// Known answers independently generated by botocore 1.43.108 SigV4Auth;
-// no botocore dependency or cloud credential is needed to execute this test.
-pub fn sigv4_matches_independent_botocore_vectors_test() -> Nil {
-  list.each(
-    [
-      #(
-        None,
-        "0b40d8c99ea39128fe28e151463083ce5861037d881135c08ec4b8e364c542ac",
-      ),
-      #(
-        Some("tok"),
-        "8e48825d1fe3ee6e3d9beae49a80d460d21bcc1c14a501b2cc2de307e891b53d",
-      ),
-    ],
-    fn(vector) {
-      let headers =
-        sigv4.headers(
-          sigv4.Credentials("AKIATEST", "secret", vector.0),
-          "us-east-1",
-          "bedrock",
-          runtime_host,
-          epoch,
-          "{}",
-        )
-      assert string.ends_with(
-        header(headers, "authorization"),
-        "Signature=" <> vector.1,
-      )
-    },
-  )
-}
 
 // Called within the native fixture's scoped temporary home and AWS env.
 pub fn reused_upstream_refreshes(

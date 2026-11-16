@@ -1,13 +1,13 @@
 //// AWS credential_process and static keys in the active shared profile.
 //// Re-read each call; SSO, role chaining and instance metadata are not resolved.
 
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/subprocess
 import albedo/text_scalars
+import aws_sigv4
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -18,7 +18,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
-pub fn resolve() -> Result(sigv4.Credentials, String) {
+pub fn resolve() -> Result(aws_sigv4.Credentials, String) {
   let profile = active_profile()
   let config =
     section(config_path(), config_header(profile)) |> result.unwrap(dict.new())
@@ -68,7 +68,7 @@ fn active_profile() -> String {
   }
 }
 
-fn from_process(command: String) -> Result(sigv4.Credentials, String) {
+fn from_process(command: String) -> Result(aws_sigv4.Credentials, String) {
   use _ <- result.try(case network_context.current() {
     network.Direct -> Ok(Nil)
     network.Proxy(..) ->
@@ -158,14 +158,14 @@ fn argv_loop(
 /// reply, without running anything.
 pub fn credentials_from_process_output(
   output: String,
-) -> Result(sigv4.Credentials, String) {
+) -> Result(aws_sigv4.Credentials, String) {
   json.parse(output, process_decoder())
   |> result.replace_error(
     "credential_process did not print the documented JSON",
   )
 }
 
-fn process_decoder() -> decode.Decoder(sigv4.Credentials) {
+fn process_decoder() -> decode.Decoder(aws_sigv4.Credentials) {
   use access <- decode.field("AccessKeyId", decode.string)
   use secret <- decode.field("SecretAccessKey", decode.string)
   use token <- decode.optional_field(
@@ -173,14 +173,14 @@ fn process_decoder() -> decode.Decoder(sigv4.Credentials) {
     None,
     decode.optional(decode.string),
   )
-  decode.success(sigv4.Credentials(access, secret, token))
+  decode.success(aws_sigv4.Credentials(access, secret, token))
 }
 
 /// Static credentials from one parsed profile section, without touching disk.
 pub fn credentials_from_section(
   creds: Dict(String, String),
   profile: String,
-) -> Result(sigv4.Credentials, String) {
+) -> Result(aws_sigv4.Credentials, String) {
   use access <- result.try(
     dict.get(creds, "aws_access_key_id")
     |> result.replace_error(
@@ -194,7 +194,7 @@ pub fn credentials_from_section(
     ),
   )
   let token = dict.get(creds, "aws_session_token") |> option.from_result
-  Ok(sigv4.Credentials(access, secret, token))
+  Ok(aws_sigv4.Credentials(access, secret, token))
 }
 
 pub fn config_header(profile: String) -> String {

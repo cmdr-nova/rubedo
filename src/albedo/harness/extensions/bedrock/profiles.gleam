@@ -6,7 +6,6 @@
 //// Cache read-modify-write is unlocked; concurrent saves can lose an entry.
 
 import albedo/harness/extensions/bedrock/converse_wire
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
@@ -127,13 +126,15 @@ fn ask(
   let headers = case auth {
     wire.Bearer(key) -> [#("authorization", "Bearer " <> key)]
     wire.SigV4(credentials) ->
-      sigv4.get_headers_for_path(
+      wire.signed_headers(
         credentials,
-        region,
-        "bedrock",
-        host,
-        now,
-        path,
+        method: "GET",
+        region:,
+        service: "bedrock",
+        host:,
+        path:,
+        body: "",
+        at: now,
       )
   }
   use #(status, _, body) <- result.try(

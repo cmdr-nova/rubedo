@@ -15,7 +15,6 @@ import albedo/harness/extensions/bedrock/count
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/bedrock/reasoning
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/env
@@ -23,6 +22,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/openai_api/types
+import aws_sigv4
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
@@ -275,7 +275,13 @@ fn authenticate(config: Config) -> Result(wire.Auth, String) {
           let secret = env.get("AWS_SECRET_ACCESS_KEY")
           case access == "" || secret == "" {
             False ->
-              Ok(wire.SigV4(sigv4.Credentials(access, secret, session_token())))
+              Ok(
+                wire.SigV4(aws_sigv4.Credentials(
+                  access,
+                  secret,
+                  session_token(),
+                )),
+              )
             True ->
               aws_profile.resolve()
               |> result.map(wire.SigV4)

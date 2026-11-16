@@ -5,10 +5,10 @@
 import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
-import albedo/harness/extensions/bedrock/sigv4.{type Credentials}
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
+import aws_sigv4.{type Credentials}
 import gleam/bit_array
 import gleam/bool
 import gleam/json
@@ -22,6 +22,34 @@ import gleam/uri
 pub type Auth {
   Bearer(key: String)
   SigV4(credentials: Credentials)
+}
+
+/// The SigV4 headers for one Bedrock request under `service`'s scope. Bedrock
+/// signs `content-type: application/json` on every request, a bodiless GET
+/// included, so these headers carry the content type.
+pub fn signed_headers(
+  credentials: Credentials,
+  method method: String,
+  region region: String,
+  service service: String,
+  host host: String,
+  path path: String,
+  body body: String,
+  at now: Int,
+) -> List(#(String, String)) {
+  aws_sigv4.sign(
+    aws_sigv4.Request(
+      method:,
+      host:,
+      path:,
+      headers: [#("content-type", "application/json")],
+      body: bit_array.from_string(body),
+    ),
+    credentials,
+    region:,
+    service:,
+    at: now,
+  )
 }
 
 /// Send a signed or bearer-authenticated Messages request with its reducer.
@@ -58,7 +86,16 @@ pub fn encode(
   let auth_headers = case auth {
     Bearer(key) -> [#("x-api-key", key)]
     SigV4(credentials) ->
-      sigv4.headers(credentials, region, service, host, now, body)
+      signed_headers(
+        credentials,
+        method: "POST",
+        region:,
+        service:,
+        host:,
+        path: "/anthropic/v1/messages",
+        body:,
+        at: now,
+      )
   }
   Ok(openai_api.Exchange(
     "https://" <> host <> "/anthropic/v1/messages",

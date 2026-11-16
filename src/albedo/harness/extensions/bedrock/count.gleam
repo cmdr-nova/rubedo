@@ -5,7 +5,6 @@
 
 import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_wire
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/token_count
 import albedo/openai_api/types.{type Error, type Request}
@@ -61,14 +60,15 @@ pub fn endpoint(
           ])
       }
     wire.SigV4(credentials) ->
-      Ok(sigv4.headers_for_path(
+      Ok(wire.signed_headers(
         credentials,
-        region,
-        service,
-        host,
-        now,
-        path,
-        json.to_string(body),
+        method: "POST",
+        region:,
+        service:,
+        host:,
+        path:,
+        body: json.to_string(body),
+        at: now,
       ))
   })
   token_count.Endpoint(

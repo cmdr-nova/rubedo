@@ -5,10 +5,10 @@
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire as wire
 import albedo/harness/extensions/bedrock/fast
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire as messages
 import albedo/openai_api
 import albedo/openai_api/types
+import aws_sigv4
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -678,7 +678,7 @@ pub fn actual_wire_has_one_of_each_signed_header_and_matches_aws_sdk_test() -> N
       fixture
     let assert Ok(exchange) =
       wire.encode_for_operation(
-        messages.SigV4(sigv4.Credentials("AKIATEST", "topsecret", token)),
+        messages.SigV4(aws_sigv4.Credentials("AKIATEST", "topsecret", token)),
         endpoint,
         1_700_000_000,
         types.Request(..request(), model: model, instructions: None),
@@ -734,7 +734,11 @@ pub fn fast_converse_signs_the_optimized_body_and_default_stays_unset_test() -> 
       model: "us.anthropic.claude-3-5-haiku-20241022-v1:0",
     )
   let auth =
-    messages.SigV4(sigv4.Credentials("fixture-access", "fixture-secret", None))
+    messages.SigV4(aws_sigv4.Credentials(
+      "fixture-access",
+      "fixture-secret",
+      None,
+    ))
   let assert Ok(normal) = wire.encode(auth, base_url, 1_700_000_000, req)
   let assert Ok(disabled) =
     wire.encode_for_mode(auth, base_url, 1_700_000_000, req, False)

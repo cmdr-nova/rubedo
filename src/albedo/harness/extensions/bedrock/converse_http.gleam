@@ -3,11 +3,11 @@
 //// turn (and its tool proposals) can leave this module.
 
 import albedo/harness/extensions/bedrock/converse_stream
-import albedo/harness/extensions/bedrock/eventstream
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/stream_http
 import albedo/openai_api/types
+import aws_event_stream as eventstream
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -125,19 +125,16 @@ fn meter(
 }
 
 fn event_payload(message: eventstream.Message) -> Result(String, types.Error) {
-  use message_type <- result.try(
-    eventstream.string_header(message, ":message-type")
-    |> result.map_error(types.InvalidEvent),
-  )
+  use message_type <- result.try(string_header(message, ":message-type"))
   use payload <- result.try(
-    eventstream.payload_text(message) |> result.map_error(types.InvalidEvent),
+    eventstream.payload_text(message)
+    |> result.replace_error(types.InvalidEvent(
+      "event-stream payload is not UTF-8",
+    )),
   )
   case message_type {
     "event" -> {
-      use event_type <- result.try(
-        eventstream.string_header(message, ":event-type")
-        |> result.map_error(types.InvalidEvent),
-      )
+      use event_type <- result.try(string_header(message, ":event-type"))
       use value <- result.try(
         json.parse(payload, decode.dynamic)
         |> result.replace_error(types.InvalidEvent(
@@ -150,17 +147,11 @@ fn event_payload(message: eventstream.Message) -> Result(String, types.Error) {
       )
     }
     "exception" -> {
-      use exception <- result.try(
-        eventstream.string_header(message, ":exception-type")
-        |> result.map_error(types.InvalidEvent),
-      )
+      use exception <- result.try(string_header(message, ":exception-type"))
       Error(exception_error(exception, payload))
     }
     "error" -> {
-      use code <- result.try(
-        eventstream.string_header(message, ":error-code")
-        |> result.map_error(types.InvalidEvent),
-      )
+      use code <- result.try(string_header(message, ":error-code"))
       let detail = case eventstream.string_header(message, ":error-message") {
         Ok(text) -> text
         Error(_) -> payload
@@ -187,9 +178,24 @@ fn exception_error(name: String, payload: String) -> types.Error {
   )
 }
 
+fn string_header(
+  message: eventstream.Message,
+  name: String,
+) -> Result(String, types.Error) {
+  eventstream.string_header(message, name)
+  |> result.map_error(fn(error) {
+    case error {
+      eventstream.MissingHeader(name) ->
+        types.InvalidEvent("event-stream is missing header: " <> name)
+      eventstream.NotAString(name) ->
+        types.InvalidEvent("event-stream header is not a string: " <> name)
+    }
+  })
+}
+
 fn frame_error(error: eventstream.FrameError) -> types.Error {
   case error {
     eventstream.TooLarge -> types.EventTooLarge
-    eventstream.Malformed(message) -> types.InvalidEvent(message)
+    malformed -> types.InvalidEvent(eventstream.describe(malformed))
   }
 }

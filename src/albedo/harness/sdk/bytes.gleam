@@ -1,5 +1,5 @@
 //// Byte operations for binary protocol decoders. Protocol framing stays with
-//// the caller; these operations only validate, checksum, or compact binaries.
+//// the caller; these operations only validate, search, or compact binaries.
 
 import albedo/harness/sdk/protect
 import gleam/bit_array
@@ -8,10 +8,6 @@ import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/int
 import gleam/result
-
-/// CRC-32 of the complete bytes, used by framed protocols such as EventStream.
-@external(erlang, "erlang", "crc32")
-pub fn crc32(bytes: BitArray) -> Int
 
 /// Copy a small sub-binary only when retaining it would pin a much larger
 /// allocation. Already compact values are returned without copying.

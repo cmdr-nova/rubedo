@@ -4,10 +4,10 @@
 
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/count
-import albedo/harness/extensions/bedrock/sigv4
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/token_count
 import albedo/openai_api/types
+import aws_sigv4
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -70,7 +70,7 @@ pub fn the_endpoint_signs_the_body_it_sends_test() -> Nil {
   let body = json.object([#("input", json.object([]))])
   let assert Ok(token_count.Endpoint(url, headers, field, _, absence)) =
     count.endpoint(
-      wire.SigV4(sigv4.Credentials("AKIDEXAMPLE", "secret", None)),
+      wire.SigV4(aws_sigv4.Credentials("AKIDEXAMPLE", "secret", None)),
       base_url,
       1_700_000_000,
       "anthropic.claude-sonnet-5:0",
