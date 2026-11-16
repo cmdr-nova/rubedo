@@ -17,7 +17,6 @@
 //// collects from here. A letter that waits a day bounces to its sender.
 
 import albedo/daemon/family as daemon_family
-import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers
@@ -30,6 +29,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo_clock
+import albedo_process/registry.{type Registry}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -248,14 +248,7 @@ fn direction(peer: String) -> String {
 fn wake(db: store.Store, peer: String) -> Nil {
   case direction(peer) {
     "push" -> push(db, peer)
-    _ ->
-      keyed.call(
-        listeners(),
-        peer,
-        fn(tell: fn() -> Nil) { tell() },
-        missing: Nil,
-        crashed: Nil,
-      )
+    _ -> registry.call(listeners(), peer, missing: Nil, crashed: Nil)
   }
 }
 
@@ -661,7 +654,7 @@ pub fn collect(
   case found {
     [] -> {
       let woken = process.new_subject()
-      keyed.register(listeners(), peer, fn() { process.send(woken, Nil) })
+      registry.register(listeners(), peer, fn() { process.send(woken, Nil) })
       let found = case waiting(db, "pull", peer) {
         Ok([]) -> {
           let _ = process.receive(woken, int.clamp(wait_ms, 0, collect_wait_ms))
@@ -669,7 +662,7 @@ pub fn collect(
         }
         other -> other
       }
-      keyed.forget(listeners(), peer)
+      registry.forget(listeners(), peer)
       found
     }
     found -> Ok(found)
@@ -801,8 +794,10 @@ fn log(outcome: Result(Nil, String)) -> Nil {
   }
 }
 
-fn listeners() -> atom.Atom {
-  atom.create("albedo_forward_listeners")
+/// The table `albedo_forward_listeners`, from peer to the closure that wakes
+/// its waiting collect call.
+fn listeners() -> Registry(String, fn() -> Nil) {
+  registry.new(atom.create("albedo_forward_listeners"))
 }
 
 /// This machine's name, without its domain.

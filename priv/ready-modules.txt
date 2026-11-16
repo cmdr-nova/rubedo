@@ -13,7 +13,6 @@ albedo@daemon@http_api
 albedo@daemon@http_coding
 albedo@daemon@http_transfers
 albedo@daemon@inspection
-albedo@daemon@keyed
 albedo@daemon@lifecycle
 albedo@daemon@listener
 albedo@daemon@mail
@@ -164,12 +163,13 @@ albedo_json
 albedo_ports
 albedo_process
 albedo_process@actor_call
+albedo_process@internal@table
 albedo_process@lock
 albedo_process@pinned
+albedo_process@registry
 albedo_process@within
 albedo_protect
 albedo_protect_ffi
-albedo_registry
 albedo_runtime_admission
 albedo_settings_store
 albedo_sigterm

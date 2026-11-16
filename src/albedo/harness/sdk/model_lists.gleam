@@ -12,6 +12,7 @@
 import albedo/harness/sdk/settings
 import albedo_clock
 import albedo_file
+import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -82,7 +83,7 @@ pub fn refetch(
   fetch: Fetch,
 ) -> Result(List(String), String) {
   let entry = entry(owner, key)
-  registry_forget(AlbedoModelLists, Listed(entry))
+  registry.forget(fresh_lists(), Listed(entry))
   let monitor = process.monitor(fetcher(entry, owner, fetch))
   let _ =
     process.new_selector()
@@ -161,14 +162,31 @@ type Fresh {
   Fresh(until: Int, result: Result(List(String), String))
 }
 
-/// The registry table, the atom `albedo_model_lists`.
+/// The registry table, the atom `albedo_model_lists`, for the ETS calls this
+/// module makes on it directly.
 type Table {
   AlbedoModelLists
 }
 
+/// The same table read as remembered answers, under `Listed` keys.
+fn fresh_lists() -> Registry(Key, Fresh) {
+  registry.new(atom.create("albedo_model_lists"))
+}
+
+/// The same table read as saved lists, under `Saved` keys.
+fn saved_lists() -> Registry(Key, Result(List(String), Nil)) {
+  registry.new(atom.create("albedo_model_lists"))
+}
+
+/// The same table under the `TableReady` key, registered only to create the
+/// table the claims need.
+fn table_ready() -> Registry(Key, Bool) {
+  registry.new(atom.create("albedo_model_lists"))
+}
+
 fn fresh(entry: String) -> Result(Result(List(String), String), Nil) {
   let now = albedo_clock.monotonic_ms()
-  use found <- result.try(lookup(Listed(entry)))
+  use found <- result.try(registry.lookup(fresh_lists(), Listed(entry)))
   let Fresh(until, result) = found
   case until > now {
     True -> Ok(result)
@@ -191,8 +209,8 @@ fn remember_for(
   result: Result(List(String), String),
 ) -> Nil {
   let now = albedo_clock.monotonic_ms()
-  registry_register(
-    AlbedoModelLists,
+  registry.register(
+    fresh_lists(),
     Listed(entry),
     Fresh(now + milliseconds, result),
   )
@@ -214,7 +232,7 @@ fn remember_for(
 /// The saved list, read from disk once and then from memory. The first read
 /// after a restart also restores how fresh the list is.
 fn saved_entry(entry: String) -> Result(List(String), Nil) {
-  case lookup(Saved(entry)) {
+  case registry.lookup(saved_lists(), Saved(entry)) {
     Ok(saved) -> saved
     Error(Nil) -> {
       let saved = case read_saved(path(entry)) {
@@ -230,7 +248,7 @@ fn saved_entry(entry: String) -> Result(List(String), Nil) {
         }
         Error(Nil) -> Error(Nil)
       }
-      registry_register(AlbedoModelLists, Saved(entry), saved)
+      registry.register(saved_lists(), Saved(entry), saved)
       saved
     }
   }
@@ -264,7 +282,7 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
       albedo_file.join(dirname(path(entry)), entry <> ".json"),
       <<saved:utf8>>,
     )
-  registry_register(AlbedoModelLists, Saved(entry), Ok(ids))
+  registry.register(saved_lists(), Saved(entry), Ok(ids))
   let listed = charlist.from_string(dirname(path(entry)))
   wildcard(join_charlist([listed, charlist.from_string("*.json")]))
   |> list.each(fn(saved_file) {
@@ -309,7 +327,7 @@ fn path(entry: String) -> String {
 fn fetcher(entry: String, owner: String, fetch: Fetch) -> Pid {
   let claim = Asking(entry)
   // Registering any key creates the table that the claim below needs.
-  registry_register(AlbedoModelLists, TableReady, True)
+  registry.register(table_ready(), TableReady, True)
   case ets_lookup(AlbedoModelLists, claim) {
     [#(_, asking), ..] ->
       case process.is_alive(asking) {
@@ -395,16 +413,6 @@ fn bounded(fetch: Fetch) -> Result(List(String), String) {
   }
 }
 
-/// The value under `key`, which this module wrote with the type its caller
-/// expects.
-fn lookup(key: Key) -> Result(a, Nil) {
-  let found = registry_lookup(AlbedoModelLists, key)
-  case found == atom.to_dynamic(atom.create("undefined")) {
-    True -> Error(Nil)
-    False -> Ok(element(2, found))
-  }
-}
-
 type FileInfoOption {
   Time(TimeKind)
 }
@@ -412,16 +420,6 @@ type FileInfoOption {
 type TimeKind {
   Posix
 }
-
-@external(erlang, "albedo_registry", "register")
-fn registry_register(table: Table, key: Key, value: a) -> Nil
-
-/// `{ok, Value}`, or `undefined` when the key is absent.
-@external(erlang, "albedo_registry", "lookup")
-fn registry_lookup(table: Table, key: Key) -> Dynamic
-
-@external(erlang, "albedo_registry", "forget")
-fn registry_forget(table: Table, key: Key) -> Nil
 
 @external(erlang, "ets", "lookup")
 fn ets_lookup(table: Table, key: Key) -> List(#(Key, Pid))
@@ -442,9 +440,6 @@ fn select_delete(
     #(#(Atom, #(Atom, Atom, Atom)), List(#(Atom, Atom, Int)), List(Bool)),
   ),
 ) -> Int
-
-@external(erlang, "erlang", "element")
-fn element(index: Int, tuple: Dynamic) -> a
 
 @external(erlang, "gleam_stdlib", "identity")
 fn reference_tag(reference: Reference) -> Dynamic

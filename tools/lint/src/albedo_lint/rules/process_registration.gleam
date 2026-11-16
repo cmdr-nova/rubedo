@@ -1,6 +1,6 @@
 //// SDK and extension modules do not reach process-wide registrations, such as
 //// registered names, `global`, persistent terms, named tables, application
-//// environment, or `albedo_registry`, except for the reviewed uses in
+//// environment, or `albedo_process/registry`, except for the reviewed uses in
 //// `albedo_lint/registrations`. This rule reads Gleam bindings and the
 //// gleam_erlang and gleam_otp naming APIs. A binding cannot show its
 //// arguments, so every binding to `ets:new` or to an OTP start that accepts a

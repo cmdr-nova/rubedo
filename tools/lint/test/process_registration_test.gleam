@@ -38,7 +38,7 @@ fn gleam_rule(root: String) {
     root,
     allowed,
     extension <> "bindings.gleam",
-    "@external(erlang, \"erlang\", \"register\")\nfn a() -> Nil\n@external(erlang, \"erlang\", \"whereis\")\nfn b() -> Nil\n@external(erlang, \"global\", \"whereis_name\")\nfn c() -> Nil\n@external(erlang, \"persistent_term\", \"put\")\nfn d() -> Nil\n@external(erlang, \"ets\", \"new\")\nfn e() -> Nil\n@external(erlang, \"application\", \"get_env\")\nfn f() -> Nil\n@external(erlang, \"albedo_registry\", \"lookup\")\nfn g() -> Nil\n@external(erlang, \"gen_server\", \"start_link\")\nfn h() -> Nil\n@external(erlang, \"supervisor\", \"start_link\")\nfn i() -> Nil\n@external(erlang, \"erlang\", \"registered\")\nfn j() -> Nil",
+    "@external(erlang, \"erlang\", \"register\")\nfn a() -> Nil\n@external(erlang, \"erlang\", \"whereis\")\nfn b() -> Nil\n@external(erlang, \"global\", \"whereis_name\")\nfn c() -> Nil\n@external(erlang, \"persistent_term\", \"put\")\nfn d() -> Nil\n@external(erlang, \"ets\", \"new\")\nfn e() -> Nil\n@external(erlang, \"application\", \"get_env\")\nfn f() -> Nil\n@external(erlang, \"albedo_process@registry\", \"lookup\")\nfn g() -> Nil\n@external(erlang, \"gen_server\", \"start_link\")\nfn h() -> Nil\n@external(erlang, \"supervisor\", \"start_link\")\nfn i() -> Nil\n@external(erlang, \"erlang\", \"registered\")\nfn j() -> Nil",
     10,
   )
   // Ordinary natives and process-dictionary access are not registrations.
@@ -57,6 +57,14 @@ fn gleam_rule(root: String) {
     "src/albedo/harness/sdk/names.gleam",
     "import gleam/erlang/process\nimport gleam/otp/actor as otp\nimport gleam/erlang/process.{named} as p\npub fn a(n) { process.named_subject(n) }\npub fn b(n, builder) { builder |> otp.named(n) }\npub fn c(n) { p.register(process.self(), n) }",
     4,
+  )
+  // Every keyed registry operation counts; building a handle does not.
+  gleam(
+    root,
+    allowed,
+    "src/albedo/harness/sdk/keyed.gleam",
+    "import albedo_process/registry.{call_with}\nimport albedo_process/registry as keyed\npub fn a(t) { keyed.new(t) }\npub fn b(r, k) { keyed.register(r, k, 1) }\npub fn c(r, k) { keyed.lookup(r, k) }\npub fn d(r, k) { keyed.forget(r, k) }\npub fn e(r, k) { keyed.call(r, k, missing: 0, crashed: 0) }",
+    5,
   )
   // factory_supervisor.get_by_name builds a handle from a registered name.
   gleam(
@@ -169,7 +177,7 @@ start() ->
     global:register_name({?MODULE, gate}, self()),
     persistent_term:put(key, value),
     application:set_env(albedo, key, value),
-    albedo_registry:lookup(table, key),
+    'albedo_process@registry':lookup(table, key),
     ets:new(table, [set,
                     named_table]),
     'global':register_name(gate, self()),
@@ -179,7 +187,7 @@ start() ->
     apply(ets, new, [table, [named_table]]),
     gen_server:start({local, ?MODULE}, ?MODULE, [], []),
     gen_server:start_link({global, gate}, ?MODULE, [], []),
-    gen_statem:start_link({via, albedo_registry, gate}, ?MODULE, [], []),
+    gen_statem:start_link({via, via_module, gate}, ?MODULE, [], []),
     gen_event:start({local, events}),
     supervisor:start_link({'local', sup}, ?MODULE, []),
     apply(gen_server, start_link, [{local, x}, ?MODULE, [], []]),
@@ -223,7 +231,7 @@ start() ->
     C = $%, D = $\", E = $\\\\,
     ets:new(table, [set, private]),
     ets:lookup(registered, key),
-    albedo_registry_extra:register(x),
+    'albedo_process@registry_extra':register(x),
     ?MODULE:register(x),
     application:get_all_env(albedo),
     {C, D, E}.
@@ -274,7 +282,7 @@ start() ->
       Unreviewed(calls, 6, "global:register_name"),
       Unreviewed(calls, 7, "persistent_term:put"),
       Unreviewed(calls, 8, "application:set_env"),
-      Unreviewed(calls, 9, "albedo_registry:lookup"),
+      Unreviewed(calls, 9, "albedo_process@registry:lookup"),
       Unreviewed(calls, 10, "ets:new"),
       Unreviewed(calls, 12, "global:register_name"),
       Unreviewed(calls, 13, "ets:new"),

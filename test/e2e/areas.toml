@@ -267,11 +267,15 @@
 ]
 "src/albedo/daemon/session_switch.gleam" = ["agents_test.py"]
 "src/albedo/daemon/session_side_question.gleam" = ["side_questions_test.py"]
-"src/albedo/daemon/keyed.gleam" = [
+"packages/albedo_process/src/albedo_process/registry.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "session_configure_test.py",
   "kernel_restart_test.py",
+  "bus_filter_test.py",
+  "running_marks_test.py",
+  "session_actor_test.py",
+  "queue_test.py",
 ]
 "src/albedo/daemon/session_control.gleam" = [
   "agents_test.py",

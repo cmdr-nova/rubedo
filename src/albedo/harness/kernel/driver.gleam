@@ -50,6 +50,7 @@ import albedo_bytes/term_codec
 import albedo_clock
 import albedo_json
 import albedo_process
+import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -718,14 +719,12 @@ pub fn detach(kernel: Kernel) -> Nil {
 /// ended without observing the kernel on a timer. The closure notifies. It
 /// never reads the kernel back.
 pub fn watch(kernel: Kernel, notify: fn() -> Nil) -> Nil {
-  let _ = registry_register(watch_table(), kernel, notify)
-  Nil
+  registry.register(watchers(), kernel, notify)
 }
 
 /// A kernel handle the session dropped: nothing will publish its facts again.
 pub fn unwatch(kernel: Kernel) -> Nil {
-  let _ = registry_forget(watch_table(), kernel)
-  Nil
+  registry.forget(watchers(), kernel)
 }
 
 pub fn alive(kernel: Kernel) -> Bool {
@@ -1061,15 +1060,7 @@ fn notice(before: State, after: State) -> State {
     True -> after
     False -> {
       let published = publish_observation(after)
-      let _ =
-        registry_call(
-          watch_table(),
-          process.self(),
-          0,
-          [],
-          atom.create("ok"),
-          atom.create("ok"),
-        )
+      registry.call(watchers(), process.self(), missing: Nil, crashed: Nil)
       published
     }
   }
@@ -3840,8 +3831,10 @@ fn split_once(data: BitArray, pattern: BitArray) -> List(BitArray) {
   binary_split(data, pattern)
 }
 
-fn watch_table() -> Atom {
-  atom.create("albedo_kernel_watch")
+/// The table `albedo_kernel_watch`, from kernel to the closure that tells
+/// its watching session the kernel's facts changed.
+fn watchers() -> Registry(Pid, fn() -> Nil) {
+  registry.new(atom.create("albedo_kernel_watch"))
 }
 
 @external(erlang, "gleam_stdlib", "identity")
@@ -3888,19 +3881,3 @@ fn ets_lookup(table: Table, key: Key) -> List(#(Key, Published))
 
 @external(erlang, "albedo@harness@kernel@environment", "clean")
 fn clean_environment() -> List(#(Charlist, Dynamic))
-
-@external(erlang, "albedo_registry", "register")
-fn registry_register(table: Atom, id: Pid, notify: fn() -> Nil) -> Dynamic
-
-@external(erlang, "albedo_registry", "forget")
-fn registry_forget(table: Atom, id: Pid) -> Dynamic
-
-@external(erlang, "albedo_registry", "call")
-fn registry_call(
-  table: Atom,
-  id: Pid,
-  arity: Int,
-  args: List(Dynamic),
-  missing: Atom,
-  crashed: Atom,
-) -> Dynamic

@@ -34,6 +34,10 @@ pub type Reason {
   /// application interface. It does not isolate the process: the name is a
   /// registered atom, and any Erlang code can still find it in `registered()`.
   HandleName
+  /// The module that implements a facility these checks flag at each use,
+  /// such as `albedo_process/registry` creating the table a caller names. The
+  /// use is reviewed where it happens.
+  Facility
 }
 
 /// One reviewed use: a call or binding of `target` in the file at `path`.
@@ -60,6 +64,8 @@ const pinned = "packages/albedo_process/src/albedo_process/pinned.gleam"
 const subscriptions =
   "packages/albedo_process/src/albedo_process/subscriptions.gleam"
 
+const registry = "packages/albedo_process/src/albedo_process/registry.gleam"
+
 const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
@@ -67,14 +73,14 @@ pub const reviewed = [
   Allowed(
     sdk
     <> "accounts.gleam",
-    "albedo_registry:register",
+    "albedo_process/registry.register",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
     sdk
     <> "accounts.gleam",
-    "albedo_registry:lookup",
+    "albedo_process/registry.lookup",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
@@ -135,6 +141,12 @@ pub const reviewed = [
     "the subscription table albedo_process_subscriptions, which holds the notifier that wakes each subscriber",
   ),
   Allowed(
+    registry,
+    "ets:new",
+    Facility,
+    "creates the table each registry names; every use of albedo_process/registry is reviewed where it is called",
+  ),
+  Allowed(
     http_pool,
     "gleam/erlang/process.register",
     Cache,
@@ -167,21 +179,21 @@ pub const reviewed = [
   Allowed(
     sdk
     <> "model_lists.gleam",
-    "albedo_registry:register",
+    "albedo_process/registry.register",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
     sdk
     <> "model_lists.gleam",
-    "albedo_registry:lookup",
+    "albedo_process/registry.lookup",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
     sdk
     <> "model_lists.gleam",
-    "albedo_registry:forget",
+    "albedo_process/registry.forget",
     Cache,
     "drops a model list before a forced refetch",
   ),
@@ -261,7 +273,7 @@ pub fn erlang_facility(module: String, function: String) -> Bool {
   case module, function {
     "erlang", "register" | "erlang", "unregister" | "erlang", "whereis" -> True
     "erlang", "registered" -> True
-    "global", _ | "persistent_term", _ | "albedo_registry", _ -> True
+    "global", _ | "persistent_term", _ | "albedo_process@registry", _ -> True
     "ets", "new" -> True
     "application", "get_env" | "application", "set_env" -> True
     "application", "unset_env" -> True
@@ -291,9 +303,12 @@ pub fn erlang_named_start(module: String, function: String) -> Bool {
   }
 }
 
-/// Whether a Gleam API registers or looks up a process name.
+/// Whether a Gleam API registers or looks up a process name, or keeps or
+/// reads a keyed registry entry. Building a registry handle reaches nothing.
 pub fn gleam_facility(module: String, function: String) -> Bool {
   case module, function {
+    "albedo_process/registry", "new" -> False
+    "albedo_process/registry", _ -> True
     "gleam/erlang/process", "register"
     | "gleam/erlang/process", "unregister"
     | "gleam/erlang/process", "named"

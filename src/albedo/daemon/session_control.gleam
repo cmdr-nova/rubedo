@@ -7,12 +7,14 @@
 //// every actor, so the handler lives in a shared table rather than in a
 //// process the caller would have to find.
 
-import albedo/daemon/keyed
 import albedo/harness/sdk/session_control.{type Op, type Reply}
+import albedo_process/registry.{type Registry}
+import gleam/erlang/atom
 
-/// The table holding the one coordinator handler, under `Handler`.
-type Table {
-  AlbedoAgents
+/// The table `albedo_agents`, holding the one coordinator handler under
+/// `Handler`.
+fn handlers() -> Registry(Key, fn(Op) -> Result(Reply, String)) {
+  registry.new(atom.create("albedo_agents"))
 }
 
 type Key {
@@ -22,10 +24,10 @@ type Key {
 /// Ask the installed coordinator. With no handler installed, or when the
 /// handler crashes, this returns an error instead of crashing the caller.
 pub fn call(op: Op) -> Result(Reply, String) {
-  keyed.call(
-    AlbedoAgents,
+  registry.call_with(
+    handlers(),
     Handler,
-    fn(handler: fn(Op) -> Result(Reply, String)) { handler(op) },
+    op,
     missing: Error("agents are unavailable"),
     crashed: Error("agents are unavailable; outcome unknown"),
   )
@@ -34,5 +36,5 @@ pub fn call(op: Op) -> Result(Reply, String) {
 /// Install the coordinator's handler. The session registry calls this once as
 /// it starts.
 pub fn register(handler: fn(Op) -> Result(Reply, String)) -> Nil {
-  keyed.register(AlbedoAgents, Handler, handler)
+  registry.register(handlers(), Handler, handler)
 }

@@ -15,7 +15,6 @@
 //// this table owns only delivery.
 
 import albedo/daemon/bus
-import albedo/daemon/keyed
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
 import albedo/harness/sdk/family
@@ -31,9 +30,11 @@ import albedo/harness/sdk/store
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_process/registry.{type Registry}
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -1352,9 +1353,9 @@ pub fn on_waiting(wake: fn() -> Nil) -> Nil {
 /// (a kernel host route, an HTTP request, an extension's service), so the inbox
 /// needs a lookup from session id to the actor that reads it. A missing or
 /// crashed session is not an error: the row is durable, and the dispatcher
-/// loads the session.
-type MailboxTable {
-  AlbedoMailbox
+/// loads the session. The table is `albedo_mailbox`.
+fn mailboxes() -> Registry(String, fn() -> Bool) {
+  registry.new(atom.create("albedo_mailbox"))
 }
 
 /// The persistent term key for the daemon's dispatcher.
@@ -1363,25 +1364,18 @@ type DispatcherKey {
 }
 
 fn mailbox_register(session: String, told: fn() -> Bool) -> Nil {
-  keyed.register(AlbedoMailbox, session, told)
+  registry.register(mailboxes(), session, told)
 }
 
 fn mailbox_forget(session: String) -> Nil {
-  keyed.forget(AlbedoMailbox, session)
+  registry.forget(mailboxes(), session)
 }
 
 /// The closure only sends, so this runs on the store's writer after a commit.
 /// It answers whether its actor is alive. A dead one's rows go to the
 /// dispatcher.
 fn mailbox_tell(session: String) -> Nil {
-  let told =
-    keyed.call(
-      AlbedoMailbox,
-      session,
-      fn(told: fn() -> Bool) { told() },
-      missing: False,
-      crashed: False,
-    )
+  let told = registry.call(mailboxes(), session, missing: False, crashed: False)
   case told {
     True -> Nil
     False -> mailbox_waiting()
@@ -1398,8 +1392,7 @@ fn mailbox_waiting() -> Nil {
 }
 
 fn mailbox_registered(session: String) -> Bool {
-  let found: Result(fn() -> Bool, Nil) = keyed.lookup(AlbedoMailbox, session)
-  result.is_ok(found)
+  result.is_ok(registry.lookup(mailboxes(), session))
 }
 
 fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil {

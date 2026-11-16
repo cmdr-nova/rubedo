@@ -6,8 +6,9 @@
 //// session id on `extension.Daemon`, and a context bound to the calling
 //// session on `host.Context`. Core calls `context` directly.
 
-import albedo/daemon/keyed
 import albedo/harness/sdk/command
+import albedo_process/registry.{type Registry}
+import gleam/erlang/atom
 import gleam/json
 
 /// The command context for `session`. Its state calls serialize through the
@@ -17,21 +18,22 @@ pub fn context(session: String) -> command.Context {
   command.Context(fn(op) { call(session, op) }, session)
 }
 
-/// The table from session id to the state closure its actor registered.
-type Table {
-  AlbedoCommands
+type StateCall =
+  fn(command.StateOp) -> Result(json.Json, command.StateError)
+
+/// The table `albedo_commands`, from session id to the state closure its
+/// actor registered.
+fn closures() -> Registry(String, StateCall) {
+  registry.new(atom.create("albedo_commands"))
 }
 
 /// Answer `session`'s state operations with `state_op` until `forget`.
-pub fn register(
-  session: String,
-  state_op: fn(command.StateOp) -> Result(json.Json, command.StateError),
-) -> Nil {
-  keyed.register(AlbedoCommands, session, state_op)
+pub fn register(session: String, state_op: StateCall) -> Nil {
+  registry.register(closures(), session, state_op)
 }
 
 pub fn forget(session: String) -> Nil {
-  keyed.forget(AlbedoCommands, session)
+  registry.forget(closures(), session)
 }
 
 /// The registered closure's answer, or an error when the session is not here.
@@ -41,12 +43,10 @@ fn call(
   session: String,
   op: command.StateOp,
 ) -> Result(json.Json, command.StateError) {
-  keyed.call(
-    AlbedoCommands,
+  registry.call_with(
+    closures(),
     session,
-    fn(state_op: fn(command.StateOp) -> Result(json.Json, command.StateError)) {
-      state_op(op)
-    },
+    op,
     missing: Error(command.SessionUnavailable),
     crashed: Error(command.Other("session state call failed; outcome unknown")),
   )

@@ -22,7 +22,6 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/history
-import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/maintenance
 import albedo/daemon/migrations
@@ -59,10 +58,12 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/transfer
+import albedo_process/registry as keyed
 import albedo_protect
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -2161,21 +2162,21 @@ fn published_host(registry: Subject(Message)) -> Result(runtime.Runtime, Nil) {
 /// The runtime host the registry serves, readable without a call to the
 /// registry actor. It is published while the registry is open and withdrawn
 /// when it begins to close, so a reader that finds nothing asks the actor,
-/// which refuses.
-type HostTable {
-  AlbedoRegistryHost
+/// which refuses. The table is `albedo_registry_host`.
+fn hosts() -> keyed.Registry(process.Pid, runtime.Runtime) {
+  keyed.new(atom.create("albedo_registry_host"))
 }
 
 fn publish_host(registry: process.Pid, host: runtime.Runtime) -> Nil {
-  keyed.register(AlbedoRegistryHost, registry, host)
+  keyed.register(hosts(), registry, host)
 }
 
 fn withdraw_host(registry: process.Pid) -> Nil {
-  keyed.forget(AlbedoRegistryHost, registry)
+  keyed.forget(hosts(), registry)
 }
 
 fn find_host(registry: process.Pid) -> Result(runtime.Runtime, Nil) {
-  keyed.lookup(AlbedoRegistryHost, registry)
+  keyed.lookup(hosts(), registry)
 }
 
 pub fn existing(

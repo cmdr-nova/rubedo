@@ -41,8 +41,15 @@ package's name, so the module `albedo_process/memo` is the atom
   context for each call. `once` runs one background job at a time per key,
   claimed in the ETS table `albedo_process_once`, and `subscriptions` wakes the
   current subscribers to a key once each, through the ETS table
-  `albedo_process_subscriptions`. Each table is created by the first caller that
-  finds none, in an unlinked owner that idles for the VM's lifetime. `pinned`
+  `albedo_process_subscriptions`. `registry` keeps keyed values in a named ETS
+  table its caller names, such as albedo's `albedo_mailbox`: a typed
+  `Registry(key, value)` handle registers, forgets and looks up entries, and
+  `call` and `call_with` run a stored closure of no arguments or one, answering
+  the caller's `missing` when there is none or it has another arity and
+  `crashed` when it raises. The package adds no table name of its own there; the
+  module that owns each table names it and builds its one handle. Each table is
+  created by the first caller that finds none, in an unlinked owner that idles
+  for the VM's lifetime, and a killed owner takes its entries with it. `pinned`
   keeps values for the VM's lifetime in persistent terms, and `flag` sets flags
   in the calling process's dictionary. `within.run` runs work on a helper it
   kills at a deadline.

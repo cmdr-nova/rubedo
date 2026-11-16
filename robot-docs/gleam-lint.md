@@ -351,16 +351,18 @@ The
 [`albedo_process_registration`](../tools/lint/src/albedo_lint/rules/process_registration.gleam)
 rule reads Gleam modules. It flags `@external(erlang, M, F)` bindings to
 `erlang` `register`, `unregister`, `whereis`, and `registered`, any `global`,
-`persistent_term`, or `albedo_registry` function, `ets:new`, and `application`
-`get_env`, `set_env`, and `unset_env`. It also flags bindings to the OTP starts
-that accept a name: `start`, `start_link`, and `start_monitor` in `gen_server`,
-`gen_statem`, and `gen_event`, and `start_link` in `supervisor` and
-`supervisor_bridge`. A binding cannot show its arguments, so every `ets:new` and
-OTP start binding counts. The rule also flags `register`, `unregister`, `named`,
-and `named_subject` from `gleam/erlang/process`, `named` from `gleam/otp/actor`,
-and `named` and `get_by_name` from `gleam/otp/factory_supervisor`. It resolves
-import aliases and unqualified imports. It is an error in the default and review
-profiles.
+`persistent_term`, or `albedo_process@registry` function, `ets:new`, and
+`application` `get_env`, `set_env`, and `unset_env`. It also flags bindings to
+the OTP starts that accept a name: `start`, `start_link`, and `start_monitor` in
+`gen_server`, `gen_statem`, and `gen_event`, and `start_link` in `supervisor`
+and `supervisor_bridge`. A binding cannot show its arguments, so every `ets:new`
+and OTP start binding counts. The rule also flags `register`, `unregister`,
+`named`, and `named_subject` from `gleam/erlang/process`, `named` from
+`gleam/otp/actor`, and `named` and `get_by_name` from
+`gleam/otp/factory_supervisor`. It flags every function of
+[`albedo_process/registry`](../packages/albedo_process/src/albedo_process/registry.gleam)
+except `new`, which only builds a handle. It resolves import aliases and
+unqualified imports. It is an error in the default and review profiles.
 
 The
 [Erlang registration check](../tools/lint/src/albedo_lint/erlang_registrations.gleam)
@@ -385,8 +387,11 @@ covered.
 Each allow-list entry names a file, a target, a reason, and a short note. A
 target is `module:function` for Erlang and `gleam/module.function` for Gleam
 APIs. Use the reasons `Cache`, `SingleFlight`, `Subscriptions`, `Lock`,
-`Setting`, or `HandleName`. `Setting` covers a plain value set once for the
-whole VM, such as the timer scale
+`Setting`, `HandleName`, or `Facility`. `Facility` covers the module that
+implements a facility these checks flag at each use, such as the `ets:new` in
+`albedo_process/registry` that creates the table its caller names; each use is
+reviewed where it happens. `Setting` covers a plain value set once for the whole
+VM, such as the timer scale
 [`albedo_clock.set_scale`](../packages/albedo_clock/src/albedo_clock.gleam)
 keeps in a persistent term. `HandleName` covers a fresh name from
 `process.new_name` that an opaque handle holds, so a supervised process keeps

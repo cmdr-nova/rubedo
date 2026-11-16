@@ -7,6 +7,7 @@
 //// compares and swaps the whole row. `Control` is an atomics array: cell 1
 //// latches overflow and cell 2 gates the wake.
 
+import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -67,8 +68,13 @@ pub fn subscribe_filtered(
     process.spawn_unlinked(fn() {
       let stop = process.new_subject()
       let monitor = process.monitor(owner)
-      register(queues(), ref, #(queue_new(), 0, 0, False))
-      register(subscribers(), ref, #(owner, notify, control, filter))
+      registry.register(queue_rows(), ref, #(queue_new(), 0, 0, False))
+      registry.register(subscriber_rows(), ref, #(
+        owner,
+        notify,
+        control,
+        filter,
+      ))
       process.send(ready, stop)
       let outcome =
         process.new_selector()
@@ -406,14 +412,14 @@ pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
 /// registry reads this instead of asking a session, which may be busy.
 pub fn mark_running(session: String, running: Bool) -> Nil {
   case running {
-    True -> register(atom.create("albedo_running"), session, process.self())
+    True -> registry.register(running_rows(), session, process.self())
     False -> forget(session, process.self())
   }
 }
 
 pub fn running(session: String) -> Bool {
-  case lookup(atom.create("albedo_running"), session) {
-    Ok(owner) -> process.is_alive(unsafe_pid(owner))
+  case registry.lookup(running_rows(), session) {
+    Ok(owner) -> process.is_alive(owner)
     Error(Nil) -> False
   }
 }
@@ -435,8 +441,7 @@ pub fn register_progress(
   owner: Pid,
   publish: fn(String) -> Nil,
 ) -> Nil {
-  let table = atom.create("albedo_session_progress")
-  register(table, session, #(owner, publish))
+  registry.register(progress_rows(), session, #(owner, publish))
   process.spawn_unlinked(fn() {
     let monitor = process.monitor(owner)
     let _ =
@@ -446,7 +451,10 @@ pub fn register_progress(
     forget(session, owner)
     let _ =
       albedo_protect.attempt(fn() {
-        delete_object(table, #(session, #(owner, publish)))
+        delete_object(atom.create("albedo_session_progress"), #(
+          session,
+          #(owner, publish),
+        ))
       })
     Nil
   })
@@ -454,9 +462,8 @@ pub fn register_progress(
 }
 
 pub fn progress(session: String, text: String) -> Nil {
-  case lookup(atom.create("albedo_session_progress"), session) {
-    Ok(found) -> {
-      let #(owner, publish): #(Pid, fn(String) -> Nil) = unsafe_coerce(found)
+  case registry.lookup(progress_rows(), session) {
+    Ok(#(owner, publish)) -> {
       case process.is_alive(owner) {
         True -> publish(text)
         False -> Nil
@@ -474,6 +481,25 @@ fn subscribers() -> Atom {
 
 fn queues() -> Atom {
   atom.create("albedo_bus_queues")
+}
+
+fn subscriber_rows() -> Registry(Reference, Subscriber) {
+  registry.new(subscribers())
+}
+
+fn queue_rows() -> Registry(Reference, Pending) {
+  registry.new(queues())
+}
+
+/// The table `albedo_running`: the owner of each session running a turn.
+fn running_rows() -> Registry(String, Pid) {
+  registry.new(atom.create("albedo_running"))
+}
+
+/// The table `albedo_session_progress`: each session's owner and the closure
+/// that publishes its model progress.
+fn progress_rows() -> Registry(String, #(Pid, fn(String) -> Nil)) {
+  registry.new(atom.create("albedo_session_progress"))
 }
 
 fn members(sessions: List(String)) -> Dict(String, Bool) {
@@ -522,23 +548,9 @@ fn replace(table: Atom, ref: Reference, previous: a, next: a) -> Bool {
   == 1
 }
 
-/// `{ok, Value}` from the registry, or `Error(Nil)` for `undefined`.
-fn lookup(table: Atom, id: String) -> Result(Dynamic, Nil) {
-  case decode.run(registry_lookup(table, id), decode.at([1], decode.dynamic)) {
-    Ok(value) -> Ok(value)
-    Error(_) -> Error(Nil)
-  }
-}
-
 fn ok() -> Dynamic {
   atom.to_dynamic(atom.create("ok"))
 }
-
-@external(erlang, "albedo_registry", "register")
-fn register(table: Atom, id: id, value: value) -> Nil
-
-@external(erlang, "albedo_registry", "lookup")
-fn registry_lookup(table: Atom, id: String) -> Dynamic
 
 @external(erlang, "ets", "whereis")
 fn ets_whereis(table: Atom) -> Dynamic
@@ -586,9 +598,3 @@ fn queue_in(event: String, queue: Queue) -> Queue
 
 @external(erlang, "queue", "to_list")
 fn queue_to_list(queue: Queue) -> List(String)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_pid(value: Dynamic) -> Pid
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_coerce(value: Dynamic) -> a

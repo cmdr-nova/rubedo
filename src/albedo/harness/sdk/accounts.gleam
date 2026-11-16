@@ -4,6 +4,7 @@
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
 import albedo_clock
+import albedo_process/registry.{type Registry}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -285,7 +286,7 @@ fn update_mark(
 /// limits that have ended.
 pub fn note(scope: String, id: String, until: Int) -> Nil {
   let now = albedo_clock.system_ms()
-  register(limits_table(), #(scope, id), until)
+  registry.register(limits(), #(scope, id), until)
   let ended = #(
     #(atom.create("_"), atom.create("$1")),
     [
@@ -299,11 +300,14 @@ pub fn note(scope: String, id: String, until: Int) -> Nil {
 
 /// The limit `note` recorded for this account, or 0.
 pub fn noted(scope: String, id: String) -> Int {
-  decode.run(lookup(limits_table(), #(scope, id)), {
-    use until <- decode.field(1, decode.int)
-    decode.success(until)
-  })
+  registry.lookup(limits(), #(scope, id))
   |> result.unwrap(0)
+}
+
+/// The table `albedo_account_limits`, from scope and account id to when the
+/// limit ends.
+fn limits() -> Registry(#(String, String), Int) {
+  registry.new(limits_table())
 }
 
 fn limits_table() -> Atom {
@@ -354,12 +358,6 @@ fn put(key: key, value: value) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_coerce(value: Dynamic) -> a
-
-@external(erlang, "albedo_registry", "register")
-fn register(table: Atom, id: #(String, String), until: Int) -> Nil
-
-@external(erlang, "albedo_registry", "lookup")
-fn lookup(table: Atom, id: #(String, String)) -> Dynamic
 
 @external(erlang, "ets", "select_delete")
 fn select_delete(

@@ -12,7 +12,6 @@
 //// the token never leaves the target. robot-docs/workspaces.md has the rest.
 
 import albedo/daemon/forwarding
-import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers.{type Refusal, Refusal}
@@ -28,6 +27,7 @@ import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
 import albedo_clock
+import albedo_process/registry.{type Registry}
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -1707,13 +1707,7 @@ fn finished(
   use moved <- result.map(mark_moved(ledger, move, sessions) |> storage)
   // The live actors of these sessions refuse new input from now on.
   list.each(sessions, fn(session) {
-    keyed.call(
-      watchers(),
-      session,
-      fn(tell: fn(Moved) -> Nil) { tell(moved) },
-      missing: Nil,
-      crashed: Nil,
-    )
+    registry.call_with(watchers(), session, moved, missing: Nil, crashed: Nil)
   })
 }
 
@@ -1895,15 +1889,17 @@ fn mark_moved(
 /// Called by a session actor as it starts, before it reads `moved`: `tell`
 /// hands it the record once a move of it finishes while it is live.
 pub fn watch(session: String, tell: fn(Moved) -> Nil) -> Nil {
-  keyed.register(watchers(), session, tell)
+  registry.register(watchers(), session, tell)
 }
 
 pub fn unwatch(session: String) -> Nil {
-  keyed.forget(watchers(), session)
+  registry.forget(watchers(), session)
 }
 
-fn watchers() -> atom.Atom {
-  atom.create("albedo_session_moves")
+/// The table `albedo_session_moves`, from session id to the closure its live
+/// actor registered.
+fn watchers() -> Registry(String, fn(Moved) -> Nil) {
+  registry.new(atom.create("albedo_session_moves"))
 }
 
 /// Calls `path` with the JSON `body` on the daemon `session` moved to,

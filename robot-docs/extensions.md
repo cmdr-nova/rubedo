@@ -280,18 +280,17 @@ is the only exception.
 These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
 modules. No lint rule checks those Erlang calls, so check them in review.
-Process-wide infrastructure lives where every layer can use it:
-`albedo_registry` in `src/albedo/`, and process helpers such as
+Process-wide infrastructure lives where every layer can use it, in process
+helpers such as
 [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) in
 [workspace packages](workspace-packages.md).
-[`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
-registries whose tables outlive their callers.
+[`albedo_process/registry`](../packages/albedo_process/src/albedo_process/registry.gleam)
+holds keyed ETS registries whose tables outlive their callers.
 [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam) answers albedo's priv
 directory from the [host resources](runtime.md#host-resources) the daemon
-installed at boot. The daemon keeps its own handler registries in
-`albedo_registry` tables through [`keyed`](../src/albedo/daemon/keyed.gleam),
-such as the coordinator in
-[`session_control`](../src/albedo/daemon/session_control.gleam) and the state
+installed at boot. The daemon keeps its own handler registries in such tables,
+each behind a typed handle in the module that owns it, such as the coordinator
+in [`session_control`](../src/albedo/daemon/session_control.gleam) and the state
 closures in [`command_state`](../src/albedo/daemon/command_state.gleam).
 Extensions reach them only through capabilities in their context, such as
 `control` and `session_state`, that they [declare](#extension-capabilities). Do

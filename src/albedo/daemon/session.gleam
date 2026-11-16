@@ -27,7 +27,6 @@ import albedo/daemon/history
 import albedo/daemon/http_history
 import albedo/daemon/images
 import albedo/daemon/inbox
-import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/operations
@@ -78,12 +77,14 @@ import albedo/harness/size
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo_process
+import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -4180,20 +4181,21 @@ fn garbage_collect() -> Bool
 /// Live session actors by id. A session registers itself when it starts and is
 /// forgotten when it closes, so a registry that restarts after a crash adopts
 /// the sessions still running instead of starting a second actor for one.
-type LiveTable {
-  AlbedoSessions
+/// The table is `albedo_sessions`.
+fn live_sessions() -> Registry(String, Session) {
+  registry.new(atom.create("albedo_sessions"))
 }
 
 fn live_register(session: String, subject: Session) -> Nil {
-  keyed.register(AlbedoSessions, session, subject)
+  registry.register(live_sessions(), session, subject)
 }
 
 fn live_forget(session: String) -> Nil {
-  keyed.forget(AlbedoSessions, session)
+  registry.forget(live_sessions(), session)
 }
 
 fn live_find(session: String) -> Result(Session, Nil) {
-  keyed.lookup(AlbedoSessions, session)
+  registry.lookup(live_sessions(), session)
 }
 
 fn owner_alive(session: Session) -> Bool {

@@ -3,6 +3,7 @@
 %% reads remain safe even before queued death cleanup runs.
 -module(albedo_running_test).
 -include_lib("eunit/include/eunit.hrl").
+-define(REGISTRY, 'albedo_process@registry').
 
 old_owner_cleanup_preserves_replacement_test() ->
     Session = make_ref(),
@@ -22,7 +23,7 @@ old_owner_cleanup_preserves_replacement_test() ->
         ?assertEqual([{Session, Replacement}], ets:lookup(albedo_running, Session)),
         ?assertMatch(
             {ok, {Replacement, _}},
-            albedo_registry:lookup(albedo_session_progress, Session)
+            ?REGISTRY:lookup(?REGISTRY:new(albedo_session_progress), Session)
         )
     after
         stop(Previous),
@@ -47,15 +48,15 @@ dead_owner_reads_idle_before_monitor_removes_record_test() ->
         wait_for_exit(Watcher)
     end,
     ?assertEqual([], ets:lookup(albedo_running, Session)),
-    ?assertEqual(undefined, albedo_registry:lookup(albedo_session_progress, Session)).
+    ?assertEqual({error, nil}, ?REGISTRY:lookup(?REGISTRY:new(albedo_session_progress), Session)).
 
 owner(Session) ->
     %% Initialise detached tables before tracing, leaving only the progress
     %% monitor as a spawned child of the registering owner.
-    nil = albedo_registry:register(albedo_running, warmup, self()),
-    nil = albedo_registry:forget(albedo_running, warmup),
-    nil = albedo_registry:register(albedo_session_progress, warmup, self()),
-    nil = albedo_registry:forget(albedo_session_progress, warmup),
+    nil = ?REGISTRY:register(?REGISTRY:new(albedo_running), warmup, self()),
+    nil = ?REGISTRY:forget(?REGISTRY:new(albedo_running), warmup),
+    nil = ?REGISTRY:register(?REGISTRY:new(albedo_session_progress), warmup, self()),
+    nil = ?REGISTRY:forget(?REGISTRY:new(albedo_session_progress), warmup),
     Parent = self(),
     Owner = spawn(fun() ->
         receive
