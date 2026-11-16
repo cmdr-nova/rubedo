@@ -332,6 +332,42 @@ pub fn main() {
     ),
     0,
   )
+  // An operation reaches the call bound with `let`, piped, or through a
+  // helper in the same module; each needs the declaration, and declaring
+  // it settles each.
+  let indirect = [
+    #(
+      "capability.Correspondence",
+      "pub fn go(daemon: extension.Daemon, id) { let op = command.QueueDrop([])\n daemon.session_state(id).state(op) }",
+    ),
+    #(
+      "capability.Correspondence",
+      "pub fn go(daemon: extension.Daemon, id) { command.QueueDrop([]) |> daemon.session_state(id).state }",
+    ),
+    #(
+      "capability.Correspondence",
+      "fn run(daemon: extension.Daemon, id, op: command.StateOp) { daemon.session_state(id).state(op) }\npub fn go(daemon: extension.Daemon, id) { run(daemon, id, command.QueueDrop([])) }",
+    ),
+    #(
+      "capability.History",
+      "pub fn go(daemon: extension.Daemon, id) { let op = command.KernelRead(fn(_) { Ok(Nil) })\n daemon.session_state(id).state(op) }",
+    ),
+  ]
+  list.each(indirect, fn(entry) {
+    let #(needed, body) = entry
+    check(
+      root,
+      "alpha/letters.gleam",
+      inbox_uses("capability.SessionState", body),
+      1,
+    )
+    check(
+      root,
+      "alpha/letters.gleam",
+      inbox_uses(needed <> ", capability.SessionState", body),
+      0,
+    )
+  })
 
   // A local tuple of a name and a three-argument function is not a host
   // route; one in a route list, or returned as routes, is.
