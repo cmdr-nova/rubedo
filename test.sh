@@ -105,6 +105,7 @@ changed() {
 }
 
 suite "gleam test" gleam test
+suite "workspace packages" test/packages.sh test
 suite "lint rules" tools/lint/test.sh
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...

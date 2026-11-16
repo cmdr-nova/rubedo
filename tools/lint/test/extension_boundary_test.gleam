@@ -286,6 +286,32 @@ pub fn main() {
       )
     },
   )
+  // A workspace package under packages/ is a declared dependency: extensions
+  // and core import its Gleam API, but no extension binds its Erlang module.
+  list.each(
+    [
+      extension_daemon_import.rule,
+      extension_harness_import.rule,
+      extension_cross_import.rule,
+      core_extension_import.rule,
+    ],
+    fn(make_rule) {
+      check(
+        root,
+        make_rule,
+        "alpha/imports.gleam",
+        "import aws_sigv4.{type Credentials}\nimport aws_event_stream as eventstream",
+        0,
+      )
+    },
+  )
+  check(
+    root,
+    extension_external.rule,
+    "alpha/imports.gleam",
+    "@external(erlang, \"aws_sigv4\", \"sign\")\npub fn sign() -> Nil",
+    1,
+  )
   let source =
     "import albedo/daemon/mail as mailbox\nimport albedo/harness/runtime/catalog.{type Catalog}\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil"
   let assert Ok(_) = simplifile.create_directory_all(root <> "/test")

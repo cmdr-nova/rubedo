@@ -34,7 +34,9 @@ gleeunit = ">= 1.0.0 and < 2.0.0"
 
 # Commit lint profile. See robot-docs/gleam-lint.md for review and audit modes.
 [tools.glinter]
-include = ["src/", "test/"]
+# Workspace packages get glinter's own rules. albedo's rules read only src/.
+include = ["src/", "test/", "packages/"]
+exclude = ["packages/*/build/"]
 stats = true
 warnings_as_errors = true
 
