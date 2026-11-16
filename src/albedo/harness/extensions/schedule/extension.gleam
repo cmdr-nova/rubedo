@@ -3,6 +3,7 @@ import albedo/harness/extensions/schedule/migrations/revision
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Argument, Command, Data}
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/page
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/storage
@@ -42,7 +43,12 @@ pub fn extension() -> extension.Extension {
         ),
       ]),
       extension.GlancePlugin(service.sidebar, service.resource_url),
-      extension.MigrationPlugin(extension.SchemaMigration(revision.apply)),
+      // Defaulted columns: a build without them reads the rows it knows.
+      extension.MigrationPlugin(extension.SchemaMigration(
+        "schedule_revision",
+        migration.Additive,
+        revision.apply,
+      )),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.CleanPlugin(fn(db, session) {
         storage.forget_session(db, ["schedules"], session)

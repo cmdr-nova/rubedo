@@ -157,6 +157,10 @@ pub fn adapter() -> transfer.Adapter {
           "daemon-wide markers of upgrades this home applied",
         ),
         transfer.Excluded(
+          "breaking_migrations",
+          "upgrades this home ran that older daemons cannot read; the target records its own",
+        ),
+        transfer.Excluded(
           "quota_sample",
           "account quota readings belong to the daemon, not a session",
         ),

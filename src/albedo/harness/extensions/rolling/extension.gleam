@@ -5,6 +5,7 @@ import albedo/harness/extensions/rolling/migrations/observation
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/rolling/transfer
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 
@@ -16,7 +17,13 @@ fn bundle(strategy: compaction.Strategy) -> extension.Extension {
     [
       extension.TransferPlugin(transfer.adapter()),
       extension.CompactionPlugin(strategy),
-      extension.MigrationPlugin(extension.SchemaMigration(observation.apply)),
+      // Drops a table that only cached each request's observation; a build
+      // that still uses it creates it again, empty.
+      extension.MigrationPlugin(extension.SchemaMigration(
+        "rolling_observation",
+        migration.Additive,
+        observation.apply,
+      )),
       extension.CleanPlugin(fn(db, session) {
         storage.forget_session(db, ["rolling_compaction_state"], session)
       }),

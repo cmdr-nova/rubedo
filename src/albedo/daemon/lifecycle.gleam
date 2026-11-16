@@ -76,13 +76,25 @@ fn home_default() -> Result(String, Nil) {
 /// Report that another daemon or maintenance command holds `home`, tell a
 /// waiting CLI, and halt with status 75.
 pub fn refuse_home(home: String) -> Nil {
-  io.println_error(
+  refuse(
     "storage is in use by another albedo daemon or maintenance command for ALBEDO_HOME="
-    <> home,
+      <> home,
+    75,
   )
+}
+
+/// Report that this build cannot read its home's storage, tell a waiting
+/// CLI, and halt with status 78 (EX_CONFIG): a retry fails the same way until
+/// albedo is updated or the home restored.
+pub fn refuse_storage(message: String) -> Nil {
+  refuse(message, 78)
+}
+
+fn refuse(message: String, status: Int) -> Nil {
+  io.println_error(message)
   standby_flush()
-  standby_exiting(75)
-  halt(75)
+  standby_exiting(status)
+  halt(status)
 }
 
 /// A loopback port nothing listens on, which the OS just picked.

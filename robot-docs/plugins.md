@@ -114,8 +114,9 @@ The same `Plugin` type declares provider and model catalogs, login, services,
 startup, migrations, settings, cleanup, state transfer, history and worktree
 following, and scheduled prompts. `ServicePlugin` defines an admission policy
 and a body limit for its routes. `MigrationPlugin` distinguishes schema
-migrations from data migrations. `CleanPlugin` runs for installed extensions
-when a session is deleted, including extensions that are disabled.
+migrations from data migrations, and each names itself and declares whether it
+is [breaking](extensions.md#migrations). `CleanPlugin` runs for installed
+extensions when a session is deleted, including extensions that are disabled.
 `StartupPlugin` receives an `extension.Startup` with the store, the extension's
 [storage handle](extensions.md#extension-storage), the daemon's `inbox`, and an
 `invalidate` callback. The inbox and `invalidate` are

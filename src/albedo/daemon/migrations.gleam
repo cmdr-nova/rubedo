@@ -7,21 +7,71 @@ import albedo/daemon/migrations/session_prompts
 import albedo/daemon/migrations/session_titles
 import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/migrations/usage_hours
+import albedo/harness/sdk/migration.{type Compatibility, Additive, Breaking}
 import albedo/harness/sdk/store
+import gleam/list
 import gleam/result
+
+/// One core upgrade: its name, what a build without it makes of its result,
+/// and its run, which takes the pre-upgrade backup path and returns the rows
+/// it rewrote.
+type Step {
+  Step(
+    name: String,
+    compatibility: Compatibility,
+    run: fn(store.Store, String) -> Result(Int, String),
+  )
+}
+
+/// Breaking core migrations whose step was removed. A home may record them,
+/// so their names stay known for good.
+const retired: List(String) = []
 
 /// Upgrade image storage, classify transcript rows, note which profiles wrote
 /// each session's rows, move session prompts to their own table, then move
-/// waiting inputs into the inbox.
+/// waiting inputs into the inbox. Each step's compatibility says why.
+fn steps() -> List(Step) {
+  [
+    // Rows keep references to images moved out of them.
+    Step("image_store", Breaking, image_store.run),
+    // A new column, filled, and indexes over it.
+    Step("transcript_classes", Additive, rowless(transcript_classes.run)),
+    // A new table, filled, kept by triggers on the rows every build writes.
+    Step("session_profiles", Additive, rowless(session_profiles.run)),
+    // The prompt columns leave `sessions` for a table of their own.
+    Step("session_prompts", Breaking, rowless(session_prompts.run)),
+    // A flag every build that has the column reads the same way.
+    Step("session_titles", Additive, rowless(session_titles.run)),
+    // A new table, filled, kept by a trigger on the rows every build writes.
+    Step("usage_hours", Additive, rowless(usage_hours.run)),
+    // Waiting inputs leave `pending_inputs`, and later ones never go there.
+    Step("pending_inputs_inbox", Breaking, rowless(pending_inputs_inbox.run)),
+  ]
+}
+
+fn rowless(
+  run: fn(store.Store) -> Result(Nil, String),
+) -> fn(store.Store, String) -> Result(Int, String) {
+  fn(ledger, _backup) { run(ledger) |> result.replace(0) }
+}
+
+/// Runs every core step in order, recording each breaking one first, and
+/// stops at the first failure. Returns the rows each step rewrote.
 /// Extension upgrades follow via the runtime; this module knows only core
 /// storage.
-pub fn run(ledger: store.Store, backup: String) -> Result(Int, String) {
-  use moved <- result.try(image_store.run(ledger, backup))
-  use _ <- result.try(transcript_classes.run(ledger))
-  use _ <- result.try(session_profiles.run(ledger))
-  use _ <- result.try(session_prompts.run(ledger))
-  use _ <- result.try(session_titles.run(ledger))
-  use _ <- result.try(usage_hours.run(ledger))
-  use _ <- result.try(pending_inputs_inbox.run(ledger))
-  Ok(moved)
+pub fn run(
+  ledger: store.Store,
+  backup: String,
+) -> Result(List(#(String, Int)), String) {
+  list.try_map(steps(), fn(step) {
+    migration.apply(ledger, step.name, step.compatibility, fn() {
+      step.run(ledger, backup)
+    })
+    |> result.map(fn(rows) { #(step.name, rows) })
+  })
+}
+
+/// Every core migration name a home may record, retired ones included.
+pub fn names() -> List(String) {
+  list.append(list.map(steps(), fn(step) { step.name }), retired)
 }

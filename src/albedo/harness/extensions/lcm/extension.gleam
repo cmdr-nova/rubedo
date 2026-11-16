@@ -4,6 +4,7 @@ import albedo/harness/compaction
 import albedo/harness/extensions/lcm/core
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/sdk/extension as harness_extension
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import gleam/result
@@ -47,8 +48,11 @@ fn bundle(
       harness_extension.CleanPlugin(graph.forget_session),
       // The graph's owner is lcm-memory, which this extension requires.
       harness_extension.FeaturePlugin(graph.owner()),
+      // A build that still calls the extension `lcm` finds sessions and
+      // settings naming one it does not have.
       harness_extension.MigrationPlugin(harness_extension.DataMigration(
         "coding_lcm_name",
+        migration.Breaking,
         rename_former,
       )),
     ],

@@ -49,6 +49,7 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/protect
@@ -528,6 +529,26 @@ fn workers(state: State) -> List(session.Session) {
   |> list.filter_map(fn(pair) { option.to_result(pair.1, Nil) })
 }
 
+/// The breaking migrations `home` records that this build does not know,
+/// read before anything opens its storage. A newer build ran them; this one
+/// would misread what they wrote, so the daemon refuses the home instead.
+pub fn unknown_migrations(
+  home: String,
+  installed: List(extension.Extension),
+) -> Result(List(String), String) {
+  migration.unknown(home <> "/albedo.sqlite", known_migrations(installed))
+}
+
+/// Every migration this build declares, core, kernel, and `installed`
+/// extensions', whether breaking or not.
+pub fn known_migrations(installed: List(extension.Extension)) -> List(String) {
+  list.flatten([
+    migrations.names(),
+    [cell_images.name],
+    extension.migration_names(installed),
+  ])
+}
+
 /// Schema and one-time migrations, before any session starts.
 pub fn prepare_storage(
   config: Config,
@@ -568,7 +589,7 @@ pub fn prepare_storage(
     <> "/backups/albedo-before-image-store-"
     <> int.to_string(usage.now())
     <> ".sqlite"
-  use moved <- result.try(
+  use core <- result.try(
     startup.measure("core data migrations", fn() {
       migrations.run(runtime.ledger(host), backup)
     }),
@@ -579,9 +600,15 @@ pub fn prepare_storage(
     }),
   )
   // The kernel's own data upgrade keeps the name the migrations table records.
+  // Cell outputs keep references to images moved out of them.
   use cells <- result.try(
     startup.measure("kernel data migrations", fn() {
-      cell_images.run(runtime.ledger(host), backup)
+      migration.apply(
+        runtime.ledger(host),
+        cell_images.name,
+        migration.Breaking,
+        fn() { cell_images.run(runtime.ledger(host), backup) },
+      )
     }),
   )
   use upgraded <- result.try(
@@ -589,7 +616,7 @@ pub fn prepare_storage(
       runtime.migrate(host, backup)
     }),
   )
-  let upgraded = [#("cell_images", cells), ..upgraded]
+  let upgraded = list.flatten([core, [#(cell_images.name, cells)], upgraded])
   // Before anything reattaches: kernels another daemon booted stay its own.
   use disowned <- result.try(link.disown(runtime.ledger(host)))
   use _ <- result.try(
@@ -613,15 +640,6 @@ pub fn prepare_storage(
         "kernel records: left "
         <> int.to_string(rows)
         <> " kernels of another daemon's home alone",
-      )
-  }
-  case moved {
-    0 -> Nil
-    rows ->
-      io.println(
-        "image store: moved images out of "
-        <> int.to_string(rows)
-        <> " transcript rows",
       )
   }
   case

@@ -19,7 +19,8 @@
   "move_checklist_test.py",
   "move_versions_test.py",
 ]
-"test/reference-daemon.sh" = ["move_versions_test.py"]
+"test/reference-daemon.sh" = ["move_versions_test.py", "downgrade_test.py"]
+"test/e2e/reference_support.py" = ["move_versions_test.py", "downgrade_test.py"]
 "test/e2e/_transfer_support.py" = [
   "transfer_test.py",
   "transfer_activation_test.py",
@@ -28,6 +29,11 @@
   "move_forward_test.py",
   "move_checklist_test.py",
   "move_versions_test.py",
+]
+# The breaking-migration record and the startup refusal that reads it.
+"src/albedo/harness/sdk/migration.gleam" = [
+  "downgrade_test.py",
+  "migrations_test.py",
 ]
 "src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
@@ -156,6 +162,7 @@
 "src/albedo/harness/kernel/migrations/**" = [
   "migrations_test.py",
   "move_versions_test.py",
+  "downgrade_test.py",
 ]
 "src/albedo/harness/kernel/transfer.gleam" = [
   "transfer_test.py",
@@ -286,6 +293,7 @@
 "src/albedo/daemon/migrations*" = [
   "migrations_test.py",
   "move_versions_test.py",
+  "downgrade_test.py",
 ]
 "src/albedo/daemon/**" = [
   "daemon_test.py",

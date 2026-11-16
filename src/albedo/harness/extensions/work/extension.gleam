@@ -6,6 +6,7 @@ import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/storage
 import gleam/http
@@ -62,7 +63,11 @@ pub fn extension() -> harness_extension.Extension {
         65_536,
         service.dispatch,
       )),
+      // A defaulted column and an index: a build without them reads the
+      // rows it knows.
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "work_cwd",
+        migration.Additive,
         cwd.apply,
       )),
       harness_extension.CleanPlugin(fn(db, session) {

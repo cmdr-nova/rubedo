@@ -93,6 +93,7 @@ and the [repository agent instructions](../AGENTS.md).
 
 - [Testing](testing.md): concurrency, fixtures, and cleanup.
 - [Gleam checks](gleam-lint.md): lint rules and review profiles.
-- [Migrations](migrations.md): storage changes and startup order.
+- [Migrations](migrations.md): storage changes, startup order, and the downgrade
+  refusal.
 - [Performance](perf.md): measurement commands, metrics, and gates.
 - [Release](release.md): builds, packages, and smoke tests.

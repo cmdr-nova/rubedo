@@ -148,8 +148,10 @@ To add a column later, call `storage.add_columns(db, "table", [#(name, type)])`
 from the initializer, or add a `MigrationPlugin`. A transfer carries every
 column, and a daemon refuses a segment with a column its own table lacks, so a
 new column on a carried table also stops moves to older daemons. Bump the
-table's transfer version when the rows change meaning. See
-[migrations](../robot-docs/migrations.md).
+table's transfer version when the rows change meaning. A `MigrationPlugin` names
+itself and declares `migration.Additive` or `migration.Breaking`. An older
+daemon that lacks a breaking one refuses the home. See
+[migrations](../robot-docs/migrations.md#downgrades).
 
 ## Add a Python binding
 

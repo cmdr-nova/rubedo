@@ -116,9 +116,18 @@ Bump the pin when a commit that users run lands, such as one deployed to another
 host, or when the reference falls back past a transfer protocol change.
 
 1. Set `REFERENCE` to the full commit hash.
-2. Run `nix develop -c python3 test/e2e/run.py move_versions_test.py`.
+2. Run
+   `nix develop -c python3 test/e2e/run.py move_versions_test.py downgrade_test.py`.
 3. Report a failure of the supported move as an incompatibility between the two
    builds. Do not loosen an assertion to make it pass.
+
+[`reference_support.py`](../test/e2e/reference_support.py) builds the reference
+on first use. Its `run_reference` points a test daemon's next boot at the
+reference daemon and CLI. [`downgrade_test.py`](../test/e2e/downgrade_test.py)
+uses it to restart a home this checkout upgraded on the reference build, and
+checks that the reference reads a session this checkout wrote. A rollback across
+a breaking migration is not supported, so bump the pin past each new breaking
+migration. See [downgrades](migrations.md#downgrades).
 
 [`areas.toml`](../test/e2e/areas.toml) selects the file for changes to transfer
 code, adapters, migrations, and the core tables in `conversation.gleam` and

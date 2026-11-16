@@ -38,10 +38,12 @@ import albedo/daemon/settings
 import albedo/daemon/stalls
 import albedo/daemon/transfers
 import albedo/daemon/webhook_intake
+import albedo/harness/extensions
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
@@ -76,6 +78,7 @@ type HttpBoundary {
 /// Returns the daemon's port and the webhook intake's port.
 pub fn start(
   config: Config,
+  installed: extensions.Config,
   port: Int,
   webhook_port: Int,
 ) -> Result(#(Int, Int), String) {
@@ -84,7 +87,7 @@ pub fn start(
   io.println("startup: opening storage and installing extensions")
   use host <- result.try(
     startup.measure("runtime", fn() {
-      runtime.start(config.home <> "/albedo.sqlite")
+      runtime.start_with_config(config.home <> "/albedo.sqlite", installed)
     })
     |> result.map_error(fn(error) {
       case error {
@@ -932,10 +935,20 @@ pub fn main() -> Nil {
     Error(error) -> panic as error.message
   }
   startup.measure("preserve code", fn() { boot_code.prepare(home) })
+  let installed = startup.measure("extension declarations", extensions.defaults)
+  // Before anything opens storage: a home a newer build upgraded past what
+  // this one can read is refused, unwritten.
+  case registry.unknown_migrations(home, installed.extensions) {
+    Ok([]) -> Nil
+    Ok(names) -> lifecycle.refuse_storage(migration.refusal(names))
+    Error(reason) ->
+      panic as { "could not read the migration record: " <> reason }
+  }
   // A fixed port gives services such as the proxy a stable base url.
   let #(port, webhook_port) = case
     start(
       config,
+      installed,
       setting("ALBEDO_PORT", 0, 0, 65_535),
       setting("ALBEDO_WEBHOOK_PORT", default_webhook_port(home), 0, 65_535),
     )

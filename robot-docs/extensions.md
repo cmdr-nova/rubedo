@@ -507,6 +507,25 @@ extension code:
   exempt: read them through the typed operations above. The rule also flags a
   `tables` entry the extension does not create.
 
+### Migrations
+
+An extension changes its stored data with a `MigrationPlugin`. Both variants of
+[`extension.Migration`](../src/albedo/harness/sdk/extension.gleam) take a `name`
+and a [`migration.Compatibility`](../src/albedo/harness/sdk/migration.gleam):
+
+- `SchemaMigration(name, compatibility, apply)` runs on a connection right after
+  the extension's initialiser, at every startup. Make `apply` idempotent.
+- `DataMigration(name, compatibility, run)` runs after core data migrations,
+  with the extension's handle and the pre-upgrade backup path. It returns the
+  rows it rewrote.
+
+Mark a migration `Breaking` when a build without it would misread or lose the
+extension's data, for example after a rename or a format rewrite. The host
+records a breaking migration's name in the home before it writes, and a build
+that does not know the name refuses that home. Prefix the name with the
+extension's name, never change it, and keep a breaking migration declared after
+it has nothing left to do. See [downgrades](migrations.md#downgrades).
+
 ### Public features own their tables
 
 A [public feature](#public-feature-dependencies) runs its SQL under its owner's

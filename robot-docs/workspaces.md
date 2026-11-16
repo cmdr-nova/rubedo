@@ -134,6 +134,9 @@ expires nothing there.
 each refusal code, including a quarantined extension. See
 [mixed-version moves](testing.md#mixed-version-moves).
 
+Starting an older daemon on a whole home that a newer one upgraded is a
+different case. See [downgrades](migrations.md#downgrades).
+
 ## Browsing
 
 [`folders.directory`](../src/albedo/daemon/folders.gleam) returns a directory

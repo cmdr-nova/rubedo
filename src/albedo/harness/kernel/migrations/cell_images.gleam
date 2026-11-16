@@ -12,6 +12,10 @@ import gleam/option.{None, Some}
 import gleam/result
 import sqlight
 
+/// The name the migrations table records this upgrade's completion under, and
+/// its breaking record.
+pub const name = "cell_images"
+
 /// Move legacy inline cell screenshots into the shared image store. Each page
 /// commits independently; an interrupted startup rechecks the remaining rows.
 pub fn run(storage: store.Store, backup: String) -> Result(Int, String) {

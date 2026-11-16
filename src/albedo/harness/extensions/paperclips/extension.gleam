@@ -9,6 +9,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/service as http_service
 import gleam/http
 
@@ -57,19 +58,31 @@ pub fn extension() -> harness_extension.Extension {
         65_536,
         service.dispatch,
       )),
+      // Defaulted columns, and a dropped index a build that still wants it
+      // creates again: a build without them reads the rows it knows.
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "paperclips_title",
+        migration.Additive,
         title.apply,
       )),
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "paperclips_scope",
+        migration.Additive,
         scope.apply,
       )),
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "paperclips_reply",
+        migration.Additive,
         reply.apply,
       )),
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "paperclips_resolution",
+        migration.Additive,
         resolution.apply,
       )),
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+        "paperclips_revision",
+        migration.Additive,
         revision.apply,
       )),
       // The route's workspace records where a new vent was filed; the

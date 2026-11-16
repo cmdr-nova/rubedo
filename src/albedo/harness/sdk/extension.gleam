@@ -15,6 +15,7 @@ import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
@@ -727,14 +728,25 @@ pub type McpServers {
   )
 }
 
+/// Every migration has a `name`, unique across the daemon and stable forever:
+/// a home records a breaking one under it, and a daemon that finds a name it
+/// does not know refuses that home. Prefix it with the extension's name. Keep
+/// a breaking migration declared after it has nothing left to do, with a `run`
+/// or `apply` that does nothing, so its name stays known.
 pub type Migration {
-  /// Applied immediately after the owning extension creates its tables.
-  SchemaMigration(apply: fn(sqlight.Connection) -> Result(Nil, String))
+  /// Applied immediately after the owning extension creates its tables, in
+  /// the same transaction as its record when it is breaking.
+  SchemaMigration(
+    name: String,
+    compatibility: migration.Compatibility,
+    apply: fn(sqlight.Connection) -> Result(Nil, String),
+  )
   /// Applied after core data upgrades, with the same pre-upgrade backup path.
   /// Returns the number of rows rewritten for startup reporting. `run`
   /// receives the owning extension's storage handle.
   DataMigration(
     name: String,
+    compatibility: migration.Compatibility,
     run: fn(storage.Storage, String) -> Result(Int, String),
   )
 }
@@ -1499,7 +1511,17 @@ fn started(
       use _ <- result.try(extension.initialise(setup))
       list.try_each(extension.plugins, fn(plugin) {
         case plugin {
-          MigrationPlugin(SchemaMigration(apply)) -> store.query(ledger, apply)
+          MigrationPlugin(SchemaMigration(name, compatibility, apply)) ->
+            store.query(ledger, fn(db) {
+              use _ <- result.try(case compatibility {
+                migration.Additive -> Ok(Nil)
+                migration.Breaking -> migration.record(db, name)
+              })
+              apply(db)
+              |> result.map_error(fn(error) {
+                "migration " <> name <> ": " <> error
+              })
+            })
           _ -> Ok(Nil)
         }
       })
@@ -1646,18 +1668,30 @@ pub fn migrate(
 ) -> Result(List(#(String, Int)), String) {
   extension_values(installed, fn(extension, plugin) {
     case plugin {
-      MigrationPlugin(DataMigration(name, run)) ->
+      MigrationPlugin(DataMigration(name, compatibility, run)) ->
         Ok(
-          #(name, fn(ledger, backup) {
+          #(name, compatibility, fn() {
             run(storage_of(extension, ledger), backup)
           }),
         )
       _ -> Error(Nil)
     }
   })
-  |> list.try_map(fn(migration) {
-    migration.1(ledger, backup)
-    |> result.map(fn(count) { #(migration.0, count) })
+  |> list.try_map(fn(declared) {
+    let #(name, compatibility, run) = declared
+    migration.apply(ledger, name, compatibility, run)
+    |> result.map(fn(count) { #(name, count) })
+  })
+}
+
+/// The name of every migration `installed` declares, schema and data: each
+/// breaking one a home may record that this build knows.
+pub fn migration_names(installed: List(Extension)) -> List(String) {
+  extension_values(installed, fn(_, plugin) {
+    case plugin {
+      MigrationPlugin(declared) -> Ok(declared.name)
+      _ -> Error(Nil)
+    }
   })
 }
 

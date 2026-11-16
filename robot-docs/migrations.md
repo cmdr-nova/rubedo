@@ -7,13 +7,15 @@ extension data migrations.
 
 ## Startup order
 
-[server.start](../src/albedo/daemon/server.gleam) calls
-`registry.prepare_storage` before serving sessions.
+[server.main](../src/albedo/daemon/server.gleam) checks the home's
+[breaking-migration record](#downgrades) before anything opens storage. Then
+`server.start` calls `registry.prepare_storage` before serving sessions.
 [Core migrations.run](../src/albedo/daemon/migrations.gleam) runs image storage,
 transcript classification, session profiles, prompts, titles, usage-hour, and
 waiting-input upgrades in that order. Each result is checked, so an error stops
 the sequence. The last moves inputs from the retired `pending_inputs` table into
-the [inbox](inbox.md).
+the [inbox](inbox.md). Startup prints `migration <name>: <rows> rows` for each
+core, kernel, and extension migration that rewrote rows.
 
 After the core upgrades, `prepare_storage` runs the kernel's
 [`cell_images`](../src/albedo/harness/kernel/migrations/cell_images.gleam)
@@ -36,6 +38,118 @@ moves older session prompt columns into the prompt table.
 handles older transcript rows. Inspect each migration's transaction and marker
 logic before changing its restart behavior. These upgrades do not all share one
 transaction.
+
+## Downgrades
+
+A daemon refuses to start on a home that a newer build upgraded with a breaking
+migration this build does not know. Additive changes never block a rollback.
+
+Every migration declares a
+[`migration.Compatibility`](../src/albedo/harness/sdk/migration.gleam):
+
+- `Additive`: a build without the migration still reads the home correctly. A
+  new table or index, a nullable or defaulted column, or a backfill of one of
+  those is additive. Nothing is recorded.
+- `Breaking`: a build without the migration would misread or lose data. Rows
+  moved to another table, a column renamed, dropped, or given a new meaning, and
+  values rewritten into a new format are breaking.
+
+### Record
+
+`migration.apply` and `migration.record` write a breaking migration's name to
+the `breaking_migrations` table before the migration writes anything. The table
+is created on first use. A data migration's record commits in its own
+transaction first, so a run interrupted half way is still recorded. An extension
+schema migration's record commits in the same transaction as its schema change.
+Breaking migrations run at every startup and record themselves each time, so the
+insert is idempotent.
+
+Transfers do not carry `breaking_migrations`. Each daemon records its own
+upgrades.
+
+### Refusal
+
+`server.main` calls `registry.unknown_migrations` after it takes the home lock
+and before `server.start` opens storage. It compares the record with
+`registry.known_migrations`: every core and kernel migration name, the retired
+core names, and every migration that the build's declared extensions contain,
+including quarantined ones. `migration.unknown` opens an existing
+`albedo.sqlite` with `mode=rw` and only reads it. A missing file is a new home.
+
+When a name is unknown, the daemon prints this line to `daemon.log` and halts
+with status 78 through `lifecycle.refuse_storage`:
+
+```text
+This home was upgraded by a newer albedo (<names>); update albedo or restore a backup.
+```
+
+The CLI reports a daemon that exits during startup with the log written since
+launch, so `albedo` shows the line. A failure to read the record stops startup
+too.
+
+### Declare a migration
+
+1. Decide whether the change is additive or breaking. Prefer an additive form,
+   such as a new column the old one is copied into, when it keeps the change
+   useful.
+2. Give the migration a name that is unique across the daemon. Prefix an
+   extension's migration with the extension's name.
+   [`migration_names_test`](../test/daemon/migration_names_test.gleam) checks
+   uniqueness.
+3. Put a core migration in `migrations.steps` with its compatibility. Declare an
+   extension migration as `extension.SchemaMigration` or
+   `extension.DataMigration`, each with a name and compatibility. See
+   [extension migrations](extensions.md#migrations).
+4. Put a breaking change in a declared migration. A table initialiser's rewrite
+   is not recorded.
+
+Never rename a migration or reuse a name. Once a home records a name, every
+later build must know it. When a breaking core step is removed, move its name to
+`retired` in [migrations.gleam](../src/albedo/daemon/migrations.gleam). Keep an
+extension's breaking migration declared, with a `run` or `apply` that does
+nothing.
+
+### Homes from before the record
+
+The first build with the record runs every migration at startup, so it records
+each breaking migration it knows. Homes it upgraded earlier gain those records
+then. Every build with the check knows those names, so the backfill refuses no
+build that has the check.
+
+A build from before the record does not check it. Rolling a home back to such a
+build is not refused, even when a later build recorded a breaking migration. The
+refusal protects only rollbacks to builds that include it.
+
+### Classification
+
+| Migration                                                                              | Owner      | Compatibility | Reason                                                                                        |
+| -------------------------------------------------------------------------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------------- |
+| `image_store`                                                                          | core       | Breaking      | Transcript rows keep references to images moved into `images`.                                |
+| `transcript_classes`                                                                   | core       | Additive      | Fills the new `row_class` column and adds indexes over it.                                    |
+| `session_profiles`                                                                     | core       | Additive      | A new table, filled once and kept by triggers on rows every build writes.                     |
+| `session_prompts`                                                                      | core       | Breaking      | Moves the prompt columns out of `sessions` and drops them.                                    |
+| `session_titles`                                                                       | core       | Additive      | Sets `auto_title_attempted`, which every build with the column reads the same way.            |
+| `usage_hours`                                                                          | core       | Additive      | A new table, filled once and kept by a trigger on rows every build writes.                    |
+| `pending_inputs_inbox`                                                                 | core       | Breaking      | Moves waiting inputs out of `pending_inputs`, and later inputs never go there.                |
+| `cell_images`                                                                          | kernel     | Breaking      | Cell outputs keep references to images moved into `images`.                                   |
+| `coding_lcm_name`                                                                      | coding-lcm | Breaking      | Renames the `lcm` extension in settings and session choices.                                  |
+| `paperclips_title`, `paperclips_reply`, `paperclips_resolution`, `paperclips_revision` | paperclips | Additive      | Defaulted columns.                                                                            |
+| `paperclips_scope`                                                                     | paperclips | Additive      | Drops an index that a build which wants it creates again.                                     |
+| `work_cwd`                                                                             | work       | Additive      | A defaulted column and an index.                                                              |
+| `rolling_observation`                                                                  | rolling    | Additive      | Drops a table that cached each request's observation. An older build creates it again, empty. |
+| `schedule_revision`                                                                    | schedule   | Additive      | Defaulted columns.                                                                            |
+
+Two older rewrites run inside table initialisers and are not recorded. Every
+build with the check includes both.
+[`mail_kinds`](../src/albedo/daemon/migrations/mail_kinds.gleam) copies the mail
+table and rewrites event kinds. The webhooks `filed` upgrade in
+[the webhook ledger](../src/albedo/harness/extensions/webhooks/ledger.gleam)
+posts inbox letters for deliveries that waited from before the inbox.
+
+[`downgrade_test.py`](../test/e2e/downgrade_test.py) opens a home this checkout
+upgraded with the [reference build](testing.md#mixed-version-moves). It also
+starts this checkout on a home that records an unknown breaking migration and
+checks the CLI's message and that the database is unchanged.
 
 ## Foreign-key indexes
 
@@ -63,3 +177,5 @@ described in [test execution](testing.md).
 - [Durable operation admission](operations.md)
 - [Test execution](testing.md)
 - [The detached kernel](kernel.md)
+- [Extension migrations](extensions.md#migrations)
+- [Moves between versions](workspaces.md#moves-between-versions)
