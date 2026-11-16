@@ -59,10 +59,9 @@ type treeLoadedMsg struct {
 }
 
 type treeRewoundMsg struct {
-	Outcome    daemon.RewindOutcome
-	Err        error
-	Gen        int
-	Summarized bool
+	Outcome daemon.RewindOutcome
+	Err     error
+	Gen     int
 }
 
 type treeForkedMsg struct {
@@ -151,7 +150,7 @@ func (m TreePickerModel) rewindCmd(checkpointID string, summarize bool, gen int)
 			return treeRewoundMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
 		outcome, err := daemon.RewindSession(context.Background(), m.Conn, m.SessionID, checkpointID, summarize)
-		return treeRewoundMsg{Outcome: outcome, Err: err, Gen: gen, Summarized: summarize}
+		return treeRewoundMsg{Outcome: outcome, Err: err, Gen: gen}
 	}
 }
 

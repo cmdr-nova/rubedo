@@ -147,8 +147,8 @@ func focusLoginRow(m *LoginModel, id string) {
 
 // providerPatch is one PATCH /settings?group=providers the fake daemon saw.
 type providerPatch struct {
-	query, ifMatch string
-	body           map[string]any
+	query string
+	body  map[string]any
 }
 
 // loginWithDaemon is the fixture login screen talking to a fake daemon that
@@ -169,7 +169,7 @@ func loginWithDaemon(t *testing.T) (LoginModel, <-chan providerPatch) {
 			if err := json.Unmarshal(data, &body); err != nil {
 				t.Errorf("patch body is not JSON: %s", data)
 			}
-			patches <- providerPatch{query: r.URL.RawQuery, ifMatch: r.Header.Get("If-Match"), body: body}
+			patches <- providerPatch{query: r.URL.RawQuery, body: body}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"code":"profile_exists","message":"refused by the test"}`))

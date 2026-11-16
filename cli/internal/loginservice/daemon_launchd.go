@@ -22,7 +22,7 @@ type LaunchdObservation struct {
 	ExitCode, Signal                            *int
 	State, Path                                 string
 	PID                                         int
-	Runs, ActiveCount                           uint64
+	Runs                                        uint64
 	Loaded, DomainAbsent, Disabled, NeverExited bool
 }
 
@@ -416,8 +416,6 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 		switch key {
 		case "runs":
 			job.Runs = number
-		case "active count":
-			job.ActiveCount = number
 		case "initialized", "trampolined":
 			if number > 1 {
 				return invalid(key)

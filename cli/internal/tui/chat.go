@@ -217,11 +217,8 @@ type ChatModel struct {
 	terminalClipboard  terminalClipboardRead
 	copyStatusRevision uint64
 	burstEpoch         int
-	// burstRenders counts frame builds; tests watch it to catch a cache that
-	// redraws every refresh or misses an invalidation.
-	burstRenders  int
-	ProgressFrame int
-	Width         int
+	ProgressFrame      int
+	Width              int
 	// moodSeed selects the status-face animation for the current stretch.
 	moodSeed            int64
 	Height              int

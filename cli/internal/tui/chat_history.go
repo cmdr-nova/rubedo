@@ -497,7 +497,6 @@ func (m *ChatModel) refreshViewportContent() int {
 			if key := m.rowsKey(); key != m.burstRowsKey {
 				m.burstRows = m.Renderer.BurstBlock(entries[:len(entries)-len(burst)], burst, m.Flags)
 				m.burstRowsKey = key
-				m.burstRenders++
 			}
 			allLines = append(allLines, m.burstRows...)
 		}

@@ -23,8 +23,6 @@ type mcpForm struct {
 	// Editing names the server being edited; empty for a new server.
 	Editing   string
 	Transport string // "http" or "stdio"
-	// Stored names the secrets the daemon already holds for this server.
-	Stored daemon.MCPSecretNames
 	// Base keeps fields the form does not edit (enabled, tools, timeouts).
 	Base config.MCPServer
 	// NameTouched stops the name following the URL or command once typed.
@@ -55,7 +53,7 @@ func newMCPForm(editing string, server config.MCPServer, stored daemon.MCPSecret
 		transport = "stdio"
 	}
 	keys := []string{fieldURL, fieldCommand, fieldName, fieldToken, fieldHeader, fieldValue, fieldEnv}
-	f := &mcpForm{Editing: editing, Transport: transport, Base: server, Stored: stored, form: newForm(keys, fieldToken, fieldValue, fieldEnv)}
+	f := &mcpForm{Editing: editing, Transport: transport, Base: server, form: newForm(keys, fieldToken, fieldValue, fieldEnv)}
 	f.Inputs[fieldURL].SetValue(server.URL)
 	f.Inputs[fieldCommand].SetValue(joinCommand(server.Command, server.Args))
 	f.Inputs[fieldName].SetValue(editing)
