@@ -26,6 +26,7 @@ import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/maintenance
 import albedo/daemon/migrations
+import albedo/daemon/migrations/backup as snapshot
 import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/quota
@@ -529,17 +530,68 @@ fn workers(state: State) -> List(session.Session) {
   |> list.filter_map(fn(pair) { option.to_result(pair.1, Nil) })
 }
 
-/// The breaking migrations `home` records that this build does not know,
-/// read before anything opens its storage. A newer build ran them; this one
-/// would misread what they wrote, so the daemon refuses the home instead.
-pub fn unknown_migrations(
+/// Whether this build may open a home's storage.
+pub type StorageCheck {
+  Ready
+  /// A newer build ran these breaking migrations; this one would misread
+  /// what they wrote.
+  Refused(names: List(String))
+}
+
+/// How many pre-upgrade copies `check_storage` keeps in `backups/`.
+const kept_backups = 3
+
+/// Checks `home`'s breaking-migration record before anything opens its
+/// storage. A recorded name this build does not know refuses the home,
+/// unwritten. Otherwise, when the home already has a record and this
+/// startup is about to run a breaking migration it lacks, the database is
+/// first copied whole to `backups/albedo-before-breaking-<ms>.sqlite`, the
+/// newest `kept_backups` such copies are kept, and the pending names are
+/// recorded with the copy. A home with no record yet is a new home, or one
+/// from before the record that this startup backfills; it is not copied.
+pub fn check_storage(
   home: String,
   installed: List(extension.Extension),
-) -> Result(List(String), String) {
-  migration.unknown(
-    home <> "/albedo.sqlite",
-    known_migrations(installed, migrations.retired),
-  )
+) -> Result(StorageCheck, String) {
+  let database = home <> "/albedo.sqlite"
+  use recorded <- result.try(migration.recorded(database))
+  let known = known_migrations(installed, migrations.retired)
+  case list.filter(recorded, fn(name) { !list.contains(known, name) }) {
+    [_, ..] as unknown -> Ok(Refused(unknown))
+    [] -> {
+      let pending =
+        list.flatten([
+          migrations.breaking(),
+          [cell_images.name],
+          extension.breaking_migration_names(installed),
+        ])
+        |> list.filter(fn(name) { !list.contains(recorded, name) })
+      case recorded, pending {
+        [], _ | _, [] -> Ok(Ready)
+        _, _ -> {
+          let directory = home <> "/backups"
+          let backup =
+            directory
+            <> "/albedo-before-breaking-"
+            <> int.to_string(usage.now())
+            <> ".sqlite"
+          io.println(
+            "storage: copying the home to "
+            <> backup
+            <> " before breaking migrations "
+            <> string.join(pending, ", "),
+          )
+          use _ <- result.try(migration.back_up(database, pending, backup))
+          snapshot.keep_newest(
+            directory,
+            "albedo-before-breaking-",
+            kept_backups,
+          )
+          Ok(Ready)
+        }
+      }
+    }
+  }
 }
 
 /// Every migration this build knows: those it declares, core, kernel, and

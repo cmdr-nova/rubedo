@@ -938,11 +938,12 @@ pub fn main() -> Nil {
   let installed = startup.measure("extension declarations", extensions.defaults)
   // Before anything opens storage: a home a newer build upgraded past what
   // this one can read is refused, unwritten.
-  case registry.unknown_migrations(home, installed.extensions) {
-    Ok([]) -> Nil
-    Ok(names) -> lifecycle.refuse_storage(migration.refusal(names))
+  case registry.check_storage(home, installed.extensions) {
+    Ok(registry.Ready) -> Nil
+    Ok(registry.Refused(names)) ->
+      lifecycle.refuse_storage(migration.refusal(names))
     Error(reason) ->
-      panic as { "could not read the migration record: " <> reason }
+      panic as { "could not check the migration record: " <> reason }
   }
   // A fixed port gives services such as the proxy a stable base url.
   let #(port, webhook_port) = case

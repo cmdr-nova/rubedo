@@ -77,3 +77,10 @@ pub fn run(
 pub fn names() -> List(String) {
   list.map(steps(), fn(step) { step.name })
 }
+
+/// The name of every breaking core step.
+pub fn breaking() -> List(String) {
+  steps()
+  |> list.filter(fn(step) { step.compatibility == Breaking })
+  |> list.map(fn(step) { step.name })
+}

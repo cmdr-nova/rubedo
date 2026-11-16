@@ -69,8 +69,8 @@ upgrades.
 
 ### Refusal
 
-`server.main` calls `registry.unknown_migrations` after it takes the home lock
-and before `server.start` opens storage. It compares the record with
+`server.main` calls `registry.check_storage` after it takes the home lock and
+before `server.start` opens storage. It compares the record with
 `registry.known_migrations`: every core and kernel migration name, every
 migration that the build's declared extensions contain, including quarantined
 ones, and the `retired` names. A missing `albedo.sqlite` is a new home.
@@ -108,7 +108,28 @@ This home was upgraded by a newer albedo (<names>); update albedo or restore a b
 
 The CLI reports a daemon that exits during startup with the log written since
 launch, so `albedo` shows the line. A failure to read the record stops startup
-too.
+too. A login service does not restart the refused daemon. See
+[the daemon lifecycle](../docs/daemon-lifecycle.md).
+
+### Backups
+
+The backup the refusal names is taken by the build that runs a breaking
+migration. When the check passes, `registry.check_storage` lists the breaking
+migrations this build declares that the home has not recorded. If there are any
+and the home already has a record, `migration.back_up` copies the database whole
+with `VACUUM INTO` to `backups/albedo-before-breaking-<ms>.sqlite` in the home.
+It then records those names in the same connection. This happens before the
+runtime opens storage, so the copy predates every write those migrations make.
+Recording the names with the copy means the next startup does not copy the home
+again, even when a migration's owner fails to install.
+
+`check_storage` keeps the newest three such copies and deletes older ones. A
+home with no record yet is a new home, or one from before the record whose first
+startup backfills it. Neither is copied.
+
+To roll back across a breaking migration, stop the daemon, put the copy in place
+of `albedo.sqlite`, and remove `albedo.sqlite-wal` and `albedo.sqlite-shm`.
+Anything the newer build wrote after the copy is lost.
 
 ### Declare a migration
 

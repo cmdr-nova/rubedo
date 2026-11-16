@@ -68,36 +68,69 @@ pub fn unknown(
   database: String,
   known: List(String),
 ) -> Result(List(String), String) {
+  use recorded <- result.map(recorded(database))
+  list.filter(recorded, fn(name) { !list.contains(known, name) })
+}
+
+/// The breaking migrations `database` records, sorted, read without writing
+/// any of its files. A missing file is a new home.
+pub fn recorded(database: String) -> Result(List(String), String) {
   case file.is_regular(database) {
     False -> Ok([])
     True -> {
       use options <- result.try(read_only(database))
-      use recorded <- result.map(
-        alone(fn() {
-          use db <- result.try(
-            sqlight.open("file:" <> uri.percent_encode(database) <> options)
-            |> result.map_error(fn(error) { error.message }),
-          )
-          let recorded = recorded(db)
-          let _ = sqlight.close(db)
-          recorded
-        }),
-      )
-      list.filter(recorded, fn(name) { !list.contains(known, name) })
+      alone(fn() {
+        use db <- result.try(open(database, options))
+        let recorded = read_record(db)
+        let _ = sqlight.close(db)
+        recorded
+      })
     }
   }
 }
 
-/// Runs `read` in a process of its own and returns once that process is gone.
-/// Closing a connection with statements not yet garbage collected leaves it
-/// open until they are, and a read-only connection left open makes SQLite
-/// refuse writes from the daemon's own connections to the same file. A
-/// process's statements go with it.
-fn alone(
-  read: fn() -> Result(List(String), String),
-) -> Result(List(String), String) {
+/// Copies `database` whole to `backup`, then records `pending`: breaking
+/// migrations this startup will run on the home for the first time. The
+/// copy is one consistent snapshot from before any of them writes. Recording
+/// them with it means a later startup does not copy the home again for the
+/// same migrations, even one whose owner fails to install.
+pub fn back_up(
+  database: String,
+  pending: List(String),
+  backup: String,
+) -> Result(Nil, String) {
+  file.ensure_parent(backup)
+  alone(fn() {
+    use db <- result.try(open(database, "?mode=rw"))
+    let done = {
+      use _ <- result.try(store.exec(db, "PRAGMA busy_timeout=3000"))
+      use _ <- result.try(
+        store.run(db, "VACUUM INTO ?", [sqlight.text(backup)])
+        |> result.map_error(fn(error) { "backup failed: " <> error }),
+      )
+      store.transaction(db, fn() { list.try_each(pending, record(db, _)) })
+    }
+    let _ = sqlight.close(db)
+    done
+  })
+}
+
+fn open(
+  database: String,
+  options: String,
+) -> Result(sqlight.Connection, String) {
+  sqlight.open("file:" <> uri.percent_encode(database) <> options)
+  |> result.map_error(fn(error) { error.message })
+}
+
+/// Runs `use_home` in a process of its own and returns once that process is
+/// gone. Closing a connection with statements not yet garbage collected
+/// leaves it open until they are, and a connection left open makes SQLite
+/// refuse or reorder the daemon's own writes to the same file. A process's
+/// statements go with it.
+fn alone(use_home: fn() -> Result(a, String)) -> Result(a, String) {
   let reply = process.new_subject()
-  let reader = process.spawn_unlinked(fn() { process.send(reply, read()) })
+  let reader = process.spawn_unlinked(fn() { process.send(reply, use_home()) })
   let gone = process.monitor(reader)
   let exited = fn() {
     process.new_selector()
@@ -114,7 +147,7 @@ fn alone(
       exited()
       answer
     }
-    None -> Error("the migration record reader exited")
+    None -> Error("the process reading the migration record exited")
   }
 }
 
@@ -147,7 +180,7 @@ fn read_only(database: String) -> Result(String, String) {
   }
 }
 
-fn recorded(db: sqlight.Connection) -> Result(List(String), String) {
+fn read_record(db: sqlight.Connection) -> Result(List(String), String) {
   use _ <- result.try(store.exec(db, "PRAGMA busy_timeout=3000"))
   use tables <- result.try(store.rows(
     db,

@@ -1695,6 +1695,18 @@ pub fn migration_names(installed: List(Extension)) -> List(String) {
   })
 }
 
+/// The name of every breaking migration `installed` declares.
+pub fn breaking_migration_names(installed: List(Extension)) -> List(String) {
+  extension_values(installed, fn(_, plugin) {
+    case plugin {
+      MigrationPlugin(declared)
+        if declared.compatibility == migration.Breaking
+      -> Ok(declared.name)
+      _ -> Error(Nil)
+    }
+  })
+}
+
 /// Every installed owner's transfer declarations, regardless of selection.
 /// Each adapter's `bindings`, `disarm`, `occurrences`, `refuse`, and `activate` receive
 /// the store scoped to the adapter's extension.
