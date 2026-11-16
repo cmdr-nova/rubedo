@@ -130,6 +130,9 @@ pub type Loop {
     /// Whether this turn's steps keep calling the same bindings with nearly
     /// the same code.
     repeats: repetition.Watch,
+    /// Whether this turn already compacted because the provider said its
+    /// request did not fit; a second refusal ends the turn.
+    overflowed: Bool,
   )
 }
 
@@ -448,7 +451,9 @@ fn converse(
       ProviderFailed(error, describe(state.upstream, state.model, error))
     })
   }
-  use called <- result.try(answer(request))
+  let first = answer(request)
+  use <- overflowed(state, id, inputs, step, first)
+  use called <- result.try(first)
   use answered <- go_on(state, id, inputs, step, called)
   // A turn that ends with neither a reply nor a call left the user nothing.
   // Sending the same request again buys another full reasoning pass that
@@ -1478,6 +1483,41 @@ fn whole(called: Attempt(a)) -> Result(a, types.Error) {
   case called {
     Answered(value) -> Ok(value)
     Resumed(..) -> Error(types.UnexpectedEnd)
+  }
+}
+
+/// A request the provider refused as too long for the model's window is
+/// compacted with the session's strategy and sent once more; a second
+/// refusal, or no strategy to compact with, ends the turn with the first.
+fn overflowed(
+  state: Loop,
+  id: String,
+  inputs: List(transcript.Entry),
+  step: Int,
+  called: Result(a, Failure),
+  otherwise: fn() -> Result(Nil, Failure),
+) -> Result(Nil, Failure) {
+  case called, state.overflowed {
+    Error(ProviderFailed(types.Refused(types.ContextTooLong, ..), _) as failure),
+      False
+    -> {
+      let _ =
+        state.publish(view.note(
+          "daemon",
+          "the provider said the request is too long for the model; compacting and sending it again",
+        ))
+      case compact(state, inputs) {
+        Ok(Nil) ->
+          converse(
+            Loop(..state, overflowed: True, reported: None),
+            id,
+            inputs,
+            step,
+          )
+        Error(_) -> Error(failure)
+      }
+    }
+    _, _ -> otherwise()
   }
 }
 

@@ -10,6 +10,7 @@ import uuid
 from harness import (
     Albedo,
     Provider,
+    Reply,
     error,
     exclusive,
     latest_user,
@@ -368,5 +369,51 @@ class ImageToolOutputTest(unittest.TestCase):
                     "older conversation summary",
                     json.dumps(provider.requests[-1]["request"]["input"]),
                 )
+        finally:
+            provider.close()
+
+
+class ContextOverflowTest(unittest.TestCase):
+    def test_a_request_the_provider_finds_too_long_is_compacted_and_sent_again(self):
+        def reply(request):
+            user = latest_user(request)
+            if "<newly-evicted-history>" in user:
+                return text("older conversation summary")
+            if user != "now the long one":
+                return text("noted")
+            if "older conversation summary" in json.dumps(request["input"]):
+                return text("fits now")
+            return Reply(
+                "error",
+                "too long",
+                status=400,
+                error_body={
+                    "error": {
+                        "type": "invalid_request_error",
+                        "code": "context_length_exceeded",
+                        "message": "This model's maximum context length is exceeded.",
+                    }
+                },
+            )
+
+        provider = Provider(reply)
+        try:
+            with Albedo(provider, protocol="responses") as app:
+                session = app.session()
+                for prompt in ("first point", "second point", "now the long one"):
+                    app.prompt(session, prompt).close()
+                    app.idle(session)
+                replies = [
+                    entry
+                    for entry in app.history(session)["items"]
+                    if entry["kind"] == "assistant"
+                ]
+                self.assertIn("fits now", json.dumps(replies[-1]))
+                long = [
+                    "older conversation summary" in json.dumps(request["request"])
+                    for request in provider.requests
+                    if latest_user(request["request"]) == "now the long one"
+                ]
+                self.assertEqual(long, [False, True])
         finally:
             provider.close()

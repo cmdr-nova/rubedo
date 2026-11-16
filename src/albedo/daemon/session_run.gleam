@@ -622,6 +622,7 @@ pub fn start(
       },
       fn() { turn.quieted(stop) },
       repetition.new(),
+      False,
     )
   let pid =
     process.spawn_unlinked(fn() {
